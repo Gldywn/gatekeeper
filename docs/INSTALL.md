@@ -95,8 +95,8 @@ npx skills add Gldywn/gatekeeper
 ```
 
 The CLI asks which agents to install for and whether to install globally. It works with Claude
-Code, Codex, Cursor and others. It offers three skills, `gatekeeper` (how to use the tools),
-`install-gatekeeper` and `update-gatekeeper`.
+Code, Codex, Cursor and others. It offers two skills, `gatekeeper` (how to use the tools) and
+`install-gatekeeper`.
 
 ## 4. Pairing, once per machine
 
@@ -119,6 +119,34 @@ On Beekeeper Studio 6.2 and later, the plugin manager also has a **Read-Only** b
 plugin, ticked by default. While it is ticked, Beekeeper refuses every write Gatekeeper runs,
 whatever mode you armed. To use Write or Destructive mode, untick Read-Only for Gatekeeper in
 Tools > Manage Plugins.
+
+## Updating
+
+Each piece updates on its own. The plugin's Settings, under Version, shows which side is behind.
+
+- **Plugin.** Update it in Beekeeper's plugin manager, Tools > Manage Plugins. A plugin
+  installed from the release zip that the plugin manager does not list updates the same way it
+  was installed: delete the `gatekeeper` folder and extract the new release. Restart Beekeeper.
+- **MCP server.** Without a pinned version, `npx` can pick up a newer release when your agent
+  next starts the server. With a pinned version, change it in your MCP config. Then restart
+  every agent session that uses Gatekeeper. They share the broker port, and the server of an
+  old session keeps answering the plugin until it exits.
+- **Skills.** Run `npx skills update`.
+
+An update keeps the pairing. The plugin keeps its token in Beekeeper's storage, not in its
+folder.
+
+## Removing
+
+- **Plugin.** Uninstall Gatekeeper in Tools > Manage Plugins, or delete the `gatekeeper` folder
+  from the plugins folder.
+- **MCP server.** Remove the `gatekeeper` entry from your agent with
+  `claude mcp remove gatekeeper --scope user` for Claude Code or `codex mcp remove gatekeeper`
+  for Codex. For other clients, delete it from the config file.
+- **Local state.** Delete `~/.gatekeeper`. It holds the capability token and the request
+  history.
+- **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, with `--global` for a global
+  install.
 
 ## If the plugin never shows up
 

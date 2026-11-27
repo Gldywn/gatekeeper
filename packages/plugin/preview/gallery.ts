@@ -9,6 +9,7 @@ import { CANCELLED_NOTE, detailHtml } from "../src/render/detail";
 import { mountResultGrid } from "../src/render/grid";
 import { recentRowHtml } from "../src/render/inbox";
 import { AUTO_EVALUATING, cardHtml } from "../src/render/queue";
+import { versionGroupHtml } from "../src/render/version";
 import { capResult, type HistResult } from "../src/result";
 import { AUTO_POLICY, AUTO_THRESHOLDS } from "../src/sql/auto";
 import type { RiskMode } from "../src/sql/mode";
@@ -16,6 +17,7 @@ import { loadPgParser } from "../src/sql/pg/parse";
 import { wasmBytes } from "../src/sql/pg/wasm";
 import type { SchemaContext } from "../src/sql/schema";
 import type { Card, HistItem } from "../src/types";
+import { versionStatus } from "../src/version";
 import { CONNECTION, duplicateRows, NOW, SQL, session, weekRows } from "./fixtures";
 
 // Every state a row, a pending card and a decided detail can take, drawn by the plugin's
@@ -645,10 +647,34 @@ const DETAILS: { label: string; item: HistItem; loading?: boolean }[] = [
   },
 ];
 
+// The preview itself is a dev build, which never shows update advice, so the release states
+// are drawn here.
+const rel = (version: string) => ({ version });
+const VERSIONS = [
+  { label: "Up to date", status: versionStatus(rel("1.1.0"), rel("1.1.0"), "1.1.0") },
+  {
+    label: "Both behind the latest release",
+    status: versionStatus(rel("1.0.0"), rel("1.0.0"), "1.1.0"),
+  },
+  {
+    label: "Server older than the plugin",
+    status: versionStatus(rel("1.1.0"), rel("1.0.0"), "1.1.0"),
+  },
+  { label: "Server unknown", status: versionStatus(rel("1.1.0"), null, null) },
+];
+
+function versionsSection(): string {
+  return `<h2 id="version">Settings · Version</h2>${VERSIONS.map(
+    (v) => `<div class="g-detail">${label(v.label)}
+      <div class="settings-card"><section class="set-group">${versionGroupHtml(v.status)}</section></div>
+    </div>`,
+  ).join("")}`;
+}
+
 const root = document.querySelector<HTMLDivElement>("#gallery");
 if (root) {
-  root.innerHTML = `<nav class="g-nav"><a href="#rows">Rows</a><a href="#pending">Pending approval detail</a><a href="#decided">Decided detail</a></nav>
-    ${rowsSection()}${cardsSection()}${detailsSection()}`;
+  root.innerHTML = `<nav class="g-nav"><a href="#rows">Rows</a><a href="#pending">Pending approval detail</a><a href="#decided">Decided detail</a><a href="#version">Version</a></nav>
+    ${rowsSection()}${cardsSection()}${detailsSection()}${versionsSection()}`;
   // The detail's grid mounts once its markup is laid out, as the app does, pager in its bar.
   for (const host of root.querySelectorAll<HTMLElement>(".detail-host[data-i]")) {
     const item = DETAILS[Number(host.dataset.i)]?.item;

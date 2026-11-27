@@ -92,7 +92,7 @@ If you are an AI agent, the full reference is in these files.
 
 | To | Read |
 |---|---|
-| Install, update or repair Gatekeeper | [`install-gatekeeper`](skills/install-gatekeeper/SKILL.md), [`update-gatekeeper`](skills/update-gatekeeper/SKILL.md), [Install](docs/INSTALL.md) |
+| Install, update or repair Gatekeeper | [`install-gatekeeper`](skills/install-gatekeeper/SKILL.md), [Install](docs/INSTALL.md) |
 | Propose queries and wait for decisions | [`gatekeeper` skill](skills/gatekeeper/SKILL.md), [MCP tools](docs/MCP-TOOLS.md) |
 | Know what Auto mode accepts and shares | [Auto mode](docs/AUTO-MODE.md) |
 | Understand the design | [Architecture](docs/ARCHITECTURE.md) |

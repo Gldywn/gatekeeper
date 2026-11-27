@@ -5,8 +5,8 @@ plugin manager, a server on npm, and a skill on `skills.sh`.
 
 ## One version for the whole repo
 
-Starting with the release after `v0.3.0`, the plugin, server, shared wire contract and all
-three skills are versioned together under a single version and tag, not per package. Two reasons:
+Starting with the release after `v0.3.0`, the plugin, server, shared wire contract and the
+skills are versioned together under a single version and tag, not per package. Two reasons:
 
 - **The wire contract.** `packages/shared` is the protocol the plugin and the server speak
   to each other. Versioning them independently creates a compatibility matrix, and there
@@ -107,8 +107,8 @@ These need a human with account access. None of them are in the repo.
 6. Approve the staged version with 2FA (`npm stage approve`, or the package page on
    npmjs.com). That approval is what makes it installable. Approve it as soon as the
    workflow is done: from the moment of Publish, every plugin that starts shows the
-   release as available, and the update skill defers updating the plugin and the server
-   until npm serves it.
+   release as available, and Beekeeper's plugin manager can install the new plugin while
+   npm cannot serve the matching server yet.
 7. Verify (below).
 
 If a step needs a retry, both workflows have a `workflow_dispatch` entry point that takes

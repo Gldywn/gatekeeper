@@ -350,9 +350,9 @@ itself is in neither the URL nor the prompt.
   sessions unreferenced by any request expire after 24 hours. The Audit Trail pages through the
   connection's whole retained history. There is no manual deletion feature yet. Versions
   up to 0.2.0 deleted decided requests after 24 hours, also when such a server kept running
-  beside a newer one on the same database, so stop every server when upgrading (the
-  `update-gatekeeper` skill does). Requests they deleted and counts they purged cannot be
-  recovered. Once a current server has opened the database, it refuses any deletion of a
+  beside a newer one on the same database, so stop every server when upgrading (restart
+  every agent session that uses Gatekeeper). Requests they deleted and counts they purged
+  cannot be recovered. Once a current server has opened the database, it refuses any deletion of a
   request (the `requests_keep` trigger): such an older server then fails instead of deleting,
   though it can still strip the counts of the results it purges.
 - **Engine errors.** A failed query's engine error is returned to the agent and recorded

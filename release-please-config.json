@@ -15,8 +15,7 @@
         { "type": "json", "path": "packages/server/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "packages/shared/package.json", "jsonpath": "$.version" },
         { "type": "generic", "path": "skills/gatekeeper/SKILL.md" },
-        { "type": "generic", "path": "skills/install-gatekeeper/SKILL.md" },
-        { "type": "generic", "path": "skills/update-gatekeeper/SKILL.md" }
+        { "type": "generic", "path": "skills/install-gatekeeper/SKILL.md" }
       ]
     }
   }

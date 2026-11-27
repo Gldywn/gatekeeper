@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { updatePrompt, versionDockHtml, versionGroupHtml } from "./render/version";
+import { versionDockHtml, versionGroupHtml } from "./render/version";
 import {
   compareVersions,
   fetchLatestRelease,
@@ -142,24 +142,18 @@ describe("version rendering", () => {
     expect(html).toContain("&lt;img");
   });
 
-  it("offers the agent prompt only when a side has something to update", () => {
-    const prompt = "data-copy-prompt";
-    expect(versionGroupHtml(versionStatus(rel("0.5.0"), rel("0.4.0"), null))).toContain(prompt);
-    expect(versionGroupHtml(versionStatus(rel("0.4.0"), rel("0.4.0"), "0.5.0"))).toContain(prompt);
-    expect(versionGroupHtml(versionStatus(rel("0.4.0"), rel("0.4.0"), "0.4.0"))).not.toContain(
-      prompt,
-    );
-    expect(versionGroupHtml(versionStatus(dev("0.4.0"), rel("0.3.0"), "0.9.0"))).not.toContain(
-      prompt,
-    );
-  });
-
-  it("hands the agent the versions it would otherwise have to look up", () => {
-    const prompt = updatePrompt(rel("0.4.0"), null, "0.5.0");
-    expect(prompt).toContain("- Plugin: 0.4.0");
-    expect(prompt).toContain("- Server answering the plugin: unknown");
-    expect(prompt).toContain("- Latest release on GitHub: 0.5.0");
-    expect(prompt).toContain("-s update-gatekeeper");
+  it("tells each side behind how to update, and the others nothing", () => {
+    const plugin = "Update the plugin in Beekeeper Studio.";
+    const server = "Update it if its version is pinned.";
+    const both = versionGroupHtml(versionStatus(rel("0.4.0"), rel("0.4.0"), "0.5.0"));
+    expect(both).toContain(plugin);
+    expect(both).toContain(server);
+    const serverBehind = versionGroupHtml(versionStatus(rel("0.5.0"), rel("0.4.0"), null));
+    expect(serverBehind).toContain(server);
+    expect(serverBehind).not.toContain(plugin);
+    const current = versionGroupHtml(versionStatus(rel("0.4.0"), rel("0.4.0"), "0.4.0"));
+    expect(current).not.toContain(plugin);
+    expect(current).not.toContain(server);
   });
 
   it("keeps the corner indicator short", () => {
