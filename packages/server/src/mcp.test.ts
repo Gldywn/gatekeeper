@@ -335,7 +335,7 @@ describe("pairing", () => {
       expect(opened).toHaveLength(1);
     });
 
-    it("keeps its tab for when the process can open one, after a failover", async () => {
+    it("keeps its one attempt for when the process may open, after a failover", async () => {
       canOpen = false;
       paired = await connect();
       await paired.callTool({ name: "poll_results", arguments: {} });

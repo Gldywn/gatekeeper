@@ -282,32 +282,33 @@ on the one channel a page cannot observe, the human's eyes.
   Its defence is the code, the attempt cap and the budget; it is deliberately the only
   unauthenticated route that returns anything secret, and it returns it once.
 
-The server never sends the code to the agent: it is in no tool result, no prompt, no URL and
-no log line, so it does not enter the agent's context or its model provider's logs. A
-Gatekeeper call made while unpaired fails with the page's URL, since harnesses funnel MCP
-stderr into logs nobody reads and a tool result is the one channel that surfaces everywhere.
-The agent is told to give the human that link and never to fetch the page. That is an
-instruction, not a boundary: the page needs no token and the store keeps the live code, so an
-agent running as the same OS user can still read it (see
+The server leaves the code out of every MCP response, elicitation request, URL and server log
+line. A Gatekeeper call made while unpaired fails with the page's URL, since harnesses funnel
+MCP stderr into logs nobody reads and a tool result is the one channel that surfaces
+everywhere. The agent is told to give the human that link and never to fetch the page. That is
+an instruction, not a boundary: the page needs no token, so any local process can read the
+live code, and one running as the same OS user can also read it from the store (see
 [Same-user trust boundary](#same-user-trust-boundary)). Two ways put the page in front of the
 human:
 
-- **URL-mode elicitation**, on clients that advertise it, once per code: the client asks the
-  human before opening the page, as the MCP spec intends for an exchange that must not pass
-  through the client. A declined, failed or unanswered prompt leaves the human with the link
-  only, and never a tab opened by the server.
+- **URL-mode elicitation**, on clients that advertise it, once per code and server process:
+  the client asks the human before opening the page, as the MCP spec intends for an exchange
+  that must not pass through the client. A declined, failed or unanswered prompt leaves the
+  human with the link only, and never a tab opened by the server.
 - **The default browser**, on clients that do not, at most once per server process: the server
   that owns the broker port opens its own `http://127.0.0.1:<port>/pair` and nothing else, with
   the system's opener (`/usr/bin/open`, `rundll32.exe` from the Windows system folder,
-  `xdg-open`), detached, with no stdio and an environment cut down to what a desktop session
-  needs, so the browser inherits none of the server's credentials. It is skipped over SSH on
+  `xdg-open`), detached, with no stdio and only an allow-list of desktop variables from the
+  server's environment, so the browser does not inherit the server's credentials. One attempt
+  per process, spent even when the launch fails. It is skipped over SSH on
   macOS and Windows and without a display elsewhere; both checks read variables an MCP client
   may not forward, so they are best effort. A failure is silent because the tool result
   carries the link. A server that does not own the port opens nothing: another program could
   hold it.
 
-The plugin trusts whatever answers on the broker port. Gatekeeper assumes a machine where no
-other OS user takes that port first.
+The plugin trusts whatever answers on the broker port, and the pairing page and its exchange
+need no token. Gatekeeper assumes a single-user machine where no other program takes that port
+first and no other OS user reads the page while a code is live.
 
 ## Network
 

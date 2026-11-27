@@ -83,7 +83,7 @@ export function browserCommand(
 // A browser started by the opener keeps its environment for its whole life, so it gets what a
 // desktop session needs and none of the MCP server's credentials.
 const LAUNCHER_VARS =
-  /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TMPDIR|TEMP|TMP|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|SYSTEMROOT|WINDIR|USERPROFILE)$/i;
+  /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TMPDIR|TEMP|TMP|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|KDE_SESSION_VERSION|DESKTOP_SESSION|SYSTEMROOT|WINDIR|USERPROFILE)$/i;
 
 export function launcherEnv(vars: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(vars).filter(([name]) => LAUNCHER_VARS.test(name)));
@@ -101,9 +101,9 @@ export interface OpenerDeps {
 
 const SYSTEM: OpenerDeps = { platform: process.platform, vars: process.env, launch: spawn };
 
-// False when nothing was launched, so the caller can try again for the same code later. stdio
-// stays closed because stdout is the MCP channel; a launch failure is silent because the tool
-// result still carries the link.
+// False when it may not open here, so a later broker owner can still try. True once a launch is
+// attempted, even one that fails: stdio stays closed because stdout is the MCP channel, and a
+// failure is silent because the tool result still carries the link.
 export function openInBrowser(url: string, deps: OpenerDeps = SYSTEM): boolean {
   const command = browserCommand(url, deps.platform, deps.vars);
   if (!command) {
@@ -144,8 +144,8 @@ export function createPairingGuard(
   // At most one prompt per code: an agent retrying a failed tool would otherwise raise a fresh
   // one on every attempt. Keyed with the expiry, since six digits recur.
   let offeredFor: string | null = null;
-  // One tab per process: later codes reach the human through the link and the page's reload.
-  let tabOpened = false;
+  // One launch attempt per process: later codes reach the human through the link and a reload.
+  let launchTried = false;
 
   async function elicit(): Promise<void> {
     const controller = new AbortController();
@@ -199,9 +199,9 @@ export function createPairingGuard(
             return null;
           }
         }
-      } else if (key && !tabOpened) {
-        // Spent only on a real launch, so a process that becomes the broker owner later can.
-        tabOpened = openPage(pairingUrl());
+      } else if (key && !launchTried) {
+        // Spent once the opener may act, so a process that owns the broker only later still can.
+        launchTried = openPage(pairingUrl());
       }
       return {
         content: [

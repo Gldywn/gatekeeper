@@ -203,12 +203,13 @@ describe("opening the pairing page", () => {
     }
   });
 
-  it("hands the browser a desktop environment, none of the server's credentials", () => {
+  it("passes the browser only an allow-list of desktop variables from the server", () => {
     const vars = {
       PATH: "/usr/bin",
       HOME: "/home/a",
       DISPLAY: ":0",
       XDG_RUNTIME_DIR: "/run/user/1000",
+      KDE_SESSION_VERSION: "6",
       GATEKEEPER_TOKEN: "t",
       PROVIDER_API_KEY: "k",
       NODE_OPTIONS: "--require x",
@@ -218,6 +219,7 @@ describe("opening the pairing page", () => {
       HOME: "/home/a",
       DISPLAY: ":0",
       XDG_RUNTIME_DIR: "/run/user/1000",
+      KDE_SESSION_VERSION: "6",
     });
   });
 
@@ -238,7 +240,7 @@ describe("opening the pairing page", () => {
     ]);
   });
 
-  it("reports no launch, and stays quiet, when it cannot or may not open", () => {
+  it("counts a failed launch as its one attempt, and reports none when it may not open", () => {
     let launched = 0;
     const launch = () => {
       launched++;
