@@ -128,7 +128,11 @@ Each piece updates on its own. The plugin's Settings, under Version, shows which
   installed from the release zip that the plugin manager does not list updates the same way it
   was installed: delete the `gatekeeper` folder and extract the new release. Restart Beekeeper.
 - **MCP server.** Without a pinned version, `npx` can pick up a newer release when your agent
-  next starts the server. With a pinned version, change it in your MCP config. Then restart
+  next starts the server. With a pinned version, change it in your MCP config, but only once
+  npm serves it: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the new
+  version number, prints it back. A release can show on GitHub a little before npm serves it,
+  so keep the old pin until then. If your MCP entry runs a
+  `gatekeeper-mcp-server` you installed globally, update that package instead. Then restart
   every agent session that uses Gatekeeper. They share the broker port, and the server of an
   old session keeps answering the plugin until it exits.
 - **Skills.** Run `npx skills update gatekeeper install-gatekeeper`. Naming them leaves your
@@ -142,18 +146,27 @@ Remove it with `npx skills remove update-gatekeeper`, adding `--global` for a gl
 
 ## Removing
 
-1. **MCP server.** `claude mcp get gatekeeper` shows the scope of the Claude Code entry. Remove
+1. **Export what you want to keep.** Do it first, while an agent session still runs
+   Gatekeeper: the export reads the history through the server. In the plugin's Audit Trail,
+   export each connection and period you need (the period starts at the last seven days), and
+   check the saved files before going on. They hold the decisions and their counts, never the
+   result rows.
+2. **MCP server.** `claude mcp get gatekeeper` shows the scope of the Claude Code entry. Remove
    it at that scope with `claude mcp remove gatekeeper --scope <scope>`. For Codex,
    `codex mcp remove gatekeeper` removes the entry in `~/.codex/config.toml`. For other
-   clients, and for any project entry, delete it from the config file that holds it. Run
-   `claude mcp get gatekeeper` again, since an entry in another scope can remain. Then close
-   every agent session that uses Gatekeeper.
-2. **Local state.** Deleting `~/.gatekeeper` removes the capability token and the request
-   history for good, kept results included. First export, from the plugin's Audit Trail, each
-   connection you want to keep a record of.
-3. **Plugin.** Uninstall Gatekeeper in Tools > Manage Plugins, or delete the `gatekeeper` folder
-   from the plugins folder.
-4. **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, adding `--global` for a
+   clients, and for a project entry, delete it from the config file that holds it. A project's
+   `.mcp.json` may be shared with your team through the repository: removing the entry there
+   removes it for them too. Check each client again, in each project where you used
+   Gatekeeper, since an entry in another scope or project can remain. Then close every agent
+   session that uses Gatekeeper.
+3. **Local state, optional.** Deleting `~/.gatekeeper` removes the capability token and the
+   request history for good, kept results included. If you set `GATEKEEPER_DB`, delete that
+   database too, with its `-wal` and `-shm` files.
+4. **Plugin.** If you gave a Custom evaluator a key, clear it first with **Remove key** in the
+   plugin's Auto mode settings. Revoke with its provider any key you created only for
+   Gatekeeper. Then uninstall Gatekeeper in Tools > Manage Plugins, or delete the `gatekeeper`
+   folder from the plugins folder.
+5. **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, adding `--global` for a
    global install. Add `update-gatekeeper` if an older install still has it.
 
 ## If the plugin never shows up

@@ -47,7 +47,7 @@ Elsewhere, or if that finds nothing, ask the human (Help > About in the app). If
 
 There is no service to install and nothing to start by hand. `npx` fetches and caches the server on first launch, and the agent's MCP client starts it when a session opens and stops it when the session ends.
 
-Look for an existing entry first, in every scope the client reads. If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Otherwise go to step 3.
+Look for an existing entry first, in every scope the client reads. If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. Otherwise go to step 3.
 
 **Claude Code** has its own command. `claude mcp get gatekeeper` shows an existing entry. If there is none:
 
@@ -65,7 +65,7 @@ codex mcp add gatekeeper -- npx -y @gldywn/gatekeeper-mcp-server
 
 It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekeeper` now shows it.
 
-**Clients without such a command** take one entry in a JSON file. Check both the global file and the project one for an existing entry, looking only at the server names. Read the file first, add the `gatekeeper` key, write it back, then read it again: it must still parse and every server that was there must still be there. Never replace the file. Other entries can hold tokens: never print or repeat them.
+**Clients without such a command** take one entry in a JSON file. Other entries in that file can hold tokens, so show as little of it as you can: check the global file and the project one for an existing entry by searching for `"gatekeeper"` rather than displaying them, and edit only around the `mcp` or `mcpServers` key. Add the `gatekeeper` key, then check that the file still parses and that the server names it held are all still there. Never replace the file, and never print or repeat another entry.
 
 - **OpenCode**: `opencode.json` or `opencode.jsonc` in `~/.config/opencode/` for every project, or at the project root for one. Keep the file's format and comments. OpenCode 2 also reads this shape; if the file already has `mcp.servers.gatekeeper`, that is an existing entry.
 
@@ -110,7 +110,7 @@ If it is missing, installing it is the human's step. Give them this command for 
 npx skills add Gldywn/gatekeeper -s gatekeeper -a <agent-id> -g
 ```
 
-`-g` installs it for the user rather than the project, and the CLI asks them to confirm. It needs Node 22.20 or newer. The skill becomes available to you after the restart in step 5; `npx skills list -g` shows it before that.
+`-g` installs it for the user rather than the project, and the CLI asks them to confirm. It needs Node 22.20 or newer. The skill becomes available to you after the restart in step 5: check it then.
 
 ## Step 4: the plugin, the human's step
 
@@ -169,5 +169,5 @@ Anything you were blocked on goes under the last heading with the exact command,
 
 These are the human's steps. Do not run them yourself: give the human the guide's section and answer their questions about it.
 
-- **Update**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#updating>. The plugin updates in Beekeeper's plugin manager, the MCP server at the next agent launch unless its version is pinned, and the skills through `npx skills update gatekeeper install-gatekeeper`. Every agent session that uses Gatekeeper restarts afterwards, since an old session's server keeps answering the plugin until it exits. The pairing survives an update.
-- **Remove**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#removing>. It deletes the local request history for good, so the human exports the Audit Trail of each connection they need first.
+- **Update**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#updating>. The plugin updates in Beekeeper's plugin manager, the MCP server through its MCP entry, and the skills through the skills CLI; the guide has the exact steps. Every agent session that uses Gatekeeper restarts afterwards. The pairing survives an update.
+- **Remove**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#removing>. Its first step, exporting the Audit Trail, needs an agent session that still runs Gatekeeper, so the human does it before anything else.
