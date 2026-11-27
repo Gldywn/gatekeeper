@@ -94,9 +94,9 @@ later launch can pick up a new release.
 npx skills add Gldywn/gatekeeper
 ```
 
-The CLI asks which agents to install for and whether to install globally. It works with Claude
-Code, Codex, Cursor and others. It offers two skills, `gatekeeper` (how to use the tools) and
-`install-gatekeeper`.
+The skills CLI needs Node 22.20 or later. It asks which agents to install for and whether to
+install globally. It works with Claude Code, Codex, Cursor and others. It offers two skills,
+`gatekeeper` (how to use the tools) and `install-gatekeeper`.
 
 ## 4. Pairing, once per machine
 
@@ -131,22 +131,30 @@ Each piece updates on its own. The plugin's Settings, under Version, shows which
   next starts the server. With a pinned version, change it in your MCP config. Then restart
   every agent session that uses Gatekeeper. They share the broker port, and the server of an
   old session keeps answering the plugin until it exits.
-- **Skills.** Run `npx skills update`.
+- **Skills.** Run `npx skills update gatekeeper install-gatekeeper`. Naming them leaves your
+  other skills alone.
 
 An update keeps the pairing. The plugin keeps its token in Beekeeper's storage, not in its
 folder.
 
+An older install may still have the `update-gatekeeper` skill, which is retired.
+Remove it with `npx skills remove update-gatekeeper`, adding `--global` for a global install.
+
 ## Removing
 
-- **Plugin.** Uninstall Gatekeeper in Tools > Manage Plugins, or delete the `gatekeeper` folder
-  from the plugins folder.
-- **MCP server.** Remove the `gatekeeper` entry from your agent with
-  `claude mcp remove gatekeeper --scope user` for Claude Code or `codex mcp remove gatekeeper`
-  for Codex. For other clients, delete it from the config file.
-- **Local state.** Delete `~/.gatekeeper`. It holds the capability token and the request
-  history.
-- **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, with `--global` for a global
-  install.
+1. **MCP server.** `claude mcp get gatekeeper` shows the scope of the Claude Code entry. Remove
+   it at that scope with `claude mcp remove gatekeeper --scope <scope>`. For Codex,
+   `codex mcp remove gatekeeper` removes the entry in `~/.codex/config.toml`. For other
+   clients, and for any project entry, delete it from the config file that holds it. Run
+   `claude mcp get gatekeeper` again, since an entry in another scope can remain. Then close
+   every agent session that uses Gatekeeper.
+2. **Local state.** Deleting `~/.gatekeeper` removes the capability token and the request
+   history for good, kept results included. First export, from the plugin's Audit Trail, each
+   connection you want to keep a record of.
+3. **Plugin.** Uninstall Gatekeeper in Tools > Manage Plugins, or delete the `gatekeeper` folder
+   from the plugins folder.
+4. **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, adding `--global` for a
+   global install. Add `update-gatekeeper` if an older install still has it.
 
 ## If the plugin never shows up
 

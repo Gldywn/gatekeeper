@@ -198,7 +198,7 @@ headings through absolute GitHub URLs.
   `communityDisabled = true` in the shipped config), with no switch in the app.
 - 5.4 and 5.5 read only `plugins.json`, so their plugin manager never lists Gatekeeper.
 
-`docs/INSTALL.md` and the `install-gatekeeper` skill cover each case.
+`docs/INSTALL.md` covers each case, and the `install-gatekeeper` skill points the user to it.
 
 ## From community plugin to official plugin
 

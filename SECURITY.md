@@ -302,7 +302,8 @@ itself is in neither the URL nor the prompt.
   connections and no SQL; GitHub receives the usual network and browser metadata (IP
   address, User-Agent, Origin). The plugin keeps only the release tag from the answer. No
   release asset or code is downloaded, nothing is installed, and Gatekeeper never updates
-  itself: updating stays a manual step. Dev builds skip the request.
+  itself. Beekeeper's plugin manager updates the plugin, and an MCP entry without a pinned
+  version lets `npx` fetch a newer server at the next agent launch. Dev builds skip the request.
 
 ## Data at rest and in flight
 
