@@ -1,6 +1,6 @@
 ---
 name: install-gatekeeper
-description: Install Gatekeeper end to end and leave it working for the agent you run in. You register the MCP server and check the companion gatekeeper skill; the human installs the Beekeeper Studio plugin and types the one-time pairing code, from the exact steps you give them. Use when someone asks to install, set up, finish setting up, update, uninstall or repair Gatekeeper, when the Gatekeeper MCP tools are missing or the server will not connect, or when the plugin has never been installed or paired.
+description: Install Gatekeeper end to end and leave it working for the agent you run in. You register the MCP server through the client's own command, or give the human the entry to paste, and check the companion gatekeeper skill; the human installs the Beekeeper Studio plugin and types the one-time pairing code, from the exact steps you give them. Use when someone asks to install, set up, finish setting up, update, uninstall or repair Gatekeeper, when the Gatekeeper MCP tools are missing or the server will not connect, or when the plugin has never been installed or paired.
 version: 1.0.0 # x-release-please-version
 ---
 
@@ -13,14 +13,14 @@ Installing it means putting four pieces in place on one machine. Do your part, v
 | Piece | What it is | Who does it |
 |---|---|---|
 | Beekeeper Studio plugin | The approval UI, running inside Beekeeper | The human, from Beekeeper's plugin manager |
-| MCP server | `@gldywn/gatekeeper-mcp-server`, launched by the agent's MCP client | You register it; its tools reach the agent in a fresh session |
+| MCP server | `@gldywn/gatekeeper-mcp-server`, launched by the agent's MCP client | You register it with the client's own command, or the human pastes the entry; its tools reach the agent in a fresh session |
 | `gatekeeper` skill | Teaches an agent to drive the tools well | You check it is there; the human adds it if it is missing |
 | Pairing | A 6-digit code that hands the plugin its capability token | The human types the code, once per machine |
 
 ## How to run this install
 
 - **Asked to update or remove Gatekeeper?** That is not an install. Go straight to [Updating and removing](#updating-and-removing) and stop there.
-- **Change only the agent's MCP client config.** Never download the plugin or a skill, never write into Beekeeper's folders or its config, never edit or delete anything under `~/.gatekeeper`. The plugin, updates and removal are steps for the human: tell them exactly what to do and let them do it.
+- **Change only the agent's MCP client config, and only through the client's own command.** A config held in a JSON file is the human's to edit: never open it yourself. Never download the plugin or a skill, never write into Beekeeper's folders or its config, never edit or delete anything under `~/.gatekeeper`. The plugin, updates and removal are steps for the human: tell them exactly what to do and let them do it.
 - **Never fake a step.** Every step below ends with a check. If the check fails or the step is blocked (no network, a sandbox, a refused permission), stop that step, keep going with the ones that do not depend on it, and record the blocked one for the handoff with the exact command and what success looks like.
 - **Never work around a refusal.** If the harness or the human declines a command, hand it over instead of rewording it.
 - **Install for the agent you are running in**, unless the human names another one. If you cannot tell which harness you are in, ask rather than assume; step 2 depends on the answer.
@@ -47,7 +47,7 @@ Elsewhere, or if that finds nothing, ask the human (Help > About in the app). If
 
 There is no service to install and nothing to start by hand. `npx` fetches and caches the server on first launch, and the agent's MCP client starts it when a session opens and stops it when the session ends.
 
-Look for an existing entry first, in every scope the client reads. If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. Otherwise go to step 3.
+Look for an existing entry first, in every scope the client reads (for a JSON file, the human looks). If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. Otherwise go to step 3.
 
 **Claude Code** has its own command. `claude mcp get gatekeeper` shows an existing entry. If there is none:
 
@@ -65,9 +65,9 @@ codex mcp add gatekeeper -- npx -y @gldywn/gatekeeper-mcp-server
 
 It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekeeper` now shows it.
 
-**Clients without such a command** take one entry in a JSON file. Other entries in that file can hold tokens, so show as little of it as you can: check the global file and the project one for an existing entry by searching for `"gatekeeper"` rather than displaying them, and edit only around the `mcp` or `mcpServers` key. Add the `gatekeeper` key, then check that the file still parses and that the server names it held are all still there. Never replace the file, and never print or repeat another entry.
+**Clients configured by a JSON file**, with no such command, are the human's to edit. Never open or edit that file yourself: other entries in it can hold tokens. Give the human the entry below for their client and the exact file path, and ask them to paste the `gatekeeper` key under the key shown, keeping every other entry, unless the file already has a `gatekeeper` entry. **Check:** the Gatekeeper tools are there after the restart in step 5.
 
-- **OpenCode**: `opencode.json` or `opencode.jsonc` in `~/.config/opencode/` for every project, or at the project root for one. Keep the file's format and comments. OpenCode 2 also reads this shape; if the file already has `mcp.servers.gatekeeper`, that is an existing entry.
+- **OpenCode**: `~/.config/opencode/opencode.json` (or `opencode.jsonc`) for every project, or `opencode.json` at the project root for one, under `mcp`. OpenCode 2 also reads this shape; an existing `mcp.servers.gatekeeper` counts as an entry.
 
   ```json
   {
@@ -81,7 +81,7 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
   }
   ```
 
-- **Cursor** (`~/.cursor/mcp.json` for every project, `.cursor/mcp.json` for one) and **anything else that reads a `.mcp.json`** at the project root:
+- **Cursor** (`~/.cursor/mcp.json` for every project, `.cursor/mcp.json` for one) and **anything else that reads a `.mcp.json`** at the project root, under `mcpServers`:
 
   ```json
   {
@@ -94,7 +94,7 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
   }
   ```
 
-**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`.
+**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. Pin only a version npm already serves: `npm view @gldywn/gatekeeper-mcp-server@<version> version` prints it back. A release can show on GitHub a little before npm serves it. `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`.
 
 Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
 

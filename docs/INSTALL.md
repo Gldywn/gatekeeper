@@ -85,7 +85,8 @@ For OpenCode, in `~/.config/opencode/opencode.json`:
 
 Any client that reads `.mcp.json` can use [`.mcp.json.example`](../.mcp.json.example) as is.
 `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx`. Pin a version
-(`@gldywn/gatekeeper-mcp-server@<version>`) if you want to control updates. Without a pin, a
+(`@gldywn/gatekeeper-mcp-server@<version>`) if you want to control updates, once npm serves it:
+`npm view @gldywn/gatekeeper-mcp-server@<version> version` prints it back. Without a pin, a
 later launch can pick up a new release.
 
 ## 3. The agent skill
@@ -125,14 +126,15 @@ Tools > Manage Plugins.
 Each piece updates on its own. The plugin's Settings, under Version, shows which side is behind.
 
 - **Plugin.** Update it in Beekeeper's plugin manager, Tools > Manage Plugins. A plugin
-  installed from the release zip that the plugin manager does not list updates the same way it
-  was installed: delete the `gatekeeper` folder and extract the new release. Restart Beekeeper.
+  installed from the release zip that the plugin manager does not list updates from the new
+  zip: extract it into a new folder, check that `manifest.json` sits directly in it, then
+  replace the `gatekeeper` folder with it. Restart Beekeeper.
 - **MCP server.** Without a pinned version, `npx` can pick up a newer release when your agent
   next starts the server. With a pinned version, change it in your MCP config, but only once
   npm serves it: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the new
   version number, prints it back. A release can show on GitHub a little before npm serves it,
-  so keep the old pin until then. If your MCP entry runs a
-  `gatekeeper-mcp-server` you installed globally, update that package instead. Then restart
+  so keep the old pin until then. If your MCP entry runs a `gatekeeper-mcp-server` you
+  installed globally, update that package instead. Then restart
   every agent session that uses Gatekeeper. They share the broker port, and the server of an
   old session keeps answering the plugin until it exits.
 - **Skills.** Run `npx skills update gatekeeper install-gatekeeper`. Naming them leaves your
@@ -151,8 +153,9 @@ Remove it with `npx skills remove update-gatekeeper`, adding `--global` for a gl
    export each connection and period you need (the period starts at the last seven days), and
    check the saved files before going on. They hold the decisions and their counts, never the
    result rows.
-2. **MCP server.** `claude mcp get gatekeeper` shows the scope of the Claude Code entry. Remove
-   it at that scope with `claude mcp remove gatekeeper --scope <scope>`. For Codex,
+2. **MCP server.** If the entry sets `GATEKEEPER_DB`, note that path first: step 3 needs it.
+   `claude mcp get gatekeeper` shows the scope of the Claude Code entry. Remove it at that
+   scope with `claude mcp remove gatekeeper --scope <scope>`. For Codex,
    `codex mcp remove gatekeeper` removes the entry in `~/.codex/config.toml`. For other
    clients, and for a project entry, delete it from the config file that holds it. A project's
    `.mcp.json` may be shared with your team through the repository: removing the entry there
@@ -162,10 +165,10 @@ Remove it with `npx skills remove update-gatekeeper`, adding `--global` for a gl
 3. **Local state, optional.** Deleting `~/.gatekeeper` removes the capability token and the
    request history for good, kept results included. If you set `GATEKEEPER_DB`, delete that
    database too, with its `-wal` and `-shm` files.
-4. **Plugin.** If you gave a Custom evaluator a key, clear it first with **Remove key** in the
-   plugin's Auto mode settings. Revoke with its provider any key you created only for
-   Gatekeeper. Then uninstall Gatekeeper in Tools > Manage Plugins, or delete the `gatekeeper`
-   folder from the plugins folder.
+4. **Plugin.** If you saved a key for a Custom server, clear it first with **Remove key** in
+   the plugin's Auto mode settings, for each Custom server URL you used. Revoke with its
+   provider any key you created only for Gatekeeper. Then uninstall Gatekeeper in
+   Tools > Manage Plugins, or delete the `gatekeeper` folder from the plugins folder.
 5. **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, adding `--global` for a
    global install. Add `update-gatekeeper` if an older install still has it.
 

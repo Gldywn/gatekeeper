@@ -78,7 +78,7 @@ Gatekeeper needs Beekeeper Studio 5.4 or later and Node 22 or later, and is deve
 npx skills add Gldywn/gatekeeper
 ```
 
-The `install-gatekeeper` skill registers the MCP server, checks the companion skill and walks you through pairing, after which your agent can propose queries. The skills CLI needs Node 22.20 or later.
+The `install-gatekeeper` skill registers the MCP server (or gives you the entry to paste when your agent has no command for it), checks the companion skill and walks you through pairing, after which your agent can propose queries. The skills CLI needs Node 22.20 or later.
 
 **3. Allow writes when you need them.** Beekeeper Studio 6.2 and later ticks **Read-Only** for every new plugin and then refuses any write it runs, so untick Read-Only for Gatekeeper in Tools > Manage Plugins before you use Write or Destructive mode.
 
