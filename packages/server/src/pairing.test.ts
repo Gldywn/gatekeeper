@@ -1,5 +1,14 @@
+import type { SpawnOptions } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { browserCommand, onDesktop, openInBrowser, pairingMessage, pairingUrl } from "./pairing.js";
+import {
+  browserCommand,
+  launcherEnv,
+  onDesktop,
+  openInBrowser,
+  ownerOnly,
+  pairingMessage,
+  pairingUrl,
+} from "./pairing.js";
 import { type PairingLimits, RequestStore } from "./store.js";
 
 const TTL = 5 * 60_000;
@@ -162,29 +171,24 @@ describe("the agent-facing notice", () => {
 });
 
 describe("opening the pairing page", () => {
-  it("uses each platform's standard opener", () => {
+  const desktop = { SystemRoot: "C:\\Windows" };
+  const ssh = { SSH_CONNECTION: "10.0.0.2 51000 10.0.0.1 22" };
+
+  it("uses each platform's opener, by absolute path where the system fixes one", () => {
     const url = pairingUrl();
-    expect(browserCommand(url, "darwin", true)).toEqual(["open", [url]]);
-    expect(browserCommand(url, "win32", true)).toEqual([
-      "rundll32",
+    expect(browserCommand(url, "darwin", desktop)).toEqual(["/usr/bin/open", [url]]);
+    expect(browserCommand(url, "win32", desktop)).toEqual([
+      "C:\\Windows\\System32\\rundll32.exe",
       ["url.dll,FileProtocolHandler", url],
     ]);
-    expect(browserCommand(url, "linux", true)).toEqual(["xdg-open", [url]]);
+    expect(browserCommand(url, "linux", { DISPLAY: ":0" })).toEqual(["xdg-open", [url]]);
   });
 
-  it("opens nothing off a desktop session", () => {
-    for (const platform of ["darwin", "win32", "linux"]) {
-      expect(browserCommand(pairingUrl(), platform, false), platform).toBeNull();
-    }
-  });
-
-  it("counts an SSH login as no desktop, and needs a display elsewhere", () => {
-    expect(onDesktop("darwin", {})).toBe(true);
-    expect(onDesktop("darwin", { SSH_CONNECTION: "10.0.0.2 51000 10.0.0.1 22" })).toBe(false);
-    expect(onDesktop("win32", { SSH_CONNECTION: "10.0.0.2 51000 10.0.0.1 22" })).toBe(false);
-    expect(onDesktop("linux", {})).toBe(false);
+  it("opens nothing over SSH on macOS and Windows, or without a display elsewhere", () => {
+    expect(browserCommand(pairingUrl(), "darwin", ssh)).toBeNull();
+    expect(browserCommand(pairingUrl(), "win32", ssh)).toBeNull();
+    expect(browserCommand(pairingUrl(), "linux", {})).toBeNull();
     expect(onDesktop("linux", { WAYLAND_DISPLAY: "wayland-0" })).toBe(true);
-    expect(onDesktop("linux", { DISPLAY: ":0" })).toBe(true);
   });
 
   it("opens nothing but this server's own pairing page", () => {
@@ -195,11 +199,67 @@ describe("opening the pairing page", () => {
       "file:///etc/passwd",
       "not a url",
     ]) {
-      expect(browserCommand(url, "darwin", true), url).toBeNull();
+      expect(browserCommand(url, "darwin", desktop), url).toBeNull();
     }
   });
 
-  it("returns quietly when there is nothing to open", () => {
-    expect(() => openInBrowser("https://example.com/pair")).not.toThrow();
+  it("hands the browser a desktop environment, none of the server's credentials", () => {
+    const vars = {
+      PATH: "/usr/bin",
+      HOME: "/home/a",
+      DISPLAY: ":0",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+      GATEKEEPER_TOKEN: "t",
+      PROVIDER_API_KEY: "k",
+      NODE_OPTIONS: "--require x",
+    };
+    expect(launcherEnv(vars)).toEqual({
+      PATH: "/usr/bin",
+      HOME: "/home/a",
+      DISPLAY: ":0",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+    });
+  });
+
+  it("launches detached with no stdio, since stdout is the MCP channel", () => {
+    const calls: { command: string; args: string[]; options: SpawnOptions }[] = [];
+    const launch = (command: string, args: string[], options: SpawnOptions) => {
+      calls.push({ command, args, options });
+      return { on: () => undefined, unref: () => undefined };
+    };
+    const vars = { HOME: "/Users/a", GATEKEEPER_TOKEN: "t" };
+    expect(openInBrowser(pairingUrl(), { platform: "darwin", vars, launch })).toBe(true);
+    expect(calls).toEqual([
+      {
+        command: "/usr/bin/open",
+        args: [pairingUrl()],
+        options: { stdio: "ignore", detached: true, windowsHide: true, env: { HOME: "/Users/a" } },
+      },
+    ]);
+  });
+
+  it("reports no launch, and stays quiet, when it cannot or may not open", () => {
+    let launched = 0;
+    const launch = () => {
+      launched++;
+      throw new Error("spawn EACCES");
+    };
+    expect(openInBrowser(pairingUrl(), { platform: "darwin", vars: {}, launch })).toBe(true);
+    expect(openInBrowser(pairingUrl(), { platform: "linux", vars: {}, launch })).toBe(false);
+    expect(
+      openInBrowser("https://example.com/pair", { platform: "darwin", vars: {}, launch }),
+    ).toBe(false);
+    expect(launched).toBe(1);
+  });
+
+  it("opens only from the process that owns the broker port", () => {
+    const urls: string[] = [];
+    const open = (url: string) => {
+      urls.push(url);
+      return true;
+    };
+    expect(ownerOnly(() => false, open)(pairingUrl())).toBe(false);
+    expect(ownerOnly(() => true, open)(pairingUrl())).toBe(true);
+    expect(urls).toEqual([pairingUrl()]);
   });
 });

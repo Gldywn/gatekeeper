@@ -184,7 +184,7 @@ export const SERVER_INSTRUCTIONS =
 export function createMcpServer(
   store: RequestStore,
   notifier?: Notifier,
-  openPage?: (url: string) => void,
+  openPage?: (url: string) => boolean,
 ): { server: McpServer; sessionId: string } {
   // One stdio client per process; this identifies its request ownership.
   const sessionId = `sess_${randomBytes(9).toString("hex")}`;

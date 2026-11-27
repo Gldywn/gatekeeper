@@ -260,7 +260,7 @@ That token protects the broker from *other users* and from remote callers. It do
 create a boundary between the agent and the gate when both run as the **same OS user**: any
 process running as that user can read the token file and call the broker. Such a process
 could read other sessions' proposals and the audit feed (which carries raw SQL), post
-fabricated results, or spoof the connection snapshot. Only the plugin executes SQL, after
+fabricated results, spoof the connection snapshot, or read the live pairing code. Only the plugin executes SQL, after
 human approval or an active Auto mode decision. A same-user process can also spoof broker
 evaluation replies; Auto mode does not establish a new same-user security boundary. If you need the agent and
 the gate isolated, run them under different OS users. Hardening this into a separate
@@ -282,20 +282,32 @@ on the one channel a page cannot observe, the human's eyes.
   Its defence is the code, the attempt cap and the budget; it is deliberately the only
   unauthenticated route that returns anything secret, and it returns it once.
 
-The code reaches the human only through that page, never through the agent: it is in no tool
-result, no prompt and no URL, so it never enters the agent's context or its model provider's
-logs. A Gatekeeper call made while unpaired fails with the page's URL, since harnesses funnel
-MCP stderr into logs nobody reads and a tool result is the one channel that surfaces
-everywhere. Two ways put the page in front of the human, once per code:
+The server never sends the code to the agent: it is in no tool result, no prompt, no URL and
+no log line, so it does not enter the agent's context or its model provider's logs. A
+Gatekeeper call made while unpaired fails with the page's URL, since harnesses funnel MCP
+stderr into logs nobody reads and a tool result is the one channel that surfaces everywhere.
+The agent is told to give the human that link and never to fetch the page. That is an
+instruction, not a boundary: the page needs no token and the store keeps the live code, so an
+agent running as the same OS user can still read it (see
+[Same-user trust boundary](#same-user-trust-boundary)). Two ways put the page in front of the
+human:
 
-- **URL-mode elicitation**, on clients that advertise it: the client asks the human before
-  opening the page, as the MCP spec intends for an exchange that must not pass through the
-  client. A declined, failed or unanswered prompt leaves the human with the link only.
-- **The default browser**, on clients that do not: the server that owns the broker port opens
-  its own `http://127.0.0.1:<port>/pair` with the platform's opener (`open`, `xdg-open`,
-  `rundll32`), and nothing else. It skips this over SSH on macOS and Windows and without a
-  display elsewhere, and a failure is silent because the tool result carries the link. A
-  server that does not own the port opens nothing: another program could hold it.
+- **URL-mode elicitation**, on clients that advertise it, once per code: the client asks the
+  human before opening the page, as the MCP spec intends for an exchange that must not pass
+  through the client. A declined, failed or unanswered prompt leaves the human with the link
+  only, and never a tab opened by the server.
+- **The default browser**, on clients that do not, at most once per server process: the server
+  that owns the broker port opens its own `http://127.0.0.1:<port>/pair` and nothing else, with
+  the system's opener (`/usr/bin/open`, `rundll32.exe` from the Windows system folder,
+  `xdg-open`), detached, with no stdio and an environment cut down to what a desktop session
+  needs, so the browser inherits none of the server's credentials. It is skipped over SSH on
+  macOS and Windows and without a display elsewhere; both checks read variables an MCP client
+  may not forward, so they are best effort. A failure is silent because the tool result
+  carries the link. A server that does not own the port opens nothing: another program could
+  hold it.
+
+The plugin trusts whatever answers on the broker port. Gatekeeper assumes a machine where no
+other OS user takes that port first.
 
 ## Network
 

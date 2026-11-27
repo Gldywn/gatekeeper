@@ -192,9 +192,14 @@ describe("pairing", () => {
   let store: RequestStore;
   let paired: Client;
   let opened: string[];
+  // Whether this process may open a tab yet, as the broker owner may only after a failover.
+  let canOpen: boolean;
 
   async function connect(options?: ConstructorParameters<typeof Client>[1]): Promise<Client> {
-    const { server } = createMcpServer(store, undefined, (url) => opened.push(url));
+    const { server } = createMcpServer(store, undefined, (url) => {
+      if (canOpen) opened.push(url);
+      return canOpen;
+    });
     const connected = new Client({ name: "test-harness", version: "0" }, options);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverSide), connected.connect(clientSide)]);
@@ -204,6 +209,7 @@ describe("pairing", () => {
   beforeEach(() => {
     store = new RequestStore();
     opened = [];
+    canOpen = true;
   });
 
   afterEach(async () => {
@@ -233,12 +239,6 @@ describe("pairing", () => {
         expect(text(result), name).not.toContain("pairing_code");
         expect(text(result), name).not.toContain(liveCode());
       }
-    });
-
-    it("shows the same code across calls, so the human can finish typing it", async () => {
-      const first = text(await paired.callTool({ name: "poll_results", arguments: {} }));
-      const second = text(await paired.callTool({ name: "poll_results", arguments: {} }));
-      expect(first).toBe(second);
     });
 
     it("gets out of the way once a plugin has paired", async () => {
@@ -318,7 +318,7 @@ describe("pairing", () => {
   });
 
   describe("opening the page", () => {
-    it("opens it once per code for a client without elicitation", async () => {
+    it("opens one tab per process, on the first unpaired call", async () => {
       let clock = 1_000_000;
       store.close();
       store = new RequestStore({ now: () => clock });
@@ -328,10 +328,22 @@ describe("pairing", () => {
       await paired.callTool({ name: "poll_results", arguments: {} });
       expect(opened).toEqual([pairingUrl()]);
 
-      // A new code means a page the human has not seen yet.
+      // A later code reaches the human through the link; another tab would only be noise.
       clock += PAIRING_CODE_TTL_MS + 1;
+      const later = await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(text(later)).toContain(pairingUrl());
+      expect(opened).toHaveLength(1);
+    });
+
+    it("keeps its tab for when the process can open one, after a failover", async () => {
+      canOpen = false;
+      paired = await connect();
       await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toHaveLength(2);
+      expect(opened).toEqual([]);
+
+      canOpen = true;
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(opened).toEqual([pairingUrl()]);
     });
 
     it("opens it for a client whose elicitation is form-only", async () => {

@@ -105,7 +105,7 @@ install globally. It works with Claude Code, Codex, Cursor and others. It offers
 Start your agent and ask it for anything that needs the database. Until the plugin is paired,
 Gatekeeper sends you to its pairing page: your agent gives you the link, and the page may open
 in your browser on its own. Type the 6-digit code from that page into the plugin
-(Tools > Gatekeeper). The code never passes through your agent. The code is single-use and lasts about five minutes. While the plugin is
+(Tools > Gatekeeper). The code is single-use and lasts about five minutes. While the plugin is
 unpaired and your agent has started the server, `http://127.0.0.1:9999/pair` shows the current
 code.
 

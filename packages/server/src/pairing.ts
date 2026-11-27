@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type SpawnOptions, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
@@ -50,25 +50,9 @@ function isPairingPage(url: string): boolean {
   }
 }
 
-export function browserCommand(
-  url: string,
-  platform: string,
-  desktop: boolean,
-): [string, string[]] | null {
-  if (!desktop || !isPairingPage(url)) {
-    return null;
-  }
-  if (platform === "darwin") {
-    return ["open", [url]];
-  }
-  if (platform === "win32") {
-    return ["rundll32", ["url.dll,FileProtocolHandler", url]];
-  }
-  return ["xdg-open", [url]];
-}
-
 // Over SSH a macOS or Windows opener lands on a screen the human is not looking at. Elsewhere,
 // without a display, xdg-open can fall back to a terminal browser that would hang detached.
+// Best effort: both read variables an MCP client may not forward to the server.
 export function onDesktop(platform: string, vars: NodeJS.ProcessEnv): boolean {
   if (platform === "darwin" || platform === "win32") {
     return !vars.SSH_CONNECTION;
@@ -76,22 +60,75 @@ export function onDesktop(platform: string, vars: NodeJS.ProcessEnv): boolean {
   return Boolean(vars.DISPLAY || vars.WAYLAND_DISPLAY);
 }
 
-// stdout is the MCP channel, so the child inherits nothing; a missing opener or a sandbox
-// refusal is silent because the tool result still carries the link.
-export function openInBrowser(url: string): void {
-  const command = browserCommand(url, process.platform, onDesktop(process.platform, process.env));
+// Absolute where the system fixes the path: a bare name resolves through the working
+// directory on Windows, which is the agent's project.
+export function browserCommand(
+  url: string,
+  platform: string,
+  vars: NodeJS.ProcessEnv,
+): [string, string[]] | null {
+  if (!onDesktop(platform, vars) || !isPairingPage(url)) {
+    return null;
+  }
+  if (platform === "darwin") {
+    return ["/usr/bin/open", [url]];
+  }
+  if (platform === "win32") {
+    const root = vars.SystemRoot ?? vars.SYSTEMROOT ?? "C:\\Windows";
+    return [`${root}\\System32\\rundll32.exe`, ["url.dll,FileProtocolHandler", url]];
+  }
+  return ["xdg-open", [url]];
+}
+
+// A browser started by the opener keeps its environment for its whole life, so it gets what a
+// desktop session needs and none of the MCP server's credentials.
+const LAUNCHER_VARS =
+  /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TMPDIR|TEMP|TMP|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|SYSTEMROOT|WINDIR|USERPROFILE)$/i;
+
+export function launcherEnv(vars: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(vars).filter(([name]) => LAUNCHER_VARS.test(name)));
+}
+
+export interface OpenerDeps {
+  platform: string;
+  vars: NodeJS.ProcessEnv;
+  launch: (
+    command: string,
+    args: string[],
+    options: SpawnOptions,
+  ) => { on(event: "error", listener: () => void): unknown; unref(): void };
+}
+
+const SYSTEM: OpenerDeps = { platform: process.platform, vars: process.env, launch: spawn };
+
+// False when nothing was launched, so the caller can try again for the same code later. stdio
+// stays closed because stdout is the MCP channel; a launch failure is silent because the tool
+// result still carries the link.
+export function openInBrowser(url: string, deps: OpenerDeps = SYSTEM): boolean {
+  const command = browserCommand(url, deps.platform, deps.vars);
   if (!command) {
-    return;
+    return false;
   }
   try {
-    const child = spawn(command[0], command[1], {
+    const child = deps.launch(command[0], command[1], {
       stdio: "ignore",
       detached: true,
       windowsHide: true,
+      env: launcherEnv(deps.vars),
     });
     child.on("error", () => {});
     child.unref();
   } catch {}
+  return true;
+}
+
+// Only the broker owner knows the pairing URL is its own page: a non-owner's port can be held
+// by any program, and a socket-bound broker serves no URL at all.
+export function ownerOnly(
+  owns: () => boolean,
+  open: (url: string) => boolean,
+): (url: string) => boolean {
+  return (url) => owns() && open(url);
 }
 
 // Every tool is gated on this: an agent that cannot reach a human's approval queue has
@@ -99,14 +136,16 @@ export function openInBrowser(url: string): void {
 export function createPairingGuard(
   store: RequestStore,
   server: Server,
-  openPage: (url: string) => void = () => {},
+  openPage: (url: string) => boolean = () => false,
 ) {
   // URL mode is the spec's answer for a page that must not pass through the client, but
   // support is uneven, so a client that refuses it is dropped for the rest of the process.
   let urlMode = true;
-  // At most one prompt or one browser tab per code: an agent retrying a failed tool would
-  // otherwise raise a fresh one on every attempt. Keyed with the expiry, since six digits recur.
+  // At most one prompt per code: an agent retrying a failed tool would otherwise raise a fresh
+  // one on every attempt. Keyed with the expiry, since six digits recur.
   let offeredFor: string | null = null;
+  // One tab per process: later codes reach the human through the link and the page's reload.
+  let tabOpened = false;
 
   async function elicit(): Promise<void> {
     const controller = new AbortController();
@@ -149,25 +188,20 @@ export function createPairingGuard(
       }
       const issued = store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS);
       const key = issued && `${issued.code}@${issued.expiresAt}`;
-      if (key && key !== offeredFor) {
-        // Claimed before the await, so a concurrent call neither prompts nor opens a tab.
-        offeredFor = key;
-        // A client that advertises URL mode owns the navigation, with the human's consent: a
-        // decline, a timeout or an error there never turns into a tab opened behind its back.
-        if (server.getClientCapabilities()?.elicitation?.url) {
-          if (urlMode) {
-            try {
-              await elicit();
-            } catch {
-              urlMode = false;
-            }
-            if (store.pairedAt() !== null) {
-              return null;
-            }
+      // A client that advertises URL mode owns the navigation, with the human's consent: a
+      // decline, a timeout or an error there never turns into a tab opened behind its back.
+      if (server.getClientCapabilities()?.elicitation?.url) {
+        if (key && key !== offeredFor && urlMode) {
+          // Claimed before the await, so a concurrent call does not prompt a second time.
+          offeredFor = key;
+          await elicit();
+          if (store.pairedAt() !== null) {
+            return null;
           }
-        } else {
-          openPage(pairingUrl());
         }
+      } else if (key && !tabOpened) {
+        // Spent only on a real launch, so a process that becomes the broker owner later can.
+        tabOpened = openPage(pairingUrl());
       }
       return {
         content: [
