@@ -1,6 +1,6 @@
 import type { ActivityEntry, Proposal } from "@gatekeeper/shared";
 import { ResultArchive } from "../src/archive";
-import { activity, keptResults, proposals, roster, scenario } from "./fixtures";
+import { activity, keptResults, PAIRING_CODE, proposals, roster, scenario } from "./fixtures";
 
 // The broker the plugin polls, answered in memory. Installed before the app boots; a request to
 // any other origin, or to a route this table does not know, fails loudly and never reaches the
@@ -73,6 +73,14 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
     return payload ? json({ payload }) : json({ error: "not found" }, 404);
   }
   if (method === "GET" && path === "/pair/status") return json({ ok: true });
+  // The real exchange's answers, so the pairing screen (paired=0) takes PAIRING_CODE.
+  if (method === "POST" && path === "/pair/exchange") {
+    const code = typeof body.code === "string" ? body.code : "";
+    if (!/^\d{6}$/.test(code)) return json({ error: "the pairing code is six digits" }, 400);
+    return code === PAIRING_CODE
+      ? json({ token: "preview-token" })
+      : json({ error: "wrong code" }, 401);
+  }
   if (method === "POST" && path === "/lease/renew") {
     return json({ leaseExpiresAt: Date.now() + 30_000 });
   }

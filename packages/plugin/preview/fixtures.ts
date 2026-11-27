@@ -22,7 +22,11 @@ export const scenario = {
   delay: num("delay", 400),
   // 0 empties the Audit Trail, to see its empty state; history=0 alone keeps the older days.
   audit: num("audit", 1),
+  // 0 opens on the pairing screen, which takes PAIRING_CODE.
+  paired: num("paired", 1),
 };
+
+export const PAIRING_CODE = "482913";
 
 export const NOW = Date.now();
 const MIN = 60_000;
