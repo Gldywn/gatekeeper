@@ -1482,8 +1482,8 @@ export class Gatekeeper {
         <div class="standby-card">
           <span class="standby-ico">${keyIcon}</span>
           <h1>Enter the pairing code</h1>
-          <p>Your agent shows a 6-digit code the first time it reaches for Gatekeeper. Type it here to
-            connect this tab to it.</p>
+          <p>The first time your agent reaches for Gatekeeper, it points you to a page with a 6-digit
+            code. Type it here to connect this tab to it.</p>
           <div class="pair-row">
             <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000"
               autocomplete="one-time-code" spellcheck="false" aria-label="Pairing code" />

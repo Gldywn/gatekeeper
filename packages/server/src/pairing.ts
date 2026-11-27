@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
@@ -21,16 +22,10 @@ export function pairingUrl(): string {
   return `http://${BROKER_HOST}:${brokerPort()}/pair`;
 }
 
-// Harnesses funnel MCP stderr into log files nobody reads, so a tool result is the only
-// channel that reaches the human everywhere. Handed a mere description of the state, an
-// agent debugs it and retries in a loop, so this orders rather than informs.
-export function pairingMessage(code: string | null): string {
-  const enter = "type it into the Gatekeeper tab in Beekeeper Studio (Tools menu)";
-  const hold =
-    "Nothing runs until they do. This is the normal unpaired state, not a fault in your call or in any code, so do not investigate it, and do not call this tool again until the human confirms they have entered the code.";
-  return code
-    ? `PAIRING REQUIRED. Stop and ask the human, in your reply, to ${enter}: ${code}. ${hold} The code lasts about five minutes; ${pairingUrl()} shows the current one.`
-    : `PAIRING REQUIRED. Stop and ask the human, in your reply, to open ${pairingUrl()}, read the 6-digit code shown there, and ${enter}. ${hold}`;
+// The page, never the code: the code reaches the human's eyes without passing through the
+// agent or its provider. An agent told only the state debugs and retries, so this orders.
+export function pairingMessage(): string {
+  return `PAIRING REQUIRED. Stop and ask the human, in your reply, to open ${pairingUrl()} (it may already be open in their browser), read the 6-digit code shown there, and type it into the Gatekeeper tab in Beekeeper Studio (Tools menu). Give them only that link: never open the page or fetch it yourself. Nothing runs until they do. This is the normal unpaired state, not a fault in your call or in any code, so do not investigate it, and do not call this tool again until the human confirms they have entered the code.`;
 }
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -45,17 +40,73 @@ async function pairedWithin(store: RequestStore, deadline: number): Promise<bool
   return false;
 }
 
+// The opener is handed nothing but this server's own pairing page on loopback.
+function isPairingPage(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return url === pairingUrl() && parsed.protocol === "http:" && parsed.hostname === BROKER_HOST;
+  } catch {
+    return false;
+  }
+}
+
+export function browserCommand(
+  url: string,
+  platform: string,
+  desktop: boolean,
+): [string, string[]] | null {
+  if (!desktop || !isPairingPage(url)) {
+    return null;
+  }
+  if (platform === "darwin") {
+    return ["open", [url]];
+  }
+  if (platform === "win32") {
+    return ["rundll32", ["url.dll,FileProtocolHandler", url]];
+  }
+  return ["xdg-open", [url]];
+}
+
+// Over SSH a macOS or Windows opener lands on a screen the human is not looking at. Elsewhere,
+// without a display, xdg-open can fall back to a terminal browser that would hang detached.
+export function onDesktop(platform: string, vars: NodeJS.ProcessEnv): boolean {
+  if (platform === "darwin" || platform === "win32") {
+    return !vars.SSH_CONNECTION;
+  }
+  return Boolean(vars.DISPLAY || vars.WAYLAND_DISPLAY);
+}
+
+// stdout is the MCP channel, so the child inherits nothing; a missing opener or a sandbox
+// refusal is silent because the tool result still carries the link.
+export function openInBrowser(url: string): void {
+  const command = browserCommand(url, process.platform, onDesktop(process.platform, process.env));
+  if (!command) {
+    return;
+  }
+  try {
+    const child = spawn(command[0], command[1], {
+      stdio: "ignore",
+      detached: true,
+      windowsHide: true,
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch {}
+}
+
 // Every tool is gated on this: an agent that cannot reach a human's approval queue has
-// nothing useful to do, and failing on the first call is what surfaces the code.
-export function createPairingGuard(store: RequestStore, server: Server) {
-  // URL mode is the spec's answer for a secret that must not pass through the client, but
-  // support is uneven, so a client that refuses it is dropped for the rest of the process
-  // and the tool result carries the code on its own.
+// nothing useful to do, and failing on the first call is what sends the human to the page.
+export function createPairingGuard(
+  store: RequestStore,
+  server: Server,
+  openPage: (url: string) => void = () => {},
+) {
+  // URL mode is the spec's answer for a page that must not pass through the client, but
+  // support is uneven, so a client that refuses it is dropped for the rest of the process.
   let urlMode = true;
-  let asking = false;
-  // At most one prompt per code: an agent retrying a failed tool would otherwise pop a
-  // fresh one, and hold its call open, on every attempt.
-  let askedFor: string | null = null;
+  // At most one prompt or one browser tab per code: an agent retrying a failed tool would
+  // otherwise raise a fresh one on every attempt. Keyed with the expiry, since six digits recur.
+  let offeredFor: string | null = null;
 
   async function elicit(): Promise<void> {
     const controller = new AbortController();
@@ -97,19 +148,25 @@ export function createPairingGuard(store: RequestStore, server: Server) {
         return null;
       }
       const issued = store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS);
-      const unasked = issued !== null && issued.code !== askedFor;
-      if (urlMode && unasked && !asking && server.getClientCapabilities()?.elicitation) {
-        asking = true;
-        askedFor = issued.code;
-        try {
-          await elicit();
-        } catch {
-          urlMode = false;
-        } finally {
-          asking = false;
-        }
-        if (store.pairedAt() !== null) {
-          return null;
+      const key = issued && `${issued.code}@${issued.expiresAt}`;
+      if (key && key !== offeredFor) {
+        // Claimed before the await, so a concurrent call neither prompts nor opens a tab.
+        offeredFor = key;
+        // A client that advertises URL mode owns the navigation, with the human's consent: a
+        // decline, a timeout or an error there never turns into a tab opened behind its back.
+        if (server.getClientCapabilities()?.elicitation?.url) {
+          if (urlMode) {
+            try {
+              await elicit();
+            } catch {
+              urlMode = false;
+            }
+            if (store.pairedAt() !== null) {
+              return null;
+            }
+          }
+        } else {
+          openPage(pairingUrl());
         }
       }
       return {
@@ -120,8 +177,7 @@ export function createPairingGuard(store: RequestStore, server: Server) {
               {
                 error: {
                   code: "NOT_PAIRED",
-                  message: pairingMessage(issued?.code ?? null),
-                  pairing_code: issued?.code,
+                  message: pairingMessage(),
                   pairing_url: pairingUrl(),
                 },
               },

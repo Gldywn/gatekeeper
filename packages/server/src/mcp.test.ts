@@ -191,9 +191,10 @@ const CALLS: Record<string, Record<string, unknown>> = {
 describe("pairing", () => {
   let store: RequestStore;
   let paired: Client;
+  let opened: string[];
 
   async function connect(options?: ConstructorParameters<typeof Client>[1]): Promise<Client> {
-    const { server } = createMcpServer(store);
+    const { server } = createMcpServer(store, undefined, (url) => opened.push(url));
     const connected = new Client({ name: "test-harness", version: "0" }, options);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverSide), connected.connect(clientSide)]);
@@ -202,12 +203,16 @@ describe("pairing", () => {
 
   beforeEach(() => {
     store = new RequestStore();
+    opened = [];
   });
 
   afterEach(async () => {
     await paired?.close();
     store.close();
   });
+
+  // The live code, read the way the plugin's page does, to prove it is absent elsewhere.
+  const liveCode = () => store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS)?.code ?? "";
 
   describe("the gate", () => {
     beforeEach(async () => {
@@ -219,12 +224,14 @@ describe("pairing", () => {
       expect(registered.map((t) => t.name).sort()).toEqual(Object.keys(CALLS).sort());
     });
 
-    it("fails every tool with the code while nothing has ever paired", async () => {
+    it("fails every tool with the page, never the code, while nothing has ever paired", async () => {
       for (const [name, args] of Object.entries(CALLS)) {
         const result = await paired.callTool({ name, arguments: args });
         expect(result.isError, name).toBe(true);
         expect(text(result), name).toContain("NOT_PAIRED");
-        expect(text(result), name).toMatch(/"pairing_code": "\d{6}"/);
+        expect(text(result), name).toContain(`"pairing_url": "${pairingUrl()}"`);
+        expect(text(result), name).not.toContain("pairing_code");
+        expect(text(result), name).not.toContain(liveCode());
       }
     });
 
@@ -262,13 +269,26 @@ describe("pairing", () => {
       expect(JSON.stringify(seen[0])).not.toContain(code);
     });
 
-    it("falls back to the code in the tool result when the human declines", async () => {
+    it("keeps a declined prompt declined: the link in the result, no browser tab", async () => {
       paired = await connect({ capabilities: { elicitation: { url: {} } } });
       paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "decline" }));
 
       const result = await paired.callTool({ name: "poll_results", arguments: {} });
       expect(result.isError).toBe(true);
-      expect(text(result)).toMatch(/"pairing_code": "\d{6}"/);
+      expect(text(result)).toContain(pairingUrl());
+      expect(text(result)).not.toContain(liveCode());
+      expect(opened).toEqual([]);
+    });
+
+    it("never opens a tab behind a client that owns the prompt, even when it fails", async () => {
+      paired = await connect({ capabilities: { elicitation: { url: {} } } });
+      paired.setRequestHandler(ElicitRequestSchema, () => {
+        throw new Error("the prompt could not be shown");
+      });
+
+      const result = await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(text(result)).toContain(pairingUrl());
+      expect(opened).toEqual([]);
     });
 
     it("asks once per code, so a retrying agent does not pop a prompt each time", async () => {
@@ -293,7 +313,51 @@ describe("pairing", () => {
       ).toThrow();
       const result = await paired.callTool({ name: "poll_results", arguments: {} });
       expect(result.isError).toBe(true);
-      expect(text(result)).toMatch(/"pairing_code": "\d{6}"/);
+      expect(text(result)).toContain(pairingUrl());
+    });
+  });
+
+  describe("opening the page", () => {
+    it("opens it once per code for a client without elicitation", async () => {
+      let clock = 1_000_000;
+      store.close();
+      store = new RequestStore({ now: () => clock });
+      paired = await connect();
+
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(opened).toEqual([pairingUrl()]);
+
+      // A new code means a page the human has not seen yet.
+      clock += PAIRING_CODE_TTL_MS + 1;
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(opened).toHaveLength(2);
+    });
+
+    it("opens it for a client whose elicitation is form-only", async () => {
+      paired = await connect({ capabilities: { elicitation: { form: {} } } });
+      paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "cancel" }));
+
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(opened).toEqual([pairingUrl()]);
+    });
+
+    it("leaves it to an elicitation the client accepted", async () => {
+      paired = await connect({ capabilities: { elicitation: { url: {} } } });
+      paired.setRequestHandler(ElicitRequestSchema, () => {
+        store.markPaired();
+        return { action: "accept" };
+      });
+
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(opened).toEqual([]);
+    });
+
+    it("opens nothing once a plugin has paired", async () => {
+      store.markPaired();
+      paired = await connect();
+      await paired.callTool({ name: "poll_results", arguments: {} });
+      expect(opened).toEqual([]);
     });
   });
 });

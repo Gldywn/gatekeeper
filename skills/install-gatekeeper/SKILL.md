@@ -15,7 +15,7 @@ Installing it means putting four pieces in place on one machine. Do your part, v
 | Beekeeper Studio plugin | The approval UI, running inside Beekeeper | The human, from Beekeeper's plugin manager |
 | MCP server | `@gldywn/gatekeeper-mcp-server`, launched by the agent's MCP client | You register it with the client's own command, or the human pastes the entry; its tools reach the agent in a fresh session |
 | `gatekeeper` skill | Teaches an agent to drive the tools well | You check it is there; the human adds it if it is missing |
-| Pairing | A 6-digit code that hands the plugin its capability token | The human types the code, once per machine |
+| Pairing | A 6-digit code that hands the plugin its capability token | The human reads it on the pairing page and types it, once per machine |
 
 ## How to run this install
 
@@ -127,7 +127,7 @@ On 6.2 and later, Beekeeper also keeps a **Read-Only** box per plugin in Tools >
 
 The agent session must restart: the MCP client only spawns the server when a session opens, so in this session the Gatekeeper tools do not exist yet, whatever the config says.
 
-Then pairing, which is a one-off per machine. In the new session, call any Gatekeeper tool (`get_connection_info` is the cheapest) or ask for something that needs the database. Until the plugin is paired, every tool answers with a 6-digit code. Give that code to the human and ask them to type it into the Gatekeeper tab in Beekeeper. It is single use, lasts about five minutes, and `http://127.0.0.1:9999/pair` always shows the current one. **Do not open that page yourself**: the code has to cross a channel a web page cannot observe, which is exactly what makes the pairing safe, and the human reading it with their own eyes is the point.
+Then pairing, which is a one-off per machine. In the new session, call any Gatekeeper tool (`get_connection_info` is the cheapest) or ask for something that needs the database. Until the plugin is paired, every tool answers with a link to the pairing page, which may already be open in their browser. Give the human that link and ask them to type the 6-digit code shown there into the Gatekeeper tab in Beekeeper. The code is single use and lasts about five minutes; the page always shows the current one. **Never open or fetch that page yourself**: the code goes from the page to the human's eyes, never through you, which is what makes the pairing safe.
 
 Nothing answers on port 9999 until an agent has started the server at least once, so the order matters: open the plugin before that and it says so, rather than showing a pairing field it cannot honour.
 
@@ -157,7 +157,7 @@ Your turn, in this order
    Then open Tools > Manage Plugins > Browse, find Gatekeeper and click Install.
 2. Open Tools > Gatekeeper. The tab should appear (restart Beekeeper once if it does not).
 3. Restart this agent session.
-4. Say "finish the Gatekeeper pairing" and I will get you the 6-digit code.
+4. Say "finish the Gatekeeper pairing" and I will give you the pairing link.
 
 I could not do
 - Nothing.

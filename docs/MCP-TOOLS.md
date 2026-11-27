@@ -1,8 +1,8 @@
 # MCP tools
 
 The tools `@gldywn/gatekeeper-mcp-server` exposes to any MCP client. Every one of them is
-gated on pairing: until the plugin is paired, each call fails with the 6-digit pairing code
-instead of running.
+gated on pairing: until the plugin is paired, each call fails with `NOT_PAIRED` and the
+pairing page's URL instead of running. The code itself is only on that page.
 
 - `submit_query({ sql, intent?, idempotency_key? })` -> ticket. Enqueues a proposal (a read,
   or a write for a human to approve under an armed mode) and returns immediately with

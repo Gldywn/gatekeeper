@@ -23,7 +23,7 @@ import {
 } from "./config.js";
 import { createMcpServer } from "./mcp.js";
 import { createNotifier } from "./notify.js";
-import { pairingUrl } from "./pairing.js";
+import { openInBrowser, pairingUrl } from "./pairing.js";
 import { ringDue } from "./service.js";
 import { RequestStore } from "./store.js";
 
@@ -85,7 +85,11 @@ async function main(): Promise<void> {
   // Say at boot whether banners will actually appear, so a grant that was declined once
   // is not discovered as silence weeks later.
   notifier.probe();
-  const { server: mcp, sessionId } = createMcpServer(store, notifier);
+  // Only the broker owner knows the pairing URL is its own page: a non-owner's port can be
+  // held by any program, and a socket-bound broker serves no URL at all.
+  const { server: mcp, sessionId } = createMcpServer(store, notifier, (url) => {
+    if (brokerOwner && !socket) openInBrowser(url);
+  });
 
   const broker = createBroker(store, pluginId, token, undefined, undefined, notifier);
   const port = brokerPort();

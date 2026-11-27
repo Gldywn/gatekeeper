@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pairingMessage, pairingUrl } from "./pairing.js";
+import { browserCommand, onDesktop, openInBrowser, pairingMessage, pairingUrl } from "./pairing.js";
 import { type PairingLimits, RequestStore } from "./store.js";
 
 const TTL = 5 * 60_000;
@@ -138,26 +138,68 @@ describe("the guess budget", () => {
 });
 
 describe("the agent-facing notice", () => {
-  it("carries the code and where to type it", () => {
-    const text = pairingMessage("041302");
-    expect(text).toContain("041302");
-    expect(text).toContain("Beekeeper Studio");
+  it("sends the human to the page and where to type the code", () => {
+    const text = pairingMessage();
     expect(text).toContain(pairingUrl());
-  });
-
-  it("still tells the human where to go without a code", () => {
-    expect(pairingMessage(null)).toContain(pairingUrl());
+    expect(text).toContain("Beekeeper Studio");
+    expect(text).not.toMatch(/\d{6}/);
   });
 
   // An agent handed a description of the state greps the codebase for the cause and
-  // retries in a loop instead of relaying the code, so the wording has to forbid both.
-  it("orders the agent to relay, and to neither investigate nor retry", () => {
-    for (const text of [pairingMessage("041302"), pairingMessage(null)]) {
-      expect(text.startsWith("PAIRING REQUIRED.")).toBe(true);
-      expect(text).toContain("ask the human");
-      expect(text).toMatch(/do not investigate/i);
-      expect(text).toMatch(/do not call this tool again/i);
-      expect(text).not.toMatch(/retry this call/i);
+  // retries in a loop instead of asking the human, so the wording has to forbid both.
+  it("orders the agent to ask the human, and to neither investigate nor retry", () => {
+    const text = pairingMessage();
+    expect(text.startsWith("PAIRING REQUIRED.")).toBe(true);
+    expect(text).toContain("ask the human");
+    expect(text).toMatch(/do not investigate/i);
+    expect(text).toMatch(/do not call this tool again/i);
+    expect(text).not.toMatch(/retry this call/i);
+  });
+
+  it("keeps the agent off the page, so the code never reaches it", () => {
+    expect(pairingMessage()).toMatch(/never open the page or fetch it yourself/i);
+  });
+});
+
+describe("opening the pairing page", () => {
+  it("uses each platform's standard opener", () => {
+    const url = pairingUrl();
+    expect(browserCommand(url, "darwin", true)).toEqual(["open", [url]]);
+    expect(browserCommand(url, "win32", true)).toEqual([
+      "rundll32",
+      ["url.dll,FileProtocolHandler", url],
+    ]);
+    expect(browserCommand(url, "linux", true)).toEqual(["xdg-open", [url]]);
+  });
+
+  it("opens nothing off a desktop session", () => {
+    for (const platform of ["darwin", "win32", "linux"]) {
+      expect(browserCommand(pairingUrl(), platform, false), platform).toBeNull();
     }
+  });
+
+  it("counts an SSH login as no desktop, and needs a display elsewhere", () => {
+    expect(onDesktop("darwin", {})).toBe(true);
+    expect(onDesktop("darwin", { SSH_CONNECTION: "10.0.0.2 51000 10.0.0.1 22" })).toBe(false);
+    expect(onDesktop("win32", { SSH_CONNECTION: "10.0.0.2 51000 10.0.0.1 22" })).toBe(false);
+    expect(onDesktop("linux", {})).toBe(false);
+    expect(onDesktop("linux", { WAYLAND_DISPLAY: "wayland-0" })).toBe(true);
+    expect(onDesktop("linux", { DISPLAY: ":0" })).toBe(true);
+  });
+
+  it("opens nothing but this server's own pairing page", () => {
+    for (const url of [
+      "https://example.com/pair",
+      "http://127.0.0.1:1/pair",
+      `${pairingUrl()}?x=1`,
+      "file:///etc/passwd",
+      "not a url",
+    ]) {
+      expect(browserCommand(url, "darwin", true), url).toBeNull();
+    }
+  });
+
+  it("returns quietly when there is nothing to open", () => {
+    expect(() => openInBrowser("https://example.com/pair")).not.toThrow();
   });
 });

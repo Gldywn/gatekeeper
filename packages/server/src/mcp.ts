@@ -179,11 +179,12 @@ export const SERVER_INSTRUCTIONS =
   "get_connection_info. A failed query says why in terminal.error. Correct a wrong name or syntax " +
   "before proposing again, and after execution_unknown check whether a write ran before any retry.";
 
-// Omitting the notifier raises no desktop alert, so the test suite never spawns one;
-// index.ts, the real entry point, passes the process's instance.
+// Omitting the notifier or the page opener raises no desktop alert and opens no browser, so
+// the test suite never spawns either; index.ts, the real entry point, passes both.
 export function createMcpServer(
   store: RequestStore,
   notifier?: Notifier,
+  openPage?: (url: string) => void,
 ): { server: McpServer; sessionId: string } {
   // One stdio client per process; this identifies its request ownership.
   const sessionId = `sess_${randomBytes(9).toString("hex")}`;
@@ -191,7 +192,7 @@ export function createMcpServer(
     { name: "gatekeeper", version: SERVER_IDENTITY.version },
     { instructions: SERVER_INSTRUCTIONS },
   );
-  const pairing = createPairingGuard(store, server.server);
+  const pairing = createPairingGuard(store, server.server, openPage);
 
   // Identify the connected harness (claude-code, codex, opencode, ...) and the
   // project it runs in, so the plugin can group pending proposals by session.

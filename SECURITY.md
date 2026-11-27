@@ -282,12 +282,20 @@ on the one channel a page cannot observe, the human's eyes.
   Its defence is the code, the attempt cap and the budget; it is deliberately the only
   unauthenticated route that returns anything secret, and it returns it once.
 
-The code reaches the human through the tool result of any Gatekeeper call made while
-unpaired: harnesses funnel MCP stderr into logs nobody reads, and a tool result is the one
-channel that surfaces everywhere. On clients that advertise elicitation, the server also
-opens the pairing page through an MCP URL-mode elicitation, which the spec added for
-exactly this (an out-of-band exchange that must not pass through the client); the code
-itself is in neither the URL nor the prompt.
+The code reaches the human only through that page, never through the agent: it is in no tool
+result, no prompt and no URL, so it never enters the agent's context or its model provider's
+logs. A Gatekeeper call made while unpaired fails with the page's URL, since harnesses funnel
+MCP stderr into logs nobody reads and a tool result is the one channel that surfaces
+everywhere. Two ways put the page in front of the human, once per code:
+
+- **URL-mode elicitation**, on clients that advertise it: the client asks the human before
+  opening the page, as the MCP spec intends for an exchange that must not pass through the
+  client. A declined, failed or unanswered prompt leaves the human with the link only.
+- **The default browser**, on clients that do not: the server that owns the broker port opens
+  its own `http://127.0.0.1:<port>/pair` with the platform's opener (`open`, `xdg-open`,
+  `rundll32`), and nothing else. It skips this over SSH on macOS and Windows and without a
+  display elsewhere, and a failure is silent because the tool result carries the link. A
+  server that does not own the port opens nothing: another program could hold it.
 
 ## Network
 
