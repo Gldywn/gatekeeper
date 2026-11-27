@@ -86,7 +86,8 @@ For OpenCode, in `~/.config/opencode/opencode.json`:
 Any client that reads `.mcp.json` can use [`.mcp.json.example`](../.mcp.json.example) as is.
 `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx`. Pin a version
 (`@gldywn/gatekeeper-mcp-server@<version>`) if you want to control updates, once npm serves it:
-`npm view @gldywn/gatekeeper-mcp-server@<version> version` prints it back. Without a pin, a
+`npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number, prints it
+back. Without a pin, a
 later launch can pick up a new release.
 
 ## 3. The agent skill

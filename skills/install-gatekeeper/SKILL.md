@@ -67,7 +67,7 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
 
 **Clients configured by a JSON file**, with no such command, are the human's to edit. Never open or edit that file yourself: other entries in it can hold tokens. Give the human the entry below for their client and the exact file path, and ask them to paste the `gatekeeper` key under the key shown, keeping every other entry, unless the file already has a `gatekeeper` entry. **Check:** the Gatekeeper tools are there after the restart in step 5.
 
-- **OpenCode**: `~/.config/opencode/opencode.json` (or `opencode.jsonc`) for every project, or `opencode.json` at the project root for one, under `mcp`. OpenCode 2 also reads this shape; an existing `mcp.servers.gatekeeper` counts as an entry.
+- **OpenCode**: `opencode.json` or `opencode.jsonc` in `~/.config/opencode/` for every project, or at the project root for one, under `mcp`. The human uses the file they already have rather than creating a second one. OpenCode 2 also reads this shape; an existing `mcp.servers.gatekeeper` counts as an entry.
 
   ```json
   {
@@ -94,7 +94,7 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
   }
   ```
 
-**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. Pin only a version npm already serves: `npm view @gldywn/gatekeeper-mcp-server@<version> version` prints it back. A release can show on GitHub a little before npm serves it. `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`.
+**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. Pin only a version npm already serves: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number in place of `<version>`, prints it back. A release can show on GitHub a little before npm serves it. `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`.
 
 Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
 
