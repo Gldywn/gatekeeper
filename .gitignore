@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Gatekeeper state of a secondary checkout's agent sessions (scripts/mcp-server.mjs)
+.gatekeeper/
 .env
 .env.*
 *.log
