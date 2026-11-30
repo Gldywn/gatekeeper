@@ -81,7 +81,9 @@ The human checks the real plugin inside Beekeeper Studio once before merging:
 2. `pnpm --filter @gatekeeper/plugin dev` starts Vite with hot reload inside Beekeeper
    (`pnpm dev` also starts the Docker test databases first). Restart Beekeeper once after
    linking. `pnpm dev` stops every other Gatekeeper server, so start it before restarting the
-   agent sessions `dev:link` listed.
+   agent sessions `dev:link` listed. From a linked worktree, check with an agent session
+   started outside the repo (or Codex): Claude Code and OpenCode sessions inside it stay
+   isolated (see below).
 3. Connect Beekeeper to the test databases from `pnpm db:up` (synthetic data), never to a
    real database.
 
@@ -93,7 +95,7 @@ the dev shim, so run `pnpm build` before testing a real install.
 
 `.mcp.json` and `opencode.jsonc` start this checkout's `packages/server/dist/index.js`, through
 `scripts/mcp-server.mjs`, whenever an agent session opens in the repo. In the primary checkout
-it takes over nothing: while the human's `pnpm dev` holds the broker port it runs MCP-only and
+(any standalone clone counts as one) it takes over nothing: while the human's `pnpm dev` holds the broker port it runs MCP-only and
 shares `~/.gatekeeper/requests.db` with it. In a linked worktree it gets its own database, token
 and port (state in the worktree's gitignored `.gatekeeper/`) and never touches the shared ones,
 so no plugin can approve its queries. Your MCP tools

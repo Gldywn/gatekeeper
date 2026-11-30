@@ -32,7 +32,7 @@ async function launch(): Promise<NodeJS.ProcessEnv> {
   expect(spawn).toHaveBeenCalledWith(
     process.execPath,
     [join("packages", "server", "dist", "index.js")],
-    expect.objectContaining({ cwd: root, stdio: "inherit" }),
+    expect.objectContaining({ argv0: "node", cwd: root, stdio: "inherit" }),
   );
   return spawn.mock.calls[0][2].env;
 }
@@ -111,13 +111,31 @@ describe("primary checkout detection", () => {
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), "gk-primary-")));
     const main = join(tmp, "main");
     const wt = join(tmp, "wt");
+    const other = join(tmp, "other");
     try {
-      // No hooks: a developer's global ones must not run against a throwaway repo.
+      // No hooks and no signing: a developer's global settings must not reach a throwaway repo.
       const git = (...args: string[]) =>
-        execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { stdio: "ignore" });
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            ...args,
+          ],
+          { stdio: "ignore" },
+        );
       git("init", "-q", main);
-      // --orphan (git 2.42+) needs no commit, so no identity or signing setup.
-      git("-C", main, "worktree", "add", "-q", "--orphan", "-b", "wt", wt);
+      git("-C", main, "commit", "-q", "--allow-empty", "-m", "init");
+      git("-C", main, "worktree", "add", "-q", "-b", "wt", wt);
+      git("init", "-q", other);
+      // What a session started from a git hook in another repository inherits.
+      vi.stubEnv("GIT_DIR", join(other, ".git"));
       expect(real(main)).toBe(main);
       expect(real(wt)).toBe(main);
     } finally {

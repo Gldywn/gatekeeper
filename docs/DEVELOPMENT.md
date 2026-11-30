@@ -64,7 +64,8 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   gets the branch's last build, not its current sources, so an MCP change needs `pnpm build`
   and a reconnect; a checkout with no build has no Gatekeeper tools.
   - **In the primary checkout** (the one that holds the shared `.git` folder, as
-    `pnpm dev:status` names it) the server takes over nothing: next to a dev server it runs
+    `pnpm dev:status` names it; every standalone clone is the primary of its own
+    repository) the server takes over nothing: next to a dev server it runs
     MCP-only on the shared `~/.gatekeeper/requests.db`, and it takes the broker only when
     nobody holds the port. Builds share the database on purpose; a build that changes its
     schema incompatibly needs every other server stopped.
@@ -91,7 +92,8 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   is honoured; with `CLAUDE_CONFIG_DIR` set, Claude Code is left to you. A client with no
   entry gets none. OpenCode is reported only: its global config is JSONC, edit it by hand.
   Claude Code and OpenCode sessions inside a checkout keep its build, since its project config
-  outranks the user one; Codex has no project config here, so its sessions follow the link too.
+  outranks the user one, and in a linked worktree that build is isolated (see above). Codex has
+  no project config here, so its sessions follow the link too.
 - **Agent sessions to restart:** `dev:link` then stops the published servers still running
   and lists the sessions they belonged to, read from their parent processes, plus the sessions
   still on another checkout's build from an earlier link's entry (listed, not stopped);
@@ -103,7 +105,8 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   the broker must stay on it, then restart the agent sessions, then `pnpm dev:status`. Started
   after the sessions, `pnpm dev` stops their new servers again. Without it the broker goes to
   whichever surviving server takes the port first, possibly another worktree's build;
-  `dev:status` names it and warns.
+  `dev:status` names it and warns. From a linked worktree, check with an agent session started
+  outside the repo (or Codex): Claude Code and OpenCode sessions inside it stay isolated.
 - **Plugin:** `pnpm dev:link` symlinks `packages/plugin/` into Beekeeper's plugins folder, so
   a rebuild is picked up without reinstalling. Run it from any checkout or worktree; it
   targets that one. An installed release in the slot is moved to

@@ -35,8 +35,10 @@ if (!primary) {
 }
 
 // A child run by a relative path, not an import: servers.mjs (pnpm dev, dev:link) finds a
-// checkout's server by that command line.
+// checkout's server by that command line, which must read `node <script>` as the harness's did
+// (a Node path with a space would split it otherwise).
 const child = spawn(process.execPath, [join("packages", "server", "dist", "index.js")], {
+  argv0: "node",
   cwd: root,
   env,
   stdio: "inherit",

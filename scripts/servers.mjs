@@ -123,13 +123,19 @@ export function sessionsOnOtherBuilds(list, root, cwdOf) {
   return [...sessions.values()];
 }
 
-// Primary repo = parent of the shared git dir, resolvable from any worktree.
+// Primary repo = parent of the shared git dir, resolvable from any worktree. Read from root's own
+// files: an inherited GIT_DIR (a git hook's) would answer for another repository.
 export function primaryRoot(root) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+  );
   const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     cwd: root,
+    env,
     encoding: "utf8",
   }).trim();
-  return dirname(common);
+  // resolve: Git for Windows answers with forward slashes.
+  return resolve(dirname(common));
 }
 
 // A checkout build is any .../packages/server/dist/index.js: its root is the checkout.

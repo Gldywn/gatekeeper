@@ -300,6 +300,14 @@ need no token: whenever no plugin has authenticated for about two minutes, a req
 page mints a code. Gatekeeper assumes a single-user machine where no other program takes that
 port first and no other OS user reads the page while the plugin is not connected.
 
+A development checkout other than the repository's primary one runs its agent sessions'
+server through `scripts/mcp-server.mjs`, on a broker of its own: a port from 10000 to 19999,
+a token held only in that server's environment, and a store in the checkout's gitignored
+`.gatekeeper/`. No plugin pairs with that broker, so its pairing page mints codes for as long
+as a session runs there, under the same code rules and a guess budget of its own. Redeeming a
+code gives that checkout's proposals and the right to answer them, never a database
+connection.
+
 ## Network
 
 - **Loopback only.** The broker binds `127.0.0.1`.
