@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/Gldywn/gatekeeper/compare/v1.0.0...v1.1.0) (2026-11-30)
+
+
+### Features
+
+* slim install-gatekeeper, drop update-gatekeeper, link-only pairing ([#91](https://github.com/Gldywn/gatekeeper/issues/91)) ([5859d3c](https://github.com/Gldywn/gatekeeper/commit/5859d3c005a2086d81fdcfb5814b6cb598222254))
+
+
+### Bug Fixes
+
+* **dev:** isolate agent sessions outside the primary checkout ([#93](https://github.com/Gldywn/gatekeeper/issues/93)) ([8f2024e](https://github.com/Gldywn/gatekeeper/commit/8f2024e5e782359a6eb4418be963499490047bd6))
+
 ## [1.0.0](https://github.com/Gldywn/gatekeeper/compare/v0.3.1...v1.0.0) (2026-11-24)
 
 
