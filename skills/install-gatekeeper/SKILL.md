@@ -94,7 +94,7 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
   }
   ```
 
-**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. Pin only a version npm already serves: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number in place of `<version>`, prints it back. A release can show on GitHub a little before npm serves it. `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`.
+**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. Pin only a version npm already serves: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number in place of `<version>`, prints it back. A release can show on GitHub a little before npm serves it. `pnpm dlx --allow-build=better-sqlite3 @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`, with pnpm 10.14 or later. Keep the flag before the package name: pnpm 10 and later do not run a dependency's build script unless it is allowed, and the server cannot start without that build.
 
 Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
 
