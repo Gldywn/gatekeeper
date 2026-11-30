@@ -70,18 +70,15 @@ describe("project MCP launcher", () => {
           throw new Error("not a git repository");
         }),
     ],
-  ])("gives %s its own database, token and port", async (_, setup) => {
+  ])("gives %s its own database and token, and no broker", async (_, setup) => {
     setup();
     const env = await launch();
     expect(env.GATEKEEPER_DB).toBe(join(root, ".gatekeeper", "requests.db"));
     expect(env.GATEKEEPER_TOKEN).toMatch(/^[\w-]{43}$/);
     expect(env.GATEKEEPER_NOTIFY).toBe("off");
     expect(env.GATEKEEPER_BROKER_SOCKET).toBeUndefined();
-    const port = Number(env.GATEKEEPER_BROKER_PORT);
-    expect(port).toBeGreaterThanOrEqual(10000);
-    expect(port).toBeLessThan(20000);
+    expect(env.GATEKEEPER_BROKER_PORT).toBe("off");
     const again = await launch();
-    expect(again.GATEKEEPER_BROKER_PORT).toBe(env.GATEKEEPER_BROKER_PORT);
     expect(again.GATEKEEPER_TOKEN).not.toBe(env.GATEKEEPER_TOKEN);
   });
 

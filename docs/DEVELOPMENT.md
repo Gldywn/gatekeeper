@@ -72,10 +72,9 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   - **In any other checkout** (a linked worktree, or a copy git cannot place) the launcher
     keeps the server off the shared state, whatever `GATEKEEPER_*` variables the agent
     inherits: a database in the checkout's gitignored `.gatekeeper/`, a new token at each
-    start, desktop alerts off, and a broker port from 10000 to 19999 derived from the
-    checkout's path, so its sessions share one broker. The plugin only talks to port 9999, so
-    nothing approves that checkout's queries and its tools keep asking for a pairing that
-    cannot happen. To try a branch with the real plugin, use the primary checkout, or
+    start, desktop alerts off, and no broker (`GATEKEEPER_BROKER_PORT=off`). The plugin only
+    talks to port 9999, so nothing could approve that checkout's queries: every tool answers
+    `ISOLATED`. To try a branch with the real plugin, use the primary checkout, or
     `pnpm dev:link` and an agent session outside the repo.
 - **Agents in other projects** run the server of their user-level config (`~/.claude.json`,
   `~/.codex/config.toml`), usually a published version. `pnpm dev:link` points each

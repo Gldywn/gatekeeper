@@ -54,6 +54,12 @@ export function brokerPort(): number {
   return Number(process.env.GATEKEEPER_BROKER_PORT ?? 9999);
 }
 
+// `off`: a server no plugin can ever reach, such as a development checkout's agent sessions.
+// Without a broker it opens no pairing page that nobody could ever close.
+export function brokerOff(): boolean {
+  return process.env.GATEKEEPER_BROKER_PORT === "off";
+}
+
 // Set only by scripts/dev-server.mjs, which keeps brokerPort() itself across watch restarts
 // and relays it here. Host checks and the pairing URL stay on brokerPort().
 export function brokerSocket(): string | undefined {

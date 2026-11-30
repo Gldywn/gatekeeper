@@ -95,10 +95,10 @@ the dev shim, so run `pnpm build` before testing a real install.
 
 `.mcp.json` and `opencode.jsonc` start this checkout's `packages/server/dist/index.js`, through
 `scripts/mcp-server.mjs`, whenever an agent session opens in the repo. In the primary checkout
-(any standalone clone counts as one) it takes over nothing: while the human's `pnpm dev` holds the broker port it runs MCP-only and
-shares `~/.gatekeeper/requests.db` with it. In a linked worktree it gets its own database, token
-and port (state in the worktree's gitignored `.gatekeeper/`) and never touches the shared ones,
-so no plugin can approve its queries. Your MCP tools
+(any standalone clone counts as one) it takes over nothing: while the human's `pnpm dev` holds
+the broker port it runs MCP-only and shares `~/.gatekeeper/requests.db` with it. In a linked
+worktree it gets its own database and token (state in the worktree's gitignored `.gatekeeper/`)
+and no broker, never touches the shared ones, and every tool answers `ISOLATED`. Your MCP tools
 are therefore this branch's last build, not its current sources: an MCP change reaches you only
 after `pnpm --filter @gldywn/gatekeeper-mcp-server build` and a reconnect, so tell the user
 before reconnecting. A worktree with no build has no Gatekeeper tools.

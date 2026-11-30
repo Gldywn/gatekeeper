@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Outside the primary checkout, an agent session must never take the shared broker nor touch the
-// shared ~/.gatekeeper, so it gets its own database, token and port in its checkout.
+// shared ~/.gatekeeper, so it gets its own database and token in its checkout, and no broker.
 
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,16 +19,15 @@ try {
 
 const env = { ...process.env };
 if (!primary) {
-  // Stable, so a checkout's sessions share one broker like the primary's, and never 9999. When
-  // something else holds it, the server runs MCP-only and takes it once freed, as on 9999.
-  const hash = createHash("sha256").update(root).digest().readUInt16BE(0);
-  // Inherited from a dev server, it would make this server take over the shared broker's relay.
+  // Inherited from a dev server, a build older than `off` would take over the shared broker's relay.
   delete env.GATEKEEPER_BROKER_SOCKET;
   Object.assign(env, {
     GATEKEEPER_DB: join(root, ".gatekeeper", "requests.db"),
-    // No plugin pairs with this broker, so the token need not outlive the process.
+    // Keeps the server off the shared token file; with no broker, nothing ever uses it.
     GATEKEEPER_TOKEN: randomBytes(32).toString("base64url"),
-    GATEKEEPER_BROKER_PORT: String(10000 + (hash % 10000)),
+    // The plugin only talks to 9999, so a broker here would serve nobody and keep a pairing
+    // page open for the whole session.
+    GATEKEEPER_BROKER_PORT: "off",
     // A desktop alert would announce a request the human's plugin cannot see.
     GATEKEEPER_NOTIFY: "off",
   });

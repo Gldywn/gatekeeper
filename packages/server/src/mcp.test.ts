@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_PENDING_PER_SESSION,
   MAX_WAIT_MS,
@@ -242,6 +242,26 @@ describe("pairing", () => {
       const result = await paired.callTool({ name: "get_connection_info", arguments: {} });
       expect(result.isError).toBeFalsy();
       expect(text(result)).toContain("connected");
+    });
+
+    it("says the session is isolated, with no link, when there is no broker", async () => {
+      vi.stubEnv("GATEKEEPER_BROKER_PORT", "off");
+      try {
+        // A pairing left in the store from an earlier build must not open the tools either.
+        store.markPaired();
+        for (const [name, args] of Object.entries(CALLS)) {
+          const result = await paired.callTool({ name, arguments: args });
+          expect(result.isError, name).toBe(true);
+          expect(JSON.parse(text(result)), name).toEqual({
+            error: {
+              code: "ISOLATED",
+              message: expect.stringMatching(/no plugin can approve queries/i),
+            },
+          });
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 
