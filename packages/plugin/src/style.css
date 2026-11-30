@@ -3696,10 +3696,9 @@ code.name {
   font-size: 0.95em;
   color: var(--text);
 }
-/* An agent tool or skill named in prose (get_schema, update-gatekeeper): mono on a faint
+/* An agent tool or skill named in prose (get_schema, install-gatekeeper): mono on a faint
    neutral chip, never the keyword amber, so a tool name never reads as SQL. */
-code.tool,
-.ver-skill {
+code.tool {
   padding: 1px 5px;
   border-radius: 4px;
   font-family: var(--font-mono);
@@ -4210,76 +4209,6 @@ p.auto-message[data-tone="busy"] {
 .ver-then {
   padding-left: 18px;
   font-size: 11.5px;
-}
-/* Closes the Version group under the rows it would fix, in their tint, so it reads as their
-   next step rather than a setting of its own. */
-.ver-agent {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  margin-bottom: var(--s3);
-  padding: 10px 12px;
-  font-size: 11.5px;
-  color: var(--muted);
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--ok) 6%, transparent);
-  border: 1px solid color-mix(in oklch, var(--ok) 20%, transparent);
-}
-.ver-agent.warn {
-  background: color-mix(in oklch, var(--amber) 6%, transparent);
-  border-color: color-mix(in oklch, var(--amber) 22%, transparent);
-}
-.ver-agent .sa-enable {
-  margin-left: auto;
-  flex: none;
-}
-.ver-agent-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-/* The call to action, at the size of a setting name so it reads first in the box. */
-.ver-agent-title {
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--text);
-}
-/* A skill name is typed as one word: no break at its hyphen. */
-.ver-skill {
-  border: 0;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.ver-skill:hover {
-  background: color-mix(in oklch, var(--text) 14%, transparent);
-}
-.ver-skill:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
-#versionSettings .sa-enable {
-  margin-top: 0;
-  gap: 6px;
-  line-height: 1;
-  white-space: nowrap;
-}
-#versionSettings .sa-enable svg {
-  width: 12px;
-  height: 12px;
-}
-.sa-enable.quiet {
-  color: var(--text);
-  background: color-mix(in oklch, var(--text) 8%, transparent);
-}
-.sa-enable.quiet:hover {
-  background: color-mix(in oklch, var(--text) 14%, transparent);
-}
-.sa-enable.copied,
-.sa-enable.copied:hover {
-  color: var(--ok);
-  background: color-mix(in oklch, var(--ok) 14%, transparent);
-}
-.ver-then {
   margin-top: 6px;
   font-weight: 650;
   color: var(--text);

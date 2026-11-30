@@ -619,7 +619,7 @@ function exchange(
     res,
     401,
     outcome.reason === "expired"
-      ? { error: "no pairing code is active; ask your agent for a new one" }
+      ? { error: "No pairing code is active. Open the pairing page for a new one." }
       : { error: "wrong code" },
   );
 }

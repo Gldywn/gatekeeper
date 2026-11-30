@@ -191,7 +191,6 @@ const CALLS: Record<string, Record<string, unknown>> = {
 describe("pairing", () => {
   let store: RequestStore;
   let paired: Client;
-
   async function connect(options?: ConstructorParameters<typeof Client>[1]): Promise<Client> {
     const { server } = createMcpServer(store);
     const connected = new Client({ name: "test-harness", version: "0" }, options);
@@ -209,6 +208,9 @@ describe("pairing", () => {
     store.close();
   });
 
+  // The live code, read the way the plugin's page does, to prove it is absent elsewhere.
+  const liveCode = () => store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS)?.code ?? "";
+
   describe("the gate", () => {
     beforeEach(async () => {
       paired = await connect();
@@ -219,19 +221,20 @@ describe("pairing", () => {
       expect(registered.map((t) => t.name).sort()).toEqual(Object.keys(CALLS).sort());
     });
 
-    it("fails every tool with the code while nothing has ever paired", async () => {
+    it("fails every tool with the page, never the code, while nothing has ever paired", async () => {
       for (const [name, args] of Object.entries(CALLS)) {
+        const code = liveCode();
         const result = await paired.callTool({ name, arguments: args });
         expect(result.isError, name).toBe(true);
-        expect(text(result), name).toContain("NOT_PAIRED");
-        expect(text(result), name).toMatch(/"pairing_code": "\d{6}"/);
+        expect(text(result).includes(code), name).toBe(false);
+        expect(JSON.parse(text(result)), name).toEqual({
+          error: {
+            code: "NOT_PAIRED",
+            message: expect.stringMatching(/give the human only the pairing_url link/i),
+            pairing_url: pairingUrl(),
+          },
+        });
       }
-    });
-
-    it("shows the same code across calls, so the human can finish typing it", async () => {
-      const first = text(await paired.callTool({ name: "poll_results", arguments: {} }));
-      const second = text(await paired.callTool({ name: "poll_results", arguments: {} }));
-      expect(first).toBe(second);
     });
 
     it("gets out of the way once a plugin has paired", async () => {
@@ -242,59 +245,20 @@ describe("pairing", () => {
     });
   });
 
-  describe("elicitation", () => {
-    it("asks a capable client out of band, then lets the call through once paired", async () => {
-      const seen: Record<string, unknown>[] = [];
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, (req) => {
-        seen.push(req.params);
-        // What the human does on that page: pairing lands while the call waits.
-        store.markPaired();
-        return { action: "accept" };
-      });
-
-      const code = store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS)?.code ?? "";
-      const result = await paired.callTool({ name: "get_connection_info", arguments: {} });
-      expect(result.isError).toBeFalsy();
-      expect(seen).toHaveLength(1);
-      expect(seen[0]).toMatchObject({ mode: "url", url: pairingUrl() });
-      // The point of URL mode: the secret never transits the client.
-      expect(JSON.stringify(seen[0])).not.toContain(code);
+  it("returns the link without a prompt even for clients that support URL elicitation", async () => {
+    paired = await connect({ capabilities: { elicitation: { url: {} } } });
+    let prompts = 0;
+    paired.setRequestHandler(ElicitRequestSchema, () => {
+      prompts++;
+      return { action: "decline" };
     });
 
-    it("falls back to the code in the tool result when the human declines", async () => {
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "decline" }));
-
-      const result = await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(result.isError).toBe(true);
-      expect(text(result)).toMatch(/"pairing_code": "\d{6}"/);
-    });
-
-    it("asks once per code, so a retrying agent does not pop a prompt each time", async () => {
-      let asks = 0;
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => {
-        asks++;
-        return { action: "decline" };
-      });
-
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(asks).toBe(1);
-    });
-
-    it("is never sent to a client that does not advertise it", async () => {
-      paired = await connect();
-      // The SDK refuses the handler outright without the capability, which is why the server
-      // has to check first: an unadvertised elicitation is an error, not a no-op.
-      expect(() =>
-        paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "cancel" })),
-      ).toThrow();
-      const result = await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(result.isError).toBe(true);
-      expect(text(result)).toMatch(/"pairing_code": "\d{6}"/);
-    });
+    const result = await paired.callTool({ name: "get_connection_info", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(pairingUrl());
+    expect(text(result)).toMatch(/never open or fetch the page yourself/i);
+    expect(text(result)).toMatch(/do not call this tool again/i);
+    expect(prompts).toBe(0);
   });
 });
 

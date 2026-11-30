@@ -70,7 +70,7 @@ Inside prose, things are named in their own style:
 - **SQL keywords** (`code.kw`): uppercase, mono, amber, as in "Eligible `SELECT` reads". Not the
   query block, which has its own highlighter.
 - **Names** (`code.name`): table and column names in plain mono.
-- **Agent tools and skills** (`code.tool`, `.ver-skill`): a neutral mono chip, never amber, so
+- **Agent tools and skills** (`code.tool`): a neutral mono chip, never amber, so
   a tool name never reads as SQL.
 - **The connection** (`.em-conn`, from `connTag`): the database glyph and the connection name,
   wherever a sentence names the connection.

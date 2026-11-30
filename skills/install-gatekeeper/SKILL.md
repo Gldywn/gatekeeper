@@ -1,6 +1,6 @@
 ---
 name: install-gatekeeper
-description: Install Gatekeeper end to end and leave it working, meaning the Beekeeper Studio plugin, the MCP server registered with the agent, the companion gatekeeper skill, and the one-time pairing. Do every part the environment allows, then hand the human a precise checklist for the rest. Use when someone asks to install, set up, finish setting up, update, uninstall or repair Gatekeeper, when the Gatekeeper MCP tools are missing or the server will not connect, or when the plugin has never been installed or paired.
+description: Install Gatekeeper end to end and leave it working for the agent you run in. You register the MCP server through the client's own command, or give the human the entry to paste, and check the companion gatekeeper skill; the human installs the Beekeeper Studio plugin and types the one-time pairing code, from the exact steps you give them. Use when someone asks to install, set up, finish setting up, update, uninstall or repair Gatekeeper, when the Gatekeeper MCP tools are missing or the server will not connect, or when the plugin has never been installed or paired.
 version: 1.0.0 # x-release-please-version
 ---
 
@@ -8,198 +8,130 @@ version: 1.0.0 # x-release-please-version
 
 Gatekeeper is the database harness for AI agents. The agent proposes SQL, which runs once a human approves it in Beekeeper Studio or Auto mode approves an eligible read, and the rows come back. The agent never holds the credentials.
 
-Installing it means putting four pieces in place on one machine. Do every piece your environment lets you do, verify each against something you can observe, and finish with a short, exact list of what only the human can do.
+Installing it means putting four pieces in place on one machine. Do your part, verify each piece against something you can observe, and finish with a short, exact list of what only the human can do.
 
 | Piece | What it is | Who does it |
 |---|---|---|
-| Beekeeper Studio plugin | The approval UI, running inside Beekeeper | You download and extract it; the human restarts Beekeeper |
-| MCP server | `@gldywn/gatekeeper-mcp-server`, launched by the agent's MCP client | You register it; it only comes alive in a fresh agent session |
-| `gatekeeper` skill | Teaches an agent to drive the tools well | You install it |
-| Pairing | A 6-digit code that hands the plugin its capability token | The human types the code, once per machine |
+| Beekeeper Studio plugin | The approval UI, running inside Beekeeper | The human, from Beekeeper's plugin manager |
+| MCP server | `@gldywn/gatekeeper-mcp-server`, launched by the agent's MCP client | You register it with the client's own command, or the human pastes the entry; its tools reach the agent in a fresh session |
+| `gatekeeper` skill | Teaches an agent to drive the tools well | You check it is there; the human adds it if it is missing |
+| Pairing | A 6-digit code that hands the plugin its capability token | The human reads it on the pairing page and types it, once per machine |
 
 ## How to run this install
 
-- **Never fake a step.** Every step below ends with a check you can run. If the check fails or the step is blocked (no network, a sandbox, a refused permission, a path you cannot write), stop that step, keep going with the ones that do not depend on it, and record the blocked one for the handoff at the end with the exact command and what success looks like. A half-done install reported as done is worse than an honest checklist.
+- **Asked to update or remove Gatekeeper?** That is not an install. Go straight to [Updating and removing](#updating-and-removing) and stop there.
+- **Change only the agent's MCP client config, and only through the client's own command.** A config held in a JSON file is the human's to edit: never open it yourself. Never download the plugin or a skill, never write into Beekeeper's folders or its config, never edit or delete anything under `~/.gatekeeper`. The plugin, updates and removal are steps for the human: tell them exactly what to do and let them do it.
+- **Never fake a step.** Every step below ends with a check. If the check fails or the step is blocked (no network, a sandbox, a refused permission), stop that step, keep going with the ones that do not depend on it, and record the blocked one for the handoff with the exact command and what success looks like.
 - **Never work around a refusal.** If the harness or the human declines a command, hand it over instead of rewording it.
-- **Use the paths in this file verbatim.** Do not guess a plugins folder or a config location.
-- **Merge configs, never overwrite them.** The MCP client config almost always holds other servers. Read it, add the one key, write it back, then read it again and confirm it still parses and the other entries survived.
-- **Name the platform up front.** Step 0 has the one line to say for macOS, Linux or Windows. Say it before anything else; nobody should discover their platform is untested three steps in.
-- **When something misbehaves, read [TROUBLESHOOTING.md](TROUBLESHOOTING.md)**, next to this file. It covers the plugin that never appears in Beekeeper, the server that will not start, pairing codes that come back refused, and approval prompts on every poll. Only read it when you hit one of those; the normal path never needs it.
 - **Install for the agent you are running in**, unless the human names another one. If you cannot tell which harness you are in, ask rather than assume; step 2 depends on the answer.
+- **When something misbehaves, read [TROUBLESHOOTING.md](TROUBLESHOOTING.md)**, next to this file: the server that will not start, missing tools, pairing codes that come back refused, approval prompts on every poll. The normal path never needs it.
 
-The order below is not the README's. It does all the file work first, so the human restarts Beekeeper and the agent session once, at one moment, instead of three times.
+## Step 1: prerequisites
 
-## Step 0: prerequisites
-
-**Platform.** `uname -s` gives `Darwin` (macOS), `Linux`, or a `MINGW`/`MSYS` string under Git Bash on Windows. Every table below has a row per OS: pick yours, stay in it, and say the matching line to the human now rather than later.
+**Platform.** `uname -s` gives `Darwin` (macOS), `Linux`, or a `MINGW`/`MSYS` string under Git Bash on Windows. Say the matching line to the human now:
 
 - **macOS**: supported. This is where Gatekeeper is developed and tested.
-- **Linux**: **not tested.** Nothing in the code is macOS-specific, so it is expected to work, but expected is not verified. Say so, install anyway, and ask them to report back either way.
-- **Windows**: **not tested**, same expectation, plus one practical catch: the snippets below are Unix shell. Run them under Git Bash or WSL, or translate them to PowerShell, and take the `%APPDATA%` rows in the path tables.
+- **Linux** and **Windows**: **not tested.** Nothing in the code is macOS-specific, so they are expected to work, but that is not verified. Say so, install anyway, and ask them to report back either way. Off macOS there is no desktop notification, so the plugin tab is the only sign of a pending query.
 
-Off macOS the desktop notification is a no-op, so a pending query raises nothing on screen and the plugin tab is the only signal a human gets. Worth saying once, since a Gatekeeper nobody notices is a Gatekeeper nobody approves.
+**Node 22 or newer**, because the MCP server runs on it: `node -v`. If it is missing or older, that is the human's to fix.
 
-**Node 22 or newer**, because the MCP server runs on it: `node -v`. If it is missing or older, that is the human's to fix (any Node install works, the agent-facing side is just `npx`).
-
-**Beekeeper Studio 5.4 or newer.** On macOS, both checks are one line each:
+**Beekeeper Studio 5.4 or newer.** On macOS, read the version:
 
 ```bash
-ls -d "/Applications/Beekeeper Studio.app" "$HOME/Applications/Beekeeper Studio.app" 2>/dev/null
 defaults read "/Applications/Beekeeper Studio.app/Contents/Info" CFBundleShortVersionString
 ```
 
-On Linux and Windows, ask the human for the version rather than hunting for it: Help, About in the app. If Beekeeper is not installed at all, say so and stop the install there. It is the piece that holds the database connection, so nothing downstream is useful without it. Point them at <https://www.beekeeperstudio.io/get> (the official download page, email required) or at the open-source releases on <https://github.com/beekeeper-studio/beekeeper-studio/releases>, and pick the install back up when they are ready.
-
-## Step 1: the plugin
-
-**The easy path, Beekeeper's plugin manager.** Gatekeeper is listed in Beekeeper's community plugin registry, so the human can install it in one click. In **Tools > Manage Plugins**, they find Gatekeeper and click Install. That click is theirs to make, and it replaces the manual route below. What else they need depends on the Beekeeper version from step 0:
-
-- **6.2 and later.** Community plugins ship turned off, so they turn on **Community Plugins** in the plugin manager first if Gatekeeper is not listed.
-- **5.7 to 6.1.** The plugin system ships turned off and the plugin manager has no switch for it. The two settings below go into the user config first, then a restart, then the install.
-- **5.6.** Nothing to turn on. The plugin manager lists Gatekeeper.
-- **5.4 and 5.5.** The plugin manager reads only Beekeeper's official list and never shows Gatekeeper. Take the manual route.
-
-The 5.7 to 6.1 settings, in `user.config.ini` (a hand-installed Gatekeeper needs only the first one):
-
-```ini
-[pluginSystem]
-disabled = false
-communityDisabled = false
-```
-
-| OS | User config file |
-|---|---|
-| macOS | `~/Library/Application Support/beekeeper-studio/user.config.ini` |
-| Linux | `~/.config/beekeeper-studio/user.config.ini` |
-| Windows | `%APPDATA%\beekeeper-studio\user.config.ini` |
-
-Ask which way they prefer. If they cannot do it now, take the manual route below instead of the plugin manager.
-
-**What the manual route needs.** On 6.2 and later, a hand-installed Gatekeeper counts as a community plugin once Beekeeper fetches its community registry and matches the folder to the entry, so it loads once **Community Plugins** is on and Beekeeper has restarted. If it still shows as unlisted after that restart, the registry could not be reached, and turning on **Unlisted Plugins** lets it load. On 5.7 to 6.1 it needs `disabled = false`. Put what applies in the handoff, whichever route you take.
-
-**The manual route.** If a `gatekeeper/manifest.json` already sits in the plugins folder, this is not an install: at the latest version there is nothing to do here, so go to step 2; at an older one, hand the plugin to `update-gatekeeper`, which defers it until npm serves the matching server, then come back for step 2. Otherwise find the latest release, download the zip, and extract it straight into the plugins folder under the exact folder name `gatekeeper`:
-
-```bash
-tmp="${TMPDIR:-/tmp}"
-version="$(curl -sS https://api.github.com/repos/Gldywn/gatekeeper/releases/latest | grep '"tag_name"' | head -1 | sed 's/.*"v\{0,1\}\([0-9][^"]*\)".*/\1/')"
-curl -sSL -o "$tmp/gatekeeper-$version.zip" \
-  "https://github.com/Gldywn/gatekeeper/releases/download/v$version/gatekeeper-$version.zip"
-unzip -l "$tmp/gatekeeper-$version.zip"
-```
-
-Read that listing before extracting anything. It must show `manifest.json`, `LICENSE` and `dist/index.html` at the root of the archive, with no wrapping folder. If it looks like anything else, stop: you have the wrong asset.
-
-The plugins folder, per OS:
-
-| OS | Plugins folder |
-|---|---|
-| macOS | `~/Library/Application Support/beekeeper-studio/plugins/` |
-| Linux | `~/.config/beekeeper-studio/plugins/` |
-| Windows | `%APPDATA%\beekeeper-studio\plugins\` |
-
-```bash
-plugins="$HOME/Library/Application Support/beekeeper-studio/plugins"   # macOS; swap for the row above
-mkdir -p "$plugins/gatekeeper"
-unzip -o "$tmp/gatekeeper-$version.zip" -d "$plugins/gatekeeper"
-```
-
-Extracting with `-d .../plugins/gatekeeper` is the whole trick: the folder ends up named exactly `gatekeeper` and the manifest sits directly inside it, which is what Beekeeper requires. **Beekeeper matches the folder name against the plugin id and skips any folder that disagrees without a word**: no error, no entry in Manage Plugins, nothing to click. That silent skip is the single most common reason a manual install appears to do nothing. Double-clicking the zip in Finder is what produces the wrong shape, because macOS wraps a multi-file archive in a `gatekeeper-<version>/` folder; the command above avoids the rename entirely.
-
-**An older install is an update.** Do not extract over it here: `update-gatekeeper` clears the previous build safely (asset filenames carry a content hash, so `unzip -o` alone would leave the old bundle beside the new one) and checks npm first, so the plugin never moves ahead of the server.
-
-**Check:**
-
-```bash
-head -5 "$plugins/gatekeeper/manifest.json"   # id "gatekeeper", the version you downloaded
-ls "$plugins/gatekeeper/dist/index.html"
-```
-
-Both must exist. The plugin does not load until Beekeeper restarts, which is a human step: hold it for the handoff rather than asking for it now.
+Elsewhere, or if that finds nothing, ask the human (Help > About in the app). If Beekeeper is not installed, say so and stop the install there: it holds the database connection, so nothing else is useful without it. Point them at <https://www.beekeeperstudio.io/get> or <https://github.com/beekeeper-studio/beekeeper-studio/releases>.
 
 ## Step 2: register the MCP server with the agent
 
-There is no service to install and nothing to start by hand. `npx` fetches and caches the server on first launch, and the agent's MCP client starts it when a session opens and kills it when the session ends.
+There is no service to install and nothing to start by hand. `npx` fetches and caches the server on first launch, and the agent's MCP client starts it when a session opens and stops it when the session ends.
 
-Find the client config for the harness you are in, add the one entry, and leave everything else untouched.
+Look for an existing entry first, in every scope the client reads (for a JSON file, the human looks). If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. Otherwise go to step 3.
 
-**Claude Code:**
+**Claude Code** has its own command. `claude mcp get gatekeeper` shows an existing entry. If there is none:
 
 ```bash
 claude mcp add gatekeeper --scope user -- npx -y @gldywn/gatekeeper-mcp-server
 ```
 
-`--scope user` makes it available in every project. Use `--scope project` instead if the human wants it only here, which writes a shared `.mcp.json` in the repo.
+`--scope user` makes it available in every project. Use `--scope project` instead if the human wants it only here, which writes a shared `.mcp.json` in the repo. **Check:** `claude mcp get gatekeeper` now shows the entry.
 
-**Codex CLI**, in `~/.codex/config.toml`:
+**Codex CLI** has its own command too. `codex mcp get gatekeeper` shows an existing entry, or answers that no server of that name exists. Only in that case, add it, since `add` replaces an entry of the same name:
 
-```toml
-[mcp_servers.gatekeeper]
-command = "npx"
-args = ["-y", "@gldywn/gatekeeper-mcp-server"]
+```bash
+codex mcp add gatekeeper -- npx -y @gldywn/gatekeeper-mcp-server
 ```
 
-**OpenCode**, in `~/.config/opencode/opencode.json` for every project, or `opencode.json` at the project root for one:
+It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekeeper` now shows it.
 
-```json
-{
-  "mcp": {
-    "gatekeeper": {
-      "type": "local",
-      "command": ["npx", "-y", "@gldywn/gatekeeper-mcp-server"],
-      "enabled": true
+**Clients configured by a JSON file**, with no such command, are the human's to edit. Never open or edit that file yourself: other entries in it can hold tokens. Give the human the entry below for their client and the exact file path, and ask them to paste the `gatekeeper` key under the key shown, keeping every other entry, unless the file already has a `gatekeeper` entry. **Check:** the Gatekeeper tools are there after the restart in step 5.
+
+- **OpenCode**: `opencode.json` or `opencode.jsonc` in `~/.config/opencode/` for every project, or at the project root for one, under `mcp`. The human uses the file they already have rather than creating a second one. OpenCode 2 also reads this shape; an existing `mcp.servers.gatekeeper` counts as an entry.
+
+  ```json
+  {
+    "mcp": {
+      "gatekeeper": {
+        "type": "local",
+        "command": ["npx", "-y", "@gldywn/gatekeeper-mcp-server"],
+        "enabled": true
+      }
     }
   }
-}
-```
+  ```
 
-**Cursor**, in `~/.cursor/mcp.json` for every project or `.cursor/mcp.json` for one, and **anything else that reads a `.mcp.json`** at the project root, share one shape:
+- **Cursor** (`~/.cursor/mcp.json` for every project, `.cursor/mcp.json` for one) and **anything else that reads a `.mcp.json`** at the project root, under `mcpServers`:
 
-```json
-{
-  "mcpServers": {
-    "gatekeeper": {
-      "command": "npx",
-      "args": ["-y", "@gldywn/gatekeeper-mcp-server"]
+  ```json
+  {
+    "mcpServers": {
+      "gatekeeper": {
+        "command": "npx",
+        "args": ["-y", "@gldywn/gatekeeper-mcp-server"]
+      }
     }
   }
-}
-```
+  ```
 
-Two choices worth putting to the human rather than deciding for them. **Pinning:** unpinned, `npx` re-resolves the latest release at every agent launch, which keeps them current but means a process with a path to their database changes under them; `@gldywn/gatekeeper-mcp-server@<version>` trades that for an upgrade they audit, pinned only to a version npm already serves (`npm view` or `pnpm view` prints it back). **pnpm:** `pnpm dlx @gldywn/gatekeeper-mcp-server` is the direct equivalent of the `npx` line, and `pnpm add -g @gldywn/gatekeeper-mcp-server` resolves it once and puts a `gatekeeper-mcp-server` binary on `PATH` to point the client at. If the human is on a machine where installs go through their own review, hand them the command instead of running it.
+**Pinning** is the human's choice, so ask. Unpinned, `npx` can pick up a newer release when the agent next starts the server. `@gldywn/gatekeeper-mcp-server@<version>` pins an exact version, so the human chooses when it changes. Pin only a version npm already serves: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number in place of `<version>`, prints it back. A release can show on GitHub a little before npm serves it. `pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`.
 
-**Check:** read the config file back, confirm it parses, confirm the `gatekeeper` entry is there and every pre-existing server still is. For Claude Code, `claude mcp list` shows it. Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
+Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
 
 ## Step 3: the companion skill
 
-The `gatekeeper` skill is what teaches an agent to use the tools well: name the session, wait properly for a human decision instead of ending the turn on a pending query, write an intent a reviewer can approve at a glance. Without it an agent has the tools and none of the protocol, which mostly shows up as queries abandoned while the human was still deciding.
+The `gatekeeper` skill teaches an agent to use the tools well: name the session, wait properly for a human decision instead of ending the turn on a pending query, write an intent a reviewer can approve at a glance. Without it an agent has the tools and none of the protocol.
 
-It probably arrived with this one, since `npx skills add Gldywn/gatekeeper` offers all three skills. Check first with `npx skills list`, which reports what is installed where. Failing that, look for a `gatekeeper` folder in the agent's skills directory: per project it is `.claude/skills/` for Claude Code and `.agents/skills/` for Codex, Cursor, OpenCode and most others, while the user-level folder differs per agent (`~/.claude/skills/`, `~/.cursor/skills/`, `~/.config/opencode/skills/`), which is exactly why `npx skills list` is the reliable check.
+It probably arrived with this one, since `npx skills add Gldywn/gatekeeper` offers both. **Check:** `gatekeeper` is among the skills available to you.
 
-If it is missing:
+If it is missing, installing it is the human's step. Give them this command for a terminal, with the agent id of the harness you are in (`claude-code`, `codex`, `opencode`, `cursor` or `gemini-cli`):
 
 ```bash
-npx skills add Gldywn/gatekeeper                  # interactive, for a human at a keyboard
-npx skills add Gldywn/gatekeeper -s gatekeeper -a claude-code -g -y   # non-interactive
+npx skills add Gldywn/gatekeeper -s gatekeeper -a <agent-id> -g
 ```
 
-The agent id for `-a` is `claude-code`, `codex`, `opencode`, `cursor` or `gemini-cli`; `-g` installs for the user rather than the project, `-y` skips the prompts. Pick the id for the harness you are in, and never run the interactive form yourself: it will sit waiting for a keypress that never comes.
+`-g` installs it for the user rather than the project, and the CLI asks them to confirm. It needs Node 22.20 or newer. The skill becomes available to you after the restart in step 5: check it then.
 
-**Check:** the skill folder exists and its `SKILL.md` starts with `name: gatekeeper`.
+## Step 4: the plugin, the human's step
 
-## Step 4: hand over the restarts, then pair
+The plugin installs from Beekeeper's own plugin manager. If **Tools > Gatekeeper** already opens the plugin tab, it is in place: skip to step 5. Otherwise give the human the steps for the version from step 1:
 
-Two restarts, and they cannot be worked around: Beekeeper loads plugins at startup, and the MCP client only spawns the server when a session opens.
+- **6.2 and later.** Turn on **Community Plugins** in **Tools > Manage Plugins > Configure**. Then open **Tools > Manage Plugins > Browse**, find Gatekeeper and click Install.
+- **5.4 to 6.1.** These versions need a setting or the release zip first. Point them to <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#1-the-plugin>, which they follow themselves.
 
-Tell the human, in this order:
+On 6.2 and later, Beekeeper also keeps a **Read-Only** box per plugin in Tools > Manage Plugins, ticked by default, and refuses every write the plugin runs while it is ticked. Mention it now if the human plans to use Write or Destructive mode: they untick it for Gatekeeper.
 
-1. **Let Beekeeper load the plugin, then restart it.** On 6.2 and later, that is the **Community Plugins** switch in Tools > Manage Plugins. On 5.7 to 6.1, it is the `user.config.ini` settings from step 1. On 5.4 to 5.6 there is nothing to turn on. After the restart, Tools, Gatekeeper, and the plugin tab should open. If it is not there, read [TROUBLESHOOTING.md](TROUBLESHOOTING.md) before anything else.
-2. **Restart the agent session.** In this session the Gatekeeper tools do not exist yet, whatever the config says.
+**Check:** the human opens **Tools > Gatekeeper** and the plugin tab appears. If it does not, they restart Beekeeper once. If it still does not, <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#if-the-plugin-never-shows-up> covers every case.
 
-Then pairing, which is a one-off per machine. In the new session, call any Gatekeeper tool (`get_connection_info` is the cheapest) or simply ask for something that needs the database. Until the plugin is paired, every tool answers with a 6-digit code. Give that code to the human and ask them to type it into the Gatekeeper tab in Beekeeper. It is single use, lasts about five minutes, and `http://127.0.0.1:9999/pair` always shows the current one. **Do not open that page yourself**: the code has to cross a channel a web page cannot observe, which is exactly what makes the pairing safe, and the human reading it with their own eyes is the point.
+## Step 5: restart the agent, then pair
+
+The agent session must restart: the MCP client only spawns the server when a session opens, so in this session the Gatekeeper tools do not exist yet, whatever the config says.
+
+Then pairing, which is a one-off per machine. In the new session, call any Gatekeeper tool (`get_connection_info` is the cheapest) or ask for something that needs the database. Until the plugin is paired, every tool answers with a link to the pairing page. Reply with only that link and wait for confirmation. **Never open or fetch that page yourself.** The human opens it and types the 6-digit code into the Gatekeeper tab in Beekeeper. The code is single-use and lasts about five minutes.
 
 Nothing answers on port 9999 until an agent has started the server at least once, so the order matters: open the plugin before that and it says so, rather than showing a pairing field it cannot honour.
 
-## Step 5: prove it works end to end
+## Step 6: prove it works end to end
 
 Pairing proves the channel. One approved query proves the whole loop, and it walks the human through the card they will be approving from now on. With the `gatekeeper` skill loaded:
 
@@ -207,7 +139,7 @@ Pairing proves the channel. One approved query proves the whole loop, and it wal
 2. `get_connection_info`: expect `connected: true` and the connection the human has open in Beekeeper.
 3. Propose `SELECT 1` with the intent `Confirm the Gatekeeper approval loop works end to end after the install.` It appears in the plugin, the human approves, one row comes back.
 
-Then set expectations before handing back: reads are always allowed, a write only runs once the human arms Write mode in the plugin, and a destructive statement only under Destructive mode. On Beekeeper 6.2 and later, Beekeeper also keeps a **Read-Only** box per plugin, ticked by default, and refuses every write the plugin runs while it is ticked, whatever mode is armed. If the human wants Write or Destructive mode, they untick Read-Only for Gatekeeper in Tools > Manage Plugins. Those modes are ephemeral and reset on a connection switch. On macOS the first pending query also raises a desktop notification, and macOS asks for permission the first time: allow it, or banners stop for good and the only symptom is a chime with nothing on screen.
+Then set expectations: reads are always allowed, a write only runs once the human arms Write mode in the plugin, and a destructive statement only under Destructive mode. Those modes are ephemeral and reset on a connection switch. On macOS the first pending query also raises a desktop notification, and macOS asks for permission the first time: allow it, or banners stop for good and the only symptom is a chime with nothing on screen.
 
 ## Always finish with the handoff
 
@@ -217,23 +149,25 @@ Whatever happened, close with a short report the human can act on without re-rea
 Gatekeeper install
 
 Done
-- Plugin 0.1.1 extracted to ~/Library/Application Support/beekeeper-studio/plugins/gatekeeper
-- MCP server registered in ~/.claude.json (user scope), other servers untouched
-- gatekeeper skill present at ~/.claude/skills/gatekeeper
+- MCP server registered with claude mcp add (user scope): npx -y @gldywn/gatekeeper-mcp-server
+- gatekeeper skill available to this agent
 
 Your turn, in this order
-1. In Beekeeper Studio (6.2 or later), turn on Community Plugins (Tools > Manage Plugins), restart it, then Tools > Gatekeeper. The tab should open.
-2. Restart this agent session.
-3. Say "finish the Gatekeeper pairing" and I will get you the 6-digit code.
+1. In Beekeeper Studio, turn on Community Plugins in Tools > Manage Plugins > Configure.
+   Then open Tools > Manage Plugins > Browse, find Gatekeeper and click Install.
+2. Open Tools > Gatekeeper. The tab should appear (restart Beekeeper once if it does not).
+3. Restart this agent session.
+4. Say "finish the Gatekeeper pairing" and I will give you the pairing link.
 
 I could not do
 - Nothing.
 ```
 
-Anything you were blocked on goes under the last heading with the exact command, where to run it, and what success looks like, so the human is never left guessing what "do it yourself" means.
+Anything you were blocked on goes under the last heading with the exact command, where to run it, and what success looks like.
 
 ## Updating and removing
 
-**Update:** hand it to the `update-gatekeeper` skill. It does it across all three pieces, knows which ones need nothing, and defers the plugin and the server until npm serves a new release, so they never end up on different versions. An in-place plugin update keeps the pairing.
+These are the human's steps. Do not run them yourself: give the human the guide's section and answer their questions about it.
 
-**Remove:** delete the `gatekeeper` folder from the plugins directory, drop the `gatekeeper` entry from the MCP client config, and delete `~/.gatekeeper` (the capability token and the local SQLite queue). The skills come out with `npx skills remove gatekeeper install-gatekeeper`, or by deleting their folders. Nothing else was ever written outside those three places.
+- **Update**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#updating>. The plugin updates in Beekeeper's plugin manager, the MCP server through its MCP entry, and the skills through the skills CLI; the guide has the exact steps. Every agent session that uses Gatekeeper restarts afterwards. The pairing survives an update.
+- **Remove**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#removing>. Its first step, exporting the Audit Trail, needs an agent session that still runs Gatekeeper, so the human does it before anything else.

@@ -18,10 +18,10 @@ import { COLUMNS, CONNECTION, duplicateRows, SQL, scenario, weekRows } from "./f
 // imports this module first, so the in-memory broker is in place before any of them fetches.
 installBroker();
 
-const store = new Map<string, unknown>([
-  // A paired tab, so the preview opens on the queue rather than the pairing screen.
-  ["enc:gatekeeper.token", "preview-token"],
-]);
+// A paired tab, so the preview opens on the queue, unless the scenario asks for the pairing screen.
+const store = new Map<string, unknown>(
+  scenario.paired ? [["enc:gatekeeper.token", "preview-token"]] : [],
+);
 
 export const appStorage = {
   async getItem<T = unknown>(key: string, options?: { encrypted: boolean }): Promise<T | null> {

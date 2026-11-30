@@ -66,7 +66,7 @@ If any of those three identifying fields changed since you started, do not carry
 
 ## If a call comes back NOT_PAIRED
 
-The human's plugin is not connected to Gatekeeper yet. Reply with the 6-digit code from the error, ask them to type it into the Gatekeeper tab in Beekeeper Studio, then stop and wait for their confirmation. This is a one-off setup on their machine, not a fault in your query and nothing you can fix, so do not investigate it, do not retry the call, and do not open the pairing page yourself. If they tell you the plugin was never installed, or the Gatekeeper tools are not there at all, that is an install rather than a query, so hand it to the `install-gatekeeper` skill and stop, rather than improvising one yourself.
+The human's plugin is not connected to Gatekeeper yet. Reply with only the `pairing_url` from the error, then wait for their confirmation. Never open or fetch that page yourself. The human opens it and enters the code in Beekeeper Studio. Do not investigate it or retry the call. If they tell you the plugin was never installed, or the Gatekeeper tools are not there at all, hand it to the `install-gatekeeper` skill and stop.
 
 ## Write the intent for a human, not a parser
 

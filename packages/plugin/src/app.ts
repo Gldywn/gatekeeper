@@ -103,13 +103,7 @@ import {
 } from "./render/queue";
 import { type LayerState, readOnlyView } from "./render/readonly";
 import { presence } from "./render/roster";
-import {
-  UPDATE_SKILL_URL,
-  updatePrompt,
-  versionDockHtml,
-  versionDockTitle,
-  versionGroupHtml,
-} from "./render/version";
+import { versionDockHtml, versionDockTitle, versionGroupHtml } from "./render/version";
 import { capResult, type Field, type HistResult } from "./result";
 import { collectSchema } from "./schema-collect";
 import { filterSchema, type Settings, SettingsStore } from "./settings";
@@ -1488,8 +1482,8 @@ export class Gatekeeper {
         <div class="standby-card">
           <span class="standby-ico">${keyIcon}</span>
           <h1>Enter the pairing code</h1>
-          <p>Your agent shows a 6-digit code the first time it reaches for Gatekeeper. Type it here to
-            connect this tab to it.</p>
+          <p>The first time your agent reaches for Gatekeeper, it points you to a page with a 6-digit
+            code. Type it here to connect this tab to it.</p>
           <div class="pair-row">
             <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000"
               autocomplete="one-time-code" spellcheck="false" aria-label="Pairing code" />
@@ -1763,15 +1757,6 @@ export class Gatekeeper {
       }
       if (target.closest("[data-releases]")) {
         void openExternal(RELEASES_URL);
-        return;
-      }
-      if (target.closest("[data-skill-link]")) {
-        void openExternal(UPDATE_SKILL_URL);
-        return;
-      }
-      const copyPrompt = target.closest<HTMLElement>("[data-copy-prompt]");
-      if (copyPrompt) {
-        void this.copyUpdatePrompt(copyPrompt);
         return;
       }
       if (target.closest("[data-reset-settings]")) {
@@ -2493,23 +2478,6 @@ export class Gatekeeper {
     const section = this.root.querySelector<HTMLElement>("#versionSettings");
     section?.scrollIntoView({ block: "center" });
     section?.focus({ preventScroll: true });
-  }
-
-  private async copyUpdatePrompt(button: HTMLElement): Promise<void> {
-    let copied = true;
-    try {
-      await clipboard.writeText(updatePrompt(...this.versionInputs()));
-    } catch {
-      copied = false;
-    }
-    button.classList.toggle("copied", copied);
-    button.innerHTML = copied
-      ? `${checkIcon}<span>Copied</span>`
-      : `${copyIcon}<span>Copy failed, try again</span>`;
-    window.setTimeout(() => {
-      button.classList.remove("copied");
-      button.innerHTML = `${copyIcon}<span>Copy prompt</span>`;
-    }, 1600);
   }
 
   private resetAuto(reason: string): void {

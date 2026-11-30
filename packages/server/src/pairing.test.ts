@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { pairingMessage, pairingUrl } from "./pairing.js";
 import { type PairingLimits, RequestStore } from "./store.js";
 
 const TTL = 5 * 60_000;
@@ -134,30 +133,5 @@ describe("the guess budget", () => {
     expect(store.redeemPairingCode(code, narrow)).toMatchObject({ reason: "throttled" });
     tick(narrow.refillMs);
     expect(store.redeemPairingCode(code, narrow)).toEqual({ ok: true });
-  });
-});
-
-describe("the agent-facing notice", () => {
-  it("carries the code and where to type it", () => {
-    const text = pairingMessage("041302");
-    expect(text).toContain("041302");
-    expect(text).toContain("Beekeeper Studio");
-    expect(text).toContain(pairingUrl());
-  });
-
-  it("still tells the human where to go without a code", () => {
-    expect(pairingMessage(null)).toContain(pairingUrl());
-  });
-
-  // An agent handed a description of the state greps the codebase for the cause and
-  // retries in a loop instead of relaying the code, so the wording has to forbid both.
-  it("orders the agent to relay, and to neither investigate nor retry", () => {
-    for (const text of [pairingMessage("041302"), pairingMessage(null)]) {
-      expect(text.startsWith("PAIRING REQUIRED.")).toBe(true);
-      expect(text).toContain("ask the human");
-      expect(text).toMatch(/do not investigate/i);
-      expect(text).toMatch(/do not call this tool again/i);
-      expect(text).not.toMatch(/retry this call/i);
-    }
   });
 });
