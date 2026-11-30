@@ -64,12 +64,13 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   gets the branch's last build, not its current sources, so an MCP change needs `pnpm build`
   and a reconnect; a checkout with no build has no Gatekeeper tools.
   - **In the primary checkout** (the one that holds the shared `.git` folder, as
-    `pnpm dev:status` names it; every standalone clone is the primary of its own
-    repository) the server takes over nothing: next to a dev server it runs
+    `pnpm dev:status` names it; every standalone clone with its `.git` folder inside is the
+    primary of its own repository) the server takes over nothing: next to a dev server it runs
     MCP-only on the shared `~/.gatekeeper/requests.db`, and it takes the broker only when
     nobody holds the port. Builds share the database on purpose; a build that changes its
     schema incompatibly needs every other server stopped.
-  - **In any other checkout** (a linked worktree, or a copy git cannot place) the launcher
+  - **In any other checkout** (a linked worktree, any checkout whose `.git` is a file, or a
+    copy git cannot place) the launcher
     keeps the server off the shared state, whatever `GATEKEEPER_*` variables the agent
     inherits: a database in the checkout's gitignored `.gatekeeper/`, a new token at each
     start, desktop alerts off, and no broker (`GATEKEEPER_BROKER_PORT=off`). The plugin only
