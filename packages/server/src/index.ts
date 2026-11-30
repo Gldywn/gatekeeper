@@ -23,7 +23,7 @@ import {
 } from "./config.js";
 import { createMcpServer } from "./mcp.js";
 import { createNotifier } from "./notify.js";
-import { openInBrowser, ownerOnly, pairingUrl } from "./pairing.js";
+import { pairingUrl } from "./pairing.js";
 import { ringDue } from "./service.js";
 import { RequestStore } from "./store.js";
 
@@ -85,11 +85,7 @@ async function main(): Promise<void> {
   // Say at boot whether banners will actually appear, so a grant that was declined once
   // is not discovered as silence weeks later.
   notifier.probe();
-  const { server: mcp, sessionId } = createMcpServer(
-    store,
-    notifier,
-    ownerOnly(() => brokerOwner && !socket, openInBrowser),
-  );
+  const { server: mcp, sessionId } = createMcpServer(store, notifier);
 
   const broker = createBroker(store, pluginId, token, undefined, undefined, notifier);
   const port = brokerPort();

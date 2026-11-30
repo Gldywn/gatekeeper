@@ -679,9 +679,11 @@ describe("the CORS split", () => {
 
 describe("the pairing page", () => {
   it("shows the code the exchange accepts", async () => {
-    const code = mint();
     const res = await call("GET", "/pair");
-    expect(res.body).toContain(code);
+    const code = res.body.match(/class="code">(\d{6})</)?.[1];
+    expect(Boolean(code)).toBe(true);
+    const exchange = await call("POST", "/pair/exchange", { body: { code } });
+    expect(exchange.status).toBe(200);
   });
 
   it("hands out nothing once a plugin is authenticating", async () => {

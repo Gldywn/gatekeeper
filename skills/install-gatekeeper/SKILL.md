@@ -127,7 +127,7 @@ On 6.2 and later, Beekeeper also keeps a **Read-Only** box per plugin in Tools >
 
 The agent session must restart: the MCP client only spawns the server when a session opens, so in this session the Gatekeeper tools do not exist yet, whatever the config says.
 
-Then pairing, which is a one-off per machine. In the new session, call any Gatekeeper tool (`get_connection_info` is the cheapest) or ask for something that needs the database. Until the plugin is paired, every tool answers with a link to the pairing page, which may already be open in their browser. Give the human that link and ask them to type the 6-digit code shown there into the Gatekeeper tab in Beekeeper. The code is single use and lasts about five minutes; the page always shows the current one. **Never open or fetch that page yourself**: the code goes from the page to the human's eyes, never through you, which is what makes the pairing safe.
+Then pairing, which is a one-off per machine. In the new session, call any Gatekeeper tool (`get_connection_info` is the cheapest) or ask for something that needs the database. Until the plugin is paired, every tool answers with a link to the pairing page. Reply with only that link and wait for confirmation. **Never open or fetch that page yourself.** The human opens it and types the 6-digit code into the Gatekeeper tab in Beekeeper. The code is single-use and lasts about five minutes.
 
 Nothing answers on port 9999 until an agent has started the server at least once, so the order matters: open the plugin before that and it says so, rather than showing a pairing field it cannot honour.
 

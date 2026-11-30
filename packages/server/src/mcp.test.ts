@@ -191,15 +191,8 @@ const CALLS: Record<string, Record<string, unknown>> = {
 describe("pairing", () => {
   let store: RequestStore;
   let paired: Client;
-  let opened: string[];
-  // Whether this process may open a tab yet, as the broker owner may only after a failover.
-  let canOpen: boolean;
-
   async function connect(options?: ConstructorParameters<typeof Client>[1]): Promise<Client> {
-    const { server } = createMcpServer(store, undefined, (url) => {
-      if (canOpen) opened.push(url);
-      return canOpen;
-    });
+    const { server } = createMcpServer(store);
     const connected = new Client({ name: "test-harness", version: "0" }, options);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverSide), connected.connect(clientSide)]);
@@ -208,8 +201,6 @@ describe("pairing", () => {
 
   beforeEach(() => {
     store = new RequestStore();
-    opened = [];
-    canOpen = true;
   });
 
   afterEach(async () => {
@@ -232,12 +223,17 @@ describe("pairing", () => {
 
     it("fails every tool with the page, never the code, while nothing has ever paired", async () => {
       for (const [name, args] of Object.entries(CALLS)) {
+        const code = liveCode();
         const result = await paired.callTool({ name, arguments: args });
         expect(result.isError, name).toBe(true);
-        expect(text(result), name).toContain("NOT_PAIRED");
-        expect(text(result), name).toContain(`"pairing_url": "${pairingUrl()}"`);
-        expect(text(result), name).not.toContain("pairing_code");
-        expect(text(result), name).not.toContain(liveCode());
+        expect(text(result).includes(code), name).toBe(false);
+        expect(JSON.parse(text(result)), name).toEqual({
+          error: {
+            code: "NOT_PAIRED",
+            message: expect.stringMatching(/give the human only the pairing_url link/i),
+            pairing_url: pairingUrl(),
+          },
+        });
       }
     });
 
@@ -249,128 +245,20 @@ describe("pairing", () => {
     });
   });
 
-  describe("elicitation", () => {
-    it("asks a capable client out of band, then lets the call through once paired", async () => {
-      const seen: Record<string, unknown>[] = [];
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, (req) => {
-        seen.push(req.params);
-        // What the human does on that page: pairing lands while the call waits.
-        store.markPaired();
-        return { action: "accept" };
-      });
-
-      const code = store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS)?.code ?? "";
-      const result = await paired.callTool({ name: "get_connection_info", arguments: {} });
-      expect(result.isError).toBeFalsy();
-      expect(seen).toHaveLength(1);
-      expect(seen[0]).toMatchObject({ mode: "url", url: pairingUrl() });
-      // The point of URL mode: the secret never transits the client.
-      expect(JSON.stringify(seen[0])).not.toContain(code);
+  it("returns the link without a prompt even for clients that support URL elicitation", async () => {
+    paired = await connect({ capabilities: { elicitation: { url: {} } } });
+    let prompts = 0;
+    paired.setRequestHandler(ElicitRequestSchema, () => {
+      prompts++;
+      return { action: "decline" };
     });
 
-    it("keeps a declined prompt declined: the link in the result, no browser tab", async () => {
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "decline" }));
-
-      const result = await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(result.isError).toBe(true);
-      expect(text(result)).toContain(pairingUrl());
-      expect(text(result)).not.toContain(liveCode());
-      expect(opened).toEqual([]);
-    });
-
-    it("never opens a tab behind a client that owns the prompt, even when it fails", async () => {
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => {
-        throw new Error("the prompt could not be shown");
-      });
-
-      const result = await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(text(result)).toContain(pairingUrl());
-      expect(opened).toEqual([]);
-    });
-
-    it("asks once per code, so a retrying agent does not pop a prompt each time", async () => {
-      let asks = 0;
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => {
-        asks++;
-        return { action: "decline" };
-      });
-
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(asks).toBe(1);
-    });
-
-    it("is never sent to a client that does not advertise it", async () => {
-      paired = await connect();
-      // The SDK refuses the handler outright without the capability, which is why the server
-      // has to check first: an unadvertised elicitation is an error, not a no-op.
-      expect(() =>
-        paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "cancel" })),
-      ).toThrow();
-      const result = await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(result.isError).toBe(true);
-      expect(text(result)).toContain(pairingUrl());
-    });
-  });
-
-  describe("opening the page", () => {
-    it("opens one tab per process, on the first unpaired call", async () => {
-      let clock = 1_000_000;
-      store.close();
-      store = new RequestStore({ now: () => clock });
-      paired = await connect();
-
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toEqual([pairingUrl()]);
-
-      // A later code reaches the human through the link; another tab would only be noise.
-      clock += PAIRING_CODE_TTL_MS + 1;
-      const later = await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(text(later)).toContain(pairingUrl());
-      expect(opened).toHaveLength(1);
-    });
-
-    it("keeps its one attempt for when the process may open, after a failover", async () => {
-      canOpen = false;
-      paired = await connect();
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toEqual([]);
-
-      canOpen = true;
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toEqual([pairingUrl()]);
-    });
-
-    it("opens it for a client whose elicitation is form-only", async () => {
-      paired = await connect({ capabilities: { elicitation: { form: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => ({ action: "cancel" }));
-
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toEqual([pairingUrl()]);
-    });
-
-    it("leaves it to an elicitation the client accepted", async () => {
-      paired = await connect({ capabilities: { elicitation: { url: {} } } });
-      paired.setRequestHandler(ElicitRequestSchema, () => {
-        store.markPaired();
-        return { action: "accept" };
-      });
-
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toEqual([]);
-    });
-
-    it("opens nothing once a plugin has paired", async () => {
-      store.markPaired();
-      paired = await connect();
-      await paired.callTool({ name: "poll_results", arguments: {} });
-      expect(opened).toEqual([]);
-    });
+    const result = await paired.callTool({ name: "get_connection_info", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(pairingUrl());
+    expect(text(result)).toMatch(/never open or fetch the page yourself/i);
+    expect(text(result)).toMatch(/do not call this tool again/i);
+    expect(prompts).toBe(0);
   });
 });
 

@@ -10,7 +10,7 @@ import {
 } from "./config.js";
 import { type ConnectionSnapshot, connectionScopeKey } from "./connection.js";
 import type { Notifier } from "./notify.js";
-import { createPairingGuard } from "./pairing.js";
+import { checkPairing } from "./pairing.js";
 import type { SchemaSnapshot } from "./schema.js";
 import {
   cancelQuery,
@@ -179,12 +179,10 @@ export const SERVER_INSTRUCTIONS =
   "get_connection_info. A failed query says why in terminal.error. Correct a wrong name or syntax " +
   "before proposing again, and after execution_unknown check whether a write ran before any retry.";
 
-// Omitting the notifier or the page opener raises no desktop alert and opens no browser, so
-// the test suite never spawns either; index.ts, the real entry point, passes both.
+// The optional notifier lets tests run without raising desktop alerts.
 export function createMcpServer(
   store: RequestStore,
   notifier?: Notifier,
-  openPage?: (url: string) => boolean,
 ): { server: McpServer; sessionId: string } {
   // One stdio client per process; this identifies its request ownership.
   const sessionId = `sess_${randomBytes(9).toString("hex")}`;
@@ -192,7 +190,6 @@ export function createMcpServer(
     { name: "gatekeeper", version: SERVER_IDENTITY.version },
     { instructions: SERVER_INSTRUCTIONS },
   );
-  const pairing = createPairingGuard(store, server.server, openPage);
 
   // Identify the connected harness (claude-code, codex, opencode, ...) and the
   // project it runs in, so the plugin can group pending proposals by session.
@@ -238,7 +235,7 @@ export function createMcpServer(
       },
     },
     async ({ sql, intent, idempotency_key }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -281,7 +278,7 @@ export function createMcpServer(
       },
     },
     async ({ request_id, wait_ms }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -312,7 +309,7 @@ export function createMcpServer(
       },
     },
     async ({ wait_ms }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -337,7 +334,7 @@ export function createMcpServer(
       inputSchema: { request_id: z.string() },
     },
     async ({ request_id }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -359,7 +356,7 @@ export function createMcpServer(
       inputSchema: {},
     },
     async () => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -393,7 +390,7 @@ export function createMcpServer(
       },
     },
     async ({ schema, tables }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -424,7 +421,7 @@ export function createMcpServer(
       },
     },
     async ({ sql, intent }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
@@ -453,7 +450,7 @@ export function createMcpServer(
       },
     },
     async ({ label }) => {
-      const unpaired = await pairing.check();
+      const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }

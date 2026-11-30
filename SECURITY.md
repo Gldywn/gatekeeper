@@ -19,8 +19,9 @@ to deterministic checks and an additional evaluator. See [Auto mode](docs/AUTO-M
   authenticated connection. For a hard backstop, point Beekeeper at a read replica or a
   role with only the privileges you are willing to approve.
 - **Out of scope.** Gatekeeper does not defend against a compromised Beekeeper Studio, a
-  malicious human approver, or another process running as the same OS user as the broker
-  (see [Same-user trust boundary](#same-user-trust-boundary)).
+  malicious human approver, another process running as the same OS user as the broker
+  (see [Same-user trust boundary](#same-user-trust-boundary)), or another OS user of the
+  machine while the plugin is not connected (see [Pairing](#pairing)).
 
 ## Access modes
 
@@ -251,19 +252,22 @@ TypeSafe or a Custom server. See [Evaluator](docs/AUTO-MODE.md#evaluator).
 
 ## Same-user trust boundary
 
-The broker requires an `Authorization: Bearer` capability token on every request. It is
+The broker requires an `Authorization: Bearer` capability token on every request except the
+pairing routes (`/pair/status`, `/pair`, `/pair/exchange`, see [Pairing](#pairing)). It is
 generated on first run and stored at `~/.gatekeeper/broker-token` with mode `0600`, inside
 a `~/.gatekeeper` directory created `0700`; the plugin keeps its copy in Beekeeper's
 encrypted storage.
 
-That token protects the broker from *other users* and from remote callers. It does **not**
-create a boundary between the agent and the gate when both run as the **same OS user**: any
-process running as that user can read the token file and call the broker. Such a process
-could read other sessions' proposals and the audit feed (which carries raw SQL), post
-fabricated results, spoof the connection snapshot, or read the live pairing code. Only the plugin executes SQL, after
-human approval or an active Auto mode decision. A same-user process can also spoof broker
-evaluation replies; Auto mode does not establish a new same-user security boundary. If you need the agent and
-the gate isolated, run them under different OS users. Hardening this into a separate
+That token protects the broker from remote callers, and from *other users* while the plugin is
+connected: when it is not, the pairing page hands out a code that redeems for the token. It
+does **not** create a boundary between the agent and the gate when both run as the **same OS
+user**: any process running as that user can read the token file and call the broker. Such a
+process could read other sessions' proposals and the audit feed (which carries raw SQL), post
+fabricated results, spoof the connection snapshot, or read the live pairing code. Only the
+plugin executes SQL, after human approval or an active Auto mode decision. A same-user
+process can also spoof broker evaluation replies; Auto mode does not establish a new same-user
+security boundary. If you need the agent and the gate isolated, run them under different OS
+users. Hardening this into a separate
 plugin-side secret is planned for a later release.
 
 ## Pairing
@@ -279,36 +283,22 @@ on the one channel a page cannot observe, the human's eyes.
 - **The page that displays it carries no CORS headers**, so a cross-origin caller never
   gets to read the body. A top-level navigation needs none.
 - **The exchange route keeps CORS**, because the plugin's iframe has to read its answer.
-  Its defence is the code, the attempt cap and the budget; it is deliberately the only
-  unauthenticated route that returns anything secret, and it returns it once.
+  Its defence is the code, the attempt cap and the budget; it is deliberately the only route
+  that returns the capability token without one, and it returns it once.
 
-The server leaves the code out of every MCP response, elicitation request, URL and server log
-line. A Gatekeeper call made while unpaired fails with the page's URL, since harnesses funnel
-MCP stderr into logs nobody reads and a tool result is the one channel that surfaces
-everywhere. The agent is told to give the human that link and never to fetch the page. That is
-an instruction, not a boundary: the page needs no token, so any local process can read the
+The server leaves the code out of every MCP response, URL and server log line. A Gatekeeper
+call made while unpaired fails with the page's URL, since harnesses funnel MCP stderr into logs
+nobody reads and a tool result is the one channel that surfaces everywhere. The agent is told
+to give the human that link and never to fetch the page. That is an instruction, not a
+boundary: the page needs no token, so any local process can read the
 live code, and one running as the same OS user can also read it from the store (see
-[Same-user trust boundary](#same-user-trust-boundary)). Two ways put the page in front of the
-human:
-
-- **URL-mode elicitation**, on clients that advertise it, once per code and server process:
-  the client asks the human before opening the page, as the MCP spec intends for an exchange
-  that must not pass through the client. A declined, failed or unanswered prompt leaves the
-  human with the link only, and never a tab opened by the server.
-- **The default browser**, on clients that do not, at most once per server process: the server
-  that owns the broker port opens its own `http://127.0.0.1:<port>/pair` and nothing else, with
-  the system's opener (`/usr/bin/open`, `rundll32.exe` from the Windows system folder,
-  `xdg-open`), detached, with no stdio and only an allow-list of desktop variables from the
-  server's environment, so the browser does not inherit the server's credentials. One attempt
-  per process, spent even when the launch fails. It is skipped over SSH on
-  macOS and Windows and without a display elsewhere; both checks read variables an MCP client
-  may not forward, so they are best effort. A failure is silent because the tool result
-  carries the link. A server that does not own the port opens nothing: another program could
-  hold it.
+[Same-user trust boundary](#same-user-trust-boundary)). The human opens the link in their
+browser and reads the code there.
 
 The plugin trusts whatever answers on the broker port, and the pairing page and its exchange
-need no token. Gatekeeper assumes a single-user machine where no other program takes that port
-first and no other OS user reads the page while a code is live.
+need no token: whenever no plugin has authenticated for about two minutes, a request to the
+page mints a code. Gatekeeper assumes a single-user machine where no other program takes that
+port first and no other OS user reads the page while the plugin is not connected.
 
 ## Network
 

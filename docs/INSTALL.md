@@ -103,8 +103,8 @@ install globally. It works with Claude Code, Codex, Cursor and others. It offers
 ## 4. Pairing, once per machine
 
 Start your agent and ask it for anything that needs the database. Until the plugin is paired,
-Gatekeeper sends you to its pairing page: your agent gives you the link, and the page may open
-in your browser on its own. Type the 6-digit code from that page into the plugin
+your agent gives you a link to the pairing page. Open the link in your browser.
+Type the 6-digit code from that page into the plugin
 (Tools > Gatekeeper). The code is single-use and lasts about five minutes. While the plugin is
 unpaired and your agent has started the server, `http://127.0.0.1:9999/pair` shows the current
 code.
