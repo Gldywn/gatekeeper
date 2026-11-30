@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -102,18 +102,26 @@ describe("primary checkout detection", () => {
     const { primaryRoot: real } = await vi.importActual<{ primaryRoot: (root: string) => string }>(
       "../../../scripts/servers.mjs",
     );
+    // An inherited GIT_DIR (a test run from a git hook) would point every call below at the
+    // developer's own repository.
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith("GIT_")) vi.stubEnv(name, undefined);
+    }
     // Real paths, since git answers with them (macOS's /var is a link to /private/var).
-    const main = realpathSync(mkdtempSync(join(tmpdir(), "gk-primary-")));
-    const wt = join(dirname(main), `${basename(main)}-wt`);
-    // No hooks: a developer's global ones must not run against a throwaway repo.
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
-        cwd: main,
-        stdio: "ignore",
-      });
-    git("init", "-q");
-    git("worktree", "add", "-q", "--orphan", "-b", "wt", wt);
-    expect(real(main)).toBe(main);
-    expect(real(wt)).toBe(main);
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), "gk-primary-")));
+    const main = join(tmp, "main");
+    const wt = join(tmp, "wt");
+    try {
+      // No hooks: a developer's global ones must not run against a throwaway repo.
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { stdio: "ignore" });
+      git("init", "-q", main);
+      // --orphan (git 2.42+) needs no commit, so no identity or signing setup.
+      git("-C", main, "worktree", "add", "-q", "--orphan", "-b", "wt", wt);
+      expect(real(main)).toBe(main);
+      expect(real(wt)).toBe(main);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

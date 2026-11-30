@@ -19,8 +19,8 @@ try {
 
 const env = { ...process.env };
 if (!primary) {
-  // Stable, so a checkout's sessions share one broker like the primary's; never 9999, and below
-  // the macOS and Linux ephemeral ranges, so no outgoing connection holds it.
+  // Stable, so a checkout's sessions share one broker like the primary's, and never 9999. When
+  // something else holds it, the server runs MCP-only and takes it once freed, as on 9999.
   const hash = createHash("sha256").update(root).digest().readUInt16BE(0);
   // Inherited from a dev server, it would make this server take over the shared broker's relay.
   delete env.GATEKEEPER_BROKER_SOCKET;
