@@ -5,14 +5,26 @@ import PluginView from "./plugin/PluginView.astro";
 // root): pending proposals with their clock, decided ones with their glyph and one fact. The
 // write waiting for approval stays lit because writes always wait for a human.
 type Agent = "cc" | "cx" | "oc";
+// Under 1024px: the card's left edge from the centre, or "beside" the headline on the card's side
+// and cut by that screen edge; then its distance from the hero's top (y, px or a share of the
+// hero's height) or bottom (yb). On phones some cards drift behind the copy, dimmed to o, and the
+// tall ones only on a hero tall enough to keep them apart from their neighbours.
+type Spot = { x: number | "beside"; o?: number; tall?: true } & (
+  | { y: number | `${number}%` }
+  | { yb: number }
+);
 type Card = {
   title: string;
   agent: Agent;
   who: string;
-  // Side of the copy, distance of the card's inner edge from the centre, and top (px).
+  // Side of the copy, distance of the card's inner edge from the centre, and top on the full
+  // 656px hero (px).
   side: "l" | "r";
   e: number;
   y: number;
+  // Tablet and phone bands; a card without one is hidden there.
+  t?: Spot;
+  p?: Spot;
   depth?: "far" | "deep" | "lit";
   write?: boolean;
 } & (
@@ -27,7 +39,7 @@ type Card = {
 );
 
 // Each side is an arc round the copy: the rows above the pill and below the buttons sit close to
-// the centre, the middle rows further out. Beside the headline and lead, never under 395px.
+// the centre, the middle rows further out.
 const cards: Card[] = [
   {
     kind: "done",
@@ -41,6 +53,8 @@ const cards: Card[] = [
     side: "l",
     e: 270,
     y: 10,
+    t: { x: -310, y: 12 },
+    p: { x: -306, y: 8 },
   },
   {
     kind: "done",
@@ -55,6 +69,8 @@ const cards: Card[] = [
     side: "l",
     e: 430,
     y: 112,
+    t: { x: "beside", y: 150 },
+    p: { x: -330, y: 150, o: 0.24 },
   },
   {
     kind: "pend",
@@ -65,6 +81,7 @@ const cards: Card[] = [
     side: "l",
     e: 480,
     y: 218,
+    p: { x: -340, y: 226, o: 0.16, tall: true },
   },
   {
     kind: "done",
@@ -78,6 +95,7 @@ const cards: Card[] = [
     side: "l",
     e: 490,
     y: 324,
+    p: { x: -330, y: "44%", o: 0.15 },
   },
   {
     kind: "done",
@@ -103,6 +121,7 @@ const cards: Card[] = [
     side: "l",
     e: 240,
     y: 528,
+    t: { x: -310, yb: 48 },
   },
   {
     kind: "done",
@@ -116,6 +135,8 @@ const cards: Card[] = [
     side: "r",
     e: 255,
     y: 10,
+    t: { x: 26, y: 24 },
+    p: { x: 18, y: 18 },
   },
   {
     kind: "pend",
@@ -128,6 +149,8 @@ const cards: Card[] = [
     side: "r",
     e: 445,
     y: 112,
+    t: { x: "beside", y: 168 },
+    p: { x: 48, y: 200, o: 0.16 },
   },
   {
     kind: "done",
@@ -142,6 +165,7 @@ const cards: Card[] = [
     side: "r",
     e: 470,
     y: 218,
+    p: { x: 40, y: 300, o: 0.16, tall: true },
   },
   {
     kind: "done",
@@ -155,6 +179,7 @@ const cards: Card[] = [
     side: "r",
     e: 500,
     y: 324,
+    p: { x: 50, y: "52%", o: 0.15 },
   },
   {
     kind: "done",
@@ -180,33 +205,61 @@ const cards: Card[] = [
     side: "r",
     e: 225,
     y: 528,
+    t: { x: 26, yb: 36 },
+    p: { x: -144, yb: 32 },
   },
 ];
 
 const GLYPH = { auto: "#bolt", approved: "#check", rejected: "#xc" };
 
+// The headline's box is 15ch wide, 5.13 times its font size (--h1) on each side of the centre;
+// 31px more keeps a card's inner edge clear of it through the float.
+const BESIDE_H1 = "var(--h1) * 5.13 + 31px";
+const spot = (k: string, side: Card["side"], s?: Spot) => {
+  if (!s) return "";
+  const left =
+    s.x !== "beside"
+      ? `calc(50% + ${s.x}px)`
+      : side === "l"
+        ? `calc(50% - (${BESIDE_H1}) - 288px)`
+        : `calc(50% + ${BESIDE_H1})`;
+  const top =
+    "y" in s
+      ? `${typeof s.y === "number" ? `${s.y}px` : s.y};--${k}b:auto`
+      : `auto;--${k}b:${s.yb}px`;
+  return `--${k}l:${left};--${k}t:${top};${s.o === undefined ? "" : `--${k}o:${s.o};`}`;
+};
 // 312px is a card (288px) plus the room its float and a scrollbar need at the screen edge, so a
-// narrow screen pulls the arc in. Each card floats on its own path, never in lockstep.
+// narrow screen pulls the arc in. The middle rows sit beside the copy: they stop at 355px from the
+// centre (half the 655px lead, the float and a gap) or beside the headline when larger text
+// widens it, and slide out past the screen edge instead. The end rows keep 208px, clear of the
+// buttons. A row's top is a share of the hero's height, so the rows close up with the copy on a
+// shorter hero. Each card floats on its own path, never in lockstep.
 const place = (c: Card, i: number) => {
-  const inner = `min(${c.e}px, 50% - 312px)`;
+  const floor = c.e > 320 ? `355px, ${BESIDE_H1}` : "208px";
+  const inner = `max(${floor}, min(${c.e}px, 50% - 312px))`;
   const left = c.side === "l" ? `calc(50% - ${inner} - 288px)` : `calc(50% + ${inner})`;
   return (
-    `left:${left};top:${c.y}px;--dx:${10 + ((i * 5) % 6)}px;--dy:${6 + ((i * 3) % 5)}px;` +
+    `--l:${left};--t:${+((c.y / 656) * 100).toFixed(2)}%;${spot("t", c.side, c.t)}${spot("p", c.side, c.p)}` +
+    `--dx:${10 + ((i * 5) % 6)}px;--dy:${6 + ((i * 3) % 5)}px;` +
     `--tx:${9 + ((i * 7) % 5)}s;--ty:${6 + ((i * 3) % 4)}s;--px:-${((i * 13) % 90) / 10}s;--py:-${((i * 9) % 60) / 10}s`
   );
 };
 
 // The page's reduced-motion rule cannot cross the shadow boundary, so the root carries its own.
-// The fade is a transition because the no-JS rule holds every animation.
-const float = `:host{position:absolute;inset:0}
-.fc{position:absolute;width:288px;opacity:.55;transition:opacity .9s .2s var(--ease);animation:fx var(--tx) var(--ease-in-out) var(--px) infinite alternate,fy var(--ty) var(--ease-in-out) var(--py) infinite alternate}
+// The fade is a transition because the no-JS rule holds every animation. A dimmed phone card
+// skips it: crossing into the phone layout moves it behind the copy at once, and fading down from
+// its brighter tablet opacity would cover the text for a second. Under 708px of hero height the
+// tall cards would meet the rows above and below them.
+const float = `:host{position:absolute;inset:0;container-type:size}
+.fc{--o:.55;position:absolute;width:288px;left:var(--l);top:var(--t);opacity:var(--o);transition:opacity .9s .2s var(--ease);animation:fx var(--tx) var(--ease-in-out) var(--px) infinite alternate,fy var(--ty) var(--ease-in-out) var(--py) infinite alternate}
 .fc svg{width:13px;height:13px}
-.fc.far{opacity:.4;scale:.92}
-.fc.deep{opacity:.28;scale:.85}
-.fc.lit{opacity:.95}
-.fc.mid{display:none}
-@media (min-width:1440px){.fc.mid{display:flex}}
-@starting-style{.fc,.fc.far,.fc.deep,.fc.lit{opacity:0}}
+.fc.far{--o:.4;scale:.92}
+.fc.deep{--o:.28;scale:.85}
+.fc.lit{--o:.95}
+@media (680px <= width < 1024px){.fc{left:var(--tl);top:var(--tt);bottom:var(--tb)}.fc:not(.t){display:none}}
+@media (width < 680px){.fc{left:var(--pl);top:var(--pt);bottom:var(--pb);opacity:var(--po,var(--o))}.fc:not(.p){display:none}.fc.dim{transition:none}@container (height < 708px){.fc.tall{display:none}}}
+@starting-style{.fc{opacity:0}}
 @keyframes fx{from{translate:calc(var(--dx) * -1) 0}to{translate:var(--dx) 0}}
 @keyframes fy{from{transform:translateY(calc(var(--dy) * -1))}to{transform:translateY(var(--dy))}}
 @media (prefers-reduced-motion:reduce){.fc{animation:none;transition:none}}`;
@@ -216,7 +269,7 @@ const float = `:host{position:absolute;inset:0}
     <PluginView>
       <style is:inline set:html={float}></style>
       {cards.map((c, i) => (
-        <div class:list={["pane", "fc", c.depth, { mid: c.e > 320 }]} style={place(c, i)}>
+        <div class:list={["pane", "fc", c.depth, { t: c.t, p: c.p, tall: c.p?.tall, dim: c.p?.o !== undefined }]} style={place(c, i)}>
           {c.kind === "pend" ? (
             <div class="ix-row pend">
               <span class="ix-mark"><span class:list={["ix-dot", { eval: c.evaluating }]}></span></span>
@@ -250,7 +303,8 @@ const float = `:host{position:absolute;inset:0}
 </section>
 
 <style>
-  .hero { position: relative; margin-top: clamp(0px, 2.5vw, 40px); padding-block: clamp(64px, 9vw, 96px) clamp(72px, 9vw, 128px); text-align: center; overflow: hidden; }
+  /* --h1 also places the cards beside the headline. */
+  .hero { --h1: clamp(2.4rem, 5vw, 4rem); position: relative; margin-top: clamp(0px, 2.5vw, 40px); padding-block: clamp(64px, 9vw, 96px) clamp(72px, 9vw, 128px); text-align: center; overflow: hidden; }
   .float { position: absolute; inset: 0; pointer-events: none; }
 
   .hero-in { position: relative; display: grid; justify-items: center; }
@@ -265,7 +319,7 @@ const float = `:host{position:absolute;inset:0}
     0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--auto) 55%, transparent); }
     70%, 100% { box-shadow: 0 0 0 6px color-mix(in oklch, var(--auto) 0%, transparent); }
   }
-  h1 { margin: 24px 0 0; font-size: clamp(2.4rem, 5vw, 4rem); line-height: 1.02; font-weight: 600; letter-spacing: -0.04em; max-width: 15ch; text-wrap: balance; }
+  h1 { margin: 24px 0 0; font-size: var(--h1); line-height: 1.02; font-weight: 600; letter-spacing: -0.04em; max-width: 15ch; text-wrap: balance; }
   h1 em { font-style: normal; color: var(--amber); }
   @media (min-width: 640px) { h1 em { white-space: nowrap; } }
   .sub { margin-top: 18px; font-size: clamp(1.15rem, 2vw, 1.35rem); line-height: 1.35; font-weight: 500; letter-spacing: -0.015em; color: var(--text); text-wrap: balance; }
@@ -273,6 +327,7 @@ const float = `:host{position:absolute;inset:0}
   .cta { margin-top: 28px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
   .btn .star { color: var(--amber); }
   .req { margin-top: 14px; font-size: 14px; color: var(--faint); }
-  /* Under 1280px the arc would shrink to its four end cards; the copy stands alone there. */
-  @media (max-width: 1279px) { .float { display: none; } }
+  /* Under 1024px the lead fills the width: room for the cards above and below the copy. */
+  @media (width < 1024px) { .hero { padding-block: 100px 120px; } }
+  @media (width < 680px) { .hero { padding-block: 92px 112px; } }
 </style>
