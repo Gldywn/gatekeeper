@@ -81,7 +81,9 @@ The human checks the real plugin inside Beekeeper Studio once before merging:
 2. `pnpm --filter @gatekeeper/plugin dev` starts Vite with hot reload inside Beekeeper
    (`pnpm dev` also starts the Docker test databases first). Restart Beekeeper once after
    linking. `pnpm dev` stops every other Gatekeeper server, so start it before restarting the
-   agent sessions `dev:link` listed.
+   agent sessions `dev:link` listed. From a linked worktree, check with an agent session
+   started outside the repo (or Codex): Claude Code and OpenCode sessions inside it stay
+   isolated (see below).
 3. Connect Beekeeper to the test databases from `pnpm db:up` (synthetic data), never to a
    real database.
 
@@ -91,9 +93,13 @@ the dev shim, so run `pnpm build` before testing a real install.
 
 ## The MCP server and the shared queue
 
-`.mcp.json` and `opencode.jsonc` start this checkout's `packages/server/dist/index.js` whenever
-an agent session opens in the repo. It takes over nothing: while the human's `pnpm dev` holds
-the broker port it runs MCP-only and shares `~/.gatekeeper/requests.db` with it. Your MCP tools
+`.mcp.json` and `opencode.jsonc` start this checkout's `packages/server/dist/index.js`, through
+`scripts/mcp-server.mjs`, whenever an agent session opens in the repo. In the primary checkout
+(a standalone clone with its `.git` folder inside counts as one) it takes over nothing: while
+the human's `pnpm dev` holds the broker port it runs MCP-only and shares
+`~/.gatekeeper/requests.db` with it. In a linked worktree, or any checkout whose `.git` is a
+file, it gets its own database and token (state in the checkout's gitignored `.gatekeeper/`)
+and no broker, never touches the shared ones, and every tool answers `ISOLATED`. Your MCP tools
 are therefore this branch's last build, not its current sources: an MCP change reaches you only
 after `pnpm --filter @gldywn/gatekeeper-mcp-server build` and a reconnect, so tell the user
 before reconnecting. A worktree with no build has no Gatekeeper tools.

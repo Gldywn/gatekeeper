@@ -300,6 +300,12 @@ need no token: whenever no plugin has authenticated for about two minutes, a req
 page mints a code. Gatekeeper assumes a single-user machine where no other program takes that
 port first and no other OS user reads the page while the plugin is not connected.
 
+In a development checkout other than the repository's primary one, the server that the
+repository's project MCP configs start (`scripts/mcp-server.mjs`) runs with no broker
+(`GATEKEEPER_BROKER_PORT=off`), a token held only in that server's environment, and a store in
+the checkout's gitignored `.gatekeeper/`. Nothing listens, so there is no pairing page to
+reach, and every tool answers `ISOLATED`.
+
 ## Network
 
 - **Loopback only.** The broker binds `127.0.0.1`.

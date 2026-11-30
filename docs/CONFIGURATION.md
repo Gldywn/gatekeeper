@@ -10,7 +10,7 @@ Set on the MCP server process, so in your agent's MCP client config.
 | Variable | Default | What it does |
 |---|---|---|
 | `GATEKEEPER_TOKEN` | generated | Use a fixed capability token instead of the generated `~/.gatekeeper/broker-token`. |
-| `GATEKEEPER_BROKER_PORT` | `9999` | Broker port. The plugin always talks to `9999`, so changing this breaks pairing with no clear error. Leave it alone unless you are developing against a second instance. |
+| `GATEKEEPER_BROKER_PORT` | `9999` | Broker port. The plugin always talks to `9999`, so changing this breaks pairing with no clear error. Leave it alone unless you are developing against a second instance. `off` runs no broker at all, and every tool answers `ISOLATED`. The repo's project MCP configs set it for the server they start outside its primary checkout. |
 | `GATEKEEPER_DB` | `~/.gatekeeper/requests.db` | SQLite path for the queue and the audit trail. |
 | `GATEKEEPER_NOTIFY` | `both` | Desktop notification mode: `both`, `banner`, `sound`, or `off`. |
 

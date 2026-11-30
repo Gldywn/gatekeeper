@@ -4,7 +4,7 @@
 // whole Beekeeper plugin manager, so link refuses that. A real install is moved aside,
 // never deleted, and unlink puts it back.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -24,6 +24,7 @@ import {
   cwdOf,
   findServers,
   identify,
+  primaryRoot,
   processes,
   sessionsOf,
   sessionsOnOtherBuilds,
@@ -89,15 +90,6 @@ const pluginDist = (root) => join(pluginSrc(root), "dist", "index.html");
 const skillSrc = (root) => join(root, "skills", "gatekeeper");
 const serverEntry = (root) => join(root, "packages", "server", "dist", "index.js");
 const agentCtx = () => ({ home: homedir(), env: process.env, dry, log: console.log, run: runCli });
-
-// Primary repo = parent of the shared git dir, resolvable from any worktree.
-function primaryRoot() {
-  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    cwd: thisRoot,
-    encoding: "utf8",
-  }).trim();
-  return dirname(common);
-}
 
 // lstat, so a symlink whose target was deleted reads as a symlink (dangling),
 // not as absent: that dangling state is the one that crashes Beekeeper.
@@ -330,7 +322,7 @@ function printSlot(info, primary, kind) {
 }
 
 async function status() {
-  const primary = primaryRoot();
+  const primary = primaryRoot(thisRoot);
   console.log(`this checkout : ${thisRoot}${primary === thisRoot ? " (primary)" : ""}`);
   console.log(`primary repo  : ${primary}`);
 

@@ -8,6 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createBroker } from "./broker.js";
 import {
   BROKER_HOST,
+  brokerOff,
   brokerPort,
   brokerSocket,
   dbPath,
@@ -89,9 +90,10 @@ async function main(): Promise<void> {
 
   const broker = createBroker(store, pluginId, token, undefined, undefined, notifier);
   const port = brokerPort();
+  const off = brokerOff();
   // Only a clean close unlinks the socket, so a child that crashed leaves it behind. The
   // launcher's dir is private and tsx starts one child at a time: the file is never live.
-  const socket = brokerSocket();
+  const socket = off ? undefined : brokerSocket();
   if (socket) rmSync(socket, { force: true });
   let brokerOwner = false;
   let shuttingDown = false;
@@ -115,8 +117,10 @@ async function main(): Promise<void> {
       else broker.listen(port, BROKER_HOST, onListening);
     });
 
-  brokerOwner = await tryBind();
-  if (brokerOwner) {
+  brokerOwner = off ? false : await tryBind();
+  if (off) {
+    console.error(`[gatekeeper] no broker, running MCP-only (db: ${path})`);
+  } else if (brokerOwner) {
     // stdout is the MCP stdio channel, so all logs go to stderr.
     console.error(`[gatekeeper] broker on http://${BROKER_HOST}:${port} (db: ${path})`);
     console.error(`[gatekeeper] pair the plugin with the code at ${pairingUrl()}`);
@@ -148,7 +152,7 @@ async function main(): Promise<void> {
     }, delay);
     timer.unref();
   };
-  scheduleRebind();
+  if (!off) scheduleRebind();
 
   // Only the broker owner sweeps, to avoid redundant cross-process writes. It also raises the
   // alerts no submission can: the plugin gone, and the reminder at half a proposal's life.

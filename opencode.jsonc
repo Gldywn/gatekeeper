@@ -3,7 +3,7 @@
   "mcp": {
     "gatekeeper": {
       "type": "local",
-      "command": ["node", "packages/server/dist/index.js"],
+      "command": ["node", "scripts/mcp-server.mjs"],
       "cwd": ".",
       "enabled": true
     }

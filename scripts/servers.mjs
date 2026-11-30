@@ -1,13 +1,13 @@
 // Gatekeeper server processes, for dev-server.mjs's takeover and dev.mjs's link/unlink. The tsx
 // watcher matches too, otherwise it could restart a server after takeover.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 const REPO_BUILD = /gatekeeper[^\s]*[/\\]server[/\\](?:dist[/\\]index\.js|src[/\\]index\.ts)/;
-// opencode.jsonc and .mcp.json (`${CLAUDE_PROJECT_DIR:-.}/...`) start the build by a path relative
-// to the checkout the session runs in, spelled with or without `./`.
+// The project configs' launcher (mcp-server.mjs) starts the build by a path relative to its
+// checkout; configs from before it spelled that path with or without `./`.
 const RELATIVE_BUILD = /\s(?:\.[/\\])?packages[/\\]server[/\\]dist[/\\]index\.js\b/;
 // The package's bin (npx) or its entry (pnpm's .bin shim, a global install).
 const PUBLISHED = /(?:^|[/\\])gatekeeper-mcp-server(?:[/\\]dist[/\\]index\.js)?$/;
@@ -121,6 +121,21 @@ export function sessionsOnOtherBuilds(list, root, cwdOf) {
     if (session.harness) sessions.set(session.pid, { ...session, cwd: cwdOf(session.pid) || "?" });
   }
   return [...sessions.values()];
+}
+
+// Primary repo = parent of the shared git dir, resolvable from any worktree. Read from root's own
+// files: an inherited GIT_DIR (a git hook's) would answer for another repository.
+export function primaryRoot(root) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+  );
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+  }).trim();
+  // resolve: Git for Windows answers with forward slashes.
+  return resolve(dirname(common));
 }
 
 // A checkout build is any .../packages/server/dist/index.js: its root is the checkout.
