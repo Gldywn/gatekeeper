@@ -84,7 +84,10 @@ For OpenCode, in `~/.config/opencode/opencode.json`:
 ```
 
 Any client that reads `.mcp.json` can use [`.mcp.json.example`](../.mcp.json.example) as is.
-`pnpm dlx @gldywn/gatekeeper-mcp-server` works in place of `npx`. Pin a version
+`pnpm dlx --allow-build=better-sqlite3 @gldywn/gatekeeper-mcp-server` works in place of `npx`,
+with pnpm 10.14 or later. Keep the flag before the package name: pnpm 10 and later do not run a
+dependency's build script unless it is allowed, and the server cannot start without that build.
+Pin a version
 (`@gldywn/gatekeeper-mcp-server@<version>`) if you want to control updates, once npm serves it:
 `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number, prints it
 back. Without a pin, a
