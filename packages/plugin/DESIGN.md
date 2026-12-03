@@ -368,7 +368,9 @@ An empty list draws the honeycomb under a plain title ("Queue is empty", "Audit 
 empty"); an empty Pending approval above resolved rows takes its compact form. The Queue's
 right pane shows three steps while no agent is connected, and the waiting mark with "N agents
 connected" otherwise. The empty Audit Trail's right pane says what it keeps for the
-connection.
+connection. The no-server screen (an unpaired tab while no server answers) adds three checks
+on the agent after 15 s, in the same steps list, the last one linking to the install
+troubleshooting (operator decision, 2026-12-03).
 
 ## Keyboard and focus
 
