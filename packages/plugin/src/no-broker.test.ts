@@ -22,7 +22,7 @@ import { Gatekeeper } from "./app";
 function harness() {
   let html = "";
   let hint = { hidden: true };
-  const state = { alive: false, mounts: 0, clicks: new Map<string, () => void>() };
+  const state = { alive: false, mounts: 0, clicks: new Map<string, (() => void)[]>() };
   const root = {
     get innerHTML() {
       return html;
@@ -30,19 +30,27 @@ function harness() {
     set innerHTML(value: string) {
       html = value;
       state.mounts++;
+      state.clicks.clear();
       hint = { hidden: value.includes('class="no-broker-hint" hidden') };
     },
     // Answers only what the markup holds, so a renamed id or class fails here as in the page.
+    // The leading space keeps a data-id or data-class from passing for the real attribute.
     querySelector(selector: string) {
       const [kind, name] = [selector[0], selector.slice(1)];
-      if (!html.includes(kind === "#" ? `id="${name}"` : `class="${name}"`)) return null;
+      if (!html.includes(kind === "#" ? ` id="${name}"` : ` class="${name}"`)) return null;
       if (selector === ".no-broker-hint") return hint;
       return {
         addEventListener: (type: string, listener: () => void) => {
-          if (type === "click") state.clicks.set(selector, listener);
+          if (type === "click")
+            state.clicks.set(selector, [...(state.clicks.get(selector) ?? []), listener]);
         },
       };
     },
+  };
+  // Every listener wired on the node, so one wired again on each probe would fire twice.
+  const click = async (selector: string) => {
+    for (const listener of state.clicks.get(selector) ?? []) listener();
+    await vi.advanceTimersByTimeAsync(0);
   };
   const app = Object.create(Gatekeeper.prototype);
   Object.assign(app, {
@@ -56,10 +64,11 @@ function harness() {
       root.innerHTML = "<div>pairing</div>";
     }),
   });
-  return { app, state, hint: () => hint, screen: () => html };
+  return { app, state, click, hint: () => hint, screen: () => html };
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.useFakeTimers();
   vi.stubGlobal("window", { setTimeout, clearTimeout });
 });
@@ -71,19 +80,24 @@ afterEach(() => {
 
 describe("the no-server screen", () => {
   it("shows the hint after 15 s with no server, on the screen it mounted first", async () => {
-    const { app, state, hint } = harness();
+    const { app, state, click, hint } = harness();
     await app.renderUnpaired();
     expect(state.mounts).toBe(1);
     expect(hint().hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(14_999);
     // "Check again" either side of the delay, so the boundary is checked off the probe cadence.
-    await app.renderUnpaired();
+    await click("#recheck");
     expect(hint().hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
-    await app.renderUnpaired();
+    await click("#recheck");
     expect(hint().hidden).toBe(false);
     expect(state.mounts).toBe(1);
-    state.clicks.get("#troubleshoot")?.();
+    expect(vi.getTimerCount()).toBe(1);
+    // Five probes later, each button still has the one listener its mount wired.
+    expect(state.clicks.get("#recheck")).toHaveLength(1);
+    expect(state.clicks.get("#troubleshoot")).toHaveLength(1);
+    await click("#troubleshoot");
+    expect(openExternal).toHaveBeenCalledOnce();
     expect(openExternal).toHaveBeenCalledWith(
       "https://github.com/Gldywn/gatekeeper/blob/main/skills/install-gatekeeper/TROUBLESHOOTING.md",
     );
