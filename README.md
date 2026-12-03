@@ -29,7 +29,7 @@ https://github.com/user-attachments/assets/36c61ec8-fd89-44d4-8a2d-05719751079b
 
 An agent connected straight to a database over MCP, with its SQL calls preapproved, can run whatever its database role allows. Gatekeeper adds a decision in between, so a query runs only after Gatekeeper has checked it and you or Auto mode have approved it.
 
-<p align="center"><img src="docs/assets/readme-flow.svg" alt="Your agent proposes SQL over MCP. Gatekeeper classifies it, checks the armed mode and flags likely sensitive data. Auto mode approves eligible reads, and you review the rest. Beekeeper Studio runs an approved query on your connection, and the result goes back to the agent." width="100%"></p>
+<p align="center"><img src="docs/assets/readme-how-it-works.png" alt="The approval card in the Gatekeeper plugin, for a read of customers and tickets, with each part named: 01 Who asks and why, 02 What it touches, 03 The exact SQL, 04 What is sensitive, 05 What Auto mode did, 06 Your answer." width="100%"></p>
 
 | | Direct MCP access, SQL preapproved | Through Gatekeeper |
 |---|---|---|
@@ -41,7 +41,7 @@ An agent connected straight to a database over MCP, with its SQL calls preapprov
 
 Auto mode lets your agent read without waiting for you. It checks each new PostgreSQL read on your machine, sends the eligible ones to an evaluator, and runs the reads that pass both without a click.
 
-<p align="center"><img src="docs/assets/readme-auto-mode.svg" alt="A new PostgreSQL read goes through a local analysis on your machine, then an evaluator that gets the query's structure but never result rows. When both clear it, it runs without a click. Held reads wait for your review." width="100%"></p>
+<p align="center"><img src="docs/assets/readme-auto-mode.gif" alt="An agent proposes a read. It passes the four local checks, then the evaluator on the provider you choose, Jev by TypeSafe here, whose four scores stay under their cutoffs, and runs with 7 rows. A read that returns emails fails the last local check and waits for review." width="100%"></p>
 
 - **Reads only.** It never approves a write, and arming Write or Destructive mode turns it off.
 - **PostgreSQL today.** It handles a restricted set of single `SELECT` statements over named tables.
