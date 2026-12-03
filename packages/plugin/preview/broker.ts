@@ -129,6 +129,7 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
 }
 
 export function installBroker(): void {
+  const upAt = Date.now() + scenario.down * 1000;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
@@ -137,6 +138,8 @@ export function installBroker(): void {
     if (url.origin !== BROKER) {
       throw new Error(`[preview broker] blocked ${url.href}`);
     }
+    // As fetch fails on a port nothing listens on.
+    if (Date.now() < upAt) throw new TypeError("Failed to fetch");
     return route(url, init);
   };
 }

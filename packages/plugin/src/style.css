@@ -5707,6 +5707,24 @@ p.auto-message[data-tone="busy"] {
   width: 15px;
   height: 15px;
 }
+/* The same steps on the no-server screen, read left-aligned inside the centred card. */
+.no-broker-hint {
+  align-self: stretch;
+  text-align: start;
+}
+.no-broker-hint .em-steps {
+  padding: var(--s2) 0 0;
+}
+.no-broker-hint .pair-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: inherit;
+}
+.no-broker-hint .pair-link svg {
+  width: 11px;
+  height: 11px;
+}
 .em-waiting {
   gap: 10px;
 }

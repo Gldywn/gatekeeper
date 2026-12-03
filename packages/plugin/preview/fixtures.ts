@@ -24,6 +24,8 @@ export const scenario = {
   audit: num("audit", 1),
   // 0 opens on the pairing screen, which takes PAIRING_CODE.
   paired: num("paired", 1),
+  // Seconds no server answers after load; with paired=0, the no-server screen and its hint.
+  down: num("down", 0),
 };
 
 export const PAIRING_CODE = "482913";

@@ -87,6 +87,7 @@ import {
   paneEmptyHtml,
   queueRowHtml,
   recentRowHtml,
+  stepsHtml,
 } from "./render/inbox";
 import {
   AUTO_EVALUATING,
@@ -189,6 +190,9 @@ const ROSTER_POLL_MS = 2000;
 // The human starts their agent while looking at the no-broker screen, so re-probe
 // on this cadence and move them on to pairing by themselves.
 const PROBE_MS = 3000;
+// Several probes long, so an agent started as the screen opens usually answers before the hint
+// shows. A first launch that downloads the server can take longer and see it briefly.
+const NO_SERVER_HINT_MS = 15_000;
 // One scalar endpoint check on the user's database, possibly prod, while the tab is visible.
 // The operator's bound: a dropped connection must show within about 15 s.
 const CHECK_MS = 15_000;
@@ -277,6 +281,7 @@ function newInstanceId(): string {
 const REPO_URL = "https://github.com/Gldywn/gatekeeper";
 const ISSUES_URL = `${REPO_URL}/issues/new/choose`;
 const RELEASES_URL = `${REPO_URL}/releases`;
+const TROUBLESHOOTING_URL = `${REPO_URL}/blob/main/skills/install-gatekeeper/TROUBLESHOOTING.md`;
 const STARRED_KEY = "gatekeeper.starred";
 
 // Recently resolved follows the server at the sweep's own cadence, so expiries, cancellations
@@ -445,6 +450,7 @@ export class Gatekeeper {
   private schemaReportSeq = 0;
   private pollTimer?: number;
   private probeTimer?: number;
+  private noBrokerSince = 0;
   private pollFailures = 0;
   private pollGeneration = 0;
   private single?: SingleInstance;
@@ -868,22 +874,41 @@ export class Gatekeeper {
     }
   }
 
+  // Mounted once and kept between probes: a rebuild every probe would drop the keyboard focus,
+  // and the hint's wait counts from the first failed probe.
   private renderNoBroker(): void {
-    this.releaseShell();
     this.stopProbe();
-    this.root.innerHTML = `
-      <div class="standby">
+    if (!this.root.querySelector("#no-broker")) {
+      this.releaseShell();
+      this.noBrokerSince = Date.now();
+      this.root.innerHTML = `
+      <div class="standby" id="no-broker">
         <div class="standby-card">
           <span class="standby-ico">${terminalIcon}</span>
           <h1>Start your agent once</h1>
           <p>A running Gatekeeper MCP server is required to pair this tab.
             Start the agent you configured it in (Claude Code, Codex, ...) and this screen moves on by itself.</p>
+          <div class="no-broker-hint" hidden>${stepsHtml("Still nothing? Check your agent.", [
+            [botIcon, "Gatekeeper is in its MCP config", "and shows as connected."],
+            [historyIcon, "Restart the agent session", "after you change that config."],
+            [
+              helpCircleIcon,
+              "If it says the server failed",
+              `or the connection closed, see the <button class="pair-link" id="troubleshoot" type="button">troubleshooting guide ${externalLinkIcon}</button>`,
+            ],
+          ])}</div>
           <button class="btn approve" id="recheck" type="button">Check again</button>
         </div>
       </div>`;
-    this.root
-      .querySelector<HTMLButtonElement>("#recheck")
-      ?.addEventListener("click", () => void this.renderUnpaired());
+      this.root
+        .querySelector<HTMLButtonElement>("#recheck")
+        ?.addEventListener("click", () => void this.renderUnpaired());
+      this.root
+        .querySelector<HTMLButtonElement>("#troubleshoot")
+        ?.addEventListener("click", () => void openExternal(TROUBLESHOOTING_URL));
+    }
+    const hint = this.root.querySelector<HTMLElement>(".no-broker-hint");
+    if (hint) hint.hidden = Date.now() - this.noBrokerSince < NO_SERVER_HINT_MS;
     this.probeTimer = window.setTimeout(() => void this.renderUnpaired(), PROBE_MS);
   }
 

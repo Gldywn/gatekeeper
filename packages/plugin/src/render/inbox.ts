@@ -347,7 +347,7 @@ export function emptyListHtml(list: "queue" | "pending" | "audit", connection: s
     </div>`;
 }
 
-function stepsHtml(title: string, steps: [string, string, string][], foot = ""): string {
+export function stepsHtml(title: string, steps: [string, string, string][], foot = ""): string {
   const items = steps
     .map(
       ([icon, head, rest]) =>
