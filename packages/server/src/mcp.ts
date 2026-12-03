@@ -295,7 +295,7 @@ export function createMcpServer(
     "poll_results",
     {
       title: "Check all your proposed queries at once",
-      description: `Return the current state of every query this session proposed recently (pending, leased, executing, approved, rejected, failed, expired, cancelled) plus a pending count, in one call. States only, not rows; read a resolved one's rows with get_query_result. The typical loop is submit_query (non-blocking), other work, then poll_results to see which resolved. With wait_ms it waits up to that many milliseconds (${MAX_WAIT_MS} at most) and returns the instant any still-open query resolves; if the wait runs out first it simply returns the states again with pending above 0, which is a timed checkpoint and not an answer, so call again to keep waiting. IMPORTANT: never end your turn while any query is still pending, leased or executing.`,
+      description: `Return the current state of every query this session proposed that is still open or resolved in the last ${RESULT_TTL_MS / 60_000} minutes (pending, leased, executing, approved, rejected, failed, expired, cancelled) plus a pending count, in one call. States only, not rows; read a resolved one's rows with get_query_result. The typical loop is submit_query (non-blocking), other work, then poll_results to see which resolved. With wait_ms it waits up to that many milliseconds (${MAX_WAIT_MS} at most) and returns the instant any still-open query resolves; if the wait runs out first it simply returns the states again with pending above 0, which is a timed checkpoint and not an answer, so call again to keep waiting. IMPORTANT: never end your turn while any query is still pending, leased or executing.`,
       inputSchema: {
         wait_ms: z
           .number()

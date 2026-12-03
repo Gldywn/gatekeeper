@@ -15,8 +15,8 @@ with `GATEKEEPER_BROKER_PORT=off` has no broker, so every call fails with `ISOLA
   Every wait is bounded by `MAX_WAIT_MS` (25s), so a wait that runs out returns the proposal
   in whatever non-terminal state it is in; the agent calls again to keep waiting.
 - `poll_results({ wait_ms? })` -> `{ results, pending }`. The state of every query the
-  session proposed recently, in one call, optionally waiting (same 25s bound) until any
-  pending one resolves. States only; fetch a resolved one's rows with `get_query_result`.
+  session proposed that is still open or resolved in the last 10 minutes, in one call,
+  optionally waiting (same 25s bound) until any pending one resolves. States only; fetch a resolved one's rows with `get_query_result`.
 - `cancel_query({ request_id })` -> ticket. Withdraws a pending or leased proposal. It
   cannot stop a query that is already executing; only the human can ask to, from the plugin.
   If the query then fails, its error starts with `Stop requested`, followed by what the
