@@ -23,6 +23,8 @@ An agent proposes a query over MCP. Gatekeeper classifies it and checks it again
 
 Turn on **Auto mode** and eligible reads run without a click. Writes always wait for you.
 
+https://github.com/user-attachments/assets/36c61ec8-fd89-44d4-8a2d-05719751079b
+
 ## How it works
 
 An agent connected straight to a database over MCP, with its SQL calls preapproved, can run whatever its database role allows. Gatekeeper adds a decision in between, so a query runs only after Gatekeeper has checked it and you or Auto mode have approved it.
