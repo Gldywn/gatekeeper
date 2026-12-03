@@ -23,7 +23,7 @@ An agent proposes a query over MCP. Gatekeeper classifies it and checks it again
 
 Turn on **Auto mode** and eligible reads run without a click. Writes always wait for you.
 
-TRAILER_URL
+https://github.com/user-attachments/assets/36c61ec8-fd89-44d4-8a2d-05719751079b
 
 ## How it works
 
