@@ -14,6 +14,7 @@ vi.mock("@beekeeperstudio/plugin", () => ({
 }));
 vi.mock("./anim", () => ({ enter: vi.fn(), reveal: vi.fn(), pulse: vi.fn() }));
 
+import { openExternal } from "@beekeeperstudio/plugin";
 import { Gatekeeper } from "./app";
 
 // The real probe loop over a root that only knows which screen it holds, so what is checked is
@@ -21,7 +22,7 @@ import { Gatekeeper } from "./app";
 function harness() {
   let html = "";
   let hint = { hidden: true };
-  const state = { alive: false, mounts: 0 };
+  const state = { alive: false, mounts: 0, clicks: new Map<string, () => void>() };
   const root = {
     get innerHTML() {
       return html;
@@ -31,10 +32,16 @@ function harness() {
       state.mounts++;
       hint = { hidden: value.includes('class="no-broker-hint" hidden') };
     },
+    // Answers only what the markup holds, so a renamed id or class fails here as in the page.
     querySelector(selector: string) {
-      if (!html.includes('id="no-broker"')) return null;
+      const [kind, name] = [selector[0], selector.slice(1)];
+      if (!html.includes(kind === "#" ? `id="${name}"` : `class="${name}"`)) return null;
       if (selector === ".no-broker-hint") return hint;
-      return { addEventListener: vi.fn() };
+      return {
+        addEventListener: (type: string, listener: () => void) => {
+          if (type === "click") state.clicks.set(selector, listener);
+        },
+      };
     },
   };
   const app = Object.create(Gatekeeper.prototype);
@@ -76,6 +83,10 @@ describe("the no-server screen", () => {
     await app.renderUnpaired();
     expect(hint().hidden).toBe(false);
     expect(state.mounts).toBe(1);
+    state.clicks.get("#troubleshoot")?.();
+    expect(openExternal).toHaveBeenCalledWith(
+      "https://github.com/Gldywn/gatekeeper/blob/main/skills/install-gatekeeper/TROUBLESHOOTING.md",
+    );
   });
 
   it("goes away once a server answers, and waits again from a fresh screen", async () => {
