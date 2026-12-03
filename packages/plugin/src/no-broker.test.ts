@@ -110,9 +110,9 @@ describe("the no-server screen", () => {
     await app.renderUnpaired();
     await vi.advanceTimersByTimeAsync(15_000);
     expect(hint().hidden).toBe(false);
-    // "Check again" between two probes asks the server itself.
+    // The next probe finds the server and moves on by itself.
     state.alive = true;
-    await click("#recheck");
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(app.renderPairing).toHaveBeenCalledOnce();
     expect(screen()).not.toContain("no-broker");
     state.alive = false;
@@ -121,5 +121,9 @@ describe("the no-server screen", () => {
     await app.renderUnpaired();
     expect(screen()).toContain(' id="no-broker"');
     expect(hint().hidden).toBe(true);
+    // "Check again" between two probes asks the server itself.
+    state.alive = true;
+    await click("#recheck");
+    expect(app.renderPairing).toHaveBeenCalledTimes(2);
   });
 });
