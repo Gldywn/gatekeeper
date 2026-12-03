@@ -7,7 +7,7 @@ with `GATEKEEPER_BROKER_PORT=off` has no broker, so every call fails with `ISOLA
 
 - `submit_query({ sql, intent?, idempotency_key? })` -> ticket. Enqueues a proposal (a read,
   or a write for a human to approve under an armed mode) and returns immediately with
-  `request_id` and `state`. Requires a session label first (see `set_session_label`),
+  `requestId` and `state`. Requires a session label first (see `set_session_label`),
   otherwise it is rejected. Reusing an `idempotency_key` with different SQL is rejected
   rather than silently returning the first statement's result.
 - `get_query_result({ request_id, wait_ms? })` -> ticket. Reads a proposal, optionally
@@ -15,8 +15,9 @@ with `GATEKEEPER_BROKER_PORT=off` has no broker, so every call fails with `ISOLA
   Every wait is bounded by `MAX_WAIT_MS` (25s), so a wait that runs out returns the proposal
   in whatever non-terminal state it is in; the agent calls again to keep waiting.
 - `poll_results({ wait_ms? })` -> `{ results, pending }`. The state of every query the
-  session proposed recently, in one call, optionally waiting (same 25s bound) until any
-  pending one resolves. States only; fetch a resolved one's rows with `get_query_result`.
+  session proposed that is still open or resolved in the last 10 minutes, in one call,
+  optionally waiting (same 25s bound) until any pending one resolves. States only; fetch a
+  resolved one's rows with `get_query_result`.
 - `cancel_query({ request_id })` -> ticket. Withdraws a pending or leased proposal. It
   cannot stop a query that is already executing; only the human can ask to, from the plugin.
   If the query then fails, its error starts with `Stop requested`, followed by what the

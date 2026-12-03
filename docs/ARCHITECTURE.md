@@ -28,7 +28,7 @@ separate pipes, and the plugin glues them:
 ## The loop (non-blocking)
 
 1. The agent calls `submit_query(sql, intent)`. The server enqueues the proposal and returns
-   a `request_id` immediately; it does not block.
+   its `requestId` immediately; it does not block.
 2. The plugin polls `GET /pending`, claims the oldest proposal under a lease, and renders the
    SQL.
 3. The human approves or rejects, or explicitly enabled Auto mode approves an eligible read.
