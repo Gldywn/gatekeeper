@@ -89,6 +89,8 @@ describe("the no-server screen", () => {
     await click("#recheck");
     expect(hint().hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
+    // The click moved the next probe to 17,999 ms, so nothing has checked again yet.
+    expect(hint().hidden).toBe(true);
     await click("#recheck");
     expect(hint().hidden).toBe(false);
     expect(state.mounts).toBe(1);
@@ -104,16 +106,20 @@ describe("the no-server screen", () => {
   });
 
   it("goes away once a server answers, and waits again from a fresh screen", async () => {
-    const { app, state, hint, screen } = harness();
+    const { app, state, click, hint, screen } = harness();
     await app.renderUnpaired();
     await vi.advanceTimersByTimeAsync(15_000);
     expect(hint().hidden).toBe(false);
+    // "Check again" between two probes asks the server itself.
     state.alive = true;
-    await vi.advanceTimersByTimeAsync(3_000);
+    await click("#recheck");
     expect(app.renderPairing).toHaveBeenCalledOnce();
     expect(screen()).not.toContain("no-broker");
     state.alive = false;
+    // Demoted to the real standby screen, then promoted again with no server.
+    app.renderStandby();
     await app.renderUnpaired();
+    expect(screen()).toContain(' id="no-broker"');
     expect(hint().hidden).toBe(true);
   });
 });
