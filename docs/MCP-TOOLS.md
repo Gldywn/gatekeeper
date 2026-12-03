@@ -7,7 +7,7 @@ with `GATEKEEPER_BROKER_PORT=off` has no broker, so every call fails with `ISOLA
 
 - `submit_query({ sql, intent?, idempotency_key? })` -> ticket. Enqueues a proposal (a read,
   or a write for a human to approve under an armed mode) and returns immediately with
-  `request_id` and `state`. Requires a session label first (see `set_session_label`),
+  `requestId` and `state`. Requires a session label first (see `set_session_label`),
   otherwise it is rejected. Reusing an `idempotency_key` with different SQL is rejected
   rather than silently returning the first statement's result.
 - `get_query_result({ request_id, wait_ms? })` -> ticket. Reads a proposal, optionally
