@@ -2285,6 +2285,19 @@ describe("schema repaint", () => {
     expect(nodes["#cs-req"].innerHTML).toBe("");
     expect(nodes["#sqlbody-req"].innerHTML).not.toContain("pii-col");
   });
+
+  // The repaint is the last rendering the person sees: an unread statement stays uncoloured there.
+  it("repaints a statement no parser read as written", () => {
+    const { app, card } = harness();
+    vi.stubGlobal("CSS", { escape: (s: string) => s });
+    const body = { innerHTML: "" };
+    app.root = { querySelector: (sel: string) => (sel === "#sqlbody-req" ? body : null) };
+    app.databaseType = "sqlserver";
+    card.sql = "SELECT '\\' DROP TABLE users -- '";
+    card.schema = { tables: [], pii: ["users"], client: [], complete: false };
+    app.renderCardSchema(card);
+    expect(body.innerHTML).toBe(card.sql);
+  });
 });
 
 describe("the poll's report to the broker", () => {

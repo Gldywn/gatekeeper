@@ -297,7 +297,11 @@ describe("render/queue", () => {
     expect(shown("SELECT 1\n\n\n\nKILL 52")).toBe("SELECT 1\n[3 blank lines]\nKILL 52");
     expect(shown("\n \n\t\nSELECT 1")).toBe("[3 blank lines]\nSELECT 1");
     expect(shown("SELECT 1\n\n\n")).toBe("SELECT 1\n[2 blank lines]\n");
-    expect(shown("SELECT 1\r\n\r\n\r\nKILL 52")).toBe("SELECT 1\r\n[2 blank lines]\nKILL 52");
+    expect(shown("SELECT 1\r\n\r\n\r\nKILL 52")).toBe("SELECT 1\n[2 blank lines]\nKILL 52");
+    // A lone CR breaks the line once the HTML parser reads it, so it counts as one.
+    expect(shown(`SELECT 1${"\r".repeat(300)}KILL 52`)).toBe(
+      "SELECT 1\n[299 blank lines]\nKILL 52",
+    );
     // One blank line, and a final line break, stay as written.
     expect(shown("SELECT 1\n  \nFROM t\n")).toBe("SELECT 1\n  \nFROM t\n");
     // A parsed statement is formatted as before.
@@ -307,8 +311,12 @@ describe("render/queue", () => {
     expect(card).toContain("FROM t\n[299 blank lines]\nKILL 52");
     expect(card).toContain(`data-copy-sql="SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52"`);
     const modal = { tone: "destructive", heading: "", body: "", sql, confirmLabel: "" } as const;
-    expect(confirmHtml({ ...modal, verbatim: true, onConfirm: () => {} })).toContain(
-      "[299 blank lines]",
+    const verbatim = confirmHtml({ ...modal, verbatim: true, onConfirm: () => {} });
+    expect(verbatim).toContain("[299 blank lines]");
+    // No box of its own cuts it in the confirm: the name field follows the whole statement.
+    expect(verbatim).toContain('<pre class="sql confirm-sql verbatim">');
+    expect(confirmHtml({ ...modal, onConfirm: () => {} })).toContain(
+      '<pre class="sql confirm-sql">',
     );
   });
 });

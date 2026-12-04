@@ -100,7 +100,8 @@ export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | 
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push
 // what runs out of the visible box. A single blank line and a final line break stay as written.
 function markBlankRuns(text: string): string {
-  const lines = text.split("\n");
+  // A lone CR breaks the line too once the HTML parser has read it.
+  const lines = text.split(/\r\n?|\n/);
   const ending = lines.length > 1 && lines[lines.length - 1] === "" ? lines.pop() : undefined;
   const out: string[] = [];
   let blank: string[] = [];

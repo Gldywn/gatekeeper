@@ -2960,6 +2960,12 @@ label.qs-row {
   max-height: 30vh;
   overflow: auto;
 }
+/* A statement no parser read is all the person judges: no box of its own cuts it, so the name
+   field and Run follow the whole of it, as Approve does on the card. The overlay scrolls. */
+.detail-card .confirm-sql.verbatim {
+  max-height: none;
+  overflow: visible;
+}
 .confirm-challenge {
   display: flex;
   flex-direction: column;

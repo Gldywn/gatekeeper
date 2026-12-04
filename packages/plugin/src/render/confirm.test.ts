@@ -254,6 +254,9 @@ describe("ConfirmModal", () => {
     }
     expect(onConfirm).not.toHaveBeenCalled();
     input.value = "prod";
+    // The Enter that commits an input method's text already matching is not a confirmation.
+    on.keydown({ ...enter, isComposing: true });
+    expect(onConfirm).not.toHaveBeenCalled();
     on.keydown(enter);
     on.keydown(enter);
     on.click(click);
