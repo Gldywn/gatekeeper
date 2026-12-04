@@ -26,6 +26,7 @@ import { log } from "@beekeeperstudio/plugin";
 import { SchemaAnnotator } from "./annotate";
 import { Gatekeeper } from "./app";
 import { activeEvaluator, DEFAULT_SETTINGS, settingsFor } from "./evaluator";
+import { sqlCatalog, sqlExecution } from "./host/sql";
 import { EvaluatorFailure } from "./net/broker";
 import { AUTO_APPROVED } from "./render/auto";
 import { ConfirmModal } from "./render/confirm";
@@ -67,6 +68,20 @@ function executed(sql: string) {
   return expect.toSatisfy(
     (sent: unknown) => typeof sent === "string" && TAG.test(sent) && untag(sent) === sql,
   );
+}
+
+// A host execution over the harness broker that received the card with the text it has now.
+function delivered(
+  app: { broker: Parameters<typeof sqlExecution>[0]["broker"]; conn: { databaseType: string } },
+  card: Card,
+) {
+  const execution = sqlExecution({
+    broker: app.broker,
+    run: query,
+    engine: () => app.conn.databaseType,
+  });
+  execution.remember({ ...card });
+  return execution;
 }
 
 function harness() {
@@ -148,17 +163,18 @@ function harness() {
       app.cards = [];
     }),
   });
+  app.execution = delivered(app, card);
   app.serverVersion = "PostgreSQL 16.2 on x86_64-pc-linux-gnu";
   app.annotator = new SchemaAnnotator({
     databaseType: () => app.databaseType,
     generation: () => app.connGeneration,
     defaultSchema: () => "public",
     getColumns: async () => [],
-    getMetadata: async (sql) => {
+    catalog: sqlCatalog(async (sql) => {
       const result = await query(sql);
       if (result.error) throw new Error("Metadata query failed");
       return result.results[0]?.rows ?? [];
-    },
+    }),
   });
   return { app, card };
 }
@@ -217,6 +233,8 @@ describe("shared manual/automatic execution authority", () => {
     const read: Card = { ...card, id: "read", leaseId: "read-lease" };
     card.sql = sql;
     app.cards.push(read);
+    app.execution = delivered(app, card);
+    app.execution.remember(read);
     const inspect = vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
       complete: false,
       reasons: ["Metadata unavailable"],
@@ -238,6 +256,7 @@ describe("shared manual/automatic execution authority", () => {
   ])("evaluates dependencies and executes the unchanged read: %s", async (sql) => {
     const { app, card } = harness();
     card.sql = sql;
+    app.execution = delivered(app, card);
     const table = sql.includes("Sales") ? "Sales.Products" : "public.products";
     mockCatalog(sql, { [table]: { quantity: "int4", sku: "text" } });
     app.broker.evaluate.mockResolvedValue(evaluation());
@@ -257,6 +276,7 @@ describe("shared manual/automatic execution authority", () => {
     const { app, card } = harness();
     const sql = "SELECT quantity FROM public.products WHERE sku = 'synthetic-item' LIMIT 5";
     card.sql = sql;
+    app.execution = delivered(app, card);
     mockCatalog(sql, { "public.products": { quantity: "int4", sku: "text" } });
     app.broker.evaluate.mockRejectedValue(new EvaluatorFailure({ stage: "http", status: 401 }));
     await app.evaluateNext();
@@ -276,10 +296,29 @@ describe("shared manual/automatic execution authority", () => {
       }),
     );
   });
+  // A host outside the page sends the diagnostic as data on the error, never as a class.
+  it.each([
+    [{ stage: "timeout" }, { stage: "timeout" }],
+    [{ stage: "teapot", status: 418 }, undefined],
+  ])("reads the diagnostic %o from the error's data", async (failure, recorded) => {
+    const { app, card } = harness();
+    const sql = "SELECT quantity FROM public.products WHERE sku = 'synthetic-item' LIMIT 5";
+    card.sql = sql;
+    mockCatalog(sql, { "public.products": { quantity: "int4", sku: "text" } });
+    app.broker.evaluate.mockRejectedValue(
+      Object.assign(new Error("Evaluator unavailable"), { failure }),
+    );
+    await app.evaluateNext();
+    expect(card.autoFailure).toEqual(recorded);
+    expect(card.autoStatus).toBe(
+      "Needs review: Evaluator or metadata unavailable. Approve manually",
+    );
+  });
   it("calls an answer this plugin cannot use an invalid answer, not a refusal", async () => {
     const { app, card } = harness();
     const sql = "SELECT quantity FROM public.products WHERE sku = 'synthetic-item' LIMIT 5";
     card.sql = sql;
+    app.execution = delivered(app, card);
     mockCatalog(sql, { "public.products": { quantity: "int4", sku: "text" } });
     app.broker.evaluate.mockResolvedValue({ ...evaluation(), model: "jev-latest" });
     await app.evaluateNext();
@@ -292,6 +331,7 @@ describe("shared manual/automatic execution authority", () => {
     async (change) => {
       const { app, card } = harness();
       card.sql = "SELECT p.quantity FROM public.products p JOIN public.rates r ON p.sku = r.sku";
+      app.execution = delivered(app, card);
       const gate = deferred<{ results: { rows: Record<string, unknown>[]; fields: [] }[] }>();
       query.mockReturnValueOnce(gate.promise);
       const pending = app.evaluateNext();
@@ -312,6 +352,7 @@ describe("shared manual/automatic execution authority", () => {
     const sql =
       "SELECT jsonb_typeof(metadata) AS kind, metadata #>> '{levels,status}' AS status FROM public.records WHERE id = 'synthetic-id'";
     card.sql = sql;
+    app.execution = delivered(app, card);
     mockCatalog(sql, { "public.records": { metadata: "jsonb", id: "text" } });
     app.broker.evaluate.mockResolvedValue(evaluation());
     await app.evaluateNext();
@@ -340,6 +381,7 @@ describe("shared manual/automatic execution authority", () => {
       AND NOT EXISTS (SELECT 1 FROM public.attempts t WHERE t.order_id = o.id)
       GROUP BY o.kind`;
     card.sql = sql;
+    app.execution = delivered(app, card);
     mockCatalog(sql, {
       "public.orders": { kind: "text", createdAt: "timestamptz", id: "uuid", account_id: "uuid" },
       "public.accounts": { id: "uuid", provider: "text" },
@@ -762,6 +804,7 @@ describe("shared manual/automatic execution authority", () => {
   it("holds email locally before catalog access or inference", async () => {
     const { app, card } = harness();
     card.sql = "SELECT email FROM public.users LIMIT 5";
+    app.execution = delivered(app, card);
     await app.evaluateNext();
     expect(query).not.toHaveBeenCalled();
     expect(app.broker.evaluate).not.toHaveBeenCalled();
@@ -862,6 +905,7 @@ describe("shared manual/automatic execution authority", () => {
       clientFlagging: false,
     });
     card.sql = sql;
+    app.execution = delivered(app, card);
     card.schema = { tables: [], pii: [], client: [], complete: true };
     await app.evaluateNext();
     expect(card.state).toBe("ready");
@@ -893,6 +937,7 @@ describe("shared manual/automatic execution authority", () => {
     async (sql, table, columns) => {
       const { app, card } = harness();
       card.sql = sql;
+      app.execution = delivered(app, card);
       mockCatalog(sql, {
         [`public.${table}`]: Object.fromEntries([...columns, ["id", "int4"], ["user_id", "int4"]]),
       });
@@ -1004,6 +1049,7 @@ describe("Auto mode queue while an approved read executes", () => {
       sql: "SELECT price FROM public.products LIMIT 5",
     };
     app.cards.push(next);
+    app.execution.remember(next);
     vi.spyOn(app.annotator, "inspectRead").mockImplementation(async (sql: string) => ({
       complete: true,
       reasons: [],
@@ -1045,6 +1091,7 @@ describe("Auto mode queue while an approved read executes", () => {
       sql: `SELECT price FROM public.products LIMIT ${n}`,
     }));
     app.cards = [card, ...reads];
+    for (const read of reads) app.execution.remember(read);
     const held = new Map<string, ReturnType<typeof deferred<typeof empty>>>();
     query.mockImplementation((sent: string) => {
       const sql = untag(sent);
@@ -1247,7 +1294,11 @@ describe("stopping a running query", () => {
     app.requestStop(card, "operator");
     await vi.waitFor(() => expect(card.run.stop.state).toBe("sent"));
     expect(stop).toHaveBeenCalledOnce();
-    expect(stop.mock.calls[0][0]).toContain(`= '${card.run.tag}'`);
+    const tag = query.mock.calls
+      .map(([sql]) => TAG.exec(sql)?.[0])
+      .find(Boolean)
+      ?.trimEnd();
+    expect(stop.mock.calls[0][0]).toContain(`= '${tag}'`);
     run.resolve(cancelled);
     await pending;
     const message = app.broker.result.mock.calls[0][2].error;
@@ -1501,6 +1552,7 @@ describe("sensitivity recorded with the decision", () => {
   it("falls back to the SQL text when the decision lands before the analysis", async () => {
     const { app, card } = harness();
     card.sql = "SELECT email FROM public.users";
+    app.execution = delivered(app, card);
     await app.postExecuting(card);
     expect(app.broker.executing.mock.calls[0][3]).toEqual({
       pii: true,
@@ -1513,6 +1565,7 @@ describe("sensitivity recorded with the decision", () => {
     const { app, card } = harness();
     app.renderCardSchema = vi.fn();
     card.sql = "SELECT u.email, f.* FROM public.users u, contact_points(u.id) f";
+    app.execution = delivered(app, card);
     await app.analyzeSchema(card);
     expect(card.schema?.complete).toBe(false);
     const found = { pii: true, value: false, client: false };
@@ -1527,6 +1580,7 @@ describe("sensitivity recorded with the decision", () => {
     const { app, card } = harness();
     app.renderCardSchema = vi.fn();
     card.sql = "SELECT f.* FROM contact_points(1) f";
+    app.execution = delivered(app, card);
     await app.analyzeSchema(card);
     expect(card.schema?.complete).toBe(false);
     expect(card.sensitivity).toBeUndefined();
@@ -2089,6 +2143,7 @@ describe("decision-time flags", () => {
   it("keeps the /executing snapshot when the column analysis lands after the approval", async () => {
     const { app, card } = harness();
     card.sql = "SELECT * FROM public.users";
+    app.execution = delivered(app, card);
     await app.postExecuting(card);
     const posted = app.broker.executing.mock.calls[0][3];
     // The analysis finishes mid-run and finds PII the SQL text alone could not show.
@@ -2488,5 +2543,17 @@ describe("heavy query focus", () => {
     r.doc.activeElement = {};
     app.renderCardLoad(card);
     expect(app.focusSelectedRow).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the text that runs", () => {
+  // The host refuses before the broker hears of the decision, so the card ends as a refused one.
+  it("runs nothing when the gate classified another text than the host received", async () => {
+    const { app, card } = harness();
+    card.sql = "SELECT price FROM public.products LIMIT 10";
+    await app.approve(card.id);
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(app.finish).toHaveBeenCalledWith(card.id, "failed", "lease lost");
   });
 });

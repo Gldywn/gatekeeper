@@ -1,6 +1,6 @@
-import { log } from "@beekeeperstudio/plugin";
+import { host } from "#host";
+import type { HostBroker } from "../host/contract";
 import { dayKey } from "../html";
-import type { BrokerClient } from "../net/broker";
 import {
   activityDayBodyHtml,
   activityDayChunks,
@@ -35,7 +35,7 @@ export function splitWholeDays(
 
 interface ActivityViewDeps {
   root: HTMLElement;
-  broker: BrokerClient;
+  broker: HostBroker;
   connectionName: () => string;
   // Raw connection name for the broker's scope header, which unlike the display
   // connectionName has no databaseName/"connection" fallback.
@@ -55,7 +55,7 @@ export class ActivityView {
   // The durable activity feed, fetched fresh each time the tab opens.
   private activity: ActivityEntry[] = [];
   private readonly root: HTMLElement;
-  private readonly broker: BrokerClient;
+  private readonly broker: HostBroker;
   private readonly connectionName: () => string;
   private readonly scope: () => string | undefined;
   private readonly databaseType: () => string;
@@ -176,7 +176,7 @@ export class ActivityView {
       if (gen !== this.gen) {
         return;
       }
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
       this.setTail(activityTailError(first, true));
       return;
     } finally {

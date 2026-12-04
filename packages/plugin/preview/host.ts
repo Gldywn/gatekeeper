@@ -1,112 +1,37 @@
-import type {
-  AppInfo,
-  Column,
-  ConnectionInfo,
-  JsonValue,
-  PrimaryKey,
-  RunQueryResult,
-  Table,
-  TableIndex,
-  TableKey,
-} from "@beekeeperstudio/plugin";
+import type { GatekeeperHost, HostStorage } from "../src/host/contract";
+import { sqlCatalog, sqlExecution } from "../src/host/sql";
+import { BrokerClient } from "../src/net/broker";
+import { probeReadOnly, type SqlAnswer } from "../src/sql/readonly-probe";
 import { installBroker } from "./broker";
 import { COLUMNS, CONNECTION, duplicateRows, SQL, scenario, weekRows } from "./fixtures";
 
-// Stands in for @beekeeperstudio/plugin in the preview build (vite.preview.config.ts aliases
-// the package here). Everything answers from memory: nothing is posted to a parent window,
-// written to disk or opened outside the page. Every app bootstrap under the preview config
-// imports this module first, so the in-memory broker is in place before any of them fetches.
-installBroker();
+// The host of the preview build (vite.preview.config.ts aliases #host here). Everything answers
+// from memory: nothing is posted to a parent window, written to disk or opened outside the page.
 
 // A paired tab, so the preview opens on the queue, unless the scenario asks for the pairing screen.
 const store = new Map<string, unknown>(
   scenario.paired ? [["enc:gatekeeper.token", "preview-token"]] : [],
 );
 
-export const appStorage = {
-  async getItem<T = unknown>(key: string, options?: { encrypted: boolean }): Promise<T | null> {
-    return (store.get(`${options?.encrypted ? "enc:" : ""}${key}`) as T | undefined) ?? null;
+const storage: HostStorage = {
+  async get<T>({ key, secret }: { key: string; secret?: boolean }) {
+    return (store.get(`${secret ? "enc:" : ""}${key}`) as T | undefined) ?? null;
   },
-  async setItem<T = unknown>(key: string, value: T, options?: { encrypted: boolean }) {
-    store.set(`${options?.encrypted ? "enc:" : ""}${key}`, value);
-  },
-};
-
-// A single tab: the election hears nobody and promotes this instance after its claim window.
-export const broadcast = {
-  post<T extends JsonValue = JsonValue>(_message: T): void {},
-  on<T extends JsonValue = JsonValue>(_handler: (message: T) => void): void {},
-};
-
-export const log = {
-  error(err: string | Error): void {
-    console.error("[preview host]", err);
+  async set({ key, value, secret }) {
+    store.set(`${secret ? "enc:" : ""}${key}`, value);
   },
 };
 
-export const clipboard = {
-  async writeText(text: string): Promise<void> {
-    console.info("[preview host] clipboard", `${text.length} characters`);
-  },
-  async readText(): Promise<string> {
-    return "";
-  },
-  async writeImage(_data: string): Promise<void> {},
-};
-
-export async function requestFileSave(options: { fileName?: string }): Promise<void> {
-  console.info("[preview host] save", options.fileName);
-}
-
-export async function openExternal(link: string): Promise<void> {
-  console.info("[preview host] open", link);
-}
-
-export async function setTabTitle(title: string): Promise<void> {
-  document.title = title;
-}
-
-export async function getAppInfo(): Promise<AppInfo> {
-  return { version: "5.5.0", theme: { palette: {}, cssString: "", type: "dark" } };
-}
-
-export function addNotificationListener(_name: string, _handler: (...args: unknown[]) => void) {}
-
-export async function getConnectionInfo(): Promise<ConnectionInfo> {
-  return CONNECTION;
-}
-
-export async function getColumns(table: string): Promise<Column[]> {
-  return COLUMNS[table] ?? [];
-}
-
-export async function getSchemas(): Promise<string[]> {
-  return ["public"];
-}
-
-export async function getTables(): Promise<Table[]> {
-  return Object.keys(COLUMNS).map((name) => ({ name, schema: "public" }));
-}
-
-export async function getPrimaryKeys(): Promise<PrimaryKey[]> {
-  return [{ columnName: "id", position: 0 }];
-}
-
-export async function getOutgoingKeys(): Promise<TableKey[]> {
-  return [];
-}
-
-// Asked only for a table with a large estimate, which the failing catalog reads never give.
-export async function getTableIndexes(): Promise<TableIndex[]> {
-  return [];
-}
+// Installed as this module loads, so the in-memory broker is in place before any app bootstrap
+// under the preview config fetches, and its sealed rows share this storage's key.
+installBroker(storage);
 
 const fields = (rows: Record<string, unknown>[]) =>
   Object.keys(rows[0] ?? {}).map((name) => ({ id: name, name }));
 
 // The approved statements of the fixtures run here; the endpoint check gets a primary; every
 // other statement (the catalog metadata reads) fails, as on an engine without them.
-export async function runQuery(sql: string): Promise<RunQueryResult> {
+async function run(sql: string): Promise<SqlAnswer> {
   await new Promise((r) => setTimeout(r, scenario.delay));
   const text = sql.replace(/^\/\*.*?\*\/\s*/s, "");
   if (text.includes("pg_is_in_recovery")) {
@@ -141,3 +66,51 @@ export async function runQuery(sql: string): Promise<RunQueryResult> {
   const rows = hit[1]();
   return { results: [{ rows, fields: fields(rows) }] };
 }
+
+const broker = new BrokerClient({
+  baseUrl: "http://localhost:9999",
+  tokenKey: "gatekeeper.token",
+  storage,
+  open: async (url) => console.info("[preview host] open", url),
+  delivered: (proposal) => execution.remember(proposal),
+});
+
+const execution = sqlExecution({ broker, run, engine: () => CONNECTION.databaseType });
+
+export const host: GatekeeperHost = {
+  connection: {
+    get: async () => CONNECTION,
+    probeReadOnly: () => probeReadOnly(CONNECTION.databaseType, run),
+  },
+  schema: {
+    schemas: async () => ["public"],
+    tables: async () => Object.keys(COLUMNS).map((name) => ({ name, schema: "public" })),
+    columns: async ({ table }) => COLUMNS[table] ?? [],
+    primaryKeys: async () => [{ columnName: "id", position: 0 }],
+    outgoingKeys: async () => [],
+    // Asked only for a table with a large estimate, which the failing catalog reads never give.
+    indexes: async () => [],
+  },
+  catalog: sqlCatalog(async (sql) => {
+    const result = await run(sql);
+    if (result.error) throw new Error("Metadata query failed");
+    return result.results[0]?.rows ?? [];
+  }),
+  execution,
+  broker,
+  storage,
+  clipboard: {
+    writeText: async ({ text }) =>
+      console.info("[preview host] clipboard", `${text.length} characters`),
+  },
+  openExternal: async ({ url }) => console.info("[preview host] open", url),
+  saveFile: async ({ fileName }) => console.info("[preview host] save", fileName),
+  setTitle: async ({ title }) => {
+    document.title = title;
+  },
+  log: { error: (error) => console.error("[preview host]", error) },
+  theme: { get: async () => ({ css: "" }) },
+  // A single tab: the election hears nobody and promotes this instance after its claim window.
+  broadcast: { post: () => {} },
+  on: () => {},
+};

@@ -124,6 +124,47 @@ for the check only so that Auto-deny heavy queries, the one thing that blocks a 
 proposal, rejects it on arrival first. A decision posted while the card showed the alert
 records `heavy` (below). See [`SECURITY.md`](../SECURITY.md#load-check).
 
+## The host seam
+
+Everything the plugin needs from the program that holds the database connection goes through
+one contract, the host contract ([reference](HOST-CONTRACT.md)). The core (queue, review, risk
+gate, Auto mode, load check, audit trail) imports `host` from `#host` and nothing else;
+`src/host/beekeeper.ts` is the only module that imports Beekeeper's SDK, and the fixture
+preview is a second adapter of the same contract.
+
+**Context.** The plugin used to import the SDK from a dozen modules, and the preview replaced
+the SDK module at build time. That worked, but the contract was whatever the SDK happened to
+export: a free `runQuery(sql)`, numeric connection ids, an HTTP client in the page holding the
+broker token. Any program that holds the database connection should be able to host
+Gatekeeper, including one whose UI and the process that runs SQL are separate. Such a host
+cannot adopt an API shaped by one client.
+
+**Decision.**
+
+1. The contract is operations and events carrying JSON data. The TypeScript interface is a
+   binding of it, so a host that is not TypeScript, or not in the page, can serve it.
+2. An approved request is executed by id, from the host's own copy of its text:
+   `execution.commit` reserves a single-use attempt on the text the host received from the
+   broker, after checking it is identical to the text the gate classified, and
+   `execution.run` consumes it. The two stay separate operations because the core
+   checks once more, between them, state the host cannot see (tab ownership, Auto mode, the
+   armed mode); `execution.withdraw` undoes the reservation when that check fails.
+3. Every fixed query is a named operation whose SQL the host builds: the schema reads, the
+   read-only check, Stop, the load check's catalog reads and Auto mode's catalog query. No
+   operation takes free SQL.
+4. The broker dialogue is a set of bounded host operations, so a host can keep the broker's
+   address and token out of its UI. The Beekeeper adapter still holds them in the page, since
+   the page is all it has.
+5. The adapter is chosen at build time: `#host` in `packages/plugin/package.json` points to the
+   shipped adapter and the preview build aliases it.
+
+**Consequences.** The shipped plugin behaves as before: the Beekeeper adapter maps each
+operation to the SDK call the core used to make, and the reference implementation for a host
+that can only run SQL (`src/host/sql.ts`) is shared with the preview. A new host implements
+the contract without touching the core. The contract's known limits (who decides whether Stop
+is offered, what an attempt is bound to, name-keyed rows) are listed in the reference. Binding an
+attempt to a connection needs the broker to issue it, which is a server change.
+
 ## Durability
 
 Proposals live in a SQLite queue with a lease state machine

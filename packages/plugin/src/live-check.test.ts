@@ -19,6 +19,7 @@ vi.mock("@beekeeperstudio/plugin", () => ({
 }));
 vi.mock("./anim", () => ({ enter: vi.fn(), reveal: vi.fn(), pulse: vi.fn() }));
 
+import { host } from "#host";
 import { Gatekeeper } from "./app";
 import { dbLink } from "./render/dblink";
 
@@ -50,7 +51,7 @@ function harness(databaseType = "postgresql") {
   const app = Object.create(Gatekeeper.prototype);
   Object.assign(app, {
     polling: true,
-    token: "token",
+    paired: true,
     activeGen: 0,
     connGeneration: 0,
     autoBusy: false,
@@ -114,7 +115,7 @@ describe("periodic endpoint check", () => {
   });
 
   it.each([
-    ["unpaired after a 401", { token: null }],
+    ["unpaired after a 401", { paired: false }],
     ["not polling", { polling: false }],
   ])("does not check while %s", async (_, patch) => {
     const app = harness();
@@ -180,7 +181,7 @@ describe("periodic endpoint check", () => {
     ["the view is hidden", () => vi.stubGlobal("window", { innerHeight: 0 })],
     [
       "the tab is unpaired",
-      (app: ReturnType<typeof harness>) => Object.assign(app, { token: null }),
+      (app: ReturnType<typeof harness>) => Object.assign(app, { paired: false }),
     ],
   ])("drops the check when %s while the connection is re-read", async (_, change) => {
     const app = harness();
@@ -244,6 +245,22 @@ describe("periodic endpoint check", () => {
     await app.checkEndpoint();
     expect(app.checkFailures).toBe(0);
     expect(app.checkError).toBeNull();
+  });
+
+  // A host outside the page answers a failed probe as an error, not as an outcome.
+  it("counts a probe the host rejects as a failed check", async () => {
+    const app = harness();
+    const probe = vi
+      .spyOn(host.connection, "probeReadOnly")
+      .mockRejectedValue(new Error("connection reset"));
+    try {
+      await app.checkEndpoint();
+    } finally {
+      probe.mockRestore();
+    }
+    expect(app.checkFailures).toBe(1);
+    expect(app.checkError).toBe("connection reset");
+    expect(app.checkInFlight).toBe(false);
   });
 
   it("shows a check that never worked as failing too", async () => {

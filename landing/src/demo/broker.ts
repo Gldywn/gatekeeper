@@ -1,5 +1,6 @@
 import type { ActivityEntry, Proposal } from "@gatekeeper/shared";
-import { ResultArchive } from "../../../packages/plugin/src/archive";
+import { protectedKeys, ResultArchive } from "../../../packages/plugin/src/archive";
+import { host } from "../../../packages/plugin/src/host/beekeeper";
 import { activity, evaluation, keptResults, roster } from "./scenario";
 
 // The broker the plugin polls, answered in memory as in the plugin's fixture preview. A request
@@ -135,7 +136,7 @@ function record(p: Proposal, body: Record<string, unknown>): void {
 async function keptRows(id: string): Promise<string | undefined> {
   const rows = seeded.get(id);
   if (!sealed.has(id) && rows) {
-    if (!archive) archive = new ResultArchive();
+    if (!archive) archive = new ResultArchive(protectedKeys(host.storage));
     sealed.set(id, await archive.seal(rows, id));
   }
   return sealed.get(id);

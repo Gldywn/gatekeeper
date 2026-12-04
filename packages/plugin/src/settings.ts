@@ -1,4 +1,4 @@
-import { appStorage } from "@beekeeperstudio/plugin";
+import { host } from "#host";
 import type { SchemaContext } from "./sql/schema";
 
 // Per-connection host-side preferences; recentlyResolved is how many of the latest
@@ -95,7 +95,7 @@ export class SettingsStore {
     this.loadedFor = null;
     let all: Store;
     try {
-      all = (await appStorage.getItem<Store>(STORE_KEY)) ?? {};
+      all = (await host.storage.get<Store>({ key: STORE_KEY })) ?? {};
     } catch {
       all = {};
     }
@@ -121,9 +121,9 @@ export class SettingsStore {
     // Re-read before writing so a connection switch between writes cannot clobber
     // another connection's just-saved preferences; we only ever replace our own key.
     try {
-      this.all = (await appStorage.getItem<Store>(STORE_KEY)) ?? this.all;
+      this.all = (await host.storage.get<Store>({ key: STORE_KEY })) ?? this.all;
       this.all[this.connectionName] = this.current;
-      await appStorage.setItem(STORE_KEY, this.all);
+      await host.storage.set({ key: STORE_KEY, value: this.all });
     } catch {
       this.all[this.connectionName] = this.current;
     }
@@ -134,9 +134,9 @@ export class SettingsStore {
   async reset(): Promise<Settings> {
     this.current = defaultSettings();
     try {
-      this.all = (await appStorage.getItem<Store>(STORE_KEY)) ?? this.all;
+      this.all = (await host.storage.get<Store>({ key: STORE_KEY })) ?? this.all;
       this.all[this.connectionName] = this.current;
-      await appStorage.setItem(STORE_KEY, this.all);
+      await host.storage.set({ key: STORE_KEY, value: this.all });
     } catch {
       this.all[this.connectionName] = this.current;
     }

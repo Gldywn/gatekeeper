@@ -16,6 +16,8 @@ Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
 - risk classification, pairing, access modes, data handling: `SECURITY.md`
+- anything the plugin asks of Beekeeper (queries, schema, storage, the broker dialogue):
+  `docs/HOST-CONTRACT.md`. The core imports `#host`, never the SDK.
 - any plugin UI: `packages/plugin/DESIGN.md`. Reuse its tokens and existing components
   before adding a new treatment.
 
@@ -49,7 +51,7 @@ and record the rules the operator sets in `packages/plugin/DESIGN.md`.
 ## Seeing a plugin change
 
 Agents judge UI work in the fixture preview: the real plugin, with its stylesheet and
-Tabulator, over a fake Beekeeper host and an in-memory broker fed with synthetic data
+Tabulator, over a fixture host and an in-memory broker fed with synthetic data
 (`packages/plugin/preview/`, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)). It touches none
 of the machine-wide state below. It listens on port 5199 and refuses a taken port, so a second
 worktree adds `--port 5200` (any free port) and uses that port in its URLs.

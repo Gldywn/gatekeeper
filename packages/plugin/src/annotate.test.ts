@@ -1,6 +1,7 @@
-import type { Column } from "@beekeeperstudio/plugin";
 import { describe, expect, it, vi } from "vitest";
 import { SchemaAnnotator } from "./annotate";
+import type { Column } from "./host/contract";
+import { sqlCatalog } from "./host/sql";
 
 function columns(...names: string[]): Column[] {
   return names.map((name) => ({ name, type: "text" }));
@@ -13,7 +14,7 @@ describe("SchemaAnnotator.schemaFor", () => {
     });
     const annotator = new SchemaAnnotator({
       getColumns: async () => columns("quantity"),
-      getMetadata,
+      catalog: sqlCatalog(getMetadata),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -37,7 +38,7 @@ describe("SchemaAnnotator.schemaFor", () => {
       const getMetadata = vi.fn(async () => []);
       const annotator = new SchemaAnnotator({
         getColumns: async () => columns("quantity"),
-        getMetadata,
+        catalog: sqlCatalog(getMetadata),
         databaseType: () => databaseType,
         defaultSchema: () => "public",
         generation: () => 0,
@@ -54,7 +55,7 @@ describe("SchemaAnnotator.schemaFor", () => {
     const getMetadata = vi.fn(async () => [{ path: '["public","pg_catalog"]' }]);
     const annotator = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata,
+      catalog: sqlCatalog(getMetadata),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -69,7 +70,7 @@ describe("SchemaAnnotator.schemaFor", () => {
     const getMetadata = vi.fn(async () => [{ path: '["pg_catalog","public"]' }]);
     const annotator = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata,
+      catalog: sqlCatalog(getMetadata),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -85,10 +86,12 @@ describe("SchemaAnnotator.schemaFor", () => {
     let resolve!: (rows: Record<string, unknown>[]) => void;
     const annotator = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata: () =>
-        new Promise((r) => {
-          resolve = r;
-        }),
+      catalog: sqlCatalog(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          }),
+      ),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -381,7 +384,7 @@ describe("SchemaAnnotator.inspectLoad", () => {
     const getMetadata = vi.fn(async () => metadata.shift() ?? []);
     const a = new SchemaAnnotator({
       getColumns: async () => columns("id", "failure_code"),
-      getMetadata,
+      catalog: sqlCatalog(getMetadata),
       getIndexes,
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
@@ -453,9 +456,9 @@ describe("SchemaAnnotator.inspectLoad", () => {
     expect(untrusted.getMetadata).toHaveBeenCalledOnce();
     const failing = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata: async () => {
+      catalog: sqlCatalog(async () => {
         throw new Error("private database detail");
-      },
+      }),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -469,10 +472,10 @@ describe("SchemaAnnotator.inspectLoad", () => {
     let generation = 0;
     const a = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata: async () => {
+      catalog: sqlCatalog(async () => {
         generation++;
         return PATH;
-      },
+      }),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => generation,
@@ -486,7 +489,7 @@ describe("SchemaAnnotator.inspectLoad", () => {
       const getMetadata = vi.fn(async () => []);
       const a = new SchemaAnnotator({
         getColumns: async () => [],
-        getMetadata,
+        catalog: sqlCatalog(getMetadata),
         databaseType: () => databaseType,
         defaultSchema: () => "app",
         generation: () => 0,
@@ -505,7 +508,7 @@ describe("SchemaAnnotator.inspectLoad host work", () => {
     const getColumns = vi.fn(async () => []);
     const a = new SchemaAnnotator({
       getColumns,
-      getMetadata,
+      catalog: sqlCatalog(getMetadata),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -525,7 +528,7 @@ describe("SchemaAnnotator.inspectLoad host work", () => {
     });
     const a = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata,
+      catalog: sqlCatalog(getMetadata),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,
@@ -552,7 +555,7 @@ describe("SchemaAnnotator.inspectLoad host work", () => {
     ];
     const a = new SchemaAnnotator({
       getColumns,
-      getMetadata: async () => metadata.shift() ?? [],
+      catalog: sqlCatalog(async () => metadata.shift() ?? []),
       getIndexes: async () => {
         generation++;
         return [];
@@ -584,7 +587,7 @@ describe("SchemaAnnotator.inspectLoad on never analyzed tables", () => {
     ];
     const a = new SchemaAnnotator({
       getColumns: async () => [],
-      getMetadata: async () => metadata.shift() ?? [],
+      catalog: sqlCatalog(async () => metadata.shift() ?? []),
       databaseType: () => "postgresql",
       defaultSchema: () => "public",
       generation: () => 0,

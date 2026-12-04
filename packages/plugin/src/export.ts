@@ -1,5 +1,5 @@
+import type { HostBroker } from "./host/contract";
 import { dayKey } from "./html";
-import type { BrokerClient } from "./net/broker";
 import { activityFlagLabels, entryFlags } from "./render/activity";
 import { textSchema } from "./sql/output";
 import type { ActivityEntry } from "./types";
@@ -39,10 +39,10 @@ export class ExportFeed {
   private reading: Promise<void> | null = null;
   private gen = 0;
 
-  private readonly broker: Pick<BrokerClient, "activity">;
+  private readonly broker: Pick<HostBroker, "activity">;
   private readonly scope: string | undefined;
 
-  constructor(broker: Pick<BrokerClient, "activity">, scope: string | undefined) {
+  constructor(broker: Pick<HostBroker, "activity">, scope: string | undefined) {
     this.broker = broker;
     this.scope = scope;
   }

@@ -1,4 +1,3 @@
-import { appStorage } from "@beekeeperstudio/plugin";
 import type {
   ActivityPage,
   ApprovalAttribution,
@@ -12,8 +11,11 @@ import type {
   SensitivityRecord,
 } from "@gatekeeper/shared";
 import type { ActiveEvaluator } from "../evaluator";
+import type { HostStorage } from "../host/contract";
+import type { CollectedSchema } from "../schema-collect";
 import { AUTO_POLICY } from "../sql/auto";
 import type { ActivityEntry, Proposal, SessionRoster } from "../types";
+import { SERVER_IDENTITY_HEADER } from "../version";
 
 const STAGES = new Set([
   "timeout",
@@ -50,6 +52,20 @@ export class EvaluatorFailure extends Error {
 export interface BrokerConfig {
   baseUrl: string;
   tokenKey: string;
+  storage: HostStorage;
+  // Opens a page in a real browser window.
+  open: (url: string) => Promise<void>;
+  // Sees every proposal this client delivers, so the host runs only text it received.
+  delivered: (proposal: Proposal) => void;
+}
+
+// A 200 whose body could not be read carries no proposal, only why: the caller reports the
+// failure after acknowledging the answer, as it did when it read the body itself.
+export interface PendingAnswer {
+  status: number;
+  serverIdentity: string | null;
+  proposal?: Proposal;
+  unreadable?: { name: string; message: string };
 }
 
 // The non-sensitive connection context the plugin POSTs to /connection (the server stamps
@@ -69,25 +85,31 @@ export class BrokerClient {
   private token: string | null = null;
   private readonly baseUrl: string;
   private readonly tokenKey: string;
+  private readonly storage: HostStorage;
+  private readonly open: (url: string) => Promise<void>;
+  private readonly delivered: (proposal: Proposal) => void;
 
   constructor(config: BrokerConfig) {
     this.baseUrl = config.baseUrl;
     this.tokenKey = config.tokenKey;
+    this.storage = config.storage;
+    this.open = config.open;
+    this.delivered = config.delivered;
   }
 
-  // The broker token is a capability secret, so it lives in Beekeeper's encrypted
-  // store (appStorage's `encrypted` option maps to setEncryptedData/getEncryptedData).
+  // The broker token is a capability secret, so it lives in the host's protected store.
   async loadToken(): Promise<string | null> {
-    const encrypted = await appStorage.getItem<string>(this.tokenKey, { encrypted: true });
+    const key = this.tokenKey;
+    const encrypted = await this.storage.get<string>({ key, secret: true });
     if (encrypted) {
       this.token = encrypted;
       return encrypted;
     }
     // Migrate a token an earlier build wrote in the clear, then wipe the plaintext.
-    const legacy = await appStorage.getItem<string>(this.tokenKey);
+    const legacy = await this.storage.get<string>({ key });
     if (legacy) {
-      await appStorage.setItem(this.tokenKey, legacy, { encrypted: true });
-      await appStorage.setItem(this.tokenKey, "");
+      await this.storage.set({ key, value: legacy, secret: true });
+      await this.storage.set({ key, value: "" });
       this.token = legacy;
       return legacy;
     }
@@ -95,15 +117,26 @@ export class BrokerClient {
     return null;
   }
 
+  // Whether a token is stored, without handing it out.
+  async paired(): Promise<boolean> {
+    return Boolean(await this.loadToken());
+  }
+
   async setToken(value: string): Promise<void> {
-    await appStorage.setItem(this.tokenKey, value, { encrypted: true });
+    await this.storage.set({ key: this.tokenKey, value, secret: true });
     this.token = value;
   }
 
   async clearToken(): Promise<void> {
-    await appStorage.setItem(this.tokenKey, "", { encrypted: true });
-    await appStorage.setItem(this.tokenKey, "");
+    await this.storage.set({ key: this.tokenKey, value: "", secret: true });
+    await this.storage.set({ key: this.tokenKey, value: "" });
     this.token = null;
+  }
+
+  // The page is served by the broker itself and deliberately carries no CORS headers,
+  // so it has to open in a real browser window rather than be fetched from here.
+  openPairingPage(): Promise<void> {
+    return this.open(`${this.baseUrl}/pair`);
   }
 
   // Is a broker listening at all? No Authorization header: this runs before pairing,
@@ -146,12 +179,34 @@ export class BrokerClient {
     return { ok: false, error: body.error ?? "Pairing failed." };
   }
 
-  // Returns the raw Response so poll() keeps the 401-vs-200 auth-failure policy. `attention`
+  // The status stays whole so poll() keeps the 401-vs-200 auth-failure policy. `attention`
   // names the requests left to a human, whose alert rings now. Sent even empty: its presence
   // tells the broker this plugin calls the human, so submissions wait for it instead of ringing.
-  pending(connectionName?: string, attention: string[] = []): Promise<Response> {
+  async pending(connectionName?: string, attention: string[] = []): Promise<PendingAnswer> {
     const query = new URLSearchParams({ attention: attention.join(",") });
-    return this.request(`/pending?${query}`, { headers: this.connHeader(connectionName) });
+    const res = await this.request(`/pending?${query}`, {
+      headers: this.connHeader(connectionName),
+    });
+    const answer: PendingAnswer = {
+      status: res.status,
+      serverIdentity: res.headers.get(SERVER_IDENTITY_HEADER),
+    };
+    if (res.status !== 200) return answer;
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch (err) {
+      const { name, message } = err instanceof Error ? err : new Error(String(err));
+      answer.unreadable = { name, message };
+      return answer;
+    }
+    if (typeof body !== "object" || body === null) {
+      answer.unreadable = { name: "Error", message: "The answer carries no proposal" };
+      return answer;
+    }
+    answer.proposal = body as Proposal;
+    this.delivered(answer.proposal);
+    return answer;
   }
 
   async inflight(connectionName?: string): Promise<Proposal[] | null> {
@@ -159,7 +214,9 @@ export class BrokerClient {
     if (res.status !== 200) {
       return null;
     }
-    return ((await res.json()) as { inflight: Proposal[] }).inflight;
+    const { inflight } = (await res.json()) as { inflight: Proposal[] };
+    for (const proposal of inflight) this.delivered(proposal);
+    return inflight;
   }
 
   async sessions(connectionName?: string): Promise<SessionRoster[] | null> {
@@ -330,7 +387,7 @@ export class BrokerClient {
     });
   }
 
-  async postSchema(schema: unknown): Promise<void> {
+  async postSchema(schema: CollectedSchema): Promise<void> {
     await this.request("/schema", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

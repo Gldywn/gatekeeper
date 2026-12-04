@@ -1,5 +1,5 @@
-import { clipboard, log, requestFileSave } from "@beekeeperstudio/plugin";
 import type { TabulatorFull } from "tabulator-tables";
+import { host } from "#host";
 import type { SchemaAnnotator } from "../annotate";
 import { canEncrypt } from "../archive-availability";
 import { dayKey, sessionDisplayName } from "../html";
@@ -115,7 +115,7 @@ export class DetailView {
     try {
       result = await this.loadRows(item.id);
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     }
     if (this.detailItem !== item) {
       return;
@@ -267,7 +267,7 @@ export class DetailView {
     const slug = who.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "result";
     const json = fmt === "json";
     try {
-      await requestFileSave({
+      await host.saveFile({
         data: json ? resultJson(item.result) : resultCsv(item.result),
         fileName: `gatekeeper-result-${dayKey(Date.now())}-${slug}.${fmt}`,
         encoding: "utf8",
@@ -276,7 +276,7 @@ export class DetailView {
         ],
       });
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     }
   }
 
@@ -287,7 +287,7 @@ export class DetailView {
     if (!result) {
       return;
     }
-    await clipboard.writeText(resultMarkdown(result));
+    await host.clipboard.writeText({ text: resultMarkdown(result) });
     // In the pane or the dialog, wherever the rows are.
     const ico = this.root.querySelector<HTMLElement>("#detail-grid [data-flyout-ico]");
     if (ico) {

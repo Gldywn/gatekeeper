@@ -66,13 +66,13 @@ export interface Card extends Proposal {
 
 // One approved execution, from the moment its SQL leaves for the host until it settles.
 export interface RunState {
+  // The host's attempt, which a stop names.
+  attemptId: string;
   startedAt: number;
   // Captured at start, so a later settings change cannot stop a query approved under
   // another limit. 0 means no auto-stop.
   limitMs: number;
-  // Either both engine and tag (stopping is available) or the reason it is not.
-  engine?: import("./sql/stop").StopEngine;
-  tag?: string;
+  // Why stopping is unavailable; absent, the host can stop this run.
   unavailable?: string;
   // Set the moment the host answers, before any posting, so no stop is sent after it.
   ended: boolean;

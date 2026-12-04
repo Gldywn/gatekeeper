@@ -1,6 +1,5 @@
-import type { RunQueryResult } from "@beekeeperstudio/plugin";
 import type { RunState } from "../types";
-import { runErrorText } from "./readonly-probe";
+import { runErrorText, type SqlAnswer } from "./readonly-probe";
 
 // Beekeeper's plugin API cannot cancel a runQuery, so a stop asks the database itself,
 // through a second runQuery, to cancel the session whose current statement starts with
@@ -94,7 +93,7 @@ export function stopStatement(engine: StopEngine, tag: string): string {
   ].join(";\n");
 }
 
-export function readStop(engine: StopEngine, result: RunQueryResult): StopOutcome {
+export function readStop(engine: StopEngine, result: SqlAnswer): StopOutcome {
   if (result.error) return { kind: "error", message: runErrorText(result.error) };
   const row = result.results.map((r) => r.rows[0]).find((r) => r && "matches" in r);
   const matches = Number(row?.matches);

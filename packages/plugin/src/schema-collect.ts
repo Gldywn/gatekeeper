@@ -1,10 +1,4 @@
-import {
-  getColumns,
-  getOutgoingKeys,
-  getPrimaryKeys,
-  getSchemas,
-  getTables,
-} from "@beekeeperstudio/plugin";
+import { host } from "#host";
 
 // The structural payload posted to the broker for the get_schema tool: tables, columns,
 // types, primary and foreign keys — sourced from the host SDK, never raw SQL, never a row.
@@ -90,7 +84,7 @@ export async function collectSchema(
   scope: string,
   databaseType: string,
 ): Promise<CollectedSchema> {
-  const [schemas, schemasOk] = await safe(() => getSchemas(), [] as string[]);
+  const [schemas, schemasOk] = await safe(() => host.schema.schemas(), [] as string[]);
   let complete = schemasOk;
   const excludedSchemas = schemas.filter((s) => isSystemSchema(s, databaseType));
   const kept = schemas.filter((s) => !isSystemSchema(s, databaseType));
@@ -98,7 +92,7 @@ export async function collectSchema(
   const passes: (string | undefined)[] = kept.length > 0 ? kept : [undefined];
   const tables: CollectedTable[] = [];
   for (const schema of passes) {
-    const [list, listOk] = await safe(() => getTables(schema), []);
+    const [list, listOk] = await safe(() => host.schema.tables({ schema }), []);
     complete &&= listOk;
     for (const t of list) {
       if (isSystemTable(t.name, databaseType) || isSystemSchema(t.schema ?? "", databaseType)) {
@@ -108,9 +102,9 @@ export async function collectSchema(
       // Key failures stay silent: an engine without key introspection would otherwise mark
       // every table, and a wrong column name, not a missing key, is what fails a query.
       const [[cols, colsOk], [pks], [fks]] = await Promise.all([
-        safe(() => getColumns(t.name, tableSchema), []),
-        safe(() => getPrimaryKeys(t.name, tableSchema), []),
-        safe(() => getOutgoingKeys(t.name, tableSchema), []),
+        safe(() => host.schema.columns({ table: t.name, schema: tableSchema }), []),
+        safe(() => host.schema.primaryKeys({ table: t.name, schema: tableSchema }), []),
+        safe(() => host.schema.outgoingKeys({ table: t.name, schema: tableSchema }), []),
       ]);
       complete &&= colsOk;
       const pk = new Set(pks.map((p) => p.columnName));

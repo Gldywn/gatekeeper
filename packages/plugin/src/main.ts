@@ -2,7 +2,7 @@
 // The light default bled white through the rows; midnight starts dark, so we only re-tint.
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "./style.css";
-import { addNotificationListener, getAppInfo, log } from "@beekeeperstudio/plugin";
+import { host } from "#host";
 import { Gatekeeper } from "./app";
 import { loadPgParser } from "./sql/pg/parse";
 import { wasmBytes } from "./sql/pg/wasm";
@@ -20,16 +20,16 @@ async function bootstrap(): Promise<void> {
     return;
   }
   if (!(await loadPgParser(wasmBytes))) {
-    log.error("PostgreSQL parser failed to load");
+    host.log.error("PostgreSQL parser failed to load");
   }
   const app = new Gatekeeper(root);
   void app.start();
   try {
-    const appInfo = await getAppInfo();
-    applyTheme(appInfo.theme.cssString);
-    addNotificationListener("themeChanged", (theme) => applyTheme(theme.cssString));
+    const theme = await host.theme.get();
+    applyTheme(theme.css);
+    host.on("theme.changed", (next) => applyTheme(next.css));
   } catch (err) {
-    log.error(err instanceof Error ? err : String(err));
+    host.log.error(err instanceof Error ? err : String(err));
   }
 }
 
