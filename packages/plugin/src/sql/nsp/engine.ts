@@ -54,8 +54,13 @@ export function nspEngine(databaseType: string): SqlEngine {
     const unread = (sql: string) => patterns.some((re) => re.test(sql));
     engine = {
       dialect: grammar,
-      classify: (sql) =>
-        (unread(sql) ? null : classifyNsp(sql, grammar)) ?? unreadVerdict(sql, grammar),
+      classify: (sql) => {
+        if (unread(sql)) return unreadVerdict(sql, grammar);
+        // SQL Server runs a batch whose statements need no `;`, which the text check cannot
+        // count: only there is a failed parse worth the parser's own statement count.
+        const parsed = classifyNsp(sql, grammar);
+        return parsed ?? (grammar === "transactsql" ? unreadVerdict(sql, grammar) : null);
+      },
       analyze: (sql) => (unread(sql) ? null : inspect.analyzeSql(sql, grammar)),
       tableOps: (sql) => (unread(sql) ? null : inspect.analyzeTableOps(sql, grammar)),
       sensitiveLiterals: (sql) => (unread(sql) ? [] : inspect.sensitiveLiterals(sql, grammar)),

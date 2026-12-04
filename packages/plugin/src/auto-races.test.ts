@@ -2618,18 +2618,28 @@ describe("a statement no parser read", () => {
     expect(app.reportConnection).not.toHaveBeenCalled();
   });
 
-  it("does nothing on a confirmation given for another lease or connection", async () => {
-    for (const change of ["lease", "connection"] as const) {
+  it("says so when the confirmation was given under another lease or pairing", async () => {
+    for (const change of ["lease", "pairing"] as const) {
       const { app, card } = unread("destructive");
       await app.approve(card.id);
       if (change === "lease") card.leaseId = "lease_new";
-      else app.connGeneration++;
+      else app.activeGen++;
       app.confirmModal.open.mock.calls[0][0].onConfirm();
       await Promise.resolve();
       expect(app.broker.executing, change).not.toHaveBeenCalled();
       expect(card.state, change).toBe("ready");
+      expect(card.executionNotice, change).toBe("Connection or approval authority changed");
     }
     expect(query).not.toHaveBeenCalled();
+  });
+
+  // A schema refresh re-arms nothing and changes nothing the typed name confirmed.
+  it("still runs a confirmation given before a schema refresh", async () => {
+    const { app, card } = unread("read");
+    await app.approve(card.id);
+    app.connGeneration++;
+    app.confirmModal.open.mock.calls[0][0].onConfirm();
+    await vi.waitFor(() => expect(query).toHaveBeenCalledWith(executed(UNREAD)));
   });
 
   it("never runs a write on the confirmation that covers a statement no parser read", async () => {

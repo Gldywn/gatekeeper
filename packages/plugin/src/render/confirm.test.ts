@@ -212,6 +212,59 @@ describe("ConfirmModal", () => {
     modal.open(base);
     expect(focused).toEqual(["[data-confirm-cancel]", "[data-confirm-go]"]);
   });
+
+  // The typed name is the only thing between an unread statement and the database.
+  it("confirms only on the typed name, by Enter or the button, once, never on a blank target", () => {
+    const input = { value: "", focus: vi.fn() };
+    const go = { disabled: true };
+    const panel = {
+      innerHTML: "",
+      hidden: true,
+      querySelector: (s: string) => (s === "[data-confirm-go]" ? go : input),
+    };
+    const on: Record<string, (e: unknown) => void> = {};
+    const modal = new ConfirmModal({
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        on[type] = fn;
+      },
+      querySelector: () => panel,
+    } as unknown as HTMLElement);
+    const onConfirm = vi.fn();
+    const open = (expected: string) =>
+      modal.open({
+        tone: "destructive",
+        heading: "h",
+        body: "",
+        confirmLabel: "Run",
+        sql: "SELECT 1",
+        challenge: { label: "l", expected, placeholder: "p" },
+        onConfirm,
+      });
+    const enter = { key: "Enter", target: { closest: () => input }, preventDefault: vi.fn() };
+    const click = {
+      target: {
+        closest: (s: string) => (s === "#confirm" ? panel : s === "[data-confirm-go]" ? go : null),
+      },
+    };
+    open(" prod ");
+    for (const typed of ["", "   ", "pro", "prod2"]) {
+      input.value = typed;
+      on.keydown(enter);
+      on.click(click);
+    }
+    expect(onConfirm).not.toHaveBeenCalled();
+    input.value = "prod";
+    on.keydown(enter);
+    on.keydown(enter);
+    on.click(click);
+    expect(onConfirm).toHaveBeenCalledOnce();
+    open("");
+    input.value = "";
+    on.keydown(enter);
+    on.click(click);
+    expect(onConfirm).toHaveBeenCalledOnce();
+    expect(modal.isOpen).toBe(true);
+  });
 });
 
 describe("takeOver", () => {

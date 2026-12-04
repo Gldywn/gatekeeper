@@ -65,7 +65,7 @@ function topClass(top: string): AccessMode {
 }
 
 // A grammar-aware parse, escalated on any embedded modify node or row lock; null when the
-// parser cannot read the statement, so the shared gate falls back to the strict text check.
+// parser cannot read the statement, which then has no class.
 export function classifyNsp(sql: string, grammar: string): RiskVerdict | null {
   let ast: unknown;
   try {

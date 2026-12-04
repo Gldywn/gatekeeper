@@ -280,6 +280,13 @@ describe("render/queue", () => {
     const confirm = (verbatim: boolean) => confirmHtml({ ...modal, verbatim, onConfirm: () => {} });
     expect(text(confirm(true))).toBe(sql);
     expect(text(confirm(false))).not.toBe(sql);
+    // SQL Server ends the string at the second quote and runs the DROP: nothing may colour it
+    // as part of a string, so a statement no parser read carries no colour at all.
+    const hidden = "SELECT '\\' DROP TABLE users -- '";
+    const body = /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(
+      cardHtml(ready("q15", hidden), "sqlserver", noDrafts),
+    )?.[1];
+    expect(body).toBe(hidden);
   });
 });
 

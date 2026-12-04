@@ -88,10 +88,13 @@ export function cardGate(
   };
 }
 
-// The SQL as shown. Verbatim for a statement no parser read: the reflow does not know every
-// engine's quoting (SQL Server's [a  b]), and that text is all the human judges it by.
+// The SQL as shown. A statement no parser read is all the human judges it by, so it stays as
+// written and uncoloured: the display's tokenizer does not know every engine's quoting, and
+// would reflow SQL Server's [a  b] or colour a statement after '\' as part of a string.
 export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | null): string {
-  return highlight(verbatim ? sql : formatSql(sql), marks?.pii, marks?.client);
+  return verbatim
+    ? escapeHtml(visibleControls(sql))
+    : highlight(formatSql(sql), marks?.pii, marks?.client);
 }
 
 // Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would

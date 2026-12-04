@@ -3705,7 +3705,6 @@ export class Gatekeeper {
   // the mode or the run-confirm setting. Confirming runs this request once and arms nothing.
   private confirmOnce(card: Card): void {
     const { id, sql, leaseId } = card;
-    const gen = this.connGeneration;
     const active = this.activeGen;
     const database = this.conn?.databaseName ?? "";
     this.confirmModal.open({
@@ -3725,14 +3724,15 @@ export class Gatekeeper {
         placeholder: database || "database name",
       },
       requestId: id,
-      // The typed name confirms what was on screen: the same text, lease and connection.
+      // The typed name confirms what was on screen: the same text, under the same lease and
+      // pairing. A connection switch drops the card and closes this; a schema refresh changes
+      // nothing that was confirmed.
       onConfirm: () => {
-        const same =
-          card.sql === sql &&
-          card.leaseId === leaseId &&
-          gen === this.connGeneration &&
-          active === this.activeGen;
-        if (same) void this.approve(id, "once");
+        if (card.sql === sql && card.leaseId === leaseId && active === this.activeGen) {
+          void this.approve(id, "once");
+        } else {
+          this.reviewCard(card, "Connection or approval authority changed", false);
+        }
       },
     });
   }

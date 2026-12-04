@@ -49,8 +49,9 @@ export interface ConfirmSpec {
 // A blank challenge target (no connection captured yet) can never be matched, so the
 // confirm stays locked: typing must be non-empty and exact.
 function challengeMet(value: string, expected: string): boolean {
-  const typed = value.trim();
-  return typed.length > 0 && typed === expected;
+  // Trimmed alike, so a name the host reports with surrounding spaces can still be typed.
+  const target = expected.trim();
+  return target.length > 0 && value.trim() === target;
 }
 
 export function confirmHtml(spec: ConfirmSpec): string {
