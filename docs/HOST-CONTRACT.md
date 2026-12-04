@@ -95,7 +95,9 @@ failed.
   the `attemptId` with the reservation, and the lease deadline as it stands.
 - `run` refuses, before it consumes or sends anything, once the attempt's deadline has passed:
   the request's lease deadline, moved by every renewal the broker acknowledged under that
-  lease, never past the proposal's expiry. Otherwise it consumes the attempt before it sends
+  lease, never past the proposal's expiry. It reads the clock once the statement is built,
+  right before handing it to the host's driver: that hand-off is the boundary it guarantees,
+  not the moment the database runs it. Otherwise it consumes the attempt before it sends
   anything, so an attempt runs at most once. It rejects with the database's own error message
   when the statement fails.
 - `withdraw` revokes the attempt first, then tells the broker, naming the attempt. A refused
@@ -163,9 +165,12 @@ this below the operations:
   installation and keeps in its plain storage, so a reload or a second tab is the same host.
 - Before the first call only the holder may make, it asks for the lease, carrying the last
   connection reported through `broker.postConnection` and a display name: the name the agent
-  is told approval happens in. The core therefore reports the connection before it polls.
+  is told approval happens in. The server keeps that connection only when it hands the lease
+  over; a resuming host reports its connection again once it holds a generation. The core
+  therefore reports the connection before it polls.
 - `broker.pending` answers `standby` while another host holds the lease; the core then drops
-  what it cannot finish, disarms, and keeps polling. It answers a `generation` with every 200
+  what it cannot finish, disarms, and keeps polling. When only requests no host holds any more
+  stand in the way, it answers like an empty poll instead. It answers a `generation` with every 200
   or 204: the first one under a generation starts the queue (live cards, connection, schema),
   and another one than before means another host held the lease meanwhile.
 - `broker.postSchema` takes the generation the collection started under, and drops the post

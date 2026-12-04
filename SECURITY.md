@@ -309,7 +309,9 @@ Only a host that pairs by code withholds the code. A host that needs no pairing 
 requests (`X-Gatekeeper-Pairing: none`): it counts as paired for the agent-facing tools, but
 while it is the only host connected a request to the page can mint a code, under the same
 single use, attempt cap, guess budget and CORS rule. Two hosts that both pair by code cannot
-both pair at once: the second gets no code while the first is open.
+both pair at once: the second gets no code while the first is open. Presence is counted on the
+token, before the host identity is checked: a client that names no host, such as a plugin from
+before the host lease, counts as one that pairs by code, whatever else it sends.
 
 In a development checkout other than the repository's primary one, the server that the
 repository's project MCP configs start (`scripts/mcp-server.mjs`) runs with no broker

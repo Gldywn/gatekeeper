@@ -171,18 +171,24 @@ still open.
 Two hosts can be connected to the server at once; one at a time claims, executes and reports
 its connection. Every authenticated request names its host (`X-Gatekeeper-Host`, an id the
 host creates once per installation); a request without one is refused with `HOST_REQUIRED`,
-which is how a plugin from before this is turned away, with one log line a minute.
+which is how a plugin from before this is turned away, with one log line a minute. Such a
+request still counts as present for pairing, as a host that pairs by code.
 
-**The lease.** The server keeps one row, `host_lease` (host id, display name, kind,
-generation, deadline), in the shared SQLite file, so it survives a broker failover. A host
-asks for it with `POST /host/lease { name?, connection? }`, in one IMMEDIATE transaction with
-one clock read:
+**The lease.** The server keeps one row, `host_lease` (host id, display name, generation,
+deadline), in the shared SQLite file, so it survives a broker failover. A host asks for it with
+`POST /host/lease { name?, connection? }`, in one IMMEDIATE transaction with one clock read:
 
 1. Held by the caller, live or lapsed (nobody took it meanwhile): extended under the same
-   generation. A reload, a second tab and a frozen tab that wakes up all resume this way.
+   generation. A reload, a second tab and a frozen tab that wakes up all resume this way. The
+   connection the call carries is not written: the call has no generation, so a late one would
+   put back an older connection. A resuming host reports it through `/connection`.
 2. Absent, or lapsed while **no request is leased or executing** after the sweep of expired
    leases, whoever claimed it: handed over, `generation + 1`.
-3. Otherwise: `{ held: false }`, first come, first served.
+3. Otherwise not held, first come, first served: `{ held: false }` while another host's
+   tenure is in the way (its lease is live, or its lapsed lease still holds one of those
+   requests), `{ held: false, settling: true }` when only requests no host holds any more are
+   (one a server from before the lease claimed). The plugin shows its standby screen for the
+   first answer only.
 
 The holder's `/pending` extends the lease, at most every 5 seconds. Nothing else does: rule 2
 waits for the last request lease of the old holder, so a hand-over never cuts work in flight,
