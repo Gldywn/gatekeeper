@@ -1,4 +1,5 @@
-import { type RiskClass, type RiskVerdict, rank } from "../risk";
+import type { AccessMode } from "@gatekeeper/shared";
+import { type RiskVerdict, rank } from "../risk";
 import { parser } from "./parser";
 
 // Read-only top-level statements. EXPLAIN is here, but the node walk still escalates
@@ -8,7 +9,7 @@ const WRITE_STATEMENTS = new Set(["insert", "update"]);
 
 // Node types that mean modification wherever they appear (a CTE, a subquery, an
 // EXPLAIN); anything not listed and not a read stays destructive (fail safe).
-const MODIFY_NODE: Record<string, RiskClass> = {
+const MODIFY_NODE: Record<string, AccessMode> = {
   insert: "write",
   update: "write",
   // SELECT ... INTO parses as a select carrying an `into` node; it creates a table
@@ -53,7 +54,7 @@ function walk(node: unknown, visit: (type: string, locks: boolean) => void): voi
 
 // Known limitation: a read-classified SELECT can still have side effects through
 // volatile or exec functions (nextval, dblink_exec); a static parse cannot see those.
-function topClass(top: string): RiskClass {
+function topClass(top: string): AccessMode {
   if (READ_STATEMENTS.has(top)) {
     return "read";
   }
@@ -64,7 +65,7 @@ function topClass(top: string): RiskClass {
 }
 
 // A grammar-aware parse, escalated on any embedded modify node or row lock; null when the
-// parser cannot read the statement, so the shared gate falls back to the strict text check.
+// parser cannot read the statement, which then has no class.
 export function classifyNsp(sql: string, grammar: string): RiskVerdict | null {
   let ast: unknown;
   try {
@@ -74,7 +75,7 @@ export function classifyNsp(sql: string, grammar: string): RiskVerdict | null {
   }
   const statements = Array.isArray(ast) ? ast : [ast];
   if (statements.length !== 1) {
-    return { class: "destructive", parseOk: true, blocked: true };
+    return { class: "destructive", blocked: true };
   }
   const top = String((statements[0] as Record<string, unknown>).type ?? "").toLowerCase();
   let cls = topClass(top);
@@ -84,7 +85,7 @@ export function classifyNsp(sql: string, grammar: string): RiskVerdict | null {
       cls = nc;
     }
   });
-  return { class: cls, parseOk: true, blocked: false };
+  return { class: cls, blocked: false };
 }
 
 // Behind a leading EXPLAIN the whole text no longer parses, so the statements are counted there.

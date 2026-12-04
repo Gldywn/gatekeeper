@@ -50,15 +50,14 @@ describe("classifyQuery", () => {
       "SELECT 1 /*!, DELETE FROM t */",
       "SELECT * FROM t /*!40000 INTO OUTFILE '/tmp/x' */",
     ]) {
-      expect(classifyQuery(sql, "mysql").class, sql).toBe("destructive");
+      expect(classifyQuery(sql, "mysql").class, sql).toBe("unknown");
     }
   });
 
   // The parser drops the body MySQL runs, so even a harmless hint leaves the statement unread.
   it("keeps a MySQL optimizer hint approvable, as an unread statement", () => {
     expect(classifyQuery("SELECT /*!40001 SQL_NO_CACHE */ * FROM t", "mysql")).toEqual({
-      class: "destructive",
-      parseOk: false,
+      class: "unknown",
       blocked: false,
     });
   });
@@ -123,7 +122,8 @@ describe("classifyQuery", () => {
       ["EXPLAIN ANALYZE DELETE FROM users", "destructive"],
       ["EXPLAIN ANALYSE DELETE FROM users", "destructive"],
       ["EXPLAIN (ANALYZE, BUFFERS) DELETE FROM users WHERE id = 1", "destructive"],
-      ["EXPLAIN (ANALYSE) TRUNCATE users", "destructive"],
+      // PostgreSQL's grammar has no EXPLAIN of a TRUNCATE: the server refuses it, Gatekeeper reads none.
+      ["EXPLAIN (ANALYSE) TRUNCATE users", "unknown"],
       ["EXPLAIN ANALYZE UPDATE users SET name = 'x' WHERE id = 1", "write"],
       ["EXPLAIN (ANALYZE) INSERT INTO users (id) VALUES (1)", "write"],
     ] as const) {
@@ -173,8 +173,7 @@ describe("classifyQuery", () => {
       "EXPLAIN ANALYZE EXPLAIN SELECT 1",
     ]) {
       expect(classifyQuery(sql, pg), sql).toEqual({
-        class: "destructive",
-        parseOk: false,
+        class: "unknown",
         blocked: false,
       });
     }
@@ -183,7 +182,6 @@ describe("classifyQuery", () => {
   it("classifies a statement that is neither a read nor a row write as destructive", () => {
     expect(classifyQuery("VACUUM", pg)).toEqual({
       class: "destructive",
-      parseOk: true,
       blocked: false,
     });
   });
@@ -203,7 +201,7 @@ describe("classifyQuery", () => {
       expect(v.class, sql).toBe("read");
       expect(v.blocked, sql).toBe(false);
     }
-    expect(classifyQuery("PRAGMA table_info(users)", "sqlite").class).toBe("destructive");
+    expect(classifyQuery("PRAGMA table_info(users)", "sqlite").class).toBe("unknown");
   });
 
   it("blocks empty or comment-only input", () => {
@@ -221,21 +219,46 @@ describe("classifyQuery", () => {
     ]) {
       expect(classifyQuery(sql, pg), sql).toEqual({
         class: "destructive",
-        parseOk: true,
         blocked: false,
       });
     }
   });
 
   // Blocking what the grammar cannot read made the archetypal destructive statement
-  // unapprovable in the very mode built to gate it.
-  it("leaves a single unparseable statement approvable, at the strictest class", () => {
+  // unapprovable; it takes no class, which only the human's one-off confirmation covers.
+  it("leaves a single unparseable statement approvable, with no class", () => {
     for (const sql of ["FLUSH PRIVILEGES", "OPTIMIZE TABLE users"]) {
-      const v = classifyQuery(sql, pg);
-      expect(v.class, sql).toBe("destructive");
-      expect(v.blocked, sql).toBe(false);
-      // The card leans on this to warn that the class is a guess.
-      expect(v.parseOk, sql).toBe(false);
+      expect(classifyQuery(sql, pg), sql).toEqual({ class: "unknown", blocked: false });
+    }
+  });
+
+  // Issue #86: node-sql-parser has no MySQL JSON_TABLE, and the old text check took the
+  // `create` inside a string for a modifying keyword. Whatever its words, it gets no class.
+  it("gives the reported MySQL JSON_TABLE read no class, with or without a keyword in a string", () => {
+    const reported = `SELECT
+  DATE_FORMAT(s.created_at, '%Y-%m') AS month,
+  JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.scheme')) AS scheme,
+  c.status AS create_status,
+  s.status AS settle_status,
+  COUNT(*) AS payments,
+  SUM(j.paid_amount) AS paid_amount,
+  SUM(j.paid_date <> JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.agreedDate'))) AS paid_date_differs_from_agreed_date,
+  SUM(DATE(s.created_at) > j.paid_date) AS settle_created_after_paid_date,
+  SUM(DATE(s.updated_at) > j.paid_date) AS settle_answered_after_paid_date
+FROM commands s
+JOIN command_payloads p ON p.command_id = s.id
+JOIN JSON_TABLE(p.payload, '$.payments[*]' COLUMNS(paid_amount DECIMAL(13, 2) PATH '$.amount', paid_date DATE PATH '$.paidDate')) j
+LEFT JOIN commands c ON c.source_type = s.source_type
+  AND c.source_id = s.source_id
+  AND c.action = 'contract:create'
+WHERE s.source_type = 'Contract'
+  AND s.action = 'contract:settle'
+  AND s.created_at >= '2026-09-01'
+  AND s.created_at < '2026-12-01'
+GROUP BY month, scheme, create_status, settle_status
+ORDER BY month, scheme, create_status, settle_status`;
+    for (const sql of [reported, reported.replace("contract:create", "contract:open")]) {
+      expect(classifyQuery(sql, "mysql")).toEqual({ class: "unknown", blocked: false });
     }
   });
 
@@ -299,7 +322,7 @@ describe("classifyQuery", () => {
       "-- note\r\nSELECT a FROM t PARTITION (p0)",
     ]) {
       const v = classifyQuery(sql, "mysql");
-      expect(v, sql).toEqual({ class: "read", parseOk: false, blocked: false });
+      expect(v, sql).toEqual({ class: "unknown", blocked: false });
     }
   });
 
@@ -331,16 +354,13 @@ describe("classifyQuery", () => {
   it("over-blocks unparsed text rather than guess where its strings and comments end", () => {
     const unparsed = "SELECT a FROM t PARTITION (p0)";
     for (const [sql, expected] of [
-      [`${unparsed} -- see a; b`, { class: "destructive", parseOk: false, blocked: true }],
-      [`${unparsed}; -- end`, { class: "destructive", parseOk: false, blocked: true }],
-      [`${unparsed};;`, { class: "destructive", parseOk: false, blocked: true }],
-      [`${unparsed} -- update later`, { class: "destructive", parseOk: false, blocked: false }],
-      [
-        "SELECT '-- update later' FROM t PARTITION (p0)",
-        { class: "destructive", parseOk: false, blocked: false },
-      ],
-      [`${unparsed} -- end`, { class: "read", parseOk: false, blocked: false }],
-      [`${unparsed};`, { class: "read", parseOk: false, blocked: false }],
+      [`${unparsed} -- see a; b`, { class: "unknown", blocked: true }],
+      [`${unparsed}; -- end`, { class: "unknown", blocked: true }],
+      [`${unparsed};;`, { class: "unknown", blocked: true }],
+      [`${unparsed} -- update later`, { class: "unknown", blocked: false }],
+      ["SELECT '-- update later' FROM t PARTITION (p0)", { class: "unknown", blocked: false }],
+      [`${unparsed} -- end`, { class: "unknown", blocked: false }],
+      [`${unparsed};`, { class: "unknown", blocked: false }],
     ] as const) {
       expect(classifyQuery(sql, "mysql"), sql).toEqual(expected);
     }
@@ -359,8 +379,7 @@ describe("classifyQuery", () => {
       ["SELECT 1 /*!50000,1.5INTO OUTFILE '/tmp/x'*/", "mysql"],
     ] as const) {
       expect(classifyQuery(sql, dialect), sql).toEqual({
-        class: "destructive",
-        parseOk: false,
+        class: "unknown",
         blocked: false,
       });
     }
@@ -377,7 +396,7 @@ describe("classifyQuery", () => {
       expect(classifyQuery(sql, dialect).blocked, sql).toBe(true);
     }
     const hint = classifyQuery("SELECT /*!40001 SQL_NO_CACHE */ * FROM t;", "mysql");
-    expect(hint).toEqual({ class: "destructive", parseOk: false, blocked: false });
+    expect(hint).toEqual({ class: "unknown", blocked: false });
   });
 
   // Every render of the queue classifies each row; a comment-blanking scan that restarted at
@@ -396,7 +415,7 @@ describe("classifyQuery", () => {
   // SECURITY: node-sql-parser ends a -- comment at a lone CR, MySQL and SQLite at the LF: it
   // reads a string where the engine runs DROP TABLE. It also reads MySQL's --1 as a comment.
   it("never trusts a parse where a lone CR or MySQL's --x moves a comment's end", () => {
-    const unread = { class: "destructive", parseOk: false, blocked: false };
+    const unread = { class: "unknown", blocked: false };
     for (const [sql, dialect] of [
       ["-- x\rSELECT 'a\nDROP TABLE t -- '", "mysql"],
       ["-- x\rSELECT 'a\nDROP TABLE t -- '", "mariadb"],
@@ -431,8 +450,7 @@ describe("classifyQuery", () => {
       "SELECT 1 KILL 52",
     ]) {
       expect(classifyQuery(sql, "sqlserver"), sql).toEqual({
-        class: "destructive",
-        parseOk: false,
+        class: "unknown",
         blocked: false,
       });
     }
@@ -450,8 +468,7 @@ describe("classifyQuery", () => {
       "SELECT name FROM users u\u00a0DELETE\u00a0FROM\u00a0users",
     ]) {
       expect(classifyQuery(sql, "sqlserver"), sql).toEqual({
-        class: "destructive",
-        parseOk: false,
+        class: "unknown",
         blocked: false,
       });
     }
@@ -511,7 +528,6 @@ describe("classifyQuery on PostgreSQL's own grammar", () => {
   it("reads a semicolon inside a dollar-quoted string as part of one statement", () => {
     expect(classifyQuery("SELECT $$a; DROP TABLE t$$ AS note", pg)).toEqual({
       class: "read",
-      parseOk: true,
       blocked: false,
     });
   });
@@ -526,12 +542,11 @@ describe("classifyQuery on PostgreSQL's own grammar", () => {
       "SELECT 'C:\\temp\\'",
     ]) {
       expect(classifyQuery(sql, pg), sql).toEqual({
-        class: "destructive",
-        parseOk: false,
+        class: "unknown",
         blocked: true,
       });
     }
-    expect(classifyQuery("SELECT E'a\\'b'", pg).parseOk).toBe(true);
+    expect(classifyQuery("SELECT E'a\\'b'", pg).class).not.toBe("unknown");
   });
 
   it("blocks text holding a NUL, which ends the parser's C string", () => {
@@ -542,18 +557,18 @@ describe("classifyQuery on PostgreSQL's own grammar", () => {
 
   it("never reads an engine that only looks like PostgreSQL with PostgreSQL's grammar", () => {
     for (const engine of ["redshift", "duckdb", "cockroach"]) {
-      expect(classifyQuery("VACUUM", engine).parseOk, engine).toBe(false);
+      expect(classifyQuery("VACUUM", engine).class, engine).toBe("unknown");
     }
-    expect(classifyQuery("VACUUM", pg).parseOk).toBe(true);
+    expect(classifyQuery("VACUUM", pg).class).not.toBe("unknown");
   });
 });
 
 describe("classifyQuery on node-sql-parser", () => {
   it("reads what the grammar parses and leaves the rest to the strict text check", () => {
     for (const [sql, verdict] of [
-      ["EXPLAIN SELECT id FROM users", { class: "read", parseOk: true, blocked: false }],
-      ["EXPLAIN DELETE FROM users", { class: "destructive", parseOk: false, blocked: false }],
-      ["EXPLAIN ANALYZE SELECT 1", { class: "destructive", parseOk: false, blocked: false }],
+      ["EXPLAIN SELECT id FROM users", { class: "read", blocked: false }],
+      ["EXPLAIN DELETE FROM users", { class: "unknown", blocked: false }],
+      ["EXPLAIN ANALYZE SELECT 1", { class: "unknown", blocked: false }],
     ] as const) {
       expect(classifyQuery(sql, "mysql"), sql).toEqual(verdict);
     }
@@ -566,7 +581,6 @@ describe("classifyQuery on node-sql-parser", () => {
     ]) {
       expect(classifyQuery(sql, "mysql"), sql).toEqual({
         class: "write",
-        parseOk: true,
         blocked: false,
       });
     }
@@ -574,12 +588,12 @@ describe("classifyQuery on node-sql-parser", () => {
 
   // The refusal is textual, so an executable comment marker inside a string is refused too.
   it("does not trust the parse of a statement holding an executable comment", () => {
-    const unread = { class: "destructive", parseOk: false, blocked: false };
+    const unread = { class: "unknown", blocked: false };
     for (const engine of ["mysql", "mariadb"]) {
       expect(classifyQuery("SELECT '/*!' AS x", engine), engine).toEqual(unread);
     }
     expect(classifyQuery("SELECT 1 /*M! INTO OUTFILE '/tmp/x' */", "mariadb")).toEqual(unread);
-    expect(classifyQuery("SELECT '/*!' AS x", "sqlite").parseOk).toBe(true);
+    expect(classifyQuery("SELECT '/*!' AS x", "sqlite").class).not.toBe("unknown");
   });
 
   // The text check strips comments without seeing strings: a '/*' in a string must not let it
@@ -590,7 +604,7 @@ describe("classifyQuery on node-sql-parser", () => {
         "SELECT '/*!', '/*' INTO OUTFILE '/tmp/x' /* end */",
         "SELECT '/*!', '/*' FROM t FOR UPDATE /* end */",
       ]) {
-        expect(classifyQuery(sql, engine).class, `${engine}: ${sql}`).toBe("destructive");
+        expect(classifyQuery(sql, engine).class, `${engine}: ${sql}`).toBe("unknown");
       }
       for (const sql of [
         "SELECT '/*!', '/*'; DROP TABLE t; /* end */",

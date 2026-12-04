@@ -34,13 +34,13 @@ const EMBED_DESTRUCTIVE =
 // advisory stamp (a string-literal "into" is harmless here, the plugin is precise).
 const EMBED_INTO = /\binto\b/i;
 
-// Same leading-comment rule as the plugin's text check (packages/plugin/src/sql/classify.ts):
+// Same leading-comment rule as the plugin's unread-text check (packages/plugin/src/sql/risk.ts):
 // only the comments every engine closes at the same place.
 const LEADING_COMMENTS =
   /^(?:\s+|--(?=[ \t\r\n]|$)[^\r\n]*(?:\r?\n|$)|\/\*(?!M?!)(?:(?!\/\*)[\s\S])*?\*\/)*/;
 
-// Same as the plugin's blankClosed() and matches() (packages/plugin/src/sql/classify.ts): the
-// tail past the last `*/` stays as written; four views, any match escalates (DELETE/**/FROM).
+// The tail past the last `*/` stays as written; four views, any match escalates
+// (DELETE/**/FROM).
 function blankClosed(sql: string, comment: RegExp): string {
   const end = sql.lastIndexOf("*/") + 2;
   return end < 2 ? sql : `${sql.slice(0, end).replace(comment, " ")}${sql.slice(end)}`;

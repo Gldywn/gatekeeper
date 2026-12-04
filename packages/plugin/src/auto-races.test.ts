@@ -2391,6 +2391,19 @@ describe("schema repaint", () => {
     expect(nodes["#cs-req"].innerHTML).toBe("");
     expect(nodes["#sqlbody-req"].innerHTML).not.toContain("pii-col");
   });
+
+  // The repaint is the last rendering the person sees: an unread statement stays uncoloured there.
+  it("repaints a statement no parser read as written", () => {
+    const { app, card } = harness();
+    vi.stubGlobal("CSS", { escape: (s: string) => s });
+    const body = { innerHTML: "" };
+    app.root = { querySelector: (sel: string) => (sel === "#sqlbody-req" ? body : null) };
+    app.databaseType = "sqlserver";
+    card.sql = "SELECT '\\' DROP TABLE users -- '";
+    card.schema = { tables: [], pii: ["users"], client: [], complete: false };
+    app.renderCardSchema(card);
+    expect(body.innerHTML).toBe(card.sql);
+  });
 });
 
 describe("the poll's report to the broker", () => {
@@ -2661,5 +2674,169 @@ describe("the text that runs", () => {
     expect(app.broker.executing).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
     expect(app.finish).toHaveBeenCalledWith(card.id, "failed", "lease lost");
+  });
+});
+
+describe("a statement no parser read", () => {
+  // PostgreSQL's grammar has no backquoted names; MySQL's parser has no JSON_TABLE (issue #86).
+  const UNREAD = "SELECT `quantity` FROM public.products";
+
+  function unread(mode: string, confirmWrites = true, sql = UNREAD) {
+    const { app, card } = harness();
+    app.autoEnabled = false;
+    app.mode = mode;
+    app.settingsStore.get = () => ({ confirmWrites });
+    app.confirmModal = { open: vi.fn(), dismissFor: vi.fn() };
+    card.sql = sql;
+    app.execution = delivered(app, card);
+    return { app, card };
+  }
+
+  it.each([
+    ["read", true],
+    ["write", true],
+    ["destructive", true],
+    ["destructive", false],
+  ])("asks for the database name before it runs in %s mode (run confirm %s)", async (mode, on) => {
+    const { app, card } = unread(mode, on);
+    await app.approve(card.id);
+    expect(query).not.toHaveBeenCalled();
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    expect(card.state).toBe("ready");
+    expect(app.confirmModal.open).toHaveBeenCalledOnce();
+    expect(app.confirmModal.open.mock.calls[0][0]).toMatchObject({
+      tone: "destructive",
+      sql: UNREAD,
+      requestId: card.id,
+      challenge: { expected: "test" },
+    });
+  });
+
+  it("runs only that request once confirmed, with no other confirm, and arms nothing", async () => {
+    const { app, card } = unread("read");
+    const other: Card = { ...card, id: "req_other", leaseId: "lease_other" };
+    app.cards.push(other);
+    const commit = vi.spyOn(app.execution, "commit");
+    query.mockResolvedValue({
+      results: [{ rows: [{ quantity: 3 }], fields: [], affectedRows: 0 }],
+    });
+    await app.approve(card.id);
+    app.confirmModal.open.mock.calls[0][0].onConfirm();
+    await vi.waitFor(() => expect(app.broker.result).toHaveBeenCalledOnce());
+    expect(query).toHaveBeenCalledExactlyOnceWith(executed(UNREAD));
+    // The host gets no bound below the strictest class; the agent gets no row count the
+    // driver may have made up for a read.
+    expect(commit).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: card.id, access: "destructive" }),
+    );
+    expect(app.broker.result.mock.calls[0][2]).toMatchObject({ status: "approved", rowCount: 1 });
+    expect(app.broker.result.mock.calls[0][2]).not.toHaveProperty("affectedRows");
+    expect(app.confirmModal.open).toHaveBeenCalledOnce();
+    expect(app.mode).toBe("read");
+    expect(other.state).toBe("ready");
+    expect(app.reportConnection).not.toHaveBeenCalled();
+  });
+
+  it("says so when the confirmation was given under another lease or pairing", async () => {
+    for (const change of ["lease", "pairing"] as const) {
+      const { app, card } = unread("destructive");
+      await app.approve(card.id);
+      if (change === "lease") card.leaseId = "lease_new";
+      else app.activeGen++;
+      app.confirmModal.open.mock.calls[0][0].onConfirm();
+      await Promise.resolve();
+      expect(app.broker.executing, change).not.toHaveBeenCalled();
+      expect(card.state, change).toBe("ready");
+      expect(card.executionNotice, change).toBe("Connection or approval authority changed");
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  // A schema refresh re-arms nothing and changes nothing the typed name confirmed.
+  it("still runs a confirmation given before a schema refresh", async () => {
+    const { app, card } = unread("read");
+    await app.approve(card.id);
+    app.connGeneration++;
+    app.confirmModal.open.mock.calls[0][0].onConfirm();
+    await vi.waitFor(() => expect(query).toHaveBeenCalledWith(executed(UNREAD)));
+  });
+
+  it("never runs a write on the confirmation that covers a statement no parser read", async () => {
+    const { app, card } = unread("write", true, "UPDATE public.products SET quantity = 0");
+    await app.approve(card.id, "once");
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    expect(app.confirmModal.open.mock.calls[0][0]).toMatchObject({ heading: "Run this UPDATE?" });
+  });
+
+  it("is never taken or approved by Auto mode", async () => {
+    const { app, card } = unread("read");
+    app.autoEnabled = true;
+    await app.evaluateNext();
+    expect(app.broker.evaluate).not.toHaveBeenCalled();
+    await app.approve(card.id, false, evaluation());
+    expect(card.autoStatus).toBe("Needs review: A parsed single read is required");
+    expect(card.state).toBe("ready");
+    expect(app.confirmModal.open).not.toHaveBeenCalled();
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("refuses a batch it cannot read without asking, even once confirmed", async () => {
+    for (const confirmed of [false, "once"] as const) {
+      const { app, card } = unread("destructive", true, `${UNREAD}; DROP TABLE public.products`);
+      await app.approve(card.id, confirmed);
+      expect(app.confirmModal.open).not.toHaveBeenCalled();
+      expect(app.finish).toHaveBeenCalledWith(card.id, "rejected", "blocked", {
+        reason: "Blocked: only a single statement can be approved.",
+        declinedBy: "gate",
+        recorded: true,
+      });
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("takes the reported MySQL read through the same confirmation (issue #86)", async () => {
+    const sql =
+      "SELECT j.paid_amount FROM command_payloads p JOIN JSON_TABLE(p.payload, '$.payments[*]' COLUMNS(paid_amount DECIMAL(13, 2) PATH '$.amount')) j WHERE p.action = 'contract:create'";
+    const mysql = { ...(await connection()), databaseType: "mysql" };
+    connection.mockResolvedValue(mysql);
+    const { app, card } = unread("read", true, sql);
+    app.databaseType = "mysql";
+    app.conn = { ...app.conn, databaseType: "mysql" };
+    app.execution = delivered(app, card);
+    await app.approve(card.id);
+    expect(app.confirmModal.open).toHaveBeenCalledOnce();
+    app.confirmModal.open.mock.calls[0][0].onConfirm();
+    await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
+    expect(untag(query.mock.calls[0][0])).toBe(sql);
+    expect(app.mode).toBe("read");
+  });
+});
+
+describe("a statement no parser read, under races", () => {
+  const UNREAD = "SELECT `quantity` FROM public.products";
+
+  it("hands even a blocked one back from Auto mode instead of refusing it", async () => {
+    const { app, card } = harness();
+    card.sql = `${UNREAD}; DROP TABLE public.products`;
+    app.execution = delivered(app, card);
+    await app.approve(card.id, "once", evaluation());
+    expect(card.autoStatus).toBe("Needs review: A parsed single read is required");
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.broker.result).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a confirmed one when the connection changes before it runs", async () => {
+    const { app, card } = harness();
+    app.autoEnabled = false;
+    card.sql = UNREAD;
+    app.execution = delivered(app, card);
+    connection
+      .mockResolvedValueOnce(await connection())
+      .mockRejectedValueOnce(new Error("host down"));
+    await app.approve(card.id, "once");
+    expect(app.broker.executing).toHaveBeenCalledOnce();
+    expect(app.broker.withdrawExecution).toHaveBeenCalledOnce();
+    expect(query).not.toHaveBeenCalled();
   });
 });

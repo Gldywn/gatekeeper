@@ -194,6 +194,7 @@ describe("ConfirmModal", () => {
     const panel = {
       innerHTML: "",
       hidden: true,
+      scrollTop: 40,
       querySelector: (s: string) => ({ focus: () => focused.push(s) }),
     };
     const modal = new ConfirmModal({
@@ -210,7 +211,76 @@ describe("ConfirmModal", () => {
     modal.open({ ...base, requestId: "a", sql: "UPDATE t SET a = 1" });
     modal.cancel();
     modal.open(base);
-    expect(focused).toEqual(["[data-confirm-cancel]", "[data-confirm-go]"]);
+    modal.cancel();
+    // A statement no parser read opens at the top of the dialog, not on the name field under it.
+    const challenge = { label: "l", expected: "prod", placeholder: "p" };
+    modal.open({ ...base, requestId: "b", sql: "SELECT 1", verbatim: true, challenge });
+    expect(focused).toEqual(["[data-confirm-cancel]", "[data-confirm-go]", '[role="dialog"]']);
+    expect(panel.scrollTop).toBe(0);
+  });
+
+  // The typed name is the only thing between an unread statement and the database.
+  it("confirms only on the typed name, by Enter or the button, once, never on a blank target", () => {
+    const input = { value: "", focus: vi.fn() };
+    const go = { disabled: true };
+    const panel = {
+      innerHTML: "",
+      hidden: true,
+      querySelector: (s: string) => (s === "[data-confirm-go]" ? go : input),
+    };
+    const on: Record<string, (e: unknown) => void> = {};
+    const modal = new ConfirmModal({
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        on[type] = fn;
+      },
+      querySelector: () => panel,
+    } as unknown as HTMLElement);
+    const onConfirm = vi.fn();
+    const open = (expected: string) =>
+      modal.open({
+        tone: "destructive",
+        heading: "h",
+        body: "",
+        confirmLabel: "Run",
+        sql: "SELECT 1",
+        challenge: { label: "l", expected, placeholder: "p" },
+        onConfirm,
+      });
+    const enter = { key: "Enter", target: { closest: () => input }, preventDefault: vi.fn() };
+    const click = {
+      target: {
+        closest: (s: string) => (s === "#confirm" ? panel : s === "[data-confirm-go]" ? go : null),
+      },
+    };
+    open(" prod ");
+    for (const typed of ["", "   ", "pro", "prod2"]) {
+      input.value = typed;
+      on.keydown(enter);
+      on.click(click);
+    }
+    expect(onConfirm).not.toHaveBeenCalled();
+    input.value = "prod";
+    // The Enter that commits an input method's text already matching is not a confirmation.
+    on.keydown({ ...enter, isComposing: true });
+    expect(onConfirm).not.toHaveBeenCalled();
+    on.keydown(enter);
+    on.keydown(enter);
+    on.click(click);
+    expect(onConfirm).toHaveBeenCalledOnce();
+    // Typing unlocks the button, which then confirms on its own.
+    open("prod");
+    go.disabled = true;
+    input.value = "prod";
+    on.input({ target: { closest: () => input } });
+    expect(go.disabled).toBe(false);
+    on.click(click);
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+    open("");
+    input.value = "";
+    on.keydown(enter);
+    on.click(click);
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+    expect(modal.isOpen).toBe(true);
   });
 });
 

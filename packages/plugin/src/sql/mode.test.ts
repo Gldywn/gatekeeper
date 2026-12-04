@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isApprovable, modeRank } from "./mode";
+import { classifyQuery } from "./classify";
+import { isApprovable, modeRank, permits } from "./mode";
 
 const pg = "postgresql";
 
@@ -35,12 +36,11 @@ describe("isApprovable", () => {
     expect(isApprovable("SELECT 1; DROP TABLE t", pg, "destructive")).toBe(false);
   });
 
-  // An unreadable statement takes the strictest class, so destructive is the only mode
-  // that can approve it; the card warns that the class is a guess.
-  it("lets only destructive mode approve an unparseable statement", () => {
-    expect(isApprovable("VACUUM", pg, "read")).toBe(false);
-    expect(isApprovable("VACUUM", pg, "write")).toBe(false);
-    expect(isApprovable("VACUUM", pg, "destructive")).toBe(true);
+  // No class, so no mode covers it: only its own confirmation (permits, below).
+  it("lets no mode approve an unparseable statement", () => {
+    for (const mode of ["read", "write", "destructive"] as const) {
+      expect(isApprovable("FLUSH PRIVILEGES", pg, mode), mode).toBe(false);
+    }
   });
 
   it("never approves a multi-statement input, even in destructive mode", () => {
@@ -51,5 +51,24 @@ describe("isApprovable", () => {
     // INSERT ... SELECT needs write mode; read mode must not approve it.
     expect(isApprovable("INSERT INTO audit SELECT * FROM users", pg, "read")).toBe(false);
     expect(isApprovable("INSERT INTO audit SELECT * FROM users", pg, "write")).toBe(true);
+  });
+});
+
+describe("permits", () => {
+  const unread = classifyQuery("SELECT `id` FROM users", pg);
+
+  it("runs a statement no parser read on its own confirmation only, in every mode", () => {
+    expect(unread).toEqual({ class: "unknown", blocked: false });
+    for (const mode of ["read", "write", "destructive"] as const) {
+      expect(permits(unread, mode), mode).toBe(false);
+      expect(permits(unread, mode, true), mode).toBe(true);
+    }
+  });
+
+  it("never lets that confirmation stand in for a mode or a block", () => {
+    expect(permits(classifyQuery("DELETE FROM users", pg), "read", true)).toBe(false);
+    expect(
+      permits(classifyQuery("SELECT `id` FROM users; DROP TABLE users", pg), "destructive", true),
+    ).toBe(false);
   });
 });

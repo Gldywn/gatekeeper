@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { helpCircleIcon } from "../icons";
 import type { LoadResult } from "../sql/load";
 import type { Card, RunState, SessionMeta } from "../types";
+import { confirmHtml } from "./confirm";
 import {
   accessMatrix,
   cardHtml,
@@ -10,6 +11,7 @@ import {
   popX,
   runningActions,
   sensitiveLegend,
+  sqlBody,
   UNTRACED_NOTE,
 } from "./queue";
 
@@ -246,30 +248,76 @@ describe("render/queue", () => {
     );
   });
 
-  it("names the class it guessed when the parser could not read the statement", () => {
-    // A plain SELECT the parser refuses (an ambiguous escaped quote) still reads
-    // as a read: the note must not call it destructive.
-    const unparsedRead = cardHtml(
-      { ...card, sql: "SELECT regexp_replace(code, 'a\\'b', '', 'g') FROM audit.parts" },
-      "postgresql",
-      denyDrafts,
-    );
-    expect(unparsedRead).toContain(
-      "This statement could not be parsed. The read classification is a guess. Waiting for your review.",
-    );
-    expect(unparsedRead).not.toContain("destructive classification");
+  // No class is guessed: the same card, in every mode, with Approve opening its confirmation.
+  it("guesses no class for a statement no parser read, whatever the mode", () => {
+    const sql = "SELECT j.v FROM t JOIN JSON_TABLE(t.doc, '$[*]' COLUMNS (v INT PATH '$')) j";
+    for (const mode of ["read", "write", "destructive"] as const) {
+      const html = cardHtml(ready("q12", sql), "mysql", noDrafts, mode, true);
+      expect(html, mode).toContain('class="card unknown"');
+      expect(html, mode).toContain('<span class="risk-badge unknown">Unknown</span>');
+      expect(html, mode).toContain(
+        "Gatekeeper cannot read this statement. Its tables, sensitive data and load were not checked. Waiting for your review.",
+      );
+      expect(html, mode).toContain(
+        '<button class="btn approve" type="button" data-approve="q12" >Approve</button>',
+      );
+      expect(html, mode).not.toContain('<table class="mx">');
+      expect(html, mode).not.toMatch(/classification is a guess|Destructive mode is required/);
+    }
+    // A batch it cannot read stays blocked, and a parsed statement carries no note.
+    const batch = cardHtml(ready("q13", `${sql}; DROP TABLE t`), "mysql", noDrafts, "destructive");
+    expect(batch).toContain('class="card unknown blocked"');
+    expect(batch).toContain("A single, non-empty SQL statement is required.");
+    expect(cardHtml(card, "postgresql", denyDrafts)).not.toContain("cannot read this statement");
+  });
 
-    // A statement the fallback cannot vouch for keeps the strict wording.
-    const unparsedDestructive = cardHtml(
-      { ...card, sql: "DROP DATABASE IF EXISTS audit \\" },
-      "postgresql",
-      denyDrafts,
-      "destructive",
-    );
-    expect(unparsedDestructive).toContain("The destructive classification is a guess.");
+  // The reflow does not know SQL Server's brackets: it would show [a  b\c] as [ a b \ c ].
+  it("shows a statement no parser read as written", () => {
+    const sql = "SELECT [a  b\\c] FROM t";
+    const text = (html: string) =>
+      /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1].replace(/<[^>]+>/g, "");
+    expect(text(cardHtml(ready("q14", sql), "sqlserver", noDrafts))).toBe(sql);
+    const modal = { tone: "destructive", heading: "", body: "", sql, confirmLabel: "" } as const;
+    const confirm = (verbatim: boolean) => confirmHtml({ ...modal, verbatim, onConfirm: () => {} });
+    expect(text(confirm(true))).toBe(sql);
+    expect(text(confirm(false))).not.toBe(sql);
+    // SQL Server ends the string at the second quote and runs the DROP: nothing may colour it
+    // as part of a string, so a statement no parser read carries no colour at all.
+    const hidden = "SELECT '\\' DROP TABLE users -- '";
+    const body = /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(
+      cardHtml(ready("q15", hidden), "sqlserver", noDrafts),
+    )?.[1];
+    expect(body).toBe(hidden);
+  });
 
-    // A parsed statement says nothing at all.
-    expect(cardHtml(card, "postgresql", denyDrafts)).not.toContain("could not be parsed");
+  // Padding must not push what runs out of the confirm's box: two or more blank lines in a row
+  // show as one marked line, on the card and in the confirm; the copy keeps the text as sent.
+  it("marks a run of blank lines in a statement no parser read", () => {
+    const shown = (sql: string) => sqlBody(sql, true);
+    expect(shown("SELECT 1\n\n\n\nKILL 52")).toBe("SELECT 1\n[3 blank lines]\nKILL 52");
+    expect(shown("\n \n\t\nSELECT 1")).toBe("[3 blank lines]\nSELECT 1");
+    expect(shown("SELECT 1\n\n\n")).toBe("SELECT 1\n[2 blank lines]\n");
+    expect(shown("SELECT 1\r\n\r\n\r\nKILL 52")).toBe("SELECT 1\n[2 blank lines]\nKILL 52");
+    // A lone CR breaks the line once the HTML parser reads it, so it counts as one.
+    expect(shown(`SELECT 1${"\r".repeat(300)}KILL 52`)).toBe(
+      "SELECT 1\n[299 blank lines]\nKILL 52",
+    );
+    // One blank line, and a final line break, stay as written.
+    expect(shown("SELECT 1\n  \nFROM t\n")).toBe("SELECT 1\n  \nFROM t\n");
+    // A parsed statement is formatted as before.
+    expect(sqlBody("SELECT 1\n\n\n\nFROM t", false)).not.toContain("blank lines");
+    const sql = `SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52`;
+    const card = cardHtml(ready("q16", sql), "postgresql", noDrafts);
+    expect(card).toContain("FROM t\n[299 blank lines]\nKILL 52");
+    expect(card).toContain(`data-copy-sql="SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52"`);
+    const modal = { tone: "destructive", heading: "", body: "", sql, confirmLabel: "" } as const;
+    const verbatim = confirmHtml({ ...modal, verbatim: true, onConfirm: () => {} });
+    expect(verbatim).toContain("[299 blank lines]");
+    // No box of its own cuts it in the confirm: the name field follows the whole statement.
+    expect(verbatim).toContain('<pre class="sql confirm-sql verbatim">');
+    expect(confirmHtml({ ...modal, onConfirm: () => {} })).toContain(
+      '<pre class="sql confirm-sql">',
+    );
   });
 });
 
@@ -393,7 +441,7 @@ describe("the pending card's order", () => {
       "postgresql",
       new Map(),
     );
-    expect(unparsed.indexOf("could not be parsed")).toBeLessThan(
+    expect(unparsed.indexOf("cannot read this statement")).toBeLessThan(
       unparsed.indexOf('<pre class="sql">'),
     );
     const held = cardHtml(

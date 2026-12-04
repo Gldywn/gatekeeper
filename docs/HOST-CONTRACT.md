@@ -104,8 +104,10 @@ failed.
   withdrawal leaves nothing runnable.
 - `stop` asks the database to cancel the statement of a running attempt. For an attempt that
   is not running it answers `notFound` and sends nothing.
-- `access` (`read`, `write` or `destructive`) is the class the core's gate computed. A host
-  that enforces access itself treats it as an upper bound and refuses above what it allows.
+- `access` (`read`, `write` or `destructive`) is the highest class the request may carry: the
+  class the core's gate computed, or `destructive` for a statement no parser read that the
+  human confirmed. A host that enforces access itself treats it as an upper bound and refuses
+  above what it allows.
 - `stoppable` tells the host whether the core will offer Stop for this run, so a host that
   must prepare a statement to make it stoppable does so only then.
 

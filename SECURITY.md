@@ -32,6 +32,8 @@ Auto mode is explicitly enabled and its stricter read-only conditions all pass.
 - **Write**: an `INSERT` / `UPDATE` can be approved, with a second confirmation by default.
 - **Destructive**: a `DELETE` / `DROP` / `TRUNCATE` / `ALTER` can be approved, with a
   second confirmation by default.
+- A statement no parser can read has no class. In any mode, its Approve asks for the
+  database name and runs that one request. It arms nothing.
 
 The armed mode is in memory only. It is never persisted, and it resets to read-only on a
 connection switch or a re-pair. The plugin re-classifies the statement and re-checks the
@@ -58,24 +60,22 @@ Two classifiers agree on the read / write / destructive classes:
   one and in its PostgreSQL grammar otherwise (Redshift, DuckDB, CockroachDB). The
   classifier escalates the class on any embedded modifying node (a CTE, a subquery,
   `SELECT ... INTO`, `EXPLAIN ANALYZE` of a write, a locking read), and classes an
-  unrecognized statement **destructive**. When a parse fails, a text check decides: a
-  plain `SELECT` or `WITH` without a modifying keyword is a read (a write if it locks
-  rows), anything else is destructive, and the card says the class is a guess. On
-  PostgreSQL, `EXPLAIN`'s options come from the tree, so a comment, a quoted or an escaped
+  unrecognized statement **destructive**. When no parser can read a statement, it gets no
+  class: unknown. The card says Gatekeeper cannot read it. Approve opens a confirmation that
+  shows the SQL again and asks for the database name, in any armed mode, and runs that one
+  request without arming anything. Auto mode never runs it. On PostgreSQL, `EXPLAIN`'s options come from the tree, so a comment, a quoted or an escaped
   name cannot hide an `ANALYZE` from it.
 - **PostgreSQL strings with one reading only.** With `standard_conforming_strings` off, a
   backslash escapes a quote in an ordinary string; with it on, it does not. An ordinary
   string holding a backslash before a quote therefore ends at a different place under each
   setting, so the plugin blocks such a statement instead of choosing one reading. `E''`
   strings mean the same under both and parse normally.
-- **A failed parse raises the class; it does not block the query.** A parser can refuse
-  statements the server runs (`node-sql-parser` knows no `DROP DATABASE`, `VACUUM`, or
-  `ALTER SYSTEM`), and blocking them outright made the
-  archetypal destructive statement unapprovable in the very mode built to gate it. Such a
-  statement is classed destructive, so it still needs Destructive mode armed plus the
-  confirmation where the human types the database name, and its card carries a standing
-  warning that Gatekeeper could not read it and the judgement is theirs. What no mode can
-  approve is unchanged: empty input, and anything holding more than one statement.
+- **A failed parse leaves the class unknown; it does not block the query.** A parser can
+  refuse statements the server runs (`node-sql-parser` knows no `DROP DATABASE`, `VACUUM`,
+  `ALTER SYSTEM`, nor MySQL's `JSON_TABLE`). A class guessed from the text was wrong both
+  ways: a word inside a string made a read look destructive, and an unread `SELECT` passed
+  as a read in one click. What no mode can approve is unchanged: empty input, and anything
+  holding more than one statement.
 - The **server** classifier is advisory. It stamps the audit trail and refuses the cases
   no mode may approve: empty and multi-statement input, and a carriage return not followed
   by a line feed (see below), so a server updated before the plugin still covers it.
@@ -84,8 +84,7 @@ Two classifiers agree on the read / write / destructive classes:
 back to a text check that does not know where strings end. It removes only the comments that
 open the statement, and only those every engine closes at the same place, then takes the rest
 as written, strings and comments included: a `;` anywhere but at the end blocks the
-statement, and a modifying or locking keyword raises its class even inside a string or a
-comment. Removing comments any further let a `--` or `/*` inside a string hide a second
+statement. Removing comments any further let a `--` or `/*` inside a string hide a second
 statement. The server preflight applies the same rule to every statement: past the leading
 comments it can delimit, a `;` inside a string or a comment is refused too.
 
@@ -94,17 +93,19 @@ comments it can delimit, a `;` inside a string or a comment is refused too.
 to the line feed, and reads MySQL's `--1` as a comment where MySQL reads minus minus one. Its tree is
 then not the statement the engine runs. On an engine `node-sql-parser` reads, a carriage
 return not followed by a line feed, or on MySQL and MariaDB a `--` followed by any character
-above U+0020, therefore makes the statement unread and destructive wherever it appears,
-strings and comments included (on MySQL, `SELECT '--'` needs Destructive mode). Nothing is
+above U+0020, therefore makes the statement unread wherever it appears, strings and
+comments included (on MySQL, `SELECT '--'` waits for that confirmation). Nothing is
 taken from its tree then: no flags, no tables, no load check reading. The text check and the
 parser's statement count still decide whether it is blocked. PostgreSQL's own grammar ends
 its comments where the server does. This is a stopgap until these engines are read by their
 own grammar.
 
 **SQL Server batches.** SQL Server runs a batch whose statements need no `;` between them,
-so the text check cannot count them: a SQL Server statement no parser read is never classed
-a read. T-SQL strings have no backslash escape, which `node-sql-parser`'s grammar assumes,
-so a SQL Server statement holding a backslash is unread and destructive too. The grammar also
+so the text check cannot count them. A SQL Server statement no parser read gets no class,
+and its confirmation does not establish that it holds a single statement: the parser's count
+blocks the batches it sees, and the human reads the SQL for the rest. T-SQL strings have no
+backslash escape, which `node-sql-parser`'s grammar assumes, so a SQL Server statement
+holding a backslash is unread too. The grammar also
 takes a one-word statement for an alias (`SELECT 1 SHUTDOWN`, `SELECT 1SHUTDOWN`), so a SQL
 Server statement naming `SHUTDOWN`, `RECONFIGURE`, `CHECKPOINT`, `COMMIT`, `ROLLBACK`,
 `REVERT` or `SETUSER` anywhere, a string, a column name or the end of a longer name included,
@@ -117,10 +118,10 @@ plan. SQL Server is not an officially tested engine.
 unlike an ordinary comment, and MariaDB also runs `/*M! ... */`. `node-sql-parser` drops
 that body, so the plugin does not trust its parse of a statement containing `/*!` on a
 MySQL connection, or `/*!` or `/*M!` on a MariaDB connection, even inside a string: the
-statement is classed destructive, approvable like any statement Gatekeeper cannot read,
-and blocked when either the parser or the text check sees more than one statement. A
-human must arm Destructive mode and confirm it explicitly, even when the comment only
-holds a hint such as `/*!40001 SQL_NO_CACHE */`.
+statement is unread, approvable like any statement Gatekeeper cannot read, and blocked
+when either the parser or the text check sees more than one statement. A human must
+confirm it with the database name, even when the comment only holds a hint such as
+`/*!40001 SQL_NO_CACHE */`.
 
 **Trojan-source text.** Unicode bidirectional overrides and other invisible formatting
 characters can make submitted SQL render in an order the reviewer never approved. The
