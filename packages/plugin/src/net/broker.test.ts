@@ -408,6 +408,38 @@ describe("the host lease", () => {
     expect(fetchMock.mock.calls[3][1].headers["X-Gatekeeper-Generation"]).toBe("7");
   });
 
+  // The acquisition is the lease and the connection post together.
+  it("acquires nothing when the connection post is refused, and answers what the lease says next", async () => {
+    const c = client();
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(reply(409, { error: "not the active host", code: "NOT_HOLDER" }))
+      .mockResolvedValueOnce(reply(200, { held: false }));
+    await c.postConnection(SNAPSHOT);
+    expect(await c.pending("app")).toEqual({ status: 409, serverIdentity: null, standby: true });
+    expect(urls()).toEqual(["/host/lease", "/connection", "/host/lease"]);
+  });
+
+  it("keeps no generation when the connection post fails, so the next poll leases and posts first", async () => {
+    const c = client();
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(reply(200, { ok: true }))
+      .mockResolvedValueOnce(reply(204, undefined));
+    await c.postConnection(SNAPSHOT);
+    await expect(c.pending("app")).rejects.toThrow("Failed to fetch");
+    expect(await c.pending("app")).toMatchObject({ status: 204, generation: 7 });
+    expect(urls()).toEqual([
+      "/host/lease",
+      "/connection",
+      "/host/lease",
+      "/connection",
+      "/pending?attention=",
+    ]);
+  });
+
   it("asks once for every route that needs the lease at the same time", async () => {
     const c = client();
     fetchMock.mockResolvedValueOnce(granted()).mockResolvedValue(reply(200, { inflight: [] }));

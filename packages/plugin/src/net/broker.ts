@@ -90,6 +90,12 @@ interface Answer {
 const HOST_ID_KEY = "gatekeeper.hostId";
 const HOST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
+const connectionPost = (conn: ConnectionSnapshot): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(conn),
+});
+
 const notHolder = (answer: Answer) =>
   answer.status === 409 && (answer.body as { code?: unknown } | undefined)?.code === "NOT_HOLDER";
 
@@ -416,15 +422,7 @@ export class BrokerClient {
   async postConnection(conn: ConnectionSnapshot): Promise<void> {
     this.snapshot = conn;
     if (this.generation === null) return;
-    await this.sendConnection(conn);
-  }
-
-  private async sendConnection(conn: ConnectionSnapshot): Promise<void> {
-    await this.holder("/connection", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(conn),
-    });
+    await this.holder("/connection", connectionPost(conn));
   }
 
   // `generation` is the one the collection started under: one finished after the lease changed
@@ -480,10 +478,16 @@ export class BrokerClient {
           | { held?: unknown; generation?: unknown; settling?: unknown }
           | undefined;
         if (reply.ok && body?.held === true && typeof body.generation === "number") {
+          // A resume writes no connection and submissions are stamped by the one on file, so the
+          // generation is kept only once the post is: refused or failed, nothing was acquired.
+          if (this.snapshot) {
+            const posted = await this.read(
+              await this.request("/connection", connectionPost(this.snapshot), body.generation),
+              body.generation,
+            );
+            if (!posted.ok) return posted;
+          }
           this.generation = body.generation;
-          // A resume writes no connection, so the one on file may be older: it goes out under
-          // this generation before the caller's first claim, which submissions are stamped by.
-          if (this.snapshot) await this.sendConnection(this.snapshot);
           return reply;
         }
         // Not held: answered as a refusal, never as the 200 the route it stands for would give.
