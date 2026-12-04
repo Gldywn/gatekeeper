@@ -2,7 +2,7 @@
 // The real plugin on a test database (src/pages/plugin-demo.astro): it plays a scripted session
 // and visitors can use it; the script waits while they do.
 ---
-<section class="w showcase" aria-label="The Gatekeeper plugin">
+<section class="w showcase" id="demo" aria-label="The Gatekeeper plugin">
   <p class="desc">A working demo of the Gatekeeper plugin in Beekeeper Studio, on a test database, with Auto mode on. A write waits for Write mode and a read that returns customer emails waits for review. New reads arrive and Auto mode evaluates and approves each one.</p>
   <div class="frame">
     <iframe src="/plugin-demo/" title="Gatekeeper plugin demo" loading="lazy"></iframe>
@@ -10,6 +10,8 @@
 </section>
 
 <style>
+  /* A direct visit to the demo lands here (/#demo): clear of the 72px sticky nav. */
+  .showcase { scroll-margin-top: 96px; }
   /* Says what the demo shows before a screen reader enters it; shown instead of the frame
      without JavaScript, which the demo needs. */
   .desc { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

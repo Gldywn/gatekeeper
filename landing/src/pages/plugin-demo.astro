@@ -1,6 +1,8 @@
 ---
 // The real plugin UI replaying a scripted session, framed by the showcase section. Its own
 // page, so the plugin's global stylesheet never meets the landing's.
+// It only makes sense inside the showcase, so a production build sends a direct visit there.
+// Development keeps direct access, so the replay can be filmed on its own.
 ---
 <!doctype html>
 <html lang="en">
@@ -8,6 +10,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
+    {import.meta.env.PROD && <script is:inline>if (window.top === window) location.replace("/#demo");</script>}
     <title>Gatekeeper plugin replay</title>
     <style id="app-theme"></style>
     <style is:inline>
