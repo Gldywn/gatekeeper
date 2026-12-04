@@ -134,9 +134,12 @@ describe("tool descriptions", () => {
     );
   });
 
-  it("keeps the agent waiting when no plugin has connected", () => {
+  it("keeps the agent waiting whatever the connection snapshot says", () => {
     expect(describeOf("get_connection_info")).toContain(
-      "A connected: false means no plugin has connected yet, so tell your user to open it and keep waiting",
+      "An old capturedAt does not mean the plugin is closed.",
+    );
+    expect(describeOf("get_connection_info")).toContain(
+      "A connected: false means no plugin has reported a connection yet, so tell your user once",
     );
   });
 });
