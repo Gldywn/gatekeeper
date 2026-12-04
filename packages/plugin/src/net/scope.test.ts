@@ -61,11 +61,11 @@ describe("the scope key of a host with a kind or profiles", () => {
   });
 
   it("adds two segments as soon as one is set", () => {
-    expect(connectionScopeKey({ ...base, hostKind: "cli" })).toBe(
-      "prod\u001fpostgresql\u001fapp\u001fcli\u001f",
+    expect(connectionScopeKey({ ...base, hostKind: "test-host" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001ftest-host\u001f",
     );
-    expect(connectionScopeKey({ ...base, hostKind: "cli", profileId: "p-1" })).toBe(
-      "prod\u001fpostgresql\u001fapp\u001fcli\u001fp-1",
+    expect(connectionScopeKey({ ...base, hostKind: "test-host", profileId: "p-1" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001ftest-host\u001fp-1",
     );
   });
 });

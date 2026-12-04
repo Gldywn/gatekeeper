@@ -472,18 +472,21 @@ export class BrokerClient {
             }),
           }),
         );
-        const body = reply.body as { held?: unknown; generation?: unknown } | undefined;
+        const body = reply.body as
+          | { held?: unknown; generation?: unknown; settling?: unknown }
+          | undefined;
         if (reply.ok && body?.held === true && typeof body.generation === "number") {
           this.generation = body.generation;
           return reply;
         }
         // Not held: answered as a refusal, never as the 200 the route it stands for would give.
+        // Standby only behind another host: `settling` waits on requests no host holds any more.
         if (!reply.ok) return reply;
         return {
           ...reply,
           ok: false,
           status: 409,
-          ...(body?.held === false ? { standby: true } : {}),
+          ...(body?.held === false && body.settling !== true ? { standby: true } : {}),
         };
       } finally {
         this.leasing = null;

@@ -730,6 +730,20 @@ describe("shared manual/automatic execution authority", () => {
     await declined.app.reject(declined.card.id);
     expect(declined.app.broker.result.mock.calls[0][2]).not.toHaveProperty("attemptId");
   });
+  it("leaves alone the card a refused approval's request came back on", async () => {
+    const { app, card } = harness();
+    const gate = deferred<Reserved | null>();
+    app.broker.executing.mockReturnValue(gate.promise);
+    const pending = app.approve(card.id);
+    await vi.waitFor(() => expect(app.broker.executing).toHaveBeenCalledOnce());
+    // Dropped on a hand-over, then offered again under a fresh lease on the way back.
+    const fresh: Card = { ...card, leaseId: "lease-fresh", state: "ready" };
+    app.cards = [fresh];
+    gate.resolve(null);
+    await pending;
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.cards).toEqual([fresh]);
+  });
   it("reserves synchronously so manual and automatic approval run only once", async () => {
     const { app, card } = harness();
     const gate = deferred<Reserved>();

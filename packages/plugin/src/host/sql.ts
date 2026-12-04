@@ -115,23 +115,26 @@ export function sqlExecution(deps: {
       return { ok: true, attemptId: reserved.attemptId };
     },
 
-    // Checked, consumed and dispatched before the first await, so a second run can never start
-    // and none starts past the deadline.
+    // The statement is built first, so the deadline is read right before the hand-off to the
+    // driver; consumed and dispatched before the first await, so a second run can never start.
     async run({ attemptId, stoppable }): Promise<QueryRows> {
       const attempt = attempts.get(attemptId);
-      if (!attempt || Date.now() >= attempt.deadline) throw new Error("Unknown execution attempt");
-      attempts.delete(attemptId);
-      // A delivery that replaced the record meanwhile is newer than this run and stays.
-      if (delivered.get(attempt.requestId) === attempt.record) delivered.delete(attempt.requestId);
+      if (!attempt) throw new Error("Unknown execution attempt");
       const engine = deps.engine();
       const tag =
         stoppable && (engine === "postgresql" || engine === "mysql")
           ? stopTag(attempt.requestId, newStopToken())
           : undefined;
+      // The tag is a plain leading comment: the statement the gate classified is unchanged.
+      const statement = tag ? `${tag} ${attempt.sql}` : attempt.sql;
+      if (Date.now() >= attempt.deadline) throw new Error("Unknown execution attempt");
+      attempts.delete(attemptId);
+      const sent = deps.run(statement);
+      // A delivery that replaced the record meanwhile is newer than this run and stays.
+      if (delivered.get(attempt.requestId) === attempt.record) delivered.delete(attempt.requestId);
       if (tag) running.set(attemptId, { engine: engine as StopEngine, tag });
       try {
-        // The tag is a plain leading comment: the statement the gate classified is unchanged.
-        const result = await deps.run(tag ? `${tag} ${attempt.sql}` : attempt.sql);
+        const result = await sent;
         // runQuery resolves (never throws) with an `error` field when the engine rejects the
         // query or the connection is down; surface it so the agent gets "failed + reason".
         if (result.error) throw new Error(runErrorText(result.error));

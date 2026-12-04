@@ -1614,6 +1614,8 @@ export class Gatekeeper {
   private renderShell(): void {
     // The fresh markup opens on the Queue with nothing selected, whatever the last shell showed.
     this.tab = "queue";
+    // Its agents strip is empty: the roster must draw again even if it has not changed.
+    this.rosterSig = "";
     this.resetInbox();
     this.stripObserver?.disconnect();
     this.releaseShell();
@@ -3290,6 +3292,8 @@ export class Gatekeeper {
     for (const card of [...this.cards]) {
       if (card.state !== "executing" && card.state !== "posting") this.drop(card.id);
     }
+    // A Write or Destructive confirmation still open would arm the new tenure on its click.
+    this.confirmModal.cancel();
     this.resetAuto("Tab ownership changed");
     this.mode = "read";
     this.renderModeSurfaces();
@@ -3821,7 +3825,9 @@ export class Gatekeeper {
         reason,
         declinedBy: "gate",
       });
-      this.finish(id, "rejected", "blocked", { reason, declinedBy: "gate", recorded });
+      if (this.holds(card, lease)) {
+        this.finish(id, "rejected", "blocked", { reason, declinedBy: "gate", recorded });
+      }
       return;
     }
     // Second gate: an opt-out double-confirmation before a write or destructive runs.
@@ -3869,7 +3875,7 @@ export class Gatekeeper {
     // delivered, and the human approval no longer maps to a live proposal.
     const attemptId = await this.postExecuting(card, verdict.class, sql);
     if (!attemptId) {
-      this.finish(id, "failed", "lease lost");
+      if (this.holds(card, lease)) this.finish(id, "failed", "lease lost");
       return;
     }
     // Final anti-race guard: the connection poll is throttled, so a switch during the
@@ -4241,6 +4247,12 @@ export class Gatekeeper {
       host.log.error(err instanceof Error ? err : String(err));
       return false;
     }
+  }
+
+  // After an await, the same request id can be on a fresh card under a fresh lease (dropped on a
+  // hand-over, offered again on the way back): an ending decided for the old one is not for it.
+  private holds(card: Card, lease: string): boolean {
+    return this.cards.includes(card) && card.leaseId === lease;
   }
 
   private drop(id: string): void {

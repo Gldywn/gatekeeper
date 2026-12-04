@@ -210,6 +210,31 @@ describe("the deadline of an attempt", () => {
     vi.useRealTimers();
   });
 
+  it("reads the deadline after building the statement, right before the hand-off", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    const reserved = vi.fn(async () => ({
+      attemptId: "attempt_000000000001",
+      leaseExpiresAt: 1_030_000,
+    }));
+    const run = vi.fn(async (_sql: string) => ({ results: [{ rows: [] }] }));
+    const execution = sqlExecution({
+      broker: { executing: reserved, withdrawExecution: vi.fn(async () => true) },
+      run,
+      // The page is suspended while the stoppable statement is built, past the deadline.
+      engine: () => {
+        vi.setSystemTime(1_030_000);
+        return "postgresql";
+      },
+    });
+    execution.remember(proposal(2_000_000));
+    const commit = await execution.commit(classified);
+    if (!commit.ok) throw new Error("commit refused");
+    await expect(execution.run({ attemptId: commit.attemptId, stoppable: true })).rejects.toThrow(
+      "Unknown execution attempt",
+    );
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("sends no SQL once the lease it was reserved under has ended", async () => {
     vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
     const { run, execution } = setup(1_030_000);

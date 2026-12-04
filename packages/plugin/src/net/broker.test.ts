@@ -418,6 +418,13 @@ describe("the host lease", () => {
     expect(urls()).toEqual(["/host/lease", "/host/lease"]);
   });
 
+  // Only requests no host holds any more are in the way: nothing is open somewhere else.
+  it("answers a lease that is settling like an empty poll, not as standby", async () => {
+    const c = client();
+    fetchMock.mockResolvedValue(reply(200, { held: false, settling: true }));
+    expect(await c.pending("app")).toEqual({ status: 409, serverIdentity: null });
+  });
+
   it("answers a missing connection like an empty poll, and a lost pairing as such", async () => {
     const c = client();
     fetchMock.mockResolvedValueOnce(

@@ -138,6 +138,42 @@ describe("attaching to the host lease", () => {
     });
     await app.poll();
     expect(claimed).toEqual([{ mode: "read", autoEnabled: false }]);
+    // A Write or Destructive confirmation left open would arm the new tenure on its click.
+    expect(app.confirmModal.cancel).toHaveBeenCalled();
+  });
+
+  it("draws the agents strip again when the queue comes back from standby", () => {
+    const { app } = harness();
+    // Every node the shell wires answers like an element with nothing in it.
+    const node = {
+      addEventListener: vi.fn(),
+      querySelector: () => null,
+      children: [],
+      hidden: true,
+    };
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const seen: string[] = [];
+    Object.assign(app, {
+      rosterSig: "[the strip before standby]",
+      root: { innerHTML: "", querySelector: () => node, querySelectorAll: () => [] },
+      headerHtml: () => "",
+      resetInbox: vi.fn(),
+      renderConnLabel: vi.fn(),
+      renderArmed: vi.fn(),
+      renderVersion: vi.fn(),
+      applyTab: vi.fn(),
+      renderSelection: vi.fn(),
+      renderRoster: vi.fn(() => seen.push(app.rosterSig)),
+    });
+    // The harness stubs it on the instance; this test needs the real one.
+    (Gatekeeper.prototype as unknown as { renderShell(): void }).renderShell.call(app);
+    expect(seen).toEqual([""]);
   });
 
   it("drops a schema collected under the generation it lost", async () => {
