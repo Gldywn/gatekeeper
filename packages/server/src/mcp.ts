@@ -46,6 +46,15 @@ export function schemaPayload(
   now: number,
   filter: SchemaFilter = {},
 ): unknown {
+  // Checked first: with no connection there is no dialect either, so the introspection query the
+  // access-off answer suggests could not be written.
+  if (!conn) {
+    return {
+      available: false,
+      reason:
+        "No plugin has reported a connection yet. Propose nothing until get_connection_info reports one.",
+    };
+  }
   if (!snap?.access) {
     return {
       available: false,
@@ -55,7 +64,7 @@ export function schemaPayload(
   }
   // Serve only while the snapshot's scope still matches the live connection. A switch (even
   // between same-named connections on different databases) or a forged/empty scope fails closed.
-  if (!conn || !snap.scope || snap.scope !== connectionScopeKey(conn)) {
+  if (!snap.scope || snap.scope !== connectionScopeKey(conn)) {
     return {
       available: false,
       reason: "The reported schema is stale (the connection changed); it will refresh shortly.",
