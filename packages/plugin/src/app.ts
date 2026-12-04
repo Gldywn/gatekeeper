@@ -4306,8 +4306,15 @@ export class Gatekeeper {
     // HistItem.note, so nothing here is hardcoded.
     const displayNote = reason?.trim() || note;
     const generation = this.connGeneration;
+    const lease = card.leaseId;
     const commit = () => {
       if (generation !== this.connGeneration || !this.cards.includes(card)) return;
+      // Claimed again during the exit, under a new lease: this ending was not for it.
+      if (card.leaseId !== lease) {
+        card.state = "ready";
+        this.renderQueue(id);
+        return;
+      }
       const item: HistItem = {
         id,
         status,

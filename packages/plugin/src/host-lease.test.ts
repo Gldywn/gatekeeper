@@ -191,6 +191,38 @@ describe("attaching to the host lease", () => {
   });
 });
 
+describe("a card leaving the queue", () => {
+  it("stays when its request is claimed again under a new lease during the exit", () => {
+    const { app } = harness();
+    const ending = card("req_ending", "rejecting");
+    const row = { classList: { add: vi.fn() } };
+    let exit: (() => void) | undefined;
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: false }),
+      setTimeout: (fn: () => void) => {
+        exit = fn;
+      },
+    });
+    Object.assign(app, {
+      cards: [ending],
+      root: { querySelector: (s: string) => (s === '[data-row="req_ending"]' ? row : null) },
+      selection: {},
+      tab: "queue",
+      unrecorded: new Set(),
+      decided: [],
+      settingsStore: { get: () => ({ schemaAccess: false, recentlyResolved: 5 }) },
+    });
+    app.finish(ending.id, "failed", "lease lost");
+    expect(row.classList.add).toHaveBeenCalledWith("leaving");
+    // The next poll claims the request again on the same card while the row fades out.
+    ending.leaseId = "lease_again";
+    exit?.();
+    expect(app.cards).toEqual([ending]);
+    expect(ending.state).toBe("ready");
+    expect(app.decided).toEqual([]);
+  });
+});
+
 describe("while another host holds the lease", () => {
   it("shows the standby screen, keeps polling, and gives up only what never ran", async () => {
     const { app, broker, root } = harness();
