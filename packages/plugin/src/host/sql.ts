@@ -38,6 +38,8 @@ function affectedRowsOf(result: unknown): number | undefined {
 export interface SqlExecution extends HostExecution {
   // Called with every proposal the broker delivers, so commit runs only text the host received.
   remember(proposal: Pick<Proposal, "id" | "sql" | "expiresAt">): void;
+  // Called with every renewal the broker acknowledged, so a run's deadline follows the lease.
+  renewed(renewal: { id: string; leaseId: string; leaseExpiresAt: number }): void;
 }
 
 export function sqlExecution(deps: {
@@ -50,23 +52,42 @@ export function sqlExecution(deps: {
   // idle tab keeps its entries until the next of either.
   type Delivered = { sql: string; expiresAt: number };
   const delivered = new Map<string, Delivered>();
+  // The latest lease deadline the broker acknowledged per request and lease, kept from the
+  // moment the answer arrives: a renewal can be answered before the reservation is.
+  const renewals = new Map<string, number>();
+  const leaseKey = (requestId: string, leaseId: string) => `${requestId}\u0000${leaseId}`;
   const attempts = new Map<
     string,
-    { requestId: string; leaseId: string; sql: string; record: Delivered }
+    { requestId: string; leaseId: string; sql: string; record: Delivered; deadline: number }
   >();
   const running = new Map<string, { engine: StopEngine; tag: string }>();
-  let issued = 0;
 
   // A request's text and deadline never change, and the core runs nothing past its deadline.
   const prune = () => {
     const now = Date.now();
     for (const [id, p] of delivered) if (p.expiresAt <= now) delivered.delete(id);
+    for (const key of renewals.keys()) {
+      if (!delivered.has(key.slice(0, key.indexOf("\u0000")))) renewals.delete(key);
+    }
   };
 
   return {
     remember({ id, sql, expiresAt }) {
       prune();
       delivered.set(id, { sql, expiresAt });
+    },
+
+    renewed({ id, leaseId, leaseExpiresAt }) {
+      const key = leaseKey(id, leaseId);
+      renewals.set(key, Math.max(renewals.get(key) ?? 0, leaseExpiresAt));
+      for (const attempt of attempts.values()) {
+        if (attempt.requestId === id && attempt.leaseId === leaseId) {
+          attempt.deadline = Math.min(
+            attempt.record.expiresAt,
+            Math.max(attempt.deadline, leaseExpiresAt),
+          );
+        }
+      }
     },
 
     async commit({ requestId, leaseId, sql, approval, sensitivity, heavy }) {
@@ -77,30 +98,43 @@ export function sqlExecution(deps: {
       // Runs only when the text the host last received is the text the core's gate classified.
       if (!record || record.sql !== sql) return { ok: false };
       const text = record.sql;
-      if (!(await deps.broker.executing(requestId, leaseId, approval, sensitivity, heavy)))
-        return { ok: false };
-      // A counter: randomUUID needs a secure context, which some Beekeeper frames lack.
-      const attemptId = `attempt-${++issued}`;
-      attempts.set(attemptId, { requestId, leaseId, sql: text, record });
-      return { ok: true, attemptId };
+      const reserved = await deps.broker.executing(
+        requestId,
+        leaseId,
+        approval,
+        sensitivity,
+        heavy,
+      );
+      if (!reserved) return { ok: false };
+      // The broker hands a request over only once its lease ended: past this, it may have.
+      const deadline = Math.min(
+        record.expiresAt,
+        Math.max(reserved.leaseExpiresAt, renewals.get(leaseKey(requestId, leaseId)) ?? 0),
+      );
+      attempts.set(reserved.attemptId, { requestId, leaseId, sql: text, record, deadline });
+      return { ok: true, attemptId: reserved.attemptId };
     },
 
-    // Consumed and dispatched before the first await, so a second run can never start.
+    // The statement is built first, so the deadline is read right before the hand-off to the
+    // driver; consumed and dispatched before the first await, so a second run can never start.
     async run({ attemptId, stoppable }): Promise<QueryRows> {
       const attempt = attempts.get(attemptId);
       if (!attempt) throw new Error("Unknown execution attempt");
-      attempts.delete(attemptId);
-      // A delivery that replaced the record meanwhile is newer than this run and stays.
-      if (delivered.get(attempt.requestId) === attempt.record) delivered.delete(attempt.requestId);
       const engine = deps.engine();
       const tag =
         stoppable && (engine === "postgresql" || engine === "mysql")
           ? stopTag(attempt.requestId, newStopToken())
           : undefined;
+      // The tag is a plain leading comment: the statement the gate classified is unchanged.
+      const statement = tag ? `${tag} ${attempt.sql}` : attempt.sql;
+      if (Date.now() >= attempt.deadline) throw new Error("Unknown execution attempt");
+      attempts.delete(attemptId);
+      const sent = deps.run(statement);
+      // A delivery that replaced the record meanwhile is newer than this run and stays.
+      if (delivered.get(attempt.requestId) === attempt.record) delivered.delete(attempt.requestId);
       if (tag) running.set(attemptId, { engine: engine as StopEngine, tag });
       try {
-        // The tag is a plain leading comment: the statement the gate classified is unchanged.
-        const result = await deps.run(tag ? `${tag} ${attempt.sql}` : attempt.sql);
+        const result = await sent;
         // runQuery resolves (never throws) with an `error` field when the engine rejects the
         // query or the connection is down; surface it so the agent gets "failed + reason".
         if (result.error) throw new Error(runErrorText(result.error));
@@ -120,7 +154,7 @@ export function sqlExecution(deps: {
       if (!attempt) return false;
       // Revoked first: a refused withdrawal must not leave a runnable attempt behind.
       attempts.delete(attemptId);
-      return deps.broker.withdrawExecution(attempt.requestId, attempt.leaseId);
+      return deps.broker.withdrawExecution(attempt.requestId, attempt.leaseId, attemptId);
     },
 
     async stop({ attemptId }) {

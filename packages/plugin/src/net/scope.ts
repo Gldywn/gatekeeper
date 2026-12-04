@@ -2,13 +2,16 @@
 // unlike the glyph U+241F) and won't occur inside a name, engine, or database.
 export const SCOPE_SEP = "\u001f";
 
-// Two connections sharing a display name but pointing at different engines/databases
-// must never share state, so scoping joins name + engine + database (plain and
-// debuggable, never a hash). Kept byte-identical to server/src/connection.ts.
+// Name + engine + database, plain and never hashed, so same-named connections never share state.
+// A host kind or profile adds two segments; without them a key keeps the bytes stored before.
+// Kept byte-identical to server/src/connection.ts.
 export function connectionScopeKey(c: {
   connectionName: string;
   databaseType: string;
   databaseName: string;
+  hostKind?: string;
+  profileId?: string;
 }): string {
-  return [c.connectionName, c.databaseType, c.databaseName].join(SCOPE_SEP);
+  const host = c.hostKind || c.profileId ? [c.hostKind ?? "", c.profileId ?? ""] : [];
+  return [c.connectionName, c.databaseType, c.databaseName, ...host].join(SCOPE_SEP);
 }

@@ -2,7 +2,12 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { connectionScopeKey, SCOPE_SEP } from "./connection.js";
+import {
+  connectionScopeKey,
+  SCOPE_SEP,
+  sanitizeConnection,
+  scopeFieldsValid,
+} from "./connection.js";
 import { RequestStore } from "./store.js";
 
 describe("connectionScopeKey", () => {
@@ -35,6 +40,40 @@ describe("connectionScopeKey", () => {
     });
     expect(pg).not.toBe(my);
     expect(pg).not.toBe(otherDb);
+  });
+
+  it("adds a host kind and a profile as two more segments, only when one is set", () => {
+    const base = { connectionName: "prod", databaseType: "postgresql", databaseName: "app" };
+    expect(connectionScopeKey({ ...base, hostKind: undefined })).toBe(
+      "prod\u001fpostgresql\u001fapp",
+    );
+    expect(connectionScopeKey({ ...base, hostKind: "test-host" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001ftest-host\u001f",
+    );
+    expect(connectionScopeKey({ ...base, profileId: "p-1" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001f\u001fp-1",
+    );
+  });
+
+  it("refuses a scope field that would not round-trip, and keeps a valid one", () => {
+    expect(scopeFieldsValid({ hostKind: "my-host", profileId: "team/main" })).toBe(true);
+    for (const bad of [
+      { hostKind: "" },
+      { hostKind: "Upper" },
+      { hostKind: "-lead" },
+      { hostKind: "x".repeat(33) },
+      { profileId: "" },
+      { profileId: "with space" },
+      { profileId: `a${SCOPE_SEP}b` },
+      { profileId: "x".repeat(129) },
+      { hostKind: 7 },
+    ]) {
+      expect(scopeFieldsValid(bad), JSON.stringify(bad)).toBe(false);
+    }
+    expect(
+      sanitizeConnection({ connectionName: "a", hostKind: "test-host", profileId: "p" }, 1),
+    ).toMatchObject({ hostKind: "test-host", profileId: "p" });
+    expect(sanitizeConnection({ connectionName: "a" }, 1)).not.toHaveProperty("hostKind");
   });
 
   it("percent-encodes to a header-safe value that round-trips", () => {

@@ -57,13 +57,21 @@ No transport is implemented in the repository yet: both existing adapters run in
 
 | Operation | Params | Result |
 |---|---|---|
-| `connection.get` | none | `{ id, connectionName, databaseType, databaseName, defaultSchema?, readOnlyMode }` |
+| `connection.get` | none | `{ id, connectionName, databaseType, databaseName, defaultSchema?, readOnlyMode, hostKind?, profileId? }` |
 | `connection.probeReadOnly` | none | `{ readOnly: { replica, sessionReadOnly }, version? }`, `{ error }`, or `null` when the engine has no check |
 
 `id` identifies the connection for as long as it stays the same connection. It is a string or
 a number, compared for strict equality: an armed access mode never carries over to another id.
 `databaseType` is the engine name the core keys its SQL dialect on (`postgresql`, `mysql`,
 `sqlite`, and so on). The core reads `connection.get` every few seconds to detect a switch.
+
+`hostKind` and `profileId` keep a queue and its history apart: the core and the server key
+both on the connection's name, engine and database, and either field adds two more segments.
+A host whose connections can share those three names with another host's sends a `hostKind`
+(`^[a-z0-9][a-z0-9-]{0,31}$`); a host with profiles sends a `profileId` (1 to 128 printable
+ASCII characters, no space). Both are opaque and carry no connection detail. The server
+refuses a malformed one rather than dropping it. Without either, a key keeps the bytes of
+every key stored before them.
 
 ### Executing an approved request
 
@@ -83,11 +91,17 @@ failed.
   with its own copy. It answers `{ ok: false }`, and contacts nobody, when the host holds no
   text for that request (never received, already run, or dropped after its deadline) or when
   the two texts differ. The comparison is made once, here,
-  against the text of the latest delivery; the attempt then holds that text.
-- `run` consumes the attempt before it sends anything, so an attempt runs at most once. It
-  rejects with the database's own error message when the statement fails.
-- `withdraw` revokes the attempt first, then tells the broker. A refused withdrawal leaves
-  nothing runnable.
+  against the text of the latest delivery; the attempt then holds that text. The broker issues
+  the `attemptId` with the reservation, and the lease deadline as it stands.
+- `run` refuses, before it consumes or sends anything, once the attempt's deadline has passed:
+  the request's lease deadline, moved by every renewal the broker acknowledged under that
+  lease, never past the proposal's expiry. It reads the clock once the statement is built,
+  right before handing it to the host's driver: that hand-off is the boundary it guarantees,
+  not the moment the database runs it. Otherwise it consumes the attempt before it sends
+  anything, so an attempt runs at most once. It rejects with the database's own error message
+  when the statement fails.
+- `withdraw` revokes the attempt first, then tells the broker, naming the attempt. A refused
+  withdrawal leaves nothing runnable.
 - `stop` asks the database to cancel the statement of a running attempt. For an attempt that
   is not running it answers `notFound` and sends nothing.
 - `access` (`read`, `write` or `destructive`) is the highest class the request may carry: the
@@ -133,7 +147,7 @@ navigation with no token: the page is not readable by a cross-origin request.
 |---|---|
 | `broker.probe` | is a server listening |
 | `broker.paired`, `broker.exchange`, `broker.clearToken`, `broker.openPairingPage` | pairing: is a token stored, trade a code for one, forget it, open the page that shows the code |
-| `broker.pending` | claim the next proposal; answers `{ status, serverIdentity, proposal?, unreadable? }` |
+| `broker.pending` | claim the next proposal; answers `{ status, serverIdentity, proposal?, unreadable?, generation?, standby? }` |
 | `broker.inflight` | proposals this host still holds a lease on |
 | `broker.renew` | extend a lease |
 | `broker.result` | post an outcome |
@@ -144,6 +158,30 @@ navigation with no token: the page is not readable by a cross-origin request.
 The two routes that reserve and release an execution are not here: only `execution.commit` and
 `execution.withdraw` reach them. A host that needs no pairing answers `broker.paired` with
 `true`.
+
+One host at a time claims, executes and reports its connection: the one that holds the
+server's **host lease** ([details](ARCHITECTURE.md#one-active-host)). The host's client does
+this below the operations:
+
+- It names its host on every authenticated request, with an id it creates once per
+  installation and keeps in its plain storage, so a reload or a second tab is the same host.
+- Before the first call only the holder may make, it asks for the lease, carrying the last
+  connection reported through `broker.postConnection` and a display name: the name the agent
+  is told approval happens in. The server keeps that connection only when it hands the lease
+  over, so once the call grants a generation the client posts the connection under it before
+  it returns, ahead of the first claim. It keeps the generation only once that post is
+  accepted: a refused post is the answer to the call that needed the lease, and a failed one
+  leaves no generation, so the next call leases and posts again. The core therefore reports
+  the connection before it polls.
+- `broker.pending` answers `standby` while another host holds the lease; the core then drops
+  what it cannot finish, disarms, and keeps polling. When only requests no host holds any more
+  stand in the way, it answers like an empty poll instead. It answers a `generation` with every 200
+  or 204: the first one under a generation starts the queue (live cards, connection, schema),
+  and another one than before means another host held the lease meanwhile.
+- `broker.postSchema` takes the generation the collection started under, and drops the post
+  when the lease changed hands since.
+- A host that needs no pairing says so on its requests (`X-Gatekeeper-Pairing: none`), so its
+  presence does not withhold the pairing code from a host that does.
 
 In this version the broker operations are not message-shaped yet. Their binding is the HTTP
 client's own methods (`BrokerClient` in `packages/plugin/src/net/broker.ts`), with positional
@@ -198,10 +236,22 @@ shipped adapter over an in-page stand-in for the client's SDK.
 - **The rule for offering Stop lives in the core** (`sql/stop.ts`: engine, minimum server
   version, a read-only connection that refuses the cancel statement). The host only receives
   `stoppable`. It moves to the host once a host owns the server version and the access facts.
-- **An attempt is bound to its request and lease, not yet to a connection.** The core's check
-  between `commit` and `run` covers a connection switch and a lost lease. A host that
-  dispatches later than that check, or from another process, needs the broker to issue the
-  attempt.
+- **An attempt is bound to its request, its lease and its reservation, not to a connection.**
+  The broker issues it, and a result or a withdrawal settles nothing under another attempt.
+  The core's check between `commit` and `run` covers a connection switch. The guarantee holds
+  for a host with one executor that holds the attempt exclusively, to consume or to withdraw:
+  a host that hands it to another process gives that process this exclusive right, since the
+  broker does not arbitrate between two holders of one attempt.
+- **The deadlines read one wall clock.** The host and the server compare absolute times; a
+  clock that steps backwards after a hand-over can make a stale host's deadline look live
+  again, as it can for the core's own check.
+- **A host kind is not an installation.** Two installations of one host kind, with the same
+  profile id (or none) and the same name, engine and database, share a scope key, so a queue
+  and a history.
+- **One host approves at a time.** A second host waits on standby until the first one's lease
+  and request leases end: no take-over, no release before that, no way for an agent to target
+  a host. Two tabs or windows of one installation are one host: the tab election, not the
+  server, chooses between them.
 - **The broker operations take positional arguments**, as described above; every other
   operation takes one `params` object.
 - **Rows are keyed by column name**, so two result columns with the same name collapse into

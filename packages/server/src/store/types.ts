@@ -21,6 +21,14 @@ export class StoreError extends Error {
   }
 }
 
+// A host turned away by the host lease: its message is the wire's `error` as is.
+export class HostRefusal extends Error {
+  constructor(readonly code: "NOT_HOLDER" | "SNAPSHOT_REQUIRED") {
+    super(code === "NOT_HOLDER" ? "not the active host" : "connection snapshot required");
+    this.name = "HostRefusal";
+  }
+}
+
 export interface GatekeeperRequest {
   id: string;
   createdAt: number;
@@ -37,6 +45,8 @@ export interface GatekeeperRequest {
   policy: unknown;
   expiresAt: number;
   connection: string | null;
+  // The one reservation an executing request is under; null in every other state.
+  attemptId: string | null;
 }
 
 export interface AuditEntry {

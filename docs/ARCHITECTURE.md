@@ -165,19 +165,85 @@ cannot adopt an API shaped by one client.
 operation to the SDK call the core used to make, and the reference implementation for a host
 that can only run SQL (`src/host/sql.ts`) is shared with the preview. A new host implements
 the contract without touching the core. The contract's known limits (who decides whether Stop
-is offered, what an attempt is bound to, name-keyed rows) are listed in the reference. Binding an
-attempt to a connection needs the broker to issue it, which is a server change.
+is offered, what an attempt is bound to, name-keyed rows) are listed in the reference. The
+broker issues the attempt (see [Durability](#durability)); binding it to a connection is
+still open.
+
+## One active host
+
+Two hosts can be connected to the server at once; one at a time claims, executes and reports
+its connection. Every authenticated request names its host (`X-Gatekeeper-Host`, an id the
+host creates once per installation); a request without one is refused with `HOST_REQUIRED`,
+which is how a plugin from before this is turned away, with one log line a minute. Such a
+request still counts as present for pairing, as a host that pairs by code.
+
+**The lease.** The server keeps one row, `host_lease` (host id, display name, generation,
+deadline), in the shared SQLite file, so it survives a broker failover. A host asks for it with
+`POST /host/lease { name?, connection? }`, in one IMMEDIATE transaction with one clock read:
+
+1. Held by the caller, live or lapsed (nobody took it meanwhile): extended under the same
+   generation. A reload, a second tab and a frozen tab that wakes up all resume this way. The
+   connection the call carries is not written: the call has no generation, so a late one would
+   put back an older connection. A resuming host reports it through `/connection`.
+2. Absent, or lapsed while **no request is leased or executing** after the sweep of expired
+   leases, whoever claimed it: handed over, `generation + 1`.
+3. Otherwise not held, first come, first served: `{ held: false }` while another host's
+   tenure is in the way (its lease is live, or its lapsed lease still holds one of those
+   requests), `{ held: false, settling: true }` when only requests no host holds any more are
+   (one a server from before the lease claimed). The plugin shows its standby screen for the
+   first answer only.
+
+The holder's `/pending` extends the lease, at most every 5 seconds. Nothing else does: rule 2
+waits for the last request lease of the old holder, so a hand-over never cuts work in flight,
+whatever the clocks. A holder that crashed mid-execution keeps the lease until that request's
+lease lapses and the sweep fails it as `execution_unknown`. There is no release route: a host
+that goes away is noticed by its silence.
+
+**The generation** changes on a hand-over only. Holder routes (`/pending`, `/inflight`,
+`/connection`, `/schema`, `/schema/touch`, both checks of `/evaluate`) and request routes
+(`/lease/renew`, `/executing`, `/execution/withdraw`, `/result`) carry it in
+`X-Gatekeeper-Generation` and run only when host and generation match the row, checked in the
+mutation's own transaction; a refusal is `NOT_HOLDER` and changes nothing. A write a host
+queued in an earlier tenure (A, then B, then A again) is turned away. Reads (`/sessions`,
+`/activity`, `/results/:id`, the evaluator checks) need the host id only. Notifications, cache
+writes and answers wait for the commit.
+
+**The context follows the holder.** A hand-over replaces the connection snapshot, deletes the
+schema snapshot and clears the Auto mode report, in its own transaction. A new holder must
+send a snapshot with a non-empty `databaseType` (`SNAPSHOT_REQUIRED` otherwise); a resuming
+host keeps the one on file. `get_connection_info` and `get_schema` read lease, connection and
+schema from one snapshot of the store, and `get_connection_info` names the holder's display
+name as `approvalHost` while its lease or one of its request leases lives. A request submitted
+while no host is live is stamped with the last snapshot on file, and offered only to a host
+with that scope; one submitted before any snapshot exists is unstamped and claimable by any
+holder.
+
+**The plugin** leases before its first holder call, with the connection it reported first, and
+posts that connection under the granted generation before its first claim; it holds the
+generation only once that post is accepted. The first answer
+under a generation starts its queue: the live cards from `/inflight`, the connection, the
+schema. Another generation than the one it held disarms the mode and Auto mode
+first. While another host holds the lease it shows a standby screen and keeps polling; cards
+whose SQL was not dispatched are dropped, and a running one ends as a lost lease does.
 
 ## Durability
 
 Proposals live in a SQLite queue with a lease state machine
-(`pending -> leased -> executing -> terminal`). A claimed proposal is leased to one plugin
-for 30 seconds and renewed while its card is open. If a plugin dies mid-decision the lease
-expires and the proposal is re-offered; if it dies mid-execution the proposal is failed as
-`execution_unknown` and never re-run, so a query is never silently executed twice.
-If final authority checks stop a reserved execution before `runQuery`, the plugin uses
-`POST /execution/withdraw` to return it to `leased`. Available evaluation and approval
-attribution are kept in `policy_json`, independently of result-row retention.
+(`pending -> leased -> executing -> terminal`). A claimed proposal is leased to one host
+for 30 seconds and renewed while its card is open; a renewal never shortens a lease. If a host
+dies mid-decision the lease expires and the proposal is re-offered; if it dies mid-execution
+the proposal is failed as `execution_unknown` and never re-run, so a query is never silently
+executed twice.
+
+`/executing` issues an **attempt** with the transition and answers its id and the lease
+deadline. A result of an execution (`approved`, with or without `error`) is accepted only on an
+`executing` request under that attempt, and a rejection only on a `leased` one; any other
+status is refused. If final authority checks stop a reserved execution before `runQuery`, the
+plugin uses `POST /execution/withdraw`, naming the attempt, to return it to `leased`; the
+attempt dies there, so a late answer from it settles nothing. The host never dispatches SQL
+past the attempt's deadline: the lease deadline, moved by every acknowledged renewal, never
+past the proposal's expiry. Available evaluation and approval attribution are kept in
+`policy_json`, independently of result-row retention.
 
 ## Stopping a running query
 

@@ -80,7 +80,6 @@ async function main(): Promise<void> {
     retentionMs: RETENTION_MS,
     rosterIdleTtlMs: ROSTER_IDLE_TTL_MS,
   });
-  const pluginId = `plugin_${randomBytes(6).toString("hex")}`;
   const token = loadOrCreateToken();
   const notifier = createNotifier();
   // Say at boot whether banners will actually appear, so a grant that was declined once
@@ -88,7 +87,7 @@ async function main(): Promise<void> {
   notifier.probe();
   const { server: mcp, sessionId } = createMcpServer(store, notifier);
 
-  const broker = createBroker(store, pluginId, token, undefined, undefined, notifier);
+  const broker = createBroker(store, token, undefined, undefined, notifier);
   const port = brokerPort();
   const off = brokerOff();
   // Only a clean close unlinks the socket, so a child that crashed leaves it behind. The

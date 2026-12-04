@@ -23,6 +23,14 @@ vi.mock("@beekeeperstudio/plugin", () => ({
 const KEY = "gatekeeper.token";
 const URL = "http://localhost:9999";
 const fetchMock = vi.fn();
+const HOST_ID = expect.stringMatching(/^[0-9a-f]{32}$/);
+// What a fresh client's lease call gets, before its first route only the holder may call.
+const granted = () => ({
+  ok: true,
+  status: 200,
+  headers: new Headers(),
+  json: async () => ({ held: true, generation: 7, expiresAt: 0 }),
+});
 
 function client(): BrokerClient {
   return new BrokerClient({
@@ -31,6 +39,7 @@ function client(): BrokerClient {
     storage: host.storage,
     open: vi.fn(),
     delivered: vi.fn(),
+    renewed: vi.fn(),
   });
 }
 
@@ -148,15 +157,20 @@ describe("endpoint requests", () => {
   it("pending always sends its attention list, with the connection header", async () => {
     const c = client();
     await c.setToken("secret");
-    fetchMock.mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
     await c.pending("app");
     await c.pending(undefined, ["req_a", "req_b"]);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${URL}/host/lease`,
       `${URL}/pending?attention=`,
       `${URL}/pending?attention=req_a%2Creq_b`,
     ]);
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+    expect(fetchMock.mock.calls[1][1].headers).toEqual({
       "X-Gatekeeper-Connection": "app",
+      "X-Gatekeeper-Host": HOST_ID,
+      "X-Gatekeeper-Generation": "7",
       Authorization: "Bearer secret",
     });
   });
@@ -175,8 +189,10 @@ describe("endpoint requests", () => {
         storage: host.storage,
         open: vi.fn(),
         delivered,
+        renewed: vi.fn(),
       });
       const headers = new Headers({ "X-Gatekeeper-Server": "identity" });
+      fetchMock.mockResolvedValueOnce(granted());
       fetchMock.mockResolvedValue({ ok: true, status: 200, headers, json });
       const answer = await c.pending("app");
       expect(answer).toMatchObject({
@@ -197,8 +213,10 @@ describe("endpoint requests", () => {
       storage: host.storage,
       open: vi.fn(),
       delivered,
+      renewed: vi.fn(),
     });
     const proposal = { id: "req_0123456789ab", sql: "SELECT 1" };
+    fetchMock.mockResolvedValueOnce(granted());
     fetchMock.mockResolvedValueOnce({
       status: 200,
       headers: new Headers(),
@@ -211,8 +229,17 @@ describe("endpoint requests", () => {
   });
 
   it("renew posts the lease id with the bearer header and returns the new expiry", async () => {
-    const c = client();
+    const renewed = vi.fn();
+    const c = new BrokerClient({
+      baseUrl: URL,
+      tokenKey: KEY,
+      storage: host.storage,
+      open: vi.fn(),
+      delivered: vi.fn(),
+      renewed,
+    });
     await c.setToken("secret");
+    fetchMock.mockResolvedValueOnce(granted());
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
@@ -221,19 +248,28 @@ describe("endpoint requests", () => {
     expect(await c.renew("req-1", "lease-9")).toEqual({ ok: true, leaseExpiresAt: 4242 });
     expect(fetchMock).toHaveBeenCalledWith(`${URL}/lease/renew`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer secret" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Gatekeeper-Host": HOST_ID,
+        "X-Gatekeeper-Generation": "7",
+        Authorization: "Bearer secret",
+      },
       body: JSON.stringify({ id: "req-1", leaseId: "lease-9" }),
     });
+    // The execution hears of it, so a run's deadline follows the lease.
+    expect(renewed).toHaveBeenCalledWith({ id: "req-1", leaseId: "lease-9", leaseExpiresAt: 4242 });
   });
 
   it("renew reports a refused lease without throwing", async () => {
     const c = client();
+    fetchMock.mockResolvedValueOnce(granted());
     fetchMock.mockResolvedValue({ ok: false, status: 409, json: async () => ({}) });
     expect(await c.renew("req-1", "lease-9")).toEqual({ ok: false });
   });
 
   it("renew carries the settled state, so a dead proposal is told apart from a re-offered one", async () => {
     const c = client();
+    fetchMock.mockResolvedValueOnce(granted());
     fetchMock.mockResolvedValue({
       ok: false,
       status: 409,
@@ -245,6 +281,7 @@ describe("endpoint requests", () => {
   // An older broker, a 401, a truncated body: no state, and the caller stays conservative.
   it("renew survives a refusal whose body cannot be read", async () => {
     const c = client();
+    fetchMock.mockResolvedValueOnce(granted());
     fetchMock.mockResolvedValue({
       ok: false,
       status: 401,
@@ -264,8 +301,13 @@ describe("endpoint requests", () => {
       json: async () => ({ sessions: [{ sessionId: "s1" }] }),
     });
     expect(await c.sessions("main-db")).toEqual([{ sessionId: "s1" }]);
+    // A read: the host names itself, and needs no lease.
     expect(fetchMock).toHaveBeenCalledWith(`${URL}/sessions`, {
-      headers: { "X-Gatekeeper-Connection": "main-db", Authorization: "Bearer secret" },
+      headers: {
+        "X-Gatekeeper-Connection": "main-db",
+        "X-Gatekeeper-Host": HOST_ID,
+        Authorization: "Bearer secret",
+      },
     });
   });
 
@@ -277,7 +319,13 @@ describe("endpoint requests", () => {
     expect(await c.activity("main-db", { decidedAt: 1700, id: "req_00000000000b" })).toEqual(page);
     expect(fetchMock).toHaveBeenCalledWith(
       `${URL}/activity?before=1700&beforeId=req_00000000000b`,
-      { headers: { "X-Gatekeeper-Connection": "main-db", Authorization: "Bearer secret" } },
+      {
+        headers: {
+          "X-Gatekeeper-Connection": "main-db",
+          "X-Gatekeeper-Host": HOST_ID,
+          Authorization: "Bearer secret",
+        },
+      },
     );
   });
 
@@ -286,13 +334,14 @@ describe("endpoint requests", () => {
     fetchMock.mockResolvedValue({ ok: false, status: 503, json: async () => ({}) });
     expect(await c.sessions()).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(`${URL}/sessions`, {
-      headers: { Authorization: "Bearer null" },
+      headers: { "X-Gatekeeper-Host": HOST_ID, Authorization: "Bearer null" },
     });
   });
 
   it("percent-encodes the composite scope key in the connection header", async () => {
     const c = client();
     await c.setToken("secret");
+    fetchMock.mockResolvedValueOnce(granted());
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ inflight: [] }) });
     // The key holds a control-char separator; Node rejects a raw control char in a header
     // value, so the plugin percent-encodes it and the server decodes it back.
@@ -305,9 +354,185 @@ describe("endpoint requests", () => {
     expect(fetchMock).toHaveBeenCalledWith(`${URL}/inflight`, {
       headers: {
         "X-Gatekeeper-Connection": encodeURIComponent(scope),
+        "X-Gatekeeper-Host": HOST_ID,
+        "X-Gatekeeper-Generation": "7",
         Authorization: "Bearer secret",
       },
     });
     expect(decodeURIComponent(encodeURIComponent(scope))).toBe(scope);
+  });
+});
+
+describe("the host lease", () => {
+  const SNAPSHOT = {
+    connectionName: "app",
+    databaseType: "postgresql",
+    databaseName: "app",
+    schema: "public",
+    readOnly: false,
+    mode: "read" as const,
+  };
+  const reply = (status: number, body: unknown) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(),
+    json: async () => body,
+  });
+  const urls = () => fetchMock.mock.calls.map(([url]) => String(url).replace(URL, ""));
+
+  it("carries the connection given before the first lease call, and writes it before claiming", async () => {
+    const c = new BrokerClient({
+      baseUrl: URL,
+      tokenKey: KEY,
+      storage: host.storage,
+      open: vi.fn(),
+      delivered: vi.fn(),
+      renewed: vi.fn(),
+      name: "Beekeeper Studio",
+    });
+    fetchMock.mockResolvedValueOnce(granted()).mockResolvedValue(reply(204, undefined));
+    await c.postConnection(SNAPSHOT);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await c.pending("app")).toMatchObject({ status: 204, generation: 7 });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      name: "Beekeeper Studio",
+      connection: SNAPSHOT,
+    });
+    // A resume writes no connection: the client posts it under the granted generation before
+    // the first claim, so a submission meanwhile is stamped with this one, not the one on file.
+    expect(urls()).toEqual(["/host/lease", "/connection", "/pending?attention="]);
+    expect(fetchMock.mock.calls[1][1].headers["X-Gatekeeper-Generation"]).toBe("7");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(SNAPSHOT);
+    await c.postConnection({ ...SNAPSHOT, mode: "write" });
+    expect(urls()).toEqual(["/host/lease", "/connection", "/pending?attention=", "/connection"]);
+    expect(fetchMock.mock.calls[3][1].headers["X-Gatekeeper-Generation"]).toBe("7");
+  });
+
+  // The acquisition is the lease and the connection post together.
+  it("acquires nothing when the connection post is refused, and answers what the lease says next", async () => {
+    const c = client();
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(reply(409, { error: "not the active host", code: "NOT_HOLDER" }))
+      .mockResolvedValueOnce(reply(200, { held: false }));
+    await c.postConnection(SNAPSHOT);
+    expect(await c.pending("app")).toEqual({ status: 409, serverIdentity: null, standby: true });
+    expect(urls()).toEqual(["/host/lease", "/connection", "/host/lease"]);
+  });
+
+  it("keeps no generation when the connection post fails, so the next poll leases and posts first", async () => {
+    const c = client();
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(reply(200, { ok: true }))
+      .mockResolvedValueOnce(reply(204, undefined));
+    await c.postConnection(SNAPSHOT);
+    await expect(c.pending("app")).rejects.toThrow("Failed to fetch");
+    expect(await c.pending("app")).toMatchObject({ status: 204, generation: 7 });
+    expect(urls()).toEqual([
+      "/host/lease",
+      "/connection",
+      "/host/lease",
+      "/connection",
+      "/pending?attention=",
+    ]);
+  });
+
+  it("asks once for every route that needs the lease at the same time", async () => {
+    const c = client();
+    fetchMock.mockResolvedValueOnce(granted()).mockResolvedValue(reply(200, { inflight: [] }));
+    await Promise.all([c.inflight(), c.inflight(), c.touchSchema()]);
+    expect(urls().filter((u) => u === "/host/lease")).toHaveLength(1);
+  });
+
+  it("answers standby while another host holds it, without asking for a proposal", async () => {
+    const c = client();
+    fetchMock.mockResolvedValue(reply(200, { held: false }));
+    expect(await c.pending("app")).toMatchObject({ standby: true });
+    expect(await c.inflight()).toBeNull();
+    expect(urls()).toEqual(["/host/lease", "/host/lease"]);
+  });
+
+  // Only requests no host holds any more are in the way: nothing is open somewhere else.
+  it("answers a lease that is settling like an empty poll, not as standby", async () => {
+    const c = client();
+    fetchMock.mockResolvedValue(reply(200, { held: false, settling: true }));
+    expect(await c.pending("app")).toEqual({ status: 409, serverIdentity: null });
+  });
+
+  it("answers a missing connection like an empty poll, and a lost pairing as such", async () => {
+    const c = client();
+    fetchMock.mockResolvedValueOnce(
+      reply(409, { error: "connection snapshot required", code: "SNAPSHOT_REQUIRED" }),
+    );
+    const missing = await c.pending("app");
+    expect(missing).toEqual({ status: 409, serverIdentity: null });
+    fetchMock.mockResolvedValueOnce(reply(401, { error: "unauthorized" }));
+    expect((await c.pending("app")).status).toBe(401);
+  });
+
+  it("leases again at once when the broker refuses its generation, and claims in the same poll", async () => {
+    const c = client();
+    const proposal = { id: "req_0123456789ab", sql: "SELECT 1" };
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(reply(204, undefined))
+      .mockResolvedValueOnce(reply(409, { error: "not the active host", code: "NOT_HOLDER" }))
+      .mockResolvedValueOnce(reply(200, { held: true, generation: 9, expiresAt: 0 }))
+      .mockResolvedValueOnce(reply(200, proposal));
+    await c.pending("app");
+    expect(await c.pending("app")).toMatchObject({ generation: 9, proposal });
+    expect(urls()).toEqual([
+      "/host/lease",
+      "/pending?attention=",
+      "/pending?attention=",
+      "/host/lease",
+      "/pending?attention=",
+    ]);
+    expect(fetchMock.mock.calls[4][1].headers["X-Gatekeeper-Generation"]).toBe("9");
+  });
+
+  it("drops a schema collected under another generation", async () => {
+    const c = client();
+    fetchMock.mockResolvedValueOnce(granted()).mockResolvedValue(reply(204, undefined));
+    await c.pending("app");
+    const schema = { connectionName: "app", scope: "s", access: false, tables: [] };
+    await c.postSchema(schema as never, 6);
+    expect(urls()).not.toContain("/schema");
+    await c.postSchema(schema as never, 7);
+    expect(urls()).toContain("/schema");
+  });
+
+  it("names one host per installation, kept in plain storage and shared by a fresh client", async () => {
+    fetchMock.mockResolvedValue(reply(200, { sessions: [] }));
+    await client().sessions();
+    await client().sessions();
+    const [first, second] = fetchMock.mock.calls.map(
+      ([, init]) => init.headers["X-Gatekeeper-Host"],
+    );
+    expect(first).toBe(second);
+    expect(plainStore.get("gatekeeper.hostId")).toBe(first);
+  });
+
+  it("returns the reservation and names its attempt on withdrawal", async () => {
+    const c = client();
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(
+        reply(200, { ok: true, attemptId: "attempt_000000000001", leaseExpiresAt: 99 }),
+      )
+      .mockResolvedValueOnce(reply(200, { ok: true }));
+    expect(await c.executing("req-1", "lease-1")).toEqual({
+      attemptId: "attempt_000000000001",
+      leaseExpiresAt: 99,
+    });
+    expect(await c.withdrawExecution("req-1", "lease-1", "attempt_000000000001")).toBe(true);
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+      id: "req-1",
+      leaseId: "lease-1",
+      attemptId: "attempt_000000000001",
+    });
   });
 });

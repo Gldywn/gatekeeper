@@ -10,9 +10,11 @@ import {
 import { type ActivityCursor, listActivity, readArchive, readAudit } from "./store/audit.js";
 import { getConnection, setConnection } from "./store/connection.js";
 import { createContext, migrate, type StoreContext } from "./store/db.js";
+import { approvalHost, asHolder, type LeaseGrant, takeLease } from "./store/host.js";
 import {
   issuePairingCode,
   markPaired,
+  markSeen,
   type PairingCode,
   type PairingLimits,
   pairedAt,
@@ -69,7 +71,7 @@ export type {
   StoreErrorCode,
   StoreOptions,
 } from "./store/types.js";
-export { StoreError } from "./store/types.js";
+export { HostRefusal, StoreError } from "./store/types.js";
 
 // Thin facade: owns the one shared context and delegates each public method to
 // the per-aggregate module that holds its body (and its whole transaction).
@@ -129,11 +131,41 @@ export class RequestStore {
   }
 
   claimNext(
-    pluginId: string,
+    hostId: string,
     leaseMs: number,
     connection: string | null = null,
   ): GatekeeperRequest | null {
-    return claimNext(this.ctx, pluginId, leaseMs, connection);
+    return claimNext(this.ctx, hostId, leaseMs, connection);
+  }
+
+  /** The host lease route: resume, hand over, or standby. */
+  takeLease(
+    hostId: string,
+    request: { name?: string; connection?: Record<string, unknown> },
+    leaseMs: number,
+  ): LeaseGrant {
+    return takeLease(this.ctx, hostId, request, leaseMs);
+  }
+
+  /** `fn` in one transaction, only for the holder of this generation; throws `HostRefusal`. */
+  asHolder<T>(hostId: string, generation: number | null, fn: () => T, heartbeatMs?: number): T {
+    return asHolder(this.ctx, hostId, generation, fn, heartbeatMs);
+  }
+
+  /** What get_connection_info reads, from one snapshot of the store. */
+  context(): { connection: ConnectionSnapshot | null; approvalHost: string | null } {
+    return this.ctx.db.transaction(() => ({
+      connection: getConnection(this.ctx),
+      approvalHost: approvalHost(this.ctx),
+    }))();
+  }
+
+  /** What get_schema reads, from one snapshot of the store: the schema only with its connection. */
+  schemaContext(): { connection: ConnectionSnapshot | null; schema: SchemaSnapshot | null } {
+    return this.ctx.db.transaction(() => ({
+      connection: getConnection(this.ctx),
+      schema: getSchema(this.ctx),
+    }))();
   }
 
   renewLease(id: string, leaseId: string, leaseMs: number): GatekeeperRequest {
@@ -146,7 +178,7 @@ export class RequestStore {
     approval?: import("@gatekeeper/shared").ApprovalAttribution,
     sensitivity?: import("@gatekeeper/shared").SensitivityRecord,
     heavy = false,
-  ): GatekeeperRequest {
+  ): GatekeeperRequest & { attemptId: string } {
     return markExecuting(this.ctx, id, leaseId, approval, sensitivity, heavy);
   }
 
@@ -251,8 +283,8 @@ export class RequestStore {
     return readArchive(this.ctx, requestId, connection);
   }
 
-  listInflight(pluginId: string, connection: string | null): GatekeeperRequest[] {
-    return listInflight(this.ctx, pluginId, connection);
+  listInflight(hostId: string, connection: string | null): GatekeeperRequest[] {
+    return listInflight(this.ctx, hostId, connection);
   }
 
   issuePairingCode(ttlMs: number, idleMs: number): PairingCode | null {
@@ -269,6 +301,10 @@ export class RequestStore {
 
   markPaired(): void {
     markPaired(this.ctx);
+  }
+
+  markSeen(): void {
+    markSeen(this.ctx);
   }
 
   getSession(sessionId: string): SessionMeta | null {

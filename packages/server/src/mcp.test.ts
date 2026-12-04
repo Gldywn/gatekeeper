@@ -350,3 +350,50 @@ describe("get_schema", () => {
     expect(result.isError).toBe(true);
   });
 });
+
+describe("get_connection_info", () => {
+  let store: RequestStore;
+  let agent: Client;
+
+  beforeEach(async () => {
+    store = new RequestStore();
+    store.markPaired();
+    const { server } = createMcpServer(store);
+    agent = new Client({ name: "test", version: "0" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverSide), agent.connect(clientSide)]);
+  });
+
+  afterEach(async () => {
+    await agent.close();
+    store.close();
+  });
+
+  const info = async () =>
+    JSON.parse(text(await agent.callTool({ name: "get_connection_info", arguments: {} })));
+
+  it("names where the human approves, and keeps a host's history namespace to itself", async () => {
+    expect(describeOf("get_connection_info")).toContain(
+      "approvalHost is where the human approves, so tell them to look there.",
+    );
+    expect(await info()).toEqual({ connected: false });
+    const connection = {
+      connectionName: "crm",
+      databaseType: "mysql",
+      databaseName: "crm",
+      hostKind: "test-host",
+      profileId: "team-a",
+    };
+    store.takeLease("host-aaaa", { connection, name: "Beekeeper Studio" }, 30_000);
+    const answer = await info();
+    expect(answer).toMatchObject({ connectionName: "crm", approvalHost: "Beekeeper Studio" });
+    expect(answer).not.toHaveProperty("hostKind");
+    expect(answer).not.toHaveProperty("profileId");
+  });
+
+  it("leaves approvalHost out when the active host declared no name", async () => {
+    const connection = { connectionName: "crm", databaseType: "mysql", databaseName: "crm" };
+    store.takeLease("host-aaaa", { connection }, 30_000);
+    expect(await info()).not.toHaveProperty("approvalHost");
+  });
+});

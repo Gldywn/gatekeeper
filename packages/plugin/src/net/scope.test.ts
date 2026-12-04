@@ -47,3 +47,25 @@ describe("connectionScopeKey", () => {
     expect(decodeURIComponent(header)).toBe(key);
   });
 });
+
+describe("the scope key of a host with a kind or profiles", () => {
+  const base = { connectionName: "prod", databaseType: "postgresql", databaseName: "app" };
+
+  // The bytes every queue and history row was stored under: a host that sends neither field
+  // must keep them, and the server builds the same ones.
+  it("keeps the stored three-segment bytes when neither field is set", () => {
+    expect(connectionScopeKey(base)).toBe("prod\u001fpostgresql\u001fapp");
+    expect(connectionScopeKey({ ...base, hostKind: "", profileId: "" })).toBe(
+      "prod\u001fpostgresql\u001fapp",
+    );
+  });
+
+  it("adds two segments as soon as one is set", () => {
+    expect(connectionScopeKey({ ...base, hostKind: "test-host" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001ftest-host\u001f",
+    );
+    expect(connectionScopeKey({ ...base, hostKind: "test-host", profileId: "p-1" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001ftest-host\u001fp-1",
+    );
+  });
+});

@@ -14,6 +14,11 @@ const TOKEN = "test-capability-token";
 // the configured port; the listener itself takes an ephemeral one so tests never
 // collide with a real broker.
 const HOST = "127.0.0.1:9999";
+// The host every authenticated call speaks for unless a test names another; it holds the lease
+// from the start, so each route test exercises its route, not the hand-over.
+const HOST_ID = "plug_test";
+const SNAPSHOT = { connectionName: "test", databaseType: "postgresql", databaseName: "test" };
+const SCOPE = connectionScopeKey(SNAPSHOT);
 
 interface Reply {
   status: number;
@@ -24,6 +29,7 @@ interface Reply {
 let store: RequestStore;
 let server: ReturnType<typeof createBroker>;
 let port = 0;
+let generation = 0;
 const evaluator = vi.fn();
 const keyChecker = vi.fn();
 const evaluatorChecker = vi.fn();
@@ -33,8 +39,16 @@ const notifier = { active: true, sounds: true, probe: () => {}, notify, remind: 
 function call(
   method: string,
   path: string,
-  opts: { token?: string; body?: unknown } = {},
+  opts: {
+    token?: string;
+    body?: unknown;
+    host?: string | null;
+    generation?: number | null;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<Reply> {
+  const host = opts.host === undefined ? HOST_ID : opts.host;
+  const gen = opts.generation === undefined ? generation : opts.generation;
   return new Promise((resolve, reject) => {
     const payload = opts.body === undefined ? undefined : JSON.stringify(opts.body);
     const req = request(
@@ -45,6 +59,9 @@ function call(
         path,
         headers: {
           Host: HOST,
+          ...(opts.token && host !== null ? { "X-Gatekeeper-Host": host } : {}),
+          ...(opts.token && gen !== null ? { "X-Gatekeeper-Generation": String(gen) } : {}),
+          ...opts.headers,
           ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
           ...(payload
             ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
@@ -69,20 +86,15 @@ function call(
 }
 
 beforeEach(async () => {
-  store = new RequestStore();
+  // Read late, so a test can move the clock with fake timers.
+  store = new RequestStore({ now: () => Date.now() });
   evaluator.mockReset();
   keyChecker.mockReset();
   evaluatorChecker.mockReset();
   notify.mockReset();
-  server = createBroker(
-    store,
-    "plug_test",
-    TOKEN,
-    evaluator,
-    keyChecker,
-    notifier,
-    evaluatorChecker,
-  );
+  const grant = store.takeLease(HOST_ID, { connection: SNAPSHOT }, 30_000);
+  generation = grant.held ? grant.generation : 0;
+  server = createBroker(store, TOKEN, evaluator, keyChecker, notifier, evaluatorChecker);
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -102,6 +114,17 @@ function mint(): string {
     throw new Error("expected a code");
   }
   return code.code;
+}
+
+// Reserves an execution the way the plugin does; its result has to name the attempt.
+async function execute(
+  id: string,
+  leaseId: string | null,
+  extra: Record<string, unknown> = {},
+): Promise<string> {
+  const reply = await call("POST", "/executing", { token: TOKEN, body: { id, leaseId, ...extra } });
+  expect(reply.status).toBe(200);
+  return JSON.parse(reply.body).attemptId;
 }
 
 describe("plugin-only automatic evaluation", () => {
@@ -176,6 +199,28 @@ describe("plugin-only automatic evaluation", () => {
     ).toBe(400);
     expect(evaluator).not.toHaveBeenCalled();
   });
+  it("refuses a host that does not hold the lease, before and after inference", async () => {
+    const body = payload();
+    for (const who of [{ host: "other-host" }, { generation: generation + 1 }]) {
+      const reply = await call("POST", "/evaluate", { token: TOKEN, body, ...who });
+      expect([reply.status, JSON.parse(reply.body).code]).toEqual([409, "NOT_HOLDER"]);
+    }
+    expect(evaluator).not.toHaveBeenCalled();
+    // Handed over while the provider answers: nothing is recorded, nothing is issued.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      evaluator.mockImplementation(async (_input, _key, _signal, digest) => {
+        vi.setSystemTime(Date.now() + 31_000);
+        expect(store.takeLease("other-host", { connection: SNAPSHOT }, 30_000).held).toBe(true);
+        return answer(digest);
+      });
+      const late = await call("POST", "/evaluate", { token: TOKEN, body });
+      expect([late.status, JSON.parse(late.body).code]).toEqual([409, "NOT_HOLDER"]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(store.get(body.id)?.policy ?? {}).not.toHaveProperty("evaluation");
+  });
   it("uses only issued decisions and stores attribution through result purging", async () => {
     const body = payload();
     evaluator.mockImplementation(async (_input, _key, _signal, digest) => answer(digest));
@@ -194,17 +239,17 @@ describe("plugin-only automatic evaluation", () => {
         })
       ).status,
     ).toBe(409);
-    expect(
-      (
-        await call("POST", "/executing", {
-          token: TOKEN,
-          body: { id: body.id, leaseId: body.leaseId, approval },
-        })
-      ).status,
-    ).toBe(200);
+    const attemptId = await execute(body.id, body.leaseId, { approval });
     await call("POST", "/result", {
       token: TOKEN,
-      body: { id: body.id, leaseId: body.leaseId, status: "approved", rows: [], fields: [] },
+      body: {
+        id: body.id,
+        leaseId: body.leaseId,
+        attemptId,
+        status: "approved",
+        rows: [],
+        fields: [],
+      },
     });
     expect(store.listActivity(body.scope)[0].approval).toEqual(approval);
     expect(JSON.stringify(store.get(body.id))).not.toContain("synthetic-key");
@@ -342,16 +387,25 @@ describe("plugin-only automatic evaluation", () => {
     async (policy) => {
       const body = payload();
       const evaluation = { ...answer("a".repeat(64)), policy };
+      let attemptId: string | undefined;
       for (const source of ["automatic", "human"]) {
         const result = await call("POST", "/executing", {
           token: TOKEN,
           body: { id: body.id, leaseId: body.leaseId, approval: { source, evaluation } },
         });
         expect(result.status).toBe(source === "human" ? 200 : 409);
+        if (result.status === 200) attemptId = JSON.parse(result.body).attemptId;
       }
       await call("POST", "/result", {
         token: TOKEN,
-        body: { id: body.id, leaseId: body.leaseId, status: "approved", rows: [], fields: [] },
+        body: {
+          id: body.id,
+          leaseId: body.leaseId,
+          attemptId,
+          status: "approved",
+          rows: [],
+          fields: [],
+        },
       });
       // A human approval that kept its evaluation is still a human one.
       expect(store.listActivity(body.scope)[0].approval).toEqual({ source: "human", evaluation });
@@ -526,15 +580,12 @@ describe("plugin-only automatic evaluation", () => {
   });
   it("withdraws a reservation without executing or settling the request", async () => {
     const body = payload();
-    await call("POST", "/executing", {
-      token: TOKEN,
-      body: { id: body.id, leaseId: body.leaseId },
-    });
+    const attemptId = await execute(body.id, body.leaseId);
     expect(
       (
         await call("POST", "/execution/withdraw", {
           token: TOKEN,
-          body: { id: body.id, leaseId: body.leaseId },
+          body: { id: body.id, leaseId: body.leaseId, attemptId },
         })
       ).status,
     ).toBe(200);
@@ -628,7 +679,7 @@ describe("API key check", () => {
 describe("a refused renewal reports where the request landed", () => {
   it("names the terminal state when the agent cancelled underneath the plugin", async () => {
     const { request: proposal } = store.submitNew({ sessionId: "s1", sql: "SELECT 1" });
-    const leased = store.claimNext("plug_test", 30_000);
+    const leased = store.claimNext(HOST_ID, 30_000, SCOPE);
     expect(leased?.id).toBe(proposal.id);
     store.cancel(proposal.id, "s1");
 
@@ -643,7 +694,7 @@ describe("a refused renewal reports where the request landed", () => {
 
   it("names pending when the proposal is merely back in the pool", async () => {
     const { request: proposal } = store.submitNew({ sessionId: "s1", sql: "SELECT 1" });
-    const leased = store.claimNext("plug_test", 30_000);
+    const leased = store.claimNext(HOST_ID, 30_000, SCOPE);
 
     // A stale lease id is the shape a re-offered proposal takes: the row lives on, the
     // plugin's hold on it does not.
@@ -784,7 +835,7 @@ describe("GET /activity paging", () => {
   function decide(n: number): void {
     for (let i = 0; i < n; i++) {
       store.submit({ sessionId: "s1", sql: `SELECT ${i}` });
-      const claimed = store.claimNext("plug_test", 30000)!;
+      const claimed = store.claimNext(HOST_ID, 30000, SCOPE)!;
       store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
     }
   }
@@ -825,20 +876,16 @@ describe("GET /activity paging", () => {
 describe("sensitivity record on decisions", () => {
   function claimed() {
     store.submit({ sessionId: "s1", sql: "SELECT email FROM users" });
-    return store.claimNext("plug_test", 30000)!;
+    return store.claimNext(HOST_ID, 30000, SCOPE)!;
   }
 
   it("stores a well-formed record and serves it back in the audit trail", async () => {
     const c = claimed();
     const sensitivity = { pii: true, value: false, client: false };
-    const reply = await call("POST", "/executing", {
-      token: TOKEN,
-      body: { id: c.id, leaseId: c.leaseId, sensitivity },
-    });
-    expect(reply.status).toBe(200);
+    const attemptId = await execute(c.id, c.leaseId, { sensitivity });
     await call("POST", "/result", {
       token: TOKEN,
-      body: { id: c.id, leaseId: c.leaseId, status: "approved", rows: [], fields: [] },
+      body: { id: c.id, leaseId: c.leaseId, attemptId, status: "approved", rows: [], fields: [] },
     });
     const page = JSON.parse((await call("GET", "/activity", { token: TOKEN })).body);
     expect(page.activity[0].sensitivity).toEqual(sensitivity);
@@ -878,7 +925,7 @@ describe("sensitivity record on decisions", () => {
 describe("load check flag on decisions", () => {
   function claimed() {
     store.submit({ sessionId: "s1", sql: "SELECT * FROM events" });
-    return store.claimNext("plug_test", 30000)!;
+    return store.claimNext(HOST_ID, 30000, SCOPE)!;
   }
   // By id: two decisions in the same millisecond list in an order their random ids decide.
   const activity = async (id: string) =>
@@ -888,13 +935,17 @@ describe("load check flag on decisions", () => {
 
   it("keeps the flag posted with /executing through a result without it, never in the result", async () => {
     const c = claimed();
-    await call("POST", "/executing", {
-      token: TOKEN,
-      body: { id: c.id, leaseId: c.leaseId, heavy: true },
-    });
+    const attemptId = await execute(c.id, c.leaseId, { heavy: true });
     await call("POST", "/result", {
       token: TOKEN,
-      body: { id: c.id, leaseId: c.leaseId, status: "approved", rows: [{ n: 1 }], fields: [] },
+      body: {
+        id: c.id,
+        leaseId: c.leaseId,
+        attemptId,
+        status: "approved",
+        rows: [{ n: 1 }],
+        fields: [],
+      },
     });
     expect((await activity(c.id)).heavy).toBe(true);
     // Host-side only: neither the ticket nor the session poll the agent reads carries it.
@@ -922,18 +973,13 @@ describe("load check flag on decisions", () => {
 
   it("survives a withdrawn attempt while the flags follow the next decision", async () => {
     const c = claimed();
-    await call("POST", "/executing", {
-      token: TOKEN,
-      body: {
-        id: c.id,
-        leaseId: c.leaseId,
-        heavy: true,
-        sensitivity: { pii: false, value: false, client: false },
-      },
+    const attemptId = await execute(c.id, c.leaseId, {
+      heavy: true,
+      sensitivity: { pii: false, value: false, client: false },
     });
     await call("POST", "/execution/withdraw", {
       token: TOKEN,
-      body: { id: c.id, leaseId: c.leaseId },
+      body: { id: c.id, leaseId: c.leaseId, attemptId },
     });
     await call("POST", "/result", {
       token: TOKEN,
@@ -1007,11 +1053,13 @@ describe("kept results", () => {
 
   async function approve(archive?: unknown) {
     const c = claimed();
+    const attemptId = await execute(c.id, c.leaseId);
     const reply = await call("POST", "/result", {
       token: TOKEN,
       body: {
         id: c.id,
         leaseId: c.leaseId,
+        attemptId,
         status: "approved",
         rows: [{ a: 1 }],
         fields: [{ name: "a" }],
@@ -1091,7 +1139,7 @@ describe("GET /activity limit", () => {
   function decide(n: number): void {
     for (let i = 0; i < n; i++) {
       store.submit({ sessionId: "s1", sql: `SELECT ${i}` });
-      const claimed = store.claimNext("plug_test", 30000)!;
+      const claimed = store.claimNext(HOST_ID, 30000, SCOPE)!;
       store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
     }
   }
@@ -1113,4 +1161,288 @@ describe("GET /activity limit", () => {
       expect((await call("GET", `/activity${query}`, { token: TOKEN })).status).toBe(400);
     },
   );
+});
+
+describe("host identity", () => {
+  it("refuses an authenticated call that names no host, still counting it as a host that pairs by code", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const host of [null, "short", "has space in it", "x".repeat(65)]) {
+        const reply = await call("GET", "/sessions", { token: TOKEN, host });
+        expect(reply.status).toBe(409);
+        expect(JSON.parse(reply.body)).toEqual({
+          error: "host identity required",
+          code: "HOST_REQUIRED",
+        });
+      }
+      expect(log.mock.calls).toEqual([
+        [
+          "[gatekeeper] refused a client that sends no host identity. Update the Gatekeeper plugin.",
+        ],
+      ]);
+      // A plugin from before the lease still keeps a pairing code from being handed out.
+      expect(store.pairedAt()).not.toBeNull();
+      expect(store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS)).toBeNull();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("lets a browser send the host headers", async () => {
+    const reply = await call("OPTIONS", "/host/lease");
+    const allowed = String(reply.headers["access-control-allow-headers"]).split(/,\s*/);
+    expect(allowed).toEqual(
+      expect.arrayContaining([
+        "X-Gatekeeper-Host",
+        "X-Gatekeeper-Generation",
+        "X-Gatekeeper-Pairing",
+      ]),
+    );
+  });
+});
+
+describe("POST /host/lease", () => {
+  const lease = (host: string, body: unknown) =>
+    call("POST", "/host/lease", { token: TOKEN, host, generation: null, body });
+
+  it("resumes the holder, keeps another host on standby, and asks a new one for its context", async () => {
+    const resumed = await lease(HOST_ID, { name: "Beekeeper Studio" });
+    expect(resumed.status).toBe(200);
+    expect(Object.keys(JSON.parse(resumed.body)).sort()).toEqual([
+      "expiresAt",
+      "generation",
+      "held",
+    ]);
+    expect(JSON.parse(resumed.body)).toMatchObject({ held: true, generation });
+    expect(JSON.parse((await lease("other-host", { connection: SNAPSHOT })).body)).toEqual({
+      held: false,
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 31_000);
+      const refused = await lease("other-host", {});
+      expect(refused.status).toBe(409);
+      expect(JSON.parse(refused.body)).toEqual({
+        error: "connection snapshot required",
+        code: "SNAPSHOT_REQUIRED",
+      });
+      const granted = JSON.parse((await lease("other-host", { connection: SNAPSHOT })).body);
+      expect(granted).toMatchObject({ held: true, generation: generation + 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes no connection on a resume, and says settling when no other host is in the way", async () => {
+    expect(
+      JSON.parse(
+        (await lease(HOST_ID, { connection: { ...SNAPSHOT, connectionName: "late" } })).body,
+      ).held,
+    ).toBe(true);
+    expect(store.getConnection()).toMatchObject(SNAPSHOT);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 31_000);
+      store.submit({ sessionId: "s1", sql: "SELECT 1" });
+      store.claimNext("plugin_0a1b2c3d4e5f", 30_000, SCOPE);
+      expect(JSON.parse((await lease("other-host", { connection: SNAPSHOT })).body)).toEqual({
+        held: false,
+        settling: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { name: "" },
+    { name: "x".repeat(65) },
+    { name: "tab\there" },
+    { connection: { ...SNAPSHOT, hostKind: "Not A Kind" } },
+    { connection: { ...SNAPSHOT, profileId: "has space" } },
+    { connection: "not an object" },
+  ])("refuses a malformed declaration: %o", async (body) => {
+    expect((await lease("other-host", body)).status).toBe(400);
+  });
+
+  it("refuses a malformed scope field on /connection rather than dropping it", async () => {
+    const reply = await call("POST", "/connection", {
+      token: TOKEN,
+      body: { ...SNAPSHOT, hostKind: "UPPER" },
+    });
+    expect(reply.status).toBe(400);
+    expect(store.getConnection()).toMatchObject(SNAPSHOT);
+  });
+});
+
+describe("a host that does not hold the lease", () => {
+  // Every table a refused call could write, the pairing row (presence) aside. Read through the
+  // store's own handle: no public reader returns the alert stages or the lease row.
+  const state = () => {
+    const { db } = (
+      store as unknown as { ctx: { db: { prepare(sql: string): { all(): unknown } } } }
+    ).ctx;
+    return JSON.stringify(
+      ["requests", "audit", "alerts", "host_lease", "connection", "db_schema", "results"].map(
+        (table) => db.prepare(`SELECT * FROM ${table}`).all(),
+      ),
+    );
+  };
+
+  it.each([
+    ["a standby host", { host: "other-host" }],
+    ["a stale generation", { generation: 999 }],
+    ["no generation", { generation: null }],
+  ])("is refused on every holder and request route: %s", async (_label, who) => {
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const c = store.claimNext(HOST_ID, 30_000, SCOPE)!;
+    const attemptId = await execute(c.id, c.leaseId);
+    // A request owed to a human, which a holder's poll would hand off and ring for.
+    store.stampAuto(SCOPE);
+    const owed = store.submitNew({ sessionId: "s1", sql: "SELECT 2" });
+    expect(owed.deferred).toBe(true);
+    const before = state();
+    const routes: [string, string, unknown?][] = [
+      ["GET", `/pending?attention=${owed.request.id}`],
+      ["GET", "/inflight"],
+      ["POST", "/connection", { ...SNAPSHOT, connectionName: "elsewhere" }],
+      ["POST", "/schema", { access: true, connectionName: "test", scope: SCOPE, tables: [] }],
+      ["POST", "/schema/touch"],
+      ["POST", "/lease/renew", { id: c.id, leaseId: c.leaseId }],
+      ["POST", "/executing", { id: c.id, leaseId: c.leaseId }],
+      ["POST", "/execution/withdraw", { id: c.id, leaseId: c.leaseId, attemptId }],
+      ["POST", "/result", { id: c.id, leaseId: c.leaseId, attemptId, status: "approved" }],
+    ];
+    for (const [method, path, body] of routes) {
+      const reply = await call(method, path, { token: TOKEN, body, ...who });
+      expect([path, reply.status, JSON.parse(reply.body)]).toEqual([
+        path,
+        409,
+        { error: "not the active host", code: "NOT_HOLDER" },
+      ]);
+    }
+    expect(state()).toBe(before);
+    expect(notify).not.toHaveBeenCalled();
+    for (const path of ["/sessions", "/activity"]) {
+      expect((await call("GET", path, { token: TOKEN, ...who })).status).toBe(200);
+    }
+    // The holder's same poll does hand it off: what the refused one was kept from doing.
+    await call("GET", `/pending?attention=${owed.request.id}`, { token: TOKEN });
+    expect(notify).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the attempt an execution runs under", () => {
+  function held() {
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    return store.claimNext(HOST_ID, 30_000, SCOPE)!;
+  }
+  const result = (c: { id: string; leaseId: string | null }, body: Record<string, unknown>) =>
+    call("POST", "/result", { token: TOKEN, body: { id: c.id, leaseId: c.leaseId, ...body } });
+
+  it("dies on withdrawal, so a late answer settles nothing under the same lease", async () => {
+    const c = held();
+    const first = await execute(c.id, c.leaseId);
+    const withdraw = { id: c.id, leaseId: c.leaseId, attemptId: first };
+    expect(
+      (await call("POST", "/execution/withdraw", { token: TOKEN, body: withdraw })).status,
+    ).toBe(200);
+    expect(
+      (await call("POST", "/execution/withdraw", { token: TOKEN, body: withdraw })).status,
+    ).toBe(409);
+    // Through the leased branch: an execution's outcome is refused on a request not reserved.
+    expect((await result(c, { attemptId: first, status: "approved", rows: [] })).status).toBe(409);
+    expect((await result(c, { status: "approved", error: "late" })).status).toBe(409);
+    expect(store.get(c.id)?.state).toBe("leased");
+    const second = await execute(c.id, c.leaseId);
+    expect(second).not.toBe(first);
+    expect((await result(c, { attemptId: first, status: "approved", rows: [] })).status).toBe(409);
+    expect((await result(c, { status: "rejected" })).status).toBe(409);
+    expect(store.get(c.id)?.state).toBe("executing");
+    expect((await result(c, { attemptId: second, status: "approved", error: "boom" })).status).toBe(
+      200,
+    );
+    expect(store.get(c.id)).toMatchObject({ state: "failed", attemptId: null });
+  });
+
+  it("refuses an outcome it cannot read, and dies with the lease", async () => {
+    const c = held();
+    const attemptId = await execute(c.id, c.leaseId);
+    expect((await result(c, { attemptId, status: "done" })).status).toBe(400);
+    expect((await result(c, { attemptId })).status).toBe(400);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 31_000);
+      expect((await result(c, { attemptId, status: "approved", rows: [] })).status).toBe(409);
+      store.sweep();
+      expect(store.get(c.id)).toMatchObject({ state: "failed", attemptId: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers the reservation with its attempt and the lease deadline", async () => {
+    const c = held();
+    const reply = await call("POST", "/executing", {
+      token: TOKEN,
+      body: { id: c.id, leaseId: c.leaseId },
+    });
+    const answer = JSON.parse(reply.body);
+    expect(answer).toEqual({
+      ok: true,
+      attemptId: expect.stringMatching(/^attempt_[0-9a-f]{12}$/),
+      leaseExpiresAt: c.leaseExpiresAt,
+    });
+    expect(store.get(c.id)?.attemptId).toBe(answer.attemptId);
+  });
+});
+
+describe("pairing presence", () => {
+  const IDLE = PAIRING_IDLE_MS;
+  const codeIssued = () => store.issuePairingCode(PAIRING_CODE_TTL_MS, IDLE) !== null;
+
+  it("withholds codes for a host that pairs by code, even on its first refused poll", async () => {
+    expect((await call("GET", "/pending", { token: TOKEN, generation: null })).status).toBe(409);
+    expect(store.pairedAt()).not.toBeNull();
+    expect(codeIssued()).toBe(false);
+  });
+
+  it("counts a host that needs no pairing as paired without withholding a code", async () => {
+    const none = { "X-Gatekeeper-Pairing": "none" };
+    expect((await call("GET", "/sessions", { token: TOKEN, headers: none })).status).toBe(200);
+    expect(store.pairedAt()).not.toBeNull();
+    expect(codeIssued()).toBe(true);
+  });
+
+  it("takes a client that names no host for one that pairs by code, whatever it declares", async () => {
+    const none = { "X-Gatekeeper-Pairing": "none" };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const reply = await call("GET", "/sessions", { token: TOKEN, host: null, headers: none });
+      expect(reply.status).toBe(409);
+      expect(codeIssued()).toBe(false);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("stamps each kind of host on its own cadence", async () => {
+    const none = { "X-Gatekeeper-Pairing": "none" };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.now();
+      await call("GET", "/sessions", { token: TOKEN });
+      vi.setSystemTime(start + 16_000);
+      await call("GET", "/sessions", { token: TOKEN, headers: none });
+      vi.setSystemTime(start + 17_000);
+      await call("GET", "/sessions", { token: TOKEN });
+      // Withheld until two minutes after the last stamp of the host that pairs by code.
+      vi.setSystemTime(start + 17_000 + IDLE - 1);
+      expect(codeIssued()).toBe(false);
+      vi.setSystemTime(start + 17_000 + IDLE + 1);
+      expect(codeIssued()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

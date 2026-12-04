@@ -58,6 +58,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// The broker's answer to a reservation: the attempt a result names, and the lease deadline.
+let reservations = 0;
+function reserved() {
+  reservations++;
+  return { attemptId: `attempt_${reservations}`, leaseExpiresAt: Date.now() + 60_000 };
+}
+type Reserved = ReturnType<typeof reserved>;
+
 // On a stoppable connection the approved statement leaves behind a comment tag
 // (sql/stop.ts); what follows the tag must still be the statement, byte for byte.
 const TAG = /^\/\* gatekeeper (req_[0-9a-f]{12} )?[0-9a-f]{12} \*\/ /;
@@ -150,7 +158,7 @@ function harness() {
       app.cards = app.cards.filter((c: Card) => c.id !== id);
     }),
     broker: {
-      executing: vi.fn(async () => true),
+      executing: vi.fn(async () => reserved()),
       result: vi.fn(async () => true),
       withdrawExecution: vi.fn(async () => true),
       checkEvaluator: vi.fn(async () => "valid"),
@@ -713,14 +721,100 @@ describe("shared manual/automatic execution authority", () => {
     app.resetAuto("Auto mode disabled");
     expect(app.autoDeferred.size).toBe(0);
   });
+  it("names the attempt it ran under in the result, and none in a decline", async () => {
+    const { app, card } = harness();
+    await app.approve(card.id);
+    const { attemptId } = await app.broker.executing.mock.results[0].value;
+    expect(app.broker.result.mock.calls[0][2]).toMatchObject({ status: "approved", attemptId });
+    const declined = harness();
+    await declined.app.reject(declined.card.id);
+    expect(declined.app.broker.result.mock.calls[0][2]).not.toHaveProperty("attemptId");
+  });
+  it("leaves alone the card a refused approval's request came back on", async () => {
+    const { app, card } = harness();
+    const gate = deferred<Reserved | null>();
+    app.broker.executing.mockReturnValue(gate.promise);
+    const pending = app.approve(card.id);
+    await vi.waitFor(() => expect(app.broker.executing).toHaveBeenCalledOnce());
+    // Dropped on a hand-over, then offered again under a fresh lease on the way back.
+    const fresh: Card = { ...card, leaseId: "lease-fresh", state: "ready" };
+    app.cards = [fresh];
+    gate.resolve(null);
+    await pending;
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.cards).toEqual([fresh]);
+  });
+  // The lease lapses while the call is in flight and the next poll claims the request again:
+  // the real claim moves the same card to the new lease.
+  it.each([
+    ["a refused reservation", "SELECT quantity FROM public.products LIMIT 10", "executing"],
+    ["a gate rejection", "DELETE FROM public.products", "result"],
+  ] as const)("sends a card re-leased during %s back to review", async (_label, sql, route) => {
+    const { app, card } = harness();
+    card.sql = sql;
+    const gate = deferred<null | false>();
+    app.broker[route].mockReturnValueOnce(gate.promise);
+    const pending = app.approve(card.id);
+    await vi.waitFor(() => expect(app.broker[route]).toHaveBeenCalledOnce());
+    app.claim({ ...card, leaseId: "lease-again", leaseExpiresAt: Date.now() + 120_000 });
+    gate.resolve(route === "executing" ? null : false);
+    await pending;
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.cards).toEqual([card]);
+    expect(card).toMatchObject({
+      state: "ready",
+      leaseId: "lease-again",
+      executionNotice: "Connection or approval authority changed",
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+  it("ends a decline only for the card it was sent for", async () => {
+    // Dropped at a hand-over, then offered again on a fresh card.
+    const dropped = harness();
+    const late = deferred<boolean>();
+    dropped.app.broker.result.mockReturnValueOnce(late.promise);
+    const declining = dropped.app.reject(dropped.card.id);
+    const fresh: Card = { ...dropped.card, leaseId: "lease-fresh", state: "ready" };
+    dropped.app.cards = [fresh];
+    late.resolve(false);
+    await declining;
+    expect(dropped.app.finish).not.toHaveBeenCalled();
+    expect(dropped.app.cards).toEqual([fresh]);
+    // Re-leased on the same card: the decline went out under the old lease, so it waits again.
+    const released = harness();
+    const refused = deferred<boolean>();
+    released.app.broker.result.mockReturnValueOnce(refused.promise);
+    const again = released.app.reject(released.card.id);
+    released.app.claim({
+      ...released.card,
+      leaseId: "lease-again",
+      leaseExpiresAt: Date.now() + 120_000,
+    });
+    refused.resolve(false);
+    await again;
+    expect(released.app.finish).not.toHaveBeenCalled();
+    expect(released.card).toMatchObject({ state: "ready", leaseId: "lease-again" });
+  });
+  it("ends nothing on a renewal answer for a card dropped meanwhile", async () => {
+    const { app, card } = harness();
+    const late = deferred<{ ok: false; state: string }>();
+    app.broker.renew.mockReturnValueOnce(late.promise);
+    const renewing = app.renew();
+    const fresh: Card = { ...card, leaseId: "lease-fresh", state: "ready" };
+    app.cards = [fresh];
+    late.resolve({ ok: false, state: "expired" });
+    await renewing;
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.cards).toEqual([fresh]);
+  });
   it("reserves synchronously so manual and automatic approval run only once", async () => {
     const { app, card } = harness();
-    const gate = deferred<boolean>();
+    const gate = deferred<Reserved>();
     app.broker.executing.mockReturnValue(gate.promise);
     const first = app.approve(card.id, false, evaluation());
     const second = app.approve(card.id);
     await vi.waitFor(() => expect(app.broker.executing).toHaveBeenCalledTimes(1));
-    gate.resolve(true);
+    gate.resolve(reserved());
     await Promise.all([first, second]);
     expect(query).toHaveBeenCalledTimes(1);
   });
@@ -729,7 +823,7 @@ describe("shared manual/automatic execution authority", () => {
     async (change) => {
       const { app, card } = harness();
       const e = evaluation();
-      const gate = deferred<boolean>();
+      const gate = deferred<Reserved>();
       app.broker.executing.mockReturnValue(gate.promise);
       const pending = app.approve(card.id, false, e);
       await vi.waitFor(() => expect(app.broker.executing).toHaveBeenCalledOnce());
@@ -740,10 +834,14 @@ describe("shared manual/automatic execution authority", () => {
       if (change === "sql") card.sql = "SELECT other FROM public.products";
       if (change === "policy") e.policy = "auto-beta-2";
       if (change === "model") Object.assign(e, { model: "jev-latest" });
-      gate.resolve(true);
+      gate.resolve(reserved());
       await pending;
       expect(query).not.toHaveBeenCalled();
-      expect(app.broker.withdrawExecution).toHaveBeenCalledWith(card.id, "lease");
+      expect(app.broker.withdrawExecution).toHaveBeenCalledWith(
+        card.id,
+        "lease",
+        expect.any(String),
+      );
       expect(card.state).toBe("ready");
     },
   );
@@ -1113,10 +1211,10 @@ describe("Auto mode queue while an approved read executes", () => {
 
   it("keeps the first approval when the next read's evaluation is aborted before its SQL", async () => {
     const { app, card, next } = twoReads();
-    const executing = deferred<boolean>();
+    const executing = deferred<Reserved>();
     const nextAnswer = deferred<AutoEvaluation>();
     app.broker.executing.mockImplementation(async (id: string) =>
-      id === card.id ? executing.promise : true,
+      id === card.id ? executing.promise : reserved(),
     );
     app.broker.evaluate.mockImplementation(async (id: string) =>
       id === next.id ? nextAnswer.promise : evaluation(),
@@ -1129,21 +1227,25 @@ describe("Auto mode queue while an approved read executes", () => {
     });
     // A human approves the next card mid-evaluation, which aborts that evaluation only.
     await app.approve(next.id);
-    executing.resolve(true);
+    executing.resolve(reserved());
     nextAnswer.resolve(evaluation());
     await pending;
     expect(
       query.mock.calls.filter((c: unknown[]) => untag(String(c[0])) === card.sql),
     ).toHaveLength(1);
-    expect(app.broker.withdrawExecution).not.toHaveBeenCalledWith(card.id, card.leaseId);
+    expect(app.broker.withdrawExecution).not.toHaveBeenCalledWith(
+      card.id,
+      card.leaseId,
+      expect.any(String),
+    );
   });
 
   it("still withdraws the first read if Auto mode is disabled before its SQL", async () => {
     const { app, card, next } = twoReads();
-    const executing = deferred<boolean>();
+    const executing = deferred<Reserved>();
     const nextAnswer = deferred<AutoEvaluation>();
     app.broker.executing.mockImplementation(async (id: string) =>
-      id === card.id ? executing.promise : true,
+      id === card.id ? executing.promise : reserved(),
     );
     app.broker.evaluate.mockImplementation(async (id: string) =>
       id === next.id ? nextAnswer.promise : evaluation(),
@@ -1155,11 +1257,15 @@ describe("Auto mode queue while an approved read executes", () => {
       expect(app.broker.evaluate).toHaveBeenCalledTimes(2);
     });
     app.resetAuto("Auto mode disabled");
-    executing.resolve(true);
+    executing.resolve(reserved());
     nextAnswer.resolve(evaluation());
     await pending;
     expect(query).not.toHaveBeenCalledWith(executed(card.sql));
-    expect(app.broker.withdrawExecution).toHaveBeenCalledWith(card.id, card.leaseId);
+    expect(app.broker.withdrawExecution).toHaveBeenCalledWith(
+      card.id,
+      card.leaseId,
+      expect.any(String),
+    );
     expect(card.state).toBe("ready");
     expect(card.autoStatus).toMatch(/^Needs review: /);
   });
@@ -1181,12 +1287,12 @@ describe("Auto mode queue while an approved read executes", () => {
         input: { dialect: "postgresql", sql: card.sql, dependencies: [] },
       });
       app.broker.evaluate.mockResolvedValue(evaluation());
-      const executing = deferred<boolean>();
+      const executing = deferred<Reserved>();
       app.broker.executing.mockReturnValue(executing.promise);
       const pending = app.evaluateNext();
       await vi.waitFor(() => expect(app.broker.executing).toHaveBeenCalledOnce());
       await vi.advanceTimersByTimeAsync(16_000);
-      executing.resolve(true);
+      executing.resolve(reserved());
       await pending;
       expect(query).toHaveBeenCalledWith(executed(card.sql));
       expect(app.broker.withdrawExecution).not.toHaveBeenCalled();

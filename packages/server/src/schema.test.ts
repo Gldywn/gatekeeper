@@ -127,6 +127,27 @@ describe("sanitizeSchema", () => {
   });
 });
 
+describe("the scope a schema was captured for", () => {
+  it("is kept whole however long, so a long connection key never reads as stale", () => {
+    const store = new RequestStore({ now: () => 1000 });
+    const connection = {
+      connectionName: "n".repeat(360),
+      databaseType: "postgresql",
+      databaseName: "d".repeat(32),
+      profileId: "p".repeat(128),
+    };
+    store.setConnection(connection);
+    const scope = connectionScopeKey(connection);
+    expect(scope.length).toBeGreaterThan(512);
+    store.setSchema({ connectionName: "n", scope, access: true, tables: [] });
+    expect(store.getSchema()?.scope).toBe(scope);
+    expect(schemaPayload(store.getSchema(), store.getConnection(), 1001)).not.toMatchObject({
+      available: false,
+    });
+    store.close();
+  });
+});
+
 describe("schema freshness in the store", () => {
   it("keeps the collection time while the plugin heartbeat bumps liveness", () => {
     const clock = { t: 1000 };

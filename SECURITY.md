@@ -271,6 +271,11 @@ security boundary. If you need the agent and the gate isolated, run them under d
 users. Hardening this into a separate
 plugin-side secret is planned for a later release.
 
+The host identity every authenticated request carries (`X-Gatekeeper-Host`) and the lease
+generation are not secrets either. Any token holder can name any host and read the current
+generation from the lease route. The host lease keeps honest hosts from claiming or executing
+at the same time; it is no boundary against a process that holds the token.
+
 ## Pairing
 
 The broker cannot distinguish its plugin from any web page the human happens to have open:
@@ -300,6 +305,14 @@ The plugin trusts whatever answers on the broker port, and the pairing page and 
 need no token: whenever no plugin has authenticated for about two minutes, a request to the
 page mints a code. Gatekeeper assumes a single-user machine where no other program takes that
 port first and no other OS user reads the page while the plugin is not connected.
+
+Only a host that pairs by code withholds the code. A host that needs no pairing says so on its
+requests (`X-Gatekeeper-Pairing: none`): it counts as paired for the agent-facing tools, but
+while it is the only host connected a request to the page can mint a code, under the same
+single use, attempt cap, guess budget and CORS rule. Two hosts that both pair by code cannot
+both pair at once: the second gets no code while the first is open. Presence is counted on the
+token, before the host identity is checked: a client that names no host, such as a plugin from
+before the host lease, counts as one that pairs by code, whatever else it sends.
 
 In a development checkout other than the repository's primary one, the server that the
 repository's project MCP configs start (`scripts/mcp-server.mjs`) runs with no broker

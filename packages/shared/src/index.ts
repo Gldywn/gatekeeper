@@ -185,6 +185,10 @@ export interface ConnectionInput {
   schema: string | null;
   readOnly: boolean;
   mode: AccessMode;
+  // Both join the scope key when set, so same-named connections of two hosts, or of two profiles
+  // of one host, never share history. Opaque: they carry no connection detail.
+  hostKind?: string;
+  profileId?: string;
 }
 
 export interface ConnectionSnapshot extends ConnectionInput {

@@ -108,7 +108,9 @@ export function sanitizeSchema(input: Record<string, unknown>, capturedAt: numbe
   const reported = typeof input.complete === "boolean" ? input.complete : null;
   return {
     connectionName: str(input.connectionName),
-    scope: str(input.scope),
+    // Kept whole, unlike display strings: it is compared with the connection's key, which no
+    // route bounds below the body size, and a cut key would read as stale forever.
+    scope: typeof input.scope === "string" ? input.scope : "",
     access,
     tables,
     excludedSchemas: access

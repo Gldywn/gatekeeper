@@ -322,6 +322,8 @@ export class Gatekeeper {
     databaseName: string;
     schema: string | null;
     readOnly: boolean;
+    hostKind?: string;
+    profileId?: string;
   } | null = null;
   private readonly cards: Card[] = [];
   // Host-side schema annotation for the approval cards; owns its own column cache
@@ -410,6 +412,11 @@ export class Gatekeeper {
   // Bumped on every activate/deactivate so an async activate() that was overtaken by a
   // demotion bails before it starts polling (a standby must never touch the broker).
   private activeGen = 0;
+  // The host lease generation this tab's queue runs under; undefined until a poll answers under
+  // one, which starts the queue: live cards, the connection, the schema.
+  private attachedGeneration?: number;
+  // Another host holds the lease: this tab keeps polling and shows the standby screen.
+  private hostStandby = false;
   private connectionState: ConnectionState = "connecting";
   // The last 2xx from the broker, 0 before the first one.
   private brokerAnsweredAt = 0;
@@ -735,15 +742,21 @@ export class Gatekeeper {
         .ready()
         .catch((err: unknown) => host.log.error(err instanceof Error ? err : String(err)));
     }
-    void this.loadInflight();
+    this.startQueue();
+    this.maybeCheckEndpoint();
+    void this.maybeShowDbNotice();
+  }
+
+  // The client is given the connection before anything can start its first lease call, which
+  // carries it; the live cards and the schema follow the first answer under a lease (attach).
+  private startQueue(): void {
+    this.attachedGeneration = undefined;
+    this.hostStandby = false;
+    void this.reportConnection();
     void this.poll();
     void this.refreshRecent();
     void this.pollRoster(++this.pollGeneration);
-    void this.reportConnection();
-    void this.reportSchema();
     this.startTimers();
-    this.maybeCheckEndpoint();
-    void this.maybeShowDbNotice();
   }
 
   // Lost the election (another tab owns the slot): stop every broker-touching loop and
@@ -987,6 +1000,8 @@ export class Gatekeeper {
       databaseName: conn.databaseName,
       schema: conn.defaultSchema ?? null,
       readOnly: conn.readOnlyMode,
+      ...(conn.hostKind ? { hostKind: conn.hostKind } : {}),
+      ...(conn.profileId ? { profileId: conn.profileId } : {}),
     };
   }
 
@@ -1128,6 +1143,8 @@ export class Gatekeeper {
       connectionName: conn.connectionName,
       databaseType: conn.databaseType,
       databaseName: conn.databaseName,
+      hostKind: conn.hostKind || undefined,
+      profileId: conn.profileId || undefined,
     });
     // SAFETY-CRITICAL: also key the switch on Beekeeper's stable connection id, so an
     // armed mode never carries across two connections that share name+engine+database
@@ -1310,7 +1327,9 @@ export class Gatekeeper {
   // Push the structural schema for get_schema when the human has schema access on, or an
   // explicit "off" so a switched-away or opted-out connection never serves a stale schema.
   private async reportSchema(): Promise<void> {
-    if (!this.conn) {
+    // Before the queue runs under a lease there is nothing to post to; attaching reports it.
+    const generation = this.attachedGeneration;
+    if (!this.conn || generation === undefined) {
       return;
     }
     const scope = this.connScopeKey() ?? "";
@@ -1321,16 +1340,17 @@ export class Gatekeeper {
       const payload = on
         ? await collectSchema(name, scope, this.conn.databaseType)
         : { connectionName: name, scope, access: false, tables: [], excludedSchemas: [] };
-      // Re-validate after the slow collect: a switch, a toggle flip or a newer report since
-      // must not post a wrong-database, unconsented or superseded schema.
+      // Re-validate after the slow collect: a switch, a toggle flip, a newer report or another
+      // lease since must not post a wrong-database, unconsented or superseded schema.
       if (
         seq !== this.schemaReportSeq ||
         (this.connScopeKey() ?? "") !== scope ||
-        this.settingsStore.get().schemaAccess !== on
+        this.settingsStore.get().schemaAccess !== on ||
+        generation !== this.attachedGeneration
       ) {
         return;
       }
-      await this.broker.postSchema(payload);
+      await this.broker.postSchema(payload, generation);
     } catch (err) {
       host.log.error(err instanceof Error ? err : String(err));
     }
@@ -1502,13 +1522,7 @@ export class Gatekeeper {
       this.polling = true;
       this.resetCheck();
       this.renderShell();
-      void this.loadInflight();
-      void this.poll();
-      void this.refreshRecent();
-      void this.pollRoster(++this.pollGeneration);
-      void this.reportConnection();
-      void this.reportSchema();
-      this.startTimers();
+      this.startQueue();
       this.maybeCheckEndpoint();
     };
     this.root
@@ -1601,6 +1615,8 @@ export class Gatekeeper {
   private renderShell(): void {
     // The fresh markup opens on the Queue with nothing selected, whatever the last shell showed.
     this.tab = "queue";
+    // Its agents strip is empty: the roster must draw again even if it has not changed.
+    this.rosterSig = "";
     this.resetInbox();
     this.stripObserver?.disconnect();
     this.releaseShell();
@@ -3194,6 +3210,15 @@ export class Gatekeeper {
       // The broker stamps every authenticated answer, its errors included, so each one is
       // current; one without the header is not from a Gatekeeper that reports its version.
       this.setServerHeader(res.serverIdentity);
+      // Before the status: a standby answer carries no proposal and hands nothing to a human.
+      if (res.standby) {
+        this.enterHostStandby();
+        this.pollFailures = 0;
+        return;
+      }
+      if (res.generation !== undefined && res.generation !== this.attachedGeneration) {
+        this.attach(res.generation);
+      }
       // Only a 2xx is an answer: an error status still counts as connected below, but the
       // popover's "Last answer" age keeps growing.
       if (res.status >= 200 && res.status < 300) {
@@ -3235,6 +3260,56 @@ export class Gatekeeper {
         this.pollTimer = window.setTimeout(() => void this.poll(), claimed || again ? 0 : POLL_MS);
       }
     }
+  }
+
+  // The first answer under a lease generation starts the queue as a fresh start does. Another
+  // generation than the one held before means another host held the lease meanwhile: what was
+  // armed then is gone before any proposal of this one is shown.
+  private attach(generation: number): void {
+    if (this.attachedGeneration !== undefined) this.releaseAuthority();
+    this.attachedGeneration = generation;
+    if (this.hostStandby) {
+      this.hostStandby = false;
+      this.renderShell();
+      void this.refreshRecent();
+    }
+    void this.loadInflight();
+    void this.reportConnection();
+    void this.reportSchema();
+  }
+
+  // Not a tab demotion: this tab keeps polling and takes the lease back once it is free.
+  private enterHostStandby(): void {
+    this.attachedGeneration = undefined;
+    if (this.hostStandby) return;
+    this.hostStandby = true;
+    this.releaseAuthority();
+    this.renderHostStandby();
+  }
+
+  // Disarms the mode and Auto mode, and drops every card whose SQL was not dispatched: their
+  // leases are gone. A running card stays with approve(), which records how it ended.
+  private releaseAuthority(): void {
+    for (const card of [...this.cards]) {
+      if (card.state !== "executing" && card.state !== "posting") this.drop(card.id);
+    }
+    // A Write or Destructive confirmation still open would arm the new tenure on its click.
+    this.confirmModal.cancel();
+    this.resetAuto("Tab ownership changed");
+    this.mode = "read";
+    this.renderModeSurfaces();
+  }
+
+  private renderHostStandby(): void {
+    this.releaseShell();
+    this.root.innerHTML = `
+      <div class="standby">
+        <div class="standby-card">
+          <span class="standby-ico">${copyIcon}</span>
+          <h1>Open somewhere else</h1>
+          <p>Only one Gatekeeper can approve at a time. This one takes over when the other closes.</p>
+        </div>
+      </div>`;
   }
 
   // Re-poll (and refresh the roster) right now instead of waiting out the
@@ -3513,13 +3588,11 @@ export class Gatekeeper {
       const leaseId = card.leaseId;
       try {
         const res = await this.broker.renew(card.id, leaseId);
-        if (card.leaseId !== leaseId) continue;
+        // Re-claimed under a fresh lease while this call was in flight, it lives on; dropped, the
+        // request id may already be on a fresh card, which this answer is not about.
+        if (!this.holds(card, leaseId)) continue;
         if (res.ok) {
           card.leaseExpiresAt = res.leaseExpiresAt;
-          continue;
-        }
-        // Re-claimed under a fresh lease while this call was in flight: it lives on.
-        if (card.leaseId !== leaseId) {
           continue;
         }
         this.resolveLostLease(card, res.state);
@@ -3806,7 +3879,11 @@ export class Gatekeeper {
         reason,
         declinedBy: "gate",
       });
-      this.finish(id, "rejected", "blocked", { reason, declinedBy: "gate", recorded });
+      if (this.holds(card, lease)) {
+        this.finish(id, "rejected", "blocked", { reason, declinedBy: "gate", recorded });
+      } else {
+        this.reviewCard(card, "Connection or approval authority changed", Boolean(evaluation));
+      }
       return;
     }
     // Second gate: an opt-out double-confirmation before a write or destructive runs.
@@ -3860,7 +3937,8 @@ export class Gatekeeper {
     const access = verdict.class === "unknown" ? "destructive" : verdict.class;
     const attemptId = await this.postExecuting(card, access, sql);
     if (!attemptId) {
-      this.finish(id, "failed", "lease lost");
+      if (this.holds(card, lease)) this.finish(id, "failed", "lease lost");
+      else this.reviewCard(card, "Connection or approval authority changed", Boolean(evaluation));
       return;
     }
     // Final anti-race guard: the connection poll is throttled, so a switch during the
@@ -4082,6 +4160,7 @@ export class Gatekeeper {
     // read as the reason, which the human never gave. The hints come from the SQL text alone.
     const hints = card.loadResult?.heavy ? planLoad(card.sql, this.databaseType).hints : [];
     const sent = agentMessage(custom, hints);
+    const lease = card.leaseId;
     this.setCardState(id, "rejecting");
     const recorded = await this.postResult(card, {
       status: "rejected",
@@ -4090,6 +4169,12 @@ export class Gatekeeper {
       // Lets both lists tell your words apart from load check hints sent alone.
       ...(custom ? { reasonTyped: true } : {}),
     });
+    // Re-leased meanwhile, the decline went out under the old lease and was refused: the card
+    // waits for a decision again. Dropped, it is no longer this tab's to end.
+    if (!this.holds(card, lease)) {
+      if (this.cards.includes(card)) this.setCardState(id, "ready");
+      return;
+    }
     this.finish(id, "rejected", "declined", {
       reason: custom || undefined,
       declinedBy: "human",
@@ -4218,6 +4303,8 @@ export class Gatekeeper {
       }
       return await this.broker.result(card.id, card.leaseId, {
         ...body,
+        // The outcome of a run settles only the reservation it ran under.
+        ...(card.run ? { attemptId: card.run.attemptId } : {}),
         autoHold: this.autoHold(card),
         sensitivity: card.decisionSensitivity.value,
         heavy: this.flagHeavy(card),
@@ -4226,6 +4313,12 @@ export class Gatekeeper {
       host.log.error(err instanceof Error ? err : String(err));
       return false;
     }
+  }
+
+  // After an await, the same request id can be on a fresh card under a fresh lease (dropped on a
+  // hand-over, offered again on the way back): an ending decided for the old one is not for it.
+  private holds(card: Card, lease: string): boolean {
+    return this.cards.includes(card) && card.leaseId === lease;
   }
 
   private drop(id: string): void {
@@ -4271,8 +4364,15 @@ export class Gatekeeper {
     // HistItem.note, so nothing here is hardcoded.
     const displayNote = reason?.trim() || note;
     const generation = this.connGeneration;
+    const lease = card.leaseId;
     const commit = () => {
       if (generation !== this.connGeneration || !this.cards.includes(card)) return;
+      // Claimed again during the exit, under a new lease: this ending was not for it.
+      if (card.leaseId !== lease) {
+        card.state = "ready";
+        this.renderQueue(id);
+        return;
+      }
       const item: HistItem = {
         id,
         status,

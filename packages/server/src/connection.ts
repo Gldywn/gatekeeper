@@ -9,15 +9,31 @@ export type { ConnectionSnapshot };
 // fetch rejects) and won't occur inside a name, engine, or database.
 export const SCOPE_SEP = "\u001f";
 
-// Two connections sharing a display name but pointing at different engines/databases
-// must never share state, so scoping joins name + engine + database (plain and
-// debuggable, never a hash). Kept byte-identical to packages/plugin/src/net/scope.ts.
+const HOST_KIND = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const PROFILE_ID = /^[\x21-\x7e]{1,128}$/;
+
+// Name + engine + database, plain and never hashed, so same-named connections never share state.
+// A host kind or profile adds two segments; without them a key keeps the bytes stored before.
+// Kept byte-identical to packages/plugin/src/net/scope.ts.
 export function connectionScopeKey(c: {
   connectionName: string;
   databaseType: string;
   databaseName: string;
+  hostKind?: string;
+  profileId?: string;
 }): string {
-  return [c.connectionName, c.databaseType, c.databaseName].join(SCOPE_SEP);
+  const host = c.hostKind || c.profileId ? [c.hostKind ?? "", c.profileId ?? ""] : [];
+  return [c.connectionName, c.databaseType, c.databaseName, ...host].join(SCOPE_SEP);
+}
+
+// Refused rather than dropped: the host would claim under five segments while the server
+// stamps three, an empty queue with no error.
+export function scopeFieldsValid(input: Record<string, unknown>): boolean {
+  const { hostKind, profileId } = input;
+  return (
+    (hostKind === undefined || (typeof hostKind === "string" && HOST_KIND.test(hostKind))) &&
+    (profileId === undefined || (typeof profileId === "string" && PROFILE_ID.test(profileId)))
+  );
 }
 
 function str(value: unknown): string {
@@ -42,6 +58,8 @@ export function sanitizeConnection(
     schema: input.schema == null ? null : str(input.schema),
     readOnly: input.readOnly === true,
     mode: mode(input.mode),
+    ...(str(input.hostKind) ? { hostKind: str(input.hostKind) } : {}),
+    ...(str(input.profileId) ? { profileId: str(input.profileId) } : {}),
     capturedAt,
   };
 }

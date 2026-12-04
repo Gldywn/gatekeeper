@@ -27,6 +27,7 @@ interface Row {
   paired_at: number | null;
   budget: number;
   budget_at: number;
+  seen_at: number | null;
 }
 
 // budget_at 0 means the bucket was never touched, and the elapsed-since-epoch that
@@ -38,6 +39,7 @@ const EMPTY: Row = {
   paired_at: null,
   budget: 0,
   budget_at: 0,
+  seen_at: null,
 };
 
 function read(ctx: StoreContext): Row {
@@ -60,12 +62,23 @@ function sameCode(stored: string, submitted: string): boolean {
 
 /** The last time a token holder proved itself to the broker; null if none ever has. */
 export function pairedAt(ctx: StoreContext): number | null {
-  return read(ctx).paired_at;
+  const { paired_at, seen_at } = read(ctx);
+  return paired_at === null || seen_at === null
+    ? (paired_at ?? seen_at)
+    : Math.max(paired_at, seen_at);
 }
 
+/** A host that pairs by code is present: no code is issued while it stays so. */
 export function markPaired(ctx: StoreContext): void {
   ensureRow(ctx);
-  ctx.db.prepare("UPDATE pairing SET paired_at = ? WHERE id = 1").run(ctx.now());
+  const now = ctx.now();
+  ctx.db.prepare("UPDATE pairing SET paired_at = ?, seen_at = ? WHERE id = 1").run(now, now);
+}
+
+/** A host that needs no pairing is present: it counts as paired, and withholds no code. */
+export function markSeen(ctx: StoreContext): void {
+  ensureRow(ctx);
+  ctx.db.prepare("UPDATE pairing SET seen_at = ? WHERE id = 1").run(ctx.now());
 }
 
 // Mint-or-reuse, so the code a human is halfway through typing survives a second

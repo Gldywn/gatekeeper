@@ -26,6 +26,7 @@ const seeded = keptResults();
 let archive: ResultArchive | undefined;
 // As the server keeps it: a heavy flag posted with /executing survives a /result without one.
 const heavy = new Set<string>();
+let attempts = 0;
 
 function trail(): ActivityEntry[] {
   if (!feed) feed = activity();
@@ -168,13 +169,22 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
     return payload ? json({ payload }) : json({ error: "not found" }, 404);
   }
   if (method === "GET" && path === "/pair/status") return json({ ok: true });
+  // The only host here: it always holds the lease.
+  if (method === "POST" && path === "/host/lease") {
+    return json({ held: true, generation: 1, expiresAt: Date.now() + 30_000 });
+  }
   if (method === "POST" && path === "/lease/renew") {
     return json({ leaseExpiresAt: Date.now() + 30_000 });
   }
   if (method === "POST" && path === "/executing") {
     approvals.set(body.id, { approval: body.approval, sensitivity: body.sensitivity });
     if (body.heavy === true) heavy.add(body.id);
-    return json({ ok: true });
+    attempts++;
+    return json({
+      ok: true,
+      attemptId: `attempt_${attempts}`,
+      leaseExpiresAt: Date.now() + 30_000,
+    });
   }
   if (method === "POST" && path === "/execution/withdraw") {
     approvals.delete(body.id);
