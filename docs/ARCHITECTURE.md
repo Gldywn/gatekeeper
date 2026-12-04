@@ -162,8 +162,8 @@ and the process that runs SQL are separate. Neither can adopt an API shaped by o
 operation to the SDK call the core used to make, and the reference implementation for a host
 that can only run SQL (`src/host/sql.ts`) is shared with the preview. A new host implements
 the contract without touching the core. The contract's known limits (who decides whether Stop
-is offered, what an attempt is bound to, name-keyed rows) are listed in the reference; lifting
-the first two needs the broker to issue the attempt, which is a server change.
+is offered, what an attempt is bound to, name-keyed rows) are listed in the reference. Binding an
+attempt to a connection needs the broker to issue it, which is a server change.
 
 ## Durability
 
