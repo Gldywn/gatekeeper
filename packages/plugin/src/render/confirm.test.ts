@@ -258,11 +258,19 @@ describe("ConfirmModal", () => {
     on.keydown(enter);
     on.click(click);
     expect(onConfirm).toHaveBeenCalledOnce();
+    // Typing unlocks the button, which then confirms on its own.
+    open("prod");
+    go.disabled = true;
+    input.value = "prod";
+    on.input({ target: { closest: () => input } });
+    expect(go.disabled).toBe(false);
+    on.click(click);
+    expect(onConfirm).toHaveBeenCalledTimes(2);
     open("");
     input.value = "";
     on.keydown(enter);
     on.click(click);
-    expect(onConfirm).toHaveBeenCalledOnce();
+    expect(onConfirm).toHaveBeenCalledTimes(2);
     expect(modal.isOpen).toBe(true);
   });
 });
