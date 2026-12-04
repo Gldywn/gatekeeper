@@ -11,6 +11,7 @@ import {
   popX,
   runningActions,
   sensitiveLegend,
+  sqlBody,
   UNTRACED_NOTE,
 } from "./queue";
 
@@ -287,6 +288,28 @@ describe("render/queue", () => {
       cardHtml(ready("q15", hidden), "sqlserver", noDrafts),
     )?.[1];
     expect(body).toBe(hidden);
+  });
+
+  // Padding must not push what runs out of the confirm's box: two or more blank lines in a row
+  // show as one marked line, on the card and in the confirm; the copy keeps the text as sent.
+  it("marks a run of blank lines in a statement no parser read", () => {
+    const shown = (sql: string) => sqlBody(sql, true);
+    expect(shown("SELECT 1\n\n\n\nKILL 52")).toBe("SELECT 1\n[3 blank lines]\nKILL 52");
+    expect(shown("\n \n\t\nSELECT 1")).toBe("[3 blank lines]\nSELECT 1");
+    expect(shown("SELECT 1\n\n\n")).toBe("SELECT 1\n[2 blank lines]\n");
+    expect(shown("SELECT 1\r\n\r\n\r\nKILL 52")).toBe("SELECT 1\r\n[2 blank lines]\nKILL 52");
+    // One blank line, and a final line break, stay as written.
+    expect(shown("SELECT 1\n  \nFROM t\n")).toBe("SELECT 1\n  \nFROM t\n");
+    // A parsed statement is formatted as before.
+    expect(sqlBody("SELECT 1\n\n\n\nFROM t", false)).not.toContain("blank lines");
+    const sql = `SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52`;
+    const card = cardHtml(ready("q16", sql), "postgresql", noDrafts);
+    expect(card).toContain("FROM t\n[299 blank lines]\nKILL 52");
+    expect(card).toContain(`data-copy-sql="SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52"`);
+    const modal = { tone: "destructive", heading: "", body: "", sql, confirmLabel: "" } as const;
+    expect(confirmHtml({ ...modal, verbatim: true, onConfirm: () => {} })).toContain(
+      "[299 blank lines]",
+    );
   });
 });
 

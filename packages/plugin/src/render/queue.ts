@@ -93,8 +93,32 @@ export function cardGate(
 // would reflow SQL Server's [a  b] or colour a statement after '\' as part of a string.
 export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | null): string {
   return verbatim
-    ? escapeHtml(visibleControls(sql))
+    ? escapeHtml(markBlankRuns(visibleControls(sql)))
     : highlight(formatSql(sql), marks?.pii, marks?.client);
+}
+
+// Display only: two or more blank lines in a row become one marked line, so padding cannot push
+// what runs out of the visible box. A single blank line and a final line break stay as written.
+function markBlankRuns(text: string): string {
+  const lines = text.split("\n");
+  const ending = lines.length > 1 && lines[lines.length - 1] === "" ? lines.pop() : undefined;
+  const out: string[] = [];
+  let blank: string[] = [];
+  const flush = () => {
+    out.push(...(blank.length > 1 ? [`[${blank.length} blank lines]`] : blank));
+    blank = [];
+  };
+  for (const line of lines) {
+    if (line.trim()) {
+      flush();
+      out.push(line);
+    } else {
+      blank.push(line);
+    }
+  }
+  flush();
+  if (ending !== undefined) out.push(ending);
+  return out.join("\n");
 }
 
 // Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would

@@ -211,8 +211,11 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
   Unknown badge and one standing note in the analysis-limit box: "Gatekeeper cannot read this
   statement. Its tables, sensitive data and load were not checked. Waiting for your review." Its
   Approve opens the run confirm titled "Run this statement?", with the database name to type,
-  in every mode. Its SQL shows as written, never reflowed, on the card and in the confirm. A row
-  marks it with the shield and question mark, titled Unknown, where Write's pencil would be.
+  in every mode. Its SQL shows as written, never reflowed or coloured, on the card and in the
+  confirm, except that two or more blank lines in a row show as one marked line, "[300 blank
+  lines]", so padding cannot push what runs out of view (operator decision, 2026-12-04). The copy
+  keeps the text as sent. A row marks it with the shield and question mark, titled Unknown, where
+  Write's pencil would be.
 - **Heavy query**: the load check is a second assessment, never the operation's class. Its badge
   follows Write or Destructive on the intent line (alone on a read), solid amber with its ink
   and a gauge where the class badges are tinted, so it leads the line without reading as a
