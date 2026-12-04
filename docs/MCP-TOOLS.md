@@ -33,8 +33,9 @@ with `GATEKEEPER_BROKER_PORT=off` has no broker, so every call fails with `ISOLA
 - `get_connection_info()` -> snapshot. Non-sensitive context about the connected database
   (dialect, database, schema, read-only, the human's armed mode, captured-at), and
   `approvalHost`, the name the active host declares (`Beekeeper Studio` for the plugin), absent
-  when no host is active. It returns `{ connected: false }` while no plugin has reported a
-  connection. Never includes host, user, or credentials; informational only.
+  when no host is active. It returns `{ connected: false }` until a plugin first connects. The
+  agent then tells its user to open the plugin and keeps waiting. Never includes host, user, or
+  credentials; informational only.
 - `get_schema({ schema?, tables? })` -> structure. The connected database's schemas, tables,
   and columns (with types and keys), plus its `databaseType`, database and default schema, so
   the agent can write valid SQL. Never returns row data, default values, view/function bodies,

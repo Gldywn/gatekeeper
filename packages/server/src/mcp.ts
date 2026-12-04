@@ -352,7 +352,7 @@ export function createMcpServer(
     {
       title: "Get non-sensitive context about the connected database",
       description:
-        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and when it was captured. approvalHost is where the human approves, so tell them to look there. A connected: false means no approval can arrive, which is the one reason to stop waiting and tell your user. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
+        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and when it was captured. approvalHost is where the human approves, so tell them to look there. A connected: false means no plugin has connected yet, so tell your user to open it and keep waiting until your request reaches a terminal state. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
       inputSchema: {},
     },
     async () => {

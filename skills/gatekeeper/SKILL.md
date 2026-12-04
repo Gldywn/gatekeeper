@@ -99,7 +99,7 @@ Avoid the `Label: detail` shape (`Analytics: …`, `Note: …`) in the intent, t
 - `get_query_result({ request_id, wait_ms? })`: read one query's outcome (rows if approved). With `wait_ms` (25000 max) it waits, bounded, for a decision. If it comes back `pending`, `leased`, or `executing`, call it again. Never treat a non-terminal return as an answer.
 - `cancel_query({ request_id })`: withdraw a proposal of this session that is still `pending` or `leased`. Once it is `executing`, only the human can ask to stop it.
 - `get_schema({ schema?, tables? })`: the connected database's structure (schemas, tables, columns with types, primary and foreign keys) and its `databaseType`, so you can write valid SQL without a probing round trip. No row data, and no human approval needed. Available only when the human has turned on Schema access. On a large database a call without arguments returns `mode: "index"`, table names with column counts only: call it again with the `tables` you need (exact, unqualified names, with `schema` passed separately) to read their columns. `hint` says when tables did not fit or were not found. `complete: false` (or `null`, unknown) or a table marked `incomplete` means part of the tables or columns could not be read, so a name missing there is not proof it does not exist; keys are best effort. The structure is as of `collectedAt`: a table created since (a migration run outside Beekeeper, or a statement you just got approved) can be missing until the plugin collects again, so after a schema change confirm with an introspection query instead of concluding the table is absent. Read it once and reuse it, and read it again when the connection changes under you.
-- `get_connection_info()`: non-sensitive context about the connected database (dialect, database name, default schema, read-only, the human's armed mode), or `connected: false` when no plugin has reported a connection. Never host, user, or credentials. Informational only.
+- `get_connection_info()`: non-sensitive context about the connected database (dialect, database name, default schema, read-only, the human's armed mode), or `connected: false` when no plugin has connected yet. Never host, user, or credentials. Informational only.
 - `run_query({ sql, intent })`: submit plus a single bounded wait, for a quick one-off. It waits at most 25 seconds and then returns whatever state it is in, **which may still be `pending`**. Prefer `submit_query` plus the waiting patterns above, especially when you want more than one query in flight.
 
 ## Read results promptly
@@ -110,9 +110,9 @@ The plugin also caps how many rows reach you, by count and by bytes, so a bulk r
 
 An approved write returns no rows: read `affectedRows` for how many it changed. Treat a missing `affectedRows` as unknown, not as zero, and when you need certainty there, propose a read that checks the change.
 
-## When to keep waiting, and the one time to stop
+## Keep waiting, even when no plugin is connected
 
-Keep rolling waits going for as long as the proposal can live. Slowness is never a no, and the one thing that justifies pausing to tell the user is a dead channel, not a slow human. If `get_connection_info` reports `connected: false`, no plugin has reported a connection and no approval can arrive. Say that plainly and let the user open the plugin, instead of spinning. Do not confuse it with a human who is merely taking their time; for that one, you keep waiting.
+Keep rolling waits going for as long as the proposal can live. Slowness is never a no. If `get_connection_info` reports `connected: false`, no plugin has connected yet. Tell your user once to open Beekeeper and the Gatekeeper tab, then keep collecting until the request reaches a terminal state. A request nobody approves expires on its own.
 
 ## Modes: reads by default, writes are human-armed
 

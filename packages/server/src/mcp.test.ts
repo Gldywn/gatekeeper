@@ -134,9 +134,9 @@ describe("tool descriptions", () => {
     );
   });
 
-  it("points at the dead-channel exit from the wait loop", () => {
+  it("keeps the agent waiting when no plugin has connected", () => {
     expect(describeOf("get_connection_info")).toContain(
-      "A connected: false means no approval can arrive",
+      "A connected: false means no plugin has connected yet, so tell your user to open it and keep waiting",
     );
   });
 });
