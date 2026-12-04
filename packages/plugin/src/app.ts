@@ -1,17 +1,3 @@
-import type { ConnectionInfo, JsonValue, RunQueryResult } from "@beekeeperstudio/plugin";
-import {
-  addNotificationListener,
-  appStorage,
-  broadcast,
-  clipboard,
-  getColumns,
-  getConnectionInfo,
-  getTableIndexes,
-  log,
-  openExternal,
-  runQuery,
-  setTabTitle,
-} from "@beekeeperstudio/plugin";
 import type {
   AutoEvaluation,
   AutoHold,
@@ -19,9 +5,10 @@ import type {
   DeclinedBy,
   SensitivityRecord,
 } from "@gatekeeper/shared";
+import { host } from "#host";
 import { enter, type Loop, pulse, reveal } from "./anim";
 import { SchemaAnnotator } from "./annotate";
-import { ResultArchive } from "./archive";
+import { protectedKeys, ResultArchive } from "./archive";
 import { canEncrypt } from "./archive-availability";
 import {
   type ActiveEvaluator,
@@ -42,6 +29,7 @@ import {
   recipient,
   settingsFor,
 } from "./evaluator";
+import type { ConnectionInfo, HostBroker, HostExecution } from "./host/contract";
 import { capitalize, clock, countsLabel, escapeHtml, relAge } from "./html";
 import {
   agentBadge,
@@ -65,7 +53,7 @@ import {
   xIcon,
 } from "./icons";
 import { takeOver } from "./modal";
-import { BrokerClient, EvaluatorFailure } from "./net/broker";
+import { EvaluatorFailure } from "./net/broker";
 import { connectionScopeKey } from "./net/scope";
 import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
 import { overlayScroll } from "./overlay-scroll";
@@ -105,7 +93,7 @@ import {
 import { type LayerState, readOnlyView } from "./render/readonly";
 import { presence } from "./render/roster";
 import { versionDockHtml, versionDockTitle, versionGroupHtml } from "./render/version";
-import { capResult, type Field, type HistResult } from "./result";
+import { capResult, type HistResult } from "./result";
 import { collectSchema } from "./schema-collect";
 import { filterSchema, type Settings, SettingsStore } from "./settings";
 import { AUTO_THRESHOLDS, currentEvaluation, validEvaluation } from "./sql/auto";
@@ -117,18 +105,14 @@ import { statementReceipt } from "./sql/inspect";
 import { agentMessage, checkLoad, type LoadResult, planLoad } from "./sql/load";
 import { modeRank, type RiskMode } from "./sql/mode";
 import { textSchema } from "./sql/output";
-import { type EndpointReadOnly, hasProbe, probeReadOnly, runErrorText } from "./sql/readonly-probe";
-import { recordedSensitivity } from "./sql/schema";
 import {
-  newStopToken,
-  readStop,
-  type StopEngine,
-  type StopOutcome,
-  stopNote,
-  stopStatement,
-  stopTag,
-  stopUnavailable,
-} from "./sql/stop";
+  type EndpointReadOnly,
+  hasProbe,
+  type ProbeOutcome,
+  runErrorText,
+} from "./sql/readonly-probe";
+import { recordedSensitivity } from "./sql/schema";
+import { type StopOutcome, stopNote, stopUnavailable } from "./sql/stop";
 import type {
   Card,
   CardState,
@@ -143,7 +127,6 @@ import type {
 import {
   fetchLatestRelease,
   parseServerIdentity,
-  SERVER_IDENTITY_HEADER,
   type VersionStatus,
   versionStatus,
 } from "./version";
@@ -152,7 +135,6 @@ import { DetailView } from "./views/detail";
 import { ExportDialog } from "./views/export";
 import { DETECTION_TOGGLES, exampleChip, SettingsView } from "./views/settings";
 
-const BROKER_URL = "http://localhost:9999";
 const POLL_MS = 1000;
 // Requests one poll reports as left to a human; the rest ride the next. The broker takes more.
 const ATTENTION_MAX = 64;
@@ -185,7 +167,6 @@ const fieldId = (missing: string): string =>
 const SCHEMA_HEARTBEAT_MS = 60_000;
 // Coalesce a burst of DDL (tablesChanged) notifications into a single re-collection.
 const SCHEMA_DEBOUNCE_MS = 2000;
-const TOKEN_KEY = "gatekeeper.token";
 const ROSTER_POLL_MS = 2000;
 // The human starts their agent while looking at the no-broker screen, so re-probe
 // on this cadence and move them on to pairing by themselves.
@@ -239,32 +220,6 @@ interface Finished {
   // The exact rejection text the agent received, and whether the load check sent it.
   sent?: string;
   autoDenied?: boolean;
-}
-
-// The host sends affectedRows on every result (Beekeeper >= 5.4) but the SDK type does not
-// declare it, so read it defensively: an absent count must stay absent rather than become a
-// fabricated zero the agent would read as "changed nothing".
-function affectedRowsOf(result: unknown): number | undefined {
-  const value = (result as { affectedRows?: unknown } | undefined)?.affectedRows;
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-async function runApprovedQuery(
-  sql: string,
-): Promise<{ rows: Record<string, unknown>[]; fields: Field[]; affectedRows?: number }> {
-  const result: RunQueryResult = await runQuery(sql);
-  // runQuery resolves (never throws) with an `error` field when the engine
-  // rejects the query or the connection is down; surface it as a failure so the
-  // agent gets "failed + reason", not a silent empty result.
-  if (result.error) {
-    throw new Error(runErrorText(result.error));
-  }
-  const first = result.results[0];
-  return {
-    rows: first?.rows ?? [],
-    fields: (first?.fields ?? []).map((f) => ({ name: f.name })),
-    affectedRows: affectedRowsOf(first),
-  };
 }
 
 // A quick-menu switch row: the setting name and its live, persisted toggle.
@@ -323,7 +278,7 @@ function layerGlyph(state: LayerState): string {
 }
 
 export class Gatekeeper {
-  private token: string | null = null;
+  private paired = false;
   private connectionName = "";
   private databaseType = "postgresql";
   // Ephemeral armed access mode: in-memory only, never persisted. Resets to "read"
@@ -360,7 +315,7 @@ export class Gatekeeper {
   // the key itself.
   private keySaved = false;
   private conn: {
-    id: number;
+    id: ConnectionInfo["id"];
     connectionName: string;
     databaseType: string;
     databaseName: string;
@@ -371,14 +326,9 @@ export class Gatekeeper {
   // Host-side schema annotation for the approval cards; owns its own column cache
   // and reads connGeneration through a getter so a mid-fetch switch invalidates it.
   private readonly annotator = new SchemaAnnotator({
-    getColumns,
-    getMetadata: async (sql) => {
-      const result = await runQuery(sql);
-      if (result.error) throw new Error("Metadata query failed");
-      return result.results[0]?.rows ?? [];
-    },
-    // Resolved on call: Beekeeper before 5.5 has no getTableIndexes.
-    getIndexes: (table, schema) => getTableIndexes(table, schema),
+    getColumns: (table, schema) => host.schema.columns({ table, schema }),
+    catalog: host.catalog,
+    getIndexes: (table, schema) => host.schema.indexes({ table, schema }),
     databaseType: () => this.databaseType,
     defaultSchema: () => this.conn?.schema ?? undefined,
     generation: () => this.connGeneration,
@@ -397,7 +347,7 @@ export class Gatekeeper {
   private recentAt = 0;
   private recentLoading = false;
   private recentAgain = false;
-  private readonly archive = new ResultArchive();
+  private readonly archive = new ResultArchive(protectedKeys(host.storage));
   private roster: SessionRoster[] = [];
   private rosterSig = "";
   private rosterLoops: Loop[] = [];
@@ -469,7 +419,8 @@ export class Gatekeeper {
   private latestRelease: string | null = null;
   private latestChecked = false;
   private readonly root: HTMLElement;
-  private readonly broker = new BrokerClient({ baseUrl: BROKER_URL, tokenKey: TOKEN_KEY });
+  private readonly broker: HostBroker = host.broker;
+  private readonly execution: HostExecution = host.execution;
   private readonly settingsStore = new SettingsStore();
   private readonly detailView: DetailView;
   private readonly activityView: ActivityView;
@@ -699,13 +650,13 @@ export class Gatekeeper {
 
   async start(): Promise<void> {
     try {
-      this.starred = (await appStorage.getItem<boolean>(STARRED_KEY)) === true;
+      this.starred = (await host.storage.get<boolean>({ key: STARRED_KEY })) === true;
     } catch {
       this.starred = false;
     }
     // No stored choice is today's TypeSafe default; a damaged or unreadable one is no choice.
     try {
-      const raw = await appStorage.getItem<unknown>(EVALUATOR_STORAGE, { encrypted: true });
+      const raw = await host.storage.get<unknown>({ key: EVALUATOR_STORAGE, secret: true });
       this.evaluator = raw === null ? DEFAULT_SETTINGS : parseSettings(raw);
     } catch {
       this.evaluator = undefined;
@@ -713,7 +664,7 @@ export class Gatekeeper {
     try {
       const slot = this.evaluator && keySlot(this.evaluator);
       this.keySaved = Boolean(
-        slot && (await appStorage.getItem<string>(slot, { encrypted: true })),
+        slot && (await host.storage.get<string>({ key: slot, secret: true })),
       );
     } catch {
       this.keySaved = false;
@@ -722,8 +673,9 @@ export class Gatekeeper {
     // the broker, the rest sit inert, so several open tabs never double-poll or race.
     this.single = new SingleInstance(
       {
-        post: (m) => broadcast.post(m as unknown as JsonValue),
-        subscribe: (h) => broadcast.on((m) => h(m as unknown as SingleInstanceWire)),
+        post: (m) => host.broadcast.post({ message: m }),
+        subscribe: (h) =>
+          host.on("broadcast.message", ({ message }) => h(message as SingleInstanceWire)),
         now: () => Date.now(),
         onActive: () => void this.activate(),
         onStandby: () => this.deactivate(),
@@ -737,9 +689,9 @@ export class Gatekeeper {
   private async activate(): Promise<void> {
     const gen = ++this.activeGen;
     void this.checkLatestRelease();
-    this.token = await this.broker.loadToken();
+    this.paired = await this.broker.paired();
     try {
-      const connection = await getConnectionInfo();
+      const connection = await host.connection.get();
       if (gen !== this.activeGen) return;
       this.applyConnection(connection);
       this.lastConnCheck = Date.now();
@@ -751,7 +703,7 @@ export class Gatekeeper {
     if (gen !== this.activeGen) {
       return;
     }
-    if (!this.token) {
+    if (!this.paired) {
       await this.renderUnpaired();
       return;
     }
@@ -765,7 +717,7 @@ export class Gatekeeper {
     // The schema annotation caches columns per table; a DDL change invalidates it.
     if (!this.wiredNotifications) {
       this.wiredNotifications = true;
-      addNotificationListener("tablesChanged", () => {
+      host.on("schema.changed", () => {
         this.resetAuto("Schema changed. Enable Auto mode again after review");
         this.applyMode("read");
         this.connGeneration++;
@@ -780,7 +732,7 @@ export class Gatekeeper {
     if (canEncrypt()) {
       this.archive
         .ready()
-        .catch((err: unknown) => log.error(err instanceof Error ? err : String(err)));
+        .catch((err: unknown) => host.log.error(err instanceof Error ? err : String(err)));
     }
     void this.loadInflight();
     void this.poll();
@@ -905,7 +857,7 @@ export class Gatekeeper {
         ?.addEventListener("click", () => void this.renderUnpaired());
       this.root
         .querySelector<HTMLButtonElement>("#troubleshoot")
-        ?.addEventListener("click", () => void openExternal(TROUBLESHOOTING_URL));
+        ?.addEventListener("click", () => void host.openExternal({ url: TROUBLESHOOTING_URL }));
     }
     const hint = this.root.querySelector<HTMLElement>(".no-broker-hint");
     if (hint) hint.hidden = Date.now() - this.noBrokerSince < NO_SERVER_HINT_MS;
@@ -929,7 +881,7 @@ export class Gatekeeper {
       el.classList.remove("twinkle");
     }
     try {
-      await appStorage.setItem(STARRED_KEY, true);
+      await host.storage.set({ key: STARRED_KEY, value: true });
     } catch {
       // A failed write just risks the star twinkling again next launch; harmless.
     }
@@ -944,7 +896,7 @@ export class Gatekeeper {
     }
     let hushed = false;
     try {
-      hushed = (await appStorage.getItem<boolean>(dbNoticeKey(type))) === true;
+      hushed = (await host.storage.get<boolean>({ key: dbNoticeKey(type) })) === true;
     } catch {
       hushed = false;
     }
@@ -1018,7 +970,7 @@ export class Gatekeeper {
         void this.renew();
       }
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     }
   }
 
@@ -1144,7 +1096,7 @@ export class Gatekeeper {
   }
 
   // No connectionChanged notification exists, so a switch is caught by re-reading
-  // getConnectionInfo(): a postMessage round-trip, throttled to ~5s on the tick
+  // the host's connection: a postMessage round-trip in Beekeeper, throttled to ~5s on the tick
   // (a switch is rare) rather than paid every second.
   private maybeCheckConnection(): void {
     const now = Date.now();
@@ -1163,7 +1115,7 @@ export class Gatekeeper {
     const active = this.activeGen;
     let conn: ConnectionInfo;
     try {
-      conn = await getConnectionInfo();
+      conn = await host.connection.get();
     } catch {
       return false;
     }
@@ -1350,7 +1302,7 @@ export class Gatekeeper {
     try {
       await this.broker.postConnection({ ...this.conn, mode: this.mode });
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     }
   }
 
@@ -1379,7 +1331,7 @@ export class Gatekeeper {
       }
       await this.broker.postSchema(payload);
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     }
   }
 
@@ -1408,7 +1360,7 @@ export class Gatekeeper {
   private checkEligible(): boolean {
     return (
       this.polling &&
-      Boolean(this.token) &&
+      this.paired &&
       document.visibilityState === "visible" &&
       window.innerHeight > 0
     );
@@ -1426,21 +1378,21 @@ export class Gatekeeper {
     void this.checkEndpoint();
   }
 
-  // Runs via runQuery directly (host-side, not the approval gate); the outcome stays on the
+  // Runs through the host directly (not the approval gate); the outcome stays on the
   // class, never posted to the broker. A result for an older connection or tab ownership is
   // dropped and leaves the check due, so the next tick runs it for the current one.
   private async checkEndpoint(): Promise<void> {
     const gen = this.connGeneration;
     const active = this.activeGen;
     this.checkInFlight = true;
-    let outcome: Awaited<ReturnType<typeof probeReadOnly>> = null;
+    let outcome: ProbeOutcome | null = null;
     try {
-      // runQuery takes no connection id and the 5 s refresh may not have seen a switch yet:
-      // re-read the connection first so the probe's SQL fits the engine it lands on.
+      // The host runs the probe on the engine it last reported, and the 5 s refresh may not
+      // have seen a switch yet: re-read the connection so the probe fits the engine it lands on.
       if (!(await this.checkConnection()) || !this.checkEligible()) {
         return;
       }
-      outcome = await probeReadOnly(this.conn?.databaseType ?? "", runQuery);
+      outcome = await host.connection.probeReadOnly();
     } finally {
       this.checkInFlight = false;
     }
@@ -1537,7 +1489,7 @@ export class Gatekeeper {
       this.resetAuto("Pairing changed");
       // Re-pairing is a fresh session; the armed mode never survives it.
       this.mode = "read";
-      this.token = await this.broker.loadToken();
+      this.paired = await this.broker.paired();
       await this.settingsStore.load(this.connectionName);
       // Demoted while pairing (another tab took the slot): never start polling.
       if (gen !== this.activeGen) {
@@ -1558,11 +1510,9 @@ export class Gatekeeper {
     this.root
       .querySelector<HTMLButtonElement>("#pair-btn")!
       .addEventListener("click", () => void save());
-    // The page is served by the broker itself and deliberately carries no CORS headers,
-    // so it has to open in a real browser window rather than be fetched from here.
     this.root
       .querySelector<HTMLButtonElement>("#pair-page")!
-      .addEventListener("click", () => void openExternal(`${BROKER_URL}/pair`));
+      .addEventListener("click", () => void this.broker.openPairingPage());
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         void save();
@@ -1756,9 +1706,9 @@ export class Gatekeeper {
       const target = e.target as HTMLElement;
       if (target.closest("[data-gh-star]")) {
         void this.markStarred();
-        void openExternal(REPO_URL);
+        void host.openExternal({ url: REPO_URL });
       } else if (target.closest("[data-gh-feedback]")) {
-        void openExternal(ISSUES_URL);
+        void host.openExternal({ url: ISSUES_URL });
       }
     });
     // The quick-menu switches are real inputs; persist on toggle and re-sync surfaces.
@@ -1773,15 +1723,15 @@ export class Gatekeeper {
       const target = e.target as HTMLElement;
       if (target.closest("[data-gh-star]")) {
         void this.markStarred();
-        void openExternal(REPO_URL);
+        void host.openExternal({ url: REPO_URL });
         return;
       }
       if (target.closest("[data-gh-feedback]")) {
-        void openExternal(ISSUES_URL);
+        void host.openExternal({ url: ISSUES_URL });
         return;
       }
       if (target.closest("[data-releases]")) {
-        void openExternal(RELEASES_URL);
+        void host.openExternal({ url: RELEASES_URL });
         return;
       }
       if (target.closest("[data-reset-settings]")) {
@@ -1802,13 +1752,13 @@ export class Gatekeeper {
     notice.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
       if (target.closest("[data-notice-contribute]")) {
-        void openExternal(REPO_URL);
+        void host.openExternal({ url: REPO_URL });
         return;
       }
       if (target.closest("[data-notice-hush]")) {
         const type = this.conn?.databaseType ?? "";
         if (type) {
-          void appStorage.setItem(dbNoticeKey(type), true);
+          void host.storage.set({ key: dbNoticeKey(type), value: true });
         }
         this.hideDbNotice();
         return;
@@ -2585,7 +2535,7 @@ export class Gatekeeper {
         fail("The key could not be saved to encrypted storage.");
         return;
       }
-      const key = (await appStorage.getItem<string>(slot, { encrypted: true })) || "";
+      const key = (await host.storage.get<string>({ key: slot, secret: true })) || "";
       if (stale()) return;
       if (keyRequired(settings) && !key) {
         this.openEvaluator("autoKey");
@@ -2684,7 +2634,7 @@ export class Gatekeeper {
     const write = this.keyOps.then(async () => {
       let ok = true;
       try {
-        await appStorage.setItem(slot, value, { encrypted: true });
+        await host.storage.set({ key: slot, value, secret: true });
       } catch {
         ok = false;
       }
@@ -2781,7 +2731,7 @@ export class Gatekeeper {
     window.setTimeout(() => this.settingsView.refresh(), 0);
     this.renderRecipient();
     try {
-      await appStorage.setItem(EVALUATOR_STORAGE, next, { encrypted: true });
+      await host.storage.set({ key: EVALUATOR_STORAGE, value: next, secret: true });
     } catch {
       if (this.evaluator === next)
         this.evaluatorMessage("The evaluator could not be saved to encrypted storage.");
@@ -2793,7 +2743,7 @@ export class Gatekeeper {
     const slot = settings && keySlot(settings);
     let saved = false;
     try {
-      saved = Boolean(slot && (await appStorage.getItem<string>(slot, { encrypted: true })));
+      saved = Boolean(slot && (await host.storage.get<string>({ key: slot, secret: true })));
     } catch {
       saved = false;
     }
@@ -2823,7 +2773,7 @@ export class Gatekeeper {
       return;
     }
     const key =
-      (slot && (await appStorage.getItem<string>(slot, { encrypted: true }).catch(() => ""))) || "";
+      (slot && (await host.storage.get<string>({ key: slot, secret: true }).catch(() => ""))) || "";
     if (settings !== this.evaluator) return;
     if (keyRequired(settings) && !key) {
       this.settingsView.focus("autoKey");
@@ -2859,7 +2809,7 @@ export class Gatekeeper {
       return;
     }
     try {
-      await clipboard.writeText(prompt);
+      await host.clipboard.writeText({ text: prompt });
       this.evaluatorMessage("Prompt copied.", "ok");
     } catch {
       this.evaluatorMessage("The prompt could not be copied.");
@@ -3041,7 +2991,7 @@ export class Gatekeeper {
     try {
       await run;
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     } finally {
       this.autoRuns--;
       void this.evaluateNext();
@@ -3225,7 +3175,7 @@ export class Gatekeeper {
       if (connection !== this.connGeneration || active !== this.activeGen) return;
       if (res.status === 401) {
         this.polling = false;
-        this.token = null;
+        this.paired = false;
         this.serverHeader = undefined;
         this.serverIdentity = null;
         this.resetAuto("Pairing lost");
@@ -3237,10 +3187,10 @@ export class Gatekeeper {
       }
       // The broker stamps every authenticated answer, its errors included, so each one is
       // current; one without the header is not from a Gatekeeper that reports its version.
-      this.setServerHeader(res.headers.get(SERVER_IDENTITY_HEADER));
+      this.setServerHeader(res.serverIdentity);
       // Only a 2xx is an answer: an error status still counts as connected below, but the
       // popover's "Last answer" age keeps growing.
-      if (res.ok) {
+      if (res.status >= 200 && res.status < 300) {
         this.brokerAnsweredAt = Date.now();
         // Only a card still waiting under the lease it was reported with: one that ran or moved
         // on meanwhile is reported again if it comes back to a human.
@@ -3250,9 +3200,12 @@ export class Gatekeeper {
       }
       if (res.status === 200) {
         claimed = true;
-        const proposal = (await res.json()) as Proposal;
-        if (connection !== this.connGeneration || active !== this.activeGen) return;
-        this.claim(proposal);
+        if (!res.proposal) {
+          const unreadable = new Error(res.unreadable?.message);
+          unreadable.name = res.unreadable?.name ?? unreadable.name;
+          throw unreadable;
+        }
+        this.claim(res.proposal);
       }
       this.pollFailures = 0;
       this.setConnectionState("connected");
@@ -3266,7 +3219,7 @@ export class Gatekeeper {
       } else if (this.connectionState !== "connecting") {
         this.setConnectionState("reconnecting");
       }
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
     } finally {
       this.pollBusy = false;
       const again = this.pollAgain;
@@ -3713,7 +3666,7 @@ export class Gatekeeper {
       return;
     }
     this.lastTitle = title;
-    void setTabTitle(title);
+    void host.setTitle({ title });
   }
 
   private renderCardSchema(card: Card): void {
@@ -3838,7 +3791,8 @@ export class Gatekeeper {
     // If the broker refuses the executing transition (the request was cancelled,
     // or the lease was lost), do not run the query: its result could never be
     // delivered, and the human approval no longer maps to a live proposal.
-    if (!(await this.postExecuting(card))) {
+    const attemptId = await this.postExecuting(card, verdict.class);
+    if (!attemptId) {
       this.finish(id, "failed", "lease lost");
       return;
     }
@@ -3853,7 +3807,7 @@ export class Gatekeeper {
       rank(finalVerdict.class) > modeRank(this.mode)
     ) {
       try {
-        if (!(await this.broker.withdrawExecution(id, lease))) card.authorityLost = true;
+        if (!(await this.execution.withdraw({ attemptId }))) card.authorityLost = true;
       } catch {
         card.authorityLost = true;
       }
@@ -3867,16 +3821,15 @@ export class Gatekeeper {
       );
       return;
     }
-    const run = this.startRun(card);
+    const run = this.startRun(attemptId);
     card.run = run;
     this.setCardState(id, "executing");
     try {
-      // The tag is a plain leading comment: the statement the gate classified is unchanged.
-      const { rows, fields, affectedRows } = await runApprovedQuery(
-        run.tag ? `${run.tag} ${sql}` : sql,
-      ).finally(() => {
-        run.ended = true;
-      });
+      const { rows, fields, affectedRows } = await this.execution
+        .run({ attemptId, stoppable: !run.unavailable })
+        .finally(() => {
+          run.ended = true;
+        });
       // A switch drops the cards, so never deliver rows to an old proposal; a schema change
       // bumps connGeneration but keeps them, and must not strand this card running.
       if (!this.cards.includes(card) || active !== this.activeGen) {
@@ -3891,7 +3844,7 @@ export class Gatekeeper {
       // The kept copy rides with the decision; failing to seal it never holds back the rows.
       const archive = canEncrypt()
         ? await this.archive.seal(forAgent, id).catch((err: unknown) => {
-            log.error(err instanceof Error ? err : String(err));
+            host.log.error(err instanceof Error ? err : String(err));
             return undefined;
           })
         : undefined;
@@ -3931,27 +3884,31 @@ export class Gatekeeper {
     }
   }
 
-  private startRun(card: Card): RunState {
+  // Decided here, after the final guard, from the connection and server version the core
+  // accepted: the host tags and stops the run, the core decides whether Stop is offered.
+  private startRun(attemptId: string): RunState {
     const type = this.conn?.databaseType ?? "";
     const run: RunState = {
+      attemptId,
       startedAt: Date.now(),
       limitMs: (this.settingsStore.get().autoStopMinutes ?? 0) * 60_000,
       ended: false,
     };
     const unavailable = stopUnavailable(type, this.conn?.readOnly ?? false, this.serverVersion);
-    if (unavailable) {
-      run.unavailable = unavailable;
-    } else {
-      run.engine = type as StopEngine;
-      run.tag = stopTag(card.id, newStopToken());
-    }
+    if (unavailable) run.unavailable = unavailable;
     return run;
   }
 
   // The operator's click or the auto-stop limit. The first request is the one reported.
   private requestStop(card: Card, by: "operator" | "limit"): void {
     const run = card.run;
-    if (card.state !== "executing" || !run?.engine || run.ended || !this.cards.includes(card)) {
+    if (
+      card.state !== "executing" ||
+      !run ||
+      run.unavailable ||
+      run.ended ||
+      !this.cards.includes(card)
+    ) {
       return;
     }
     if (run.stop && (run.stop.state !== "idle" || run.stop.inFlight)) return;
@@ -3974,7 +3931,7 @@ export class Gatekeeper {
   private async sendStop(card: Card): Promise<void> {
     const run = card.run;
     const stop = run?.stop;
-    if (!run?.engine || !run.tag || !stop || stop.state !== "pending" || stop.inFlight) return;
+    if (!run || run.unavailable || !stop || stop.state !== "pending" || stop.inFlight) return;
     if (run.ended || !this.cards.includes(card)) return;
     const gen = this.connGeneration;
     const active = this.activeGen;
@@ -3982,7 +3939,7 @@ export class Gatekeeper {
     stop.attempts++;
     let outcome: StopOutcome;
     try {
-      outcome = readStop(run.engine, await runQuery(stopStatement(run.engine, run.tag)));
+      outcome = await this.execution.stop({ attemptId: run.attemptId });
     } catch (err) {
       outcome = { kind: "error", message: runErrorText(err) };
     }
@@ -4020,7 +3977,7 @@ export class Gatekeeper {
       if (!run || run.ended) continue;
       const elapsed = now - run.startedAt;
       const stop = run.stop;
-      if (run.engine && run.limitMs && !stop && elapsed >= run.limitMs) {
+      if (!run.unavailable && run.limitMs && !stop && elapsed >= run.limitMs) {
         this.requestStop(card, "limit");
         continue;
       }
@@ -4145,19 +4102,22 @@ export class Gatekeeper {
     return card.flaggedHeavy;
   }
 
-  private async postExecuting(card: Card): Promise<boolean> {
+  // The attempt the host reserved, or undefined when the broker refused the decision.
+  private async postExecuting(card: Card, access?: RiskClass): Promise<string | undefined> {
     try {
       card.decisionSensitivity = { value: this.sensitivity(card), standing: true };
-      return await this.broker.executing(
-        card.id,
-        card.leaseId,
-        card.approval,
-        card.decisionSensitivity.value,
-        this.flagHeavy(card),
-      );
+      const commit = await this.execution.commit({
+        requestId: card.id,
+        leaseId: card.leaseId,
+        access,
+        approval: card.approval,
+        sensitivity: card.decisionSensitivity.value,
+        heavy: this.flagHeavy(card),
+      });
+      return commit.ok ? commit.attemptId : undefined;
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
-      return false;
+      host.log.error(err instanceof Error ? err : String(err));
+      return undefined;
     }
   }
 
@@ -4195,7 +4155,7 @@ export class Gatekeeper {
         heavy: this.flagHeavy(card),
       });
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
       return false;
     }
   }
@@ -4337,7 +4297,7 @@ export class Gatekeeper {
     if (!sql) {
       return;
     }
-    void clipboard.writeText(sql);
+    void host.clipboard.writeText({ text: sql });
     el.classList.add("copied");
     el.innerHTML = checkIcon;
     window.setTimeout(() => {

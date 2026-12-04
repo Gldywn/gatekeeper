@@ -26,6 +26,7 @@ import { log } from "@beekeeperstudio/plugin";
 import { SchemaAnnotator } from "./annotate";
 import { Gatekeeper } from "./app";
 import { activeEvaluator, DEFAULT_SETTINGS, settingsFor } from "./evaluator";
+import { sqlCatalog, sqlExecution } from "./host/sql";
 import { EvaluatorFailure } from "./net/broker";
 import { AUTO_APPROVED } from "./render/auto";
 import { ConfirmModal } from "./render/confirm";
@@ -148,17 +149,24 @@ function harness() {
       app.cards = [];
     }),
   });
+  // The host execution over the harness broker, holding the card as if the broker delivered it.
+  app.execution = sqlExecution({
+    broker: app.broker,
+    run: query,
+    engine: () => app.conn.databaseType,
+  });
+  app.execution.remember(card);
   app.serverVersion = "PostgreSQL 16.2 on x86_64-pc-linux-gnu";
   app.annotator = new SchemaAnnotator({
     databaseType: () => app.databaseType,
     generation: () => app.connGeneration,
     defaultSchema: () => "public",
     getColumns: async () => [],
-    getMetadata: async (sql) => {
+    catalog: sqlCatalog(async (sql) => {
       const result = await query(sql);
       if (result.error) throw new Error("Metadata query failed");
       return result.results[0]?.rows ?? [];
-    },
+    }),
   });
   return { app, card };
 }
@@ -1004,6 +1012,7 @@ describe("Auto mode queue while an approved read executes", () => {
       sql: "SELECT price FROM public.products LIMIT 5",
     };
     app.cards.push(next);
+    app.execution.remember(next);
     vi.spyOn(app.annotator, "inspectRead").mockImplementation(async (sql: string) => ({
       complete: true,
       reasons: [],
@@ -1045,6 +1054,7 @@ describe("Auto mode queue while an approved read executes", () => {
       sql: `SELECT price FROM public.products LIMIT ${n}`,
     }));
     app.cards = [card, ...reads];
+    for (const read of reads) app.execution.remember(read);
     const held = new Map<string, ReturnType<typeof deferred<typeof empty>>>();
     query.mockImplementation((sent: string) => {
       const sql = untag(sent);
@@ -1247,7 +1257,11 @@ describe("stopping a running query", () => {
     app.requestStop(card, "operator");
     await vi.waitFor(() => expect(card.run.stop.state).toBe("sent"));
     expect(stop).toHaveBeenCalledOnce();
-    expect(stop.mock.calls[0][0]).toContain(`= '${card.run.tag}'`);
+    const tag = query.mock.calls
+      .map(([sql]) => TAG.exec(sql)?.[0])
+      .find(Boolean)
+      ?.trimEnd();
+    expect(stop.mock.calls[0][0]).toContain(`= '${tag}'`);
     run.resolve(cancelled);
     await pending;
     const message = app.broker.result.mock.calls[0][2].error;

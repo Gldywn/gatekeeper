@@ -1,7 +1,7 @@
 // The same stylesheets, in the same order, as src/main.ts: Tabulator's base theme first.
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../src/style.css";
-import { getAppInfo } from "@beekeeperstudio/plugin";
+import { host } from "#host";
 import { Gatekeeper } from "../src/app";
 import { loadPgParser } from "../src/sql/pg/parse";
 import { wasmBytes } from "../src/sql/pg/wasm";
@@ -22,5 +22,5 @@ if (root && !(await loadPgParser(wasmBytes)))
   console.error("[preview] PostgreSQL parser failed to load");
 if (root) {
   void new Gatekeeper(root).start();
-  void getAppInfo().then((info) => applyTheme(info.theme.cssString));
+  void host.theme.get().then((theme) => applyTheme(theme.css));
 }

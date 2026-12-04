@@ -141,7 +141,7 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   the volumes; add `-- -v` to wipe the data too. `pnpm dev` runs `db:up` first, so use
   `pnpm --filter @gatekeeper/plugin dev` to start Vite alone when Docker is not running.
 - **Fixture preview:** `pnpm --filter @gatekeeper/plugin preview:fixtures` serves the real
-  plugin at `http://127.0.0.1:5199/preview/index.html` over a fake Beekeeper host and an
+  plugin at `http://127.0.0.1:5199/preview/index.html` over a fixture host and an
   in-memory broker (`packages/plugin/preview/`), so an agent can screenshot a layout without
   Beekeeper, a database or the broker. URL parameters set the scenario (`agents`, `queue`,
   `history` for how many of today's seeded decisions the broker serves, `delay`,

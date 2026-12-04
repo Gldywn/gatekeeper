@@ -1,4 +1,4 @@
-import { log, requestFileSave } from "@beekeeperstudio/plugin";
+import { host } from "#host";
 import {
   type DayPick,
   ExportFeed,
@@ -18,9 +18,9 @@ import {
   tickMonth,
   totals,
 } from "../export";
+import type { HostBroker } from "../host/contract";
 import { dayKey } from "../html";
 import { takeOver } from "../modal";
-import type { BrokerClient } from "../net/broker";
 import { activityCsv, activityJson, activityMarkdownDays } from "../render/activity";
 import {
   type ExportStatus,
@@ -35,7 +35,7 @@ import {
 
 interface ExportDialogDeps {
   root: HTMLElement;
-  broker: Pick<BrokerClient, "activity">;
+  broker: Pick<HostBroker, "activity">;
   // The broker's scope key, the connection's display name and its databaseType, captured on open so a
   // connection switch mid-export cannot mix two connections in one file.
   scope: () => string | undefined;
@@ -362,7 +362,7 @@ export class ExportDialog {
           : format === "json"
             ? activityJson(entries, flags)
             : activityMarkdownDays(entries, connection, flags);
-      await requestFileSave({
+      await host.saveFile({
         data,
         fileName: exportFileName(connection, entries, format),
         encoding: "utf8",
@@ -371,7 +371,7 @@ export class ExportDialog {
       // The host does not say whether the file was written or the save dialog was cancelled.
       if (gen === this.gen) this.close();
     } catch (err) {
-      log.error(err instanceof Error ? err : String(err));
+      host.log.error(err instanceof Error ? err : String(err));
       if (gen === this.gen) this.saveError = err instanceof Error ? err.message : String(err);
     } finally {
       if (gen === this.gen) {

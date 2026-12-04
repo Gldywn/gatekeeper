@@ -1,26 +1,17 @@
-import type { Column, TableIndex } from "@beekeeperstudio/plugin";
+import type { Column, HostCatalog, TableIndex } from "./host/contract";
 import { analyzeSql } from "./sql/inspect";
 import {
   checkLoad,
   type Facts,
   LARGE_ROWS,
   type LoadResult,
-  loadStatsSql,
   MAX_RELATIONS,
-  parseLoadStats,
   planLoad,
   relKey,
   type StatRow,
 } from "./sql/load";
 import { analyzeOutput, outputSchema } from "./sql/output";
-import {
-  planRead,
-  type ReadSnapshot,
-  readMetadataSql,
-  readSearchPathSql,
-  resolveRead,
-  searchPathVerified,
-} from "./sql/read-analysis";
+import { planRead, type ReadSnapshot, resolveRead } from "./sql/read-analysis";
 import { formatRef, type SchemaContext, type TableRef } from "./sql/schema";
 
 const refKey = (ref: TableRef) => `${ref.schema ?? ""}.${ref.name}`;
@@ -29,8 +20,8 @@ const refKey = (ref: TableRef) => `${ref.schema ?? ""}.${ref.name}`;
 // holds a stale engine, schema, or connection generation across an await.
 interface SchemaAnnotatorDeps {
   getColumns: (table: string, schema?: string) => Promise<Column[]>;
-  // Runs one catalog-only query built by the engine's module, never the proposal itself.
-  getMetadata?: (sql: string) => Promise<Record<string, unknown>[]>;
+  // Catalog-only reads the host builds, never the proposal itself.
+  catalog?: HostCatalog;
   // Beekeeper 5.5 and later; absent or failing means the index list is unknown.
   getIndexes?: (table: string, schema?: string) => Promise<TableIndex[]>;
   databaseType: () => string;
@@ -91,36 +82,36 @@ export class SchemaAnnotator {
   ): Promise<ReadSnapshot | undefined> {
     const plan = planRead(sql, this.deps.databaseType());
     if (typeof plan === "string") return { complete: false, reasons: [plan] };
-    const getMetadata = this.deps.getMetadata;
-    if (!getMetadata) return { complete: false, reasons: ["Metadata unavailable"] };
+    const catalog = this.deps.catalog;
+    if (!catalog) return { complete: false, reasons: ["Metadata unavailable"] };
     const generation = this.deps.generation();
     const revision = this.revision;
     const current = () =>
       authorized() && generation === this.deps.generation() && revision === this.revision;
-    // Only a host rejection means the query failed. Building the catalog SQL or validating
-    // its rows can fail too, and those stay "Metadata unavailable".
-    const query = async (text: string) => {
-      try {
-        return await getMetadata(text);
-      } catch {
-        return null;
-      }
-    };
+    // Only a host rejection means the query failed. A request the host cannot describe, or
+    // rows that do not validate, stay "Metadata unavailable".
+    const settle = <T>(read: Promise<T>) =>
+      read.then(
+        (value) => ({ value }),
+        () => null,
+      );
     const failed = { complete: false, reasons: ["Metadata query failed"] };
     try {
       if (!current()) return undefined;
-      const path = await query(readSearchPathSql());
+      const safe = await settle(catalog.searchPathSafe());
       if (!current()) return undefined;
-      if (!path) return failed;
-      if (!searchPathVerified(path))
+      if (!safe) return failed;
+      if (!safe.value)
         return {
           complete: false,
           reasons: ["PostgreSQL catalog must come first in the search path"],
         };
-      const rows = await query(readMetadataSql(plan));
+      const { relations, operators, functions, types } = plan;
+      const rows = await settle(catalog.describe({ relations, operators, functions, types }));
       if (!current()) return undefined;
       if (!rows) return failed;
-      return resolveRead(plan, rows);
+      if (!rows.value) throw new Error("Metadata unavailable");
+      return resolveRead(plan, rows.value);
     } catch {
       return current() ? { complete: false, reasons: ["Metadata unavailable"] } : undefined;
     }
@@ -143,16 +134,13 @@ export class SchemaAnnotator {
     const pg = databaseType === "postgresql";
     let stats: StatRow[] | null = null;
     if (pg) {
-      if (!this.deps.getMetadata) return checkLoad(plan, "unavailable");
+      const catalog = this.deps.catalog;
+      if (!catalog) return checkLoad(plan, "unavailable");
       try {
         if (!current()) return undefined;
-        const path = await this.deps.getMetadata(readSearchPathSql());
+        const safe = await catalog.searchPathSafe();
         if (!current()) return undefined;
-        if (searchPathVerified(path))
-          stats = parseLoadStats(
-            plan.relations,
-            await this.deps.getMetadata(loadStatsSql(plan.relations)),
-          );
+        if (safe) stats = await catalog.loadStats({ relations: plan.relations });
       } catch {
         stats = null;
       }

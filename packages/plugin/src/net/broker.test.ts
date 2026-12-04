@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { host } from "#host";
 import { BrokerClient, evaluationFailure } from "./broker";
 import { connectionScopeKey } from "./scope";
 
@@ -24,7 +25,7 @@ const URL = "http://localhost:9999";
 const fetchMock = vi.fn();
 
 function client(): BrokerClient {
-  return new BrokerClient({ baseUrl: URL, tokenKey: KEY });
+  return new BrokerClient({ baseUrl: URL, tokenKey: KEY, storage: host.storage, open: vi.fn() });
 }
 
 beforeEach(() => {
@@ -141,7 +142,7 @@ describe("endpoint requests", () => {
   it("pending always sends its attention list, with the connection header", async () => {
     const c = client();
     await c.setToken("secret");
-    fetchMock.mockResolvedValue({ ok: true, status: 204 });
+    fetchMock.mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
     await c.pending("app");
     await c.pending(undefined, ["req_a", "req_b"]);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -152,6 +153,55 @@ describe("endpoint requests", () => {
       "X-Gatekeeper-Connection": "app",
       Authorization: "Bearer secret",
     });
+  });
+
+  // The caller acknowledges the answer and reads its header before it reports the failure.
+  it.each([
+    ["an unparsable body", async () => JSON.parse("{"), "SyntaxError"],
+    ["a null body", async () => null, "Error"],
+  ])(
+    "answers a 200 with %s as unreadable, with its header, and delivers nothing",
+    async (_, json, name) => {
+      const delivered = vi.fn();
+      const c = new BrokerClient({
+        baseUrl: URL,
+        tokenKey: KEY,
+        storage: host.storage,
+        open: vi.fn(),
+        delivered,
+      });
+      const headers = new Headers({ "X-Gatekeeper-Server": "identity" });
+      fetchMock.mockResolvedValue({ ok: true, status: 200, headers, json });
+      const answer = await c.pending("app");
+      expect(answer).toMatchObject({
+        status: 200,
+        serverIdentity: "identity",
+        unreadable: { name },
+      });
+      expect(answer.proposal).toBeUndefined();
+      expect(delivered).not.toHaveBeenCalled();
+    },
+  );
+
+  it("delivers every proposal it hands out, from pending and from inflight", async () => {
+    const delivered = vi.fn();
+    const c = new BrokerClient({
+      baseUrl: URL,
+      tokenKey: KEY,
+      storage: host.storage,
+      open: vi.fn(),
+      delivered,
+    });
+    const proposal = { id: "req_0123456789ab", sql: "SELECT 1" };
+    fetchMock.mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      json: async () => proposal,
+    });
+    fetchMock.mockResolvedValueOnce({ status: 200, json: async () => ({ inflight: [proposal] }) });
+    expect((await c.pending("app")).proposal).toEqual(proposal);
+    expect(await c.inflight("app")).toEqual([proposal]);
+    expect(delivered.mock.calls).toEqual([[proposal], [proposal]]);
   });
 
   it("renew posts the lease id with the bearer header and returns the new expiry", async () => {

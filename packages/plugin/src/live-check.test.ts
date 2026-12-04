@@ -50,7 +50,7 @@ function harness(databaseType = "postgresql") {
   const app = Object.create(Gatekeeper.prototype);
   Object.assign(app, {
     polling: true,
-    token: "token",
+    paired: true,
     activeGen: 0,
     connGeneration: 0,
     autoBusy: false,
@@ -114,7 +114,7 @@ describe("periodic endpoint check", () => {
   });
 
   it.each([
-    ["unpaired after a 401", { token: null }],
+    ["unpaired after a 401", { paired: false }],
     ["not polling", { polling: false }],
   ])("does not check while %s", async (_, patch) => {
     const app = harness();
@@ -180,7 +180,7 @@ describe("periodic endpoint check", () => {
     ["the view is hidden", () => vi.stubGlobal("window", { innerHeight: 0 })],
     [
       "the tab is unpaired",
-      (app: ReturnType<typeof harness>) => Object.assign(app, { token: null }),
+      (app: ReturnType<typeof harness>) => Object.assign(app, { paired: false }),
     ],
   ])("drops the check when %s while the connection is re-read", async (_, change) => {
     const app = harness();

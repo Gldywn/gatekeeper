@@ -1,5 +1,5 @@
-import type { ConnectionInfo } from "@beekeeperstudio/plugin";
 import type { ActivityEntry, Proposal, SessionMeta, SessionRoster } from "@gatekeeper/shared";
+import type { ConnectionInfo } from "../src/host/contract";
 import { capResult, type HistResult } from "../src/result";
 import type { HistItem } from "../src/types";
 

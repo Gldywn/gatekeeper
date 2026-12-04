@@ -1,5 +1,6 @@
 import type { ActivityEntry, Proposal } from "@gatekeeper/shared";
-import { ResultArchive } from "../src/archive";
+import { protectedKeys, ResultArchive } from "../src/archive";
+import type { HostStorage } from "../src/host/contract";
 import { activity, keptResults, PAIRING_CODE, proposals, roster, scenario } from "./fixtures";
 
 // The broker the plugin polls, answered in memory. Installed before the app boots; a request to
@@ -20,7 +21,7 @@ const claimed = new Map<string, Proposal>();
 // sealed on first read under the plugin's own key, which the fake host storage shares.
 const sealed = new Map<string, string>();
 const seeded = keptResults();
-const archive = new ResultArchive();
+let archive: ResultArchive;
 // As the real broker keeps it: a heavy flag posted with /executing survives a /result without one.
 const heavy = new Set<string>();
 
@@ -128,7 +129,8 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
   throw new Error(`[preview broker] no fixture for ${method} ${path}`);
 }
 
-export function installBroker(): void {
+export function installBroker(storage: HostStorage): void {
+  archive = new ResultArchive(protectedKeys(storage));
   const upAt = Date.now() + scenario.down * 1000;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(

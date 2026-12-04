@@ -1,0 +1,194 @@
+# Host contract
+
+Gatekeeper's approval UI does not hold a database connection. It runs on top of a **host**:
+the program that owns the connection, runs approved SQL, and provides storage and a few
+desktop services. Today the host is a database client plugin (Beekeeper Studio). The contract
+below is what any other host has to provide: a standalone desktop app, an extension inside
+another developer tool, or something else.
+
+The core is everything in `packages/plugin/src` outside `host/`: the queue, the review, the
+risk gate, Auto mode, the load check, the audit trail. It never imports a host's SDK. It
+imports `host` from `#host`, and each build selects one adapter.
+
+Why it is shaped this way is in [ARCHITECTURE.md](ARCHITECTURE.md#the-host-seam).
+
+## The contract is messages
+
+The contract is a set of **operations** (a request, then one answer) and **events** (sent by
+the host), all carrying JSON data. Nothing in it is a function, a class instance or an HTTP
+response, so a host does not have to be TypeScript or live in the same page.
+
+A host outside the page exchanges these messages over whatever transport it has (an IPC
+bridge, a worker channel):
+
+```
+request       { "id": 12, "op": "execution.run", "params": { "attemptId": "a-7", "stoppable": true } }
+answer        { "id": 12, "ok": true, "result": { "fields": [...], "rows": [...] } }
+error         { "id": 12, "ok": false, "error": { "message": "...", "data": { ... } } }
+event         { "event": "schema.changed", "payload": null }
+cancellation  { "cancel": 12 }
+```
+
+`packages/plugin/src/host/contract.ts` is the TypeScript binding of the same thing: one method
+per operation, taking `params` and resolving with `result`; a rejected promise is an error
+answer; `host.on(event, handler)` subscribes to an event; an `AbortSignal` is a cancellation.
+`HOST_OPS` and `HOST_EVENTS` in that file list every name, and the file fails to compile when
+the lists and the interface differ.
+
+No transport is implemented in the repository yet: both existing adapters run in the page.
+
+## Rules a host must keep
+
+1. **The host never runs SQL text that the core hands it.** An approved request is executed by
+   id, from the text the host itself received from the broker. Fixed reads (schema, catalog,
+   read-only check, stop) are named operations, and the host builds their SQL.
+2. **The broker's address and token stay in the host.** The core asks for bounded broker
+   operations and never sees either.
+3. **Secrets go to the host's protected store** (`storage.*` with `secret: true`). The host
+   never returns a database credential through any operation.
+4. **An answer the host cannot give is an error or the documented empty value**, never a guess.
+   The core treats both as "unknown" and falls back to manual review.
+
+## Operations
+
+### Connection
+
+| Operation | Params | Result |
+|---|---|---|
+| `connection.get` | none | `{ id, connectionName, databaseType, databaseName, defaultSchema?, readOnlyMode }` |
+| `connection.probeReadOnly` | none | `{ readOnly: { replica, sessionReadOnly }, version? }`, `{ error }`, or `null` when the engine has no check |
+
+`id` identifies the connection for as long as it stays the same connection. It is a string or
+a number, compared for strict equality: an armed access mode never carries over to another id.
+`databaseType` is the engine name the core keys its SQL dialect on (`postgresql`, `mysql`,
+`sqlite`, and so on). The core reads `connection.get` every few seconds to detect a switch.
+
+### Executing an approved request
+
+| Operation | Params | Result |
+|---|---|---|
+| `execution.commit` | `{ requestId, leaseId, access?, approval?, sensitivity?, heavy? }` | `{ ok: true, attemptId }` or `{ ok: false }` |
+| `execution.run` | `{ attemptId, stoppable }` | `{ fields: [{ name }], rows: [{ column: value }], affectedRows? }` |
+| `execution.withdraw` | `{ attemptId }` | `boolean` |
+| `execution.stop` | `{ attemptId }` | `{ kind: "sent" }`, `{ kind: "notFound" }` or `{ kind: "error", message }` |
+
+The sequence is: the core's gate approves, `commit`, the core checks once more that nothing
+changed (connection, lease, access mode, Auto mode), then `run`, or `withdraw` if that check
+failed.
+
+- `commit` records the decision with the broker and reserves an **attempt** on the request's
+  text. It answers `{ ok: false }`, and contacts nobody, when the host never received that
+  request.
+- `run` consumes the attempt before it sends anything, so an attempt runs at most once. It
+  rejects with the database's own error message when the statement fails.
+- `withdraw` revokes the attempt first, then tells the broker. A refused withdrawal leaves
+  nothing runnable.
+- `stop` asks the database to cancel the statement of a running attempt. For an attempt that
+  is not running it answers `notFound` and sends nothing.
+- `access` (`read`, `write` or `destructive`) is the class the core's gate computed. A host
+  that enforces access itself treats it as an upper bound and refuses above what it allows.
+- `stoppable` tells the host whether the core will offer Stop for this run, so a host that
+  must prepare a statement to make it stoppable does so only then.
+
+### Fixed reads
+
+| Operation | Params | Result |
+|---|---|---|
+| `schema.schemas` | none | `string[]` |
+| `schema.tables` | `{ schema? }` | `[{ name, schema? }]` |
+| `schema.columns` | `{ table, schema? }` | `[{ name, type }]` |
+| `schema.primaryKeys` | `{ table, schema? }` | `[{ columnName, position }]` |
+| `schema.outgoingKeys` | `{ table, schema? }` | `[{ fromColumn, toTable, toSchema, toColumn }]`, columns as a string or a list |
+| `schema.indexes` | `{ table, schema? }` | `[{ columns: [{ name }], unique, primary }]` |
+| `catalog.searchPathSafe` | none | `boolean`; an error when the read fails |
+| `catalog.loadStats` | `{ relations: [{ schema, table }] }` | one `{ schema, rows, kind?, rls }` per relation, or `null` |
+| `catalog.describe` | `{ relations, operators, functions, types }` | catalog rows, or `null` when the request cannot be described |
+
+A host that cannot list indexes rejects `schema.indexes`; the load check then treats the
+indexes as unknown.
+
+`catalog.*` serve the load check and Auto mode and exist for PostgreSQL only. They stay three
+operations because the core re-checks, between two of them, that the proposal is still the
+one being decided. `catalog.describe` returns the rows of the reference query in
+`packages/plugin/src/sql/pg/catalog.ts`, which the core validates field by field; a host that
+is not TypeScript ports that query.
+
+### Broker
+
+The host carries the dialogue with the Gatekeeper server. Each operation maps to one broker
+route; the host adds the address and the token.
+
+| Operation | Purpose |
+|---|---|
+| `broker.probe` | is a server listening |
+| `broker.paired`, `broker.exchange`, `broker.clearToken`, `broker.openPairingPage` | pairing: is a token stored, trade a code for one, forget it, open the page that shows the code |
+| `broker.pending` | claim the next proposal; answers `{ status, serverIdentity, proposal?, unreadable? }` |
+| `broker.inflight` | proposals this host still holds a lease on |
+| `broker.renew` | extend a lease |
+| `broker.result` | post an outcome |
+| `broker.sessions`, `broker.activity`, `broker.resultArchive` | connected agents, the audit trail, the kept rows of one request |
+| `broker.postConnection`, `broker.postSchema`, `broker.touchSchema` | publish the connection context and the schema |
+| `broker.evaluate`, `broker.checkEvaluator` | Auto mode's evaluator relay; `evaluate` can be cancelled and its error carries the diagnostic in `error.data` |
+
+The two routes that reserve and release an execution are not here: only `execution.commit` and
+`execution.withdraw` reach them. A host that can read the server's token file itself needs no
+pairing and answers `broker.paired` with `true`.
+
+### Storage and services
+
+| Operation | Params | Notes |
+|---|---|---|
+| `storage.get` | `{ key, secret? }` | the stored JSON value, or `null` |
+| `storage.set` | `{ key, value, secret? }` | `secret` selects the host's protected store |
+| `clipboard.writeText` | `{ text }` | |
+| `openExternal` | `{ url }` | opens a page in a browser |
+| `saveFile` | `{ data, fileName, encoding?, filters? }` | the host shows its save dialog |
+| `setTitle` | `{ title }` | the tab or window title |
+| `log.error` | a message | the host's own log |
+| `theme.get` | none | `{ css }`: custom properties applied to `:root`, may be empty |
+| `broadcast.post` | `{ message }` | to the other UI instances of the same host |
+
+### Events
+
+| Event | Payload | When |
+|---|---|---|
+| `schema.changed` | none | tables changed on the connection |
+| `theme.changed` | `{ css }` | the host's theme changed |
+| `broadcast.message` | `{ message }` | another UI instance posted a message |
+
+## Adapters in this repository
+
+| Adapter | File | Role |
+|---|---|---|
+| Database client plugin | `packages/plugin/src/host/beekeeper.ts` | the shipped plugin; the only module that imports the client's SDK |
+| Fixture preview | `packages/plugin/preview/host.ts` | answers from synthetic data, for UI work |
+
+`packages/plugin/package.json` maps `#host` to the shipped adapter; the preview build aliases
+it to the fixture adapter. `packages/plugin/src/host/sql.ts` holds the reference
+implementation of the execution and catalog operations for a host that can only run SQL
+(reservation, single-use attempt, stop by tagged statement). Both adapters use it, and another
+TypeScript host can too.
+
+The demo on the marketing site (`landing/src/demo/`) is not an adapter yet: it runs the
+shipped adapter over an in-page stand-in for the client's SDK.
+
+`packages/plugin/src/host/host.test.ts` checks that both adapters serve every name in
+`HOST_OPS`, and pins the execution rules above.
+
+## Known limits of this version
+
+- **The rule for offering Stop lives in the core** (`sql/stop.ts`: engine, minimum server
+  version, a read-only connection that refuses the cancel statement). The host only receives
+  `stoppable`. It moves to the host once a host owns the server version and the access facts.
+- **An attempt is bound to its request and lease, not yet to a connection.** The core's check
+  between `commit` and `run` covers a connection switch and a lost lease. A host that
+  dispatches later than that check, or from another process, needs the broker to issue the
+  attempt.
+- **Rows are keyed by column name**, so two result columns with the same name collapse into
+  one. Cells are whatever the host's driver returns; a message host sends JSON values.
+- **Pairing failures are display text** (`broker.exchange`), because one of them is the
+  server's own message.
+- **The access mode is armed in the core.** `access` lets a host enforce it, but no operation
+  arms a mode on the host side.
+- **Two things bypass the host**: the release lookup (a direct request to the public GitHub
+  API) and the Web Crypto availability check.

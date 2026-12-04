@@ -1,5 +1,5 @@
-import { appStorage } from "@beekeeperstudio/plugin";
 import { canEncrypt } from "./archive-availability";
+import type { HostStorage } from "./host/contract";
 import type { Field, HistResult } from "./result";
 
 // Sealed here so the server stores rows it cannot read. Beekeeper keeps the key encrypted on
@@ -27,10 +27,13 @@ export interface KeyStorage {
   setItem(key: string, value: unknown): Promise<void>;
 }
 
-const beekeeperStorage: KeyStorage = {
-  getItem: <T>(key: string) => appStorage.getItem<T>(key, { encrypted: true }),
-  setItem: (key, value) => appStorage.setItem(key, value, { encrypted: true }),
-};
+// The keys sit in the host's protected store, the one the broker token uses.
+export function protectedKeys(storage: HostStorage): KeyStorage {
+  return {
+    getItem: <T>(key: string) => storage.get<T>({ key, secret: true }),
+    setItem: (key, value) => storage.set({ key, value, secret: true }),
+  };
+}
 
 // Beekeeper answers storage requests over postMessage with no time limit. One that never comes
 // must fail the seal, so the agent still gets its rows, instead of holding the decision forever.
@@ -78,7 +81,7 @@ export class ResultArchive {
   private current: Promise<CurrentKey> | undefined;
   private readonly keys = new Map<string, Promise<CryptoKey | null>>();
 
-  constructor(storage: KeyStorage = beekeeperStorage, timeoutMs = STORAGE_TIMEOUT_MS) {
+  constructor(storage: KeyStorage, timeoutMs = STORAGE_TIMEOUT_MS) {
     this.storage = bounded(storage, timeoutMs);
   }
 

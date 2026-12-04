@@ -450,8 +450,7 @@ interface CardState {
 const run = (startedAgo: number, extra: Partial<NonNullable<Card["run"]>> = {}) => ({
   startedAt: Date.now() - startedAgo,
   limitMs: 5 * MIN,
-  engine: "postgresql" as const,
-  tag: "gk",
+  attemptId: "gallery",
   ended: false,
   ...extra,
 });
@@ -564,8 +563,6 @@ const CARDS: CardState[] = [
       state: "executing",
       run: run(9_000, {
         limitMs: 0,
-        engine: undefined,
-        tag: undefined,
         unavailable: "This feature is not available on read-only MySQL connections.",
       }),
     }),
