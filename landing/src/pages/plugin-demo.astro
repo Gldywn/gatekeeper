@@ -3,6 +3,8 @@
 // page, so the plugin's global stylesheet never meets the landing's.
 // It only makes sense inside the showcase, so a production build sends a direct visit there.
 // Development keeps direct access, so the replay can be filmed on its own.
+// landing/vercel.json (read from the Vercel Root Directory, landing/) lets only this origin frame
+// the route: its path must follow a rename, and a script-src there must still allow the redirect.
 ---
 <!doctype html>
 <html lang="en">

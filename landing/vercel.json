@@ -1,0 +1,8 @@
+{
+  "headers": [
+    {
+      "source": "/plugin-demo(/|/index\\.html)?",
+      "headers": [{ "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" }]
+    }
+  ]
+}
