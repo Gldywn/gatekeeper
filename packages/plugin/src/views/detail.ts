@@ -7,12 +7,10 @@ import { checkIcon, copyIcon } from "../icons";
 import { takeOver } from "../modal";
 import { detailHtml, detailResultHtml, resultsDialogHtml } from "../render/detail";
 import { mountResultGrid } from "../render/grid";
-import { accessMatrix, paintLegend } from "../render/queue";
+import { accessMatrix, paintLegend, sqlBody } from "../render/queue";
 import { resultCsv, resultJson, resultMarkdown } from "../render/resultexport";
 import type { HistResult } from "../result";
 import { classifyQuery } from "../sql/classify";
-import { formatSql } from "../sql/format";
-import { highlight } from "../sql/highlight";
 import { textSchema } from "../sql/output";
 import type { HistItem } from "../types";
 
@@ -253,7 +251,8 @@ export class DetailView {
     }
     const body = this.root.querySelector<HTMLElement>("#detail-sqlbody");
     if (body) {
-      body.innerHTML = highlight(formatSql(item.sql), schema?.pii, schema?.client);
+      const unknown = classifyQuery(item.sql, this.databaseType()).class === "unknown";
+      body.innerHTML = sqlBody(item.sql, unknown, schema);
     }
   }
 

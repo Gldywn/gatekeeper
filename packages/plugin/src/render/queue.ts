@@ -11,12 +11,12 @@ import {
   xCircleIcon,
 } from "../icons";
 
-import { classifyQuery, type RiskClass, rank } from "../sql/classify";
+import { classifyQuery, type RiskClass } from "../sql/classify";
 import { formatSql } from "../sql/format";
 import { highlight } from "../sql/highlight";
 import { analyzeTableOps } from "../sql/inspect";
 import type { Line, LoadResult, Segment } from "../sql/load";
-import { modeRank, type RiskMode } from "../sql/mode";
+import { permits, type RiskMode } from "../sql/mode";
 import { visibleControls } from "../sql/sanitize";
 import type { SchemaContext } from "../sql/schema";
 import type { Card, CardState, RunState } from "../types";
@@ -33,6 +33,8 @@ const WRITE_MODE_NOTE = "Write mode is required to approve this query.";
 const DESTRUCTIVE_MODE_NOTE = "Destructive mode is required to approve this query.";
 const CONNECTION_NOTE = "A writable connection is required to run this write.";
 const MULTI_STATEMENT_NOTE = "A single, non-empty SQL statement is required.";
+export const UNREAD_SENTENCE = "Gatekeeper cannot read this statement.";
+const UNKNOWN_NOTE = `${UNREAD_SENTENCE} Its tables, sensitive data and load were not checked. Waiting for your review.`;
 
 const ALERT_ICON =
   '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.7 1 14h14L8 1.7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.3v3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.7" r=".8" fill="currentColor"/></svg>';
@@ -44,9 +46,6 @@ export interface CardGate {
   approveEnabled: boolean;
   approveLabel: string;
   note: string;
-  // False when the statement defeated the parser: it rode the text fallback, so the class
-  // is a guess and the card must say so rather than let the verdict look authoritative.
-  parseOk: boolean;
 }
 
 function approveLabelFor(cls: RiskClass): string {
@@ -65,10 +64,12 @@ export function cardGate(
 ): CardGate {
   const v = classifyQuery(sql, databaseType);
   const cls = v.class;
-  const approvable = !v.blocked && rank(cls) <= modeRank(mode);
+  // An unknown statement's Approve opens the confirmation that permits it once, in every mode.
+  const approvable = permits(v, mode, true);
   // A write/destructive the armed mode would allow, but the connection is definitely
   // unwritable (a read-only Beekeeper connection or a replica endpoint).
-  const connBlocked = approvable && cls !== "read" && mode !== "read" && connReadOnly;
+  const known = cls === "write" || cls === "destructive";
+  const connBlocked = approvable && known && mode !== "read" && connReadOnly;
   let note = "";
   if (!approvable) {
     note = v.blocked
@@ -84,20 +85,21 @@ export function cardGate(
     approveEnabled: approvable && !connBlocked,
     approveLabel: approveLabelFor(cls),
     note,
-    parseOk: v.parseOk,
   };
 }
 
-// The textual fallback can land on any class, not only destructive: a SELECT the parser
-// chokes on (an ambiguous backslash in a regex, say) still reads as a read. Name the class
-// it guessed rather than claim one.
-// Shown standing, not on hover: an unparsed statement's class is a guess, so the note says so
-// where the reader looks, in the same voice as Auto mode's review notes.
-function unparsedNote(gate: CardGate): string {
-  if (gate.parseOk) {
-    return "";
-  }
-  return `<div class="cs-unparsed">${warnIcon}This statement could not be parsed. The ${gate.cls} classification is a guess. Waiting for your review.</div>`;
+// The SQL as shown. Verbatim for a statement no parser read: the reflow does not know every
+// engine's quoting (SQL Server's [a  b]), and that text is all the human judges it by.
+export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | null): string {
+  return highlight(verbatim ? sql : formatSql(sql), marks?.pii, marks?.client);
+}
+
+// Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would
+// otherwise show (class, tables, flags, load) can be told without a parse.
+function unknownNote(gate: CardGate): string {
+  return gate.cls === "unknown"
+    ? `<div class="cs-unparsed">${warnIcon}<span>${UNKNOWN_NOTE}</span></div>`
+    : "";
 }
 
 // A state, never shown: the sentence below is what a reader sees and hears. Posted as a hold
@@ -181,7 +183,7 @@ export function cardHtml(
       : "";
     bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt);
   }
-  const sql = `<pre class="sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(card.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" id="sqlbody-${card.id}">${highlight(formatSql(card.sql), card.schema?.pii, card.schema?.client)}</code></pre>`;
+  const sql = `<pre class="sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(card.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" id="sqlbody-${card.id}">${sqlBody(card.sql, gate.cls === "unknown", card.schema)}</code></pre>`;
   // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.
   const sqlBlock = evaluating ? `<div class="sql-ring">${sql}</div>` : sql;
   const load = { id: card.id, result: card.loadResult };
@@ -193,7 +195,7 @@ export function cardHtml(
         </div>
         <div class="meta">${escapeHtml(card.id)} &middot; Requested ${relAge(card.createdAt)}</div>
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
-        ${unparsedNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
+        ${unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
         ${sqlBlock}
         <div class="cs-auto">${autoNote(card)}</div>${executionNote(card)}<div class="dbar">${bar}</div>
       </div>`;
@@ -202,19 +204,24 @@ export function cardHtml(
 // The card's risk tokens: a write/destructive class colour, plus .blocked when the
 // armed mode or the connection stops approval (reuses today's chrome).
 function cardClassFor(gate: CardGate): string {
-  const risk = gate.cls === "write" ? "write" : gate.cls === "destructive" ? "destructive" : "";
+  const risk = gate.cls === "read" ? "" : gate.cls;
   const blocked = gate.approveEnabled ? "" : "blocked";
   return [risk, blocked].filter(Boolean).join(" ");
 }
 
-// The class chip in .top: none for a read, "Write" (amber) or "Destructive" (red),
-// matching the mode names.
+export const UNKNOWN_WORD = "Unknown";
+
+// The class chip in .top: none for a read, "Write" (amber) or "Destructive" (red), matching
+// the mode names, and a neutral "Unknown" where no parser read the statement.
 export function riskBadge(cls: RiskClass): string {
   if (cls === "write") {
     return `<span class="risk-badge write">Write</span>`;
   }
   if (cls === "destructive") {
     return `<span class="risk-badge destructive">Destructive</span>`;
+  }
+  if (cls === "unknown") {
+    return `<span class="risk-badge unknown">${UNKNOWN_WORD}</span>`;
   }
   return "";
 }
@@ -230,6 +237,7 @@ export function accessMatrix(
   schema?: SchemaContext | null,
   load?: LoadView,
 ): string {
+  if (cls === "unknown") return "";
   const ops = analyzeTableOps(sql, databaseType);
   const roles = new Map<string, Set<Role>>();
   const add = (table: string, role: Role) =>

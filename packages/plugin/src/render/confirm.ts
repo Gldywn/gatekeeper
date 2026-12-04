@@ -1,12 +1,11 @@
 import { escapeHtml, withSqlKeywords } from "../html";
 import { copyIcon } from "../icons";
 import { takeOver } from "../modal";
-import { formatSql, tokenize } from "../sql/format";
-import { highlight } from "../sql/highlight";
+import { tokenize } from "../sql/format";
 import { visibleControls } from "../sql/sanitize";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
-import { sensitiveLegend } from "./queue";
+import { sensitiveLegend, sqlBody } from "./queue";
 
 // The tone tints only the heading and the confirm button; the modal border stays
 // neutral (no coloured top accent), so blue/amber/red reads as intent, not chrome.
@@ -31,6 +30,8 @@ export interface ConfirmSpec {
   // The card's annotation, so the statement reads here exactly as it does on the card:
   // same formatting, same keyword colours, same PII and client marks and legend.
   schema?: SchemaContext;
+  // Shown as written, not reflowed: a statement no parser read.
+  verbatim?: boolean;
   challenge?: ConfirmChallenge;
   // The request a run confirm asks about: it closes once that request stops waiting.
   requestId?: string;
@@ -63,7 +64,7 @@ export function confirmHtml(spec: ConfirmSpec): string {
   // The same SQL block as the queue card, down to the corner frame and the copy button:
   // the last thing a human reads before a write must not be a different rendering of it.
   const sql = spec.sql
-    ? `<pre class="sql confirm-sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${highlight(formatSql(spec.sql), spec.schema?.pii, spec.schema?.client)}</code></pre>`
+    ? `<pre class="sql confirm-sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${sqlBody(spec.sql, Boolean(spec.verbatim), spec.schema)}</code></pre>`
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";

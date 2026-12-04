@@ -1,6 +1,6 @@
 import type { SqlEngine } from "../engine";
 import { unreadWalk } from "../load-plan";
-import { fallback, type RiskVerdict } from "../risk";
+import { type RiskVerdict, unread as unreadText } from "../risk";
 import { classifyNsp, parsesAsSeveral } from "./classify";
 import * as inspect from "./inspect";
 import { loadNsp } from "./load";
@@ -37,12 +37,11 @@ const UNREAD: Record<string, RegExp[]> = {
   ],
 };
 
-// Unread, the statement takes the strictest class, approvable like any statement Gatekeeper
-// cannot read. The text check alone would not do: it strips comments without seeing strings,
-// so a '/*' inside a string can hide an INTO OUTFILE from it.
+// Unread, the statement has no class, like any statement Gatekeeper cannot read. The parser's
+// statement count still blocks a batch the text check cannot see (DELETE t DELETE u).
 function unreadVerdict(sql: string, grammar: string): RiskVerdict {
-  const blocked = fallback(sql).blocked || parsesAsSeveral(sql, grammar);
-  return { class: "destructive", parseOk: false, blocked };
+  const blocked = unreadText(sql).blocked || parsesAsSeveral(sql, grammar);
+  return { class: "unknown", blocked };
 }
 
 const engines = new Map<string, SqlEngine>();
@@ -55,13 +54,8 @@ export function nspEngine(databaseType: string): SqlEngine {
     const unread = (sql: string) => patterns.some((re) => re.test(sql));
     engine = {
       dialect: grammar,
-      classify: (sql) => {
-        if (unread(sql)) return unreadVerdict(sql, grammar);
-        // SQL Server runs a batch whose statements need no `;`, which the text check cannot
-        // count: what it cannot parse is never read there.
-        const parsed = classifyNsp(sql, grammar);
-        return parsed ?? (grammar === "transactsql" ? unreadVerdict(sql, grammar) : null);
-      },
+      classify: (sql) =>
+        (unread(sql) ? null : classifyNsp(sql, grammar)) ?? unreadVerdict(sql, grammar),
       analyze: (sql) => (unread(sql) ? null : inspect.analyzeSql(sql, grammar)),
       tableOps: (sql) => (unread(sql) ? null : inspect.analyzeTableOps(sql, grammar)),
       sensitiveLiterals: (sql) => (unread(sql) ? [] : inspect.sensitiveLiterals(sql, grammar)),

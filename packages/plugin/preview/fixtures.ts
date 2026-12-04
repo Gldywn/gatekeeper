@@ -169,6 +169,11 @@ WHERE c.phone LIKE '+33%'`,
   points: `SELECT c.email, f.*
 FROM customers c
 CROSS JOIN LATERAL contact_points(c.id) f`,
+  unread: `SELECT DATE_FORMAT(i.issued_at, '%Y-%m') AS month, SUM(j.amount_eur) AS paid_eur
+FROM \`invoices\` i
+JOIN JSON_TABLE(i.payments, '$[*]' COLUMNS (amount_eur DECIMAL(10, 2) PATH '$.amount')) j
+WHERE i.status = 'invoice:paid'
+GROUP BY month`,
 };
 
 export const COLUMNS: Record<string, { name: string; type: string }[]> = {
@@ -313,6 +318,16 @@ export function proposals(): Proposal[] {
       expiresAt: NOW + 4.9 * MIN,
       sessionId: session(0).sessionId,
       session: session(0),
+    },
+    // queue=6 adds a statement no parser reads, on PostgreSQL and MySQL alike.
+    {
+      id: "req_f3a8d6b2c140",
+      sql: SQL.unread,
+      intent: "monthly payments read from the invoice JSON",
+      createdAt: NOW - 1_000,
+      expiresAt: NOW + 4.9 * MIN,
+      sessionId: session(1).sessionId,
+      session: session(1),
     },
   ];
   return list

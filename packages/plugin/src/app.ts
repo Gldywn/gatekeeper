@@ -1,4 +1,5 @@
 import type {
+  AccessMode,
   AutoEvaluation,
   AutoHold,
   BuildIdentity,
@@ -89,6 +90,8 @@ import {
   paintLegend,
   placeLegendPop,
   readyActions,
+  sqlBody,
+  UNREAD_SENTENCE,
 } from "./render/queue";
 import { type LayerState, readOnlyView } from "./render/readonly";
 import { presence } from "./render/roster";
@@ -97,13 +100,11 @@ import { capResult, type HistResult } from "./result";
 import { collectSchema } from "./schema-collect";
 import { filterSchema, type Settings, SettingsStore } from "./settings";
 import { AUTO_THRESHOLDS, currentEvaluation, validEvaluation } from "./sql/auto";
-import { classifyQuery, type RiskClass, rank } from "./sql/classify";
+import { classifyQuery, type RiskClass } from "./sql/classify";
 import { engineFor } from "./sql/engine";
-import { formatSql } from "./sql/format";
-import { highlight } from "./sql/highlight";
 import { statementReceipt } from "./sql/inspect";
 import { agentMessage, checkLoad, type LoadResult, planLoad } from "./sql/load";
-import { modeRank, type RiskMode } from "./sql/mode";
+import { modeRank, permits, type RiskMode } from "./sql/mode";
 import { textSchema } from "./sql/output";
 import {
   type EndpointReadOnly,
@@ -3687,7 +3688,8 @@ export class Gatekeeper {
     // up in the query text too, not only in the flags below.
     const body = this.root.querySelector<HTMLElement>(`#sqlbody-${CSS.escape(card.id)}`);
     if (body) {
-      body.innerHTML = highlight(formatSql(card.sql), card.schema?.pii, card.schema?.client);
+      const unknown = classifyQuery(card.sql, this.databaseType).class === "unknown";
+      body.innerHTML = sqlBody(card.sql, unknown, card.schema);
     }
   }
 
@@ -3699,7 +3701,49 @@ export class Gatekeeper {
     }
   }
 
-  private async approve(id: string, confirmed = false, evaluation?: AutoEvaluation): Promise<void> {
+  // Approving a statement no parser read: its SQL again and the database name typed, whatever
+  // the mode or the run-confirm setting. Confirming runs this request once and arms nothing.
+  private confirmOnce(card: Card): void {
+    const { id, sql, leaseId } = card;
+    const gen = this.connGeneration;
+    const active = this.activeGen;
+    const database = this.conn?.databaseName ?? "";
+    this.confirmModal.open({
+      tone: "destructive",
+      heading: "Run this statement?",
+      body: "",
+      facts: {
+        sentence: `${UNREAD_SENTENCE} ${runSentence(sql, undefined, [], connTag(this.connectionName), true)}`,
+        matrix: "",
+      },
+      sql,
+      verbatim: true,
+      confirmLabel: "Run statement",
+      challenge: {
+        label: "Type the database name to confirm",
+        expected: database,
+        placeholder: database || "database name",
+      },
+      requestId: id,
+      // The typed name confirms what was on screen: the same text, lease and connection.
+      onConfirm: () => {
+        const same =
+          card.sql === sql &&
+          card.leaseId === leaseId &&
+          gen === this.connGeneration &&
+          active === this.activeGen;
+        if (same) void this.approve(id, "once");
+      },
+    });
+  }
+
+  // `confirmed` names the confirmation that re-entered: a write's run confirm, or the one that
+  // lets an unknown statement run once. Neither stands in for the other.
+  private async approve(
+    id: string,
+    confirmed: false | "run" | "once" = false,
+    evaluation?: AutoEvaluation,
+  ): Promise<void> {
     const card = this.cards.find((c) => c.id === id);
     if (card?.state !== "ready" || card.authorityLost) {
       return;
@@ -3743,7 +3787,19 @@ export class Gatekeeper {
     // SAFETY-CRITICAL: the real gate. Never run a statement the armed mode cannot
     // approve, nor a blocked (empty or multi-statement) one.
     const verdict = classifyQuery(card.sql, this.databaseType);
-    if (verdict.blocked || rank(verdict.class) > modeRank(this.mode)) {
+    // No mode covers a statement no parser read: only a person's confirmation, never Auto mode,
+    // which hands it back rather than deciding anything about it.
+    if (verdict.class === "unknown" && evaluation) {
+      this.reviewCard(card, "A parsed single read is required");
+      return;
+    }
+    const once = confirmed === "once" && !evaluation;
+    if (verdict.class === "unknown" && !verdict.blocked && !once) {
+      this.setCardState(id, "ready");
+      this.confirmOnce(card);
+      return;
+    }
+    if (!permits(verdict, this.mode, once)) {
       const reason = this.modeBlockReason(verdict.blocked, verdict.class);
       const recorded = await this.postResult(card, {
         status: "rejected",
@@ -3754,9 +3810,13 @@ export class Gatekeeper {
       return;
     }
     // Second gate: an opt-out double-confirmation before a write or destructive runs.
-    // Reads never prompt. The confirm re-enters approve() with confirmed=true, which
+    // Reads never prompt. The confirm re-enters approve() with confirmed="run", which
     // re-runs every check above (connection, lease, mode) against live state.
-    if (!confirmed && verdict.class !== "read" && this.settingsStore.get().confirmWrites) {
+    if (
+      confirmed !== "run" &&
+      (verdict.class === "write" || verdict.class === "destructive") &&
+      this.settingsStore.get().confirmWrites
+    ) {
       this.setCardState(id, "ready");
       const destructive = verdict.class === "destructive";
       // The operation names the title and the button; the sentence says what it does to which
@@ -3785,7 +3845,7 @@ export class Gatekeeper {
         schema: card.schema ?? undefined,
         confirmLabel: op ? `Run ${op}` : destructive ? "Run destructive" : "Run write",
         requestId: id,
-        onConfirm: () => void this.approve(id, true),
+        onConfirm: () => void this.approve(id, "run"),
       });
       return;
     }
@@ -3796,7 +3856,9 @@ export class Gatekeeper {
     // If the broker refuses the executing transition (the request was cancelled,
     // or the lease was lost), do not run the query: its result could never be
     // delivered, and the human approval no longer maps to a live proposal.
-    const attemptId = await this.postExecuting(card, verdict.class, sql);
+    // Nothing bounds an unknown statement below the strictest class.
+    const access = verdict.class === "unknown" ? "destructive" : verdict.class;
+    const attemptId = await this.postExecuting(card, access, sql);
     if (!attemptId) {
       this.finish(id, "failed", "lease lost");
       return;
@@ -3805,12 +3867,7 @@ export class Gatekeeper {
     // postExecuting round-trip could go unseen; re-read live before touching the DB.
     const connected = await this.checkConnection();
     const finalVerdict = classifyQuery(card.sql, this.databaseType);
-    if (
-      !connected ||
-      !valid() ||
-      finalVerdict.blocked ||
-      rank(finalVerdict.class) > modeRank(this.mode)
-    ) {
+    if (!connected || !valid() || !permits(finalVerdict, this.mode, once)) {
       try {
         if (!(await this.execution.withdraw({ attemptId }))) card.authorityLost = true;
       } catch {
@@ -3841,8 +3898,9 @@ export class Gatekeeper {
         return;
       }
       // Only a write answers "how many rows did this change". On a read most drivers report 0,
-      // which would read as an answer instead of a non-answer.
-      const changed = verdict.class !== "read" ? affectedRows : undefined;
+      // which would read as an answer instead of a non-answer, and an unknown one may be a read.
+      const changed =
+        verdict.class === "write" || verdict.class === "destructive" ? affectedRows : undefined;
       // What the agent receives is also what the history keeps, with the true count.
       const forAgent = capResult(rows, fields, undefined, undefined, changed);
       // Sealed while still executing, so the lease keeps renewing however long sealing takes.
@@ -4110,7 +4168,7 @@ export class Gatekeeper {
   // The attempt the host reserved, or undefined when the host or the broker refused it.
   private async postExecuting(
     card: Card,
-    access?: RiskClass,
+    access?: AccessMode,
     sql = card.sql,
   ): Promise<string | undefined> {
     try {

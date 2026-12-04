@@ -1,4 +1,5 @@
-import { type RiskClass, type RiskVerdict, rank } from "../risk";
+import type { AccessMode } from "@gatekeeper/shared";
+import { type RiskVerdict, rank } from "../risk";
 import { readPg } from "./parse";
 
 type Node = Record<string, unknown>;
@@ -7,7 +8,7 @@ type Node = Record<string, unknown>;
 const READ = new Set(["SelectStmt", "VariableShowStmt"]);
 const WRITE = new Set(["InsertStmt", "UpdateStmt"]);
 // Nodes that modify wherever they sit: a data-modifying CTE, a row lock, SELECT ... INTO.
-const MODIFY: Record<string, RiskClass> = {
+const MODIFY: Record<string, AccessMode> = {
   InsertStmt: "write",
   UpdateStmt: "write",
   lockingClause: "write",
@@ -20,23 +21,22 @@ export function classifyPg(sql: string): RiskVerdict | null {
   const text = readPg(sql);
   // Never the text fallback: its comment stripping can hide the second statement the server
   // would see, as in SELECT 'a\' /*'; DELETE FROM t; -- */.
-  if (text === "ambiguous") return { class: "destructive", parseOk: false, blocked: true };
+  if (text === "ambiguous") return { class: "unknown", blocked: true };
   if (!text) return null;
   const stmts = text.tree.stmts ?? [];
-  if (stmts.length !== 1) return { class: "destructive", parseOk: true, blocked: true };
+  if (stmts.length !== 1) return { class: "destructive", blocked: true };
   return {
     class: statementClass(stmts[0].stmt as Node | undefined),
-    parseOk: true,
     blocked: false,
   };
 }
 
 // Known limitation: a read can still have side effects through volatile or exec functions
 // (nextval, dblink_exec); a parse cannot see those.
-function statementClass(stmt: Node | undefined): RiskClass {
+function statementClass(stmt: Node | undefined): AccessMode {
   const [kind, body] = Object.entries(stmt ?? {})[0] ?? [];
   if (kind === "ExplainStmt") return explainClass(body as Node);
-  let cls: RiskClass = READ.has(kind) ? "read" : WRITE.has(kind) ? "write" : "destructive";
+  let cls: AccessMode = READ.has(kind) ? "read" : WRITE.has(kind) ? "write" : "destructive";
   escalate(body, (found) => {
     if (rank(found) > rank(cls)) cls = found;
   });
@@ -44,7 +44,7 @@ function statementClass(stmt: Node | undefined): RiskClass {
 }
 
 // EXPLAIN ANALYZE runs the statement it wraps, a plain EXPLAIN only plans it.
-function explainClass(explain: Node): RiskClass {
+function explainClass(explain: Node): AccessMode {
   return hasOption(explain.options, "analyze")
     ? statementClass(explain.query as Node | undefined)
     : "read";
@@ -67,7 +67,7 @@ function explicitlyFalse(arg: Node | undefined): boolean {
   return integer !== undefined && (integer.ival ?? 0) === 0;
 }
 
-function escalate(node: unknown, found: (cls: RiskClass) => void): void {
+function escalate(node: unknown, found: (cls: AccessMode) => void): void {
   if (Array.isArray(node)) {
     for (const child of node) escalate(child, found);
     return;
