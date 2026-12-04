@@ -233,6 +233,8 @@ describe("shared manual/automatic execution authority", () => {
     const read: Card = { ...card, id: "read", leaseId: "read-lease" };
     card.sql = sql;
     app.cards.push(read);
+    app.execution = delivered(app, card);
+    app.execution.remember(read);
     const inspect = vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
       complete: false,
       reasons: ["Metadata unavailable"],
@@ -274,6 +276,7 @@ describe("shared manual/automatic execution authority", () => {
     const { app, card } = harness();
     const sql = "SELECT quantity FROM public.products WHERE sku = 'synthetic-item' LIMIT 5";
     card.sql = sql;
+    app.execution = delivered(app, card);
     mockCatalog(sql, { "public.products": { quantity: "int4", sku: "text" } });
     app.broker.evaluate.mockRejectedValue(new EvaluatorFailure({ stage: "http", status: 401 }));
     await app.evaluateNext();
@@ -315,6 +318,7 @@ describe("shared manual/automatic execution authority", () => {
     const { app, card } = harness();
     const sql = "SELECT quantity FROM public.products WHERE sku = 'synthetic-item' LIMIT 5";
     card.sql = sql;
+    app.execution = delivered(app, card);
     mockCatalog(sql, { "public.products": { quantity: "int4", sku: "text" } });
     app.broker.evaluate.mockResolvedValue({ ...evaluation(), model: "jev-latest" });
     await app.evaluateNext();
@@ -327,6 +331,7 @@ describe("shared manual/automatic execution authority", () => {
     async (change) => {
       const { app, card } = harness();
       card.sql = "SELECT p.quantity FROM public.products p JOIN public.rates r ON p.sku = r.sku";
+      app.execution = delivered(app, card);
       const gate = deferred<{ results: { rows: Record<string, unknown>[]; fields: [] }[] }>();
       query.mockReturnValueOnce(gate.promise);
       const pending = app.evaluateNext();
@@ -799,6 +804,7 @@ describe("shared manual/automatic execution authority", () => {
   it("holds email locally before catalog access or inference", async () => {
     const { app, card } = harness();
     card.sql = "SELECT email FROM public.users LIMIT 5";
+    app.execution = delivered(app, card);
     await app.evaluateNext();
     expect(query).not.toHaveBeenCalled();
     expect(app.broker.evaluate).not.toHaveBeenCalled();
@@ -899,6 +905,7 @@ describe("shared manual/automatic execution authority", () => {
       clientFlagging: false,
     });
     card.sql = sql;
+    app.execution = delivered(app, card);
     card.schema = { tables: [], pii: [], client: [], complete: true };
     await app.evaluateNext();
     expect(card.state).toBe("ready");

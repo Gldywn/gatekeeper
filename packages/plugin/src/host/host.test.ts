@@ -114,22 +114,26 @@ describe("a host that can only run SQL", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("runs neither text of a request delivered twice with different text", async () => {
+  it("holds the text last delivered: an earlier text is refused, the latest one runs", async () => {
     const { broker, run, execution } = setup();
     execution.remember(delivered());
     execution.remember({ ...delivered(), sql: "SELECT 2" });
-    execution.remember(delivered());
     expect(await execution.commit(classified)).toEqual({ ok: false });
-    expect(await execution.commit({ ...classified, sql: "SELECT 2" })).toEqual({ ok: false });
     expect(broker.executing).not.toHaveBeenCalled();
-    expect(run).not.toHaveBeenCalled();
+    const latest = await execution.commit({ ...classified, sql: "SELECT 2" });
+    if (!latest.ok) throw new Error("commit refused");
+    await execution.run({ attemptId: latest.attemptId, stoppable: false });
+    expect(run.mock.calls).toEqual([["SELECT 2"]]);
   });
 
-  it("refuses a request past its deadline", async () => {
+  // The core decides on deadlines: its final guard withdraws a request that expired meanwhile.
+  it("lets a request past its deadline reach the broker, then forgets it", async () => {
     const { broker, execution } = setup();
     execution.remember({ ...delivered(), expiresAt: Date.now() - 1 });
+    expect((await execution.commit(classified)).ok).toBe(true);
+    expect(broker.executing).toHaveBeenCalledOnce();
     expect(await execution.commit(classified)).toEqual({ ok: false });
-    expect(broker.executing).not.toHaveBeenCalled();
+    expect(broker.executing).toHaveBeenCalledOnce();
   });
 
   it("runs the text it received once, and sends no stop after the run settled", async () => {

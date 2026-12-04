@@ -46,9 +46,9 @@ export function sqlExecution(deps: {
   // The engine of the connection the next statement lands on.
   engine: () => string;
 }): SqlExecution {
-  // The text each request was delivered with, undefined once two deliveries disagreed. Pruned
-  // lazily, on delivery and commit, so an idle tab keeps its entries until the next of either.
-  type Delivered = { sql: string | undefined; expiresAt: number };
+  // The text each request was last delivered with. Pruned lazily, on delivery and commit, so an
+  // idle tab keeps its entries until the next of either.
+  type Delivered = { sql: string; expiresAt: number };
   const delivered = new Map<string, Delivered>();
   const attempts = new Map<
     string,
@@ -66,17 +66,17 @@ export function sqlExecution(deps: {
   return {
     remember({ id, sql, expiresAt }) {
       prune();
-      const known = delivered.get(id);
-      delivered.set(id, { sql: known && known.sql !== sql ? undefined : sql, expiresAt });
+      delivered.set(id, { sql, expiresAt });
     },
 
     async commit({ requestId, leaseId, sql, approval, sensitivity, heavy }) {
-      prune();
-      // Only text the host received and the core's gate classified, both: a request delivered
-      // twice with different text never runs.
+      // Read before pruning: a request whose deadline just passed reaches the broker, and the
+      // core's final guard withdraws it, as the core decides on deadlines.
       const record = delivered.get(requestId);
-      const text = record?.sql;
-      if (!record || text === undefined || text !== sql) return { ok: false };
+      prune();
+      // Runs only when the text the host last received is the text the core's gate classified.
+      if (!record || record.sql !== sql) return { ok: false };
+      const text = record.sql;
       if (!(await deps.broker.executing(requestId, leaseId, approval, sensitivity, heavy)))
         return { ok: false };
       // A counter: randomUUID needs a secure context, which some Beekeeper frames lack.

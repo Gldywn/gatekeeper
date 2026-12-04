@@ -82,8 +82,8 @@ failed.
 - `commit` records the decision with the broker and reserves an **attempt** on the request's
   text. `sql` is the text the core's gate classified; the host never runs it, it compares it
   with its own copy. It answers `{ ok: false }`, and contacts nobody, when the host never
-  received that request or when the two texts differ. A request the broker delivered twice
-  with different texts never runs.
+  received that request or when the two texts differ. The comparison is made once, here,
+  against the text of the latest delivery; the attempt then holds that text.
 - `run` consumes the attempt before it sends anything, so an attempt runs at most once. It
   rejects with the database's own error message when the statement fails.
 - `withdraw` revokes the attempt first, then tells the broker. A refused withdrawal leaves
@@ -120,8 +120,10 @@ is not TypeScript ports that query.
 
 ### Broker
 
-The host carries the dialogue with the Gatekeeper server. Each operation maps to one broker
-route; the host adds the address and the token.
+The host carries the dialogue with the Gatekeeper server. The host knows the server's address
+and adds the token to every authenticated request. Four operations differ: `broker.paired` and
+`broker.clearToken` only read and clear the host's stored token, and `broker.probe` and
+`broker.exchange` call routes that take no token, since they run before pairing.
 
 | Operation | Purpose |
 |---|---|
