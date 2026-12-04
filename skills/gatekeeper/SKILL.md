@@ -57,7 +57,7 @@ Call it once before your first query and keep the three fields that identify the
 
 Compare that to what your task implies, and only to that. If your task is about staging and the database reads like staging, say nothing and get to work. If your task is clearly about one environment and the connection points at another, ask the human plainly whether they are on the intended database before you propose anything. When your task says nothing about an environment, you have nothing to compare against: do not invent an expectation, and do not ask.
 
-If it reports `connected: false`, there is no connection to compare yet. When your task names an environment, ask your user once to check that Beekeeper and its Gatekeeper tab are open. Propose nothing until `get_connection_info` reports a connection you can compare.
+If it reports `connected: false`, no plugin has reported a connection yet, so there is no dialect and no target to check. Ask your user once to check that Beekeeper and its Gatekeeper tab are open, and propose nothing until `get_connection_info` reports a connection. Keep collecting any requests still open. If none are, you may end your turn and call `get_connection_info` again when you resume.
 
 Read it again, on your own initiative, at the two moments where a switch is both likely and expensive:
 

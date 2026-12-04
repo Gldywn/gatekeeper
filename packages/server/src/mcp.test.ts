@@ -139,7 +139,9 @@ describe("tool descriptions", () => {
       "An old capturedAt does not mean the plugin is closed.",
     );
     expect(describeOf("get_connection_info")).toContain(
-      "A connected: false means no plugin has reported a connection yet, so tell your user once",
+      "A connected: false means no plugin has reported a connection yet, so tell your user once " +
+        "to check that Beekeeper and its Gatekeeper tab are open, and keep waiting on any " +
+        "request you submitted until it reaches a terminal state.",
     );
   });
 });
