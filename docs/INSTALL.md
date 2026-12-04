@@ -147,6 +147,18 @@ Each piece updates on its own. The plugin's Settings, under Version, shows which
 An update keeps the pairing. The plugin keeps its token in Beekeeper's storage, not in its
 folder.
 
+**The host lease.** The version that lets one server serve several hosts, one at a time,
+changes what the plugin and the server say to each other, with no compatibility either way.
+Update the plugin and the server together, then restart every agent session that uses
+Gatekeeper. A plugin from before it shows as connected with nothing to approve, and the server
+logs that it refused it; a newer plugin cannot reach an older server. Every agent session's
+server must run the new version, since an older one that takes the broker port over answers
+the old way. On its first start after the update, the plugin waits until no request an older
+plugin claimed is still held (at most 30 seconds); a query that older plugin was running then
+ends as failed, `execution_unknown`. If Beekeeper cannot read the connection at that first
+start, the plugin waits for its next connection read, a few seconds, before it serves its
+queue.
+
 An older install may still have the `update-gatekeeper` skill, which is retired.
 Remove it with `npx skills remove update-gatekeeper`, adding `--global` for a global install.
 
