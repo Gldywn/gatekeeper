@@ -215,9 +215,10 @@ while no host is live is stamped with the last snapshot on file, and offered onl
 with that scope; one submitted before any snapshot exists is unstamped and claimable by any
 holder.
 
-**The plugin** leases before its first holder call, with the connection it reported first. The
-first answer under a generation starts its queue: the live cards from `/inflight`, the
-connection, the schema. Another generation than the one it held disarms the mode and Auto mode
+**The plugin** leases before its first holder call, with the connection it reported first, and
+posts that connection under the granted generation before its first claim. The first answer
+under a generation starts its queue: the live cards from `/inflight`, the connection, the
+schema. Another generation than the one it held disarms the mode and Auto mode
 first. While another host holds the lease it shows a standby screen and keeps polling; cards
 whose SQL was not dispatched are dropped, and a running one ends as a lost lease does.
 
