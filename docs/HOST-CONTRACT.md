@@ -39,11 +39,14 @@ No transport is implemented in the repository yet: both existing adapters run in
 
 ## Rules a host must keep
 
-1. **The host never runs SQL text that the core hands it.** An approved request is executed by
-   id, from the text the host itself received from the broker. Fixed reads (schema, catalog,
-   read-only check, stop) are named operations, and the host builds their SQL.
-2. **The broker's address and token stay in the host.** The core asks for bounded broker
-   operations and never sees either.
+1. **A statement runs only when two copies of it agree.** An approved request is executed by
+   id, from the text the host itself received from the broker, and only if that text is
+   identical to the one the core's gate classified and showed to the reviewer. Fixed reads
+   (schema, catalog, read-only check, stop) are named operations, and the host builds their
+   SQL.
+2. **No broker operation gives the core the broker's address or token.** A host with a side
+   the UI cannot read keeps both there. An adapter that lives in the page, like the two in
+   this repository, cannot: its protected store is reachable from the same page.
 3. **Secrets go to the host's protected store** (`storage.*` with `secret: true`). The host
    never returns a database credential through any operation.
 4. **An answer the host cannot give is an error or the documented empty value**, never a guess.
@@ -67,7 +70,7 @@ a number, compared for strict equality: an armed access mode never carries over 
 
 | Operation | Params | Result |
 |---|---|---|
-| `execution.commit` | `{ requestId, leaseId, access?, approval?, sensitivity?, heavy? }` | `{ ok: true, attemptId }` or `{ ok: false }` |
+| `execution.commit` | `{ requestId, leaseId, sql, access?, approval?, sensitivity?, heavy? }` | `{ ok: true, attemptId }` or `{ ok: false }` |
 | `execution.run` | `{ attemptId, stoppable }` | `{ fields: [{ name }], rows: [{ column: value }], affectedRows? }` |
 | `execution.withdraw` | `{ attemptId }` | `boolean` |
 | `execution.stop` | `{ attemptId }` | `{ kind: "sent" }`, `{ kind: "notFound" }` or `{ kind: "error", message }` |
@@ -77,8 +80,10 @@ changed (connection, lease, access mode, Auto mode), then `run`, or `withdraw` i
 failed.
 
 - `commit` records the decision with the broker and reserves an **attempt** on the request's
-  text. It answers `{ ok: false }`, and contacts nobody, when the host never received that
-  request.
+  text. `sql` is the text the core's gate classified; the host never runs it, it compares it
+  with its own copy. It answers `{ ok: false }`, and contacts nobody, when the host never
+  received that request or when the two texts differ. A request the broker delivered twice
+  with different texts never runs.
 - `run` consumes the attempt before it sends anything, so an attempt runs at most once. It
   rejects with the database's own error message when the statement fails.
 - `withdraw` revokes the attempt first, then tells the broker. A refused withdrawal leaves
@@ -134,6 +139,13 @@ The two routes that reserve and release an execution are not here: only `executi
 `execution.withdraw` reach them. A host that can read the server's token file itself needs no
 pairing and answers `broker.paired` with `true`.
 
+In this version the broker operations are not message-shaped yet. Their binding is the HTTP
+client's own methods (`BrokerClient` in `packages/plugin/src/net/broker.ts`), with positional
+arguments, and that file is their reference for params and results. A message host maps each
+method's arguments to `params` in order. `broker.evaluate` fails with an error that carries
+the evaluator's diagnostic as `failure` (`{ stage, status? }`), which is `error.data` on the
+wire.
+
 ### Storage and services
 
 | Operation | Params | Notes |
@@ -184,6 +196,8 @@ shipped adapter over an in-page stand-in for the client's SDK.
   between `commit` and `run` covers a connection switch and a lost lease. A host that
   dispatches later than that check, or from another process, needs the broker to issue the
   attempt.
+- **The broker operations take positional arguments**, as described above; every other
+  operation takes one `params` object.
 - **Rows are keyed by column name**, so two result columns with the same name collapse into
   one. Cells are whatever the host's driver returns; a message host sends JSON values.
 - **Pairing failures are display text** (`broker.exchange`), because one of them is the

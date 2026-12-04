@@ -56,6 +56,8 @@ export interface QueryRows {
 export interface CommitRequest {
   requestId: string;
   leaseId: string;
+  // The text the core's gate classified. The host refuses unless it is the text it received.
+  sql: string;
   // What the core's gate computed: an upper bound for a host that guards access itself.
   access?: AccessMode;
   approval?: ApprovalAttribution;
@@ -64,7 +66,8 @@ export interface CommitRequest {
 }
 
 export interface HostExecution {
-  // Reserves a single-use attempt on the text the host itself received for this request.
+  // Reserves a single-use attempt on the text the host itself received for this request, and
+  // refuses before contacting the broker when that text is not the one the gate classified.
   commit(request: CommitRequest): Promise<{ ok: true; attemptId: string } | { ok: false }>;
   run(request: { attemptId: string; stoppable: boolean }): Promise<QueryRows>;
   withdraw(request: { attemptId: string }): Promise<boolean>;

@@ -143,9 +143,10 @@ and the process that runs SQL are separate. Neither can adopt an API shaped by o
 
 1. The contract is operations and events carrying JSON data. The TypeScript interface is a
    binding of it, so a host that is not TypeScript, or not in the page, can serve it.
-2. An approved request is executed by id, never as SQL text passed by the core:
+2. An approved request is executed by id, from the host's own copy of its text:
    `execution.commit` reserves a single-use attempt on the text the host received from the
-   broker, and `execution.run` consumes it. The two stay separate operations because the core
+   broker, after checking it is identical to the text the gate classified, and
+   `execution.run` consumes it. The two stay separate operations because the core
    checks once more, between them, state the host cannot see (tab ownership, Auto mode, the
    armed mode); `execution.withdraw` undoes the reservation when that check fails.
 3. Every fixed query is a named operation whose SQL the host builds: the schema reads, the

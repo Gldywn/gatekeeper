@@ -23,5 +23,29 @@
       "trailingCommas": "all",
       "semicolons": "always"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "packages/plugin/src/**",
+        "packages/plugin/preview/**",
+        "!packages/plugin/src/host/beekeeper.ts",
+        "!**/*.test.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@beekeeperstudio/plugin": "Only src/host/beekeeper.ts imports the SDK. Use #host."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

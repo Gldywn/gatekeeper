@@ -19,6 +19,7 @@ vi.mock("@beekeeperstudio/plugin", () => ({
 }));
 vi.mock("./anim", () => ({ enter: vi.fn(), reveal: vi.fn(), pulse: vi.fn() }));
 
+import { host } from "#host";
 import { Gatekeeper } from "./app";
 import { dbLink } from "./render/dblink";
 
@@ -244,6 +245,22 @@ describe("periodic endpoint check", () => {
     await app.checkEndpoint();
     expect(app.checkFailures).toBe(0);
     expect(app.checkError).toBeNull();
+  });
+
+  // A host outside the page answers a failed probe as an error, not as an outcome.
+  it("counts a probe the host rejects as a failed check", async () => {
+    const app = harness();
+    const probe = vi
+      .spyOn(host.connection, "probeReadOnly")
+      .mockRejectedValue(new Error("connection reset"));
+    try {
+      await app.checkEndpoint();
+    } finally {
+      probe.mockRestore();
+    }
+    expect(app.checkFailures).toBe(1);
+    expect(app.checkError).toBe("connection reset");
+    expect(app.checkInFlight).toBe(false);
   });
 
   it("shows a check that never worked as failing too", async () => {

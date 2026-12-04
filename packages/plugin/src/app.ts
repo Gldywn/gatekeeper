@@ -53,7 +53,7 @@ import {
   xIcon,
 } from "./icons";
 import { takeOver } from "./modal";
-import { EvaluatorFailure } from "./net/broker";
+import { evaluationFailure } from "./net/broker";
 import { connectionScopeKey } from "./net/scope";
 import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
 import { overlayScroll } from "./overlay-scroll";
@@ -1392,7 +1392,10 @@ export class Gatekeeper {
       if (!(await this.checkConnection()) || !this.checkEligible()) {
         return;
       }
-      outcome = await host.connection.probeReadOnly();
+      // A rejected probe is a failed check, as the shipped hosts report one.
+      outcome = await host.connection
+        .probeReadOnly()
+        .catch((err: unknown) => ({ error: runErrorText(err) }));
     } finally {
       this.checkInFlight = false;
     }
@@ -2977,7 +2980,9 @@ export class Gatekeeper {
       // Whoever aborted this attempt (the deadline, a disable) already said why; a late error
       // must not rewrite it.
       if (valid() && !controller.signal.aborted) {
-        if (err instanceof EvaluatorFailure) card.autoFailure = err.failure;
+        // Read from the error's data, not its class: a host outside the page sends data only.
+        const failure = evaluationFailure({ diagnostic: (err as { failure?: unknown })?.failure });
+        if (failure) card.autoFailure = failure;
         this.reviewCard(card, "Evaluator or metadata unavailable. Approve manually");
       }
     } finally {
@@ -3791,7 +3796,7 @@ export class Gatekeeper {
     // If the broker refuses the executing transition (the request was cancelled,
     // or the lease was lost), do not run the query: its result could never be
     // delivered, and the human approval no longer maps to a live proposal.
-    const attemptId = await this.postExecuting(card, verdict.class);
+    const attemptId = await this.postExecuting(card, verdict.class, sql);
     if (!attemptId) {
       this.finish(id, "failed", "lease lost");
       return;
@@ -4102,13 +4107,18 @@ export class Gatekeeper {
     return card.flaggedHeavy;
   }
 
-  // The attempt the host reserved, or undefined when the broker refused the decision.
-  private async postExecuting(card: Card, access?: RiskClass): Promise<string | undefined> {
+  // The attempt the host reserved, or undefined when the host or the broker refused it.
+  private async postExecuting(
+    card: Card,
+    access?: RiskClass,
+    sql = card.sql,
+  ): Promise<string | undefined> {
     try {
       card.decisionSensitivity = { value: this.sensitivity(card), standing: true };
       const commit = await this.execution.commit({
         requestId: card.id,
         leaseId: card.leaseId,
+        sql,
         access,
         approval: card.approval,
         sensitivity: card.decisionSensitivity.value,

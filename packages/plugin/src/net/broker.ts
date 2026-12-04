@@ -56,7 +56,7 @@ export interface BrokerConfig {
   // Opens a page in a real browser window.
   open: (url: string) => Promise<void>;
   // Sees every proposal this client delivers, so the host runs only text it received.
-  delivered?: (proposal: Proposal) => void;
+  delivered: (proposal: Proposal) => void;
 }
 
 // A 200 whose body could not be read carries no proposal, only why: the caller reports the
@@ -87,7 +87,7 @@ export class BrokerClient {
   private readonly tokenKey: string;
   private readonly storage: HostStorage;
   private readonly open: (url: string) => Promise<void>;
-  private readonly delivered?: (proposal: Proposal) => void;
+  private readonly delivered: (proposal: Proposal) => void;
 
   constructor(config: BrokerConfig) {
     this.baseUrl = config.baseUrl;
@@ -205,7 +205,7 @@ export class BrokerClient {
       return answer;
     }
     answer.proposal = body as Proposal;
-    this.delivered?.(answer.proposal);
+    this.delivered(answer.proposal);
     return answer;
   }
 
@@ -215,7 +215,7 @@ export class BrokerClient {
       return null;
     }
     const { inflight } = (await res.json()) as { inflight: Proposal[] };
-    for (const proposal of inflight) this.delivered?.(proposal);
+    for (const proposal of inflight) this.delivered(proposal);
     return inflight;
   }
 

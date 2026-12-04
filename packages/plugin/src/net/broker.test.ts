@@ -25,7 +25,13 @@ const URL = "http://localhost:9999";
 const fetchMock = vi.fn();
 
 function client(): BrokerClient {
-  return new BrokerClient({ baseUrl: URL, tokenKey: KEY, storage: host.storage, open: vi.fn() });
+  return new BrokerClient({
+    baseUrl: URL,
+    tokenKey: KEY,
+    storage: host.storage,
+    open: vi.fn(),
+    delivered: vi.fn(),
+  });
 }
 
 beforeEach(() => {
