@@ -16,15 +16,13 @@ import {
   xIcon,
 } from "../icons";
 import { classifyQuery, type RiskClass } from "../sql/classify";
-import { formatSql } from "../sql/format";
-import { highlight } from "../sql/highlight";
 import { countsRows, statementReceipt } from "../sql/inspect";
 import { visibleControls } from "../sql/sanitize";
 import { parseStopNote } from "../sql/stop";
 import type { HistItem } from "../types";
 import { approvalHtml } from "./auto";
 import { flyoutMenu } from "./controls";
-import { accessMatrix, heavyBadge, riskBadge } from "./queue";
+import { accessMatrix, heavyBadge, riskBadge, sqlBody } from "./queue";
 
 // An agent cancellation is stored as an expiry; this note is what tells the two apart.
 export const CANCELLED_NOTE = "cancelled by the agent";
@@ -293,6 +291,6 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): stri
         <div class="meta">${meta.join(" &middot; ")}</div>
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
         <div class="cs-legend" id="detail-cs"></div>
-        <pre class="sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(item.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" id="detail-sqlbody">${highlight(formatSql(item.sql))}</code></pre>
+        <pre class="sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(item.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" id="detail-sqlbody">${sqlBody(item.sql, cls === "unknown")}</code></pre>
         ${approvalHtml(item.approval, item.evaluation, item.autoHold)}`;
 }

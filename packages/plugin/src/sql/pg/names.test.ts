@@ -64,11 +64,11 @@ describe("PostgreSQL names on its own grammar", () => {
     "SELECT 'unfinished",
     "SELECT $$unfinished",
   ])("does not authorize text PostgreSQL rejects: %s", (sql) =>
-    expect(classifyQuery(sql).parseOk).toBe(false),
+    expect(classifyQuery(sql).class).toBe("unknown"),
   );
   it("reads a Unicode-escaped name at the gate but keeps it out of Auto", () => {
     const sql = 'SELECT U&"d\\0061t" FROM public.products';
-    expect(classifyQuery(sql)).toEqual({ class: "read", parseOk: true, blocked: false });
+    expect(classifyQuery(sql)).toEqual({ class: "read", blocked: false });
     expect(typeof planRead(sql, "postgresql")).toBe("string");
   });
 });

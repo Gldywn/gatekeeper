@@ -1,12 +1,11 @@
 import { escapeHtml, withSqlKeywords } from "../html";
 import { copyIcon } from "../icons";
 import { takeOver } from "../modal";
-import { formatSql, tokenize } from "../sql/format";
-import { highlight } from "../sql/highlight";
+import { tokenize } from "../sql/format";
 import { visibleControls } from "../sql/sanitize";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
-import { sensitiveLegend } from "./queue";
+import { sensitiveLegend, sqlBody } from "./queue";
 
 // The tone tints only the heading and the confirm button; the modal border stays
 // neutral (no coloured top accent), so blue/amber/red reads as intent, not chrome.
@@ -31,6 +30,8 @@ export interface ConfirmSpec {
   // The card's annotation, so the statement reads here exactly as it does on the card:
   // same formatting, same keyword colours, same PII and client marks and legend.
   schema?: SchemaContext;
+  // Shown as written, not reflowed: a statement no parser read.
+  verbatim?: boolean;
   challenge?: ConfirmChallenge;
   // The request a run confirm asks about: it closes once that request stops waiting.
   requestId?: string;
@@ -48,8 +49,9 @@ export interface ConfirmSpec {
 // A blank challenge target (no connection captured yet) can never be matched, so the
 // confirm stays locked: typing must be non-empty and exact.
 function challengeMet(value: string, expected: string): boolean {
-  const typed = value.trim();
-  return typed.length > 0 && typed === expected;
+  // Trimmed alike, so a name the host reports with surrounding spaces can still be typed.
+  const target = expected.trim();
+  return target.length > 0 && value.trim() === target;
 }
 
 export function confirmHtml(spec: ConfirmSpec): string {
@@ -63,13 +65,13 @@ export function confirmHtml(spec: ConfirmSpec): string {
   // The same SQL block as the queue card, down to the corner frame and the copy button:
   // the last thing a human reads before a write must not be a different rendering of it.
   const sql = spec.sql
-    ? `<pre class="sql confirm-sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${highlight(formatSql(spec.sql), spec.schema?.pii, spec.schema?.client)}</code></pre>`
+    ? `<pre class="sql confirm-sql${spec.verbatim ? " verbatim" : ""}"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${sqlBody(spec.sql, Boolean(spec.verbatim), spec.schema)}</code></pre>`
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";
   const legend = marks ? `<div class="cs-legend confirm-legend">${marks}</div>` : "";
   return `
-      <div class="detail-card confirm-card ${spec.tone}${spec.sql ? " with-sql" : ""}" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="detail-card confirm-card ${spec.tone}${spec.sql ? " with-sql" : ""}" role="dialog" aria-modal="true" aria-labelledby="confirmTitle"${spec.verbatim ? ' tabindex="-1"' : ""}>
         <h2 class="confirm-title ${spec.tone}" id="confirmTitle">${escapeHtml(spec.heading)}</h2>
         <p class="confirm-text">${spec.facts ? spec.facts.sentence : withSqlKeywords(spec.body)}</p>
         ${spec.facts?.matrix ? `<div class="confirm-mx">${spec.facts.matrix}</div>` : ""}
@@ -121,6 +123,8 @@ export class ConfirmModal {
       }
     });
     root.addEventListener("keydown", (e) => {
+      // An input method's Enter commits its text; it is not the person confirming.
+      if (e.isComposing) return;
       if (e.key === "Enter" && (e.target as HTMLElement).closest("[data-confirm-input]")) {
         e.preventDefault();
         this.confirm();
@@ -142,6 +146,13 @@ export class ConfirmModal {
     panel.innerHTML = confirmHtml(spec);
     panel.hidden = false;
     // A run confirm opens on Cancel: Enter pressed twice from Approve must not run the write.
+    // A statement no parser read opens on the dialog, at its top: focusing the name field under
+    // a long statement would scroll its start out of view before anyone read it.
+    if (spec.verbatim) {
+      panel.scrollTop = 0;
+      panel.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+      return;
+    }
     const focusTarget = spec.challenge
       ? panel.querySelector<HTMLElement>("[data-confirm-input]")
       : panel.querySelector<HTMLElement>(

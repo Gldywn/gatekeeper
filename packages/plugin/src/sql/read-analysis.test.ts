@@ -227,7 +227,7 @@ describe("shared read analysis", () => {
       true,
     ],
   ])("resolves ordinary investigation reads including IN subqueries: %s", (sql, supported) => {
-    expect(classifyQuery(sql as string)).toEqual({ class: "read", parseOk: true, blocked: false });
+    expect(classifyQuery(sql as string)).toEqual({ class: "read", blocked: false });
     const snapshot = analyze(sql as string, {
       "public.account_holders": {
         id: "text",

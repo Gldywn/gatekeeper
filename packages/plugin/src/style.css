@@ -1351,8 +1351,14 @@ label.qs-row {
   background: color-mix(in oklch, var(--danger) 15%, transparent);
   border-color: color-mix(in oklch, var(--danger) 44%, transparent);
 }
-/* The parser could not read the statement, so the class below it is a guess. Stated in
-   full sentences, unlike the terse annotations: it asks the human to take the call. */
+/* No parser read it: neutral, since no class colour would be true. The note says why. */
+.risk-badge.unknown {
+  color: var(--muted);
+  background: color-mix(in oklch, var(--text) 8%, transparent);
+  border-color: color-mix(in oklch, var(--text) 24%, transparent);
+}
+/* A limit the human must weigh, stated in full sentences, unlike the terse annotations: no
+   parser read the statement, a stop failed, Auto mode handed a read back. */
 .cs-unparsed {
   display: flex;
   align-items: flex-start;
@@ -2953,6 +2959,16 @@ label.qs-row {
   margin: 0 0 var(--s4);
   max-height: 30vh;
   overflow: auto;
+}
+/* A statement no parser read is all the person judges: no box of its own cuts it, so the name
+   field and Run follow the whole of it, as Approve does on the card. The overlay scrolls. */
+.detail-card .confirm-sql.verbatim {
+  max-height: none;
+  overflow: visible;
+}
+/* That confirm opens with the focus on the dialog itself, which is no control to ring. */
+.confirm-card[tabindex="-1"]:focus {
+  outline: none;
 }
 .confirm-challenge {
   display: flex;
@@ -4754,6 +4770,9 @@ p.auto-message[data-tone="busy"] {
 }
 .ix-risk.destructive {
   color: var(--danger);
+}
+.ix-risk.unknown {
+  color: var(--muted);
 }
 .ix-side {
   display: inline-flex;

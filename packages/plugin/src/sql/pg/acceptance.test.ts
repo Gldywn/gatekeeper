@@ -893,7 +893,6 @@ describe("parser-only PostgreSQL spellings", () => {
   ])("parses the built-in typed literal %s 'value' as a single read", (type) => {
     expect(parsed(`SELECT id FROM public.orders WHERE note = ${type} 'v'`)).toEqual({
       class: "read",
-      parseOk: true,
       blocked: false,
     });
   });
@@ -952,7 +951,7 @@ describe("parser-only PostgreSQL spellings", () => {
     ["FETCH WITH TIES", "id > 0 ORDER BY id FETCH FIRST 5 ROWS WITH TIES", "Unsupported LIMIT"],
   ])("reads %s with PostgreSQL's grammar but keeps it out of Auto", (_, where, reason) => {
     const sql = `SELECT id FROM public.orders WHERE ${where}`;
-    expect(parsed(sql)).toEqual({ class: "read", parseOk: true, blocked: false });
+    expect(parsed(sql)).toEqual({ class: "read", blocked: false });
     expect(analyze(sql, orders).reasons[0]).toMatch(reason);
   });
 });
@@ -963,7 +962,7 @@ describe("live parser holds on the synthetic products table", () => {
     "SELECT sku, product_name FROM public.products FETCH FIRST 3 ROWS ONLY",
     "SELECT sku FROM public.products WHERE price > numeric '5' LIMIT 3",
   ])("plans %s completely", (sql) => {
-    expect(classifyQuery(sql, "postgresql")).toMatchObject({ class: "read", parseOk: true });
+    expect(classifyQuery(sql, "postgresql")).toMatchObject({ class: "read" });
     const snapshot = analyze(sql, products);
     expect(snapshot.reasons).toEqual([]);
     expect(snapshot.complete).toBe(true);
@@ -974,20 +973,19 @@ describe("ordinary PostgreSQL backslash strings", () => {
   it("parses a phone comparison but keeps personal data local", () => {
     const sql =
       "SELECT regexp_replace(a.phone, '\\D', '', 'g') = regexp_replace(b.phone, '\\D', '', 'g') AS same_phone FROM public.users a, public.users b WHERE a.id = 1 AND b.id = 2 LIMIT 1";
-    expect(classifyQuery(sql, "postgresql")).toMatchObject({ class: "read", parseOk: true });
+    expect(classifyQuery(sql, "postgresql")).toMatchObject({ class: "read" });
     expect(planRead(sql, "postgresql")).toBe("Sensitive input stays on this machine");
   });
 
   it("keeps setting-dependent ordinary strings manual", () => {
     const sql = "SELECT sku FROM public.products WHERE sku = '\\D' LIMIT 1";
-    expect(classifyQuery(sql, "postgresql")).toMatchObject({ class: "read", parseOk: true });
+    expect(classifyQuery(sql, "postgresql")).toMatchObject({ class: "read" });
     expect(planRead(sql, "postgresql")).toBe("String escape semantics require manual review");
     expect(classifyQuery(sql.replace("'\\D'", "E'\\D'"), "postgresql")).toMatchObject({
       class: "read",
-      parseOk: true,
     });
     const doubled = "SELECT sku FROM public.products WHERE sku = 'it''s \\D' LIMIT 1";
-    expect(classifyQuery(doubled, "postgresql").parseOk).toBe(true);
+    expect(classifyQuery(doubled, "postgresql").class).not.toBe("unknown");
     expect(planRead(doubled, "postgresql")).toBe("String escape semantics require manual review");
     const hiddenKey = "SELECT metadata ->> '\\x65mail' FROM public.orders LIMIT 1";
     expect(planRead(hiddenKey, "postgresql")).toBe("String escape semantics require manual review");
@@ -995,7 +993,7 @@ describe("ordinary PostgreSQL backslash strings", () => {
 
   it("refuses ambiguous escaped quotes and a following write", () => {
     const ambiguous = "SELECT sku FROM public.products WHERE sku = 'a\\'b' LIMIT 1";
-    expect(classifyQuery(ambiguous, "postgresql").parseOk).toBe(false);
+    expect(classifyQuery(ambiguous, "postgresql").class).toBe("unknown");
     const second = "SELECT sku FROM public.products WHERE sku = '\\D'; DELETE FROM public.products";
     expect(classifyQuery(second, "postgresql")).toMatchObject({ blocked: true });
     expect(planRead(second, "postgresql")).toBe("A parsed single read is required");

@@ -207,6 +207,18 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
   name-based, so a same-name column of another relation is tinted too. A known limit.
 - A limit of the analysis sits just above the SQL it qualifies; the state of Auto mode just
   above the decision it hands back. No catch-all findings table.
+- **Unknown** (operator decision, 2026-12-04): a statement no parser read carries the neutral
+  Unknown badge and one standing note in the analysis-limit box: "Gatekeeper cannot read this
+  statement. Its tables, sensitive data and load were not checked. Waiting for your review." Its
+  Approve opens the run confirm titled "Run this statement?", with the database name to type,
+  in every mode. Its SQL shows as written, never reflowed or coloured, on the card and in the
+  confirm, except that two or more blank lines in a row show as one marked line, "[300 blank
+  lines]" (operator decision, 2026-12-04). The copy keeps the text as sent. In the confirm no box
+  of its own cuts it: the name field and Run follow the whole statement, as Approve does on the
+  card, so other padding (characters that draw nothing) shows as space before them, never as a
+  hidden scroll. It opens at its top with the focus on the dialog, so the reading starts at the
+  statement's first line; Tab reaches the name field. A row marks it with the shield and question mark, titled Unknown, where Write's
+  pencil would be.
 - **Heavy query**: the load check is a second assessment, never the operation's class. Its badge
   follows Write or Destructive on the intent line (alone on a read), solid amber with its ink
   and a gauge where the class badges are tinted, so it leads the line without reading as a

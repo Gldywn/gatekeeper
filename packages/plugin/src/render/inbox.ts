@@ -21,6 +21,7 @@ import {
   historyIcon,
   messageIcon,
   pencilIcon,
+  shieldQuestionIcon,
   terminalIcon,
   trashIcon,
   xCircleIcon,
@@ -30,7 +31,7 @@ import { countsRows } from "../sql/inspect";
 import type { ActivityEntry, Card, HistItem, Presence, SessionRoster } from "../types";
 import { autoIcon } from "./auto";
 import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./detail";
-import { AUTO_EVALUATING, busyLabel, evalNote } from "./queue";
+import { AUTO_EVALUATING, busyLabel, evalNote, UNKNOWN_WORD } from "./queue";
 import { rosterRow } from "./roster";
 import { statusIcon } from "./status";
 
@@ -39,15 +40,18 @@ import { statusIcon } from "./status";
 // own renderers so every gate and annotation stays in one place.
 
 const RISK_WORD: Partial<Record<RiskClass, string>> = {
+  unknown: UNKNOWN_WORD,
   write: "Write",
   destructive: "Destructive",
 };
 
-// A write or a destructive statement says so by an icon before the time; a read carries none.
+// A write, a destructive or an unknown statement says so by an icon before the time; a read
+// carries none.
 function riskIcon(cls: RiskClass): string {
   const word = RISK_WORD[cls];
   if (!word) return "";
-  const icon = cls === "destructive" ? trashIcon : pencilIcon;
+  const icon =
+    cls === "destructive" ? trashIcon : cls === "unknown" ? shieldQuestionIcon : pencilIcon;
   return `<span class="ix-risk ${cls}" title="${word}">${icon}<span class="sr-only">${word}</span></span>`;
 }
 

@@ -58,7 +58,8 @@ export interface CommitRequest {
   leaseId: string;
   // The text the core's gate classified. The host refuses unless it is the text it received.
   sql: string;
-  // What the core's gate computed: an upper bound for a host that guards access itself.
+  // The highest class the request may carry (destructive for one no parser read): an upper
+  // bound for a host that guards access itself.
   access?: AccessMode;
   approval?: ApprovalAttribution;
   sensitivity?: SensitivityRecord;

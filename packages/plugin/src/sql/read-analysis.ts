@@ -21,13 +21,7 @@ export function planRead(sql: string, databaseType: string): ReadPlan | string {
   if (sql.length > 12000) return "Query exceeds the automatic evaluation budget";
   const verdict = classifyQuery(sql, databaseType);
   const text = readPg(sql);
-  if (
-    !verdict.parseOk ||
-    verdict.blocked ||
-    verdict.class !== "read" ||
-    !text ||
-    text === "ambiguous"
-  )
+  if (verdict.blocked || verdict.class !== "read" || !text || text === "ambiguous")
     return "A parsed single read is required";
   const parsed = analyzeSql(sql, databaseType);
   if (!parsed) return "Unresolved SQL dependencies";

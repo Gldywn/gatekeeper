@@ -58,6 +58,13 @@ async function run(sql: string): Promise<SqlAnswer> {
           issued_at: `2026-10-${String(2 + i).padStart(2, "0")}`,
         })),
     ],
+    [
+      SQL.unread,
+      () => [
+        { month: "2026-10", paid_eur: 18_240 },
+        { month: "2026-11", paid_eur: 21_015 },
+      ],
+    ],
   ];
   const hit = known.find(([q]) => q === text);
   if (!hit) {

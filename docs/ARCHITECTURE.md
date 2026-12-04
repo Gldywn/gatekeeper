@@ -69,6 +69,8 @@ Approval is manual by default; Execution mode decides which risk classes may run
 - **Write**: an `INSERT`/`UPDATE` can be approved, with a second confirmation by default.
 - **Destructive**: a `DELETE`/`DROP`/`TRUNCATE`/`ALTER` can be approved, with a second
   confirmation by default.
+- A statement no parser can read has no class. In any mode, its Approve asks for the
+  database name and runs that one request. It arms nothing.
 
 The armed mode is in-memory only, never persisted, and resets to read-only on a connection
 switch or a re-pair. The plugin re-classifies and re-checks the mode at the moment of
@@ -102,15 +104,16 @@ parses each query with a parser picked per engine in `sql/engine.ts`: PostgreSQL
 (`libpg_query`, bundled as WebAssembly, loading attempted before the plugin starts) for a
 PostgreSQL connection, `node-sql-parser` for every other engine, in the engine's grammar
 when the library has one and in its PostgreSQL grammar otherwise. If PostgreSQL's grammar
-fails to load, the failure is logged and every PostgreSQL statement takes the text check
-used for a failed parse. Each engine module (`sql/pg/`, `sql/nsp/`) answers the same questions from its
+fails to load, the failure is logged and every PostgreSQL statement is unknown. Each engine
+module (`sql/pg/`, `sql/nsp/`) answers the same questions from its
 own tree: the risk class, the tables and columns for the annotation, what the statement
 returns for the reviewer's flags, the sensitive literals, the receipt, the load check's
 reading. Where node-sql-parser's tree is not the statement the engine runs (a MySQL `/*!`
 body, a lone carriage return, a SQL Server batch it reads as one statement), that engine
 module answers nothing. The gate classifies each query read / write / destructive
-(escalating on any embedded modify node, with a conservative fallback when parsing fails),
-and only lets the human approve a class the armed mode allows. Auto mode exists only on
+(escalating on any embedded modify node, and leaves a statement it cannot parse unknown),
+and only lets the human approve a class the armed mode allows, or an unknown statement through
+its own confirmation. Auto mode exists only on
 PostgreSQL, so only `sql/pg/` builds evaluator input. The server also preflights with a
 regex to block empty and multi-statement input, and a lone carriage return, before
 enqueueing.
