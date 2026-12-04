@@ -411,11 +411,15 @@ export class BrokerClient {
     return reply.ok;
   }
 
-  // Remembered at once, so the first lease call carries it; written once this client holds a
-  // generation, since a host taking over sends it with the lease instead.
+  // Remembered at once, so the first lease call carries it; written under a generation, which a
+  // granted lease call does before anything else.
   async postConnection(conn: ConnectionSnapshot): Promise<void> {
     this.snapshot = conn;
     if (this.generation === null) return;
+    await this.sendConnection(conn);
+  }
+
+  private async sendConnection(conn: ConnectionSnapshot): Promise<void> {
     await this.holder("/connection", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -477,6 +481,9 @@ export class BrokerClient {
           | undefined;
         if (reply.ok && body?.held === true && typeof body.generation === "number") {
           this.generation = body.generation;
+          // A resume writes no connection, so the one on file may be older: it goes out under
+          // this generation before the caller's first claim, which submissions are stamped by.
+          if (this.snapshot) await this.sendConnection(this.snapshot);
           return reply;
         }
         // Not held: answered as a refusal, never as the 200 the route it stands for would give.

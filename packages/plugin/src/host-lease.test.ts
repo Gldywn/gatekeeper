@@ -265,4 +265,32 @@ describe("a start", () => {
       connection: { connectionName: "app", databaseType: "postgresql", databaseName: "app" },
     });
   });
+
+  it("publishes its connection before its first claim when it resumes its lease", async () => {
+    // A resume: the server keeps the connection on file, which may be an older one.
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      status: url.includes("/pending") ? 204 : 200,
+      headers: new Headers(),
+      json: async () =>
+        url.endsWith("/host/lease") ? { held: true, generation: 3, expiresAt: 0 } : { ok: true },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { app } = harness();
+    app.broker = new BrokerClient({
+      baseUrl: "http://localhost:9999",
+      tokenKey: "gatekeeper.token",
+      storage: { get: async () => null, set: async () => {} },
+      open: vi.fn(),
+      delivered: vi.fn(),
+      renewed: vi.fn(),
+    });
+    Object.assign(app, { pollRoster: vi.fn(), startTimers: vi.fn() });
+    app.startQueue();
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url.includes("/pending"))).toBe(true),
+    );
+    const paths = fetchMock.mock.calls.map(([url]) => new URL(url).pathname);
+    expect(paths.slice(0, 3)).toEqual(["/host/lease", "/connection", "/pending"]);
+  });
 });

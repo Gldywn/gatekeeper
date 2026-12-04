@@ -3587,13 +3587,11 @@ export class Gatekeeper {
       const leaseId = card.leaseId;
       try {
         const res = await this.broker.renew(card.id, leaseId);
-        if (card.leaseId !== leaseId) continue;
+        // Re-claimed under a fresh lease while this call was in flight, it lives on; dropped, the
+        // request id may already be on a fresh card, which this answer is not about.
+        if (!this.holds(card, leaseId)) continue;
         if (res.ok) {
           card.leaseExpiresAt = res.leaseExpiresAt;
-          continue;
-        }
-        // Re-claimed under a fresh lease while this call was in flight: it lives on.
-        if (card.leaseId !== leaseId) {
           continue;
         }
         this.resolveLostLease(card, res.state);
@@ -3827,6 +3825,8 @@ export class Gatekeeper {
       });
       if (this.holds(card, lease)) {
         this.finish(id, "rejected", "blocked", { reason, declinedBy: "gate", recorded });
+      } else {
+        this.reviewCard(card, "Connection or approval authority changed", Boolean(evaluation));
       }
       return;
     }
@@ -3876,6 +3876,7 @@ export class Gatekeeper {
     const attemptId = await this.postExecuting(card, verdict.class, sql);
     if (!attemptId) {
       if (this.holds(card, lease)) this.finish(id, "failed", "lease lost");
+      else this.reviewCard(card, "Connection or approval authority changed", Boolean(evaluation));
       return;
     }
     // Final anti-race guard: the connection poll is throttled, so a switch during the
@@ -4101,6 +4102,7 @@ export class Gatekeeper {
     // read as the reason, which the human never gave. The hints come from the SQL text alone.
     const hints = card.loadResult?.heavy ? planLoad(card.sql, this.databaseType).hints : [];
     const sent = agentMessage(custom, hints);
+    const lease = card.leaseId;
     this.setCardState(id, "rejecting");
     const recorded = await this.postResult(card, {
       status: "rejected",
@@ -4109,6 +4111,12 @@ export class Gatekeeper {
       // Lets both lists tell your words apart from load check hints sent alone.
       ...(custom ? { reasonTyped: true } : {}),
     });
+    // Re-leased meanwhile, the decline went out under the old lease and was refused: the card
+    // waits for a decision again. Dropped, it is no longer this tab's to end.
+    if (!this.holds(card, lease)) {
+      if (this.cards.includes(card)) this.setCardState(id, "ready");
+      return;
+    }
     this.finish(id, "rejected", "declined", {
       reason: custom || undefined,
       declinedBy: "human",

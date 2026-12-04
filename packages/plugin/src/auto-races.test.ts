@@ -744,6 +744,69 @@ describe("shared manual/automatic execution authority", () => {
     expect(app.finish).not.toHaveBeenCalled();
     expect(app.cards).toEqual([fresh]);
   });
+  // The lease lapses while the call is in flight and the next poll claims the request again:
+  // the real claim moves the same card to the new lease.
+  it.each([
+    ["a refused reservation", "SELECT quantity FROM public.products LIMIT 10", "executing"],
+    ["a gate rejection", "DELETE FROM public.products", "result"],
+  ] as const)("sends a card re-leased during %s back to review", async (_label, sql, route) => {
+    const { app, card } = harness();
+    card.sql = sql;
+    const gate = deferred<null | false>();
+    app.broker[route].mockReturnValueOnce(gate.promise);
+    const pending = app.approve(card.id);
+    await vi.waitFor(() => expect(app.broker[route]).toHaveBeenCalledOnce());
+    app.claim({ ...card, leaseId: "lease-again", leaseExpiresAt: Date.now() + 120_000 });
+    gate.resolve(route === "executing" ? null : false);
+    await pending;
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.cards).toEqual([card]);
+    expect(card).toMatchObject({
+      state: "ready",
+      leaseId: "lease-again",
+      executionNotice: "Connection or approval authority changed",
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+  it("ends a decline only for the card it was sent for", async () => {
+    // Dropped at a hand-over, then offered again on a fresh card.
+    const dropped = harness();
+    const late = deferred<boolean>();
+    dropped.app.broker.result.mockReturnValueOnce(late.promise);
+    const declining = dropped.app.reject(dropped.card.id);
+    const fresh: Card = { ...dropped.card, leaseId: "lease-fresh", state: "ready" };
+    dropped.app.cards = [fresh];
+    late.resolve(false);
+    await declining;
+    expect(dropped.app.finish).not.toHaveBeenCalled();
+    expect(dropped.app.cards).toEqual([fresh]);
+    // Re-leased on the same card: the decline went out under the old lease, so it waits again.
+    const released = harness();
+    const refused = deferred<boolean>();
+    released.app.broker.result.mockReturnValueOnce(refused.promise);
+    const again = released.app.reject(released.card.id);
+    released.app.claim({
+      ...released.card,
+      leaseId: "lease-again",
+      leaseExpiresAt: Date.now() + 120_000,
+    });
+    refused.resolve(false);
+    await again;
+    expect(released.app.finish).not.toHaveBeenCalled();
+    expect(released.card).toMatchObject({ state: "ready", leaseId: "lease-again" });
+  });
+  it("ends nothing on a renewal answer for a card dropped meanwhile", async () => {
+    const { app, card } = harness();
+    const late = deferred<{ ok: false; state: string }>();
+    app.broker.renew.mockReturnValueOnce(late.promise);
+    const renewing = app.renew();
+    const fresh: Card = { ...card, leaseId: "lease-fresh", state: "ready" };
+    app.cards = [fresh];
+    late.resolve({ ok: false, state: "expired" });
+    await renewing;
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(app.cards).toEqual([fresh]);
+  });
   it("reserves synchronously so manual and automatic approval run only once", async () => {
     const { app, card } = harness();
     const gate = deferred<Reserved>();

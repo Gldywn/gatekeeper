@@ -380,7 +380,7 @@ describe("the host lease", () => {
   });
   const urls = () => fetchMock.mock.calls.map(([url]) => String(url).replace(URL, ""));
 
-  it("carries the connection given before the first lease call, and writes it once attached", async () => {
+  it("carries the connection given before the first lease call, and writes it before claiming", async () => {
     const c = new BrokerClient({
       baseUrl: URL,
       tokenKey: KEY,
@@ -398,9 +398,14 @@ describe("the host lease", () => {
       name: "Beekeeper Studio",
       connection: SNAPSHOT,
     });
+    // A resume writes no connection: the client posts it under the granted generation before
+    // the first claim, so a submission meanwhile is stamped with this one, not the one on file.
+    expect(urls()).toEqual(["/host/lease", "/connection", "/pending?attention="]);
+    expect(fetchMock.mock.calls[1][1].headers["X-Gatekeeper-Generation"]).toBe("7");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(SNAPSHOT);
     await c.postConnection({ ...SNAPSHOT, mode: "write" });
-    expect(urls()).toEqual(["/host/lease", "/pending?attention=", "/connection"]);
-    expect(fetchMock.mock.calls[2][1].headers["X-Gatekeeper-Generation"]).toBe("7");
+    expect(urls()).toEqual(["/host/lease", "/connection", "/pending?attention=", "/connection"]);
+    expect(fetchMock.mock.calls[3][1].headers["X-Gatekeeper-Generation"]).toBe("7");
   });
 
   it("asks once for every route that needs the lease at the same time", async () => {
