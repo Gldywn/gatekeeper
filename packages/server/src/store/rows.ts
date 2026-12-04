@@ -22,6 +22,7 @@ export interface RawRow {
   policy_json: string | null;
   expires_at: number;
   connection: string | null;
+  attempt_id?: string | null;
 }
 
 export interface SessionRow {
@@ -67,6 +68,7 @@ export function toRequest(raw: RawRow): GatekeeperRequest {
     policy: raw.policy_json === null ? null : JSON.parse(raw.policy_json),
     expiresAt: raw.expires_at,
     connection: raw.connection,
+    attemptId: raw.attempt_id ?? null,
   };
 }
 

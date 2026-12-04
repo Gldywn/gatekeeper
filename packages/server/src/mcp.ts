@@ -352,7 +352,7 @@ export function createMcpServer(
     {
       title: "Get non-sensitive context about the connected database",
       description:
-        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and when it was captured. A connected: false, or a capture more than a few minutes old, means the plugin is closed and no approval can arrive, which is the one reason to stop waiting and tell your user. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
+        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and when it was captured. approvalHost is where the human approves, so tell them to look there. A connected: false, or a capture more than a few minutes old, means the plugin is closed and no approval can arrive, which is the one reason to stop waiting and tell your user. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
       inputSchema: {},
     },
     async () => {
@@ -361,8 +361,13 @@ export function createMcpServer(
         return unpaired;
       }
       store.upsertSession({ sessionId, ...identity() });
-      const info = store.getConnection();
-      const payload = info ?? { connected: false };
+      const { connection, approvalHost } = store.context();
+      // The scope fields are a host's history namespace, not context for the agent.
+      const { hostKind: _kind, profileId: _profile, ...info } = connection ?? {};
+      const payload = {
+        ...(connection ? info : { connected: false }),
+        ...(approvalHost ? { approvalHost } : {}),
+      };
       return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }] };
     },
   );
@@ -395,7 +400,8 @@ export function createMcpServer(
         return unpaired;
       }
       store.upsertSession({ sessionId, ...identity() });
-      const payload = schemaPayload(store.getSchema(), store.getConnection(), Date.now(), {
+      const context = store.context();
+      const payload = schemaPayload(context.schema, context.connection, Date.now(), {
         schema,
         tables,
       });

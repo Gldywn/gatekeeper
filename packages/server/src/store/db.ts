@@ -66,7 +66,8 @@ export function migrate(db: Database.Database): void {
         connection TEXT,
         alert_stage INTEGER NOT NULL DEFAULT 1,
         row_count INTEGER,
-        affected_rows INTEGER
+        affected_rows INTEGER,
+        attempt_id TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_requests_state ON requests(state, created_at);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_idem
@@ -103,7 +104,18 @@ export function migrate(db: Database.Database): void {
         attempts INTEGER NOT NULL DEFAULT 0,
         paired_at INTEGER,
         budget REAL NOT NULL DEFAULT 0,
-        budget_at INTEGER NOT NULL DEFAULT 0
+        budget_at INTEGER NOT NULL DEFAULT 0,
+        seen_at INTEGER
+      );
+
+      -- The one host allowed to claim and execute, never deleted: generation only grows.
+      CREATE TABLE IF NOT EXISTS host_lease (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        host_id TEXT NOT NULL,
+        name TEXT,
+        kind TEXT,
+        generation INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS alerts (
@@ -150,6 +162,8 @@ export function migrate(db: Database.Database): void {
     "ALTER TABLE alerts ADD COLUMN auto_seen_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE alerts ADD COLUMN auto_scope TEXT",
     "ALTER TABLE alerts ADD COLUMN last_remind_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE requests ADD COLUMN attempt_id TEXT",
+    "ALTER TABLE pairing ADD COLUMN seen_at INTEGER",
     // A fresh DB is already session_label, so this throws and is swallowed;
     // an existing DB still on session_intent is renamed in place.
     "ALTER TABLE sessions RENAME COLUMN session_intent TO session_label",

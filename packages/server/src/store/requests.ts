@@ -188,17 +188,18 @@ export function renewLease(
 ): GatekeeperRequest {
   const row = requireLease(ctx, id, leaseId);
   const now = ctx.now();
-  const expires = now + leaseMs;
-  const info = ctx.db
+  // Never shortened, whatever the clock did: a host may already hold the later deadline.
+  const renewed = ctx.db
     .prepare(
-      `UPDATE requests SET lease_expires_at = ?
-           WHERE id = ? AND lease_id = ? AND state IN ('leased', 'executing') AND lease_expires_at >= ?`,
+      `UPDATE requests SET lease_expires_at = MAX(lease_expires_at, ?)
+           WHERE id = ? AND lease_id = ? AND state IN ('leased', 'executing') AND lease_expires_at >= ?
+         RETURNING lease_expires_at`,
     )
-    .run(expires, id, leaseId, now);
-  if (info.changes !== 1) {
+    .get(now + leaseMs, id, leaseId, now) as { lease_expires_at: number } | undefined;
+  if (!renewed) {
     throw new StoreError("LEASE_CONFLICT", `Lease on request ${id} changed concurrently`);
   }
-  return { ...row, leaseExpiresAt: expires };
+  return { ...row, leaseExpiresAt: renewed.lease_expires_at };
 }
 
 /** Mark execution started (before runQuery) so a crash is recoverable. */
@@ -225,16 +226,17 @@ export function markExecuting(
   sensitivity?: import("@gatekeeper/shared").SensitivityRecord,
   // Unlike the flags, never replaced: an earlier attempt's load check alert still happened.
   heavy = false,
-): GatekeeperRequest {
+): GatekeeperRequest & { attemptId: string } {
   const row = requireLease(ctx, id, leaseId);
   if (row.state !== "leased") {
     throw new StoreError("INVALID_STATE", `Cannot execute from state ${row.state}`);
   }
   const now = ctx.now();
+  const attemptId = token("attempt");
   ctx.db.transaction(() => {
     const info = ctx.db
       .prepare(
-        `UPDATE requests SET state = 'executing', policy_json = ?
+        `UPDATE requests SET state = 'executing', policy_json = ?, attempt_id = ?
              WHERE id = ? AND lease_id = ? AND state = 'leased' AND lease_expires_at >= ?`,
       )
       .run(
@@ -244,6 +246,7 @@ export function markExecuting(
           sensitivity,
           ...(heavy ? { heavy: true } : {}),
         }),
+        attemptId,
         id,
         leaseId,
         now,
@@ -258,7 +261,7 @@ export function markExecuting(
       toState: "executing",
     });
   })();
-  return { ...row, state: "executing" };
+  return { ...row, state: "executing", attemptId };
 }
 
 // Only the executing plugin calls this when its final checks stopped SQL before runQuery.
@@ -267,7 +270,7 @@ export function withdrawExecution(ctx: StoreContext, id: string, leaseId: string
   if (row.state !== "executing") throw new StoreError("INVALID_STATE", "Not executing");
   ctx.db
     .prepare(
-      "UPDATE requests SET state = 'leased' WHERE id = ? AND lease_id = ? AND state = 'executing'",
+      "UPDATE requests SET state = 'leased', attempt_id = NULL WHERE id = ? AND lease_id = ? AND state = 'executing'",
     )
     .run(id, leaseId);
   logAudit(ctx, {
@@ -329,7 +332,7 @@ export function resolve(
     const info = ctx.db
       .prepare(
         `UPDATE requests SET state = ?, result_json = ?, policy_json = ?, decided_at = ?, lease_id = NULL, lease_expires_at = NULL,
-               row_count = ?, affected_rows = ?
+               row_count = ?, affected_rows = ?, attempt_id = NULL
              WHERE id = ? AND lease_id = ? AND state IN ('leased', 'executing') AND lease_expires_at >= ?`,
       )
       .run(
@@ -448,8 +451,7 @@ export function listInflight(
 
 // Expired leases return to pending; a lease that expired mid-execution fails
 // as execution_unknown, because the query may already have run.
-export function sweep(ctx: StoreContext): void {
-  const now = ctx.now();
+export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
   const reoffered = ctx.db
     .prepare(
       "UPDATE requests SET state = 'pending', lease_id = NULL, lease_expires_at = NULL, plugin_id = NULL WHERE state = 'leased' AND lease_expires_at < ? RETURNING id",
@@ -465,7 +467,7 @@ export function sweep(ctx: StoreContext): void {
   }
   const unknown = ctx.db
     .prepare(
-      "UPDATE requests SET state = 'failed', result_json = ?, decided_at = ?, lease_id = NULL, lease_expires_at = NULL WHERE state = 'executing' AND lease_expires_at < ? RETURNING id",
+      "UPDATE requests SET state = 'failed', result_json = ?, decided_at = ?, lease_id = NULL, lease_expires_at = NULL, attempt_id = NULL WHERE state = 'executing' AND lease_expires_at < ? RETURNING id",
     )
     .all(JSON.stringify({ error: "execution_unknown" }), now, now) as { id: string }[];
   for (const row of unknown) {
@@ -476,6 +478,11 @@ export function sweep(ctx: StoreContext): void {
       toState: "failed",
     });
   }
+}
+
+export function sweep(ctx: StoreContext): void {
+  const now = ctx.now();
+  sweepLeases(ctx, now);
   const expired = ctx.db
     .prepare(
       "UPDATE requests SET state = 'expired', decided_at = ? WHERE state = 'pending' AND expires_at < ? RETURNING id",

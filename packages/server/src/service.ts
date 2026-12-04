@@ -171,16 +171,14 @@ export function submitQuery(store: RequestStore, input: SubmitInput, notifier?: 
 
 // The alerts the broker raises follow the GATEKEEPER_NOTIFY of the process serving the plugin,
 // not the submitting agent's.
-function ring(store: RequestStore, notifier: Notifier, session: string | null): void {
+export function ring(store: RequestStore, notifier: Notifier, session: string | null): void {
   if (session !== null) notifier.notify(store.getSession(session)?.sessionLabel);
 }
 
-/** Ring for requests the plugin leaves to a human. A failed write throws, so the poll fails
- * and the plugin reports them again. */
-export function ringHandOff(store: RequestStore, notifier: Notifier, ids: string[]): void {
-  if (notifier.active && ids.length) {
-    ring(store, notifier, store.handOffAlerts(ids, NOTIFY_COOLDOWN_MS));
-  }
+/** Hand requests from the plugin to a human; the session to `ring` for once the poll commits.
+ * A failed write throws, so the poll fails and the plugin reports them again. */
+export function handOff(store: RequestStore, notifier: Notifier, ids: string[]): string | null {
+  return notifier.active && ids.length ? store.handOffAlerts(ids, NOTIFY_COOLDOWN_MS) : null;
 }
 
 /** The broker owner's periodic alerts: requests the plugin stopped covering, then reminders. */

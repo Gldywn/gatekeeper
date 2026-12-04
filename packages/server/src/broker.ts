@@ -14,7 +14,7 @@ import {
   PAIRING_IDLE_MS,
   PAIRING_MAX_ATTEMPTS,
 } from "./config.js";
-import { connectionScopeKey } from "./connection.js";
+import { connectionScopeKey, scopeFieldsValid } from "./connection.js";
 import {
   AUTO_MODEL,
   AUTO_POLICY,
@@ -38,15 +38,23 @@ import {
 } from "./evaluator.js";
 import type { Notifier } from "./notify.js";
 import { pairingPage } from "./pairing-page.js";
-import { ringHandOff } from "./service.js";
+import { handOff, ring } from "./service.js";
 import { declinedBy, sensitivityRecord } from "./store/audit.js";
-import { type ActivityCursor, type Outcome, type RequestStore, StoreError } from "./store.js";
+import {
+  type ActivityCursor,
+  type GatekeeperRequest,
+  HostRefusal,
+  type Outcome,
+  type RequestStore,
+  StoreError,
+} from "./store.js";
 import { SERVER_IDENTITY } from "./version.js";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Gatekeeper-Connection",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Authorization, X-Gatekeeper-Connection, X-Gatekeeper-Host, X-Gatekeeper-Generation, X-Gatekeeper-Pairing",
   // The plugin runs on a secure plugin:// origin; Chromium's Private Network
   // Access gates its fetch to loopback unless the preflight grants this.
   "Access-Control-Allow-Private-Network": "true",
@@ -67,6 +75,11 @@ const PAIRING_BODY_BYTES = 1024;
 const MAX_ATTENTION = 256;
 // The plugin polls at 1 Hz; coalesce its presence writes to this cadence.
 const PRESENCE_STAMP_MS = 15_000;
+// Generated once per installation by the host; not a secret, it only tells honest hosts apart.
+const HOST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const HOST_NAME = /^[^\p{C}]{1,64}$/u;
+const GENERATION = /^[1-9][0-9]{0,15}$/;
+const REFUSAL_LOG_MS = 60_000;
 // Printable ASCII only, the same rule the plugin applies before sending a key.
 const apiKey = z
   .string()
@@ -79,17 +92,19 @@ const usable = (evaluator: EvaluatorConfig, key?: string) =>
 
 interface Broker {
   store: RequestStore;
-  pluginId: string;
   allowedHosts: Set<string>;
   token: string;
-  /** Last presence stamp, so the plugin's 1 Hz poll does not write on every request. */
-  stampedAt: number;
+  /** Last presence stamps, so a 1 Hz poll does not write on every request. Kept apart so a host
+   * that needs no pairing never delays the stamp that withholds a code. */
+  pairedStampedAt: number;
+  seenStampedAt: number;
+  refusalLoggedAt: number;
   evaluator: Evaluator;
   keyChecker: KeyChecker;
   evaluatorChecker: EvaluatorChecker;
   notifier?: Notifier;
   /** The plugin report last written to the shared row; `null` until this broker writes one. */
-  autoStamp: { scope: string | null; at: number } | null;
+  autoStamp: { scope: string | null; at: number; generation: number | null } | null;
   evaluating: boolean;
   evaluations: Map<
     string,
@@ -97,6 +112,7 @@ interface Broker {
       lease: string;
       scope: string;
       schema: string | null;
+      generation: number | null;
       evaluation: import("@gatekeeper/shared").AutoEvaluation;
     }
   >;
@@ -104,7 +120,6 @@ interface Broker {
 
 export function createBroker(
   store: RequestStore,
-  pluginId: string,
   token: string,
   evaluator: Evaluator = evaluate,
   keyChecker: KeyChecker = checkKey,
@@ -114,10 +129,11 @@ export function createBroker(
   const port = brokerPort();
   const broker: Broker = {
     store,
-    pluginId,
     token,
     allowedHosts: new Set([`${BROKER_HOST}:${port}`, `localhost:${port}`]),
-    stampedAt: 0,
+    pairedStampedAt: 0,
+    seenStampedAt: 0,
+    refusalLoggedAt: 0,
     evaluator,
     keyChecker,
     evaluatorChecker,
@@ -134,7 +150,7 @@ export function createBroker(
 }
 
 async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const { store, pluginId, token } = broker;
+  const { store, token } = broker;
   // DNS-rebinding defense: only serve loopback Host headers.
   const host = req.headers.host;
   if (!host || !broker.allowedHosts.has(host)) {
@@ -185,13 +201,27 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
   }
   res.setHeader("X-Gatekeeper-Server", IDENTITY_HEADER);
 
-  // A live token holder is a paired plugin: that presence is what stops the agent-facing
-  // tools asking for a code, and what stops a fresh code being handed out.
-  const now = Date.now();
-  if (now - broker.stampedAt > PRESENCE_STAMP_MS) {
-    broker.stampedAt = now;
-    store.markPaired();
+  const hostHeader = req.headers["x-gatekeeper-host"];
+  const hostId = typeof hostHeader === "string" && HOST_ID.test(hostHeader) ? hostHeader : null;
+  if (!hostId) {
+    const now = Date.now();
+    if (now - broker.refusalLoggedAt >= REFUSAL_LOG_MS) {
+      broker.refusalLoggedAt = now;
+      console.error(
+        "[gatekeeper] refused a client that sends no host identity. Update the Gatekeeper plugin.",
+      );
+    }
+    send(res, 409, { error: "host identity required", code: "HOST_REQUIRED" });
+    return;
   }
+  // Counted whatever the route then answers, a refused standby included: that presence is what
+  // stops the agent-facing tools asking for a code, and what stops a fresh code being handed out.
+  stampPresence(broker, req.headers["x-gatekeeper-pairing"] !== "none");
+  const generationHeader = req.headers["x-gatekeeper-generation"];
+  const generation =
+    typeof generationHeader === "string" && GENERATION.test(generationHeader)
+      ? Number(generationHeader)
+      : null;
 
   if (req.method === "GET" && url.pathname === "/sessions") {
     const sessions: SessionRoster[] = store.listSessions(resolveConnection(store, req));
@@ -236,55 +266,82 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
     return;
   }
 
+  // One host at a time claims and executes. A host resumes its own lease, takes a free one with
+  // its connection snapshot, or learns it is on standby.
+  if (req.method === "POST" && url.pathname === "/host/lease") {
+    const body = await readJson(req);
+    const { name, connection } = body;
+    if (
+      (name !== undefined && (typeof name !== "string" || !HOST_NAME.test(name))) ||
+      (connection !== undefined && (!isRecord(connection) || !scopeFieldsValid(connection)))
+    ) {
+      send(res, 400, { error: "Invalid host lease request" });
+      return;
+    }
+    guarded(res, () => {
+      const grant = store.takeLease(hostId, { name, connection }, LEASE_MS);
+      if (grant.held && grant.handedOver) {
+        broker.autoStamp = null;
+        broker.evaluations.clear();
+      }
+      send(
+        res,
+        200,
+        grant.held
+          ? { held: true, generation: grant.generation, expiresAt: grant.expiresAt }
+          : { held: false },
+      );
+    });
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/pending") {
     // Sending `attention` at all, even empty, is what tells a plugin that hands requests to a
     // human from an older one, which never names them and so must leave submissions ringing.
     const scope = resolveConnection(store, req);
-    reportAuto(
-      broker,
-      url.searchParams.has("attention") ? scope : null,
-      attentionIds(url.searchParams),
-    );
-    const proposal = store.claimNext(pluginId, LEASE_MS, scope);
-    if (!proposal) {
-      res.writeHead(204, baseHeaders());
-      res.end();
-      return;
-    }
-    const wire: Proposal = {
-      id: proposal.id,
-      sql: proposal.sql,
-      intent: proposal.intent ?? undefined,
-      class: proposalClass(proposal.policy),
-      createdAt: proposal.createdAt,
-      expiresAt: proposal.expiresAt,
-      leaseId: proposal.leaseId!,
-      leaseExpiresAt: proposal.leaseExpiresAt!,
-      sessionId: proposal.sessionId,
-      session: store.getSession(proposal.sessionId),
-    };
-    send(res, 200, wire);
+    const reported = url.searchParams.has("attention") ? scope : null;
+    const attention = attentionIds(url.searchParams);
+    guarded(res, () => {
+      // A change reaches the shared row at once, a steady state every AUTO_STAMP_MS, which is
+      // what tells a submitting process the plugin is still there.
+      const now = Date.now();
+      const last = broker.autoStamp;
+      const stamp =
+        !last ||
+        last.generation !== generation ||
+        last.scope !== reported ||
+        (reported !== null && now - last.at >= AUTO_STAMP_MS);
+      let owed: string | null = null;
+      const proposal = store.asHolder(
+        hostId,
+        generation,
+        () => {
+          if (stamp) store.stampAuto(reported);
+          if (broker.notifier) owed = handOff(store, broker.notifier, attention);
+          return store.claimNext(hostId, LEASE_MS, scope);
+        },
+        LEASE_MS,
+      );
+      if (stamp) broker.autoStamp = { scope: reported, at: now, generation };
+      if (broker.notifier) ring(store, broker.notifier, owed);
+      if (!proposal) {
+        res.writeHead(204, baseHeaders());
+        res.end();
+        return;
+      }
+      send(res, 200, toWire(store, proposal));
+    });
     return;
   }
 
-  // Re-hydrate a reopened plugin: the proposals this pluginId already holds under
+  // Re-hydrate a reopened plugin: the proposals this host already holds under
   // a live lease, so a fresh tab shows them without waiting for the lease to lapse.
   if (req.method === "GET" && url.pathname === "/inflight") {
-    const inflight: Proposal[] = store.listInflight(pluginId, resolveConnection(store, req)).map(
-      (p): Proposal => ({
-        id: p.id,
-        sql: p.sql,
-        intent: p.intent ?? undefined,
-        class: proposalClass(p.policy),
-        createdAt: p.createdAt,
-        expiresAt: p.expiresAt,
-        leaseId: p.leaseId!,
-        leaseExpiresAt: p.leaseExpiresAt!,
-        sessionId: p.sessionId,
-        session: store.getSession(p.sessionId),
-      }),
-    );
-    send(res, 200, { inflight });
+    const scope = resolveConnection(store, req);
+    guarded(res, () => {
+      const held = store.asHolder(hostId, generation, () => store.listInflight(hostId, scope));
+      send(res, 200, { inflight: held.map((p) => toWire(store, p)) });
+    });
     return;
   }
 
@@ -297,39 +354,50 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
         body.approval === undefined
           ? { source: "human" as const }
           : approvalAttribution.parse(body.approval);
-      if (approval.source === "automatic") {
-        const row = store.get(String(body.id));
-        const issued = broker.evaluations.get(String(body.id));
-        const conn = store.getConnection();
-        if (
-          approval.evaluation?.policy !== AUTO_POLICY ||
-          !issued ||
-          issued.lease !== body.leaseId ||
-          !conn ||
-          conn.mode !== "read" ||
-          issued.scope !== connectionScopeKey(conn) ||
-          issued.schema !== conn.schema ||
-          !isDeepStrictEqual(issued.evaluation, approval.evaluation) ||
-          !approval.evaluation?.eligible ||
-          approval.evaluation.sqlDigest !==
-            createHash("sha256")
-              .update(row?.sql ?? "")
-              .digest("hex") ||
-          Date.now() - approval.evaluation.evaluatedAt > 30000
-        ) {
-          send(res, 409, { error: "Stale automatic decision" });
-          return;
+      const id = String(body.id);
+      const reserved = store.asHolder(hostId, generation, () => {
+        if (approval.source === "automatic") {
+          const row = store.get(id);
+          const issued = broker.evaluations.get(id);
+          const conn = store.getConnection();
+          if (
+            approval.evaluation?.policy !== AUTO_POLICY ||
+            !issued ||
+            issued.generation !== generation ||
+            issued.lease !== body.leaseId ||
+            !conn ||
+            conn.mode !== "read" ||
+            issued.scope !== connectionScopeKey(conn) ||
+            issued.schema !== conn.schema ||
+            !isDeepStrictEqual(issued.evaluation, approval.evaluation) ||
+            !approval.evaluation?.eligible ||
+            approval.evaluation.sqlDigest !==
+              createHash("sha256")
+                .update(row?.sql ?? "")
+                .digest("hex") ||
+            Date.now() - approval.evaluation.evaluatedAt > 30000
+          ) {
+            return null;
+          }
         }
+        return store.markExecuting(
+          id,
+          String(body.leaseId),
+          approval,
+          sensitivity,
+          body.heavy === true,
+        );
+      });
+      if (!reserved) {
+        send(res, 409, { error: "Stale automatic decision" });
+        return;
       }
-      store.markExecuting(
-        String(body.id),
-        String(body.leaseId),
-        approval,
-        sensitivity,
-        body.heavy === true,
-      );
-      broker.evaluations.delete(String(body.id));
-      send(res, 200, { ok: true });
+      broker.evaluations.delete(id);
+      send(res, 200, {
+        ok: true,
+        attemptId: reserved.attemptId,
+        leaseExpiresAt: reserved.leaseExpiresAt,
+      });
     });
     return;
   }
@@ -337,7 +405,21 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
   if (req.method === "POST" && url.pathname === "/execution/withdraw") {
     const body = await readJson(req, 4096);
     guarded(res, () => {
-      store.withdrawExecution(String(body.id), String(body.leaseId));
+      store.asHolder(hostId, generation, () => {
+        const id = String(body.id);
+        const leaseId = String(body.leaseId);
+        const row = store.get(id);
+        // A reservation already ended (withdrawn, run, expired) cannot be withdrawn again,
+        // even under the same lease.
+        if (
+          row?.state === "executing" &&
+          row.leaseId === leaseId &&
+          row.attemptId !== body.attemptId
+        ) {
+          throw new StoreError("LEASE_CONFLICT", `Attempt does not hold request ${id}`);
+        }
+        store.withdrawExecution(id, leaseId);
+      });
       send(res, 200, { ok: true });
     });
     return;
@@ -445,7 +527,7 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
       const conn = store.getConnection();
       return (
         row?.state === "leased" &&
-        row.pluginId === pluginId &&
+        row.pluginId === hostId &&
         row.leaseId === body.leaseId &&
         (row.leaseExpiresAt ?? 0) > Date.now() &&
         row.expiresAt > Date.now() &&
@@ -454,12 +536,21 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
         (!row.connection || row.connection === body.scope)
       );
     };
-    if (broker.evaluating || !live()) {
+    if (broker.evaluating) {
       send(res, 409, { error: "Evaluation unavailable or lease lost" });
       return;
     }
+    const ready: { schema?: string | null } = {};
+    guarded(res, () => {
+      const conn = store.asHolder(hostId, generation, () =>
+        live() ? store.getConnection() : null,
+      );
+      if (conn) ready.schema = conn.schema;
+      else send(res, 409, { error: "Evaluation unavailable or lease lost" });
+    });
+    if (ready.schema === undefined) return;
+    const { schema } = ready;
     broker.evaluating = true;
-    const connection = store.getConnection()!;
     const controller = new AbortController();
     // Our deadline is a timeout; an abort from the client going away stays a cancellation.
     let timedOut = false;
@@ -478,11 +569,14 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
         digest,
         request,
       );
-      if (
-        controller.signal.aborted ||
-        !live() ||
-        store.getConnection()?.schema !== connection.schema
-      ) {
+      const recorded = store.asHolder(hostId, generation, () => {
+        if (controller.signal.aborted || !live() || store.getConnection()?.schema !== schema) {
+          return false;
+        }
+        store.recordEvaluation(body.id, body.leaseId, evaluation);
+        return true;
+      });
+      if (!recorded) {
         send(res, 409, { error: "Evaluation cancelled or lease lost" });
         return;
       }
@@ -494,12 +588,17 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
       broker.evaluations.set(body.id, {
         lease: body.leaseId,
         scope: body.scope,
-        schema: connection.schema,
+        schema,
+        generation,
         evaluation,
       });
-      store.recordEvaluation(body.id, body.leaseId, evaluation);
       send(res, 200, evaluation);
     } catch (error) {
+      // A host that lost the lease meanwhile is answered as such, not as an evaluator failure.
+      if (error instanceof HostRefusal) {
+        send(res, 409, { error: error.message, code: error.code });
+        return;
+      }
       // Provider bodies and exceptions can contain credentials or query-derived data.
       const diagnostic = timedOut
         ? { stage: "timeout" }
@@ -518,6 +617,10 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
 
   if (req.method === "POST" && url.pathname === "/result") {
     const body = await readJson(req);
+    if (body.status !== "approved" && body.status !== "rejected") {
+      send(res, 400, { error: "Invalid result status" });
+      return;
+    }
     const hold = autoHoldRecord.optional().safeParse(body.autoHold);
     if (!hold.success) {
       send(res, 400, { error: "Invalid Auto mode hold" });
@@ -526,14 +629,23 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
     // An unreadable record is dropped, never a reason to refuse the decision it rides on.
     const sensitivity = sensitivityRecord.safeParse(body.sensitivity).data;
     guarded(res, () => {
-      store.resolve(
-        String(body.id),
-        String(body.leaseId),
-        toOutcome(body),
-        hold.data,
-        sensitivity,
-        body.heavy === true,
-      );
+      store.asHolder(hostId, generation, () => {
+        const id = String(body.id);
+        const leaseId = String(body.leaseId);
+        const row = store.get(id);
+        // An execution's outcome settles only the reservation it ran under, and a decline only a
+        // request not reserved: a late answer from a withdrawn attempt cannot settle it.
+        if (row?.leaseId === leaseId) {
+          const matches =
+            body.status === "approved"
+              ? row.state === "executing" && row.attemptId === body.attemptId
+              : row.state === "leased";
+          if (!matches) {
+            throw new StoreError("INVALID_STATE", `Result does not match request ${id}`);
+          }
+        }
+        store.resolve(id, leaseId, toOutcome(body), hold.data, sensitivity, body.heavy === true);
+      });
       send(res, 200, { ok: true });
     });
     return;
@@ -541,21 +653,31 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
 
   if (req.method === "POST" && url.pathname === "/connection") {
     const body = await readJson(req);
-    store.setConnection(body);
-    send(res, 200, { ok: true });
+    if (!scopeFieldsValid(body)) {
+      send(res, 400, { error: "Invalid connection" });
+      return;
+    }
+    guarded(res, () => {
+      store.asHolder(hostId, generation, () => store.setConnection(body));
+      send(res, 200, { ok: true });
+    });
     return;
   }
 
   if (req.method === "POST" && url.pathname === "/schema") {
     const body = await readJson(req);
-    store.setSchema(body);
-    send(res, 200, { ok: true });
+    guarded(res, () => {
+      store.asHolder(hostId, generation, () => store.setSchema(body));
+      send(res, 200, { ok: true });
+    });
     return;
   }
 
   if (req.method === "POST" && url.pathname === "/schema/touch") {
-    store.touchSchema();
-    send(res, 200, { ok: true });
+    guarded(res, () => {
+      store.asHolder(hostId, generation, () => store.touchSchema());
+      send(res, 200, { ok: true });
+    });
     return;
   }
 
@@ -564,7 +686,9 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
     guarded(
       res,
       () => {
-        const renewed = store.renewLease(String(body.id), String(body.leaseId), LEASE_MS);
+        const renewed = store.asHolder(hostId, generation, () =>
+          store.renewLease(String(body.id), String(body.leaseId), LEASE_MS),
+        );
         send(res, 200, { leaseExpiresAt: renewed.leaseExpiresAt });
       },
       // A refusal alone cannot tell the plugin whether the proposal died or simply went
@@ -680,6 +804,11 @@ function guarded(
   try {
     fn();
   } catch (err) {
+    // No detail for a host turned away: its store must stay untouched, the sweep included.
+    if (err instanceof HostRefusal) {
+      send(res, 409, { error: err.message, code: err.code });
+      return;
+    }
     if (err instanceof StoreError) {
       const status =
         err.code === "NOT_FOUND"
@@ -702,17 +831,37 @@ function guarded(
   }
 }
 
-// The plugin's poll says it is there for `scope` (else no plugin to wait for) and which requests
-// it leaves to a human. A change reaches the shared row at once, a steady state every
-// AUTO_STAMP_MS, which is what tells a submitting process the plugin is still there.
-function reportAuto(broker: Broker, scope: string | null, attention: string[]): void {
+function stampPresence(broker: Broker, pairsByCode: boolean): void {
   const now = Date.now();
-  const last = broker.autoStamp;
-  if (!last || last.scope !== scope || (scope !== null && now - last.at >= AUTO_STAMP_MS)) {
-    broker.store.stampAuto(scope);
-    broker.autoStamp = { scope, at: now };
+  if (pairsByCode) {
+    if (now - broker.pairedStampedAt > PRESENCE_STAMP_MS) {
+      broker.pairedStampedAt = now;
+      broker.seenStampedAt = now;
+      broker.store.markPaired();
+    }
+  } else if (now - broker.seenStampedAt > PRESENCE_STAMP_MS) {
+    broker.seenStampedAt = now;
+    broker.store.markSeen();
   }
-  if (broker.notifier) ringHandOff(broker.store, broker.notifier, attention);
+}
+
+function toWire(store: RequestStore, p: GatekeeperRequest): Proposal {
+  return {
+    id: p.id,
+    sql: p.sql,
+    intent: p.intent ?? undefined,
+    class: proposalClass(p.policy),
+    createdAt: p.createdAt,
+    expiresAt: p.expiresAt,
+    leaseId: p.leaseId!,
+    leaseExpiresAt: p.leaseExpiresAt!,
+    sessionId: p.sessionId,
+    session: store.getSession(p.sessionId),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // Each id once, at most MAX_ATTENTION of them. Nothing here refuses the poll: the list is only

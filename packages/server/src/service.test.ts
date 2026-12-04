@@ -4,9 +4,10 @@ import { connectionScopeKey } from "./connection.js";
 import {
   cancelQuery,
   getQueryResult,
+  handOff,
   pollResults,
+  ring,
   ringDue,
-  ringHandOff,
   submitQuery,
 } from "./service.js";
 import { RequestStore } from "./store.js";
@@ -362,7 +363,7 @@ describe("alerts while the plugin reports in", () => {
     const { notifier, calls } = recorder();
     store.stampAuto("scope");
     const held = submitQuery(store, { sessionId: "s1", sql: "SELECT 1" }, notifier);
-    ringHandOff(store, notifier, [held.requestId]);
+    ring(store, notifier, handOff(store, notifier, [held.requestId]));
     expect(calls).toEqual(["notify:audit"]);
     const other = fresh();
     other.stampAuto("scope");
@@ -426,7 +427,7 @@ describe("a request through the plugin", () => {
     // One /pending poll: the plugin reports in, names what it leaves to a human, claims.
     const poll = (attention: string[] = []) => {
       store.stampAuto(SCOPE);
-      ringHandOff(store, notifier, attention);
+      ring(store, notifier, handOff(store, notifier, attention));
       return store.claimNext("p", 30_000, SCOPE);
     };
     const sweep = () => ringDue(store, notifier);
