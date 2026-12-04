@@ -167,8 +167,10 @@ this below the operations:
   connection reported through `broker.postConnection` and a display name: the name the agent
   is told approval happens in. The server keeps that connection only when it hands the lease
   over, so once the call grants a generation the client posts the connection under it before
-  it returns, ahead of the first claim. The core therefore reports the connection before it
-  polls.
+  it returns, ahead of the first claim. It keeps the generation only once that post is
+  accepted: a refused post is the answer to the call that needed the lease, and a failed one
+  leaves no generation, so the next call leases and posts again. The core therefore reports
+  the connection before it polls.
 - `broker.pending` answers `standby` while another host holds the lease; the core then drops
   what it cannot finish, disarms, and keeps polling. When only requests no host holds any more
   stand in the way, it answers like an empty poll instead. It answers a `generation` with every 200

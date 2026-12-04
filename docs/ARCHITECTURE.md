@@ -216,7 +216,8 @@ with that scope; one submitted before any snapshot exists is unstamped and claim
 holder.
 
 **The plugin** leases before its first holder call, with the connection it reported first, and
-posts that connection under the granted generation before its first claim. The first answer
+posts that connection under the granted generation before its first claim; it holds the
+generation only once that post is accepted. The first answer
 under a generation starts its queue: the live cards from `/inflight`, the connection, the
 schema. Another generation than the one it held disarms the mode and Auto mode
 first. While another host holds the lease it shows a standby screen and keeps polling; cards
