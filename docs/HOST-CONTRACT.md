@@ -235,6 +235,9 @@ shipped adapter over an in-page stand-in for the client's SDK.
 - **The deadlines read one wall clock.** The host and the server compare absolute times; a
   clock that steps backwards after a hand-over can make a stale host's deadline look live
   again, as it can for the core's own check.
+- **A host kind is not an installation.** Two installations of one host kind, with the same
+  profile id (or none) and the same name, engine and database, share a scope key, so a queue
+  and a history.
 - **One host approves at a time.** A second host waits on standby until the first one's lease
   and request leases end: no take-over, no release before that, no way for an agent to target
   a host. Two tabs or windows of one installation are one host: the tab election, not the
