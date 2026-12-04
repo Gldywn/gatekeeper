@@ -112,7 +112,7 @@ An approved write returns no rows: read `affectedRows` for how many it changed. 
 
 ## When to keep waiting, and the one time to stop
 
-Keep rolling waits going for as long as the proposal can live. Slowness is never a no, and the one thing that justifies pausing to tell the user is a dead channel, not a slow human. If `get_connection_info` reports `connected: false`, or a `capturedAt` more than a few minutes old, the Beekeeper plugin is probably closed or disconnected and no approval can arrive. Say that plainly and let the user reconnect, instead of spinning. Do not confuse it with a human who is merely taking their time; for that one, you keep waiting.
+Keep rolling waits going for as long as the proposal can live. Slowness is never a no, and the one thing that justifies pausing to tell the user is a dead channel, not a slow human. If `get_connection_info` reports `connected: false`, no plugin has reported a connection and no approval can arrive. Say that plainly and let the user open the plugin, instead of spinning. Do not confuse it with a human who is merely taking their time; for that one, you keep waiting.
 
 ## Modes: reads by default, writes are human-armed
 

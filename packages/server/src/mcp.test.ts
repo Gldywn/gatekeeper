@@ -135,8 +135,9 @@ describe("tool descriptions", () => {
   });
 
   it("points at the dead-channel exit from the wait loop", () => {
-    expect(describeOf("get_connection_info")).toContain("connected: false");
-    expect(describeOf("get_connection_info")).toContain("no approval can arrive");
+    expect(describeOf("get_connection_info")).toContain(
+      "A connected: false means no approval can arrive",
+    );
   });
 });
 
