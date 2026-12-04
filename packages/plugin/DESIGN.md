@@ -370,7 +370,10 @@ right pane shows three steps while no agent is connected, and the waiting mark w
 connected" otherwise. The empty Audit Trail's right pane says what it keeps for the
 connection. The no-server screen (an unpaired tab while no server answers) adds three checks
 on the agent after 15 s, in the same steps list, the last one linking to the install
-troubleshooting (operator decision, 2026-12-03).
+troubleshooting (operator decision, 2026-12-03). While another host holds the server's host
+lease, the tab shows the same `.standby` card as another tab owning the slot, titled "Open
+somewhere else", with no button: it takes over by itself once the other closes (operator
+decision, 2026-12-04).
 
 ## Keyboard and focus
 

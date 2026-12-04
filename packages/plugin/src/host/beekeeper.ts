@@ -47,6 +47,8 @@ const broker = new BrokerClient({
   storage,
   open: (url) => openExternal(url),
   delivered: (proposal) => execution.remember(proposal),
+  renewed: (renewal) => execution.renewed(renewal),
+  name: "Beekeeper Studio",
 });
 
 const execution = sqlExecution({ broker, run, engine: () => engine });

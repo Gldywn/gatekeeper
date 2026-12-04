@@ -24,6 +24,7 @@ const seeded = keptResults();
 let archive: ResultArchive;
 // As the real broker keeps it: a heavy flag posted with /executing survives a /result without one.
 const heavy = new Set<string>();
+let attempts = 0;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -82,11 +83,20 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
       ? json({ token: "preview-token" })
       : json({ error: "wrong code" }, 401);
   }
+  // The only host here: it always holds the lease.
+  if (method === "POST" && path === "/host/lease") {
+    return json({ held: true, generation: 1, expiresAt: Date.now() + 30_000 });
+  }
   if (method === "POST" && path === "/lease/renew") {
     return json({ leaseExpiresAt: Date.now() + 30_000 });
   }
-  if (method === "POST" && (path === "/executing" || path === "/execution/withdraw")) {
+  if (method === "POST" && path === "/executing") {
     if (body.heavy === true) heavy.add(body.id);
+    attempts++;
+    const attemptId = `attempt_${attempts.toString(16).padStart(12, "0")}`;
+    return json({ ok: true, attemptId, leaseExpiresAt: Date.now() + 30_000 });
+  }
+  if (method === "POST" && path === "/execution/withdraw") {
     return json({ ok: true });
   }
   if (method === "POST" && path === "/result") {
@@ -129,14 +139,17 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
   throw new Error(`[preview broker] no fixture for ${method} ${path}`);
 }
 
-export function installBroker(storage: HostStorage): void {
+// `real` is a broker the scenario named on a loopback port: its requests go through untouched.
+export function installBroker(storage: HostStorage, real?: string): void {
   archive = new ResultArchive(protectedKeys(storage));
   const upAt = Date.now() + scenario.down * 1000;
+  const network = window.fetch?.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
       location.href,
     );
+    if (real && network && url.origin === real) return network(input, init);
     if (url.origin !== BROKER) {
       throw new Error(`[preview broker] blocked ${url.href}`);
     }

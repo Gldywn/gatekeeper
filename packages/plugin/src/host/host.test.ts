@@ -49,12 +49,17 @@ describe("the Beekeeper host runs what its broker client delivered", () => {
   it("from pending and from inflight, the exact text, through the SDK", async () => {
     const pending = { id: "req_00000000000a", leaseId: "la", sql: "SELECT 1", expiresAt: later };
     const inflight = { id: "req_00000000000b", leaseId: "lb", sql: "SELECT 2", expiresAt: later };
+    let attempts = 0;
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes("/pending")
-        ? answer(pending)
-        : url.includes("/inflight")
-          ? answer({ inflight: [inflight] })
-          : { ok: true, status: 200 },
+      url.includes("/host/lease")
+        ? answer({ held: true, generation: 1, expiresAt: later })
+        : url.includes("/pending")
+          ? answer(pending)
+          : url.includes("/inflight")
+            ? answer({ inflight: [inflight] })
+            : url.includes("/executing")
+              ? answer({ ok: true, attemptId: `attempt_${++attempts}`, leaseExpiresAt: later })
+              : { ok: true, status: 200 },
     );
     vi.stubGlobal("fetch", fetchMock);
     runQuery.mockResolvedValue({ results: [{ rows: [{ n: 1 }], fields: [{ name: "n" }] }] });
@@ -90,9 +95,16 @@ describe("a host that can only run SQL", () => {
   // The text the gate classified, built apart from the delivered record.
   const classified = { requestId: "req_0123456789ab", leaseId: "l", sql: "SELECT 1" };
 
+  let reservations = 0;
+  // The broker's reservation: a fresh attempt, and the lease deadline as it stood then.
+  const reservation = (leaseExpiresAt = Date.now() + 30_000) => ({
+    attemptId: `attempt_${++reservations}`,
+    leaseExpiresAt,
+  });
+
   function setup() {
     const broker = {
-      executing: vi.fn(async () => true),
+      executing: vi.fn(async () => reservation()),
       withdrawExecution: vi.fn(async () => false),
     };
     const run = vi.fn(async (_sql: string) => ({ results: [{ rows: [{ one: 1 }] }] }));
@@ -176,5 +188,94 @@ describe("a host that can only run SQL", () => {
     expect(run).not.toHaveBeenCalled();
     // Withdrawn, the request waits for a later decision.
     expect((await execution.commit(classified)).ok).toBe(true);
+  });
+});
+
+describe("the deadline of an attempt", () => {
+  const classified = { requestId: "req_0123456789ab", leaseId: "l", sql: "SELECT 1" };
+  const proposal = (expiresAt: number) => ({
+    id: classified.requestId,
+    sql: "SELECT 1",
+    expiresAt,
+  });
+
+  function setup(leaseExpiresAt: number) {
+    const reserved = vi.fn(async () => ({ attemptId: "attempt_000000000001", leaseExpiresAt }));
+    const broker = { executing: reserved, withdrawExecution: vi.fn(async () => true) };
+    const run = vi.fn(async (_sql: string) => ({ results: [{ rows: [] }] }));
+    return { broker, run, execution: sqlExecution({ broker, run, engine: () => "postgresql" }) };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sends no SQL once the lease it was reserved under has ended", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    const { run, execution } = setup(1_030_000);
+    execution.remember(proposal(2_000_000));
+    const commit = await execution.commit(classified);
+    if (!commit.ok) throw new Error("commit refused");
+    vi.setSystemTime(1_030_000);
+    await expect(execution.run({ attemptId: commit.attemptId, stoppable: false })).rejects.toThrow(
+      "Unknown execution attempt",
+    );
+    expect(run).not.toHaveBeenCalled();
+    // Refused before it consumed anything: the attempt can still be withdrawn.
+    expect(await execution.withdraw({ attemptId: commit.attemptId })).toBe(true);
+  });
+
+  it("follows a renewal acknowledged between the reservation and the run", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    const { run, execution } = setup(1_030_000);
+    execution.remember(proposal(2_000_000));
+    const commit = await execution.commit(classified);
+    if (!commit.ok) throw new Error("commit refused");
+    execution.renewed({ id: classified.requestId, leaseId: "l", leaseExpiresAt: 1_045_000 });
+    // An older answer that arrives late never moves the deadline back.
+    execution.renewed({ id: classified.requestId, leaseId: "l", leaseExpiresAt: 1_031_000 });
+    // Another lease of the same request moves nothing.
+    execution.renewed({ id: classified.requestId, leaseId: "other", leaseExpiresAt: 1_090_000 });
+    vi.setSystemTime(1_040_000);
+    await execution.run({ attemptId: commit.attemptId, stoppable: false });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a renewal answered before the reservation, capped by the proposal's expiry", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    const early = setup(1_030_000);
+    early.execution.remember(proposal(2_000_000));
+    early.execution.renewed({ id: classified.requestId, leaseId: "l", leaseExpiresAt: 1_045_000 });
+    const first = await early.execution.commit(classified);
+    if (!first.ok) throw new Error("commit refused");
+    vi.setSystemTime(1_040_000);
+    await early.execution.run({ attemptId: first.attemptId, stoppable: false });
+    expect(early.run).toHaveBeenCalledOnce();
+
+    vi.setSystemTime(1_000_000);
+    const capped = setup(1_030_000);
+    capped.execution.remember(proposal(1_020_000));
+    const second = await capped.execution.commit(classified);
+    if (!second.ok) throw new Error("commit refused");
+    capped.execution.renewed({ id: classified.requestId, leaseId: "l", leaseExpiresAt: 1_045_000 });
+    vi.setSystemTime(1_020_000);
+    await expect(
+      capped.execution.run({ attemptId: second.attemptId, stoppable: false }),
+    ).rejects.toThrow();
+    expect(capped.run).not.toHaveBeenCalled();
+  });
+
+  it("names the attempt the broker issued on withdrawal", async () => {
+    const { broker, execution } = setup(Date.now() + 30_000);
+    execution.remember(proposal(Date.now() + 60_000));
+    const commit = await execution.commit(classified);
+    if (!commit.ok) throw new Error("commit refused");
+    expect(commit.attemptId).toBe("attempt_000000000001");
+    await execution.withdraw({ attemptId: commit.attemptId });
+    expect(broker.withdrawExecution).toHaveBeenCalledWith(
+      classified.requestId,
+      "l",
+      "attempt_000000000001",
+    );
   });
 });

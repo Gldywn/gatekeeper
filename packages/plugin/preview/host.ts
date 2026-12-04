@@ -8,9 +8,14 @@ import { COLUMNS, CONNECTION, duplicateRows, SQL, scenario, weekRows } from "./f
 // The host of the preview build (vite.preview.config.ts aliases #host here). Everything answers
 // from memory: nothing is posted to a parent window, written to disk or opened outside the page.
 
+// The operator's own broker listens on 9999: a preview never talks to it.
+if (scenario.broker === 9999) throw new Error("[preview host] port 9999 is refused");
+const realBroker = scenario.broker > 0 ? `http://127.0.0.1:${scenario.broker}` : undefined;
+
 // A paired tab, so the preview opens on the queue, unless the scenario asks for the pairing screen.
+const token = realBroker ? scenario.token : "preview-token";
 const store = new Map<string, unknown>(
-  scenario.paired ? [["enc:gatekeeper.token", "preview-token"]] : [],
+  scenario.paired && token ? [["enc:gatekeeper.token", token]] : [],
 );
 
 const storage: HostStorage = {
@@ -24,7 +29,7 @@ const storage: HostStorage = {
 
 // Installed as this module loads, so the in-memory broker is in place before any app bootstrap
 // under the preview config fetches, and its sealed rows share this storage's key.
-installBroker(storage);
+installBroker(storage, realBroker);
 
 const fields = (rows: Record<string, unknown>[]) =>
   Object.keys(rows[0] ?? {}).map((name) => ({ id: name, name }));
@@ -68,11 +73,13 @@ async function run(sql: string): Promise<SqlAnswer> {
 }
 
 const broker = new BrokerClient({
-  baseUrl: "http://localhost:9999",
+  baseUrl: realBroker ?? "http://localhost:9999",
   tokenKey: "gatekeeper.token",
   storage,
   open: async (url) => console.info("[preview host] open", url),
   delivered: (proposal) => execution.remember(proposal),
+  renewed: (renewal) => execution.renewed(renewal),
+  name: scenario.name,
 });
 
 const execution = sqlExecution({ broker, run, engine: () => CONNECTION.databaseType });

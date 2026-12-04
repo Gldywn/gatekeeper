@@ -26,6 +26,11 @@ export const scenario = {
   paired: num("paired", 1),
   // Seconds no server answers after load; with paired=0, the no-server screen and its hint.
   down: num("down", 0),
+  // A real broker on this loopback port instead of the in-memory one, with this token and this
+  // host name: each preview page is then a host of its own.
+  broker: num("broker", 0),
+  token: params.get("token"),
+  name: params.get("name") ?? undefined,
 };
 
 export const PAIRING_CODE = "482913";

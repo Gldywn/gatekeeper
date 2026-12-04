@@ -57,6 +57,10 @@ export interface BrokerConfig {
   open: (url: string) => Promise<void>;
   // Sees every proposal this client delivers, so the host runs only text it received.
   delivered: (proposal: Proposal) => void;
+  // Sees every renewal the broker acknowledged, so the host's deadline follows the lease.
+  renewed: (renewal: { id: string; leaseId: string; leaseExpiresAt: number }) => void;
+  // Where the human approves, as the agent is told; a host may declare none.
+  name?: string;
 }
 
 // A 200 whose body could not be read carries no proposal, only why: the caller reports the
@@ -66,7 +70,28 @@ export interface PendingAnswer {
   serverIdentity: string | null;
   proposal?: Proposal;
   unreadable?: { name: string; message: string };
+  // The lease generation a 200 or 204 was answered under.
+  generation?: number;
+  // Another host holds the lease.
+  standby?: true;
 }
+
+// A broker answer read once, so a refusal's code and the caller's fields come from one body.
+interface Answer {
+  status: number;
+  ok: boolean;
+  serverIdentity: string | null;
+  body: unknown;
+  unreadable?: { name: string; message: string };
+  generation?: number;
+  standby?: true;
+}
+
+const HOST_ID_KEY = "gatekeeper.hostId";
+const HOST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+const notHolder = (answer: Answer) =>
+  answer.status === 409 && (answer.body as { code?: unknown } | undefined)?.code === "NOT_HOLDER";
 
 // The non-sensitive connection context the plugin POSTs to /connection (the server stamps
 // capturedAt on its side). Never host/user/credentials.
@@ -88,6 +113,14 @@ export class BrokerClient {
   private readonly storage: HostStorage;
   private readonly open: (url: string) => Promise<void>;
   private readonly delivered: (proposal: Proposal) => void;
+  private readonly renewed: BrokerConfig["renewed"];
+  private readonly name?: string;
+  private hostId: Promise<string> | null = null;
+  // The lease generation this client holds; null until a lease call grants one.
+  private generation: number | null = null;
+  // The last connection reported, which a lease call carries to a host taking over.
+  private snapshot: ConnectionSnapshot | null = null;
+  private leasing: Promise<Answer> | null = null;
 
   constructor(config: BrokerConfig) {
     this.baseUrl = config.baseUrl;
@@ -95,6 +128,8 @@ export class BrokerClient {
     this.storage = config.storage;
     this.open = config.open;
     this.delivered = config.delivered;
+    this.renewed = config.renewed;
+    this.name = config.name;
   }
 
   // The broker token is a capability secret, so it lives in the host's protected store.
@@ -184,37 +219,32 @@ export class BrokerClient {
   // tells the broker this plugin calls the human, so submissions wait for it instead of ringing.
   async pending(connectionName?: string, attention: string[] = []): Promise<PendingAnswer> {
     const query = new URLSearchParams({ attention: attention.join(",") });
-    const res = await this.request(`/pending?${query}`, {
-      headers: this.connHeader(connectionName),
-    });
-    const answer: PendingAnswer = {
-      status: res.status,
-      serverIdentity: res.headers.get(SERVER_IDENTITY_HEADER),
-    };
-    if (res.status !== 200) return answer;
-    let body: unknown;
-    try {
-      body = await res.json();
-    } catch (err) {
-      const { name, message } = err instanceof Error ? err : new Error(String(err));
-      answer.unreadable = { name, message };
-      return answer;
+    const init = { headers: this.connHeader(connectionName) };
+    let reply = await this.holder(`/pending?${query}`, init);
+    // A refused generation leases again at once, so a host that just took over claims now.
+    if (notHolder(reply)) reply = await this.holder(`/pending?${query}`, init);
+    const answer: PendingAnswer = { status: reply.status, serverIdentity: reply.serverIdentity };
+    if (reply.standby) return { ...answer, standby: true };
+    if ((reply.status === 200 || reply.status === 204) && reply.generation !== undefined) {
+      answer.generation = reply.generation;
     }
-    if (typeof body !== "object" || body === null) {
+    if (reply.status !== 200) return answer;
+    if (reply.unreadable) return { ...answer, unreadable: reply.unreadable };
+    if (typeof reply.body !== "object" || reply.body === null) {
       answer.unreadable = { name: "Error", message: "The answer carries no proposal" };
       return answer;
     }
-    answer.proposal = body as Proposal;
+    answer.proposal = reply.body as Proposal;
     this.delivered(answer.proposal);
     return answer;
   }
 
   async inflight(connectionName?: string): Promise<Proposal[] | null> {
-    const res = await this.request("/inflight", { headers: this.connHeader(connectionName) });
-    if (res.status !== 200) {
+    const reply = await this.holder("/inflight", { headers: this.connHeader(connectionName) });
+    if (reply.status !== 200) {
       return null;
     }
-    const { inflight } = (await res.json()) as { inflight: Proposal[] };
+    const { inflight } = reply.body as { inflight: Proposal[] };
     for (const proposal of inflight) this.delivered(proposal);
     return inflight;
   }
@@ -269,46 +299,48 @@ export class BrokerClient {
   }
 
   async renew(id: string, leaseId: string): Promise<RenewResult> {
-    const res = await this.request("/lease/renew", {
+    const reply = await this.holder("/lease/renew", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, leaseId }),
     });
-    if (!res.ok) {
-      try {
-        const { state } = (await res.json()) as { state?: RequestState | null };
-        return { ok: false, state: state ?? undefined };
-      } catch {
-        return { ok: false };
-      }
+    if (!reply.ok) {
+      const state = (reply.body as { state?: RequestState | null } | undefined)?.state;
+      return { ok: false, state: state ?? undefined };
     }
-    const { leaseExpiresAt } = (await res.json()) as { leaseExpiresAt: number };
+    const { leaseExpiresAt } = reply.body as { leaseExpiresAt: number };
+    this.renewed({ id, leaseId, leaseExpiresAt });
     return { ok: true, leaseExpiresAt };
   }
 
+  // The broker's reservation: the attempt a result must name, and the lease deadline then.
   async executing(
     id: string,
     leaseId: string,
     approval?: ApprovalAttribution,
     sensitivity?: SensitivityRecord,
     heavy?: true,
-  ): Promise<boolean> {
-    const res = await this.request("/executing", {
+  ): Promise<{ attemptId: string; leaseExpiresAt: number } | null> {
+    const reply = await this.holder("/executing", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, leaseId, approval, sensitivity, heavy }),
     });
-    return res.ok;
+    const body = reply.body as { attemptId?: unknown; leaseExpiresAt?: unknown } | undefined;
+    return reply.ok &&
+      typeof body?.attemptId === "string" &&
+      typeof body.leaseExpiresAt === "number"
+      ? { attemptId: body.attemptId, leaseExpiresAt: body.leaseExpiresAt }
+      : null;
   }
 
-  async withdrawExecution(id: string, leaseId: string): Promise<boolean> {
-    return (
-      await this.request("/execution/withdraw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, leaseId }),
-      })
-    ).ok;
+  async withdrawExecution(id: string, leaseId: string, attemptId: string): Promise<boolean> {
+    const reply = await this.holder("/execution/withdraw", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, leaseId, attemptId }),
+    });
+    return reply.ok;
   }
 
   async evaluate(
@@ -320,7 +352,7 @@ export class BrokerClient {
     signal: AbortSignal,
     active: ActiveEvaluator,
   ): Promise<AutoEvaluation> {
-    const res = await this.request("/evaluate", {
+    const reply = await this.holder("/evaluate", {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json" },
@@ -337,13 +369,13 @@ export class BrokerClient {
         builtIn: active.builtIn,
       }),
     });
-    if (!res.ok) {
-      const failure = evaluationFailure(await res.json().catch(() => undefined));
+    if (!reply.ok || reply.unreadable) {
+      const failure = reply.ok ? undefined : evaluationFailure(reply.body);
       throw failure
         ? new EvaluatorFailure(failure)
         : new Error("Evaluator unavailable or lease lost");
     }
-    return (await res.json()) as AutoEvaluation;
+    return reply.body as AutoEvaluation;
   }
 
   // "outdated" is a broker predating the route (plugin and server update separately);
@@ -371,24 +403,31 @@ export class BrokerClient {
   // Returns false when the broker did not accept the outcome (a refused lease, or a body
   // the broker dropped), so the caller never reports success on an undelivered result.
   async result(id: string, leaseId: string, body: Record<string, unknown>): Promise<boolean> {
-    const res = await this.request("/result", {
+    const reply = await this.holder("/result", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, leaseId, ...body }),
     });
-    return res.ok;
+    return reply.ok;
   }
 
+  // Remembered at once, so the first lease call carries it; written once this client holds a
+  // generation, since a host taking over sends it with the lease instead.
   async postConnection(conn: ConnectionSnapshot): Promise<void> {
-    await this.request("/connection", {
+    this.snapshot = conn;
+    if (this.generation === null) return;
+    await this.holder("/connection", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(conn),
     });
   }
 
-  async postSchema(schema: CollectedSchema): Promise<void> {
-    await this.request("/schema", {
+  // `generation` is the one the collection started under: one finished after the lease changed
+  // hands may describe a connection the holder no longer reports.
+  async postSchema(schema: CollectedSchema, generation?: number): Promise<void> {
+    if (generation !== undefined && generation !== this.generation) return;
+    await this.holder("/schema", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(schema),
@@ -396,13 +435,108 @@ export class BrokerClient {
   }
 
   async touchSchema(): Promise<void> {
-    await this.request("/schema/touch", { method: "POST" });
+    await this.holder("/schema/touch", { method: "POST" });
   }
 
-  private request(path: string, init?: RequestInit): Promise<Response> {
+  // Created once per installation and shared by its tabs, so a reload or a tab takeover is the
+  // same host. Read back after writing: two tabs writing at once both keep the stored one.
+  private identity(): Promise<string> {
+    this.hostId ??= (async () => {
+      const stored = await this.storage.get<string>({ key: HOST_ID_KEY });
+      if (typeof stored === "string" && HOST_ID.test(stored)) return stored;
+      // getRandomValues, not randomUUID: some Beekeeper frames are not a secure context.
+      const created = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+      await this.storage.set({ key: HOST_ID_KEY, value: created });
+      const back = await this.storage.get<string>({ key: HOST_ID_KEY });
+      return typeof back === "string" && HOST_ID.test(back) ? back : created;
+    })().catch((err: unknown) => {
+      this.hostId = null;
+      throw err;
+    });
+    return this.hostId;
+  }
+
+  // One lease call at a time, whichever route needs a generation first.
+  private lease(): Promise<Answer> {
+    this.leasing ??= (async () => {
+      try {
+        const reply = await this.read(
+          await this.request("/host/lease", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...(this.name ? { name: this.name } : {}),
+              ...(this.snapshot ? { connection: this.snapshot } : {}),
+            }),
+          }),
+        );
+        const body = reply.body as { held?: unknown; generation?: unknown } | undefined;
+        if (reply.ok && body?.held === true && typeof body.generation === "number") {
+          this.generation = body.generation;
+          return reply;
+        }
+        // Not held: answered as a refusal, never as the 200 the route it stands for would give.
+        if (!reply.ok) return reply;
+        return {
+          ...reply,
+          ok: false,
+          status: 409,
+          ...(body?.held === false ? { standby: true } : {}),
+        };
+      } finally {
+        this.leasing = null;
+      }
+    })();
+    return this.leasing;
+  }
+
+  // A route only the lease holder may call. Without a generation it leases first and, refused,
+  // answers with the lease's refusal; a generation the broker refuses is forgotten.
+  private async holder(path: string, init: RequestInit = {}): Promise<Answer> {
+    if (this.generation === null) {
+      const lease = await this.lease();
+      if (this.generation === null) return lease;
+    }
+    const generation: number = this.generation;
+    const reply = await this.read(await this.request(path, init, generation), generation);
+    if (notHolder(reply) && this.generation === generation) this.generation = null;
+    return reply;
+  }
+
+  private async read(res: Response, generation?: number): Promise<Answer> {
+    const answer: Answer = {
+      status: res.status,
+      ok: res.ok,
+      serverIdentity: res.headers?.get(SERVER_IDENTITY_HEADER) ?? null,
+      body: undefined,
+      ...(generation !== undefined ? { generation } : {}),
+    };
+    if (res.status === 204) return answer;
+    try {
+      answer.body = await res.json();
+    } catch (err) {
+      const { name, message } = err instanceof Error ? err : new Error(String(err));
+      answer.unreadable = { name, message };
+    }
+    return answer;
+  }
+
+  private async request(
+    path: string,
+    init: RequestInit = {},
+    generation?: number,
+  ): Promise<Response> {
+    const hostId = await this.identity();
     return fetch(`${this.baseUrl}${path}`, {
       ...init,
-      headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${this.token}` },
+      headers: {
+        ...(init.headers ?? {}),
+        "X-Gatekeeper-Host": hostId,
+        ...(generation !== undefined ? { "X-Gatekeeper-Generation": String(generation) } : {}),
+        Authorization: `Bearer ${this.token}`,
+      },
     });
   }
 

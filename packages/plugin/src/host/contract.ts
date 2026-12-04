@@ -16,6 +16,10 @@ export interface ConnectionInfo {
   databaseName: string;
   defaultSchema?: string;
   readOnlyMode: boolean;
+  // Opaque, no connection detail. Either one keeps same-named connections of two hosts, or of
+  // two profiles of one host, from sharing a queue and history.
+  hostKind?: string;
+  profileId?: string;
 }
 
 export interface Column {
