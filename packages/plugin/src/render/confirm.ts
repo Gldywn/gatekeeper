@@ -71,7 +71,7 @@ export function confirmHtml(spec: ConfirmSpec): string {
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";
   const legend = marks ? `<div class="cs-legend confirm-legend">${marks}</div>` : "";
   return `
-      <div class="detail-card confirm-card ${spec.tone}${spec.sql ? " with-sql" : ""}" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="detail-card confirm-card ${spec.tone}${spec.sql ? " with-sql" : ""}" role="dialog" aria-modal="true" aria-labelledby="confirmTitle"${spec.verbatim ? ' tabindex="-1"' : ""}>
         <h2 class="confirm-title ${spec.tone}" id="confirmTitle">${escapeHtml(spec.heading)}</h2>
         <p class="confirm-text">${spec.facts ? spec.facts.sentence : withSqlKeywords(spec.body)}</p>
         ${spec.facts?.matrix ? `<div class="confirm-mx">${spec.facts.matrix}</div>` : ""}
@@ -146,6 +146,13 @@ export class ConfirmModal {
     panel.innerHTML = confirmHtml(spec);
     panel.hidden = false;
     // A run confirm opens on Cancel: Enter pressed twice from Approve must not run the write.
+    // A statement no parser read opens on the dialog, at its top: focusing the name field under
+    // a long statement would scroll its start out of view before anyone read it.
+    if (spec.verbatim) {
+      panel.scrollTop = 0;
+      panel.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+      return;
+    }
     const focusTarget = spec.challenge
       ? panel.querySelector<HTMLElement>("[data-confirm-input]")
       : panel.querySelector<HTMLElement>(

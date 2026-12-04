@@ -2966,6 +2966,10 @@ label.qs-row {
   max-height: none;
   overflow: visible;
 }
+/* That confirm opens with the focus on the dialog itself, which is no control to ring. */
+.confirm-card[tabindex="-1"]:focus {
+  outline: none;
+}
 .confirm-challenge {
   display: flex;
   flex-direction: column;

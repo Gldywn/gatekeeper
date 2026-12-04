@@ -216,7 +216,8 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
   lines]" (operator decision, 2026-12-04). The copy keeps the text as sent. In the confirm no box
   of its own cuts it: the name field and Run follow the whole statement, as Approve does on the
   card, so other padding (characters that draw nothing) shows as space before them, never as a
-  hidden scroll. A row marks it with the shield and question mark, titled Unknown, where Write's
+  hidden scroll. It opens at its top with the focus on the dialog, so the reading starts at the
+  statement's first line; Tab reaches the name field. A row marks it with the shield and question mark, titled Unknown, where Write's
   pencil would be.
 - **Heavy query**: the load check is a second assessment, never the operation's class. Its badge
   follows Write or Destructive on the intent line (alone on a read), solid amber with its ink

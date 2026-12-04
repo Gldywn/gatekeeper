@@ -194,6 +194,7 @@ describe("ConfirmModal", () => {
     const panel = {
       innerHTML: "",
       hidden: true,
+      scrollTop: 40,
       querySelector: (s: string) => ({ focus: () => focused.push(s) }),
     };
     const modal = new ConfirmModal({
@@ -210,7 +211,12 @@ describe("ConfirmModal", () => {
     modal.open({ ...base, requestId: "a", sql: "UPDATE t SET a = 1" });
     modal.cancel();
     modal.open(base);
-    expect(focused).toEqual(["[data-confirm-cancel]", "[data-confirm-go]"]);
+    modal.cancel();
+    // A statement no parser read opens at the top of the dialog, not on the name field under it.
+    const challenge = { label: "l", expected: "prod", placeholder: "p" };
+    modal.open({ ...base, requestId: "b", sql: "SELECT 1", verbatim: true, challenge });
+    expect(focused).toEqual(["[data-confirm-cancel]", "[data-confirm-go]", '[role="dialog"]']);
+    expect(panel.scrollTop).toBe(0);
   });
 
   // The typed name is the only thing between an unread statement and the database.
