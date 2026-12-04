@@ -400,7 +400,7 @@ export function createMcpServer(
         return unpaired;
       }
       store.upsertSession({ sessionId, ...identity() });
-      const context = store.context();
+      const context = store.schemaContext();
       const payload = schemaPayload(context.schema, context.connection, Date.now(), {
         schema,
         tables,

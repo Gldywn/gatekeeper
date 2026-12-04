@@ -47,8 +47,8 @@ describe("connectionScopeKey", () => {
     expect(connectionScopeKey({ ...base, hostKind: undefined })).toBe(
       "prod\u001fpostgresql\u001fapp",
     );
-    expect(connectionScopeKey({ ...base, hostKind: "cli" })).toBe(
-      "prod\u001fpostgresql\u001fapp\u001fcli\u001f",
+    expect(connectionScopeKey({ ...base, hostKind: "test-host" })).toBe(
+      "prod\u001fpostgresql\u001fapp\u001ftest-host\u001f",
     );
     expect(connectionScopeKey({ ...base, profileId: "p-1" })).toBe(
       "prod\u001fpostgresql\u001fapp\u001f\u001fp-1",
@@ -71,8 +71,8 @@ describe("connectionScopeKey", () => {
       expect(scopeFieldsValid(bad), JSON.stringify(bad)).toBe(false);
     }
     expect(
-      sanitizeConnection({ connectionName: "a", hostKind: "cli", profileId: "p" }, 1),
-    ).toMatchObject({ hostKind: "cli", profileId: "p" });
+      sanitizeConnection({ connectionName: "a", hostKind: "test-host", profileId: "p" }, 1),
+    ).toMatchObject({ hostKind: "test-host", profileId: "p" });
     expect(sanitizeConnection({ connectionName: "a" }, 1)).not.toHaveProperty("hostKind");
   });
 

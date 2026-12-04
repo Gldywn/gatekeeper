@@ -1164,7 +1164,7 @@ describe("GET /activity limit", () => {
 });
 
 describe("host identity", () => {
-  it("refuses an authenticated call that names no host, before any presence counts", async () => {
+  it("refuses an authenticated call that names no host, still counting it as a host that pairs by code", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       for (const host of [null, "short", "has space in it", "x".repeat(65)]) {
@@ -1180,7 +1180,9 @@ describe("host identity", () => {
           "[gatekeeper] refused a client that sends no host identity. Update the Gatekeeper plugin.",
         ],
       ]);
-      expect(store.pairedAt()).toBeNull();
+      // A plugin from before the lease still keeps a pairing code from being handed out.
+      expect(store.pairedAt()).not.toBeNull();
+      expect(store.issuePairingCode(PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS)).toBeNull();
     } finally {
       log.mockRestore();
     }
@@ -1231,6 +1233,27 @@ describe("POST /host/lease", () => {
     }
   });
 
+  it("writes no connection on a resume, and says settling when no other host is in the way", async () => {
+    expect(
+      JSON.parse(
+        (await lease(HOST_ID, { connection: { ...SNAPSHOT, connectionName: "late" } })).body,
+      ).held,
+    ).toBe(true);
+    expect(store.getConnection()).toMatchObject(SNAPSHOT);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 31_000);
+      store.submit({ sessionId: "s1", sql: "SELECT 1" });
+      store.claimNext("plugin_0a1b2c3d4e5f", 30_000, SCOPE);
+      expect(JSON.parse((await lease("other-host", { connection: SNAPSHOT })).body)).toEqual({
+        held: false,
+        settling: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { name: "" },
     { name: "x".repeat(65) },
@@ -1253,30 +1276,34 @@ describe("POST /host/lease", () => {
 });
 
 describe("a host that does not hold the lease", () => {
-  function held() {
-    store.submit({ sessionId: "s1", sql: "SELECT 1" });
-    return store.claimNext(HOST_ID, 30_000, SCOPE)!;
-  }
-  // Presence aside, nothing a refused call could have written.
-  const state = (id: string) =>
-    JSON.stringify([
-      store.listSessionRequests("s1"),
-      store.get(id),
-      store.getConnection(),
-      store.getSchema(),
-      store.readAudit(),
-    ]);
+  // Every table a refused call could write, the pairing row (presence) aside. Read through the
+  // store's own handle: no public reader returns the alert stages or the lease row.
+  const state = () => {
+    const { db } = (
+      store as unknown as { ctx: { db: { prepare(sql: string): { all(): unknown } } } }
+    ).ctx;
+    return JSON.stringify(
+      ["requests", "audit", "alerts", "host_lease", "connection", "db_schema", "results"].map(
+        (table) => db.prepare(`SELECT * FROM ${table}`).all(),
+      ),
+    );
+  };
 
   it.each([
     ["a standby host", { host: "other-host" }],
     ["a stale generation", { generation: 999 }],
     ["no generation", { generation: null }],
   ])("is refused on every holder and request route: %s", async (_label, who) => {
-    const c = held();
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const c = store.claimNext(HOST_ID, 30_000, SCOPE)!;
     const attemptId = await execute(c.id, c.leaseId);
-    const before = state(c.id);
+    // A request owed to a human, which a holder's poll would hand off and ring for.
+    store.stampAuto(SCOPE);
+    const owed = store.submitNew({ sessionId: "s1", sql: "SELECT 2" });
+    expect(owed.deferred).toBe(true);
+    const before = state();
     const routes: [string, string, unknown?][] = [
-      ["GET", "/pending?attention="],
+      ["GET", `/pending?attention=${owed.request.id}`],
       ["GET", "/inflight"],
       ["POST", "/connection", { ...SNAPSHOT, connectionName: "elsewhere" }],
       ["POST", "/schema", { access: true, connectionName: "test", scope: SCOPE, tables: [] }],
@@ -1294,10 +1321,14 @@ describe("a host that does not hold the lease", () => {
         { error: "not the active host", code: "NOT_HOLDER" },
       ]);
     }
-    expect(state(c.id)).toBe(before);
+    expect(state()).toBe(before);
+    expect(notify).not.toHaveBeenCalled();
     for (const path of ["/sessions", "/activity"]) {
       expect((await call("GET", path, { token: TOKEN, ...who })).status).toBe(200);
     }
+    // The holder's same poll does hand it off: what the refused one was kept from doing.
+    await call("GET", `/pending?attention=${owed.request.id}`, { token: TOKEN });
+    expect(notify).toHaveBeenCalledOnce();
   });
 });
 
@@ -1381,6 +1412,18 @@ describe("pairing presence", () => {
     expect((await call("GET", "/sessions", { token: TOKEN, headers: none })).status).toBe(200);
     expect(store.pairedAt()).not.toBeNull();
     expect(codeIssued()).toBe(true);
+  });
+
+  it("takes a client that names no host for one that pairs by code, whatever it declares", async () => {
+    const none = { "X-Gatekeeper-Pairing": "none" };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const reply = await call("GET", "/sessions", { token: TOKEN, host: null, headers: none });
+      expect(reply.status).toBe(409);
+      expect(codeIssued()).toBe(false);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("stamps each kind of host on its own cadence", async () => {

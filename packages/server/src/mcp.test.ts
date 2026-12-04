@@ -381,7 +381,7 @@ describe("get_connection_info", () => {
       connectionName: "crm",
       databaseType: "mysql",
       databaseName: "crm",
-      hostKind: "cli",
+      hostKind: "test-host",
       profileId: "team-a",
     };
     store.takeLease("host-aaaa", { connection, name: "Beekeeper Studio" }, 30_000);

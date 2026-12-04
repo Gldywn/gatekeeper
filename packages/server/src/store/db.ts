@@ -113,7 +113,6 @@ export function migrate(db: Database.Database): void {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         host_id TEXT NOT NULL,
         name TEXT,
-        kind TEXT,
         generation INTEGER NOT NULL,
         expires_at INTEGER NOT NULL
       );

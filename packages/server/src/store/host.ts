@@ -7,7 +7,6 @@ import { HostRefusal } from "./types.js";
 interface LeaseRow {
   host_id: string;
   name: string | null;
-  kind: string | null;
   generation: number;
   expires_at: number;
 }
@@ -16,8 +15,10 @@ interface LeaseRow {
 // every 5 s. A request lease, not this deadline, keeps work in flight from being handed over.
 const HEARTBEAT_SLACK_MS = 5_000;
 
+// `settling`: no other host's tenure is in the way, only requests no host holds any more (one a
+// server from before the lease claimed). Nothing to show the caller as open somewhere else.
 export type LeaseGrant =
-  | { held: false }
+  | { held: false; settling?: true }
   | { held: true; generation: number; expiresAt: number; handedOver: boolean };
 
 function read(ctx: StoreContext): LeaseRow | undefined {
@@ -37,18 +38,25 @@ export function takeLease(
     const row = read(ctx);
     if (row?.host_id === hostId) {
       const expiresAt = Math.max(row.expires_at, now + leaseMs);
+      // The connection it carries is not written: the call has no generation, so a late one
+      // would put back an older connection. A resuming host reports it through /connection.
       ctx.db
         .prepare("UPDATE host_lease SET expires_at = ?, name = coalesce(?, name) WHERE id = 1")
         .run(expiresAt, request.name ?? null);
-      if (request.connection) setConnection(ctx, request.connection);
       return { held: true, generation: row.generation, expiresAt, handedOver: false };
     }
     sweepLeases(ctx, now);
+    if (row && row.expires_at >= now) return { held: false };
     // Whoever claimed it, a server from before the host lease included: no two hosts at once.
-    const busy = ctx.db
-      .prepare("SELECT 1 FROM requests WHERE state IN ('leased', 'executing') LIMIT 1")
-      .get();
-    if ((row && row.expires_at >= now) || busy) return { held: false };
+    const working = (holder?: string) =>
+      ctx.db
+        .prepare(
+          `SELECT 1 FROM requests WHERE state IN ('leased', 'executing')
+             AND (@holder IS NULL OR plugin_id = @holder) LIMIT 1`,
+        )
+        .get({ holder: holder ?? null }) !== undefined;
+    if (working())
+      return row && working(row.host_id) ? { held: false } : { held: false, settling: true };
     const connection = request.connection;
     if (typeof connection?.databaseType !== "string" || !connection.databaseType) {
       throw new HostRefusal("SNAPSHOT_REQUIRED");
@@ -56,15 +64,14 @@ export function takeLease(
     const lease = {
       hostId,
       name: request.name ?? null,
-      kind: typeof connection.hostKind === "string" ? connection.hostKind : null,
       generation: (row?.generation ?? 0) + 1,
       expiresAt: now + leaseMs,
     };
     ctx.db
       .prepare(
-        `INSERT INTO host_lease (id, host_id, name, kind, generation, expires_at)
-           VALUES (1, @hostId, @name, @kind, @generation, @expiresAt)
-           ON CONFLICT (id) DO UPDATE SET host_id = @hostId, name = @name, kind = @kind,
+        `INSERT INTO host_lease (id, host_id, name, generation, expires_at)
+           VALUES (1, @hostId, @name, @generation, @expiresAt)
+           ON CONFLICT (id) DO UPDATE SET host_id = @hostId, name = @name,
              generation = @generation, expires_at = @expiresAt`,
       )
       .run(lease);

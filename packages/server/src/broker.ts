@@ -201,8 +201,12 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
   }
   res.setHeader("X-Gatekeeper-Server", IDENTITY_HEADER);
 
+  // Presence is counted on the token alone, whatever the route then answers: it is what stops the
+  // agent-facing tools asking for a code, and what stops a fresh code being handed out. A client
+  // that names no host, a plugin from before the lease, counts as one that pairs by code.
   const hostHeader = req.headers["x-gatekeeper-host"];
   const hostId = typeof hostHeader === "string" && HOST_ID.test(hostHeader) ? hostHeader : null;
+  stampPresence(broker, !hostId || req.headers["x-gatekeeper-pairing"] !== "none");
   if (!hostId) {
     const now = Date.now();
     if (now - broker.refusalLoggedAt >= REFUSAL_LOG_MS) {
@@ -214,9 +218,6 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
     send(res, 409, { error: "host identity required", code: "HOST_REQUIRED" });
     return;
   }
-  // Counted whatever the route then answers, a refused standby included: that presence is what
-  // stops the agent-facing tools asking for a code, and what stops a fresh code being handed out.
-  stampPresence(broker, req.headers["x-gatekeeper-pairing"] !== "none");
   const generationHeader = req.headers["x-gatekeeper-generation"];
   const generation =
     typeof generationHeader === "string" && GENERATION.test(generationHeader)
@@ -289,7 +290,7 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
         200,
         grant.held
           ? { held: true, generation: grant.generation, expiresAt: grant.expiresAt }
-          : { held: false },
+          : { held: false, ...(grant.settling ? { settling: true } : {}) },
       );
     });
     return;

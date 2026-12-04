@@ -11,7 +11,7 @@ const OTHER = {
   connectionName: "crm",
   databaseType: "mysql",
   databaseName: "crm",
-  hostKind: "cli",
+  hostKind: "test-host",
 };
 const APP_SCOPE = connectionScopeKey(APP);
 
@@ -83,7 +83,10 @@ describe("the host lease", () => {
     const leased = store.claimNext("plugin_0a1b2c3d4e5f", LEASE)!;
     const running = store.claimNext("plugin_0a1b2c3d4e5f", LEASE)!;
     store.markExecuting(running.id, running.leaseId!);
-    expect(store.takeLease("host-aaaa", { connection: APP }, LEASE)).toEqual({ held: false });
+    expect(store.takeLease("host-aaaa", { connection: APP }, LEASE)).toEqual({
+      held: false,
+      settling: true,
+    });
     clock.t += LEASE + 1;
     expect(generationOf(store.takeLease("host-aaaa", { connection: APP }, LEASE))).toBe(1);
     expect(store.get(leased.id)?.state).toBe("pending");
@@ -98,7 +101,8 @@ describe("the host lease", () => {
     store.setSchema({ access: true, connectionName: "app", scope: "x", tables: [] });
     store.stampAuto("app-scope");
     clock.t += LEASE + 1;
-    store.takeLease("host-aaaa", {}, LEASE);
+    // A resume writes no connection: the call carries no generation, so it may be a late one.
+    expect(store.takeLease("host-aaaa", { connection: OTHER }, LEASE).held).toBe(true);
     expect(store.getConnection()).toMatchObject(APP);
     expect(store.getSchema()).not.toBeNull();
     clock.t += LEASE + 1;
@@ -169,6 +173,29 @@ describe("the host lease", () => {
       lease.leaseExpiresAt,
     );
     expect(store.get(lease.id)?.leaseExpiresAt).toBe(lease.leaseExpiresAt);
+  });
+
+  it("tells standby behind another host apart from requests no host holds any more", () => {
+    const { clock, store } = clocked();
+    store.takeLease("host-bbbb", { connection: OTHER }, LEASE);
+    expect(store.takeLease("host-aaaa", { connection: APP }, LEASE)).toEqual({ held: false });
+    // The holder lapsed with nothing of its own in flight; a server from before the lease still
+    // holds a request. Nobody is open elsewhere: the caller only waits for that request.
+    clock.t += LEASE + 1;
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    expect(store.claimNext("plugin_0a1b2c3d4e5f", LEASE, connectionScopeKey(OTHER))).not.toBeNull();
+    expect(store.takeLease("host-aaaa", { connection: APP }, LEASE)).toEqual({
+      held: false,
+      settling: true,
+    });
+  });
+
+  it("reads no schema for the connection context", () => {
+    const { store } = clocked();
+    store.takeLease("host-aaaa", { connection: APP, name: "Beekeeper Studio" }, LEASE);
+    store.setSchema({ access: true, connectionName: "app", scope: APP_SCOPE, tables: [] });
+    expect(Object.keys(store.context()).sort()).toEqual(["approvalHost", "connection"]);
+    expect(store.schemaContext().schema?.scope).toBe(APP_SCOPE);
   });
 
   it("names the active host while its lease or a request lease of it lives", () => {

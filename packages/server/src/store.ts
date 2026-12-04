@@ -152,16 +152,19 @@ export class RequestStore {
     return asHolder(this.ctx, hostId, generation, fn, heartbeatMs);
   }
 
-  /** What the agent-facing tools read, from one snapshot of the store. */
-  context(): {
-    connection: ConnectionSnapshot | null;
-    schema: SchemaSnapshot | null;
-    approvalHost: string | null;
-  } {
+  /** What get_connection_info reads, from one snapshot of the store. */
+  context(): { connection: ConnectionSnapshot | null; approvalHost: string | null } {
+    return this.ctx.db.transaction(() => ({
+      connection: getConnection(this.ctx),
+      approvalHost: approvalHost(this.ctx),
+    }))();
+  }
+
+  /** What get_schema reads, from one snapshot of the store: the schema only with its connection. */
+  schemaContext(): { connection: ConnectionSnapshot | null; schema: SchemaSnapshot | null } {
     return this.ctx.db.transaction(() => ({
       connection: getConnection(this.ctx),
       schema: getSchema(this.ctx),
-      approvalHost: approvalHost(this.ctx),
     }))();
   }
 
