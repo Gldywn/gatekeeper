@@ -2,8 +2,8 @@
 
 Gatekeeper's approval UI does not hold a database connection. It runs on top of a **host**:
 the program that owns the connection, runs approved SQL, and provides storage and a few
-desktop services. Today the host is a database client plugin (Beekeeper Studio). The contract
-below is what any other host has to provide.
+services (clipboard, links, file save). Today the host is a database client plugin (Beekeeper
+Studio). The contract below is what any other host has to provide.
 
 The core is everything in `packages/plugin/src` outside `host/`: the queue, the review, the
 risk gate, Auto mode, the load check, the audit trail. It never imports a host's SDK. It
@@ -140,8 +140,8 @@ navigation with no token: the page is not readable by a cross-origin request.
 | `broker.evaluate`, `broker.checkEvaluator` | Auto mode's evaluator relay; `evaluate` can be cancelled and its error carries the diagnostic in `error.data` |
 
 The two routes that reserve and release an execution are not here: only `execution.commit` and
-`execution.withdraw` reach them. A host that can read the server's token file itself needs no
-pairing and answers `broker.paired` with `true`.
+`execution.withdraw` reach them. A host that needs no pairing answers `broker.paired` with
+`true`.
 
 In this version the broker operations are not message-shaped yet. Their binding is the HTTP
 client's own methods (`BrokerClient` in `packages/plugin/src/net/broker.ts`), with positional
