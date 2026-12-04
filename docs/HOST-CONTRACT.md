@@ -3,8 +3,7 @@
 Gatekeeper's approval UI does not hold a database connection. It runs on top of a **host**:
 the program that owns the connection, runs approved SQL, and provides storage and a few
 desktop services. Today the host is a database client plugin (Beekeeper Studio). The contract
-below is what any other host has to provide: a standalone desktop app, an extension inside
-another developer tool, or something else.
+below is what any other host has to provide.
 
 The core is everything in `packages/plugin/src` outside `host/`: the queue, the review, the
 risk gate, Auto mode, the load check, the audit trail. It never imports a host's SDK. It

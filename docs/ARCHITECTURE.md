@@ -135,9 +135,9 @@ preview is a second adapter of the same contract.
 **Context.** The plugin used to import the SDK from a dozen modules, and the preview replaced
 the SDK module at build time. That worked, but the contract was whatever the SDK happened to
 export: a free `runQuery(sql)`, numeric connection ids, an HTTP client in the page holding the
-broker token. Gatekeeper should be able to run on other hosts: a standalone desktop app whose
-privileged side is a native process, or an extension in another developer tool where the UI
-and the process that runs SQL are separate. Neither can adopt an API shaped by one client.
+broker token. Any program that holds the database connection should be able to host
+Gatekeeper, including one whose UI and the process that runs SQL are separate. Such a host
+cannot adopt an API shaped by one client.
 
 **Decision.**
 
