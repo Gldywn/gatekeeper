@@ -2692,25 +2692,65 @@ describe("a statement no parser read", () => {
     return { app, card };
   }
 
+  // Approve opens the confirmation and its Run button runs the request: nothing to type, in any
+  // mode, whatever the run-confirm setting, even when the host reports no database name.
   it.each([
-    ["read", true],
-    ["write", true],
-    ["destructive", true],
-    ["destructive", false],
-  ])("asks for the database name before it runs in %s mode (run confirm %s)", async (mode, on) => {
-    const { app, card } = unread(mode, on);
-    await app.approve(card.id);
-    expect(query).not.toHaveBeenCalled();
-    expect(app.broker.executing).not.toHaveBeenCalled();
-    expect(card.state).toBe("ready");
-    expect(app.confirmModal.open).toHaveBeenCalledOnce();
-    expect(app.confirmModal.open.mock.calls[0][0]).toMatchObject({
-      tone: "destructive",
-      sql: UNREAD,
-      requestId: card.id,
-      challenge: { expected: "test" },
-    });
-  });
+    ["read", true, "test"],
+    ["read", false, "test"],
+    ["write", true, "test"],
+    ["write", false, "test"],
+    ["destructive", true, "test"],
+    ["destructive", false, "test"],
+    ["read", true, ""],
+  ])(
+    "runs on Approve then Run in %s mode (run confirm %s, database %j)",
+    async (mode, confirm, name) => {
+      connection.mockResolvedValue({ ...(await connection()), databaseName: name });
+      const { app, card } = unread(mode, confirm);
+      app.conn = { ...app.conn, databaseName: name };
+      const on: Record<string, (e: unknown) => void> = {};
+      const focused: string[] = [];
+      const panel = {
+        innerHTML: "",
+        hidden: true,
+        scrollTop: 0,
+        querySelector: (s: string) => ({ focus: () => focused.push(s) }),
+      };
+      app.confirmModal = new ConfirmModal({
+        addEventListener: (type: string, fn: (e: unknown) => void) => {
+          on[type] = fn;
+        },
+        querySelector: () => panel,
+      } as unknown as HTMLElement);
+      await app.approve(card.id);
+      expect(query).not.toHaveBeenCalled();
+      expect(app.broker.executing).not.toHaveBeenCalled();
+      expect(card.state).toBe("ready");
+      expect(panel.innerHTML).toContain("Run this statement?");
+      // No mode bounds it, so the sentence says it may write before naming the database.
+      expect(panel.innerHTML).toContain(
+        '<p class="confirm-text">Gatekeeper cannot read this statement. It can change data. It runs on <span class="em-conn">',
+      );
+      expect(panel.innerHTML).not.toContain("data-confirm-input");
+      // Its own tone, never the destructive one: nothing says the statement is destructive.
+      expect(panel.innerHTML).toContain(
+        'class="detail-card confirm-card unknown with-sql" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" tabindex="-1"',
+      );
+      expect(panel.innerHTML).toContain('<pre class="sql confirm-sql verbatim">');
+      expect(panel.innerHTML).toContain(
+        'class="confirm-go unknown" type="button" data-confirm-go>Run statement</button>',
+      );
+      // Nothing to type, so the focus is all that keeps a held Enter from Approve off Run.
+      expect(focused).toEqual(['[role="dialog"]']);
+      on.click({
+        target: { closest: (s: string) => (s === "#confirm" ? panel : s === "[data-confirm-go]") },
+      });
+      await vi.waitFor(() => expect(query).toHaveBeenCalledExactlyOnceWith(executed(UNREAD)));
+      expect(app.broker.result.mock.calls[0][2]).toMatchObject({ status: "approved" });
+      expect(app.confirmModal.isOpen).toBe(false);
+      expect(app.mode).toBe(mode);
+    },
+  );
 
   it("runs only that request once confirmed, with no other confirm, and arms nothing", async () => {
     const { app, card } = unread("read");
@@ -2752,7 +2792,22 @@ describe("a statement no parser read", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  // A schema refresh re-arms nothing and changes nothing the typed name confirmed.
+  it("is bound to its request, and runs nothing for a request offered again", async () => {
+    const { app, card } = unread("read");
+    await app.approve(card.id);
+    expect(app.confirmModal.open.mock.calls[0][0].requestId).toBe(card.id);
+    // Dropped and offered again under a new lease: a new card with the same id, which approve()
+    // finds by id. The confirmation was for the old one.
+    const again: Card = { ...card, leaseId: "lease_again" };
+    app.cards = [again];
+    app.execution = delivered(app, again);
+    const approve = vi.spyOn(app, "approve");
+    app.confirmModal.open.mock.calls[0][0].onConfirm();
+    expect(approve).not.toHaveBeenCalled();
+    expect(again.state).toBe("ready");
+  });
+
+  // A schema refresh re-arms nothing and changes nothing the confirmation covered.
   it("still runs a confirmation given before a schema refresh", async () => {
     const { app, card } = unread("read");
     await app.approve(card.id);
@@ -2838,5 +2893,50 @@ describe("a statement no parser read, under races", () => {
     expect(app.broker.executing).toHaveBeenCalledOnce();
     expect(app.broker.withdrawExecution).toHaveBeenCalledOnce();
     expect(query).not.toHaveBeenCalled();
+  });
+});
+
+describe("arming Destructive mode", () => {
+  // An unread statement runs on two clicks; arming Destructive still takes the typed name.
+  it("unlocks only on the database name, and never on a blank one", () => {
+    for (const name of ["test", ""]) {
+      const { app } = harness();
+      app.autoEnabled = false;
+      app.conn = { ...app.conn, databaseName: name };
+      const input = { value: "", focus: vi.fn() };
+      const go = { disabled: true };
+      const panel = {
+        innerHTML: "",
+        hidden: true,
+        querySelector: (s: string) => (s === "[data-confirm-go]" ? go : input),
+      };
+      const on: Record<string, (e: unknown) => void> = {};
+      app.confirmModal = new ConfirmModal({
+        addEventListener: (type: string, fn: (e: unknown) => void) => {
+          on[type] = fn;
+        },
+        querySelector: () => panel,
+      } as unknown as HTMLElement);
+      const click = () =>
+        on.click({
+          target: {
+            closest: (s: string) =>
+              s === "#confirm" ? panel : s === "[data-confirm-go]" ? go : null,
+          },
+        });
+      app.requestMode("destructive");
+      expect(panel.innerHTML).toContain("Type the database name to confirm.");
+      expect(panel.innerHTML).toContain("data-confirm-input");
+      expect(panel.innerHTML).toContain("data-confirm-go disabled");
+      expect(input.focus).toHaveBeenCalledOnce();
+      for (const typed of ["", "tes", "prod"]) {
+        input.value = typed;
+        click();
+      }
+      expect(app.mode, name).toBe("read");
+      input.value = "test";
+      click();
+      expect(app.mode, name).toBe(name ? "destructive" : "read");
+    }
   });
 });

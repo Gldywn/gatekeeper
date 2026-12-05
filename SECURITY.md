@@ -28,12 +28,13 @@ to deterministic checks and an additional evaluator. See [Auto mode](docs/AUTO-M
 Execution mode decides which risk classes can run. Manual approval is required unless
 Auto mode is explicitly enabled and its stricter read-only conditions all pass.
 
-- **Read** (default): only reads can be approved.
+- **Read** (default): of the statements Gatekeeper reads, only reads can be approved.
 - **Write**: an `INSERT` / `UPDATE` can be approved, with a second confirmation by default.
 - **Destructive**: a `DELETE` / `DROP` / `TRUNCATE` / `ALTER` can be approved, with a
   second confirmation by default.
-- A statement no parser can read has no class. In any mode, its Approve asks for the
-  database name and runs that one request. It arms nothing.
+- A statement no parser can read has no class. In any mode, its Approve shows the SQL
+  again, and Run statement runs that one request. It arms nothing. The armed mode does not
+  limit it, so it can change data in Read mode too. The person who reads it decides.
 
 The armed mode is in memory only. It is never persisted, and it resets to read-only on a
 connection switch or a re-pair. The plugin re-classifies the statement and re-checks the
@@ -41,7 +42,8 @@ armed mode at the moment of execution, so arming and disarming take effect immed
 
 ### Read mode is not a zero-side-effect guarantee
 
-Read mode limits the statement *shape* to a read, not its runtime effects. A `SELECT` can
+Read mode limits the *shape* of a statement Gatekeeper reads to a read, not its runtime
+effects. It does not limit a statement no parser can read at all (see the list above). A `SELECT` can
 still call a volatile or privileged function that writes or reads outside the row set, for
 example `nextval()`, `pg_terminate_backend()`, or `pg_read_server_files()`. A static parse
 cannot see that. These run under read mode with a single approval and no destructive
@@ -61,9 +63,9 @@ Two classifiers agree on the read / write / destructive classes:
   classifier escalates the class on any embedded modifying node (a CTE, a subquery,
   `SELECT ... INTO`, `EXPLAIN ANALYZE` of a write, a locking read), and classes an
   unrecognized statement **destructive**. When no parser can read a statement, it gets no
-  class: unknown. The card says Gatekeeper cannot read it. Approve opens a confirmation that
-  shows the SQL again and asks for the database name, in any armed mode, and runs that one
-  request without arming anything. Auto mode never runs it. On PostgreSQL, `EXPLAIN`'s options come from the tree, so a comment, a quoted or an escaped
+  class: unknown. The card says Gatekeeper cannot read it. In any armed mode, Approve opens a
+  confirmation that shows the SQL again. Its Run statement runs that one request and arms
+  nothing. Auto mode never runs it. On PostgreSQL, `EXPLAIN`'s options come from the tree, so a comment, a quoted or an escaped
   name cannot hide an `ANALYZE` from it.
 - **PostgreSQL strings with one reading only.** With `standard_conforming_strings` off, a
   backslash escapes a quote in an ordinary string; with it on, it does not. An ordinary
@@ -75,10 +77,12 @@ Two classifiers agree on the read / write / destructive classes:
   `ALTER SYSTEM`, nor MySQL's `JSON_TABLE`). A class guessed from the text was wrong both
   ways: a word inside a string made a read look destructive, and an unread `SELECT` passed
   as a read in one click. What no mode can approve is unchanged: empty input, and anything
-  holding more than one statement.
+  holding more than one statement, except a SQL Server batch no parser read (see SQL Server
+  batches below).
 - The **server** classifier is advisory. It stamps the audit trail and refuses the cases
-  no mode may approve: empty and multi-statement input, and a carriage return not followed
-  by a line feed (see below), so a server updated before the plugin still covers it.
+  no mode may approve that its text check can see: empty input, a `;` anywhere but at the
+  end, and a carriage return not followed by a line feed (see below), so a server updated
+  before the plugin still covers them. It cannot count a SQL Server batch with no `;`.
 
 **Text the classifiers cannot delimit.** When no parser reads a statement, the plugin falls
 back to a text check that does not know where strings end. It removes only the comments that
@@ -94,7 +98,8 @@ to the line feed, and reads MySQL's `--1` as a comment where MySQL reads minus m
 then not the statement the engine runs. On an engine `node-sql-parser` reads, a carriage
 return not followed by a line feed, or on MySQL and MariaDB a `--` followed by any character
 above U+0020, therefore makes the statement unread wherever it appears, strings and
-comments included (on MySQL, `SELECT '--'` waits for that confirmation). Nothing is
+comments included (on MySQL, `SELECT '--'` waits for that confirmation). A string holding
+`--x` is therefore enough to make any MySQL or MariaDB statement unread, a `DELETE` included. Nothing is
 taken from its tree then: no flags, no tables, no load check reading. The text check and the
 parser's statement count still decide whether it is blocked. PostgreSQL's own grammar ends
 its comments where the server does. This is a stopgap until these engines are read by their
@@ -120,8 +125,7 @@ that body, so the plugin does not trust its parse of a statement containing `/*!
 MySQL connection, or `/*!` or `/*M!` on a MariaDB connection, even inside a string: the
 statement is unread, approvable like any statement Gatekeeper cannot read, and blocked
 when either the parser or the text check sees more than one statement. A human must
-confirm it with the database name, even when the comment only holds a hint such as
-`/*!40001 SQL_NO_CACHE */`.
+confirm it, even when the comment only holds a hint such as `/*!40001 SQL_NO_CACHE */`.
 
 **Trojan-source text.** Unicode bidirectional overrides and other invisible formatting
 characters can make submitted SQL render in an order the reviewer never approved. The

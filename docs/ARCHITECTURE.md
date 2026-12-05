@@ -64,13 +64,15 @@ it never swallows a new request's alert.
 
 Approval is manual by default; Execution mode decides which risk classes may run:
 
-- **Read** (default): only reads can be approved. Writes and destructive statements show but
-  their Approve button is blocked until the matching mode is armed.
+- **Read** (default): of the statements Gatekeeper reads, only reads can be approved. Writes
+  and destructive statements show but their Approve button is blocked until the matching mode
+  is armed.
 - **Write**: an `INSERT`/`UPDATE` can be approved, with a second confirmation by default.
 - **Destructive**: a `DELETE`/`DROP`/`TRUNCATE`/`ALTER` can be approved, with a second
   confirmation by default.
-- A statement no parser can read has no class. In any mode, its Approve asks for the
-  database name and runs that one request. It arms nothing.
+- A statement no parser can read has no class. In any mode, its Approve shows the SQL
+  again, and Run statement runs that one request. It arms nothing. The armed mode does not
+  limit it, so it can change data in Read mode too. The person who reads it decides.
 
 The armed mode is in-memory only, never persisted, and resets to read-only on a connection
 switch or a re-pair. The plugin re-classifies and re-checks the mode at the moment of
@@ -115,8 +117,8 @@ module answers nothing. The gate classifies each query read / write / destructiv
 and only lets the human approve a class the armed mode allows, or an unknown statement through
 its own confirmation. Auto mode exists only on
 PostgreSQL, so only `sql/pg/` builds evaluator input. The server also preflights with a
-regex to block empty and multi-statement input, and a lone carriage return, before
-enqueueing.
+regex to block empty input, a `;` past the leading comments anywhere but at the end, and a lone
+carriage return, before enqueueing.
 
 The plugin also runs a local load check on each proposal (`sql/load.ts`, host calls in
 `annotate.ts`). It never runs or explains the proposal. It reads the SQL with the engine's own

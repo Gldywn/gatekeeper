@@ -51,6 +51,12 @@ describe("classifyRisk", () => {
     }
   });
 
+  // A known limit: with no `;` the text check cannot count statements, so a SQL Server batch
+  // passes here and only the plugin's parser count stands between it and the human.
+  it("cannot count a batch with no semicolon (known limitation)", () => {
+    expect(classifyRisk("SELECT 1 DELETE FROM t").ok).toBe(true);
+  });
+
   it("fails closed on a semicolon inside a string literal (known limitation)", () => {
     expect(classifyRisk("SELECT 'a;b'").ok).toBe(false);
   });

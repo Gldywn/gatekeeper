@@ -46,7 +46,8 @@ green.
 
 - **SQL corner frame**: two 12px brackets at the top-left and bottom-right of every SQL block
   (`.sql::before/::after`), neutral by default. On a pending card and in the run confirm they
-  take the class (amber for a write, red for a destructive query); on an executing card they
+  take the class (amber for a write, red for a destructive query, neutral for a statement no
+  parser read); on an executing card they
   turn blue, then amber past 45 seconds; a decided request keeps them neutral. A bespoke
   bracket, never an accent bar.
 - **Honeycomb**: Beekeeper's hexagon motif, kept faint, on its own clipped layer that never
@@ -210,15 +211,20 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
 - **Unknown** (operator decision, 2026-12-04): a statement no parser read carries the neutral
   Unknown badge and one standing note in the analysis-limit box: "Gatekeeper cannot read this
   statement. Its tables, sensitive data and load were not checked. Waiting for your review." Its
-  Approve opens the run confirm titled "Run this statement?", with the database name to type,
-  in every mode. Its SQL shows as written, never reflowed or coloured, on the card and in the
-  confirm, except that two or more blank lines in a row show as one marked line, "[300 blank
-  lines]" (operator decision, 2026-12-04). The copy keeps the text as sent. In the confirm no box
-  of its own cuts it: the name field and Run follow the whole statement, as Approve does on the
-  card, so other padding (characters that draw nothing) shows as space before them, never as a
-  hidden scroll. It opens at its top with the focus on the dialog, so the reading starts at the
-  statement's first line; Tab reaches the name field. A row marks it with the shield and question mark, titled Unknown, where Write's
-  pencil would be.
+  Approve opens the run confirm titled "Run this statement?", in every mode, and its "Run
+  statement" runs it. Two clicks, nothing to type (operator decision, 2026-12-04). No mode
+  bounds it, so the confirm says so before the database: "Gatekeeper cannot read this
+  statement. It can change data. It runs on <db>, once, when you confirm." It takes the
+  neutral tone of the badge, never red: a plain heading, "Run statement" in the card's neutral
+  Approve fill, neutral brackets (operator decision, 2026-12-04). No class colour would be
+  true. Its SQL shows as written, never reflowed or coloured, on the card and in the confirm, except that two or
+  more blank lines in a row show as one marked line, "[300 blank lines]" (operator decision,
+  2026-12-04). The copy keeps the text as sent. In the confirm no box of its own cuts it. Run
+  follows the whole statement, as Approve does on the card, so other padding (characters that
+  draw nothing) shows as space before it, never as a hidden scroll. It opens at its top with
+  the focus on the dialog, so the reading starts at the statement's first line. Tab then
+  reaches Copy SQL, Cancel and Run. A row marks it with the shield and question mark, titled
+  Unknown, where Write's pencil would be.
 - **Heavy query**: the load check is a second assessment, never the operation's class. Its badge
   follows Write or Destructive on the intent line (alone on a read), solid amber with its ink
   and a gauge where the class badges are tinted, so it leads the line without reading as a

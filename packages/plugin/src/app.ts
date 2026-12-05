@@ -188,7 +188,7 @@ const AUTO_DENY_MESSAGE = "Rejected automatically by the load check.";
 // the layer sits between this plugin and the database, then what makes it read-only; the
 // badge beside it gives the live state, so the text never changes with the mode.
 const HELP_GATEKEEPER =
-  "This plugin's approval gate, before Beekeeper. In Read-only or Auto mode it lets only reads through.";
+  "This plugin's approval gate, before Beekeeper. In Read-only or Auto mode it lets only reads through. A statement it cannot read runs if you confirm it.";
 const HELP_BEEKEEPER =
   "The saved connection in Beekeeper, between this plugin and the database. With its read-only mode on, it blocks every write.";
 const HELP_ENDPOINT =
@@ -3774,34 +3774,29 @@ export class Gatekeeper {
     }
   }
 
-  // Approving a statement no parser read: its SQL again and the database name typed, whatever
-  // the mode or the run-confirm setting. Confirming runs this request once and arms nothing.
+  // Approving a statement no parser read: its SQL again and Run, whatever the mode or the
+  // run-confirm setting. Confirming runs this request once and arms nothing.
   private confirmOnce(card: Card): void {
     const { id, sql, leaseId } = card;
     const active = this.activeGen;
-    const database = this.conn?.databaseName ?? "";
     this.confirmModal.open({
-      tone: "destructive",
+      tone: "unknown",
       heading: "Run this statement?",
       body: "",
       facts: {
-        sentence: `${UNREAD_SENTENCE} ${runSentence(sql, undefined, [], connTag(this.connectionName), true)}`,
+        // No mode bounds it, so the person is told it may write before Run (operator decision).
+        sentence: `${UNREAD_SENTENCE} It can change data. ${runSentence(sql, undefined, [], connTag(this.connectionName), true)}`,
         matrix: "",
       },
       sql,
       verbatim: true,
       confirmLabel: "Run statement",
-      challenge: {
-        label: "Type the database name to confirm",
-        expected: database,
-        placeholder: database || "database name",
-      },
       requestId: id,
-      // The typed name confirms what was on screen: the same text, under the same lease and
-      // pairing. A connection switch drops the card and closes this; a schema refresh changes
-      // nothing that was confirmed.
+      // Run confirms what was on screen: the same card, text, lease and pairing. A request
+      // offered again is a new card that approve() would find by id. A connection switch drops
+      // the card and closes this; a schema refresh changes nothing that was confirmed.
       onConfirm: () => {
-        if (card.sql === sql && card.leaseId === leaseId && active === this.activeGen) {
+        if (this.holds(card, leaseId) && card.sql === sql && active === this.activeGen) {
           void this.approve(id, "once");
         } else {
           this.reviewCard(card, "Connection or approval authority changed", false);

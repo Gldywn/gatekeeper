@@ -8,8 +8,9 @@ import { autoIcon } from "./auto";
 import { sensitiveLegend, sqlBody } from "./queue";
 
 // The tone tints only the heading and the confirm button; the modal border stays
-// neutral (no coloured top accent), so blue/amber/red reads as intent, not chrome.
-export type ConfirmTone = "write" | "destructive";
+// neutral (no coloured top accent), so blue/amber/red reads as intent, not chrome. A statement
+// no parser read takes a tone of its own, neutral like its badge: no class colour would be true.
+export type ConfirmTone = "write" | "destructive" | "unknown";
 
 export interface ConfirmChallenge {
   label: string;
@@ -138,7 +139,10 @@ export class ConfirmModal {
 
   open(spec: ConfirmSpec): void {
     const panel = this.panel();
-    if (!panel) {
+    // Never swapped under the person reading it: an approval whose checks end while another
+    // confirm is open leaves its card waiting, so the next Run click cannot run a statement that
+    // replaced the one on screen.
+    if (!panel || this.spec) {
       return;
     }
     this.spec = spec;
@@ -146,8 +150,8 @@ export class ConfirmModal {
     panel.innerHTML = confirmHtml(spec);
     panel.hidden = false;
     // A run confirm opens on Cancel: Enter pressed twice from Approve must not run the write.
-    // A statement no parser read opens on the dialog, at its top: focusing the name field under
-    // a long statement would scroll its start out of view before anyone read it.
+    // A statement no parser read opens on the dialog, at its top: focusing a button under a long
+    // statement would scroll its start out of view before anyone read it.
     if (spec.verbatim) {
       panel.scrollTop = 0;
       panel.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });

@@ -5,7 +5,7 @@ export type RiskClass = AccessMode;
 
 export interface RiskAssessment {
   class: RiskClass;
-  // false only when the statement is empty, multi-statement or holds a lone CR: those are
+  // false only when the statement is empty, holds a `;` before its end or a lone CR: those are
   // never enqueued. A write/destructive is ok:true and forwarded; the human gate decides.
   ok: boolean;
   reason?: string;
@@ -59,7 +59,7 @@ function matches(re: RegExp, sql: string): boolean {
 
 // Advisory, regex-only risk classifier mirroring the plugin's classes. The plugin
 // (with a real parser) stays authoritative; this only stamps the audit and blocks the
-// cases no mode may approve: empty, multi-statement, and a lone carriage return.
+// cases no mode may approve that a text check can see: empty, a `;` before the end, a lone CR.
 export function classifyRisk(sql: string): RiskAssessment {
   // The plugin's parser ends a comment at a lone CR where MySQL and SQLite run on, so an
   // older plugin reads a string where the engine runs SQL. Legit SQL never holds one.
