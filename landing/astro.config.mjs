@@ -19,8 +19,8 @@ export default defineConfig({
   // Off so the dev server shows what ships: the toolbar would also draw inside the replay frame.
   devToolbar: { enabled: false },
   vite: {
-    // The plugin inlines PostgreSQL's grammar (packages/plugin/src/sql/pg/wasm.ts), as its own
-    // Vite config allows.
+    // The demo's grammar routes (src/pages/plugin-demo/libpg-query.wasm.ts) serve the bytes the
+    // plugin inlines (packages/plugin/src/sql/pg/wasm.ts), as its own Vite config allows.
     assetsInclude: ["**/*.wasm"],
     server: { fs: { allow: [repoRoot] } },
     define: { __GK_BUILD__: JSON.stringify({ version: ANNOUNCED }) },

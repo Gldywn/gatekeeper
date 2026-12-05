@@ -3,8 +3,8 @@ import { protectedKeys, ResultArchive } from "../../../packages/plugin/src/archi
 import { host } from "../../../packages/plugin/src/host/beekeeper";
 import { activity, evaluation, keptResults, roster } from "./scenario";
 
-// The broker the plugin polls, answered in memory as in the plugin's fixture preview. A request
-// to any other origin fails and never reaches the network.
+// The broker the plugin polls, answered in memory as in the plugin's fixture preview. Any other
+// request fails and never reaches the network, apart from the page's PostgreSQL grammar file.
 
 const BROKER = "http://localhost:9999";
 const IDENTITY = encodeURIComponent(JSON.stringify(__GK_BUILD__));
@@ -209,11 +209,15 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
 }
 
 export function installBroker(): void {
+  const native = window.fetch.bind(window);
+  // libpg-query fetches its grammar next to the page again to retry a load or recover a crash.
+  const grammar = new URL("libpg-query.wasm", location.href).href;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
       location.href,
     );
+    if (url.href === grammar) return native(input, init);
     if (url.origin !== BROKER) throw new Error(`blocked ${url.href}`);
     return route(url, init);
   };
