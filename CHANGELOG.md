@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.2.0](https://github.com/Gldywn/gatekeeper/compare/v1.1.0...v1.2.0) (2026-12-05)
+
+
+### Features
+
+* serve one active host at a time under a broker host lease ([#103](https://github.com/Gldywn/gatekeeper/issues/103)) ([59cadd2](https://github.com/Gldywn/gatekeeper/commit/59cadd2eda760cb916050b0288677e0011fc7fdc))
+
+
+### Bug Fixes
+
+* **landing:** keep the plugin demo inside the home page ([#104](https://github.com/Gldywn/gatekeeper/issues/104)) ([27e1c70](https://github.com/Gldywn/gatekeeper/commit/27e1c70d4c292538b394d7865cee21a91faa10e6))
+* name the requestId that submit_query returns ([#97](https://github.com/Gldywn/gatekeeper/issues/97)) ([b987999](https://github.com/Gldywn/gatekeeper/commit/b987999a06c59e3a1b2f1c73f199cb1f119e3b3d))
+* **plugin:** say what to check when no server answers ([#100](https://github.com/Gldywn/gatekeeper/issues/100)) ([c7dc9f3](https://github.com/Gldywn/gatekeeper/commit/c7dc9f3418a4352c79651571c872c1f35a15363b))
+* **plugin:** stop guessing the class of a statement no parser reads ([#102](https://github.com/Gldywn/gatekeeper/issues/102)) ([9cddefd](https://github.com/Gldywn/gatekeeper/commit/9cddefdbf86c8a479012c6cea3b35155cc8101e3)), closes [#86](https://github.com/Gldywn/gatekeeper/issues/86)
+* **server:** keep agents waiting while the plugin can still approve ([#105](https://github.com/Gldywn/gatekeeper/issues/105)) ([b8468c4](https://github.com/Gldywn/gatekeeper/commit/b8468c4ce90e10b7e82651864ba0e5d4b319ccdf))
+
 ## [1.1.0](https://github.com/Gldywn/gatekeeper/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 
