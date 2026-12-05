@@ -189,6 +189,34 @@ describe("ConfirmModal", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it("keeps the confirm on screen when another approval tries to open over it", () => {
+    const panel = { innerHTML: "", hidden: true, querySelector: () => ({ focus: vi.fn() }) };
+    const on: Record<string, (e: unknown) => void> = {};
+    const modal = new ConfirmModal({
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        on[type] = fn;
+      },
+      querySelector: () => panel,
+    } as unknown as HTMLElement);
+    const first = vi.fn();
+    const second = vi.fn();
+    const base = { tone: "unknown", heading: "Run this statement?", body: "", verbatim: true };
+    const run = { ...base, confirmLabel: "Run statement" } as const;
+    modal.open({ ...run, requestId: "a", sql: "SELECT first_col", onConfirm: first });
+    const shown = panel.innerHTML;
+    modal.open({ ...run, requestId: "b", sql: "SELECT second_col", onConfirm: second });
+    expect(panel.innerHTML).toBe(shown);
+    on.click({
+      target: { closest: (s: string) => (s === "#confirm" ? panel : s === "[data-confirm-go]") },
+    });
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    // Once it closes, the next one opens.
+    modal.open({ ...run, requestId: "b", sql: "SELECT second_col", onConfirm: second });
+    expect(modal.isOpen).toBe(true);
+    expect(panel.innerHTML).toContain("second_col");
+  });
+
   it("opens a run confirm on Cancel, and any other on its action", () => {
     const focused: string[] = [];
     const panel = {
@@ -212,14 +240,13 @@ describe("ConfirmModal", () => {
     modal.cancel();
     modal.open(base);
     modal.cancel();
-    // A statement no parser read opens at the top of the dialog, not on the name field under it.
-    const challenge = { label: "l", expected: "prod", placeholder: "p" };
-    modal.open({ ...base, requestId: "b", sql: "SELECT 1", verbatim: true, challenge });
+    // A statement no parser read opens at the top of the dialog, not on a button under it.
+    modal.open({ ...base, requestId: "b", sql: "SELECT 1", verbatim: true });
     expect(focused).toEqual(["[data-confirm-cancel]", "[data-confirm-go]", '[role="dialog"]']);
     expect(panel.scrollTop).toBe(0);
   });
 
-  // The typed name is the only thing between an unread statement and the database.
+  // The typed name is what arms Destructive mode.
   it("confirms only on the typed name, by Enter or the button, once, never on a blank target", () => {
     const input = { value: "", focus: vi.fn() };
     const go = { disabled: true };

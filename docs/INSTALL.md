@@ -117,7 +117,8 @@ code.
 Ask your agent for something that needs the database. The query appears in the plugin, you
 approve it, and the result goes back to the agent. Reads can be approved in Read mode, the
 default. A write needs Write or Destructive mode armed, and each write still needs your
-approval. To turn on Auto mode, use the lightning icon in the plugin header or the switch in
+approval. A statement Gatekeeper cannot read waits for your confirmation in any mode, and
+can change data. To turn on Auto mode, use the lightning icon in the plugin header or the switch in
 Settings.
 
 On Beekeeper Studio 6.2 and later, the plugin manager also has a **Read-Only** box for each

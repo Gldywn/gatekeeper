@@ -313,7 +313,7 @@ describe("render/queue", () => {
     const modal = { tone: "destructive", heading: "", body: "", sql, confirmLabel: "" } as const;
     const verbatim = confirmHtml({ ...modal, verbatim: true, onConfirm: () => {} });
     expect(verbatim).toContain("[299 blank lines]");
-    // No box of its own cuts it in the confirm: the name field follows the whole statement.
+    // No box of its own cuts it in the confirm: Run follows the whole statement.
     expect(verbatim).toContain('<pre class="sql confirm-sql verbatim">');
     expect(confirmHtml({ ...modal, onConfirm: () => {} })).toContain(
       '<pre class="sql confirm-sql">',

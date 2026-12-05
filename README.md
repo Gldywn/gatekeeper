@@ -57,7 +57,7 @@ You can use TypeSafe's hosted evaluator or a compatible Custom server, and [Auto
 <p align="center"><img src="docs/assets/readme-plugin.png" alt="The Gatekeeper plugin in Beekeeper Studio. A proposed UPDATE waits, and the card says Write mode is required to approve this query. The queue lists pending proposals and recent decisions, some approved automatically." width="100%"></p>
 <p align="center"><sub>Here a write waits until you arm Write mode, and the reads Auto mode approved carry a lightning mark.</sub></p>
 
-- **Read-only by default.** A statement classified as a write runs only in a mode you arm, and each one still needs your approval. A read can still call a function with side effects, so connect Beekeeper with a role that has only the privileges you intend to delegate, or to a read replica.
+- **Read-only by default.** A statement classified as a write runs only in a mode you arm, and each one still needs your approval. A statement Gatekeeper cannot read runs in any mode, once you confirm it. A read can still call a function with side effects, so connect Beekeeper with a role that has only the privileges you intend to delegate, or to a read replica.
 - **Approval on the exact SQL.** The card shows the query formatted, with hidden characters made visible.
 - **No credentials in the agent.** Queries run on the connection Beekeeper Studio already holds.
 - **Sensitive data flagged.** Likely personal and client data in what a query returns is flagged before you decide.

@@ -64,13 +64,15 @@ it never swallows a new request's alert.
 
 Approval is manual by default; Execution mode decides which risk classes may run:
 
-- **Read** (default): only reads can be approved. Writes and destructive statements show but
-  their Approve button is blocked until the matching mode is armed.
+- **Read** (default): of the statements Gatekeeper reads, only reads can be approved. Writes
+  and destructive statements show but their Approve button is blocked until the matching mode
+  is armed.
 - **Write**: an `INSERT`/`UPDATE` can be approved, with a second confirmation by default.
 - **Destructive**: a `DELETE`/`DROP`/`TRUNCATE`/`ALTER` can be approved, with a second
   confirmation by default.
-- A statement no parser can read has no class. In any mode, its Approve asks for the
-  database name and runs that one request. It arms nothing.
+- A statement no parser can read has no class. In any mode, its Approve shows the SQL
+  again, and Run statement runs that one request. It arms nothing. The armed mode does not
+  limit it, so it can change data in Read mode too. The person who reads it decides.
 
 The armed mode is in-memory only, never persisted, and resets to read-only on a connection
 switch or a re-pair. The plugin re-classifies and re-checks the mode at the moment of
