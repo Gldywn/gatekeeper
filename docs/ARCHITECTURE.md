@@ -117,8 +117,8 @@ module answers nothing. The gate classifies each query read / write / destructiv
 and only lets the human approve a class the armed mode allows, or an unknown statement through
 its own confirmation. Auto mode exists only on
 PostgreSQL, so only `sql/pg/` builds evaluator input. The server also preflights with a
-regex to block empty input, a `;` anywhere but at the end, and a lone carriage return, before
-enqueueing.
+regex to block empty input, a `;` past the leading comments anywhere but at the end, and a lone
+carriage return, before enqueueing.
 
 The plugin also runs a local load check on each proposal (`sql/load.ts`, host calls in
 `annotate.ts`). It never runs or explains the proposal. It reads the SQL with the engine's own
