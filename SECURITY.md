@@ -80,8 +80,9 @@ Two classifiers agree on the read / write / destructive classes:
   holding more than one statement, except a SQL Server batch no parser read (see SQL Server
   batches below).
 - The **server** classifier is advisory. It stamps the audit trail and refuses the cases
-  no mode may approve: empty and multi-statement input, and a carriage return not followed
-  by a line feed (see below), so a server updated before the plugin still covers it.
+  no mode may approve that its text check can see: empty input, a `;` anywhere but at the
+  end, and a carriage return not followed by a line feed (see below), so a server updated
+  before the plugin still covers them. It cannot count a SQL Server batch with no `;`.
 
 **Text the classifiers cannot delimit.** When no parser reads a statement, the plugin falls
 back to a text check that does not know where strings end. It removes only the comments that
