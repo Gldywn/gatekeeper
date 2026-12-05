@@ -27,7 +27,7 @@ Rules that follow from the contract:
 
 - Never conclude a query was refused because it has not resolved yet, and never stop to ask the human to tell you they approved it. The decision reaches you through your next `poll_results` or `get_query_result` the moment they click.
 - `run_query` waits at most 25 seconds too and then returns whatever state it is in, still `pending` included. A pending return from `run_query` is not the result: keep waiting with `get_query_result` or `poll_results`.
-- `expired` means the proposal outlived its window (about 15 minutes waiting unclaimed) before the human got to it. Re-submit it once and resume waiting, rather than dropping the task.
+- `expired` means the proposal outlived its window (about 15 minutes waiting unclaimed) before the human got to it. Re-submit it once and resume waiting, rather than dropping the task. If the re-submitted one expires too, do not submit it again. Tell your user it expired.
 - `rejected` is an answer, so read the reviewer's message, adjust, then either propose again or explain the blocker to your user. A rejection can come from Gatekeeper's load check rather than a person ("Rejected automatically by the load check."), and a rejection of a query it flagged carries hints about your SQL, such as a missing `WHERE` clause or join condition. Narrow the query (a selective filter, a join condition, a `LIMIT`) instead of resubmitting the same statement.
 - `failed` is an answer too: `terminal.error` says why, usually in the database's own words. Read it before anything else (see "When a query fails").
 - A `failed` whose error starts with `Stop requested` means the human asked to stop the query while it ran, by hand or through an auto-stop limit they set, and the query then failed; the message says who asked, then quotes what the database returned, which may or may not be the cancellation itself. Never resubmit the same statement: propose a cheaper one (narrower filter, `LIMIT`, an indexed column) or ask your user. If it was a write, its effect is unknown, so check the data before anything else. A query that finished despite a stop request comes back `approved` as usual.
@@ -51,11 +51,13 @@ Examples: `Weekly active users by plan`, `Verify migration 0142 backfilled order
 
 ## Confirm which database you are on
 
-`get_connection_info` tells you where the plugin is pointed right now: connection name, engine, database name, default schema, read-only, and the human's armed mode. The human can switch that connection in Beekeeper at any moment without telling you, because from their side they are simply doing other work.
+`get_connection_info` tells you the connection the plugin last reported: connection name, engine, database name, default schema, read-only, and the human's armed mode. The human can switch that connection in Beekeeper at any moment without telling you, because from their side they are simply doing other work.
 
 Call it once before your first query and keep the three fields that identify the target: `connectionName`, `databaseType`, `databaseName`. Together they are the connection's identity; two connections sharing a display name but sitting on different engines or databases are not the same target.
 
 Compare that to what your task implies, and only to that. If your task is about staging and the database reads like staging, say nothing and get to work. If your task is clearly about one environment and the connection points at another, ask the human plainly whether they are on the intended database before you propose anything. When your task says nothing about an environment, you have nothing to compare against: do not invent an expectation, and do not ask.
+
+If it reports `connected: false`, no plugin has reported a connection yet, so there is no dialect and no target to check. Ask your user once to check that Beekeeper and its Gatekeeper tab are open, and propose nothing until `get_connection_info` reports a connection. Keep collecting any requests still open. If none are, you may end your turn and call `get_connection_info` again when you resume.
 
 Read it again, on your own initiative, at the two moments where a switch is both likely and expensive:
 
@@ -99,7 +101,7 @@ Avoid the `Label: detail` shape (`Analytics: …`, `Note: …`) in the intent, t
 - `get_query_result({ request_id, wait_ms? })`: read one query's outcome (rows if approved). With `wait_ms` (25000 max) it waits, bounded, for a decision. If it comes back `pending`, `leased`, or `executing`, call it again. Never treat a non-terminal return as an answer.
 - `cancel_query({ request_id })`: withdraw a proposal of this session that is still `pending` or `leased`. Once it is `executing`, only the human can ask to stop it.
 - `get_schema({ schema?, tables? })`: the connected database's structure (schemas, tables, columns with types, primary and foreign keys) and its `databaseType`, so you can write valid SQL without a probing round trip. No row data, and no human approval needed. Available only when the human has turned on Schema access. On a large database a call without arguments returns `mode: "index"`, table names with column counts only: call it again with the `tables` you need (exact, unqualified names, with `schema` passed separately) to read their columns. `hint` says when tables did not fit or were not found. `complete: false` (or `null`, unknown) or a table marked `incomplete` means part of the tables or columns could not be read, so a name missing there is not proof it does not exist; keys are best effort. The structure is as of `collectedAt`: a table created since (a migration run outside Beekeeper, or a statement you just got approved) can be missing until the plugin collects again, so after a schema change confirm with an introspection query instead of concluding the table is absent. Read it once and reuse it, and read it again when the connection changes under you.
-- `get_connection_info()`: non-sensitive context about the connected database (dialect, database name, default schema, read-only, the human's armed mode, and whether a plugin is connected at all). Never host, user, or credentials. Informational only.
+- `get_connection_info()`: non-sensitive context about the connected database (dialect, database name, default schema, read-only, the human's armed mode), or `connected: false` when no plugin has reported a connection yet. Never host, user, or credentials. Informational only.
 - `run_query({ sql, intent })`: submit plus a single bounded wait, for a quick one-off. It waits at most 25 seconds and then returns whatever state it is in, **which may still be `pending`**. Prefer `submit_query` plus the waiting patterns above, especially when you want more than one query in flight.
 
 ## Read results promptly
@@ -110,9 +112,9 @@ The plugin also caps how many rows reach you, by count and by bytes, so a bulk r
 
 An approved write returns no rows: read `affectedRows` for how many it changed. Treat a missing `affectedRows` as unknown, not as zero, and when you need certainty there, propose a read that checks the change.
 
-## When to keep waiting, and the one time to stop
+## Keep waiting for a terminal state
 
-Keep rolling waits going for as long as the proposal can live. Slowness is never a no, and the one thing that justifies pausing to tell the user is a dead channel, not a slow human. If `get_connection_info` reports `connected: false`, or a `capturedAt` more than a few minutes old, the Beekeeper plugin is probably closed or disconnected and no approval can arrive. Say that plainly and let the user reconnect, instead of spinning. Do not confuse it with a human who is merely taking their time; for that one, you keep waiting.
+Keep rolling waits going for as long as the proposal can live. Slowness is never a no. If `get_connection_info` reports `connected: false`, no plugin has reported a connection yet. Tell your user once to check that Beekeeper and its Gatekeeper tab are open, then keep collecting the requests you submitted until each reaches a terminal state. A request nobody approves expires on its own.
 
 ## Modes: reads by default, writes are human-armed
 

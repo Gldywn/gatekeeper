@@ -46,6 +46,15 @@ export function schemaPayload(
   now: number,
   filter: SchemaFilter = {},
 ): unknown {
+  // Checked first: with no connection there is no dialect either, so the introspection query the
+  // access-off answer suggests could not be written.
+  if (!conn) {
+    return {
+      available: false,
+      reason:
+        "No plugin has reported a connection yet. Propose nothing until get_connection_info reports one.",
+    };
+  }
   if (!snap?.access) {
     return {
       available: false,
@@ -55,7 +64,7 @@ export function schemaPayload(
   }
   // Serve only while the snapshot's scope still matches the live connection. A switch (even
   // between same-named connections on different databases) or a forged/empty scope fails closed.
-  if (!conn || !snap.scope || snap.scope !== connectionScopeKey(conn)) {
+  if (!snap.scope || snap.scope !== connectionScopeKey(conn)) {
     return {
       available: false,
       reason: "The reported schema is stale (the connection changed); it will refresh shortly.",
@@ -352,7 +361,7 @@ export function createMcpServer(
     {
       title: "Get non-sensitive context about the connected database",
       description:
-        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and when it was captured. approvalHost is where the human approves, so tell them to look there. A connected: false, or a capture more than a few minutes old, means the plugin is closed and no approval can arrive, which is the one reason to stop waiting and tell your user. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
+        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and capturedAt, when the plugin last reported it. An old capturedAt does not mean the plugin is closed. approvalHost is where the human approves, so tell them to look there. A connected: false means no plugin has reported a connection yet, so tell your user once to check that Beekeeper and its Gatekeeper tab are open, and keep waiting on any request you submitted until it reaches a terminal state. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
       inputSchema: {},
     },
     async () => {

@@ -134,9 +134,15 @@ describe("tool descriptions", () => {
     );
   });
 
-  it("points at the dead-channel exit from the wait loop", () => {
-    expect(describeOf("get_connection_info")).toContain("connected: false");
-    expect(describeOf("get_connection_info")).toContain("no approval can arrive");
+  it("keeps the agent waiting whatever the connection snapshot says", () => {
+    expect(describeOf("get_connection_info")).toContain(
+      "An old capturedAt does not mean the plugin is closed.",
+    );
+    expect(describeOf("get_connection_info")).toContain(
+      "A connected: false means no plugin has reported a connection yet, so tell your user once " +
+        "to check that Beekeeper and its Gatekeeper tab are open, and keep waiting on any " +
+        "request you submitted until it reaches a terminal state.",
+    );
   });
 });
 

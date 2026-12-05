@@ -182,6 +182,13 @@ describe("schemaPayload", () => {
     expect(schemaPayload(null, conn("prod"), fresh)).toMatchObject({ available: false });
   });
 
+  it("proposes no introspection query before any connection is reported", () => {
+    const payload = schemaPayload(null, null, fresh) as { available: boolean; reason: string };
+    expect(payload.available).toBe(false);
+    expect(payload.reason).toContain("Propose nothing until get_connection_info reports one.");
+    expect(payload.reason).not.toContain("introspection");
+  });
+
   it("reports unavailable when access is off", () => {
     expect(
       schemaPayload({ ...snap, access: false, tables: [] }, conn("prod"), fresh),
