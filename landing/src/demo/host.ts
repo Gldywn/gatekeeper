@@ -21,7 +21,7 @@ import { ARRIVALS, CONNECTION, TABLES, ticketRows, WAITING } from "./scenario";
 
 // Stands in for @beekeeperstudio/plugin in the landing build (astro.config.mjs aliases the
 // package here), as the plugin's fixture preview does: everything answers from memory, nothing
-// reaches a parent window, the network or a real database.
+// reaches a parent window, the network (the grammar file aside) or a real database.
 installBroker();
 
 const store = new Map<string, unknown>([
