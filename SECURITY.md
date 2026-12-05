@@ -77,7 +77,8 @@ Two classifiers agree on the read / write / destructive classes:
   `ALTER SYSTEM`, nor MySQL's `JSON_TABLE`). A class guessed from the text was wrong both
   ways: a word inside a string made a read look destructive, and an unread `SELECT` passed
   as a read in one click. What no mode can approve is unchanged: empty input, and anything
-  holding more than one statement.
+  holding more than one statement, except a SQL Server batch no parser read (see SQL Server
+  batches below).
 - The **server** classifier is advisory. It stamps the audit trail and refuses the cases
   no mode may approve: empty and multi-statement input, and a carriage return not followed
   by a line feed (see below), so a server updated before the plugin still covers it.
