@@ -235,9 +235,9 @@ if (root) {
       broker = b;
       scenario = s;
       // As in the plugin's own entry point, the grammar loads before anything is parsed. A web
-      // page can serve the grammar file (src/pages/plugin-demo/libpg-query.wasm.ts), so the demo
-      // waits for the load the library starts on import instead of handing it inlined bytes.
-      if (!(await loadPgParser())) report("parser")("failed to load");
+      // page can serve the file (src/pages/plugin-demo/libpg-query.wasm.ts), so the demo waits
+      // for the load the library starts on import, once more if a dropped download failed it.
+      if (!(await loadPgParser()) && !(await loadPgParser())) report("parser")("failed to load");
       waits.push(...scenario.waiting());
       for (const p of waits) broker.offer(p);
       new Gatekeeper(root).start().catch(report("plugin start failed"));
