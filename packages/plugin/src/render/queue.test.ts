@@ -439,7 +439,8 @@ describe("render/queue", () => {
     ["sqlserver", "SELECT a /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"], false],
   ] as const)("never changes what a value holds: %s %j", (databaseType, sql, values, laidOut) => {
     expect(classifyQuery(sql, databaseType).class).not.toBe("unknown");
-    expect(formatSql(sql, engineFor(databaseType).scan) !== null).toBe(laidOut);
+    const layout = formatSql(sql, engineFor(databaseType).scan);
+    expect(layout !== null).toBe(laidOut);
     const html = cardHtml(ready("q22", sql), databaseType, noDrafts);
     const out = (/<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "")
       .replace(/<[^>]+>/g, "")
@@ -448,6 +449,8 @@ describe("render/queue", () => {
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
       .replace(/&amp;/g, "&");
+    // The card shows the layout itself, or the statement as written.
+    expect(out).toBe(layout ?? sql);
     for (const value of values) expect(out).toContain(value);
   });
 

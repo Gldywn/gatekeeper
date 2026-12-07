@@ -380,11 +380,13 @@ says what the file holds and that result rows never are.
 condition start a line; subqueries and parenthesised groups stay on one. It moves only the
 whitespace between the tokens of the engine's own scanner (PostgreSQL's), so a string, a quoted
 name, a dollar-quoted body or a comment always reads as written; a layout that does not scan back
-to the same tokens, kind and text alike, falls back to the statement as written. An engine with
-no scanner loaded shows every statement as written, coloured (operator decision, 2026-12-07).
-Shown as written, two or more blank lines in a row show as one marked line, "[3 blank lines]":
-on PostgreSQL only between tokens, never inside a value; without a scanner everywhere, values
-included, since nothing there tells a value from a gap (operator decision, 2026-12-07).
+to the same tokens, kind and text alike, falls back to the statement as written. On an engine
+with no scanner loaded, a statement a parser read shows as written, coloured (operator decision,
+2026-12-07). A read statement shown as written marks two or more blank lines in a row as one
+line, "[3 blank lines]": on PostgreSQL only between tokens, never inside a value; without a
+scanner everywhere, values included, since nothing there tells a value from a gap (operator
+decision, 2026-12-07). A statement no parser read keeps its own rule (uncoloured, every run
+marked; see the unread statement above), since its tokens are not known.
 
 ## Empty states
 
