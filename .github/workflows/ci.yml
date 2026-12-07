@@ -32,4 +32,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The executor's conformance suite runs against the synthetic PostgreSQL of test-db/.
+      # Set here, the port makes the suite run on every CI build instead of reporting as skipped.
+      - run: docker compose -f test-db/compose.yaml up -d --wait postgres
       - run: pnpm run ci
+        env:
+          GATEKEEPER_TEST_PG_PORT: "54329"

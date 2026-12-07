@@ -8,8 +8,10 @@ know on top of it.
 
 Gatekeeper lets an AI agent propose SQL that a human approves and runs in Beekeeper Studio.
 `packages/server` is the MCP server plus a loopback broker (published to npm).
-`packages/plugin` is the Beekeeper Studio plugin: the approval UI and the only component that
-executes SQL. `packages/shared` holds the wire types and the design tokens.
+`packages/plugin` is the Beekeeper Studio plugin: the approval UI and the only shipped
+component that executes SQL. `packages/shared` holds the wire types and the design tokens.
+`packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
+connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
 
 Read before changing:
@@ -20,6 +22,7 @@ Read before changing:
   `docs/HOST-CONTRACT.md`. The core imports `#host`, never the SDK.
 - any plugin UI: `packages/plugin/DESIGN.md`. Reuse its tokens and existing components
   before adding a new treatment.
+- the executor or its conformance suite: `docs/EXECUTOR.md`.
 
 ## Toolchain
 
@@ -37,7 +40,9 @@ pnpm lint        # Biome
 
 One package at a time: `pnpm --filter @gatekeeper/plugin test` or
 `pnpm --filter @gldywn/gatekeeper-mcp-server test` (the server keeps its npm name, so
-`@gatekeeper/server` matches nothing and exits 0 without running a test).
+`@gatekeeper/server` matches nothing and exits 0 without running a test), or
+`pnpm --filter @gatekeeper/executor test` (its conformance suite runs only with
+`GATEKEEPER_TEST_PG_PORT` set, see `docs/EXECUTOR.md`).
 
 ## Proposing a plugin UI change
 

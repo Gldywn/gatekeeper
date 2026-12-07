@@ -228,6 +228,11 @@ TypeScript host can too.
 The demo on the marketing site (`landing/src/demo/`) is not an adapter yet: it runs the
 shipped adapter over an in-page stand-in for the client's SDK.
 
+`packages/executor` is not an adapter either: it is a reference executor for PostgreSQL, for a
+host that holds the connection itself, and the conformance suite another executor runs. It
+would sit behind `execution.run` and `execution.stop` ([The reference executor](EXECUTOR.md)).
+No adapter uses it yet.
+
 `packages/plugin/src/host/host.test.ts` checks that both adapters serve every name in
 `HOST_OPS`, and pins the execution rules above.
 

@@ -228,6 +228,30 @@ schema. Another generation than the one it held disarms the mode and Auto mode
 first. While another host holds the lease it shows a standby screen and keeps polling; cards
 whose SQL was not dispatched are dropped, and a running one ends as a lost lease does.
 
+## The reference executor
+
+**Context.** A host that only runs SQL through its client (`src/host/sql.ts`) inherits that
+client's session, transaction and settings. A host that holds the connection itself needs
+its own code to run an approved statement, and nothing in the repository showed what that code
+must guarantee.
+
+**Decision.** `packages/executor` is a private Node package with a reference executor for
+PostgreSQL on `pg` and a conformance suite written against its JSON contract only
+([reference](EXECUTOR.md)). The reservation stays in the host: `execution.run` hands the
+executor the attempt's id, text and deadline, `execution.stop` calls its cancel. Each run gets
+a new session and a read-only transaction that is rolled back, so PostgreSQL refuses writes
+to table data and DDL. It lets some maintenance commands run (`ANALYZE`, `CLUSTER`,
+`REINDEX`), and part of their effect outlives the rollback: the gate never classifies them as
+reads, and the role's rights are the backstop. The executor adds single use, the deadline at
+the hand-off, caps, explicit connection settings and a cancel request over the run's own TLS
+settings.
+
+**Consequences.** Nothing shipped changes: neither the plugin nor the server imports the
+package. A host runs the executor in its own process, since a broken or hostile server can end
+or freeze the process that decodes its messages. Another executor, native or in another process, proves itself by running the same
+suite through an adapter, and proves by its own tests what the contract cannot show. CI starts
+the synthetic PostgreSQL of `test-db/` to run the suite.
+
 ## Durability
 
 Proposals live in a SQLite queue with a lease state machine

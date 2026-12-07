@@ -18,7 +18,7 @@ server says so at startup rather than staying quiet.
 
 ```
 pnpm build       # build both packages
-pnpm test        # server + plugin test suites (vitest)
+pnpm test        # server, plugin and executor test suites (vitest)
 pnpm lint        # biome check
 pnpm format      # biome format --write
 pnpm ci          # typecheck + build + test
@@ -140,6 +140,9 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   use `gatekeeper_test` as database, user, and password. `pnpm db:down` stops them, keeping
   the volumes; add `-- -v` to wipe the data too. `pnpm dev` runs `db:up` first, so use
   `pnpm --filter @gatekeeper/plugin dev` to start Vite alone when Docker is not running.
+- **Executor conformance:** `GATEKEEPER_TEST_PG_PORT=54329 pnpm --filter @gatekeeper/executor
+  test` runs the executor's conformance suite against the Postgres test database; without the
+  variable it reports as skipped ([The reference executor](EXECUTOR.md)).
 - **Fixture preview:** `pnpm --filter @gatekeeper/plugin preview:fixtures` serves the real
   plugin at `http://127.0.0.1:5199/preview/index.html` over a fixture host and an
   in-memory broker (`packages/plugin/preview/`), so an agent can screenshot a layout without
@@ -193,6 +196,11 @@ packages/
   shared/
     src/index.ts     wire-contract types shared by server + plugin
     tokens.css       design tokens shared by plugin + landing
+  executor/          reference PostgreSQL executor for a host that holds the connection (private)
+    src/
+      contract.ts    the executor's JSON contract
+      pg.ts          the reference executor on pg
+      conformance.ts the suite any executor runs
 landing/             marketing site (not part of the shipped product)
 skills/gatekeeper/   the agent skill, installed with `npx skills add`
 docs/                architecture, MCP tools, configuration, release runbook
