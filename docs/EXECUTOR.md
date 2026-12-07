@@ -26,15 +26,16 @@ process or another language can serve the same calls behind an adapter.
   driver, whatever happens next: the statement may have reached the server. An executor in
   another process decides it in the process that owns the connection, never in a wrapper that
   only forwarded the request.
-- **`code`** is the SQLSTATE when the server sent one. `message` is then the server's text;
-  otherwise it is the executor's own fixed text, never the runtime's, which names addresses
-  and certificates. A host applies its own redaction above it.
+- **`code`** is the SQLSTATE when the server sent one. `message` is then the server's text,
+  except for an interruption (`cancelled`, `timeout`), which carries the executor's own.
+  Every other message is the executor's own fixed text, never the runtime's, which names
+  addresses and certificates. A host applies its own redaction above it.
 - **Kinds** name what the executor did, not what caused an interruption:
 
 | Kind | When |
 |---|---|
 | `refused` | The request is invalid, the attempt was already used, the deadline passed before dispatch, or the executor is closed. Nothing was dispatched. |
-| `connection` | Connecting, TLS, authentication or the opening of the transaction failed (with `dispatched: false`), or after dispatch: the session was lost, the executor closed, the server switched to another client encoding, or it answered with something other than one result. |
+| `connection` | Connecting, TLS, authentication or the opening of the transaction failed (with `dispatched: false`), or after dispatch: the session was lost, the executor closed, the server ended the session with an error (its SQLSTATE in `code`), switched to another client encoding, or answered without completing the statement exactly once. |
 | `cancelled` | A stop was applied to this attempt and the run did not complete: during setup (`dispatched: false`), or a cancel request was sent and the statement then ended with SQLSTATE 57014 or the executor's guard. |
 | `timeout` | The statement ended with SQLSTATE 57014, or the executor's guard fired, with no stop applied. An interruption from elsewhere, such as an operator cancelling the backend, reads as `timeout`. |
 | `database` | The server refused the statement with any other SQLSTATE. |
@@ -46,7 +47,8 @@ has settled, nothing that happens during cleanup changes the outcome.
 dispatch; after dispatch a cancel request was handed to the server. The server never confirms
 a cancel request, so `sent` does not claim the statement stopped. `notFound` means no approved
 statement of that attempt is running: unknown, finished, or already in cleanup. `error` means
-the cancel connection failed; the run then goes on under its own timers.
+the cancel connection failed; the run then goes on under its own timers. One cancel is in
+flight per attempt at a time: a second call made meanwhile joins it and gets its answer.
 
 ## One run
 
@@ -84,12 +86,11 @@ the executor can refuse earlier than the host would, never later.
 | The approval, the reservation with the broker, that the text is the one the gate classified, lease renewals, offering Stop | The privileged caller (the host) |
 | Maintenance commands, effects outside the transaction | The gate above, and the database role's rights |
 
-A read-only transaction lets maintenance commands through. `ANALYZE` runs, and the statistics
-it writes survive the rollback. `CLUSTER` and `REINDEX` run and are rolled back, but hold heavy
-locks on the table while they run. `LOCK TABLE` runs in any mode. The plugin's gate never
-classifies these commands as reads, so they reach the executor only through a host that skips
-it. Then the role's rights are the backstop: these commands need ownership of the table (for
-`ANALYZE`, of the database is enough), or on PostgreSQL 17 and later the `MAINTAIN` privilege.
+A read-only transaction lets some maintenance commands run: `ANALYZE`, and `CLUSTER` or
+`REINDEX` on a table. Part of what they change, such as the planner's statistics and estimates
+for the table, is not undone by the rollback, and they lock the table while they run. The
+plugin's gate never classifies these commands as reads, so they reach the executor only through
+a host that skips it; then the role's rights decide whether they run.
 
 A read-only transaction does not sandbox functions either. Depending on the role, a statement can
 still act outside the transaction: on another server through `dblink` or a foreign table, by
@@ -121,9 +122,9 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
   bundled roots, never the operating system's store and never what `NODE_EXTRA_CA_CERTS`
   adds; `rejectUnauthorized` always on; a DNS name is sent as SNI and checked, an IP address
   is checked against the certificate's IP entries with no SNI. A server that declines TLS is
-  refused, never used in plaintext. `disable` is for loopback or a trusted link: it exposes
-  the password, and everything else the session carries, to anyone on the path. Which mode a
-  given host may use is the host's policy.
+  refused, never used in plaintext. `disable` is for loopback or a trusted link: a peer on the
+  path can ask for the password in the clear, and reads and can change the whole session.
+  Which mode a given host may use is the host's policy.
 - **The host is a DNS name or an IP address.** A Unix-socket path is refused.
 - **A proxy in front of the server.** A pooler that refuses the `options` or `replication`
   startup values fails the connection visibly. A transaction-pooling proxy breaks the
@@ -150,16 +151,21 @@ catch a failure. A server that asks for an authentication method the driver does
 from the network path when TLS is off, can end or freeze the process. One very large row is
 also read whole before any cap applies. So a host runs the executor in its own process, with
 its own memory limit and a watchdog: a crash or a freeze then costs that process and reads as
-a failed connection. That wrapper belongs to the host, not to this package.
+a failed connection. A crash or a freeze after the host forwarded the request reads as
+`dispatched: true`: the statement may have reached the server. That wrapper belongs to the
+host, not to this package.
 
 ## Stop and timeouts
 
 - **Server side:** `statement_timeout` from the run's `timeoutMs`.
 - **Idle in the transaction:** every session starts with `idle_in_transaction_session_timeout`
-  at 5 seconds, so a link lost without a close does not leave the transaction, its snapshot
-  and its locks open on the server. On the usual path a session is idle in the transaction for
-  one round trip at a time. It is set at startup, not in the transaction, because a value set
-  with `SET LOCAL` is undone when the transaction aborts, as it does after an interruption.
+  at 5 seconds. It bounds the time between two commands of a run: a link lost between them no
+  longer leaves the transaction, its snapshot and its locks open on the server, and a host
+  stalled longer than that between two commands loses the run as a failed connection. It does
+  not end a backend blocked while sending a large result to a peer that is gone; only the
+  server's TCP settings (`tcp_user_timeout`) bound that. It is set at startup, not in the
+  transaction, because a value set with `SET LOCAL` is undone when the transaction aborts, as
+  it does after an interruption. A pooler that drops startup options drops this limit too.
 - **Client side:** one guard per run, from the call to the end of cleanup, of
   `connectTimeoutMs + timeoutMs` plus a fixed margin, clamped to the largest delay a Node timer
   accepts. It covers a server that never answers. The connect itself is bounded by

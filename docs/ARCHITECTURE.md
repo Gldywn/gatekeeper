@@ -240,8 +240,8 @@ PostgreSQL on `pg` and a conformance suite written against its JSON contract onl
 ([reference](EXECUTOR.md)). The reservation stays in the host: `execution.run` hands the
 executor the attempt's id, text and deadline, `execution.stop` calls its cancel. Each run gets
 a new session and a read-only transaction that is rolled back, so PostgreSQL refuses writes
-to table data and DDL. It lets maintenance commands through (`ANALYZE`, whose statistics
-survive the rollback; `CLUSTER` and `REINDEX`, rolled back): the gate never classifies them as
+to table data and DDL. It lets some maintenance commands run (`ANALYZE`, `CLUSTER`,
+`REINDEX`), and part of their effect outlives the rollback: the gate never classifies them as
 reads, and the role's rights are the backstop. The executor adds single use, the deadline at
 the hand-off, caps, explicit connection settings and a cancel request over the run's own TLS
 settings.
