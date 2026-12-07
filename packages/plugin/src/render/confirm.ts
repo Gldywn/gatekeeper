@@ -224,9 +224,10 @@ const RUN_VERBS: Record<string, string> = {
   TRUNCATE: "empties",
 };
 
-// An upsert's INSERT may change an existing row instead of adding one. Read on its words only:
-// a comment between the keywords cannot hide it, nor a string fake it.
-const UPSERT = /\bon conflict\b.*\bdo update\b|\bon duplicate key update\b/i;
+// An upsert's INSERT may change an existing row instead of adding one. Read on the rough
+// tokenizer's words: an ordinary comment or string cannot hide or fake it, but a quoting it does
+// not know ($$'$$, MySQL's # comment) can. A name may hold a line separator: hence the s flag.
+const UPSERT = /\bon conflict\b.*\bdo update\b|\bon duplicate key update\b/is;
 const words = (sql: string) =>
   tokenize(sql)
     .filter((t) => t.t === "word")

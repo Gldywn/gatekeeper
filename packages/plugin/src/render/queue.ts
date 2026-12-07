@@ -91,8 +91,8 @@ export function cardGate(
 
 // A statement no parser read stays uncoloured: the colouring's tokenizer would colour a statement
 // after '\' as part of a string. Only an engine's own scanner may lay one out, so a value cannot
-// change; without one, a statement shows as written. So does one holding a hidden character: the
-// colouring's tokenizer takes a no-break space for a gap where PostgreSQL reads part of a name.
+// change; without one, a statement shows as written. So does one holding a hidden character: a
+// marker's brackets would split the name it sits in, and the colouring would find a keyword there.
 export function sqlBody(
   sql: string,
   verbatim: boolean,

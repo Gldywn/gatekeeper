@@ -18,7 +18,8 @@ export type Scan = (sql: string) => Tok[] | null;
 const MULTI_OPS = ["->>", "#>>", ">=", "<=", "<>", "!=", "||", "::", "->", "#>"];
 
 // PostgreSQL, MySQL and SQLite read every character beyond ASCII as part of a name, and only ASCII
-// whitespace as a gap: a keyword never shows inside a name the engine reads as one.
+// whitespace as a gap, so a keyword glued to one is no keyword. An engine's other spellings
+// (dollar quotes, MySQL's # comment, SQL Server's @ in a name) take that engine's own scanner.
 const WORD = /[A-Za-z0-9_$.\u0080-\uffff]/;
 const SPACE = /[ \t\n\r\f\v]/;
 

@@ -5,6 +5,7 @@ process.env.TZ = "UTC";
 import { describe, expect, it, vi } from "vitest";
 import { AUTO_POLICY } from "../sql/auto";
 import { textSchema } from "../sql/output";
+import { visibleControls } from "../sql/sanitize";
 import type { ActivityEntry } from "../types";
 import {
   activityCsv,
@@ -111,7 +112,7 @@ describe("render/activity", () => {
     expect(activityMarkdownDays([approved], "", flags)).toContain("- Day: 2026-01-01\n");
   });
 
-  it("renders a session-day CSV export: BOM, session_id first, flattened SQL", () => {
+  it("renders a session-day CSV export: BOM, session_id first, the SQL as written", () => {
     const flags = new Map([["q_ab12", ["PII"]]]);
     expect(activityCsv([approved, rejected], flags)).toBe(
       "﻿session_id,timestamp,status,latency_ms,intent,flags,heavy,request_id,rows_returned,rows_changed,reason,error,sql\r\n" +
@@ -231,6 +232,12 @@ describe("render/activity", () => {
       "DELETE FROM t[U+00A0]",
       sql,
     ]);
+    // Read as a file, it shows no hidden character either: each is written as its JSON escape.
+    const trojan = `SELECT 1 -- ${String.fromCodePoint(0x202e, 0xe0041, 0x85)}evil`;
+    const file = activityJson([{ ...approved, id: "q_rlo", sql: trojan }]);
+    expect(file).toContain("-- \\u202e\\udb40\\udc41\\u0085evil");
+    expect(visibleControls(file)).toBe(file);
+    expect(JSON.parse(file)[0].sql).toBe(trojan);
   });
 
   it("quotes and neutralises CSV fields that could break a spreadsheet", () => {
@@ -242,9 +249,17 @@ describe("render/activity", () => {
       rowCount: 1,
     };
     const csv = activityCsv([tricky]);
-    // Formula-guarded intent, and the SQL flattened + RFC-4180 quoted (doubled quote).
+    // Formula-guarded intent, and the SQL with its line breaks, RFC-4180 quoted (doubled quote).
     expect(csv).toContain(",'=SUM(A1:A2),");
-    expect(csv).toContain('"SELECT a, b FROM t WHERE c = \'x""y\'"');
+    expect(csv).toContain('"SELECT a,\n  b FROM t WHERE c = \'x""y\'"');
+  });
+
+  // Flattened, a -- comment would run on over the next line: the export would read as a DROP
+  // commented out, where the statement ran it.
+  it("keeps the SQL's line breaks in the CSV export", () => {
+    const sql = "SELECT 1 -- note\nDROP TABLE t";
+    const csv = activityCsv([{ ...approved, id: "q_drop", sql }]);
+    expect(csv.endsWith(`,"${sql}"\r\n`)).toBe(true);
   });
 
   it("names what an approved write affected, and says Completed when no count is known", () => {

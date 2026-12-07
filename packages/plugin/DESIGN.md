@@ -399,7 +399,7 @@ run confirm, the receipt) show the same markers, and so do the SQL of the Markdo
 exports. The colouring reads every other character beyond ASCII as part of a name, as
 PostgreSQL, MySQL and SQLite do, and only ASCII whitespace as a gap. The markers are for reading
 only: Copy SQL and the JSON export carry the statement exactly as it runs, hidden characters
-included (operator decisions, 2026-12-07).
+included, the JSON writing each as its `\u` escape (operator decisions, 2026-12-07).
 
 ## Empty states
 

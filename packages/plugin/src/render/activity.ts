@@ -11,7 +11,7 @@ import {
 } from "../html";
 import { agentBadge, alertTriangleIcon, chevronDown } from "../icons";
 import { textSchema } from "../sql/output";
-import { visibleControls } from "../sql/sanitize";
+import { escapeHiddenJson, visibleControls } from "../sql/sanitize";
 import { type SchemaContext, sensitivityOf } from "../sql/schema";
 import type { ActivityEntry } from "../types";
 import { approvalLabel, autoOutcome, heldLocally } from "./auto";
@@ -408,8 +408,9 @@ function csvField(value: string): string {
   return csvQuote(csvFormulaGuard(value));
 }
 
-// session_id leads so exports merge across sessions; the SQL is flattened so a row is
-// one line, and a UTF-8 BOM leads the file so Excel reads accented intents as UTF-8.
+// session_id leads so exports merge across sessions, and a UTF-8 BOM leads the file so Excel
+// reads accented intents as UTF-8. The SQL keeps its line breaks inside its quoted field:
+// flattened, a -- comment would run on over the next line and read as hiding it.
 export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = new Map()): string {
   const rows = [...entries].reverse().map((e) => {
     const ts = e.decidedAt ?? e.createdAt;
@@ -429,7 +430,7 @@ export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = n
       e.affectedRows != null ? `${e.affectedRows}` : "",
       e.reason?.trim() ?? "",
       e.error?.trim() ?? "",
-      visibleControls(e.sql).replace(/\s+/g, " ").trim(),
+      visibleControls(e.sql).trim(),
     ]
       .map(csvField)
       .join(",");
@@ -467,5 +468,5 @@ export function activityJson(entries: ActivityEntry[], flags: ActivityFlagMap = 
       ...(e.heavy ? { heavy: true } : {}),
     };
   });
-  return `${JSON.stringify(rows, null, 2)}\n`;
+  return `${escapeHiddenJson(JSON.stringify(rows, null, 2))}\n`;
 }
