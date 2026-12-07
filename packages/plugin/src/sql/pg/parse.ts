@@ -1,4 +1,5 @@
 import { loadModule, type ParseResult, parseSync, type ScanToken, scanSync } from "libpg-query";
+import type { Tok } from "../format";
 
 // PostgreSQL's grammar ships as WASM and compiles once, asynchronously; every parse after that
 // is synchronous, so callers in rendering stay synchronous too. Until it loads, a parse throws.
@@ -55,4 +56,59 @@ export function ordinaryBackslash(tokens: ScanToken[]): boolean {
 
 function ordinaryString(token: ScanToken): boolean {
   return token.tokenType === SCONST && !/^[eE$]/.test(token.text);
+}
+
+// libpg_query's token kinds (its gram.h order) that the layout tells apart; a kind below 256 is
+// that single character. A constant of either string family or bit string, an operator, a comment.
+const STRINGS = new Set([SCONST, 262, 263, 264]);
+const OPERATORS = new Set([265, 268, 269, 270, 271, 272, 273, 274]);
+const COMMENTS = new Set([275, 276]);
+// PostgreSQL's own whitespace (`space` in its scan.l): a gap holding anything else is not one.
+const SPACE = /^[ \t\n\r\f\v]*$/;
+
+// The statement cut by PostgreSQL's own scanner, whitespace between tokens included; null when
+// the scanner rejects it or its cut does not cover the text with tokens and whitespace alone.
+export function scanPg(sql: string): Tok[] | null {
+  let tokens: ScanToken[];
+  try {
+    tokens = scanSync(sql).tokens;
+  } catch {
+    return null;
+  }
+  // The scanner counts UTF-8 bytes, a string index counts UTF-16 units. A lone surrogate is
+  // scanned as U+FFFD, three bytes, as counted here.
+  const index: number[] = [];
+  let byte = 0;
+  for (let i = 0; i < sql.length; ) {
+    index[byte] = i;
+    const cp = sql.codePointAt(i) ?? 0;
+    byte += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    i += cp < 0x10000 ? 1 : 2;
+  }
+  index[byte] = sql.length;
+  const toks: Tok[] = [];
+  let at = 0;
+  const gap = (end: number): boolean => {
+    const v = sql.slice(at, end);
+    if (v) toks.push({ t: "ws", v });
+    return SPACE.test(v);
+  };
+  for (const token of tokens) {
+    const start = index[token.start];
+    const end = index[token.end];
+    if (start === undefined || end === undefined || start < at || !gap(start)) return null;
+    const k = token.tokenType;
+    const t = COMMENTS.has(k)
+      ? "comment"
+      : STRINGS.has(k)
+        ? "str"
+        : OPERATORS.has(k)
+          ? "op"
+          : k < 256
+            ? "punct"
+            : "word";
+    toks.push({ t, v: sql.slice(start, end), k });
+    at = end;
+  }
+  return gap(sql.length) ? toks : null;
 }

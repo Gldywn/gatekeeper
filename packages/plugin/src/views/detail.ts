@@ -252,7 +252,7 @@ export class DetailView {
     const body = this.root.querySelector<HTMLElement>("#detail-sqlbody");
     if (body) {
       const unknown = classifyQuery(item.sql, this.databaseType()).class === "unknown";
-      body.innerHTML = sqlBody(item.sql, unknown, schema);
+      body.innerHTML = sqlBody(item.sql, unknown, this.databaseType(), schema);
     }
   }
 

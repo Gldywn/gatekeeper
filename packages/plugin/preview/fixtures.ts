@@ -174,6 +174,9 @@ WHERE c.phone LIKE '+33%'`,
   points: `SELECT c.email, f.*
 FROM customers c
 CROSS JOIN LATERAL contact_points(c.id) f`,
+  // A dollar-quoted value spanning lines, whose spaces and line breaks the layout must keep.
+  reminder: `SELECT c.email, $$Dear customer,
+   your invoice   INV-2610-1040 is overdue.$$ AS reminder FROM customers c WHERE c.id = 42`,
   unread: `SELECT DATE_FORMAT(i.issued_at, '%Y-%m') AS month, SUM(j.amount_eur) AS paid_eur
 FROM \`invoices\` i
 JOIN JSON_TABLE(i.payments, '$[*]' COLUMNS (amount_eur DECIMAL(10, 2) PATH '$.amount')) j
@@ -341,6 +344,16 @@ export function proposals(): Proposal[] {
       expiresAt: NOW + 4.9 * MIN,
       sessionId: session(1).sessionId,
       session: session(1),
+    },
+    // queue=7 adds a value in dollar quotes over two lines, which PostgreSQL alone reads.
+    {
+      id: "req_a9e4f7c25d31",
+      sql: SQL.reminder,
+      intent: "draft the overdue reminder",
+      createdAt: NOW - 500,
+      expiresAt: NOW + 4.9 * MIN,
+      sessionId: session(0).sessionId,
+      session: session(0),
     },
   ];
   return list

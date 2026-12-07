@@ -16,6 +16,7 @@ const spec: ConfirmSpec = {
   body: "This deletes data on the live database the moment you confirm.",
   sql: "DELETE FROM audit.users WHERE email = 'jane@acme.io'",
   schema,
+  databaseType: "postgresql",
   confirmLabel: "Run destructive",
   onConfirm: () => {},
 };

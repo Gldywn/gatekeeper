@@ -68,6 +68,8 @@ export function nspEngine(databaseType: string): SqlEngine {
       countsRows: (sql) => (unread(sql) ? null : inspect.countsRows(sql, grammar)),
       output: (sql, columns) => (unread(sql) ? null : outputNsp(sql, grammar, columns)),
       load: (sql) => (unread(sql) ? unreadWalk() : loadNsp(sql, grammar)),
+      // node-sql-parser exposes no scanner: the display shows these statements as written.
+      scan: () => null,
     };
     engines.set(grammar, engine);
   }

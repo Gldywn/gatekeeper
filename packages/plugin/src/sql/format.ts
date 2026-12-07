@@ -1,18 +1,26 @@
-// Display-only SQL pretty printer. It reflows whitespace only: every non-whitespace
-// token is kept verbatim and in order, so the reviewer always reads the same query.
-// A canonical token check backstops that, falling back to the original on any drift.
+// Display-only SQL pretty printer. It reflows whitespace between the tokens of the engine's own
+// scanner and nothing else: a value, a quoted name or a comment is one token, kept as written.
+// Re-scanning the result backstops that, falling back to the statement as written on any drift.
 
 type TokType = "str" | "word" | "op" | "punct" | "comment" | "ws";
 export interface Tok {
   t: TokType;
   v: string;
+  // The scanner's own kind for the token, where an engine's scanner cut it.
+  k?: number;
 }
+
+// The engine's scanner: the statement cut into its tokens and the whitespace between them,
+// or null where the engine has none or cannot cut the text.
+export type Scan = (sql: string) => Tok[] | null;
 
 // Longest first, so ">=" wins over ">" and "->>" over "->".
 const MULTI_OPS = ["->>", "#>>", ">=", "<=", "<>", "!=", "||", "::", "->", "#>"];
 
 const WORD = /[A-Za-z0-9_$.]/;
 
+// A rough cut for colour and for picking out words. It knows no engine's quoting in full, so
+// the layout never relies on it.
 export function tokenize(sql: string): Tok[] {
   const toks: Tok[] = [];
   const n = sql.length;
@@ -72,14 +80,6 @@ export function tokenize(sql: string): Tok[] {
     }
   }
   return toks;
-}
-
-// The token stream ignoring whitespace: the invariant the formatter must preserve.
-function canonical(sql: string): string {
-  return tokenize(sql)
-    .filter((t) => t.t !== "ws")
-    .map((t) => t.v)
-    .join("");
 }
 
 // Drives only the space-before-"(" choice (a keyword wants a space, a function call
@@ -180,8 +180,7 @@ function clauseEnd(toks: Tok[], i: number): number {
   return -1;
 }
 
-function reflow(sql: string): string {
-  const toks = tokenize(sql);
+function reflow(toks: Tok[]): string {
   const lines: string[] = [];
   let cur = "";
   let depth = 0;
@@ -189,8 +188,9 @@ function reflow(sql: string): string {
   let prevVal = "";
   let prevType: TokType | "" = "";
 
+  // A line ends on a token, never on padding: trimming it would cut a comment's own spaces.
   const flush = () => {
-    if (cur.trim().length) lines.push(cur.replace(/\s+$/, ""));
+    if (cur.trim().length) lines.push(cur);
     cur = "";
   };
   const newLine = (indent: string) => {
@@ -296,11 +296,22 @@ function reflow(sql: string): string {
   return lines.join("\n");
 }
 
-export function formatSql(sql: string): string {
+// The statement laid out for reading, or null to show it as written: the engine has no scanner,
+// or the layout would not scan back to the same tokens, kind and text alike.
+export function formatSql(sql: string, scan: Scan): string | null {
   try {
-    const out = reflow(sql);
-    return out && canonical(out) === canonical(sql) ? out : sql;
+    const toks = scan(sql);
+    if (!toks) return null;
+    const out = reflow(toks);
+    const again = scan(out);
+    return out && again && sameTokens(toks, again) ? out : null;
   } catch {
-    return sql;
+    return null;
   }
+}
+
+function sameTokens(a: Tok[], b: Tok[]): boolean {
+  const x = a.filter((t) => t.t !== "ws");
+  const y = b.filter((t) => t.t !== "ws");
+  return x.length === y.length && x.every((t, i) => t.k === y[i].k && t.v === y[i].v);
 }

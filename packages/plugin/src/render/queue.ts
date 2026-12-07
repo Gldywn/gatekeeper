@@ -12,7 +12,8 @@ import {
 } from "../icons";
 
 import { classifyQuery, type RiskClass } from "../sql/classify";
-import { formatSql } from "../sql/format";
+import { engineFor } from "../sql/engine";
+import { formatSql, type Scan } from "../sql/format";
 import { highlight } from "../sql/highlight";
 import { analyzeTableOps } from "../sql/inspect";
 import type { Line, LoadResult, Segment } from "../sql/load";
@@ -88,13 +89,18 @@ export function cardGate(
   };
 }
 
-// The SQL as shown. A statement no parser read is all the human judges it by, so it stays as
-// written and uncoloured: the display's tokenizer does not know every engine's quoting, and
-// would reflow SQL Server's [a  b] or colour a statement after '\' as part of a string.
-export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | null): string {
-  const html = verbatim
-    ? escapeSql(markBlankRuns(visibleControls(sql)))
-    : highlight(formatSql(sql), marks?.pii, marks?.client);
+// A statement no parser read stays uncoloured: the colouring's tokenizer would colour a statement
+// after '\' as part of a string. Only an engine's own scanner may lay one out, so a value cannot
+// change; without one, a statement shows as written.
+export function sqlBody(
+  sql: string,
+  verbatim: boolean,
+  databaseType: string | undefined,
+  marks?: SchemaContext | null,
+): string {
+  const scan = verbatim || !databaseType ? null : engineFor(databaseType).scan;
+  const shown = (scan && formatSql(sql, scan)) ?? asWritten(sql, scan);
+  const html = verbatim ? escapeSql(shown) : highlight(shown, marks?.pii, marks?.client);
   // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
   // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
@@ -104,11 +110,29 @@ export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | 
 export function sqlBlockHtml(
   sql: string,
   verbatim: boolean,
+  databaseType: string | undefined,
   marks?: SchemaContext | null,
   { pre = "sql", bodyId }: { pre?: string; bodyId?: string } = {},
 ): string {
   const id = bodyId ? ` id="${bodyId}"` : "";
-  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, marks)}</code></pre>`;
+  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, databaseType, marks)}</code></pre>`;
+}
+
+// Runs of blank lines are marked only where the engine's scanner proves them between tokens, so a
+// value keeps its own. Without a scanner nothing tells a value from a gap: every run is marked.
+function asWritten(sql: string, scan: Scan | null): string {
+  const toks = scan?.(sql);
+  if (!toks) return markBlankRuns(visibleControls(sql));
+  return toks
+    .map((t, i) => {
+      const v = visibleControls(t.v);
+      if (t.t !== "ws") return v;
+      // A stand-in for each neighbouring token, so the lines a gap shares with them are not blank.
+      const before = i > 0 ? "x" : "";
+      const after = i < toks.length - 1 ? "x" : "";
+      return markBlankRuns(before + v + after).slice(before.length, after ? -1 : undefined);
+    })
+    .join("");
 }
 
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push
@@ -227,7 +251,7 @@ export function cardHtml(
       : "";
     bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt);
   }
-  const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", card.schema, {
+  const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", databaseType, card.schema, {
     bodyId: `sqlbody-${card.id}`,
   });
   // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.

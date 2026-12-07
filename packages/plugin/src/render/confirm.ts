@@ -29,6 +29,8 @@ export interface ConfirmSpec {
   // The card's annotation, so the statement reads here exactly as it does on the card:
   // same formatting, same keyword colours, same PII and client marks and legend.
   schema?: SchemaContext;
+  // The connection's engine, whose scanner lays the statement out as on the card.
+  databaseType?: string;
   // Shown as written, not reflowed: a statement no parser read.
   verbatim?: boolean;
   challenge?: ConfirmChallenge;
@@ -64,7 +66,7 @@ export function confirmHtml(spec: ConfirmSpec): string {
   // The same SQL block as the queue card, down to the corner frame and the copy button:
   // the last thing a human reads before a write must not be a different rendering of it.
   const sql = spec.sql
-    ? sqlBlockHtml(spec.sql, Boolean(spec.verbatim), spec.schema, {
+    ? sqlBlockHtml(spec.sql, Boolean(spec.verbatim), spec.databaseType, spec.schema, {
         pre: `sql confirm-sql${spec.verbatim ? " verbatim" : ""}`,
       })
     : "";

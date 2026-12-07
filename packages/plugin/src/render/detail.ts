@@ -290,6 +290,6 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): stri
         <div class="meta">${meta.join(" &middot; ")}</div>
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
         <div class="cs-legend" id="detail-cs"></div>
-        ${sqlBlockHtml(item.sql, cls === "unknown", null, { bodyId: "detail-sqlbody" })}
+        ${sqlBlockHtml(item.sql, cls === "unknown", databaseType, null, { bodyId: "detail-sqlbody" })}
         ${approvalHtml(item.approval, item.evaluation, item.autoHold)}`;
 }
