@@ -627,8 +627,9 @@ describe("cancel", () => {
       const callback = rest.find((item) => typeof item === "function") as
         | ((error?: Error) => void)
         | undefined;
-      return original.call(this, chunk, () => {
-        void completion.promise.then((error) => callback?.(error));
+      // A real write error goes through; the injected one only replaces a successful write.
+      return original.call(this, chunk, (written?: Error | null) => {
+        void completion.promise.then((injected) => callback?.(written ?? injected));
       });
     };
     return {
@@ -858,6 +859,22 @@ describe("timers and settled outcomes", () => {
     });
   });
 
+  it("keeps the code of a server error the guard cut off before ReadyForQuery", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) => reply.send(backend.error("25006", "read-only transaction")),
+    });
+    const outcome = await executor(peer.port, { connectTimeoutMs: 200 }).run(
+      request("select 1", { timeoutMs: 100 }),
+    );
+    expect(outcome).toEqual({
+      ok: false,
+      kind: "timeout",
+      message: "The statement timed out.",
+      code: "25006",
+      dispatched: true,
+    });
+  });
+
   it("keeps the guard at Node's largest timer delay", async () => {
     const peer = await fake({
       onStatement: async (_sql, reply) => {
@@ -976,5 +993,27 @@ describe("close", () => {
     expect(await outcome).toMatchObject({ ok: false, kind: "connection", dispatched: true });
     await run.close();
     expect(await run.run(request())).toMatchObject({ ok: false, kind: "refused" });
+  });
+
+  it("keeps the code of a server error it cut off before ReadyForQuery", async () => {
+    const arrived = deferred();
+    const peer = await fake({
+      onStatement: (_sql, reply) => {
+        reply.send(backend.error("25006", "read-only transaction"));
+        arrived.resolve();
+      },
+    });
+    const run = executor(peer.port);
+    const outcome = run.run(request());
+    await arrived.promise;
+    await new Promise((done) => setTimeout(done, 50));
+    await run.close();
+    expect(await outcome).toEqual({
+      ok: false,
+      kind: "connection",
+      message: "The executor is closed.",
+      code: "25006",
+      dispatched: true,
+    });
   });
 });

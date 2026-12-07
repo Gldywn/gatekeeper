@@ -247,8 +247,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
 
     const afterDispatch = async (error: unknown): Promise<RunOutcome> => {
       if (encodingChanged) return failure("connection", ENCODING, true);
-      if (run.forced === "close") return failure("connection", CLOSED, true);
       const code = sqlState(error);
+      if (run.forced === "close") return failure("connection", CLOSED, true, code);
       if (code === "57014" || run.forced === "guard") {
         await run.stopping;
         return run.stopped
@@ -320,11 +320,13 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           if (serverError !== undefined) resolve(afterDispatch(serverError));
         });
         void socketClosed.then(() => {
-          if (serverError === undefined || run.forced) {
-            resolve(afterDispatch(undefined));
-          } else {
+          if (serverError !== undefined && !run.forced) {
             const code = sqlState(serverError);
             resolve(failure("connection", messageOf(serverError, LOST), true, code));
+          } else {
+            // A forced end keeps the kind of what the executor did, and the code of an error the
+            // server had already sent.
+            resolve(afterDispatch(serverError));
           }
         });
         run.phase = "running";
