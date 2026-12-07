@@ -1,4 +1,4 @@
-import { escapeHtml } from "../html";
+import { escapeSql } from "../html";
 import { type Tok, tokenize } from "./format";
 import { visibleControls } from "./sanitize";
 import { JSON_OPERATORS, jsonKeyNames } from "./schema";
@@ -57,10 +57,10 @@ function jsonKeySpan(
     if (at === -1) {
       continue;
     }
-    out += `${escapeHtml(inner.slice(cursor, at))}<span class="${cls}"${markTitle(cls)}>${escapeHtml(seg)}</span>`;
+    out += `${escapeSql(inner.slice(cursor, at))}<span class="${cls}"${markTitle(cls)}>${escapeSql(seg)}</span>`;
     cursor = at + seg.length;
   }
-  return cursor === 0 ? null : out + escapeHtml(inner.slice(cursor));
+  return cursor === 0 ? null : out + escapeSql(inner.slice(cursor));
 }
 
 function prevSignificant(toks: Tok[], i: number): Tok | undefined {
@@ -84,10 +84,10 @@ function classifyWord(
   const key = seg.toLowerCase();
   const cls = piiSet.has(key) ? "pii-col" : clientSet.has(key) ? "client-col" : "";
   if (!cls) {
-    return escapeHtml(word);
+    return escapeSql(word);
   }
   const prefix = word.slice(0, word.length - seg.length);
-  return `${escapeHtml(prefix)}<span class="${cls}"${markTitle(cls)}>${escapeHtml(seg)}</span>`;
+  return `${escapeSql(prefix)}<span class="${cls}"${markTitle(cls)}>${escapeSql(seg)}</span>`;
 }
 
 // Walking the shared tokenizer keeps a match from ever landing inside a string,
@@ -135,7 +135,7 @@ export function highlight(
           out += `${quote}${keySpan}${closed ? quote : ""}`;
           continue;
         }
-        out += `<span class="st">${escapeHtml(tk.v)}</span>`;
+        out += `<span class="st">${escapeSql(tk.v)}</span>`;
         continue;
       }
       // Double-quote (ANSI) and backtick (MySQL) quote an identifier, not a value,
@@ -144,13 +144,13 @@ export function highlight(
       const cls = piiSet.has(key) ? "pii-col" : clientSet.has(key) ? "client-col" : "";
       if (cls) {
         const close = closed ? quote : "";
-        out += `${escapeHtml(quote)}<span class="${cls}"${markTitle(cls)}>${escapeHtml(inner)}</span>${escapeHtml(close)}`;
+        out += `${escapeSql(quote)}<span class="${cls}"${markTitle(cls)}>${escapeSql(inner)}</span>${escapeSql(close)}`;
         continue;
       }
-      out += escapeHtml(tk.v);
+      out += escapeSql(tk.v);
       continue;
     }
-    out += escapeHtml(tk.v);
+    out += escapeSql(tk.v);
   }
   return out;
 }

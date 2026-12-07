@@ -181,6 +181,14 @@ WHERE i.status = 'invoice:paid'
 GROUP BY month`,
 };
 
+// eol=crlf or eol=cr sends every statement with that line ending, as an agent on Windows may.
+const EOL = params.get("eol") === "crlf" ? "\r\n" : params.get("eol") === "cr" ? "\r" : "";
+if (EOL) {
+  for (const key of Object.keys(SQL) as (keyof typeof SQL)[]) {
+    SQL[key] = SQL[key].replace(/\n/g, EOL);
+  }
+}
+
 export const COLUMNS: Record<string, { name: string; type: string }[]> = {
   invoices: [
     { name: "id", type: "integer" },

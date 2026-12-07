@@ -1,4 +1,4 @@
-import { escapeHtml, withSqlKeywords } from "../html";
+import { escapeHtml, escapeSql, withSqlKeywords } from "../html";
 import { copyIcon } from "../icons";
 import { takeOver } from "../modal";
 import { tokenize } from "../sql/format";
@@ -66,7 +66,7 @@ export function confirmHtml(spec: ConfirmSpec): string {
   // The same SQL block as the queue card, down to the corner frame and the copy button:
   // the last thing a human reads before a write must not be a different rendering of it.
   const sql = spec.sql
-    ? `<pre class="sql confirm-sql${spec.verbatim ? " verbatim" : ""}"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${sqlBody(spec.sql, Boolean(spec.verbatim), spec.schema)}</code></pre>`
+    ? `<pre class="sql confirm-sql${spec.verbatim ? " verbatim" : ""}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${sqlBody(spec.sql, Boolean(spec.verbatim), spec.schema)}</code></pre>`
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";

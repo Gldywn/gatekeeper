@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { relAge, withSqlKeywords } from "./html";
+import { escapeHtml, escapeSql, relAge, withSqlKeywords } from "./html";
+
+describe("escapeSql", () => {
+  // The HTML parser reads a raw CR as LF; the reference reaches the page as CR. Prose keeps its
+  // raw CR, which the parser turns into the line break it always showed.
+  it("writes every CR of the SQL as a reference", () => {
+    const text = 'a\r\nb\rc\nd <&"> &#13;';
+    expect(escapeSql(text)).toBe("a&#13;\nb&#13;c\nd &lt;&amp;&quot;&gt; &amp;#13;");
+    expect(escapeHtml(text)).toBe("a\r\nb\rc\nd &lt;&amp;&quot;&gt; &amp;#13;");
+  });
+});
 
 describe("withSqlKeywords", () => {
   it("escapes the prose, then styles whole SQL keywords only", () => {

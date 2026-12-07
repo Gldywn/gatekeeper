@@ -297,10 +297,13 @@ describe("render/queue", () => {
     expect(shown("SELECT 1\n\n\n\nKILL 52")).toBe("SELECT 1\n[3 blank lines]\nKILL 52");
     expect(shown("\n \n\t\nSELECT 1")).toBe("[3 blank lines]\nSELECT 1");
     expect(shown("SELECT 1\n\n\n")).toBe("SELECT 1\n[2 blank lines]\n");
-    expect(shown("SELECT 1\r\n\r\n\r\nKILL 52")).toBe("SELECT 1\n[2 blank lines]\nKILL 52");
-    // A lone CR breaks the line once the HTML parser reads it, so it counts as one.
+    expect(shown("SELECT 1\r\n\r\n\r\nKILL 52")).toBe(
+      "SELECT 1&#13;\n[2 blank lines]&#13;\nKILL 52",
+    );
+    // A lone CR shows as a line break, so it counts as one.
+    const cr = '<span class="cr">&#13;</span>';
     expect(shown(`SELECT 1${"\r".repeat(300)}KILL 52`)).toBe(
-      "SELECT 1\n[299 blank lines]\nKILL 52",
+      `SELECT 1${cr}[299 blank lines]${cr}KILL 52`,
     );
     // One blank line, and a final line break, stay as written.
     expect(shown("SELECT 1\n  \nFROM t\n")).toBe("SELECT 1\n  \nFROM t\n");
@@ -318,6 +321,74 @@ describe("render/queue", () => {
     expect(confirmHtml({ ...modal, onConfirm: () => {} })).toContain(
       '<pre class="sql confirm-sql">',
     );
+  });
+
+  // The human approves the text that runs: what the HTML parser hands the page, where a raw CR
+  // reads as LF, must be that text, line endings included.
+  it("copies and shows a statement with its own line endings", () => {
+    const parsed = (html: string) =>
+      html
+        .replace(/\r\n?/g, "\n")
+        .replace(/&#13;/g, "\r")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, "&");
+    const copied = (html: string) => parsed(/data-copy-sql="([^"]*)"/.exec(html)?.[1] ?? "");
+    const text = (html: string) => parsed(html.replace(/<[^>]+>/g, ""));
+    const shown = (html: string) =>
+      text(/<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "");
+    const modal = { tone: "destructive", heading: "", body: "", confirmLabel: "" } as const;
+    const confirm = (sql: string, verbatim: boolean) =>
+      confirmHtml({ ...modal, sql, verbatim, onConfirm: () => {} });
+
+    // A parsed statement is laid out anew, and the CRLF inside its literal is kept.
+    const parsedSql = "SELECT id,\r\n  'a\r\nb' AS note\r\nFROM t\r\n";
+    const card = cardHtml(ready("q17", parsedSql), "postgresql", noDrafts);
+    expect(copied(card)).toBe(parsedSql);
+    expect(shown(card)).toBe("SELECT\n  id,\n  'a\r\nb' AS note\nFROM t");
+    expect(copied(confirm(parsedSql, false))).toBe(parsedSql);
+
+    // A statement no parser read is shown as sent, every line break its own.
+    const unread = "SELECT [a  b]\r\nFROM t\r\n\r\nWHERE x = 1\nAND y = 2\rKILL 52\r\n";
+    const unreadCard = cardHtml(ready("q18", unread), "sqlserver", noDrafts);
+    expect(copied(unreadCard)).toBe(unread);
+    expect(shown(unreadCard)).toBe(unread);
+    expect(copied(confirm(unread, true))).toBe(unread);
+    expect(shown(confirm(unread, true))).toBe(unread);
+    // Runs of blank lines keep their marker, with the break the run ended on.
+    expect(
+      shown(cardHtml(ready("q19", "SELECT 1\r\n\r\n\r\n\r\nKILL 52"), "sqlserver", noDrafts)),
+    ).toBe("SELECT 1\r\n[3 blank lines]\r\nKILL 52");
+
+    // A lone CR keeps its own line on screen: PostgreSQL ends the comment there and runs the DROP.
+    const lone = "SELECT 1 -- note\rDROP TABLE t";
+    const loneBody = sqlBody(lone, true);
+    expect(loneBody).toBe('SELECT 1 -- note<span class="cr">&#13;</span>DROP TABLE t');
+    expect(text(loneBody)).toBe(lone);
+    // The display's tokenizer reads past the CR, so the parsed path keeps the break as well.
+    const batch = "SELECT 1 -- x\r; DROP TABLE t";
+    const batchCard = cardHtml(ready("q21", batch), "postgresql", noDrafts, "destructive");
+    expect(batchCard).toContain('-- x<span class="cr">&#13;</span>; DROP TABLE t');
+    expect(copied(batchCard)).toBe(batch);
+    expect(sqlBody("SELECT 'a\rb' FROM t", false)).toContain(
+      '<span class="st">\'a<span class="cr">&#13;</span>b\'</span>',
+    );
+    // A run's marker takes the break the run ended on.
+    expect(sqlBody("SELECT 1\n\r\n\rKILL 52", true)).toBe(
+      'SELECT 1\n[2 blank lines]<span class="cr">&#13;</span>KILL 52',
+    );
+    // A mark that ends between CR and LF does not split the pair into two breaks.
+    const marks = { tables: [], pii: ["email\r"], client: [], complete: true };
+    const split = sqlBody("SELECT doc#>>'{email\r\nx_id,\"email\r\"}' FROM t", false, marks);
+    expect(split).toContain(">email&#13;</span>\nx_id");
+    expect(split.match(/class="cr"/g)).toEqual(['class="cr"']);
+    expect(split).toContain('&quot;email<span class="cr">&#13;</span>&quot;');
+
+    // An LF statement is untouched.
+    const lf = "SELECT [a  b]\nFROM t\n";
+    expect(sqlBody(lf, true)).toBe(lf);
+    expect(cardHtml(ready("q20", lf), "sqlserver", noDrafts)).toContain(`data-copy-sql="${lf}"`);
   });
 });
 
