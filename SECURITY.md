@@ -136,15 +136,27 @@ property), plus a short list of characters that draw nothing or a blank with nei
 (U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
 detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
 taken from the SQL. A statement holding one is shown as written, never reflowed or coloured.
-The colouring reads every other character beyond ASCII as part of a name, as PostgreSQL, MySQL
-and SQLite do, so it never shows a keyword inside one. Copy SQL and the JSON export carry the
-statement exactly as it runs, and the executed SQL is never altered by this display step.
+Outside quotes and comments, the colouring reads every other character beyond ASCII as part of a
+bare name, as PostgreSQL, MySQL and SQLite do, so a keyword glued to one is not coloured. Copy SQL carries the statement exactly
+as it runs. So does the JSON export once parsed, each hidden character written as its `\u`
+escape so the file shows none. The executed SQL is never altered by this display step.
 
 Known limits. The rule covers these characters, not every glyph a font may draw blank or alike.
 Right-to-left letters, with no control character at all, can still reorder the values drawn
 around them, such as the arguments of a function call. A marker is plain text: the same text
 typed into a value or a quoted name reads the same, so two distinct names can look identical on
-screen. Neither changes how the statement is classified, and Copy SQL hands over the real text.
+screen. The colouring cuts tokens with a rough tokenizer, not each engine's own scanner: inside
+a PostgreSQL dollar-quoted value or nested comment, a MySQL `#` comment, or a SQL Server name
+holding `@` or in brackets, it can colour a word as a keyword the engine never reads there. None
+of these changes how the statement is classified, and Copy SQL hands over the real text.
+
+Known limit: session settings. In the Beekeeper plugin, approved statements run on Beekeeper's
+shared connection, which it reuses from one statement to the next. A statement approved earlier
+can change a session setting, and that setting can change how the database reads the statements
+approved after it. Gatekeeper reads each statement on its own and does not follow such changes.
+Treat a statement that changes a session setting with care. The standalone executor
+(`packages/executor`) runs each statement on a new session and is not affected. No fix is
+planned in the plugin.
 
 ## Stopping a running query
 
@@ -420,8 +432,9 @@ reach, and every tool answers `ISOLATED`.
   returns states only, and the server audit log stores a SQL *digest*, not the text.
 - The **human-only** Audit Trail in the plugin (served host-side, under the same auth and
   connection scoping) does show the raw SQL, because it is the operator's own review view.
-  Its Markdown, CSV, and JSON exports carry the SQL with formula-injection and
-  trojan-source guards applied, and never include result rows.
+  Its Markdown, CSV, and JSON exports carry the SQL with trojan-source guards applied (markers
+  in Markdown and CSV, `\u` escapes in JSON), the CSV with formula-injection guards too, and
+  never include result rows.
 - Its PII and Client flags never query the connected database. Flags computed now describe
   what the statement returns to the agent, never a column it only filters on or a value it
   carries. A JSON key the grammar shows being read anywhere in the statement (an operator such
