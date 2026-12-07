@@ -61,6 +61,8 @@ interface Run {
   stopped: boolean;
   // The write of a CancelRequest still in flight, so an interruption waits to learn its cause.
   stopping?: Promise<void>;
+  // The one cancel in flight for this attempt; a second call joins it.
+  cancelling?: Promise<CancelOutcome>;
   forced?: "cap" | "guard" | "close";
   socket: net.Socket;
   session: Session;
@@ -284,10 +286,17 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           rows.push(row);
           bytes += size;
         });
+        // The statement completes exactly once, by CommandComplete or EmptyQueryResponse: the
+        // driver reports success on ReadyForQuery alone.
+        let completions = 0;
+        const completed = () => {
+          completions++;
+        };
+        session.connection.on("commandComplete", completed);
+        session.connection.on("emptyQuery", completed);
         query.on("end", (result: unknown) => {
-          // One statement gives one result; anything else is not PostgreSQL's protocol.
           const one = result as { fields?: unknown } | null;
-          if (Array.isArray(result) || !Array.isArray(one?.fields)) {
+          if (completions !== 1 || Array.isArray(result) || !Array.isArray(one?.fields)) {
             resolve(failure("connection", PROTOCOL, true));
           } else if (encodingChanged) {
             resolve(failure("connection", ENCODING, true));
@@ -295,11 +304,29 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
             resolve({ ok: true, fields: fieldsOf(one.fields), rows, truncated: false });
           }
         });
-        query.on("error", (error) => resolve(afterDispatch(error)));
+        // A server error is named by what follows it: ReadyForQuery for an ordinary error, the
+        // session closing for one that ended the session. The severity text cannot say: the
+        // driver keeps only its localized form.
+        let serverError: unknown;
+        const failed = (error: unknown) => {
+          if (sqlState(error) === undefined) resolve(afterDispatch(error));
+          else serverError ??= error;
+        };
+        query.on("error", failed);
         // pg hands a server error to the query's callback instead of `error` when it set one
         // (it does for pg.defaults.query_timeout), so the run listens for it on the connection.
-        session.connection.on("errorMessage", (error: unknown) => resolve(afterDispatch(error)));
-        void socketClosed.then(() => resolve(afterDispatch(undefined)));
+        session.connection.on("errorMessage", failed);
+        session.connection.on("readyForQuery", () => {
+          if (serverError !== undefined) resolve(afterDispatch(serverError));
+        });
+        void socketClosed.then(() => {
+          if (serverError === undefined || run.forced) {
+            resolve(afterDispatch(undefined));
+          } else {
+            const code = sqlState(serverError);
+            resolve(failure("connection", messageOf(serverError, LOST), true, code));
+          }
+        });
         run.phase = "running";
         session.query(query);
       });
@@ -365,7 +392,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     const timer = setTimeout(() => abort(new Error(CANCEL_FAILED)), settings.connectTimeoutMs);
     raw.on("error", abort);
     raw.once("close", () => abort(new Error(CANCEL_FAILED)));
-    let written: (accepted: boolean) => void = () => {};
+    let settle: (accepted: boolean) => void = () => {};
     try {
       await until(raw, "connect");
       if (settings.secureContext) {
@@ -386,22 +413,29 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       }
       // A CancelRequest stops whatever the backend runs now, so never once the statement is done.
       if (run.phase !== "running") return { kind: "notFound" };
-      // The run is marked stopped only once the request is handed to the operating system; an
-      // interruption seen meanwhile waits for this answer before naming its cause.
+      // The run is marked stopped in the same step that settles the wait an interruption makes
+      // to name its cause. The first of the write's completion, an error, a close or the
+      // deadline settles it, so a callback arriving after a failure cannot mark the run.
       const accepted = new Promise<boolean>((resolve) => {
-        written = resolve;
+        let settled = false;
+        settle = (ok) => {
+          if (settled) return;
+          settled = true;
+          if (ok) run.stopped = true;
+          resolve(ok);
+        };
       });
       run.stopping = accepted.then(() => undefined);
-      socket.write(packet(CANCEL_REQUEST, processID, secretKey), (error) => written(!error));
-      if (!(await Promise.race([accepted, aborted]))) throw new Error(CANCEL_FAILED);
-      run.stopped = true;
+      aborted.catch(() => settle(false));
+      socket.write(packet(CANCEL_REQUEST, processID, secretKey), (error) => settle(!error));
+      if (!(await accepted)) throw new Error(CANCEL_FAILED);
       socket.end();
       await aborted.catch(() => {});
       return { kind: "sent" };
     } catch {
       return { kind: "error", message: CANCEL_FAILED };
     } finally {
-      written(false);
+      settle(false);
       clearTimeout(timer);
       socket.destroy();
       raw.destroy();
@@ -413,6 +447,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       if (closed) return failure("refused", CLOSED, false);
       const request = readRequest(input);
       if (!request) return failure("refused", INVALID, false);
+      // Reading the request ran the caller's code, which may have closed the executor.
+      if (closed) return failure("refused", CLOSED, false);
       if (claimed.has(request.attemptId)) return failure("refused", REUSED, false);
       claimed.add(request.attemptId);
       return track(execute(request));
@@ -431,7 +467,15 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       if (!run.peer || processID === null || secretKey === null) {
         return { kind: "error", message: CANCEL_FAILED };
       }
-      return track(sendCancel(run, processID, secretKey));
+      if (!run.cancelling) {
+        const cancelling = track(sendCancel(run, processID, secretKey));
+        run.cancelling = cancelling;
+        // Joined while in flight; a later call may try again.
+        void cancelling.then(() => {
+          run.cancelling = undefined;
+        });
+      }
+      return run.cancelling;
     },
 
     async close() {

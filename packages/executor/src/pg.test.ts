@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -193,6 +194,73 @@ describe("the session", () => {
     expect(await executor(peer.port).run(tricky)).toMatchObject({ ok: true });
     expect([...reads.values()].every((count) => count === 1)).toBe(true);
     expect(peer.connections[0]!.messages.slice(0, 2)).toEqual([`Q:${PRELUDE}`, "P:select 'value'"]);
+  });
+
+  it("fails a statement the server ends without completing as out of protocol", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) =>
+        reply.send(backend.parseComplete(), backend.bindComplete(), backend.ready("T")),
+    });
+    expect(await executor(peer.port).run(request())).toMatchObject({
+      ok: false,
+      kind: "connection",
+      message: "The server sent an invalid response.",
+      dispatched: true,
+    });
+  });
+
+  it("answers an empty statement with no fields and no rows", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) =>
+        reply.send(
+          backend.parseComplete(),
+          backend.bindComplete(),
+          backend.emptyQuery(),
+          backend.ready("T"),
+        ),
+    });
+    expect(await executor(peer.port).run(request("-- nothing"))).toEqual({
+      ok: true,
+      fields: [],
+      rows: [],
+      truncated: false,
+    });
+  });
+
+  it("reads an error that ends the session as a lost connection, whatever its language", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) => {
+        reply.send(backend.error("25P03", "Verbindung beendet", "SCHWERWIEGEND"));
+        reply.destroy();
+      },
+    });
+    expect(await executor(peer.port).run(request())).toEqual({
+      ok: false,
+      kind: "connection",
+      message: "Verbindung beendet",
+      code: "25P03",
+      dispatched: true,
+    });
+  });
+
+  it("refuses a run when reading its request closed the executor", async () => {
+    const peer = await fake();
+    const run = executor(peer.port);
+    const attempt = request();
+    const closing = {
+      ...attempt,
+      get sql() {
+        void run.close();
+        return attempt.sql;
+      },
+    };
+    expect(await run.run(closing)).toEqual({
+      ok: false,
+      kind: "refused",
+      message: "The executor is closed.",
+      dispatched: false,
+    });
+    expect(peer.connections).toHaveLength(0);
   });
 
   it("fails a response with two results as out of protocol", async () => {
@@ -520,8 +588,6 @@ describe("cancel", () => {
     expect(await outcome).toMatchObject({ ok: true, rows: [["1"]] });
   });
 
-  // Not covered: a cancel write failing after a completed handshake. A loopback peer cannot
-  // force it, so that the stop counts only from the write's completion is checked by review.
   it.each(["close", "stall"] as const)(
     "settles a cancel whose server would %s before answering TLS, and close() after it",
     async (behaviour) => {
@@ -546,6 +612,132 @@ describe("cancel", () => {
       await run.close();
     },
   );
+
+  // Holds the completion callback of the cancel request's write; its bytes still leave at once.
+  // Loopback alone cannot order the server's answer against that callback.
+  function holdCancelWrite() {
+    const proto = net.Socket.prototype as unknown as { write: (...args: unknown[]) => boolean };
+    const own = Object.hasOwn(proto, "write");
+    const original = proto.write;
+    const completion = deferred<Error | undefined>();
+    proto.write = function (this: net.Socket, chunk: unknown, ...rest: unknown[]) {
+      const isCancel =
+        Buffer.isBuffer(chunk) && chunk.length === 16 && chunk.readInt32BE(4) === 80877102;
+      if (!isCancel) return original.call(this, chunk, ...rest);
+      const callback = rest.find((item) => typeof item === "function") as
+        | ((error?: Error) => void)
+        | undefined;
+      return original.call(this, chunk, () => {
+        void completion.promise.then((error) => callback?.(error));
+      });
+    };
+    return {
+      complete: (error?: Error) => completion.resolve(error),
+      restore: () => {
+        if (own) proto.write = original;
+        else delete (proto as { write?: unknown }).write;
+      },
+    };
+  }
+
+  const interrupted = [backend.error("57014", "canceling statement"), backend.ready("E")];
+
+  it("names a stop the server answers before the cancel's write completes", async () => {
+    const write = holdCancelWrite();
+    try {
+      const statement = held();
+      const answered = deferred();
+      const peer = await fake({
+        ...statement.options,
+        onCancel: () => {
+          statement.release(interrupted);
+          answered.resolve();
+        },
+      });
+      const run = executor(peer.port);
+      const attempt = request();
+      let settled = false;
+      const outcome = run.run(attempt).finally(() => {
+        settled = true;
+      });
+      await statement.arrived;
+      const cancel = run.cancel({ attemptId: attempt.attemptId });
+      await answered.promise;
+      await new Promise((done) => setTimeout(done, 50));
+      // The run has its 57014 and waits for the write before naming it.
+      expect(settled).toBe(false);
+      write.complete();
+      expect(await cancel).toEqual({ kind: "sent" });
+      expect(await outcome).toMatchObject({ ok: false, kind: "cancelled", code: "57014" });
+    } finally {
+      write.restore();
+    }
+  });
+
+  it("names a stop whose write completed before the server answers", async () => {
+    const statement = held();
+    const peer = await fake({ ...statement.options, onCancel: () => {} });
+    const run = executor(peer.port);
+    const attempt = request();
+    const outcome = run.run(attempt);
+    await statement.arrived;
+    expect(await run.cancel({ attemptId: attempt.attemptId })).toEqual({ kind: "sent" });
+    statement.release(interrupted);
+    expect(await outcome).toMatchObject({ ok: false, kind: "cancelled", code: "57014" });
+  });
+
+  it("leaves the run unmarked when the cancel's write fails", async () => {
+    const write = holdCancelWrite();
+    try {
+      const statement = held();
+      const peer = await fake({ ...statement.options, onCancel: () => {} });
+      const run = executor(peer.port);
+      const attempt = request();
+      const outcome = run.run(attempt);
+      await statement.arrived;
+      const cancel = run.cancel({ attemptId: attempt.attemptId });
+      write.complete(new Error("write failed"));
+      expect(await cancel).toMatchObject({ kind: "error" });
+      statement.release(interrupted);
+      expect(await outcome).toMatchObject({ ok: false, kind: "timeout", code: "57014" });
+    } finally {
+      write.restore();
+    }
+  });
+
+  it("ignores a write that completes after the cancel's deadline", async () => {
+    const write = holdCancelWrite();
+    try {
+      const statement = held();
+      const peer = await fake({ ...statement.options, onCancel: () => {} });
+      const run = executor(peer.port, { connectTimeoutMs: 300 });
+      const attempt = request();
+      const outcome = run.run(attempt);
+      await statement.arrived;
+      expect(await run.cancel({ attemptId: attempt.attemptId })).toMatchObject({ kind: "error" });
+      write.complete();
+      statement.release(interrupted);
+      expect(await outcome).toMatchObject({ ok: false, kind: "timeout", code: "57014" });
+    } finally {
+      write.restore();
+    }
+  });
+
+  it("joins a second cancel to the one in flight", async () => {
+    const statement = held();
+    const peer = await fake(statement.options);
+    const run = executor(peer.port);
+    const attempt = request();
+    const outcome = run.run(attempt);
+    await statement.arrived;
+    const both = await Promise.all([
+      run.cancel({ attemptId: attempt.attemptId }),
+      run.cancel({ attemptId: attempt.attemptId }),
+    ]);
+    expect(both).toEqual([{ kind: "sent" }, { kind: "sent" }]);
+    expect(await outcome).toMatchObject({ kind: "cancelled" });
+    expect(peer.connections.filter((seen) => seen.cancel)).toHaveLength(1);
+  });
 
   it("stops a run still in setup, with nothing sent", async () => {
     const authenticating = deferred();

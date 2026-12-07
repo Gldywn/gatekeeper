@@ -36,6 +36,7 @@ export const backend = {
   commandComplete: (tag: string) => message("C", cstring(tag)),
   parseComplete: () => message("1"),
   bindComplete: () => message("2"),
+  emptyQuery: () => message("I"),
   // [name, type OID] per column, text format.
   rowDescription: (columns: [string, number][]) =>
     message(
@@ -222,7 +223,8 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     if (packet.readInt32BE(0) === CANCEL_REQUEST) {
       seen.cancel = { processID: packet.readInt32BE(4), secretKey: packet.readInt32BE(8) };
       options.onCancel?.(seen);
-      return socket.end();
+      // Left open until the client ends its side, so the close comes after the client is done.
+      return;
     }
     const fields = packet.toString("utf8", 4).split("\u0000");
     seen.startup = {};
