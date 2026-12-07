@@ -103,7 +103,9 @@ These need a human with account access. None of them are in the repo.
 
 1. Land conventional commits on `main` (`feat:` bumps the minor while below 1.0.0, `fix:`
    the patch, `feat!:`/`BREAKING CHANGE` the major once past 1.0.0).
-2. release-please opens or updates a Release PR. Review the version and CHANGELOG, merge it.
+2. release-please opens or updates a Release PR. Its `ci` run waits for a maintainer's
+   approval: approve it. Review the version and CHANGELOG, and merge once `ci` passes. It
+   also fails when `server.json` does not carry the new version.
 3. `release-please.yml` creates the **draft** release and immediately runs
    `release-plugin.yml`, which typechecks, builds, tests, and attaches:
    - `manifest.json` (loose, named exactly that)
