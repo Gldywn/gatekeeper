@@ -108,7 +108,8 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
 - **The environment cannot change the connection a run uses.** The driver reads `PG*`
   variables and a password file for any value left empty, so every value it receives is set:
   the password as a function (an empty password stays possible), TLS on or off explicitly,
-  `options` set to `-c default_transaction_read_only=on`, `replication` set to `false`, an
+  `options` set to `-c default_transaction_read_only=on -c
+  idle_in_transaction_session_timeout=5000`, `replication` set to `false`, an
   application name (`gatekeeper` by default). The driver's own client module is loaded
   directly, so `NODE_PG_FORCE_NATIVE` cannot swap in the native driver. Some variables are
   still read, into values the session never uses.
@@ -154,6 +155,11 @@ a failed connection. That wrapper belongs to the host, not to this package.
 ## Stop and timeouts
 
 - **Server side:** `statement_timeout` from the run's `timeoutMs`.
+- **Idle in the transaction:** every session starts with `idle_in_transaction_session_timeout`
+  at 5 seconds, so a link lost without a close does not leave the transaction, its snapshot
+  and its locks open on the server. On the usual path a session is idle in the transaction for
+  one round trip at a time. It is set at startup, not in the transaction, because a value set
+  with `SET LOCAL` is undone when the transaction aborts, as it does after an interruption.
 - **Client side:** one guard per run, from the call to the end of cleanup, of
   `connectTimeoutMs + timeoutMs` plus a fixed margin, clamped to the largest delay a Node timer
   accepts. It covers a server that never answers. The connect itself is bounded by

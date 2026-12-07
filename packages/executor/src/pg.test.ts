@@ -116,7 +116,7 @@ describe("the session", () => {
       user: "agent",
       database: "app",
       application_name: "gatekeeper",
-      options: "-c default_transaction_read_only=on",
+      options: "-c default_transaction_read_only=on -c idle_in_transaction_session_timeout=5000",
       replication: "false",
       client_encoding: "UTF8",
     });
@@ -368,7 +368,7 @@ describe("the environment", () => {
       user: "probe_user",
       database: "probe_db",
       application_name: "gatekeeper",
-      options: "-c default_transaction_read_only=on",
+      options: "-c default_transaction_read_only=on -c idle_in_transaction_session_timeout=5000",
       replication: "false",
       client_encoding: "UTF8",
     });

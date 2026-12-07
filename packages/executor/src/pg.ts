@@ -181,7 +181,9 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     sslnegotiation: "postgres",
     application_name: settings.applicationName,
     // pg reads PG<NAME> for any empty value, so these two are set to keep the environment out.
-    options: "-c default_transaction_read_only=on",
+    // The idle limit ends a transaction a lost link left open. It is a session setting because
+    // a SET LOCAL value is undone when the transaction aborts, which is when it matters most.
+    options: "-c default_transaction_read_only=on -c idle_in_transaction_session_timeout=5000",
     replication: "false",
     connectionTimeoutMillis: settings.connectTimeoutMs,
     types: { getTypeParser: () => (value: string) => value } as unknown as ClientConfig["types"],
