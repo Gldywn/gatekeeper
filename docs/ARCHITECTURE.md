@@ -239,12 +239,16 @@ must guarantee.
 PostgreSQL on `pg` and a conformance suite written against its JSON contract only
 ([reference](EXECUTOR.md)). The reservation stays in the host: `execution.run` hands the
 executor the attempt's id, text and deadline, `execution.stop` calls its cancel. Each run gets
-a new session and a read-only transaction that is rolled back, so PostgreSQL enforces the read,
-and the executor adds single use, the deadline at the hand-off, caps, explicit connection
-settings and a cancel request over the run's own TLS settings.
+a new session and a read-only transaction that is rolled back, so PostgreSQL refuses writes
+to table data and DDL. It lets maintenance commands through (`ANALYZE`, whose statistics
+survive the rollback; `CLUSTER` and `REINDEX`, rolled back): the gate never classifies them as
+reads, and the role's rights are the backstop. The executor adds single use, the deadline at
+the hand-off, caps, explicit connection settings and a cancel request over the run's own TLS
+settings.
 
 **Consequences.** Nothing shipped changes: neither the plugin nor the server imports the
-package. Another executor, native or in another process, proves itself by running the same
+package. A host runs the executor in its own process, since a broken or hostile server can end
+or freeze the process that decodes its messages. Another executor, native or in another process, proves itself by running the same
 suite through an adapter, and proves by its own tests what the contract cannot show. CI starts
 the synthetic PostgreSQL of `test-db/` to run the suite.
 

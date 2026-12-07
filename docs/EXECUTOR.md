@@ -26,14 +26,15 @@ process or another language can serve the same calls behind an adapter.
   driver, whatever happens next: the statement may have reached the server. An executor in
   another process decides it in the process that owns the connection, never in a wrapper that
   only forwarded the request.
-- **`code`** is the SQLSTATE when the server sent one. `message` is the server's text for a
-  database error, otherwise the executor's own; a host applies its own redaction above it.
+- **`code`** is the SQLSTATE when the server sent one. `message` is then the server's text;
+  otherwise it is the executor's own fixed text, never the runtime's, which names addresses
+  and certificates. A host applies its own redaction above it.
 - **Kinds** name what the executor did, not what caused an interruption:
 
 | Kind | When |
 |---|---|
 | `refused` | The request is invalid, the attempt was already used, the deadline passed before dispatch, or the executor is closed. Nothing was dispatched. |
-| `connection` | Connecting, TLS, authentication or the opening of the transaction failed (with `dispatched: false`), or after dispatch: the session was lost, the executor closed, or the server switched to another client encoding. |
+| `connection` | Connecting, TLS, authentication or the opening of the transaction failed (with `dispatched: false`), or after dispatch: the session was lost, the executor closed, the server switched to another client encoding, or it answered with something other than one result. |
 | `cancelled` | A stop was applied to this attempt and the run did not complete: during setup (`dispatched: false`), or a cancel request was sent and the statement then ended with SQLSTATE 57014 or the executor's guard. |
 | `timeout` | The statement ended with SQLSTATE 57014, or the executor's guard fired, with no stop applied. An interruption from elsewhere, such as an operator cancelling the backend, reads as `timeout`. |
 | `database` | The server refused the statement with any other SQLSTATE. |
@@ -76,14 +77,21 @@ the executor can refuse earlier than the host would, never later.
 
 | Guarantee | Enforced by |
 |---|---|
-| Ordinary writes, DDL, `nextval`, `SELECT ... FOR UPDATE`, a write inside a function call | PostgreSQL, through the read-only transaction (SQLSTATE 25006) |
+| Writes to table data, DDL, `nextval`, `SELECT ... FOR UPDATE`, a write inside a function call | PostgreSQL, through the read-only transaction (SQLSTATE 25006) |
 | One statement per run | PostgreSQL: the extended protocol refuses a second statement (42601) |
 | Notifications from `NOTIFY` | PostgreSQL delivers them only when a transaction commits; every run rolls back |
 | Single use of an attempt, no dispatch after its deadline, caps, the connection settings below | The executor |
 | The approval, the reservation with the broker, that the text is the one the gate classified, lease renewals, offering Stop | The privileged caller (the host) |
-| Effects outside the transaction | The database role's rights |
+| Maintenance commands, effects outside the transaction | The gate above, and the database role's rights |
 
-A read-only transaction does not sandbox functions. Depending on the role, a statement can
+A read-only transaction lets maintenance commands through. `ANALYZE` runs, and the statistics
+it writes survive the rollback. `CLUSTER` and `REINDEX` run and are rolled back, but hold heavy
+locks on the table while they run. `LOCK TABLE` runs in any mode. The plugin's gate never
+classifies these commands as reads, so they reach the executor only through a host that skips
+it. Then the role's rights are the backstop: these commands need ownership of the table (for
+`ANALYZE`, of the database is enough), or on PostgreSQL 17 and later the `MAINTAIN` privilege.
+
+A read-only transaction does not sandbox functions either. Depending on the role, a statement can
 still act outside the transaction: on another server through `dblink` or a foreign table, by
 signalling other backends of the same role, on server-side files, or through a prepared
 transaction where the server enables them (`PREPARE TRANSACTION` detaches the transaction from
@@ -105,13 +113,16 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
   directly, so `NODE_PG_FORCE_NATIVE` cannot swap in the native driver. Some variables are
   still read, into values the session never uses.
 - **`pg.defaults` is process-wide.** Code in the same process that changes it (its `binary`
-  flag, for one) changes this executor's sessions. The host's process is trusted with that.
+  flag, for one) changes this executor's sessions. The host's process is trusted with that. A
+  run still settles whatever the driver does with a query's callback, so a `query_timeout` set
+  there cannot keep a run or `close()` waiting.
 - **TLS** has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
   bundled roots, never the operating system's store and never what `NODE_EXTRA_CA_CERTS`
   adds; `rejectUnauthorized` always on; a DNS name is sent as SNI and checked, an IP address
   is checked against the certificate's IP entries with no SNI. A server that declines TLS is
-  refused, never used in plaintext. Whether `disable` is acceptable for a given host is the
-  host's policy.
+  refused, never used in plaintext. `disable` is for loopback or a trusted link: it exposes
+  the password, and everything else the session carries, to anyone on the path. Which mode a
+  given host may use is the host's policy.
 - **The host is a DNS name or an IP address.** A Unix-socket path is refused.
 - **A proxy in front of the server.** A pooler that refuses the `options` or `replication`
   startup values fails the connection visibly. A transaction-pooling proxy breaks the
@@ -123,11 +134,22 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
   rows before it are kept and `truncated` is true. Exactly `maxRows` rows is a complete result.
   `maxBytes` counts the UTF-8 bytes of kept cells; NULL counts nothing.
 - The caps bound what is kept, not memory or bytes on the wire: the driver reads a whole row
-  before the executor sees it, so one very large row is read whole.
+  before the executor sees it, so one very large row is read whole. The memory bound belongs to
+  the process the executor runs in (see below).
 - After a cap, the rest of the result is never read: a later error, or a later change of the
   client encoding, goes unseen.
 - The driver decodes UTF-8 whatever the server reports. A run whose session reports another
   client encoding fails (`connection`), since its text could be garbled.
+
+## Run it in its own process
+
+The driver decodes the server's messages inside its socket handler, where the executor cannot
+catch a failure. A server that asks for an authentication method the driver does not know
+(GSS or SSPI, as a Kerberos setup does), or a malformed message from a compromised server or
+from the network path when TLS is off, can end or freeze the process. One very large row is
+also read whole before any cap applies. So a host runs the executor in its own process, with
+its own memory limit and a watchdog: a crash or a freeze then costs that process and reads as
+a failed connection. That wrapper belongs to the host, not to this package.
 
 ## Stop and timeouts
 
@@ -140,8 +162,11 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
   run's session actually reached, never resolving the name again. Under `verify-full` it
   negotiates TLS first, with the same trusted roots and the same identity check as the run,
   accepts exactly one `S` byte in answer, and writes the request only on an authorized TLS
-  socket. It is bounded by `connectTimeoutMs`. After a sent cancel the run keeps its session,
-  reads the server's answer and rolls back as usual.
+  socket. The stop counts only once the operating system accepted that write; an interruption
+  seen meanwhile waits for it before being named. Every wait of the cancel (the connection,
+  the answer, the handshake, the write) ends at `connectTimeoutMs`, or as soon as its socket
+  fails or closes. After a sent cancel the run keeps its session, reads the server's answer
+  and rolls back as usual.
 - **Closing a socket is local cleanup.** When a cap, the guard or `close()` destroys a session,
   the server may go on with the statement until its next write to the socket or its
   `statement_timeout`. Session advisory locks are released when the backend exits. On the
@@ -155,9 +180,10 @@ pnpm --filter @gatekeeper/executor test
 ```
 
 - `src/pg.test.ts` needs no database. It runs the executor against a fake peer on loopback
-  (`src/fake-peer.ts`) and checks what reaches the wire: the startup values and password, the
-  TLS identity checks, the cancel request inside TLS with the session's own key, a stop or an
-  expiry during setup with no statement sent, the timers, the encoding check, cleanup failures.
+  (`src/fake-peer.ts`) and checks what reaches the wire: every message in order, the startup
+  values and password, the TLS identity checks, the cancel request inside TLS with the
+  session's own key, a stop or an expiry during setup with no statement sent, a cap that stops
+  the run while the server is still sending, the timers, the encoding check, cleanup failures.
   A child process (`src/env-probe.ts`) runs with a hostile environment, a password file and
   `NODE_EXTRA_CA_CERTS` set. The test certificates are generated at run time with the
   `openssl` command line, which must be installed.
