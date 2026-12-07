@@ -100,6 +100,17 @@ export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | 
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
 }
 
+// The one SQL block of the card, the detail and the run confirm: Copy SQL takes the text as sent.
+export function sqlBlockHtml(
+  sql: string,
+  verbatim: boolean,
+  marks?: SchemaContext | null,
+  { pre = "sql", bodyId }: { pre?: string; bodyId?: string } = {},
+): string {
+  const id = bodyId ? ` id="${bodyId}"` : "";
+  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, marks)}</code></pre>`;
+}
+
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push
 // what runs out of the visible box. A single blank line and a final line break stay as written,
 // and every line keeps its own break: CRLF, LF, or a lone CR, which sqlBody shows as a break.
@@ -216,7 +227,9 @@ export function cardHtml(
       : "";
     bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt);
   }
-  const sql = `<pre class="sql"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(card.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" id="sqlbody-${card.id}">${sqlBody(card.sql, gate.cls === "unknown", card.schema)}</code></pre>`;
+  const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", card.schema, {
+    bodyId: `sqlbody-${card.id}`,
+  });
   // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.
   const sqlBlock = evaluating ? `<div class="sql-ring">${sql}</div>` : sql;
   const load = { id: card.id, result: card.loadResult };

@@ -1,11 +1,9 @@
-import { escapeHtml, escapeSql, withSqlKeywords } from "../html";
-import { copyIcon } from "../icons";
+import { escapeHtml, withSqlKeywords } from "../html";
 import { takeOver } from "../modal";
 import { tokenize } from "../sql/format";
-import { visibleControls } from "../sql/sanitize";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
-import { sensitiveLegend, sqlBody } from "./queue";
+import { sensitiveLegend, sqlBlockHtml } from "./queue";
 
 // The tone tints only the heading and the confirm button; the modal border stays
 // neutral (no coloured top accent), so blue/amber/red reads as intent, not chrome. A statement
@@ -66,7 +64,9 @@ export function confirmHtml(spec: ConfirmSpec): string {
   // The same SQL block as the queue card, down to the corner frame and the copy button:
   // the last thing a human reads before a write must not be a different rendering of it.
   const sql = spec.sql
-    ? `<pre class="sql confirm-sql${spec.verbatim ? " verbatim" : ""}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(spec.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body">${sqlBody(spec.sql, Boolean(spec.verbatim), spec.schema)}</code></pre>`
+    ? sqlBlockHtml(spec.sql, Boolean(spec.verbatim), spec.schema, {
+        pre: `sql confirm-sql${spec.verbatim ? " verbatim" : ""}`,
+      })
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";

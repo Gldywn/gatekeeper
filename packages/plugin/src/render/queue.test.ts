@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { helpCircleIcon } from "../icons";
 import type { LoadResult } from "../sql/load";
@@ -389,6 +390,18 @@ describe("render/queue", () => {
     const lf = "SELECT [a  b]\nFROM t\n";
     expect(sqlBody(lf, true)).toBe(lf);
     expect(cardHtml(ready("q20", lf), "sqlserver", noDrafts)).toContain(`data-copy-sql="${lf}"`);
+
+    // SQL that spells the reference or the mark itself stays text, on both paths.
+    const spelled = `SELECT '&#13;<span class="cr">'`;
+    expect(sqlBody(spelled, true)).toBe("SELECT '&amp;#13;&lt;span class=&quot;cr&quot;&gt;'");
+    expect(sqlBody(`${spelled} FROM t`, false)).not.toContain('<span class="cr">');
+  });
+
+  // Only this rule draws a lone CR's line break: without it, a DROP after one would sit on the
+  // comment's line.
+  it("keeps the style that draws a lone CR's line break", () => {
+    const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\n\.sql \.cr::after \{\n {2}content: "\\A";\n\}/);
   });
 });
 
