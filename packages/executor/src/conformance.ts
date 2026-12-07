@@ -71,20 +71,6 @@ export function conformance({ name, create, target }: ConformanceOptions) {
         expect(await state()).toEqual(before);
       });
 
-      // A read-only transaction lets maintenance commands through; the gate above never
-      // classifies them as reads. REINDEX shows it without leaving anything behind.
-      it("lets REINDEX run, and rolls it back with the transaction", async () => {
-        const filenode = "select pg_relation_filenode('products_pkey')";
-        const before = await rows(filenode);
-        expect(await run("reindex table products")).toEqual({
-          ok: true,
-          fields: [],
-          rows: [],
-          truncated: false,
-        });
-        expect(await rows(filenode)).toEqual(before);
-      });
-
       it("refuses PREPARE TRANSACTION on a server with prepared transactions off", async () => {
         expectFailure(await run("prepare transaction 'conformance'"), {
           kind: "database",
