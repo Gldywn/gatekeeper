@@ -26,10 +26,12 @@ process or another language can serve the same calls behind an adapter.
   driver, whatever happens next: the statement may have reached the server. An executor in
   another process decides it in the process that owns the connection, never in a wrapper that
   only forwarded the request.
-- **`code`** is the SQLSTATE when the server sent one. `message` is then the server's text,
-  except for an interruption (`cancelled`, `timeout`), which carries the executor's own.
-  Every other message is the executor's own fixed text, never the runtime's, which names
-  addresses and certificates. A host applies its own redaction above it.
+- **`code`** is the SQLSTATE of the server's error when it sent one, with one exception: a run
+  that fails because the server switched to another client encoding carries none. With a code,
+  `message` is the server's text, except where the executor names what it did: `cancelled`,
+  `timeout`, and a run cut off by `close()`, which answers `connection` with the executor's
+  closed text. Every other message is the executor's own fixed text, never the runtime's,
+  which names addresses and certificates. A host applies its own redaction above it.
 - **Kinds** name what the executor did, not what caused an interruption:
 
 | Kind | When |
@@ -44,8 +46,9 @@ A statement that completed answers `ok`, even when a stop arrived meanwhile. Onc
 has settled, nothing that happens during cleanup changes the outcome.
 
 **`cancel`** answers `sent` when a stop was applied: during setup the run is stopped before
-dispatch; after dispatch a cancel request was handed to the server. The server never confirms
-a cancel request, so `sent` does not claim the statement stopped. `notFound` means no approved
+dispatch; after dispatch the write of a cancel request completed locally, which does not mean
+the server received it. The server never confirms a cancel request either, so `sent` does not
+claim the statement stopped. `notFound` means no approved
 statement of that attempt is running: unknown, finished, or already in cleanup. `error` means
 the cancel connection failed; the run then goes on under its own timers. One cancel is in
 flight per attempt at a time: a second call made meanwhile joins it and gets its answer.
@@ -138,8 +141,9 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
 - The caps bound what is kept, not memory or bytes on the wire: the driver reads a whole row
   before the executor sees it, so one very large row is read whole. The memory bound belongs to
   the process the executor runs in (see below).
-- After a cap, the rest of the result is never read: a later error, or a later change of the
-  client encoding, goes unseen.
+- After a cap, nothing the server sends next is used in the outcome: a later row, error or
+  change of the client encoding goes unseen. The driver may still finish decoding data it had
+  already received.
 - The driver decodes UTF-8 whatever the server reports. A run whose session reports another
   client encoding fails (`connection`), since its text could be garbled.
 

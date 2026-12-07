@@ -44,12 +44,14 @@ export type RunOutcome =
       ok: false;
       kind: FailureKind;
       message: string;
-      // The SQLSTATE, when the server sent one.
+      // The SQLSTATE of the server's error, when it sent one; none after an encoding change.
       code?: string;
       // True once the approved statement was handed to the driver: it may have reached the server.
       dispatched: boolean;
     };
 
+// `sent`: a stop applied during setup, or a cancel request whose write completed locally; the
+// server never confirms one.
 export type CancelOutcome =
   | { kind: "sent" }
   | { kind: "notFound" }
