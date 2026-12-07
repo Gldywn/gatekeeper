@@ -310,8 +310,12 @@ export function formatSql(sql: string, scan: Scan): string | null {
   }
 }
 
+// A token with no kind proves nothing: N'x' and N 'x' cut into the same texts.
 function sameTokens(a: Tok[], b: Tok[]): boolean {
   const x = a.filter((t) => t.t !== "ws");
   const y = b.filter((t) => t.t !== "ws");
-  return x.length === y.length && x.every((t, i) => t.k === y[i].k && t.v === y[i].v);
+  return (
+    x.length === y.length &&
+    x.every((t, i) => t.k !== undefined && t.k === y[i].k && t.v === y[i].v)
+  );
 }

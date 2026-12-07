@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { helpCircleIcon } from "../icons";
 import { classifyQuery } from "../sql/classify";
+import { engineFor } from "../sql/engine";
+import { formatSql } from "../sql/format";
 import type { LoadResult } from "../sql/load";
 import type { Card, RunState, SessionMeta } from "../types";
 import { confirmHtml } from "./confirm";
@@ -413,31 +415,31 @@ describe("render/queue", () => {
   });
 
   // The layout may move what lies between tokens, never what one holds: every string, quoted
-  // name, dollar body and comment reads on the card as it runs.
+  // name, dollar body and comment reads on the card as it runs, laid out or as written.
   it.each([
     // A dollar quote, tagged or not, holds whatever lies between its tags.
-    ["postgresql", "SELECT $$a\nb$$ AS note", ["$$a\nb$$"]],
-    ["postgresql", "SELECT $t$a   b$t$ AS note", ["$t$a   b$t$"]],
-    ["postgresql", "SELECT $$it's  x$$ AS a, 'y' AS b", ["$$it's  x$$", "'y'"]],
+    ["postgresql", "SELECT $$a\nb$$ AS note", ["$$a\nb$$"], true],
+    ["postgresql", "SELECT $t$a   b$t$ AS note", ["$t$a   b$t$"], true],
+    ["postgresql", "SELECT $$it's  x$$ AS a, 'y' AS b", ["$$it's  x$$", "'y'"], true],
     // A literal keeps its prefix, and a string continued on the next line its break.
-    ["postgresql", "SELECT E'a\\n' AS e, U&'d\\0061t' AS u", ["E'a\\n'", "U&'d\\0061t'"]],
-    ["postgresql", "SELECT B'01' AS b, X'1F' AS x", ["B'01'", "X'1F'"]],
-    ["postgresql", "SELECT 'a'\n'b' AS s", ["'a'\n'b'"]],
+    ["postgresql", "SELECT E'a\\n' AS e, U&'d\\0061t' AS u", ["E'a\\n'", "U&'d\\0061t'"], true],
+    ["postgresql", "SELECT B'01' AS b, X'1F' AS x", ["B'01'", "X'1F'"], true],
+    ["postgresql", "SELECT 'a'\n'b' AS s", ["'a'\n'b'"], true],
     // A quoted name ending in a backslash, and names outside ASCII.
-    ["postgresql", 'SELECT "C:\\", "  x  " FROM t', ['"  x  "']],
-    ["postgresql", "SELECT 1 AS café, 2 AS a\u00a0b", ["café", "a\u00a0b"]],
-    // A nested comment, and a line comment, which ends where its line does.
-    ["postgresql", "SELECT 1 /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"]],
-    ["postgresql", "SELECT a -- c\n, b FROM t", ["-- c\n"]],
-    ["postgresql", "SELECT (1 -- c\n)", ["-- c\n"]],
-    // Numbers and operators stay whole.
-    ["postgresql", "SELECT 1.5e-3 AS n FROM t WHERE tags @> ARRAY['x']", ["1.5e-3", "@>"]],
+    ["postgresql", 'SELECT "C:\\", "  x  " FROM t', ['"  x  "'], true],
+    ["postgresql", "SELECT 1 AS café, 2 AS a\u00a0b", ["café", "a\u00a0b"], true],
+    ["postgresql", "SELECT 1 /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"], true],
+    ["postgresql", "SELECT 1.5e-3 AS n FROM t WHERE tags @> ARRAY['x']", ["1.5e-3", "@>"], true],
+    // A line comment ends where its line does: a layout would join the next token to it.
+    ["postgresql", "SELECT a -- c\n, b FROM t", ["-- c\n"], false],
+    ["postgresql", "SELECT (1 -- c\n)", ["-- c\n"], false],
     // Engines read by a parser whose scanner is not loaded.
-    ["mysql", "SELECT a # c  d\nFROM t", ["# c  d\n"]],
-    ["sqlserver", "SELECT N'é  x' AS n, [a  b] FROM t", ["N'é  x'", "[a  b]"]],
-    ["sqlserver", "SELECT a /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"]],
-  ])("never changes what a value holds: %s %j", (databaseType, sql, values) => {
+    ["mysql", "SELECT a # c  d\nFROM t", ["# c  d\n"], false],
+    ["sqlserver", "SELECT N'é  x' AS n, [a  b] FROM t", ["N'é  x'", "[a  b]"], false],
+    ["sqlserver", "SELECT a /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"], false],
+  ] as const)("never changes what a value holds: %s %j", (databaseType, sql, values, laidOut) => {
     expect(classifyQuery(sql, databaseType).class).not.toBe("unknown");
+    expect(formatSql(sql, engineFor(databaseType).scan) !== null).toBe(laidOut);
     const html = cardHtml(ready("q22", sql), databaseType, noDrafts);
     const out = (/<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "")
       .replace(/<[^>]+>/g, "")

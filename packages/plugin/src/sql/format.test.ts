@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSql } from "./format";
+import { formatSql, tokenize } from "./format";
 import { scanPg } from "./pg/parse";
 
 const fmt = (sql: string) => formatSql(sql, scanPg);
@@ -141,6 +141,12 @@ describe("formatSql", () => {
     );
   });
 
+  it("lays a dollar-quoted value out whole, tagged or not", () => {
+    expect(fmt("SELECT $$a,\n  b$$ AS note, $t$x   y$t$ AS tag FROM n")).toBe(
+      ["SELECT", "  $$a,\n  b$$ AS note,", "  $t$x   y$t$ AS tag", "FROM n"].join("\n"),
+    );
+  });
+
   // Each is a layout the reflow would produce that does not scan back to the same tokens.
   it("shows the statement as written when the layout would change a token", () => {
     // A space after N makes it a name: the texts match, the kinds do not.
@@ -152,6 +158,8 @@ describe("formatSql", () => {
 
   it("lays nothing out without a scanner, or for text the scanner rejects", () => {
     expect(formatSql("SELECT a, b FROM t", () => null)).toBeNull();
+    // A scanner that gives no kinds cannot prove the layout either.
+    expect(formatSql("SELECT a, b FROM t", tokenize)).toBeNull();
     expect(fmt("SELECT 'unterminated")).toBeNull();
     expect(fmt("")).toBeNull();
     expect(() => fmt("!!! not a query")).not.toThrow();
