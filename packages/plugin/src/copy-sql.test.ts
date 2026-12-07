@@ -38,10 +38,14 @@ describe("Copy SQL", () => {
   // never the one copied before.
   it("hands over the exact statement and shows the check only once it is copied", async () => {
     const sql = "DELETE FROM t x\u00a0WHERE\u00a0false";
-    writeText.mockResolvedValueOnce(undefined);
+    let land = () => {};
+    writeText.mockReturnValueOnce(new Promise<void>((resolve) => (land = resolve)));
     const copied = button(sql);
-    await app.copySql(copied);
+    const copying = app.copySql(copied);
     expect(writeText).toHaveBeenLastCalledWith(sql);
+    expect(copied.classList.add).not.toHaveBeenCalled();
+    land();
+    await copying;
     expect(copied.classList.add).toHaveBeenCalledWith("copied");
 
     writeText.mockRejectedValueOnce(new Error("denied"));

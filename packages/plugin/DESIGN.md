@@ -393,10 +393,13 @@ space separator but U+0020, the line and paragraph separators, and every default
 point, by Unicode property, values included. A short list adds what draws nothing or a blank with
 neither property: U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4 and U+1D159. A statement
 holding one shows as written, never laid out or coloured, as a statement no parser read does: the
-colouring's tokenizer takes a no-break space for a gap where PostgreSQL reads it as part of a name.
-The names the panel takes from the SQL (the table matrix, the legend, the load notes, the run
-confirm, the receipt) show the same markers. The markers are for reading only: Copy SQL copies the
-statement exactly as it runs, hidden characters included (operator decisions, 2026-12-07).
+marker's own brackets would split the name it sits in, and the colouring would find a keyword
+there. The names the panel takes from the SQL (the table matrix, the legend, the load notes, the
+run confirm, the receipt) show the same markers, and so do the SQL of the Markdown and CSV
+exports. The colouring reads every other character beyond ASCII as part of a name, as
+PostgreSQL, MySQL and SQLite do, and only ASCII whitespace as a gap. The markers are for reading
+only: Copy SQL and the JSON export carry the statement exactly as it runs, hidden characters
+included (operator decisions, 2026-12-07).
 
 ## Empty states
 

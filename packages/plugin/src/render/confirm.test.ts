@@ -147,6 +147,10 @@ describe("runSentence", () => {
     expect(say("INSERT INTO firms (n) VALUES ('on conflict do update')")).toContain(
       "It adds rows to",
     );
+    // A name beyond ASCII is one word, as the engine reads it.
+    expect(
+      say("INSERT INTO sociétés (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET nom_é = 'B'"),
+    ).toContain("It adds or changes rows of");
   });
 
   it("puts the sentence and the tables in place of the body, before the SQL", () => {

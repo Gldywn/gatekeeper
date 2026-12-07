@@ -134,11 +134,17 @@ visible `[U+XXXX]` marker every control but tab, LF and CR, every Unicode space 
 U+0020, the line and paragraph separators and every default-ignorable code point (by Unicode
 property), plus a short list of characters that draw nothing or a blank with neither property
 (U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
-detail, the run confirm, the Audit Trail and the SQL of its exports, and the names taken from
-the SQL. A statement holding
-one is shown as written, never reflowed or coloured. The rule covers these characters, not
-every glyph a font may draw blank or alike. Copy SQL copies the statement exactly as it runs,
-and the executed SQL is never altered by this display step.
+detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
+taken from the SQL. A statement holding one is shown as written, never reflowed or coloured.
+The colouring reads every other character beyond ASCII as part of a name, as PostgreSQL, MySQL
+and SQLite do, so it never shows a keyword inside one. Copy SQL and the JSON export carry the
+statement exactly as it runs, and the executed SQL is never altered by this display step.
+
+Known limits. The rule covers these characters, not every glyph a font may draw blank or alike.
+Right-to-left letters, with no control character at all, can still reorder the values drawn
+around them, such as the arguments of a function call. A marker is plain text: the same text
+typed into a value or a quoted name reads the same, so two distinct names can look identical on
+screen. Neither changes how the statement is classified, and Copy SQL hands over the real text.
 
 ## Stopping a running query
 

@@ -17,7 +17,10 @@ export type Scan = (sql: string) => Tok[] | null;
 // Longest first, so ">=" wins over ">" and "->>" over "->".
 const MULTI_OPS = ["->>", "#>>", ">=", "<=", "<>", "!=", "||", "::", "->", "#>"];
 
-const WORD = /[A-Za-z0-9_$.]/;
+// PostgreSQL, MySQL and SQLite read every character beyond ASCII as part of a name, and only ASCII
+// whitespace as a gap: a keyword never shows inside a name the engine reads as one.
+const WORD = /[A-Za-z0-9_$.\u0080-\uffff]/;
+const SPACE = /[ \t\n\r\f\v]/;
 
 // A rough cut for colour and for picking out words. It knows no engine's quoting in full, so
 // the layout never relies on it.
@@ -27,9 +30,9 @@ export function tokenize(sql: string): Tok[] {
   let i = 0;
   while (i < n) {
     const c = sql[i];
-    if (/\s/.test(c)) {
+    if (SPACE.test(c)) {
       let j = i + 1;
-      while (j < n && /\s/.test(sql[j])) j++;
+      while (j < n && SPACE.test(sql[j])) j++;
       toks.push({ t: "ws", v: sql.slice(i, j) });
       i = j;
     } else if (c === "'" || c === '"' || c === "`") {

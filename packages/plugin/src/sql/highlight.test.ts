@@ -144,3 +144,19 @@ describe("highlight (pinned output for the Phase 2 rewrite)", () => {
     );
   });
 });
+
+// PostgreSQL, MySQL and SQLite read every character beyond ASCII as part of a name: the colouring
+// must not find a keyword inside one, nor miss a sensitive column whose name holds one.
+describe("highlight on names beyond ASCII", () => {
+  it("never colours a keyword inside a name", () => {
+    const out = highlight("SELECT ssn FROM users u·WHERE·false");
+    expect(out).not.toContain('<span class="kw">WHERE</span>');
+    expect(out).toContain(" u·WHERE·false");
+  });
+
+  it("marks a sensitive name as one word", () => {
+    expect(highlight("SELECT courriel_étudiant FROM t", ["courriel_étudiant"])).toContain(
+      '<span class="pii-col" title="Possible PII">courriel_étudiant</span>',
+    );
+  });
+});

@@ -530,6 +530,14 @@ describe("render/queue", () => {
     expect(text(sqlBody(both, false, "postgresql"))).toBe(
       "SELECT 'x[U+200B]\n\n\n\ny' AS v\n[3 blank lines]\nFROM t[U+000B]WHERE true",
     );
+
+    // A visible character beyond ASCII is part of the name too: no keyword is coloured in it.
+    const dotted = "SELECT ssn FROM users u·WHERE·false";
+    for (const engine of ["postgresql", "mysql"]) {
+      const html = cardHtml(ready("q24", dotted), engine, noDrafts);
+      expect(body(html), engine).not.toMatch(/<span class="kw">WHERE/);
+      expect(text(body(html) ?? ""), engine).toContain("u·WHERE·false");
+    }
   });
 
   // A name read from the SQL shows its hidden characters as the SQL block does.

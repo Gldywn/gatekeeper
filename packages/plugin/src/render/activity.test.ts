@@ -203,7 +203,7 @@ describe("render/activity", () => {
     expect(md).toContain("````sql\nSELECT `a```b` FROM t\n````");
   });
 
-  it("surfaces bidi controls as visible markers in the Markdown and JSON exports", () => {
+  it("surfaces bidi controls as visible markers in the Markdown export", () => {
     const rlo = String.fromCodePoint(0x202e);
     const trojan: ActivityEntry = {
       ...approved,
@@ -213,21 +213,24 @@ describe("render/activity", () => {
     const md = activityMarkdownDays([trojan], "prod", new Map());
     expect(md).not.toContain(rlo);
     expect(md).toContain("[U+202E]");
-    const json = JSON.parse(activityJson([trojan]));
-    expect(json[0].sql).not.toContain(rlo);
-    expect(json[0].sql).toContain("[U+202E]");
   });
 
   // PostgreSQL reads "t" followed by a no-break space as another table's name: trimming the
-  // statement first would drop the space the marker has to show.
-  it("marks a hidden character at either end of the statement in every export", () => {
-    const edges: ActivityEntry = { ...approved, id: "q_edges", sql: "\ufeffDELETE FROM t\u00a0\n" };
+  // statement first would drop the space the marker has to show. The JSON export is the record
+  // of what ran: it keeps the text exactly, where a marker could not tell U+00A0 from "[U+00A0]".
+  it("marks a hidden character at either end for reading, and keeps it exactly in JSON", () => {
+    const sql = "\ufeffDELETE FROM t\u00a0\n";
+    const edges: ActivityEntry = { ...approved, id: "q_edges", sql };
     const shown = "[U+FEFF]DELETE FROM t[U+00A0]";
     expect(activityMarkdownDays([edges], "prod", new Map())).toContain(
       `\`\`\`sql\n${shown}\n\`\`\``,
     );
-    expect(JSON.parse(activityJson([edges]))[0].sql).toBe(shown);
     expect(activityCsv([edges]).split("\r\n")[1]).toContain(`,${shown}`);
+    const typed: ActivityEntry = { ...approved, id: "q_typed", sql: "DELETE FROM t[U+00A0]" };
+    expect(JSON.parse(activityJson([edges, typed])).map((r: { sql: string }) => r.sql)).toEqual([
+      "DELETE FROM t[U+00A0]",
+      sql,
+    ]);
   });
 
   it("quotes and neutralises CSV fields that could break a spreadsheet", () => {

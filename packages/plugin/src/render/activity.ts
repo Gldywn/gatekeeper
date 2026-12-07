@@ -440,7 +440,8 @@ export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = n
 }
 
 // The same session-day timeline as an array of native-typed rows: numbers stay numbers,
-// absent optionals are null, and the SQL is kept whole rather than flattened onto a line.
+// absent optionals are null, and the SQL is the exact text that ran: a marker could not tell a
+// hidden character from the same text typed out.
 export function activityJson(entries: ActivityEntry[], flags: ActivityFlagMap = new Map()): string {
   const rows = [...entries].reverse().map((e) => {
     const ts = e.decidedAt ?? e.createdAt;
@@ -459,7 +460,7 @@ export function activityJson(entries: ActivityEntry[], flags: ActivityFlagMap = 
       rows_changed: e.affectedRows ?? null,
       reason: e.reason?.trim() || null,
       error: e.error?.trim() || null,
-      sql: visibleControls(e.sql).trim(),
+      sql: e.sql,
       ...(e.approval ? { approval: e.approval } : {}),
       ...(e.evaluation ? { evaluation: e.evaluation } : {}),
       ...(e.autoHold ? { autoHold: e.autoHold } : {}),
