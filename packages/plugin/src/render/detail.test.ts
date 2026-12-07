@@ -402,6 +402,12 @@ describe("render/detail", () => {
     expect(html).toContain('data-copy-sql="SELECT 1 -- [U+202E]evil"');
   });
 
+  // The HTML parser reads a raw CR as LF: only the reference copies the statement as it ran.
+  it("copies the SQL with its own line endings", () => {
+    const html = detailHtml({ ...item, sql: "SELECT 1\r\nFROM t\rWHERE x = 1\n" }, "audit", pg);
+    expect(html).toContain('data-copy-sql="SELECT 1&#13;\nFROM t&#13;WHERE x = 1\n"');
+  });
+
   it("names a write's affected rows, never its empty result set, and both for RETURNING", () => {
     const write = {
       ...item,

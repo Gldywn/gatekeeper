@@ -1251,6 +1251,10 @@ label.qs-row {
   border-right: 2px solid var(--edge-strong);
   border-bottom-right-radius: 4px;
 }
+/* A lone CR shows as a line break. Generated, so the text stays the SQL as sent. */
+.sql .cr::after {
+  content: "\A";
+}
 .sql .kw {
   color: var(--amber);
 }

@@ -1,4 +1,4 @@
-import { capitalize, clock, escapeHtml, relAge } from "../html";
+import { capitalize, clock, escapeHtml, escapeSql, relAge } from "../html";
 import {
   checkIcon,
   clockIcon,
@@ -92,34 +92,50 @@ export function cardGate(
 // written and uncoloured: the display's tokenizer does not know every engine's quoting, and
 // would reflow SQL Server's [a  b] or colour a statement after '\' as part of a string.
 export function sqlBody(sql: string, verbatim: boolean, marks?: SchemaContext | null): string {
-  return verbatim
-    ? escapeHtml(markBlankRuns(visibleControls(sql)))
+  const html = verbatim
+    ? escapeSql(markBlankRuns(visibleControls(sql)))
     : highlight(formatSql(sql), marks?.pii, marks?.client);
+  // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
+  // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
+  return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
+}
+
+// The one SQL block of the card, the detail and the run confirm: Copy SQL takes the text as sent.
+export function sqlBlockHtml(
+  sql: string,
+  verbatim: boolean,
+  marks?: SchemaContext | null,
+  { pre = "sql", bodyId }: { pre?: string; bodyId?: string } = {},
+): string {
+  const id = bodyId ? ` id="${bodyId}"` : "";
+  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, marks)}</code></pre>`;
 }
 
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push
-// what runs out of the visible box. A single blank line and a final line break stay as written.
+// what runs out of the visible box. A single blank line and a final line break stay as written,
+// and every line keeps its own break: CRLF, LF, or a lone CR, which sqlBody shows as a break.
 function markBlankRuns(text: string): string {
-  // A lone CR breaks the line too once the HTML parser has read it.
-  const lines = text.split(/\r\n?|\n/);
-  const ending = lines.length > 1 && lines[lines.length - 1] === "" ? lines.pop() : undefined;
-  const out: string[] = [];
+  // Lines at even indexes, each followed by its break.
+  const parts = text.split(/(\r\n?|\n)/);
+  if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
+  let out = "";
   let blank: string[] = [];
   const flush = () => {
-    out.push(...(blank.length > 1 ? [`[${blank.length} blank lines]`] : blank));
+    const end = blank[blank.length - 1]?.replace(/^[^\r\n]*/, "");
+    out += blank.length > 1 ? `[${blank.length} blank lines]${end}` : blank.join("");
     blank = [];
   };
-  for (const line of lines) {
-    if (line.trim()) {
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i] + (parts[i + 1] ?? "");
+    if (parts[i].trim()) {
       flush();
-      out.push(line);
+      out += line;
     } else {
       blank.push(line);
     }
   }
   flush();
-  if (ending !== undefined) out.push(ending);
-  return out.join("\n");
+  return out;
 }
 
 // Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would
@@ -211,7 +227,9 @@ export function cardHtml(
       : "";
     bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt);
   }
-  const sql = `<pre class="sql"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(visibleControls(card.sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" id="sqlbody-${card.id}">${sqlBody(card.sql, gate.cls === "unknown", card.schema)}</code></pre>`;
+  const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", card.schema, {
+    bodyId: `sqlbody-${card.id}`,
+  });
   // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.
   const sqlBlock = evaluating ? `<div class="sql-ring">${sql}</div>` : sql;
   const load = { id: card.id, result: card.loadResult };

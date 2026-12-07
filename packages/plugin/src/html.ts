@@ -8,6 +8,12 @@ export function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+// The HTML parser reads a raw CR as LF; the reference keeps it, so SQL keeps its own line
+// endings on screen and in Copy SQL. Prose keeps escapeHtml, and its CR its line break.
+export function escapeSql(sql: string): string {
+  return escapeHtml(sql).replace(/\r/g, "&#13;");
+}
+
 const SQL_KEYWORDS = /\b(SELECT|INSERT|UPDATE|DELETE|DROP|TRUNCATE|WHERE)\b/g;
 
 // Prose that names SQL keywords, escaped, each keyword in the one style keywords take in
