@@ -128,10 +128,17 @@ when either the parser or the text check sees more than one statement. A human m
 confirm it, even when the comment only holds a hint such as `/*!40001 SQL_NO_CACHE */`.
 
 **Trojan-source text.** Unicode bidirectional overrides and other invisible formatting
-characters can make submitted SQL render in an order the reviewer never approved. The
-plugin surfaces every such character as a visible `[U+XXXX]` marker in the card, the Audit
-Trail, and every export, so the human sees exactly what was submitted. The executed SQL is
-never altered by this display step.
+characters can make submitted SQL render in an order the reviewer never approved, and a
+non-ASCII space reads as a gap where PostgreSQL reads part of a name. The plugin shows as a
+visible `[U+XXXX]` marker every control but tab, LF and CR, every Unicode space separator but
+U+0020, the line and paragraph separators and every default-ignorable code point (by Unicode
+property), plus a short list of characters that draw nothing or a blank with neither property
+(U+2800, U+FFF9 to U+FFFB, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
+detail, the run confirm, the Audit Trail and the SQL of its exports, and the names taken from
+the SQL. A statement holding
+one is shown as written, never reflowed or coloured. The rule covers these characters, not
+every glyph a font may draw blank or alike. Copy SQL copies the statement exactly as it runs,
+and the executed SQL is never altered by this display step.
 
 ## Stopping a running query
 

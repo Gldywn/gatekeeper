@@ -1,3 +1,4 @@
+import { visibleControls } from "./sql/sanitize";
 import type { ActivityEntry, SessionMeta } from "./types";
 
 export function escapeHtml(value: string): string {
@@ -6,6 +7,11 @@ export function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+// A name read from the SQL shows its hidden characters as the SQL block does.
+export function escapeName(name: string): string {
+  return escapeHtml(visibleControls(name));
 }
 
 // The HTML parser reads a raw CR as LF; the reference keeps it, so SQL keeps its own line
@@ -49,7 +55,7 @@ const HIST_SQL_PREVIEW_CHARS = 140;
 // Truncate the raw SQL before highlight()/escapeHtml() run, so highlight() only
 // ever wraps complete substrings; slicing already-highlighted HTML could cut a tag.
 export function previewSql(sql: string): string {
-  const flat = sql.replace(/\s+/g, " ").trim();
+  const flat = visibleControls(sql).replace(/\s+/g, " ").trim();
   return flat.length > HIST_SQL_PREVIEW_CHARS
     ? `${flat.slice(0, HIST_SQL_PREVIEW_CHARS)}...`
     : flat;

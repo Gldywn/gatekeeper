@@ -218,6 +218,18 @@ describe("render/activity", () => {
     expect(json[0].sql).toContain("[U+202E]");
   });
 
+  // PostgreSQL reads "t" followed by a no-break space as another table's name: trimming the
+  // statement first would drop the space the marker has to show.
+  it("marks a hidden character at either end of the statement in every export", () => {
+    const edges: ActivityEntry = { ...approved, id: "q_edges", sql: "\ufeffDELETE FROM t\u00a0\n" };
+    const shown = "[U+FEFF]DELETE FROM t[U+00A0]";
+    expect(activityMarkdownDays([edges], "prod", new Map())).toContain(
+      `\`\`\`sql\n${shown}\n\`\`\``,
+    );
+    expect(JSON.parse(activityJson([edges]))[0].sql).toBe(shown);
+    expect(activityCsv([edges]).split("\r\n")[1]).toContain(`,${shown}`);
+  });
+
   it("quotes and neutralises CSV fields that could break a spreadsheet", () => {
     const tricky: ActivityEntry = {
       ...approved,

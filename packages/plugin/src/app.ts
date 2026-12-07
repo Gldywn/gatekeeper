@@ -4461,7 +4461,7 @@ export class Gatekeeper {
     if (!sql) {
       return;
     }
-    void host.clipboard.writeText({ text: sql });
+    void host.clipboard.writeText({ text: JSON.parse(sql) });
     el.classList.add("copied");
     el.innerHTML = checkIcon;
     window.setTimeout(() => {

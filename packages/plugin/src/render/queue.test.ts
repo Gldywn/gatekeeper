@@ -6,7 +6,7 @@ import { engineFor } from "../sql/engine";
 import { formatSql } from "../sql/format";
 import type { LoadResult } from "../sql/load";
 import type { Card, RunState, SessionMeta } from "../types";
-import { confirmHtml } from "./confirm";
+import { confirmHtml, runSentence } from "./confirm";
 import {
   accessMatrix,
   cardHtml,
@@ -15,9 +15,24 @@ import {
   popX,
   runningActions,
   sensitiveLegend,
+  sqlBlockHtml,
   sqlBody,
   UNTRACED_NOTE,
 } from "./queue";
+
+// What Copy SQL puts on the clipboard: the attribute as the HTML parser hands it over, read as JSON.
+const copiedSql = (html: string): string | undefined => {
+  const raw = /data-copy-sql="([^"]*)"/.exec(html)?.[1];
+  return raw === undefined
+    ? undefined
+    : JSON.parse(
+        raw
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, "&"),
+      );
+};
 
 // Byte-for-byte lock on the extracted builders: one ready read-only card whose
 // schema annotation and open deny draft exercise every conditional branch.
@@ -85,7 +100,7 @@ describe("render/queue", () => {
     expect(html.indexOf('id="cs-q_ab12"')).toBeLessThan(html.indexOf('<pre class="sql">'));
     expect(html).toContain('<span class="pii-col" title="Possible PII">email</span>');
     expect(html).toContain(
-      "data-copy-sql=\"SELECT email, company_name FROM audit.users WHERE email = 'jane@acme.io'\"",
+      "data-copy-sql=\"&quot;SELECT email, company_name FROM audit.users WHERE email = 'jane@acme.io'&quot;\"",
     );
     // The decision closes the card: actions, the open deny draft, then the expiry.
     expect(html).toContain('<div class="dbar"><div class="actions">');
@@ -323,7 +338,7 @@ describe("render/queue", () => {
     const sql = `SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52`;
     const card = cardHtml(ready("q16", sql), "postgresql", noDrafts);
     expect(card).toContain("FROM t\n[299 blank lines]\nKILL 52");
-    expect(card).toContain(`data-copy-sql="SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52"`);
+    expect(copiedSql(card)).toBe(sql);
     const modal = { tone: "destructive", heading: "", body: "", sql, confirmLabel: "" } as const;
     const verbatim = confirmHtml({ ...modal, verbatim: true, onConfirm: () => {} });
     expect(verbatim).toContain("[299 blank lines]");
@@ -345,7 +360,7 @@ describe("render/queue", () => {
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, '"')
         .replace(/&amp;/g, "&");
-    const copied = (html: string) => parsed(/data-copy-sql="([^"]*)"/.exec(html)?.[1] ?? "");
+    const copied = copiedSql;
     const text = (html: string) => parsed(html.replace(/<[^>]+>/g, ""));
     const shown = (html: string) =>
       text(/<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "");
@@ -404,7 +419,7 @@ describe("render/queue", () => {
     // An LF statement is untouched.
     const lf = "SELECT [a  b]\nFROM t\n";
     expect(sqlBody(lf, true, "postgresql")).toBe(lf);
-    expect(cardHtml(ready("q20", lf), "sqlserver", noDrafts)).toContain(`data-copy-sql="${lf}"`);
+    expect(copied(cardHtml(ready("q20", lf), "sqlserver", noDrafts))).toBe(lf);
 
     // SQL that spells the reference or the mark itself stays text, on both paths.
     const spelled = `SELECT '&#13;<span class="cr">'`;
@@ -427,7 +442,7 @@ describe("render/queue", () => {
     ["postgresql", "SELECT 'a'\n'b' AS s", ["'a'\n'b'"], true],
     // A quoted name ending in a backslash, and names outside ASCII.
     ["postgresql", 'SELECT "C:\\", "  x  " FROM t', ['"  x  "'], true],
-    ["postgresql", "SELECT 1 AS café, 2 AS a\u00a0b", ["café", "a\u00a0b"], true],
+    ["postgresql", "SELECT 1 AS café, 2 AS a\u00b7b", ["café", "a\u00b7b"], true],
     ["postgresql", "SELECT 1 /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"], true],
     ["postgresql", "SELECT 1.5e-3 AS n FROM t WHERE tags @> ARRAY['x']", ["1.5e-3", "@>"], true],
     // A line comment ends where its line does: a layout would join the next token to it.
@@ -475,6 +490,85 @@ describe("render/queue", () => {
     expect(shown(mysql, "mysql")).toBe(
       "SELECT 'a\n[2 blank lines]\nb' AS note\n[2 blank lines]\nFROM t",
     );
+  });
+
+  // SECURITY: PostgreSQL reads a no-break space as part of the name, so this deletes every row
+  // under the alias "x WHERE false". The card, the confirm and the copy must not read as a filter.
+  it("shows and copies a space PostgreSQL reads as part of a name", () => {
+    const sql = "DELETE FROM t x\u00a0WHERE\u00a0false";
+    const marked = "x[U+00A0]WHERE[U+00A0]false";
+    const copied = copiedSql;
+    const body = (html: string) => /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1];
+    const text = (html: string) => html.replace(/<[^>]+>/g, "");
+    const modal = { tone: "destructive", heading: "", body: "", confirmLabel: "" } as const;
+
+    const card = cardHtml(ready("q22", sql), "postgresql", noDrafts, "destructive");
+    const confirm = confirmHtml({ ...modal, sql, databaseType: "postgresql", onConfirm: () => {} });
+    const unread = confirmHtml({ ...modal, sql, verbatim: true, onConfirm: () => {} });
+    for (const html of [card, confirm, unread]) {
+      expect(text(body(html) ?? "")).toContain(marked);
+      // Not coloured as the keyword PostgreSQL never reads there.
+      expect(body(html)).not.toMatch(/<span class="kw">WHERE/);
+      // Copy SQL takes the statement exactly as it runs: the markers are for reading only.
+      expect(copied(html)).toBe(sql);
+      expect(body(html)).not.toContain("\u00a0");
+    }
+    expect(text(sqlBody(sql, false, "postgresql"))).toContain(marked);
+    expect(text(sqlBody(sql, true, "postgresql"))).toBe(`DELETE FROM t ${marked}`);
+
+    // Another space, a tag character and a zero-width one, between tokens and inside a value.
+    const more = "SELECT a\u3000FROM t WHERE b = 'x\u{e0041}\u200b'";
+    for (const verbatim of [false, true]) {
+      const shown = text(sqlBody(more, verbatim, "postgresql"));
+      expect(shown).toContain("a[U+3000]FROM");
+      expect(shown).toContain("'x[U+E0041][U+200B]'");
+    }
+
+    // Shown as written through PostgreSQL's scanner: a value keeps its own blank lines, a gap
+    // between tokens shows its run as one marked line, and a vertical tab in a gap its marker.
+    const both = "SELECT 'x\u200b\n\n\n\ny' AS v\n\n\n\nFROM t\vWHERE true";
+    expect(text(sqlBody(both, false, "postgresql"))).toBe(
+      "SELECT 'x[U+200B]\n\n\n\ny' AS v\n[3 blank lines]\nFROM t[U+000B]WHERE true",
+    );
+  });
+
+  // A name read from the SQL shows its hidden characters as the SQL block does.
+  it("marks a hidden character in every name it shows", () => {
+    const card = cardHtml(ready("q23", 'DELETE FROM "inv\u00a0oices"'), "postgresql", noDrafts);
+    expect(card).toContain('<th scope="row" class="nm">inv[U+00A0]oices</th>');
+    const legend = sensitiveLegend(
+      { tables: [], pii: ["e\u200bmail"], client: [], complete: true },
+      "q23",
+    );
+    expect(legend).toContain('role="tooltip">e[U+200B]mail</span>');
+    const note = loadInner(
+      {
+        id: "q23",
+        result: {
+          lines: [["DELETE without WHERE removes every row of ", { code: "inv\u00a0oices" }]],
+          notes: [],
+          estimates: [],
+          heavy: true,
+          complete: true,
+        },
+      },
+      true,
+    );
+    expect(note).toContain('<code class="name">inv[U+00A0]oices</code>');
+    expect(runSentence("", "DELETE", ["inv\u00a0oices"], "db", true)).toContain(
+      '<code class="name">inv[U+00A0]oices</code>',
+    );
+  });
+
+  // An HTML attribute cannot carry every character: its parser turns U+0000 into U+FFFD and a CR
+  // into LF. Copy SQL still hands over the statement exactly as it runs.
+  it("copies any statement exactly, U+0000 included", () => {
+    const odd = String.fromCodePoint(0x0, 0xa0, 0x202e) + String.fromCharCode(0xd800);
+    const sql = `SELECT '${odd}', 'a\r\nb\rc', "&<>", '</code>&quot;' FROM t`;
+    const html = sqlBlockHtml(sql, false, "postgresql");
+    const attr = /data-copy-sql="([^"]*)"/.exec(html)?.[1] ?? "";
+    expect(attr.includes("\u0000") || attr.includes("\r")).toBe(false);
+    expect(copiedSql(html)).toBe(sql);
   });
 
   // Only this rule draws a lone CR's line break: without it, a DROP after one would sit on the

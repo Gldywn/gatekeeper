@@ -381,7 +381,7 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
   if (e.error?.trim()) {
     lines.push(`- Error: ${e.error.trim()}`);
   }
-  const sqlBody = visibleControls(e.sql.trim());
+  const sqlBody = visibleControls(e.sql).trim();
   const fence = codeFence(sqlBody);
   lines.push("", `${fence}sql`, sqlBody, fence, "");
   return lines;
@@ -459,7 +459,7 @@ export function activityJson(entries: ActivityEntry[], flags: ActivityFlagMap = 
       rows_changed: e.affectedRows ?? null,
       reason: e.reason?.trim() || null,
       error: e.error?.trim() || null,
-      sql: visibleControls(e.sql.trim()),
+      sql: visibleControls(e.sql).trim(),
       ...(e.approval ? { approval: e.approval } : {}),
       ...(e.evaluation ? { evaluation: e.evaluation } : {}),
       ...(e.autoHold ? { autoHold: e.autoHold } : {}),

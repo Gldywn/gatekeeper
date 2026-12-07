@@ -182,6 +182,7 @@ FROM \`invoices\` i
 JOIN JSON_TABLE(i.payments, '$[*]' COLUMNS (amount_eur DECIMAL(10, 2) PATH '$.amount')) j
 WHERE i.status = 'invoice:paid'
 GROUP BY month`,
+  hidden: "DELETE FROM invoices x\u00a0WHERE\u00a0false",
 };
 
 // eol=crlf or eol=cr sends every statement with that line ending, as an agent on Windows may.
@@ -351,6 +352,16 @@ export function proposals(): Proposal[] {
       sql: SQL.reminder,
       intent: "draft the overdue reminder",
       createdAt: NOW - 500,
+      expiresAt: NOW + 4.9 * MIN,
+      sessionId: session(0).sessionId,
+      session: session(0),
+    },
+    // queue=8 adds a statement holding characters that draw nothing or read as a plain space.
+    {
+      id: "req_b5d0c7e9f312",
+      sql: SQL.hidden,
+      intent: "delete the draft invoices",
+      createdAt: NOW - 250,
       expiresAt: NOW + 4.9 * MIN,
       sessionId: session(0).sessionId,
       session: session(0),

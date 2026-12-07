@@ -1,4 +1,4 @@
-import { escapeHtml, withSqlKeywords } from "../html";
+import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { takeOver } from "../modal";
 import { tokenize } from "../sql/format";
 import type { SchemaContext } from "../sql/schema";
@@ -244,7 +244,7 @@ export function runSentence(
 ): string {
   const key = op === "INSERT" && UPSERT.test(words(sql)) ? "UPSERT" : op;
   const verb = key && tables.length ? RUN_VERBS[key] : undefined;
-  const names = tables.map((t) => `<code class="name">${escapeHtml(t)}</code>`).join(", ");
+  const names = tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ");
   return verb
     ? `It ${verb} ${names} on ${database}, once, when you confirm.`
     : `It ${destructive ? "runs" : "changes data"} on ${database}, once, when you confirm.`;

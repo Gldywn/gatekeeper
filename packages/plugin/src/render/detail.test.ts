@@ -39,6 +39,15 @@ const item: HistItem = {
 const pg = "postgresql";
 const fact = (html: string) => html.match(/<p class="dt-fact">(.*?)<\/p>/)?.[1] ?? null;
 const text = (html: string) => html.replace(/<[^>]+>/g, "");
+// What Copy SQL puts on the clipboard: the attribute unescaped, read as JSON.
+const copied = (html: string) =>
+  JSON.parse(
+    (/data-copy-sql="([^"]*)"/.exec(html)?.[1] ?? "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&"),
+  );
 
 describe("render/detail", () => {
   it("leads with the outcome and who decided, then the receipt, the rows and the request", () => {
@@ -89,6 +98,11 @@ describe("render/detail", () => {
       "Only the first 2 rows were sent to the agent to avoid context pollution.",
     );
     expect(detailHtml(item, "hist", pg)).not.toContain("Only the first");
+  });
+
+  it("marks a hidden character in the table its receipt names", () => {
+    const html = detailHtml({ ...item, sql: 'SELECT id FROM "us\u00a0ers"' }, "hist", pg);
+    expect(text(fact(html) ?? "")).toBe("SELECT on us[U+00A0]ers completed, returning 2 rows.");
   });
 
   it("says 0 rows for an empty read, and no grid", () => {
@@ -397,15 +411,17 @@ describe("render/detail", () => {
     }
   });
 
-  it("copies the SQL with its invisible characters spelled out", () => {
-    const html = detailHtml({ ...item, sql: "SELECT 1 -- ‮evil" }, "hist", pg);
-    expect(html).toContain('data-copy-sql="SELECT 1 -- [U+202E]evil"');
+  // The markers are for reading: Copy SQL takes the statement exactly as it runs.
+  it("shows the SQL's invisible characters spelled out and copies them as they are", () => {
+    const sql = "SELECT 1 -- \u202eevil";
+    const html = detailHtml({ ...item, sql }, "hist", pg);
+    expect(html).toContain("SELECT 1 -- [U+202E]evil</code>");
+    expect(copied(html)).toBe(sql);
   });
 
-  // The HTML parser reads a raw CR as LF: only the reference copies the statement as it ran.
   it("copies the SQL with its own line endings", () => {
-    const html = detailHtml({ ...item, sql: "SELECT 1\r\nFROM t\rWHERE x = 1\n" }, "audit", pg);
-    expect(html).toContain('data-copy-sql="SELECT 1&#13;\nFROM t&#13;WHERE x = 1\n"');
+    const sql = "SELECT 1\r\nFROM t\rWHERE x = 1\n";
+    expect(copied(detailHtml({ ...item, sql }, "audit", pg))).toBe(sql);
   });
 
   it("names a write's affected rows, never its empty result set, and both for RETURNING", () => {

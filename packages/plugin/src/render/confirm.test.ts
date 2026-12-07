@@ -28,7 +28,7 @@ describe("render/confirm", () => {
     expect(html).toContain('<pre class="sql confirm-sql">');
     expect(html).toContain('<code class="sql-body">');
     expect(html).toContain(
-      '<button class="copy-sql" type="button" data-copy-sql="DELETE FROM audit.users WHERE email = \'jane@acme.io\'" aria-label="Copy SQL">',
+      '<button class="copy-sql" type="button" data-copy-sql="&quot;DELETE FROM audit.users WHERE email = \'jane@acme.io\'&quot;" aria-label="Copy SQL">',
     );
     // Same marks as the card; the value the agent wrote stays an ordinary literal.
     expect(html).toContain('<span class="kw">DELETE</span>');
