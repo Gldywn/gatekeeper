@@ -1,3 +1,4 @@
+import type { EventEmitter } from "node:events";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import net from "node:net";
@@ -39,6 +40,7 @@ const TIMED_OUT = "The statement timed out.";
 const CONNECT_TIMED_OUT = "The connection timed out.";
 const LOST = "The connection was lost.";
 const ENCODING = "The server changed the client encoding.";
+const PROTOCOL = "The server sent an invalid response.";
 const CONNECT_FAILED = "The connection failed.";
 const CANCEL_FAILED = "The stop request could not be sent.";
 
@@ -55,8 +57,10 @@ interface Settings {
 
 interface Run {
   phase: "setup" | "running" | "cleanup";
-  // A stop applied to this attempt: during setup, or a CancelRequest handed to its socket.
+  // A stop applied to this attempt: during setup, or a CancelRequest its socket accepted.
   stopped: boolean;
+  // The write of a CancelRequest still in flight, so an interruption waits to learn its cause.
+  stopping?: Promise<void>;
   forced?: "cap" | "guard" | "close";
   socket: net.Socket;
   session: Session;
@@ -96,21 +100,25 @@ function readConfig(config: ExecutorConfig): Settings {
   return { host, port, database, user, password, connectTimeoutMs, applicationName, secureContext };
 }
 
-function isValidRequest(request: RunRequest): boolean {
-  const r = request as Partial<Record<keyof RunRequest, unknown>> | null;
-  return (
-    typeof r === "object" &&
-    r !== null &&
-    isFilled(r.attemptId) &&
-    isFilled(r.sql) &&
-    r.access === "read" &&
-    typeof r.deadline === "number" &&
-    Number.isFinite(r.deadline) &&
+// Each field is read once into a plain copy, and only the copy is checked and used: a getter or
+// a proxy cannot show one value to the check and another to the run.
+function readRequest(input: unknown): RunRequest | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const { attemptId, sql, access, deadline, timeoutMs, maxRows, maxBytes } = input as Record<
+    keyof RunRequest,
+    unknown
+  >;
+  const valid =
+    isFilled(attemptId) &&
+    isFilled(sql) &&
+    access === "read" &&
+    typeof deadline === "number" &&
+    Number.isFinite(deadline) &&
     // statement_timeout takes milliseconds up to INT_MAX.
-    isInteger(r.timeoutMs, 1, MAX_TIMER_MS) &&
-    isInteger(r.maxRows, 1, Number.MAX_SAFE_INTEGER) &&
-    isInteger(r.maxBytes, 1, Number.MAX_SAFE_INTEGER)
-  );
+    isInteger(timeoutMs, 1, MAX_TIMER_MS) &&
+    isInteger(maxRows, 1, Number.MAX_SAFE_INTEGER) &&
+    isInteger(maxBytes, 1, Number.MAX_SAFE_INTEGER);
+  return valid ? { attemptId, sql, access, deadline, timeoutMs, maxRows, maxBytes } : undefined;
 }
 
 const failure = (
@@ -193,6 +201,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     runs.set(request.attemptId, run);
     let connected = false;
     let encodingChanged = false;
+    // Whatever the driver does with a call's callback, a closed socket ends every wait below.
+    const socketClosed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
     // pg emits `error` on the client for a dead socket or a server error while no query runs.
     // Outcomes come from the pending call; unhandled, the event would end the process.
     session.on("error", () => {});
@@ -220,14 +230,23 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       if (run.forced === "close") return failure("refused", CLOSED, false);
       if (run.stopped) return failure("cancelled", STOPPED, false);
       if (run.forced === "guard") return failure("connection", CONNECT_TIMED_OUT, false);
-      return failure("connection", messageOf(error, CONNECT_FAILED), false, sqlState(error));
+      // Only the server's own error is passed on: the runtime's text names addresses and
+      // certificates.
+      const code = sqlState(error);
+      return failure(
+        "connection",
+        code ? messageOf(error, CONNECT_FAILED) : CONNECT_FAILED,
+        false,
+        code,
+      );
     };
 
-    const afterDispatch = (error: unknown): RunOutcome => {
+    const afterDispatch = async (error: unknown): Promise<RunOutcome> => {
       if (encodingChanged) return failure("connection", ENCODING, true);
       if (run.forced === "close") return failure("connection", CLOSED, true);
       const code = sqlState(error);
       if (code === "57014" || run.forced === "guard") {
+        await run.stopping;
         return run.stopped
           ? failure("cancelled", STOPPED, true, code)
           : failure("timeout", TIMED_OUT, true, code);
@@ -263,14 +282,22 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           rows.push(row);
           bytes += size;
         });
-        query.on("end", (result) =>
-          resolve(
-            encodingChanged
-              ? failure("connection", ENCODING, true)
-              : { ok: true, fields: fieldsOf(result.fields), rows, truncated: false },
-          ),
-        );
+        query.on("end", (result: unknown) => {
+          // One statement gives one result; anything else is not PostgreSQL's protocol.
+          const one = result as { fields?: unknown } | null;
+          if (Array.isArray(result) || !Array.isArray(one?.fields)) {
+            resolve(failure("connection", PROTOCOL, true));
+          } else if (encodingChanged) {
+            resolve(failure("connection", ENCODING, true));
+          } else {
+            resolve({ ok: true, fields: fieldsOf(one.fields), rows, truncated: false });
+          }
+        });
         query.on("error", (error) => resolve(afterDispatch(error)));
+        // pg hands a server error to the query's callback instead of `error` when it set one
+        // (it does for pg.defaults.query_timeout), so the run listens for it on the connection.
+        session.connection.on("errorMessage", (error: unknown) => resolve(afterDispatch(error)));
+        void socketClosed.then(() => resolve(afterDispatch(undefined)));
         run.phase = "running";
         session.query(query);
       });
@@ -296,19 +323,21 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     const outcome = await settle();
     run.phase = "cleanup";
     // Nothing from here on changes the outcome; a failure only forces the socket closed.
-    const socketClosed = new Promise((resolve) => socket.once("close", resolve));
     if (connected && !socket.destroyed) {
       try {
-        // Awaited, so the run answers only once the server ended the transaction.
-        await session.query("ROLLBACK");
-        await session.end();
+        const cleanup = async () => {
+          // Awaited, so the run answers only once the server ended the transaction.
+          await session.query("ROLLBACK");
+          await session.end();
+        };
+        await Promise.race([cleanup(), socketClosed]);
       } catch {
         force(run);
       }
     } else {
       force(run);
     }
-    if (!socket.closed) await socketClosed;
+    await socketClosed;
     clearTimeout(guard);
     runs.delete(request.attemptId);
     return outcome;
@@ -322,17 +351,24 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     const peer = run.peer!;
     const raw = net.connect({ host: peer.address, port: peer.port });
     let socket: net.Socket = raw;
-    // Failures are read through the awaited events below; this only keeps one from going unheard.
-    raw.on("error", () => {});
-    const timer = setTimeout(
-      () => raw.destroy(new Error(CANCEL_FAILED)),
-      settings.connectTimeoutMs,
-    );
+    // One way out of every wait below: the awaited event, an error, a close before it, or the
+    // deadline, which settles the wait itself.
+    let abort!: (error: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      abort = reject;
+    });
+    aborted.catch(() => {});
+    const until = (emitter: EventEmitter, event: string) =>
+      Promise.race([once(emitter, event), aborted]);
+    const timer = setTimeout(() => abort(new Error(CANCEL_FAILED)), settings.connectTimeoutMs);
+    raw.on("error", abort);
+    raw.once("close", () => abort(new Error(CANCEL_FAILED)));
+    let written: (accepted: boolean) => void = () => {};
     try {
-      await once(raw, "connect");
+      await until(raw, "connect");
       if (settings.secureContext) {
         raw.write(packet(SSL_REQUEST));
-        const [answer] = (await once(raw, "data")) as [Buffer];
+        const [answer] = (await until(raw, "data")) as [Buffer];
         // Exactly one byte: anything after it would be read as if it had come over TLS.
         if (answer.length !== 1 || answer[0] !== 0x53) throw new Error(CANCEL_FAILED);
         const secure = tls.connect({
@@ -341,21 +377,29 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           secureContext: settings.secureContext,
           rejectUnauthorized: true,
         });
-        secure.on("error", () => {});
+        secure.on("error", abort);
         socket = secure;
-        await once(secure, "secureConnect");
+        await until(secure, "secureConnect");
         if (!secure.authorized) throw new Error(CANCEL_FAILED);
       }
       // A CancelRequest stops whatever the backend runs now, so never once the statement is done.
       if (run.phase !== "running") return { kind: "notFound" };
+      // The run is marked stopped only once the request is handed to the operating system; an
+      // interruption seen meanwhile waits for this answer before naming its cause.
+      const accepted = new Promise<boolean>((resolve) => {
+        written = resolve;
+      });
+      run.stopping = accepted.then(() => undefined);
+      socket.write(packet(CANCEL_REQUEST, processID, secretKey), (error) => written(!error));
+      if (!(await Promise.race([accepted, aborted]))) throw new Error(CANCEL_FAILED);
       run.stopped = true;
-      const rawClosed = new Promise((resolve) => raw.once("close", resolve));
-      socket.end(packet(CANCEL_REQUEST, processID, secretKey));
-      await rawClosed;
+      socket.end();
+      await aborted.catch(() => {});
       return { kind: "sent" };
     } catch {
       return { kind: "error", message: CANCEL_FAILED };
     } finally {
+      written(false);
       clearTimeout(timer);
       socket.destroy();
       raw.destroy();
@@ -363,13 +407,13 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
   }
 
   return {
-    async run(request) {
+    async run(input) {
       if (closed) return failure("refused", CLOSED, false);
-      if (!isValidRequest(request)) return failure("refused", INVALID, false);
+      const request = readRequest(input);
+      if (!request) return failure("refused", INVALID, false);
       if (claimed.has(request.attemptId)) return failure("refused", REUSED, false);
       claimed.add(request.attemptId);
-      const { attemptId, sql, access, deadline, timeoutMs, maxRows, maxBytes } = request;
-      return track(execute({ attemptId, sql, access, deadline, timeoutMs, maxRows, maxBytes }));
+      return track(execute(request));
     },
 
     async cancel(request) {

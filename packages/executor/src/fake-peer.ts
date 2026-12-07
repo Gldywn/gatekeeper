@@ -139,6 +139,8 @@ export interface Seen {
   password?: string;
   simple: string[];
   parsed: string[];
+  // Every frontend message after startup, in order: "Q:<sql>", "P:<sql>", or its type letter.
+  messages: string[];
   cancel?: { processID: number; secretKey: number };
   closed: Promise<void>;
 }
@@ -149,10 +151,12 @@ export interface Reply {
 }
 
 export interface FakeOptions {
-  // Answers an SSLRequest with S and this certificate; without it, with N.
-  tls?: (index: number) => { key: string; cert: string };
+  // Answers an SSLRequest with S and this certificate, without it with N; "close" closes the
+  // connection unanswered and "stall" never answers.
+  tls?: (index: number) => { key: string; cert: string } | "close" | "stall" | undefined;
   backendKey?: { processID: number; secretKey: number };
-  beforeAuth?: (seen: Seen) => Promise<void> | void;
+  // Answering false ends the connection there, after anything sent through `reply`.
+  beforeAuth?: (seen: Seen, reply: Reply) => unknown;
   onStatement?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
   onSimple?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
   onCancel?: (seen: Seen) => void;
@@ -195,6 +199,8 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     if (first.length === 8 && first.readInt32BE(4) === SSL_REQUEST) {
       seen.sslRequested = true;
       const credentials = options.tls?.(seen.index);
+      if (credentials === "stall") return;
+      if (credentials === "close") return raw.end();
       if (!credentials) {
         raw.write("N");
         reader = new Reader(raw);
@@ -221,11 +227,11 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     const fields = packet.toString("utf8", 4).split("\u0000");
     seen.startup = {};
     for (let i = 0; fields[i]; i += 2) seen.startup[fields[i]!] = fields[i + 1]!;
-    await options.beforeAuth?.(seen);
     const reply: Reply = {
       send: (...messages) => socket.write(Buffer.concat(messages)),
       destroy: () => socket.destroy(),
     };
+    if ((await options.beforeAuth?.(seen, reply)) === false) return socket.end();
     reply.send(message("R", int32(3)));
     const password = await reader.typed();
     if (!password) return;
@@ -239,16 +245,22 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     let statement = "";
     for (;;) {
       const next = await reader.typed();
-      if (!next || next.type === "X") return socket.end();
+      if (!next) return socket.end();
       if (next.type === "Q") {
         const sql = next.body.toString("utf8", 0, next.body.length - 1);
+        seen.messages.push(`Q:${sql}`);
         seen.simple.push(sql);
         await (options.onSimple ?? defaultSimple)(sql, reply, seen);
       } else if (next.type === "P") {
         const [, text] = next.body.toString("utf8").split("\u0000");
         statement = text!;
+        seen.messages.push(`P:${statement}`);
         seen.parsed.push(statement);
-      } else if (next.type === "S") {
+      } else {
+        seen.messages.push(next.type);
+      }
+      if (next.type === "X") return socket.end();
+      if (next.type === "S") {
         await (options.onStatement ?? defaultStatement)(statement, reply, seen);
       }
     }
@@ -265,6 +277,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       servername: undefined,
       simple: [],
       parsed: [],
+      messages: [],
       closed,
     };
     connections.push(seen);

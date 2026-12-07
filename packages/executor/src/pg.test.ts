@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,10 +138,82 @@ describe("the session", () => {
       rows: [["1"]],
       truncated: false,
     });
-    const [seen] = peer.connections;
-    expect(seen!.parsed).toEqual([sql]);
-    expect(seen!.simple).toEqual([PRELUDE, "ROLLBACK"]);
-    await seen!.closed;
+    // After the statement, only ROLLBACK and Terminate.
+    expect(peer.connections[0]!.messages).toEqual([
+      `Q:${PRELUDE}`,
+      `P:${sql}`,
+      "B",
+      "D",
+      "E",
+      "S",
+      "Q:ROLLBACK",
+      "X",
+    ]);
+  });
+
+  it("rolls back and closes the same way after a database error", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) =>
+        reply.send(backend.error("25006", "read-only transaction"), backend.ready("E")),
+    });
+    expect(await executor(peer.port).run(request("insert into t values (1)"))).toEqual({
+      ok: false,
+      kind: "database",
+      message: "read-only transaction",
+      code: "25006",
+      dispatched: true,
+    });
+    expect(peer.connections[0]!.messages).toEqual([
+      `Q:${PRELUDE}`,
+      "P:insert into t values (1)",
+      "B",
+      "D",
+      "E",
+      "S",
+      "Q:ROLLBACK",
+      "X",
+    ]);
+  });
+
+  it("reads each request field once, and runs what it checked", async () => {
+    const peer = await fake();
+    const reads = new Map<string, number>();
+    const values: Record<string, unknown> = { ...request() };
+    const tricky = {} as RunRequest;
+    for (const [field, value] of Object.entries(values)) {
+      Object.defineProperty(tricky, field, {
+        enumerable: true,
+        get: () => {
+          reads.set(field, (reads.get(field) ?? 0) + 1);
+          // A second read would see a value the check never saw.
+          return reads.get(field) === 1 ? value : "1; drop table users";
+        },
+      });
+    }
+    expect(await executor(peer.port).run(tricky)).toMatchObject({ ok: true });
+    expect([...reads.values()].every((count) => count === 1)).toBe(true);
+    expect(peer.connections[0]!.messages.slice(0, 2)).toEqual([`Q:${PRELUDE}`, "P:select 'value'"]);
+  });
+
+  it("fails a response with two results as out of protocol", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) =>
+        reply.send(
+          backend.parseComplete(),
+          backend.bindComplete(),
+          backend.rowDescription([["value", 25]]),
+          backend.dataRow(["1"]),
+          backend.commandComplete("SELECT 1"),
+          backend.commandComplete("SELECT 1"),
+          backend.ready("T"),
+        ),
+    });
+    expect(await executor(peer.port).run(request())).toEqual({
+      ok: false,
+      kind: "connection",
+      message: "The server sent an invalid response.",
+      dispatched: true,
+    });
   });
 
   it("returns every cell as the server's text, by position", async () => {
@@ -180,6 +253,66 @@ describe("the session", () => {
       fields: [{ name: "n", typeOid: 23 }],
       rows: [["1"], ["2"]],
       truncated: true,
+    });
+    // A capped session is closed at once: no ROLLBACK, no Terminate.
+    await peer.connections[1]!.closed;
+    expect(peer.connections[1]!.messages).toEqual([
+      `Q:${PRELUDE}`,
+      "P:select n",
+      "B",
+      "D",
+      "E",
+      "S",
+    ]);
+  });
+
+  it("stops at a cap while the server is still sending the result", async () => {
+    const peer = await fake({
+      onStatement: (_sql, reply) =>
+        reply.send(
+          backend.parseComplete(),
+          backend.bindComplete(),
+          backend.rowDescription([["n", 23]]),
+          backend.dataRow(["1"]),
+          backend.dataRow(["2"]),
+          backend.dataRow(["3"]),
+          // The rest of the result never comes.
+        ),
+    });
+    const started = Date.now();
+    expect(await executor(peer.port).run(request("select n", { maxRows: 2 }))).toMatchObject({
+      rows: [["1"], ["2"]],
+      truncated: true,
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("setup failures", () => {
+  it("keep the server's own error and SQLSTATE", async () => {
+    const peer = await fake({
+      beforeAuth: (_seen, reply) => {
+        reply.send(backend.error("28P01", "password authentication failed", "FATAL"));
+        return false;
+      },
+    });
+    expect(await executor(peer.port).run(request())).toEqual({
+      ok: false,
+      kind: "connection",
+      message: "password authentication failed",
+      code: "28P01",
+      dispatched: false,
+    });
+  });
+
+  it("never pass on the runtime's text, which names addresses", async () => {
+    const gone = await startFake();
+    await gone.close();
+    expect(await executor(gone.port).run(request())).toEqual({
+      ok: false,
+      kind: "connection",
+      message: "The connection failed.",
+      dispatched: false,
     });
   });
 });
@@ -277,9 +410,11 @@ describe("TLS", () => {
       host: "localhost",
       tls: { mode: "verify-full", ca: certificates.ca },
     });
-    expect(await run.run(request())).toMatchObject({
+    // The executor's own text: the runtime's would name the certificate and the address.
+    expect(await run.run(request())).toEqual({
       ok: false,
       kind: "connection",
+      message: "The connection failed.",
       dispatched: false,
     });
     expect(peer.connections[0]!.startup).toBeUndefined();
@@ -384,6 +519,31 @@ describe("cancel", () => {
     // A failed stop is not a stop: the run completes.
     expect(await outcome).toMatchObject({ ok: true, rows: [["1"]] });
   });
+
+  it.each(["close", "stall"] as const)(
+    "settles a cancel whose server would %s before answering TLS, and close() after it",
+    async (behaviour) => {
+      const statement = held({
+        tls: (index) => (index === 0 ? certificates.forIp : behaviour),
+      });
+      const peer = await fake(statement.options);
+      const run = executor(peer.port, {
+        connectTimeoutMs: 300,
+        tls: { mode: "verify-full", ca: certificates.ca },
+      });
+      const attempt = request();
+      const outcome = run.run(attempt);
+      await statement.arrived;
+      expect(await run.cancel({ attemptId: attempt.attemptId })).toEqual({
+        kind: "error",
+        message: "The stop request could not be sent.",
+      });
+      // The failed cancel did not mark the run: a later interruption is not a stop.
+      statement.release([backend.error("57014", "canceling statement"), backend.ready("E")]);
+      expect(await outcome).toMatchObject({ ok: false, kind: "timeout", code: "57014" });
+      await run.close();
+    },
+  );
 
   it("stops a run still in setup, with nothing sent", async () => {
     const authenticating = deferred();
@@ -547,6 +707,56 @@ describe("timers and settled outcomes", () => {
       },
     });
     expect(await executor(peer.port).run(request())).toMatchObject({ ok: true, rows: [["1"]] });
+  });
+
+  it("keeps a completed result when the guard fires during cleanup", async () => {
+    const peer = await fake({
+      onSimple: (sql, reply) => {
+        // The ROLLBACK is never answered.
+        if (sql !== "ROLLBACK") reply.send(backend.commandComplete("OK"), backend.ready("T"));
+      },
+    });
+    const outcome = await executor(peer.port, { connectTimeoutMs: 200 }).run(
+      request("select 1", { timeoutMs: 100 }),
+    );
+    expect(outcome).toMatchObject({ ok: true, rows: [["1"]] });
+    expect(peer.connections[0]!.messages.at(-1)).toBe("Q:ROLLBACK");
+  });
+
+  describe("with pg.defaults.query_timeout set by other code in the process", () => {
+    const defaults = createRequire(import.meta.url)("pg/lib/defaults.js") as {
+      query_timeout: unknown;
+    };
+    beforeAll(() => {
+      defaults.query_timeout = 4_000;
+    });
+    afterAll(() => {
+      defaults.query_timeout = false;
+    });
+
+    it("still answers a database error at once", async () => {
+      const peer = await fake({
+        onStatement: (_sql, reply) =>
+          reply.send(backend.error("25006", "read-only transaction"), backend.ready("E")),
+      });
+      const started = Date.now();
+      expect(await executor(peer.port).run(request())).toMatchObject({
+        ok: false,
+        kind: "database",
+        code: "25006",
+      });
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    it("still settles a run and close() when the session is closed", async () => {
+      const arrived = deferred();
+      const peer = await fake({ onStatement: () => arrived.resolve() });
+      const run = executor(peer.port);
+      const outcome = run.run(request());
+      await arrived.promise;
+      await run.close();
+      expect(await outcome).toMatchObject({ ok: false, kind: "connection", dispatched: true });
+    });
   });
 });
 
