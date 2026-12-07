@@ -3,6 +3,7 @@ import { classifyPg } from "./classify";
 import { analyzePg, countsRowsPg, receiptPg, sensitiveLiteralsPg, tableOpsPg } from "./inspect";
 import { loadPg } from "./load";
 import { outputPg } from "./output";
+import { scanPg } from "./parse";
 
 export const pgEngine: SqlEngine = {
   dialect: "postgresql",
@@ -14,4 +15,5 @@ export const pgEngine: SqlEngine = {
   countsRows: countsRowsPg,
   output: outputPg,
   load: loadPg,
+  scan: scanPg,
 };

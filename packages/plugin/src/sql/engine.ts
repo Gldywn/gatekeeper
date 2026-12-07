@@ -1,3 +1,4 @@
+import type { Scan } from "./format";
 import type { LoadWalk } from "./load-plan";
 import { nspEngine } from "./nsp/engine";
 import { pgEngine } from "./pg/engine";
@@ -20,6 +21,9 @@ export interface SqlEngine {
   output(sql: string, columns?: Columns): QueryOutput | null;
   // What the load check reads: tables, joins, filters and locks; never null, covered says how far.
   load(sql: string): LoadWalk;
+  // Its own scanner, which the display lays the statement out by; it returns null where none is
+  // loaded.
+  scan: Scan;
 }
 
 // The single place that maps Beekeeper's databaseType to a parser. Only a real PostgreSQL

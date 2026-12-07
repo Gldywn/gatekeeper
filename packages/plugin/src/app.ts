@@ -3762,7 +3762,7 @@ export class Gatekeeper {
     const body = this.root.querySelector<HTMLElement>(`#sqlbody-${CSS.escape(card.id)}`);
     if (body) {
       const unknown = classifyQuery(card.sql, this.databaseType).class === "unknown";
-      body.innerHTML = sqlBody(card.sql, unknown, card.schema);
+      body.innerHTML = sqlBody(card.sql, unknown, this.databaseType, card.schema);
     }
   }
 
@@ -3915,6 +3915,7 @@ export class Gatekeeper {
         },
         sql: card.sql,
         schema: card.schema ?? undefined,
+        databaseType: this.databaseType,
         confirmLabel: op ? `Run ${op}` : destructive ? "Run destructive" : "Run write",
         requestId: id,
         onConfirm: () => void this.approve(id, "run"),
