@@ -92,10 +92,12 @@ These need a human with account access. None of them are in the repo.
       and can be deleted once a release has validated this path end to end.
 - [x] **Allow GitHub Actions to create pull requests** (Settings -> Actions -> General), or
       release-please cannot open its Release PR.
+- [x] **MCP Registry: nothing to configure.** It grants `io.github.Gldywn/*` to the GitHub
+      OIDC token of any workflow run in any repository owned by `Gldywn`, whatever the
+      workflow or branch. So `id-token: write` belongs only on the jobs that need it.
 - [ ] **Claim the Glama listing.** `glama.json` names `Gldywn` as maintainer. Signed in to
       glama.ai with that GitHub account, run the server's Claim ownership flow, and again
-      after any change to the file. The MCP Registry needs no setup: it trusts the
-      workflow's GitHub OIDC token for the `io.github.Gldywn` namespace.
+      after any change to the file.
 
 ## Cutting a release
 
