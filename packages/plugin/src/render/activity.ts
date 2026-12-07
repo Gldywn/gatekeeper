@@ -16,6 +16,7 @@ import { type SchemaContext, sensitivityOf } from "../sql/schema";
 import type { ActivityEntry } from "../types";
 import { approvalLabel, autoOutcome, heldLocally } from "./auto";
 import { auditItem, doneRowHtml } from "./inbox";
+import { markBlankRuns } from "./queue";
 
 // The Audit Trail in the Inbox's left pane: its rows, then the tail that loads older days.
 export function activityShell(): string {
@@ -381,7 +382,7 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
   if (e.error?.trim()) {
     lines.push(`- Error: ${e.error.trim()}`);
   }
-  const sqlBody = visibleControls(e.sql).trim();
+  const sqlBody = readableSql(e.sql);
   const fence = codeFence(sqlBody);
   lines.push("", `${fence}sql`, sqlBody, fence, "");
   return lines;
@@ -408,6 +409,12 @@ function csvField(value: string): string {
   return csvQuote(csvFormulaGuard(value));
 }
 
+// The SQL of the exports people read, marked as the card marks it: padding cannot push what runs
+// out of view, and a lone CR, where PostgreSQL ends a -- comment, breaks the line in any viewer.
+function readableSql(sql: string): string {
+  return markBlankRuns(visibleControls(sql).trim()).replace(/\r(?!\n)/g, "\r\n");
+}
+
 // session_id leads so exports merge across sessions, and a UTF-8 BOM leads the file so Excel
 // reads accented intents as UTF-8. The SQL keeps its line breaks inside its quoted field:
 // flattened, a -- comment would run on over the next line and read as hiding it.
@@ -430,7 +437,7 @@ export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = n
       e.affectedRows != null ? `${e.affectedRows}` : "",
       e.reason?.trim() ?? "",
       e.error?.trim() ?? "",
-      visibleControls(e.sql).trim(),
+      readableSql(e.sql),
     ]
       .map(csvField)
       .join(",");

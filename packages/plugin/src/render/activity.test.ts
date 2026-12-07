@@ -262,6 +262,22 @@ describe("render/activity", () => {
     expect(csv.endsWith(`,"${sql}"\r\n`)).toBe(true);
   });
 
+  // The exports read by people show the SQL as the card does: a run of blank lines as one marked
+  // line, so padding cannot push what runs out of view, and a lone CR, where PostgreSQL ends a
+  // -- comment, as a line break every viewer draws.
+  it("folds blank runs and breaks lone CRs in the CSV and Markdown exports", () => {
+    const padded = { ...approved, id: "q_pad", sql: `SELECT 1;${"\n".repeat(41)}DELETE FROM t;` };
+    const lone = { ...approved, id: "q_cr", sql: "DELETE FROM t WHERE id = 1 -- note\r OR true" };
+    const csv = activityCsv([padded, lone]);
+    expect(csv).toContain('"SELECT 1;\n[40 blank lines]\nDELETE FROM t;"');
+    expect(csv).toContain('"DELETE FROM t WHERE id = 1 -- note\r\n OR true"');
+    const md = activityMarkdownDays([padded, lone], "prod", new Map());
+    expect(md).toContain("```sql\nSELECT 1;\n[40 blank lines]\nDELETE FROM t;\n```");
+    expect(md).toContain("```sql\nDELETE FROM t WHERE id = 1 -- note\r\n OR true\n```");
+    // The JSON export stays the exact text.
+    expect(JSON.parse(activityJson([lone]))[0].sql).toBe(lone.sql);
+  });
+
   it("names what an approved write affected, and says Completed when no count is known", () => {
     const base = {
       id: "q_w1",

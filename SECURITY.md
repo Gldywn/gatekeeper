@@ -135,11 +135,14 @@ U+0020, the line and paragraph separators and every default-ignorable code point
 property), plus a short list of characters that draw nothing or a blank with neither property
 (U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
 detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
-taken from the SQL. A statement holding one is shown as written, never reflowed or coloured.
-Outside quotes and comments, the colouring reads every other character beyond ASCII as part of a
-bare name, as PostgreSQL, MySQL and SQLite do, so a keyword glued to one is not coloured. Copy SQL carries the statement exactly
-as it runs. So does the JSON export once parsed, each hidden character written as its `\u`
-escape so the file shows none. The executed SQL is never altered by this display step.
+taken from the SQL. In the SQL block a statement holding one is shown as written, never reflowed
+or coloured. The Markdown and CSV exports fold every run of blank lines into one marked line,
+values included, and break the line at a lone carriage return. Outside quotes and comments, the colouring reads every other
+character beyond ASCII as part of a bare name, as PostgreSQL, MySQL and SQLite do, so a keyword
+glued to one is not coloured. Copy SQL carries the statement exactly as it runs. So does the JSON
+export once parsed, each hidden character written as its `\u` escape so the file shows none. A
+tool that renders the decoded value may show them again. The executed SQL is never altered by this
+display step.
 
 Known limits. The rule covers these characters, not every glyph a font may draw blank or alike.
 Right-to-left letters, with no control character at all, can still reorder the values drawn
@@ -147,16 +150,18 @@ around them, such as the arguments of a function call. A marker is plain text: t
 typed into a value or a quoted name reads the same, so two distinct names can look identical on
 screen. The colouring cuts tokens with a rough tokenizer, not each engine's own scanner: inside
 a PostgreSQL dollar-quoted value or nested comment, a MySQL `#` comment, or a SQL Server name
-holding `@` or in brackets, it can colour a word as a keyword the engine never reads there. None
-of these changes how the statement is classified, and Copy SQL hands over the real text.
+holding `@` or in brackets, it can colour a word as a keyword the engine never reads there, or
+draw code that runs as a string or a comment. The one-line title of a decided request with no
+intent flattens the SQL's line breaks. Its SQL block keeps them. None of these changes how the
+statement is classified, and Copy SQL hands over the real text.
 
 Known limit: session settings. In the Beekeeper plugin, approved statements run on Beekeeper's
-shared connection, which it reuses from one statement to the next. A statement approved earlier
-can change a session setting, and that setting can change how the database reads the statements
-approved after it. Gatekeeper reads each statement on its own and does not follow such changes.
-Treat a statement that changes a session setting with care. The standalone executor
-(`packages/executor`) runs each statement on a new session and is not affected. No fix is
-planned in the plugin.
+own connections, which it reuses from one statement to the next. A statement approved
+earlier can change a session setting, and that setting can change how the database reads the
+statements approved after it on the same connection. Gatekeeper reads each statement on its own
+and does not follow such changes. Treat a statement that changes a session setting with care.
+The reference executor (`packages/executor`), which the shipped plugin does not use, runs each
+statement on a new session and is not affected. No fix is planned in the plugin.
 
 ## Stopping a running query
 

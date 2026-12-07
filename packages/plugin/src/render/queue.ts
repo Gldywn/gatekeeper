@@ -141,7 +141,7 @@ function asWritten(sql: string, scan: Scan | null): string {
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push
 // what runs out of the visible box. A single blank line and a final line break stay as written,
 // and every line keeps its own break: CRLF, LF, or a lone CR, which sqlBody shows as a break.
-function markBlankRuns(text: string): string {
+export function markBlankRuns(text: string): string {
   // Lines at even indexes, each followed by its break.
   const parts = text.split(/(\r\n?|\n)/);
   if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
