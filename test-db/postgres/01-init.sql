@@ -113,3 +113,11 @@ INSERT INTO order_items (order_id, product_id, quantity, unit_price) VALUES
   (11, 2, 1, 39.99),
   (11, 8, 3, 15.00),
   (12, 8, 1, 15.00);
+
+-- A function that writes, called from a SELECT: the executor's conformance suite shows that a
+-- read-only transaction refuses the write. Runs with the caller's rights.
+CREATE FUNCTION add_product(new_sku TEXT) RETURNS INTEGER
+LANGUAGE sql AS $$
+  INSERT INTO products (sku, product_name, price) VALUES (new_sku, 'Added product', 1.00)
+  RETURNING id
+$$;
