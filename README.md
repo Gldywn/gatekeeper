@@ -58,7 +58,7 @@ You can use TypeSafe's hosted evaluator or a compatible Custom server, and [Auto
 <p align="center"><sub>Here a write waits until you arm Write mode, and the reads Auto mode approved carry a lightning mark.</sub></p>
 
 - **Read-only by default.** A statement classified as a write runs only in a mode you arm, and each one still needs your approval. A statement Gatekeeper cannot read runs in any mode, once you confirm it. A read can still call a function with side effects, so connect Beekeeper with a role that has only the privileges you intend to delegate, or to a read replica.
-- **Approval on the exact SQL.** The card shows the query as it runs, with hidden characters made visible. A PostgreSQL query it reads may be laid out for reading, never with a value changed.
+- **Approval on the exact SQL.** The card shows the query as it runs, with hidden characters made visible. A PostgreSQL query Gatekeeper reads may be laid out for reading, never with a value changed.
 - **No credentials in the agent.** Queries run on the connection Beekeeper Studio already holds.
 - **Sensitive data flagged.** Likely personal and client data in what a query returns is flagged before you decide.
 - **Every decision recorded.** The Audit Trail keeps each decision with its SQL and outcome, and exports to Markdown, CSV or JSON.

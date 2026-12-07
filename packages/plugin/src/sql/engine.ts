@@ -21,7 +21,8 @@ export interface SqlEngine {
   output(sql: string, columns?: Columns): QueryOutput | null;
   // What the load check reads: tables, joins, filters and locks; never null, covered says how far.
   load(sql: string): LoadWalk;
-  // Its own scanner, which the display lays the statement out by; null where none is loaded.
+  // Its own scanner, which the display lays the statement out by; it returns null where none is
+  // loaded.
   scan: Scan;
 }
 
