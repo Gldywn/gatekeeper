@@ -87,6 +87,7 @@ describe("visibleControls", () => {
     const blanks = [
       0x2800, // braille pattern blank
       ...range(0xfff9, 0xfffb), // interlinear annotation controls
+      0xfffc, // object replacement character, a blank one space wide in Chromium's monospace
       ...range(0x13430, 0x13440), // Egyptian hieroglyph format controls
       0x13441,
       0x13442, // Egyptian hieroglyph full and half blank
@@ -101,7 +102,7 @@ describe("visibleControls", () => {
       );
     }
     // Their neighbours draw a glyph and stay as written.
-    for (const cp of [0x2801, 0xfffc, 0xfffd, 0x1342f, 0x13443, 0x16fe3, 0x1d158, 0x1d15a]) {
+    for (const cp of [0x2801, 0xfffd, 0x1342f, 0x13443, 0x16fe3, 0x1d158, 0x1d15a]) {
       expect(visibleControls(String.fromCodePoint(cp)), marker(cp)).toBe(String.fromCodePoint(cp));
     }
   });

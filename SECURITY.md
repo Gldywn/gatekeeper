@@ -133,7 +133,7 @@ non-ASCII space reads as a gap where PostgreSQL reads part of a name. The plugin
 visible `[U+XXXX]` marker every control but tab, LF and CR, every Unicode space separator but
 U+0020, the line and paragraph separators and every default-ignorable code point (by Unicode
 property), plus a short list of characters that draw nothing or a blank with neither property
-(U+2800, U+FFF9 to U+FFFB, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
+(U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
 detail, the run confirm, the Audit Trail and the SQL of its exports, and the names taken from
 the SQL. A statement holding
 one is shown as written, never reflowed or coloured. The rule covers these characters, not

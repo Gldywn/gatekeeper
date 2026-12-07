@@ -391,7 +391,7 @@ marked; see the unread statement above), since its tokens are not known.
 **Hidden characters** show as a marker, `[U+00A0]`: every control but tab, LF and CR, every Unicode
 space separator but U+0020, the line and paragraph separators, and every default-ignorable code
 point, by Unicode property, values included. A short list adds what draws nothing or a blank with
-neither property: U+2800, U+FFF9 to U+FFFB, U+13430 to U+13442, U+16FE4 and U+1D159. A statement
+neither property: U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4 and U+1D159. A statement
 holding one shows as written, never laid out or coloured, as a statement no parser read does: the
 colouring's tokenizer takes a no-break space for a gap where PostgreSQL reads it as part of a name.
 The names the panel takes from the SQL (the table matrix, the legend, the load notes, the run
