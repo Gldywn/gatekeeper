@@ -71,6 +71,20 @@ export function conformance({ name, create, target }: ConformanceOptions) {
         expect(await state()).toEqual(before);
       });
 
+      // A read-only transaction lets maintenance commands through; the gate above never
+      // classifies them as reads. REINDEX shows it without leaving anything behind.
+      it("lets REINDEX run, and rolls it back with the transaction", async () => {
+        const filenode = "select pg_relation_filenode('products_pkey')";
+        const before = await rows(filenode);
+        expect(await run("reindex table products")).toEqual({
+          ok: true,
+          fields: [],
+          rows: [],
+          truncated: false,
+        });
+        expect(await rows(filenode)).toEqual(before);
+      });
+
       it("refuses PREPARE TRANSACTION on a server with prepared transactions off", async () => {
         expectFailure(await run("prepare transaction 'conformance'"), {
           kind: "database",
@@ -248,22 +262,37 @@ export function conformance({ name, create, target }: ConformanceOptions) {
       });
 
       it("stops the target run and leaves another one running", async () => {
-        const marker = `conformance-${Date.now()}`;
-        const target = request(`select pg_sleep(30), '${marker}-target'`, { timeoutMs: 60_000 });
-        const bystander = request(`select pg_sleep(3), '${marker}-bystander'`);
+        // The bystander waits for a session lock the target holds, so it is still running when
+        // the cancel goes out, and can only finish once the target's session has ended.
+        const key = 600_000 + (Date.now() % 1_000_000);
+        const target = request(`select pg_advisory_lock(${key}), pg_sleep(30)`, {
+          timeoutMs: 60_000,
+        });
+        const bystander = request(`select pg_advisory_lock(${key}), 'bystander'`, {
+          timeoutMs: 60_000,
+        });
+        // Granted and waiting holders of that lock, read by an observer in its own session.
+        const holders = `select count(*) filter (where granted) || '/' || count(*) filter (where not granted)
+          from pg_locks where locktype = 'advisory' and classid = 0 and objid = ${key} and objsubid = 1`;
+        const waitFor = async (expected: string) => {
+          let seen: string | null = null;
+          for (let i = 0; i < 100 && seen !== expected; i++) {
+            if (i > 0) await sleep(50);
+            seen = (await rows(holders))[0]![0]!;
+          }
+          return seen;
+        };
+
         const targetRun = executor.run(target);
+        expect(await waitFor("1/0")).toBe("1/0");
         const bystanderRun = executor.run(bystander);
-        // An observer in its own session, which it leaves out, until both statements run.
-        const active = `select count(*) from pg_stat_activity
-          where state = 'active' and pid <> pg_backend_pid() and query like '%${marker}%'`;
-        for (let i = 0; i < 100 && (await rows(active))[0]![0] !== "2"; i++) await sleep(50);
-        expect((await rows(active))[0]![0]).toBe("2");
+        expect(await waitFor("1/1")).toBe("1/1");
 
         const stoppedAt = Date.now();
         expect(await executor.cancel({ attemptId: target.attemptId })).toEqual({ kind: "sent" });
         expectFailure(await targetRun, { kind: "cancelled", code: "57014", dispatched: true });
         expect(Date.now() - stoppedAt).toBeLessThan(10_000);
-        expect(await bystanderRun).toMatchObject({ ok: true, rows: [["", `${marker}-bystander`]] });
+        expect(await bystanderRun).toMatchObject({ ok: true, rows: [["", "bystander"]] });
       }, 30_000);
     });
 
