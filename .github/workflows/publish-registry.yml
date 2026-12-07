@@ -1,0 +1,106 @@
+name: publish-registry
+
+# Lists the MCP server on the official MCP Registry (registry.modelcontextprotocol.io) as
+# io.github.Gldywn/gatekeeper, from the repo-root server.json.
+#
+# Run by hand once the staged npm version is approved, not chained to publish-server.yml:
+# that workflow only stages the version, and the registry refuses a version npm does not
+# serve yet, since it reads mcpName from that exact npm version. On pull requests that touch
+# server.json it only validates the file, with no login and no OIDC token.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to list (e.g. v1.2.0). npm must already serve its version.
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - server.json
+      - .github/workflows/publish-registry.yml
+
+permissions:
+  contents: read
+
+env:
+  # An exact release, bumped deliberately. The signature check is tied to this tag.
+  MCP_PUBLISHER_VERSION: v1.8.21
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Anchored so the publish job runs exactly the install this job proves on pull requests.
+      - &install-cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      # Checked against the Sigstore bundle the registry's own release workflow signed,
+      # before anything extracts or runs the binary.
+      - &install-publisher
+        name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      # Schema and semantic checks, unauthenticated. The npm ownership check (mcpName in the
+      # published version) only runs at publish time.
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Exchanged by the registry for the right to publish under io.github.Gldywn/*.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Check server.json and npm carry the tag's version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          for field in .version '.packages[0].version'; do
+            found="$(jq -r "$field" server.json)"
+            if [ "$found" != "$version" ]; then
+              echo "::error::server.json $field is $found but the release tag is $TAG."
+              exit 1
+            fi
+          done
+          identifier="$(jq -r '.packages[0].identifier' server.json)"
+          # The URL the registry itself reads. A staged version answers 404 until approved.
+          url="https://registry.npmjs.org/${identifier/\//%2F}/$version"
+          if ! curl --fail --silent --output /dev/null "$url"; then
+            echo "::error::npm does not serve $identifier@$version yet. Approve the staged version (docs/RELEASING.md), then rerun."
+            exit 1
+          fi
+
+      - *install-cosign
+      - *install-publisher
+
+      - name: Log in to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish server.json
+        run: ./mcp-publisher publish
