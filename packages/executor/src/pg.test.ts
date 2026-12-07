@@ -520,6 +520,8 @@ describe("cancel", () => {
     expect(await outcome).toMatchObject({ ok: true, rows: [["1"]] });
   });
 
+  // Not covered: a cancel write failing after a completed handshake. A loopback peer cannot
+  // force it, so that the stop counts only from the write's completion is checked by review.
   it.each(["close", "stall"] as const)(
     "settles a cancel whose server would %s before answering TLS, and close() after it",
     async (behaviour) => {
