@@ -136,7 +136,7 @@ property), plus a short list of characters that draw nothing or a blank with nei
 (U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
 detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
 taken from the SQL. In the SQL block a statement holding one is shown as written, never reflowed
-or coloured. The Markdown and CSV exports fold every run of blank lines into one marked line,
+or coloured. The Markdown and CSV exports fold every run of two or more blank lines into one marked line,
 values included, and break the line at a lone carriage return. Outside quotes and comments, the colouring reads every other
 character beyond ASCII as part of a bare name, as PostgreSQL, MySQL and SQLite do, so a keyword
 glued to one is not coloured. Copy SQL carries the statement exactly as it runs. So does the JSON

@@ -396,7 +396,7 @@ holding one shows as written, never laid out or coloured, as a statement no pars
 marker's own brackets would split the name it sits in, and the colouring would find a keyword
 there. The names the panel takes from the SQL (the table matrix, the legend, the load notes, the
 run confirm, the receipt) show the same markers, and so do the SQL of the Markdown and CSV
-exports, which also fold every run of blank lines, values included, and break lines at a lone CR. The
+exports, which also fold every run of two or more blank lines, values included, and break lines at a lone CR. The
 colouring reads every other character beyond ASCII as part of a name, as
 PostgreSQL, MySQL and SQLite do, and only ASCII whitespace as a gap. The markers are for reading
 only: Copy SQL and the JSON export carry the statement exactly as it runs, hidden characters
