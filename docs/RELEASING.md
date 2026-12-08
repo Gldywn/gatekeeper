@@ -86,7 +86,8 @@ These need a human with account access. None of them are in the repo.
       `Gldywn/gatekeeper` and the `publish-server.yml` workflow, with `npm stage publish`
       allowed and `npm publish` disallowed, so a workflow run can never make a version
       public by itself. No repository secret is involved: the workflow authenticates with
-      the OIDC token granted by `id-token: write`. The publish step uses npm rather than
+      the OIDC token granted by `id-token: write`, on its `stage` job only. That job runs no
+      project code and installs no project dependency. The publish step uses npm rather than
       pnpm because pnpm 11's OIDC token exchange 404s (pnpm/pnpm#11513), and npm is pinned
       to 11.15.0, the floor for staged publishing. `NPM_TOKEN` is read by nothing anymore
       and can be deleted once a release has validated this path end to end.
@@ -113,9 +114,14 @@ These need a human with account access. None of them are in the repo.
      with `manifest.json` at the zip root
 4. Open the draft release, check both assets are there, click **Publish release**. Publish
    it as the latest release, not a prerelease.
-5. `publish-server.yml` fires on that publish, builds the signed macOS notifier, and
-   **stages** `@gldywn/gatekeeper-mcp-server` on npm with provenance. Staged means uploaded
-   and invisible: nobody can install it yet, and the version number is now taken.
+5. `publish-server.yml` fires on that publish. It builds the signed macOS notifier, then
+   builds, tests and packs the server with no OIDC token. A last job checks the tarball and
+   **stages** it as `@gldywn/gatekeeper-mcp-server` on npm with provenance. Staged means
+   uploaded and invisible: nobody can install it yet, and the version number is now taken.
+   The check refuses 50 MB or more for the tarball and its unpacked files together, 1000
+   unpacked entries or more, links, hidden files, names outside letters, digits, `.`, `_`
+   and `-`, and a manifest that does not match the release. A server change that ships
+   such a file fails only here, at release time.
 6. Approve the staged version with 2FA (`npm stage approve`, or the package page on
    npmjs.com). That approval is what makes it installable. Approve it as soon as the
    workflow is done: from the moment of Publish, every plugin that starts shows the

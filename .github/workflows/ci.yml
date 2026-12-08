@@ -37,6 +37,13 @@ jobs:
             and .version == $pkg[0].version
             and .packages[0].version == $pkg[0].version' server.json > /dev/null \
             || { echo "::error::server.json disagrees with packages/server/package.json on mcpName, name or version."; exit 1; }
+      # publish-server.yml stages nothing whose publishConfig holds another key, since npm reads
+      # them as settings next to the OIDC token. Fail here rather than at release time.
+      - name: Check the server's publishConfig keys
+        run: |
+          extra="$(jq -c '(.publishConfig // {}) | keys - ["access", "executableFiles"]' packages/server/package.json)"
+          [ "$extra" = "[]" ] \
+            || { echo "::error::publish-server.yml refuses these publishConfig keys: $extra"; exit 1; }
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
