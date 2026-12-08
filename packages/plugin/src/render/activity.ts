@@ -11,11 +11,12 @@ import {
 } from "../html";
 import { agentBadge, alertTriangleIcon, chevronDown } from "../icons";
 import { textSchema } from "../sql/output";
-import { visibleControls } from "../sql/sanitize";
+import { escapeHiddenJson, visibleControls } from "../sql/sanitize";
 import { type SchemaContext, sensitivityOf } from "../sql/schema";
 import type { ActivityEntry } from "../types";
 import { approvalLabel, autoOutcome, heldLocally } from "./auto";
 import { auditItem, doneRowHtml } from "./inbox";
+import { markBlankRuns } from "./queue";
 
 // The Audit Trail in the Inbox's left pane: its rows, then the tail that loads older days.
 export function activityShell(): string {
@@ -381,7 +382,7 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
   if (e.error?.trim()) {
     lines.push(`- Error: ${e.error.trim()}`);
   }
-  const sqlBody = visibleControls(e.sql.trim());
+  const sqlBody = readableSql(e.sql);
   const fence = codeFence(sqlBody);
   lines.push("", `${fence}sql`, sqlBody, fence, "");
   return lines;
@@ -408,8 +409,15 @@ function csvField(value: string): string {
   return csvQuote(csvFormulaGuard(value));
 }
 
-// session_id leads so exports merge across sessions; the SQL is flattened so a row is
-// one line, and a UTF-8 BOM leads the file so Excel reads accented intents as UTF-8.
+// The SQL of the exports people read, marked as the card marks it: padding cannot push what runs
+// out of view, and a lone CR, where PostgreSQL ends a -- comment, breaks the line in any viewer.
+function readableSql(sql: string): string {
+  return markBlankRuns(visibleControls(sql).trim()).replace(/\r(?!\n)/g, "\r\n");
+}
+
+// session_id leads so exports merge across sessions, and a UTF-8 BOM leads the file so Excel
+// reads accented intents as UTF-8. The SQL keeps its line breaks inside its quoted field:
+// flattened, a -- comment would run on over the next line and read as hiding it.
 export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = new Map()): string {
   const rows = [...entries].reverse().map((e) => {
     const ts = e.decidedAt ?? e.createdAt;
@@ -429,7 +437,7 @@ export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = n
       e.affectedRows != null ? `${e.affectedRows}` : "",
       e.reason?.trim() ?? "",
       e.error?.trim() ?? "",
-      visibleControls(e.sql).replace(/\s+/g, " ").trim(),
+      readableSql(e.sql),
     ]
       .map(csvField)
       .join(",");
@@ -440,7 +448,8 @@ export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = n
 }
 
 // The same session-day timeline as an array of native-typed rows: numbers stay numbers,
-// absent optionals are null, and the SQL is kept whole rather than flattened onto a line.
+// absent optionals are null, and the SQL is the exact text that ran: a marker could not tell a
+// hidden character from the same text typed out.
 export function activityJson(entries: ActivityEntry[], flags: ActivityFlagMap = new Map()): string {
   const rows = [...entries].reverse().map((e) => {
     const ts = e.decidedAt ?? e.createdAt;
@@ -459,12 +468,12 @@ export function activityJson(entries: ActivityEntry[], flags: ActivityFlagMap = 
       rows_changed: e.affectedRows ?? null,
       reason: e.reason?.trim() || null,
       error: e.error?.trim() || null,
-      sql: visibleControls(e.sql.trim()),
+      sql: e.sql,
       ...(e.approval ? { approval: e.approval } : {}),
       ...(e.evaluation ? { evaluation: e.evaluation } : {}),
       ...(e.autoHold ? { autoHold: e.autoHold } : {}),
       ...(e.heavy ? { heavy: true } : {}),
     };
   });
-  return `${JSON.stringify(rows, null, 2)}\n`;
+  return `${escapeHiddenJson(JSON.stringify(rows, null, 2))}\n`;
 }

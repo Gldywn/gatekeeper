@@ -5,6 +5,7 @@ process.env.TZ = "UTC";
 import { describe, expect, it, vi } from "vitest";
 import { AUTO_POLICY } from "../sql/auto";
 import { textSchema } from "../sql/output";
+import { visibleControls } from "../sql/sanitize";
 import type { ActivityEntry } from "../types";
 import {
   activityCsv,
@@ -111,7 +112,7 @@ describe("render/activity", () => {
     expect(activityMarkdownDays([approved], "", flags)).toContain("- Day: 2026-01-01\n");
   });
 
-  it("renders a session-day CSV export: BOM, session_id first, flattened SQL", () => {
+  it("renders a session-day CSV export: BOM, session_id first, the SQL as written", () => {
     const flags = new Map([["q_ab12", ["PII"]]]);
     expect(activityCsv([approved, rejected], flags)).toBe(
       "﻿session_id,timestamp,status,latency_ms,intent,flags,heavy,request_id,rows_returned,rows_changed,reason,error,sql\r\n" +
@@ -203,7 +204,7 @@ describe("render/activity", () => {
     expect(md).toContain("````sql\nSELECT `a```b` FROM t\n````");
   });
 
-  it("surfaces bidi controls as visible markers in the Markdown and JSON exports", () => {
+  it("surfaces bidi controls as visible markers in the Markdown export", () => {
     const rlo = String.fromCodePoint(0x202e);
     const trojan: ActivityEntry = {
       ...approved,
@@ -213,9 +214,30 @@ describe("render/activity", () => {
     const md = activityMarkdownDays([trojan], "prod", new Map());
     expect(md).not.toContain(rlo);
     expect(md).toContain("[U+202E]");
-    const json = JSON.parse(activityJson([trojan]));
-    expect(json[0].sql).not.toContain(rlo);
-    expect(json[0].sql).toContain("[U+202E]");
+  });
+
+  // PostgreSQL reads "t" followed by a no-break space as another table's name: trimming the
+  // statement first would drop the space the marker has to show. The JSON export is the record
+  // of what ran: it keeps the text exactly, where a marker could not tell U+00A0 from "[U+00A0]".
+  it("marks a hidden character at either end for reading, and keeps it exactly in JSON", () => {
+    const sql = "\ufeffDELETE FROM t\u00a0\n";
+    const edges: ActivityEntry = { ...approved, id: "q_edges", sql };
+    const shown = "[U+FEFF]DELETE FROM t[U+00A0]";
+    expect(activityMarkdownDays([edges], "prod", new Map())).toContain(
+      `\`\`\`sql\n${shown}\n\`\`\``,
+    );
+    expect(activityCsv([edges]).split("\r\n")[1]).toContain(`,${shown}`);
+    const typed: ActivityEntry = { ...approved, id: "q_typed", sql: "DELETE FROM t[U+00A0]" };
+    expect(JSON.parse(activityJson([edges, typed])).map((r: { sql: string }) => r.sql)).toEqual([
+      "DELETE FROM t[U+00A0]",
+      sql,
+    ]);
+    // Read as a file, it shows no hidden character either: each is written as its JSON escape.
+    const trojan = `SELECT 1 -- ${String.fromCodePoint(0x202e, 0xe0041, 0x85)}evil`;
+    const file = activityJson([{ ...approved, id: "q_rlo", sql: trojan }]);
+    expect(file).toContain("-- \\u202e\\udb40\\udc41\\u0085evil");
+    expect(visibleControls(file)).toBe(file);
+    expect(JSON.parse(file)[0].sql).toBe(trojan);
   });
 
   it("quotes and neutralises CSV fields that could break a spreadsheet", () => {
@@ -227,9 +249,33 @@ describe("render/activity", () => {
       rowCount: 1,
     };
     const csv = activityCsv([tricky]);
-    // Formula-guarded intent, and the SQL flattened + RFC-4180 quoted (doubled quote).
+    // Formula-guarded intent, and the SQL with its line breaks, RFC-4180 quoted (doubled quote).
     expect(csv).toContain(",'=SUM(A1:A2),");
-    expect(csv).toContain('"SELECT a, b FROM t WHERE c = \'x""y\'"');
+    expect(csv).toContain('"SELECT a,\n  b FROM t WHERE c = \'x""y\'"');
+  });
+
+  // Flattened, a -- comment would run on over the next line: the export would read as a DROP
+  // commented out, where the statement ran it.
+  it("keeps the SQL's line breaks in the CSV export", () => {
+    const sql = "SELECT 1 -- note\nDROP TABLE t";
+    const csv = activityCsv([{ ...approved, id: "q_drop", sql }]);
+    expect(csv.endsWith(`,"${sql}"\r\n`)).toBe(true);
+  });
+
+  // The exports read by people show the SQL as the card does: a run of blank lines as one marked
+  // line, so padding cannot push what runs out of view, and a lone CR, where PostgreSQL ends a
+  // -- comment, as a line break every viewer draws.
+  it("folds blank runs and breaks lone CRs in the CSV and Markdown exports", () => {
+    const padded = { ...approved, id: "q_pad", sql: `SELECT 1;${"\n".repeat(41)}DELETE FROM t;` };
+    const lone = { ...approved, id: "q_cr", sql: "DELETE FROM t WHERE id = 1 -- note\r OR true" };
+    const csv = activityCsv([padded, lone]);
+    expect(csv).toContain('"SELECT 1;\n[40 blank lines]\nDELETE FROM t;"');
+    expect(csv).toContain('"DELETE FROM t WHERE id = 1 -- note\r\n OR true"');
+    const md = activityMarkdownDays([padded, lone], "prod", new Map());
+    expect(md).toContain("```sql\nSELECT 1;\n[40 blank lines]\nDELETE FROM t;\n```");
+    expect(md).toContain("```sql\nDELETE FROM t WHERE id = 1 -- note\r\n OR true\n```");
+    // The JSON export stays the exact text.
+    expect(JSON.parse(activityJson([lone]))[0].sql).toBe(lone.sql);
   });
 
   it("names what an approved write affected, and says Completed when no count is known", () => {

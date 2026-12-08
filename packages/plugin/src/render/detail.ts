@@ -1,5 +1,12 @@
 import { canEncrypt } from "../archive-availability";
-import { capitalize, escapeHtml, formatCount, previewSql, sessionDisplayName } from "../html";
+import {
+  capitalize,
+  escapeHtml,
+  escapeName,
+  formatCount,
+  previewSql,
+  sessionDisplayName,
+} from "../html";
 import {
   agentBadge,
   checkIcon,
@@ -215,7 +222,7 @@ function resultHtml(
   }
   const receipt = statementReceipt(item.sql, databaseType);
   const head = receipt
-    ? `<code class="kw">${receipt.op}</code> on ${receipt.tables.map((t) => `<code class="name">${escapeHtml(t)}</code>`).join(", ")} completed`
+    ? `<code class="kw">${receipt.op}</code> on ${receipt.tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ")} completed`
     : "Query completed";
   const r = item.result;
   const parts: string[] = [];

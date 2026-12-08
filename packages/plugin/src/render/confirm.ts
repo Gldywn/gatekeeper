@@ -1,4 +1,4 @@
-import { escapeHtml, withSqlKeywords } from "../html";
+import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { takeOver } from "../modal";
 import { tokenize } from "../sql/format";
 import type { SchemaContext } from "../sql/schema";
@@ -224,9 +224,10 @@ const RUN_VERBS: Record<string, string> = {
   TRUNCATE: "empties",
 };
 
-// An upsert's INSERT may change an existing row instead of adding one. Read on its words only:
-// a comment between the keywords cannot hide it, nor a string fake it.
-const UPSERT = /\bon conflict\b.*\bdo update\b|\bon duplicate key update\b/i;
+// An upsert's INSERT may change an existing row instead of adding one. Read on the rough
+// tokenizer's words: an ordinary comment or string cannot hide or fake it, but a quoting it does
+// not know ($$'$$, MySQL's # comment) can. A name may hold a line separator: hence the s flag.
+const UPSERT = /\bon conflict\b.*\bdo update\b|\bon duplicate key update\b/is;
 const words = (sql: string) =>
   tokenize(sql)
     .filter((t) => t.t === "word")
@@ -244,7 +245,7 @@ export function runSentence(
 ): string {
   const key = op === "INSERT" && UPSERT.test(words(sql)) ? "UPSERT" : op;
   const verb = key && tables.length ? RUN_VERBS[key] : undefined;
-  const names = tables.map((t) => `<code class="name">${escapeHtml(t)}</code>`).join(", ");
+  const names = tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ");
   return verb
     ? `It ${verb} ${names} on ${database}, once, when you confirm.`
     : `It ${destructive ? "runs" : "changes data"} on ${database}, once, when you confirm.`;

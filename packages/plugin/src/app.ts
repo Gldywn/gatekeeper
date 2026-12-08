@@ -482,7 +482,7 @@ export class Gatekeeper {
         "#confirm [data-copy-sql]",
       );
       if (copyInConfirm) {
-        this.copySql(copyInConfirm);
+        void this.copySql(copyInConfirm);
         return;
       }
       if ((e.target as HTMLElement).closest("[data-auto-settings]")) {
@@ -1815,7 +1815,7 @@ export class Gatekeeper {
     const target = e.target as HTMLElement;
     const copy = target.closest<HTMLElement>("[data-copy-sql]");
     if (copy) {
-      this.copySql(copy);
+      void this.copySql(copy);
       return;
     }
     const opt = target.closest<HTMLElement>("[data-flyout-action]");
@@ -4456,12 +4456,18 @@ export class Gatekeeper {
     }
   }
 
-  private copySql(el: HTMLElement): void {
+  // The check says the statement is on the clipboard, so it waits for the write: after a refused
+  // one, the reviewer would paste the statement copied before.
+  private async copySql(el: HTMLElement): Promise<void> {
     const sql = el.dataset.copySql;
     if (!sql) {
       return;
     }
-    void host.clipboard.writeText({ text: sql });
+    try {
+      await host.clipboard.writeText({ text: JSON.parse(sql) });
+    } catch {
+      return;
+    }
     el.classList.add("copied");
     el.innerHTML = checkIcon;
     window.setTimeout(() => {

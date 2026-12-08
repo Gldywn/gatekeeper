@@ -28,7 +28,7 @@ describe("render/confirm", () => {
     expect(html).toContain('<pre class="sql confirm-sql">');
     expect(html).toContain('<code class="sql-body">');
     expect(html).toContain(
-      '<button class="copy-sql" type="button" data-copy-sql="DELETE FROM audit.users WHERE email = \'jane@acme.io\'" aria-label="Copy SQL">',
+      '<button class="copy-sql" type="button" data-copy-sql="&quot;DELETE FROM audit.users WHERE email = \'jane@acme.io\'&quot;" aria-label="Copy SQL">',
     );
     // Same marks as the card; the value the agent wrote stays an ordinary literal.
     expect(html).toContain('<span class="kw">DELETE</span>');
@@ -147,6 +147,16 @@ describe("runSentence", () => {
     expect(say("INSERT INTO firms (n) VALUES ('on conflict do update')")).toContain(
       "It adds rows to",
     );
+    // A name beyond ASCII is one word, as the engine reads it: PostgreSQL reads one table name
+    // here, no ON CONFLICT clause.
+    expect(say("INSERT INTO t (a) SELECT x FROM u·ON·CONFLICT·DO·UPDATE")).toContain(
+      "It adds rows to",
+    );
+    for (const sep of ["\u2028", "\u2029"]) {
+      expect(
+        say(`INSERT INTO firms (a${sep}b) VALUES (1) ON CONFLICT (a${sep}b) DO UPDATE SET n = 2`),
+      ).toContain("It adds or changes rows of");
+    }
   });
 
   it("puts the sentence and the tables in place of the body, before the SQL", () => {

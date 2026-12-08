@@ -1,4 +1,4 @@
-import { capitalize, clock, escapeHtml, escapeSql, relAge } from "../html";
+import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
 import {
   checkIcon,
   clockIcon,
@@ -91,22 +91,25 @@ export function cardGate(
 
 // A statement no parser read stays uncoloured: the colouring's tokenizer would colour a statement
 // after '\' as part of a string. Only an engine's own scanner may lay one out, so a value cannot
-// change; without one, a statement shows as written.
+// change; without one, a statement shows as written. So does one holding a hidden character: a
+// marker's brackets would split the name it sits in, and the colouring would find a keyword there.
 export function sqlBody(
   sql: string,
   verbatim: boolean,
   databaseType: string | undefined,
   marks?: SchemaContext | null,
 ): string {
+  const hidden = visibleControls(sql) !== sql;
   const scan = verbatim || !databaseType ? null : engineFor(databaseType).scan;
-  const shown = (scan && formatSql(sql, scan)) ?? asWritten(sql, scan);
-  const html = verbatim ? escapeSql(shown) : highlight(shown, marks?.pii, marks?.client);
+  const shown = (scan && !hidden ? formatSql(sql, scan) : null) ?? asWritten(sql, scan);
+  const html = verbatim || hidden ? escapeSql(shown) : highlight(shown, marks?.pii, marks?.client);
   // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
   // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
 }
 
-// The one SQL block of the card, the detail and the run confirm: Copy SQL takes the text as sent.
+// The one SQL block of the card, the detail and the run confirm: Copy SQL takes the text as sent,
+// hidden characters included. It travels as JSON, as an attribute turns U+0000 into U+FFFD.
 export function sqlBlockHtml(
   sql: string,
   verbatim: boolean,
@@ -115,7 +118,7 @@ export function sqlBlockHtml(
   { pre = "sql", bodyId }: { pre?: string; bodyId?: string } = {},
 ): string {
   const id = bodyId ? ` id="${bodyId}"` : "";
-  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeSql(visibleControls(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, databaseType, marks)}</code></pre>`;
+  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(JSON.stringify(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, databaseType, marks)}</code></pre>`;
 }
 
 // Runs of blank lines are marked only where the engine's scanner proves them between tokens, so a
@@ -138,7 +141,7 @@ function asWritten(sql: string, scan: Scan | null): string {
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push
 // what runs out of the visible box. A single blank line and a final line break stay as written,
 // and every line keeps its own break: CRLF, LF, or a lone CR, which sqlBody shows as a break.
-function markBlankRuns(text: string): string {
+export function markBlankRuns(text: string): string {
   // Lines at even indexes, each followed by its break.
   const parts = text.split(/(\r\n?|\n)/);
   if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
@@ -329,8 +332,8 @@ export function accessMatrix(
   const name = (t: string, k: number) => {
     const rows = load ? estimateFor(t, load.result) : undefined;
     return rows === undefined || !load
-      ? escapeHtml(t)
-      : estimateTip(escapeHtml(t), t, rows, `est-${load.id}-${k}`);
+      ? escapeName(t)
+      : estimateTip(escapeName(t), t, rows, `est-${load.id}-${k}`);
   };
   const rows = [...roles]
     .map(
@@ -368,7 +371,7 @@ export function sensitiveLegend(schema: SchemaContext | null | undefined, id: st
       .filter(([, , items]) => items.length > 0)
       .map(
         ([k, label, items]) =>
-          `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeHtml).join(", ")}</span></span>`,
+          `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
       )
       .join("")
   );
@@ -479,8 +482,8 @@ function estimateTip(inner: string, ref: string, rows: number, tipId: string): s
 
 function segmentHtml(s: Segment, view: LoadView, tipId: () => string, withTips: boolean): string {
   if (typeof s === "string") return escapeHtml(s);
-  if (s.kw) return `<code class="kw">${escapeHtml(s.code)}</code>`;
-  const name = `<code class="name">${escapeHtml(s.code)}</code>`;
+  if (s.kw) return `<code class="kw">${escapeName(s.code)}</code>`;
+  const name = `<code class="name">${escapeName(s.code)}</code>`;
   const rows = withTips && s.ref ? estimateFor(s.ref, view.result) : undefined;
   return rows === undefined || !s.ref ? name : estimateTip(name, s.ref, rows, tipId());
 }

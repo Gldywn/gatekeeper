@@ -388,6 +388,20 @@ scanner everywhere, values included, since nothing there tells a value from a ga
 decision, 2026-12-07). A statement no parser read keeps its own rule (uncoloured, every run
 marked; see the unread statement above), since its tokens are not known.
 
+**Hidden characters** show as a marker, `[U+00A0]`: every control but tab, LF and CR, every Unicode
+space separator but U+0020, the line and paragraph separators, and every default-ignorable code
+point, by Unicode property, values included. A short list adds what draws nothing or a blank with
+neither property: U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4 and U+1D159. A statement
+holding one shows as written, never laid out or coloured, as a statement no parser read does: the
+marker's own brackets would split the name it sits in, and the colouring would find a keyword
+there. The names the panel takes from the SQL (the table matrix, the legend, the load notes, the
+run confirm, the receipt) show the same markers, and so do the SQL of the Markdown and CSV
+exports, which also fold every run of two or more blank lines, values included, and break lines at a lone CR. The
+colouring reads every other character beyond ASCII as part of a name, as
+PostgreSQL, MySQL and SQLite do, and only ASCII whitespace as a gap. The markers are for reading
+only: Copy SQL and the JSON export carry the statement exactly as it runs, hidden characters
+included, the JSON writing each as its `\u` escape (operator decisions, 2026-12-07).
+
 ## Empty states
 
 An empty list draws the honeycomb under a plain title ("Queue is empty", "Audit Trail is

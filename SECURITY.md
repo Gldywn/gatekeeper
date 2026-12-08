@@ -128,10 +128,40 @@ when either the parser or the text check sees more than one statement. A human m
 confirm it, even when the comment only holds a hint such as `/*!40001 SQL_NO_CACHE */`.
 
 **Trojan-source text.** Unicode bidirectional overrides and other invisible formatting
-characters can make submitted SQL render in an order the reviewer never approved. The
-plugin surfaces every such character as a visible `[U+XXXX]` marker in the card, the Audit
-Trail, and every export, so the human sees exactly what was submitted. The executed SQL is
-never altered by this display step.
+characters can make submitted SQL render in an order the reviewer never approved, and a
+non-ASCII space reads as a gap where PostgreSQL reads part of a name. The plugin shows as a
+visible `[U+XXXX]` marker every control but tab, LF and CR, every Unicode space separator but
+U+0020, the line and paragraph separators and every default-ignorable code point (by Unicode
+property), plus a short list of characters that draw nothing or a blank with neither property
+(U+2800, U+FFF9 to U+FFFC, U+13430 to U+13442, U+16FE4, U+1D159). It does so in the card, the
+detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
+taken from the SQL. In the SQL block a statement holding one is shown as written, never reflowed
+or coloured. The Markdown and CSV exports fold every run of two or more blank lines into one marked line,
+values included, and break the line at a lone carriage return. Outside quotes and comments, the colouring reads every other
+character beyond ASCII as part of a bare name, as PostgreSQL, MySQL and SQLite do, so a keyword
+glued to one is not coloured. Copy SQL carries the statement exactly as it runs. So does the JSON
+export once parsed, each hidden character written as its `\u` escape so the file shows none. A
+tool that renders the decoded value may show them again. The executed SQL is never altered by this
+display step.
+
+Known limits. The rule covers these characters, not every glyph a font may draw blank or alike.
+Right-to-left letters, with no control character at all, can still reorder the values drawn
+around them, such as the arguments of a function call. A marker is plain text: the same text
+typed into a value or a quoted name reads the same, so two distinct names can look identical on
+screen. The colouring cuts tokens with a rough tokenizer, not each engine's own scanner: inside
+a PostgreSQL dollar-quoted value or nested comment, a MySQL `#` comment, or a SQL Server name
+holding `@` or in brackets, it can colour a word as a keyword the engine never reads there, or
+draw code that runs as a string or a comment. The one-line title of a decided request with no
+intent flattens the SQL's line breaks. Its SQL block keeps them. None of these changes how the
+statement is classified, and Copy SQL hands over the real text.
+
+Known limit: session settings. In the Beekeeper plugin, approved statements run on Beekeeper's
+own connections, which it reuses from one statement to the next. A statement approved
+earlier can change a session setting, and that setting can change how the database reads the
+statements approved after it on the same connection. Gatekeeper reads each statement on its own
+and does not follow such changes. Treat a statement that changes a session setting with care.
+The reference executor (`packages/executor`), which the shipped plugin does not use, runs each
+statement on a new session and is not affected. No fix is planned in the plugin.
 
 ## Stopping a running query
 
@@ -407,8 +437,9 @@ reach, and every tool answers `ISOLATED`.
   returns states only, and the server audit log stores a SQL *digest*, not the text.
 - The **human-only** Audit Trail in the plugin (served host-side, under the same auth and
   connection scoping) does show the raw SQL, because it is the operator's own review view.
-  Its Markdown, CSV, and JSON exports carry the SQL with formula-injection and
-  trojan-source guards applied, and never include result rows.
+  Its Markdown, CSV, and JSON exports carry the SQL with trojan-source guards applied (markers
+  in Markdown and CSV, `\u` escapes in JSON), the CSV with formula-injection guards too, and
+  never include result rows.
 - Its PII and Client flags never query the connected database. Flags computed now describe
   what the statement returns to the agent, never a column it only filters on or a value it
   carries. A JSON key the grammar shows being read anywhere in the statement (an operator such
