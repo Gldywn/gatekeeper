@@ -26,6 +26,17 @@ jobs:
           # The token is useless after checkout; don't leave it in .git/config while
           # test code runs.
           persist-credentials: false
+      # The MCP Registry compares the published npm version's mcpName with server.json, and an
+      # npm version cannot be republished, so a mismatch has to fail here, before the release.
+      # Also catches a Release PR that bumped the packages but not server.json.
+      - name: Check server.json matches the server package
+        run: |
+          jq -e --slurpfile pkg packages/server/package.json '
+            .name == $pkg[0].mcpName
+            and .packages[0].identifier == $pkg[0].name
+            and .version == $pkg[0].version
+            and .packages[0].version == $pkg[0].version' server.json > /dev/null \
+            || { echo "::error::server.json disagrees with packages/server/package.json on mcpName, name or version."; exit 1; }
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:

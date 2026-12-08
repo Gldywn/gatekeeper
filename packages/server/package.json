@@ -1,6 +1,7 @@
 {
   "name": "@gldywn/gatekeeper-mcp-server",
   "version": "1.1.0",
+  "mcpName": "io.github.Gldywn/gatekeeper",
   "type": "module",
   "description": "Gatekeeper's MCP server, the database harness for AI agents. Stop gambling with your production database.",
   "keywords": [

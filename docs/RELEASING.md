@@ -1,7 +1,7 @@
 # Releasing
 
 How a commit on `main` becomes an installable Gatekeeper: a plugin in the Beekeeper Studio
-plugin manager, a server on npm, and a skill on `skills.sh`.
+plugin manager, a server on npm listed on the MCP Registry, and a skill on `skills.sh`.
 
 ## One version for the whole repo
 
@@ -19,8 +19,8 @@ skills are versioned together under a single version and tag, not per package. T
   the next plugin release. One release per version removes the failure mode entirely.
 
 `release-please` owns every version number. Do not hand-edit versions: the config bumps
-the root `package.json`, all three package manifests, `packages/plugin/manifest.json`
-and the version in each `skills/*/SKILL.md` frontmatter
+the root `package.json`, all three package manifests, `packages/plugin/manifest.json`,
+both versions in `server.json` and the version in each `skills/*/SKILL.md` frontmatter
 from one source of truth.
 
 ## The pipeline
@@ -49,6 +49,10 @@ from one source of truth.
                                                              │ human approves with 2FA
                                               ┌──────────────▼───────────────────┐
                                               │ npm stage approve ──► public     │
+                                              └──────────────┬───────────────────┘
+                                                             │ human runs publish-registry.yml
+                                              ┌──────────────▼───────────────────┐
+                                              │ server.json ──► MCP Registry     │
                                               └──────────────────────────────────┘
 ```
 
@@ -88,12 +92,20 @@ These need a human with account access. None of them are in the repo.
       and can be deleted once a release has validated this path end to end.
 - [x] **Allow GitHub Actions to create pull requests** (Settings -> Actions -> General), or
       release-please cannot open its Release PR.
+- [x] **MCP Registry: nothing to configure.** It grants `io.github.Gldywn/*` to the GitHub
+      OIDC token of any workflow run in any repository owned by `Gldywn`, whatever the
+      workflow or branch. So `id-token: write` belongs only on the jobs that need it.
+- [ ] **Claim the Glama listing.** `glama.json` names `Gldywn` as maintainer. Signed in to
+      glama.ai with that GitHub account, run the server's Claim ownership flow, and again
+      after any change to the file.
 
 ## Cutting a release
 
 1. Land conventional commits on `main` (`feat:` bumps the minor while below 1.0.0, `fix:`
    the patch, `feat!:`/`BREAKING CHANGE` the major once past 1.0.0).
-2. release-please opens or updates a Release PR. Review the version and CHANGELOG, merge it.
+2. release-please opens or updates a Release PR. Its `ci` run waits for a maintainer's
+   approval: approve it. Review the version and CHANGELOG, and merge once `ci` passes. It
+   also fails when `server.json` does not carry the new version.
 3. `release-please.yml` creates the **draft** release and immediately runs
    `release-plugin.yml`, which typechecks, builds, tests, and attaches:
    - `manifest.json` (loose, named exactly that)
@@ -109,10 +121,14 @@ These need a human with account access. None of them are in the repo.
    workflow is done: from the moment of Publish, every plugin that starts shows the
    release as available, and Beekeeper's plugin manager can install the new plugin while
    npm cannot serve the matching server yet.
-7. Verify (below).
+7. Run `publish-registry.yml` (Actions -> publish-registry -> Run workflow) with the release
+   tag. It checks that npm serves the version and that `server.json` carries it, then
+   publishes `server.json` to the MCP Registry. It cannot run before step 6: the registry
+   reads `mcpName` from the npm version it lists.
+8. Verify (below).
 
-If a step needs a retry, both workflows have a `workflow_dispatch` entry point that takes
-the release tag. Re-running the publish is the way back from a failed or rejected staging,
+If a step needs a retry, the release workflows have a `workflow_dispatch` entry point that
+takes the release tag. Re-running the publish is the way back from a failed or rejected staging,
 since the `release: published` event fires only once.
 
 ### Forcing a version when nothing bumped
@@ -151,6 +167,11 @@ gh release download v0.1.0 --pattern manifest.json --output - | jq '{id, version
 # has been approved: before that, npm has nothing to resolve.
 npx -y @gldywn/gatekeeper-mcp-server@0.1.0 < /dev/null
 #   expect: "[gatekeeper] broker on http://127.0.0.1:9999" then a clean exit
+
+# The MCP Registry listing. `search` matches substrings, so check the exact name.
+curl -s "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Gldywn/gatekeeper&version=0.1.0" \
+  | jq '.servers[].server | {name, version}'
+#   expect: {"name": "io.github.Gldywn/gatekeeper", "version": "0.1.0"}
 ```
 
 Once the plugin is installed from the release, Settings > Version shows the release version
