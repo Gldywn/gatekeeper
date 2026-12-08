@@ -16,10 +16,10 @@ on:
         required: true
         type: string
 
+# Least privilege: only the `stage` job can request an OIDC token. The jobs that run project
+# code or its dependencies never hold one.
 permissions:
   contents: read
-  # Required for npm provenance, and for npm trusted publishing if it is configured.
-  id-token: write
 
 jobs:
   # The notification helper is a signed macOS .app, so it cannot be produced on the
@@ -54,10 +54,11 @@ jobs:
           path: packages/server/notifier.noindex
           retention-days: 1
 
-  publish:
+  # Installs, builds, tests and packs the server. Its only output is the checked tarball.
+  package:
     needs: notifier
     runs-on: ubuntu-latest
-    # Job-wide so any rebuild during packing also stamps dist/build.json as this release.
+    # Job-wide so every build in this job stamps dist/build.json as this release.
     env:
       GATEKEEPER_RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
     steps:
@@ -74,11 +75,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          registry-url: https://registry.npmjs.org
 
       - run: pnpm install --frozen-lockfile
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: notifier
           path: packages/server/notifier.noindex
@@ -105,8 +105,8 @@ jobs:
 
       # pnpm strips the execute bit from anything outside `bin` unless publishConfig names
       # it, and npm's installer honours the stored mode, so a mistake here would ship a
-      # helper that can never run. After the build, so this packs the same tree as publish.
-      - name: Check the packed tarball keeps the execute bit
+      # helper that can never run. After the build, so this packs the tree that ships.
+      - name: Pack and check the tarball
         working-directory: packages/server
         run: |
           tarball="$(pnpm pack --pack-destination "$RUNNER_TEMP" | tail -n 1)"
@@ -115,15 +115,74 @@ jobs:
           case "$mode" in *x*) ;; *) echo "::error::execute bit stripped by pack"; exit 1 ;; esac
           tar -xOf "$tarball" package/dist/build.json | jq -e 'has("dev") | not' \
             || { echo "::error::dist/build.json is not stamped as a release"; exit 1; }
+          mv "$tarball" "$RUNNER_TEMP/server.tgz"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: server-tarball
+          path: ${{ runner.temp }}/server.tgz
+          retention-days: 1
+
+  # The only job that can request an OIDC token. It runs no project code and installs no
+  # project dependency: it publishes the tarball from `package` and nothing else.
+  stage:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm trusted publishing (no token) and provenance.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
       # Staged publishing needs npm 11.15.0+; Node 24's bundled npm can be older. Pinned
-      # exact, like every other dependency; bump it deliberately.
+      # exact, like every other dependency; bump it deliberately. Installed before the
+      # tarball is downloaded, with no install script.
       - name: Ensure npm supports staged publishing
-        run: npm install -g npm@11.15.0
+        run: npm install -g npm@11.15.0 --ignore-scripts
 
-      # Stage over OIDC trusted publishing (id-token above), no token: nothing goes public
-      # until a maintainer runs `npm stage approve` (or npmjs.com) with 2FA. pnpm 11's OIDC
-      # exchange 404s (pnpm/pnpm#11513), so npm.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: server-tarball
+          path: ${{ runner.temp }}/artifact
+
+      # npm applies the manifest's publishConfig (registry, proxy, TLS settings) before the
+      # OIDC exchange, and this tarball comes from a job that ran third-party code. So it is
+      # unpacked once, checked, and npm publishes a repack of exactly that tree. GNU tar here
+      # and npm's own tar must read that tree the same way, so only a small plain tree
+      # passes: directories and single-link files with portable names, no hidden entry (npm
+      # reads git metadata from a package root), a size that cannot fill the disk while npm
+      # unpacks it, and a package.json holding one JSON document. ci.yml checks the same
+      # publishConfig keys on pull requests.
+      - name: Check the package manifest
+        env:
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          tar -xzf "$RUNNER_TEMP/artifact/server.tgz" -C "$RUNNER_TEMP/package" --strip-components=1
+          size_kb="$(du -sck --apparent-size "$RUNNER_TEMP/artifact" "$RUNNER_TEMP/package" \
+            | tail -n 1 | cut -f1)"
+          entries="$(find "$RUNNER_TEMP/package" | wc -l)"
+          [ "$size_kb" -lt 51200 ] && [ "$entries" -lt 1000 ] \
+            || { echo "::error::the tarball is larger than a server release can be"; exit 1; }
+          unexpected="$(LC_ALL=C find "$RUNNER_TEMP/package" \( ! -type f ! -type d \) \
+            -o \( -type f -links +1 \) -o -name '.*' -o -name '*[!A-Za-z0-9._-]*')"
+          [ -z "$unexpected" ] \
+            || { echo "::error::the tarball holds links, special files or unexpected names"; exit 1; }
+          jq -e -s --arg version "${TAG#v}" 'length == 1 and (.[0]
+            | .name == "@gldywn/gatekeeper-mcp-server"
+            and .version == $version
+            and ((.publishConfig // {}) | keys - ["access", "executableFiles"] | length == 0))' \
+            "$RUNNER_TEMP/package/package.json" \
+            || { echo "::error::the packed manifest does not match this release"; exit 1; }
+          tar -czf "$RUNNER_TEMP/server.tgz" -C "$RUNNER_TEMP" package
+
+      # Stage over OIDC trusted publishing, no token: nothing goes public until a maintainer
+      # runs `npm stage approve` (or npmjs.com) with 2FA. pnpm 11's OIDC exchange 404s
+      # (pnpm/pnpm#11513), so npm. A tarball input runs no lifecycle script.
       - name: Stage the npm publish (awaits human 2FA approval)
-        working-directory: packages/server
-        run: npm stage publish --access public --provenance
+        run: npm stage publish "$RUNNER_TEMP/server.tgz" --access public --provenance
