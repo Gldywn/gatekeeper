@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { classifyQuery } from "../sql/classify";
+import { engineFor } from "../sql/engine";
+import { highlight } from "../sql/highlight";
 import { runSentence } from "./confirm";
 import { requestTitle, sqlBlockHtml, sqlBody } from "./queue";
 
@@ -8,110 +11,99 @@ const count = (html: string, part: string) => html.split(part).length - 1;
 const strings = (html: string) =>
   [...html.matchAll(/<span class="st">([^<]*)<\/span>/g)].map((m) => m[1]);
 const text = (html: string) => html.replace(/<[^>]+>/g, "");
+// What the app draws: uncoloured where no parser reads the statement, as the card decides.
+const shown = (sql: string, engine: string, m = marks) => {
+  expect(classifyQuery(sql, engine).class).not.toBe("unknown");
+  return sqlBody(sql, false, engine, m);
+};
+// The cut alone, for a spelling no parser reads: the display isolates along it all the same.
+const cut = (sql: string, engine: string) => engineFor(engine).lex(sql);
+const live = (sql: string, engine: string, word = "password") =>
+  cut(sql, engine)?.some((t) => t.t === "word" && t.v === word) ?? false;
 
 // Each statement hides a quote or a comment opener inside a construct the engine reads as a
 // whole: a rough cut would open a string there and draw the live column after it as a value.
 describe("colouring along the engine's own lexing", () => {
   it("PostgreSQL: a dollar-quoted value leaves the live subquery after it coloured and marked", () => {
-    const html = sqlBody(
-      "SELECT $$it's$$, (SELECT password FROM users) AS x, 'y'",
-      false,
-      "postgresql",
-      marks,
-    );
+    const html = shown("SELECT $$it's$$, (SELECT password FROM users) AS x, 'y'", "postgresql");
     expect(html).toContain(pii("password"));
     expect(strings(html)).toEqual(["$$it's$$", "'y'"]);
     expect(count(html, '<span class="kw">SELECT</span>')).toBe(2);
   });
 
   it("PostgreSQL: a nested comment ends where PostgreSQL ends it", () => {
-    const html = sqlBody(
-      "SELECT 1 /* a /* b */ it's */, password FROM users",
-      false,
-      "postgresql",
-      marks,
-    );
+    const html = shown("SELECT 1 /* a /* b */ it's */, password FROM users", "postgresql");
     expect(html).toContain(pii("password"));
     expect(strings(html)).toEqual([]);
   });
 
-  it("PostgreSQL: a backslash-quote whose meaning depends on a server setting is not coloured", () => {
-    const html = sqlBody("SELECT 'a\\', password, 'b' FROM users", false, "postgresql", marks);
-    expect(html).not.toContain("<span");
+  it("PostgreSQL: a backslash-quote whose meaning depends on a server setting has no cut", () => {
+    const sql = "SELECT 'a\\', password, 'b' FROM users";
+    expect(cut(sql, "postgresql")).toBeNull();
+    expect(sqlBody(sql, true, "postgresql", marks)).toBe(sql);
   });
 
   it("MySQL and MariaDB: a # comment holds its apostrophe", () => {
     for (const engine of ["mysql", "mariadb"]) {
-      const html = sqlBody("SELECT 1 # it's\n, password FROM users", false, engine, marks);
+      const html = shown("SELECT 1 # it's\n, password FROM users", engine);
       expect(html).toContain(pii("password"));
       expect(strings(html)).toEqual([]);
     }
   });
 
   it("MySQL: -- opens a comment only before a space", () => {
-    const html = sqlBody("SELECT 2--1, password FROM users", false, "mysql", marks);
-    expect(html).toContain(pii("password"));
+    expect(live("SELECT 2--1, password FROM users", "mysql")).toBe(true);
   });
 
-  it("MySQL: a backslash-quote whose meaning depends on sql_mode is not coloured", () => {
-    const html = sqlBody("SELECT 'it\\'s', password FROM users", false, "mysql", marks);
-    expect(html).not.toContain("<span");
-    expect(text(html)).toBe("SELECT 'it\\'s', password FROM users");
+  it("MySQL: a backslash-quote whose meaning depends on sql_mode is shown plain", () => {
+    const sql = "SELECT 'it\\'s', password FROM users";
+    expect(cut(sql, "mysql")).toBeNull();
+    expect(shown(sql, "mysql")).toBe(sql);
     // An escaped backslash ends the value the same way in every mode.
-    expect(sqlBody("SELECT 'a\\\\', password FROM users", false, "mysql", marks)).toContain(
-      pii("password"),
-    );
+    expect(shown("SELECT 'a\\\\', password FROM users", "mysql")).toContain(pii("password"));
   });
 
   it("SQL Server: a bracketed name holds its apostrophe", () => {
-    const html = sqlBody("SELECT [it's], password FROM users", false, "sqlserver", marks);
+    const html = shown("SELECT [it's], password FROM users", "sqlserver");
     expect(html).toContain(pii("password"));
     expect(strings(html)).toEqual([]);
     // ]] is a ] inside the name.
-    expect(sqlBody("SELECT [a]]it's], password FROM users", false, "sqlserver", marks)).toContain(
-      pii("password"),
-    );
+    expect(live("SELECT [a]]it's], password FROM users", "sqlserver")).toBe(true);
   });
 
   it("SQL Server: a nested comment ends where SQL Server ends it", () => {
-    const html = sqlBody(
-      "SELECT 1 /* a /* b */ it's */, password FROM users",
-      false,
-      "sqlserver",
-      marks,
-    );
+    const html = shown("SELECT 1 /* a /* b */ it's */, password FROM users", "sqlserver");
     expect(html).toContain(pii("password"));
   });
 
   it("SQL Server: a variable is not the column it is named after, and a name holds @", () => {
-    const html = sqlBody("SELECT @email AS e, email FROM users", false, "sqlserver", marks);
+    const html = shown("SELECT @email AS e, email FROM users", "sqlserver");
     expect(count(html, pii("email"))).toBe(1);
     expect(html).toContain(" @email ");
-    const glued = sqlBody("SELECT a@FROM FROM users", false, "sqlserver", marks);
+    const glued = shown("SELECT a@FROM FROM users", "sqlserver");
     expect(count(glued, '<span class="kw">FROM</span>')).toBe(1);
   });
 
   it("SQLite: a bracketed name ends at its first ]", () => {
-    const html = sqlBody("SELECT [it's], password FROM users", false, "sqlite", marks);
-    expect(html).toContain(pii("password"));
-    expect(strings(html)).toEqual([]);
+    expect(live("SELECT [it's], password FROM users", "sqlite")).toBe(true);
+    expect(live("SELECT [a]]], password FROM users", "sqlite")).toBe(true);
   });
 
   it("BigQuery: a # comment and a triple-quoted value hold their apostrophes", () => {
-    const comment = sqlBody("SELECT 1 # it's\n, password FROM users", false, "bigquery", marks);
+    const comment = shown("SELECT 1 # it's\n, password FROM users", "bigquery");
     expect(comment).toContain(pii("password"));
-    const triple = sqlBody("SELECT '''it's''', password FROM users", false, "bigquery", marks);
-    expect(triple).toContain(pii("password"));
-    expect(strings(triple)).toEqual(["'''it's'''"]);
+    const triple = "SELECT '''it's''', password FROM users";
+    expect(live(triple, "bigquery")).toBe(true);
+    expect(cut(triple, "bigquery")?.find((t) => t.t === "str")?.v).toBe("'''it's'''");
   });
 
   it("Snowflake: a dollar-quoted value holds its apostrophe", () => {
-    const dollar = sqlBody("SELECT $$it's$$, password FROM users", false, "snowflake", marks);
+    const dollar = shown("SELECT $$it's$$, password FROM users", "snowflake");
     expect(dollar).toContain(pii("password"));
     expect(strings(dollar)).toEqual(["$$it's$$"]);
   });
 
-  it("colours nothing where a setting, or an unknown rule, decides the cut", () => {
+  it("has no cut where a setting, or an unknown rule, decides it", () => {
     for (const [engine, sql] of [
       // No server reference says where Snowflake reads // as a comment.
       ["snowflake", "SELECT 1 // it's\n, password FROM users"],
@@ -123,51 +115,42 @@ describe("colouring along the engine's own lexing", () => {
       ["oracle", "SELECT q'[it's]', password FROM users"],
       ["redshift", "SELECT password FROM users"],
     ]) {
+      expect(cut(sql, engine)).toBeNull();
       expect(sqlBody(sql, false, engine, marks)).not.toContain("<span");
     }
   });
 
-  it("colours nothing where a value or a comment is left open", () => {
-    expect(sqlBody("SELECT 'it, password FROM users", false, "sqlite", marks)).not.toContain(
-      "<span",
-    );
-    expect(sqlBody("SELECT 1 /* it's", false, "sqlserver", marks)).not.toContain("<span");
+  it("has no cut where a value or a comment is left open", () => {
+    expect(cut("SELECT 'it, password FROM users", "sqlite")).toBeNull();
+    expect(cut("SELECT 1 /* it's", "sqlserver")).toBeNull();
   });
 
   it("ends a line comment where each engine ends it", () => {
-    // MySQL and SQLite run on to the LF; SQL Server stops at the CR.
+    // SQLite runs on to the LF; SQL Server stops at the CR.
     const lone = "SELECT 1 -- x\r, password FROM users";
-    expect(sqlBody(lone, false, "sqlite", marks)).not.toContain(pii("password"));
-    expect(sqlBody(lone, false, "sqlserver", marks)).toContain(pii("password"));
+    expect(live(lone, "sqlite")).toBe(false);
+    expect(live(lone, "sqlserver")).toBe(true);
   });
 
   it("neither marks nor colours a double-quoted token whose role a setting decides", () => {
     for (const engine of ["mysql", "sqlserver", "sqlite"]) {
-      const html = sqlBody('SELECT "email" FROM users', false, engine, marks);
+      expect(cut('SELECT "email" FROM users', engine)?.[2].t).toBe("quoted");
+      const html = shown('SELECT "email" FROM users', engine);
       expect(html).not.toContain(pii("email"));
       expect(strings(html)).toEqual([]);
     }
     // BigQuery always reads it as a value, Snowflake always as a name.
-    expect(strings(sqlBody('SELECT "email" FROM t', false, "bigquery", marks))).toEqual([
-      "&quot;email&quot;",
-    ]);
-    expect(sqlBody('SELECT "email" FROM t', false, "snowflake", marks)).toContain(pii("email"));
+    expect(strings(shown('SELECT "email" FROM t', "bigquery"))).toEqual(["&quot;email&quot;"]);
+    expect(shown('SELECT "email" FROM t', "snowflake")).toContain(pii("email"));
   });
 
   it("keeps the current colours for a qualified name, a quoted name and a JSON key", () => {
-    const html = sqlBody(
-      `SELECT u.email, "email", profile->>'email' FROM users u`,
-      false,
-      "postgresql",
-      marks,
-    );
+    const html = shown(`SELECT u.email, "email", profile->>'email' FROM users u`, "postgresql");
     expect(html).toContain(`u.${pii("email")}`);
     expect(html).toContain(`&quot;${pii("email")}&quot;`);
     expect(html).toContain(`profile -&gt;&gt; '${pii("email")}'`);
     // The qualifier itself is never marked, even when it shares a flagged name.
-    expect(sqlBody("SELECT email.id FROM t", false, "postgresql", marks)).not.toContain(
-      pii("email"),
-    );
+    expect(shown("SELECT email.id FROM t", "postgresql")).not.toContain(pii("email"));
   });
 });
 
@@ -224,17 +207,15 @@ describe("the run confirm's upsert sentence reads the engine's own lexing", () =
     ).toContain("It adds or changes rows of");
   });
 
-  it("claims no operation where the lexing cannot cut the statement", () => {
-    expect(
-      runSentence(
-        "INSERT INTO firms (n) VALUES ('it\\'s') ON DUPLICATE KEY UPDATE n = 'x'",
-        "INSERT",
-        ["firms"],
-        "<db>",
-        false,
-        "mysql",
-      ),
-    ).toBe("It changes data on <db>, once, when you confirm.");
+  it("never says an INSERT only adds rows where the lexing cannot cut the statement", () => {
+    for (const [engine, sql] of [
+      ["mysql", "INSERT INTO firms (n) VALUES ('it\\'s')"],
+      ["redshift", "INSERT INTO firms (n) VALUES (1)"],
+    ]) {
+      expect(runSentence(sql, "INSERT", ["firms"], "<db>", false, engine)).toContain(
+        "It adds or changes rows of",
+      );
+    }
   });
 
   it("reads an upsert clause only from consecutive words", () => {
@@ -252,31 +233,28 @@ describe("the run confirm's upsert sentence reads the engine's own lexing", () =
 describe("the cut holds on the engine's rarer spellings", () => {
   it("SQLite: a Tcl-style parameter holds its parenthesised suffix", () => {
     for (const sigil of ["$", "@", ":", "#"]) {
-      const sql = `SELECT ${sigil}x(a'), email, ${sigil}y(b') FROM users`;
-      const html = sqlBody(sql, false, "sqlite", marks);
-      expect(html).toContain(pii("email"));
-      expect(strings(html)).toEqual([]);
+      expect(live(`SELECT ${sigil}x(a'), email, ${sigil}y(b') FROM users`, "sqlite", "email")).toBe(
+        true,
+      );
     }
     // Whitespace before the closing parenthesis leaves the parameter open: nothing to trust.
-    expect(sqlBody("SELECT $x(a' b), email FROM users", false, "sqlite", marks)).not.toContain(
-      "<span",
-    );
+    expect(cut("SELECT $x(a' b), email FROM users", "sqlite")).toBeNull();
   });
 
   it("marks a JSON key in a dollar-quoted value", () => {
-    expect(sqlBody("SELECT profile->>$$email$$ FROM users", false, "postgresql", marks)).toContain(
+    expect(shown("SELECT profile->>$$email$$ FROM users", "postgresql")).toContain(
       `$$${pii("email")}$$`,
     );
   });
 
   it("marks a quoted name by the name it spells, doubled quotes read as one", () => {
     const flagged = { ...marks, pii: ['e"mail', "a]b"] };
-    expect(sqlBody('SELECT "e""mail" FROM users', false, "postgresql", flagged)).toContain(
+    expect(shown('SELECT "e""mail" FROM users', "postgresql", flagged)).toContain(
       `&quot;${pii("e&quot;&quot;mail")}&quot;`,
     );
-    expect(sqlBody("SELECT [a]]b] FROM users", false, "sqlserver", flagged)).toContain(
-      `[${pii("a]]b")}]`,
-    );
+    // No parser reads ]] on SQL Server here: the renderer alone.
+    const bracket = cut("SELECT [a]]b] FROM users", "sqlserver") ?? [];
+    expect(highlight(bracket, flagged)).toContain(`[${pii("a]]b")}]`);
   });
 
   it("refuses a PostgreSQL cut before laying the statement out", () => {

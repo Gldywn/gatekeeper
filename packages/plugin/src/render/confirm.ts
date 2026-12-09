@@ -232,7 +232,7 @@ const RUN_VERBS: Record<string, string> = {
 
 // An upsert's INSERT may change an existing row instead of adding one. Read on the engine's own
 // cut, one token at a time, so no comment, value, quoted name or punctuation can hide, fake or
-// join the clause's words; with no cut to trust the sentence names no operation. A name may hold
+// join the clause's words. With no cut to trust, an INSERT may add or change rows. A name may hold
 // a line separator: hence the s flag.
 const UPSERT = /(?:^| )on conflict (?:.* )?do update(?: |$)|(?:^| )on duplicate key update(?: |$)/s;
 const words = (sql: string, databaseType: string) =>
@@ -253,7 +253,7 @@ export function runSentence(
   databaseType = "postgresql",
 ): string {
   const said = op === "INSERT" ? words(sql, databaseType) : "";
-  const key = said === undefined ? undefined : said && UPSERT.test(said) ? "UPSERT" : op;
+  const key = said === undefined || (said && UPSERT.test(said)) ? "UPSERT" : op;
   const verb = key && tables.length ? RUN_VERBS[key] : undefined;
   const names = tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ");
   return verb
