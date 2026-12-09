@@ -142,6 +142,15 @@ Each piece updates on its own. The plugin's Settings, under Version, shows which
   installed globally, update that package instead. Then restart
   every agent session that uses Gatekeeper. They share the broker port, and the server of an
   old session keeps answering the plugin until it exits.
+
+  With `pnpm dlx`, a new server can take a day or two to reach you. pnpm 11 and later wait
+  24 hours before they use a newly published version (`minimumReleaseAge`, 1440 minutes by
+  default), and `pnpm dlx` reuses what it installed for up to a day (`dlxCacheMaxAge`).
+  Beekeeper can offer the new plugin right away. When a release needs the plugin and the
+  server updated together, update the plugin once your server runs the new version. Or add
+  `@gldywn/gatekeeper-mcp-server` to
+  [`minimumReleaseAgeExclude`](https://pnpm.io/settings/dependency-resolution#minimumreleaseageexclude)
+  in your pnpm settings.
 - **Skills.** Run `npx skills update gatekeeper install-gatekeeper`. Naming them leaves your
   other skills alone.
 
