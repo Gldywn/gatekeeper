@@ -2018,14 +2018,6 @@ label.qs-row {
   border-bottom-color: var(--frame-dark);
   box-shadow: 0 1px 0 var(--hi);
 }
-/* SQL and result grid share the card's full width so they line up. The query text is
-   capped and scrolls on its own so a very long statement can't push the popup past the
-   viewport (the grid below sizes to whatever height is left). */
-.detail-card .sql {
-  width: 100%;
-  max-height: 40vh;
-  overflow: auto;
-}
 /* A ~24px rounded hover target with a ~15px glyph, harmonized across all three
    overlay heads (settings, activity, detail). */
 /* A stroke glyph, not the &times; character: that one rides its own font metrics and
@@ -2994,8 +2986,62 @@ label.qs-row {
    actions off screen. Everything else (frame, colours, copy button) comes from .sql. */
 .confirm-sql {
   margin: 0 0 var(--s4);
-  max-height: 30vh;
+  max-height: 40vh;
   overflow: auto;
+}
+/* The capped box's frame, which does not scroll, so the cue stays on the box's visible edge. */
+.sql-frame {
+  position: relative;
+  margin: 0 0 var(--s4);
+}
+.sql-frame > .confirm-sql {
+  margin: 0;
+}
+.sql-frame > .confirm-sql:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+/* The hint sits on the fade's solid part, so the text under it never shows through. */
+.sql-frame::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 48px;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(to bottom, transparent, var(--sunken) 60%);
+  pointer-events: none;
+  opacity: 0;
+}
+.sql-more {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--text);
+  pointer-events: none;
+  opacity: 0;
+}
+.sql-more svg {
+  width: 14px;
+  height: 14px;
+}
+.sql-frame.more::after,
+.sql-frame.more .sql-more {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sql-frame::after,
+  .sql-more {
+    transition: opacity var(--dur) var(--ease);
+  }
 }
 /* A statement no parser read is all the person judges: no box of its own cuts it, so Run
    follows the whole of it, as Approve does on the card. The overlay scrolls. */
@@ -3036,6 +3082,17 @@ label.qs-row {
   align-items: center;
   justify-content: flex-end;
   gap: var(--s3);
+}
+/* Why Run waits: the card's blocker note, on the buttons' row so its release moves neither. */
+/* Two lines of it, on a narrow tab, stay within a button's height. */
+.confirm-actions > .confirm-gate {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.3;
+}
+.confirm-gate[hidden] {
+  display: none;
 }
 .confirm-cancel {
   font: inherit;

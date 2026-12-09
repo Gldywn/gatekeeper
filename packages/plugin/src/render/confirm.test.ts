@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { takeOver } from "../modal";
 import { ConfirmModal, type ConfirmSpec, confirmHtml, runSentence } from "./confirm";
 import { cardHtml, UNTRACED_NOTE } from "./queue";
@@ -391,5 +391,142 @@ describe("takeOver", () => {
     expect(inbox.inert).toBe(false);
     expect(opener.focus).toHaveBeenCalledOnce();
     expect(gear.focus).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the run confirm's capped SQL", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("frames a parsed statement with its hint and its held-Run note, and leaves an unread one bare", () => {
+    const html = confirmHtml({ ...spec, requestId: "a" });
+    expect(html).toContain('<div class="sql-frame" data-sql-frame><pre class="sql confirm-sql">');
+    expect(html).toMatch(
+      /<span class="sql-more" aria-hidden="true"><svg[\s\S]*<\/svg>More below<\/span><\/div>/,
+    );
+    expect(html).toContain('<p class="nb-msg confirm-gate" id="confirmGate" hidden><svg');
+    expect(html).toContain("<span>Read to the end of the statement to run it.</span></p>");
+    const unread = confirmHtml({ ...spec, verbatim: true });
+    expect(unread).not.toContain("sql-frame");
+    expect(unread).not.toContain("confirmGate");
+  });
+
+  function mount(content: number) {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(fn: () => void) {
+          resized = fn;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const focused: string[] = [];
+    const goAttrs = new Map<string, string>();
+    const go = {
+      disabled: false,
+      setAttribute: (k: string, v: string) => goAttrs.set(k, v),
+      removeAttribute: (k: string) => goAttrs.delete(k),
+    };
+    const note = { hidden: true };
+    const boxAttrs = new Map<string, string>();
+    const on: Record<string, () => void> = {};
+    const box = {
+      clientHeight: 300,
+      scrollHeight: content,
+      scrollTop: 0,
+      parentElement: { classList: { toggle: () => {} } },
+      set tabIndex(v: number) {
+        boxAttrs.set("tabindex", String(v));
+      },
+      setAttribute: (k: string, v: string) => boxAttrs.set(k, v),
+      removeAttribute: (k: string) => boxAttrs.delete(k),
+      addEventListener: (type: string, fn: () => void) => {
+        on[type] = fn;
+      },
+      removeEventListener: () => {},
+      focus: () => focused.push("box"),
+    };
+    const parts: Record<string, unknown> = {
+      "[data-sql-frame] > pre": box,
+      "[data-confirm-go]": go,
+      "#confirmGate": note,
+      "[data-confirm-cancel]": { focus: () => focused.push("cancel") },
+    };
+    const panel = { innerHTML: "", hidden: true, querySelector: (s: string) => parts[s] ?? null };
+    const root: Record<string, (e: unknown) => void> = {};
+    const modal = new ConfirmModal({
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        root[type] = fn;
+      },
+      querySelector: () => panel,
+    } as unknown as HTMLElement);
+    const onConfirm = vi.fn();
+    modal.open({ ...spec, tone: "write", requestId: "a", onConfirm });
+    const run = () =>
+      root.click({
+        target: {
+          closest: (s: string) =>
+            s === "#confirm" ? panel : s === "[data-confirm-go]" ? go : null,
+        },
+      });
+    const scrollTo = (top: number) => {
+      box.scrollTop = top;
+      on.scroll();
+    };
+    return {
+      go,
+      goAttrs,
+      note,
+      box,
+      boxAttrs,
+      focused,
+      run,
+      scrollTo,
+      onConfirm,
+      resize: () => resized(),
+    };
+  }
+
+  it("holds Run on a statement that overflows until its end has been in view", () => {
+    const m = mount(900);
+    expect(m.go.disabled).toBe(true);
+    expect(m.note.hidden).toBe(false);
+    expect(m.goAttrs.get("aria-describedby")).toBe("confirmGate");
+    expect(m.boxAttrs.get("aria-describedby")).toBe("confirmGate");
+    // The reading starts in the box, where the arrows and End scroll at once.
+    expect(m.focused).toEqual(["box"]);
+    m.run();
+    expect(m.onConfirm).not.toHaveBeenCalled();
+    m.scrollTo(300);
+    expect(m.go.disabled).toBe(true);
+    m.scrollTo(600);
+    expect(m.go.disabled).toBe(false);
+    expect(m.note.hidden).toBe(true);
+    expect(m.goAttrs.has("aria-describedby")).toBe(false);
+    expect(m.boxAttrs.has("aria-describedby")).toBe(false);
+    // Going back up to read again does not take Run away.
+    m.scrollTo(0);
+    expect(m.go.disabled).toBe(false);
+    m.run();
+    expect(m.onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("releases Run when a resize brings the whole statement into view", () => {
+    const m = mount(900);
+    m.box.clientHeight = 900;
+    m.resize();
+    expect(m.go.disabled).toBe(false);
+  });
+
+  it("leaves a statement that fits as it was: Run live, the focus on Cancel", () => {
+    const m = mount(300);
+    expect(m.go.disabled).toBe(false);
+    expect(m.note.hidden).toBe(true);
+    expect(m.goAttrs.size).toBe(0);
+    expect(m.focused).toEqual(["cancel"]);
+    m.run();
+    expect(m.onConfirm).toHaveBeenCalledOnce();
   });
 });
