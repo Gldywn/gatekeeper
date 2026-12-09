@@ -1,5 +1,6 @@
+import type { BuildIdentity } from "@gatekeeper/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { versionDockHtml, versionGroupHtml } from "./render/version";
+import { versionDockHtml, versionDockTitle, versionGroupHtml } from "./render/version";
 import {
   compareVersions,
   fetchLatestRelease,
@@ -213,6 +214,23 @@ describe("version rendering", () => {
     expect(count(versionGroupHtml(versionStatus(rel("1.3.0"), rel("1.3.0"), "1.4.0")))).toBe(1);
     expect(count(versionGroupHtml(versionStatus(rel("1.3.0"), rel("1.4.0"), null)))).toBe(0);
     expect(count(versionGroupHtml(versionStatus(rel("1.4.0"), rel("1.4.0"), "1.4.0")))).toBe(0);
+  });
+
+  it("says in the corner's label what the corner shows", () => {
+    const label = (plugin: BuildIdentity, server: BuildIdentity | null, latest: string | null) =>
+      versionDockTitle(plugin, server, versionStatus(plugin, server, latest).dock);
+    // The other side's version is offered whether the release lookup failed or is stale.
+    expect(label(rel("1.3.0"), rel("1.4.0"), null)).toBe(
+      "Plugin 1.3.0 · Server 1.4.0 · Latest 1.4.0",
+    );
+    expect(label(rel("1.3.0"), rel("1.4.0"), "1.3.5")).toBe(
+      "Plugin 1.3.0 · Server 1.4.0 · Latest 1.4.0",
+    );
+    expect(label(rel("1.4.0"), rel("1.2.0"), "1.5.0")).toBe(
+      "Plugin 1.4.0 · Server 1.2.0 · Version mismatch",
+    );
+    expect(label(rel("1.4.0"), rel("1.4.0"), "1.4.0")).toBe("Plugin 1.4.0 · Server 1.4.0");
+    expect(label(dev("1.5.0"), rel("1.3.0"), "1.6.0")).toBe("Plugin dev 5f5a0e4 · Server 1.3.0");
   });
 
   it("keeps the corner indicator short", () => {

@@ -8,7 +8,7 @@ import {
   gitBranchIcon,
   helpCircleIcon,
 } from "../icons";
-import { compareVersions, type VersionDock, type VersionRow, type VersionStatus } from "../version";
+import type { VersionDock, VersionRow, VersionStatus } from "../version";
 
 function value(r: VersionRow): string {
   if (r.kind === "unknown") return `<span class="ver none">unknown</span>`;
@@ -89,16 +89,20 @@ function describe(b: BuildIdentity | null): string {
   return `dev${b.dev.sha ? ` ${b.dev.sha}` : ""}${branch}`;
 }
 
-// Plain text for title / aria-label; the caller assigns it, never as HTML.
+// Plain text for title / aria-label; the caller assigns it, never as HTML. The label replaces
+// the corner's own text for a screen reader, so it says what the corner shows.
 export function versionDockTitle(
   plugin: BuildIdentity,
   server: BuildIdentity | null,
-  latest: string | null,
+  dock: VersionDock,
 ): string {
-  const behind =
-    latest !== null &&
-    [plugin, server].some((b) => b && !b.dev && compareVersions(b.version, latest) < 0);
-  return `Plugin ${describe(plugin)} · Server ${describe(server)}${behind ? ` · Latest ${latest}` : ""}`;
+  const state =
+    dock.kind === "update"
+      ? ` · Latest ${dock.latest}`
+      : dock.kind === "mismatch"
+        ? " · Version mismatch"
+        : "";
+  return `Plugin ${describe(plugin)} · Server ${describe(server)}${state}`;
 }
 
 export function versionDockHtml(dock: VersionDock): { cls: string; html: string } {
