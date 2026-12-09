@@ -134,8 +134,14 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
     return empty();
   }
   if (method === "POST" && path === "/evaluate/key") return json({ status: "invalid" });
-  // No evaluator is reached from the preview: a test always answers as a server that is down.
-  if (method === "POST" && path === "/evaluate/check") return json({ status: "unavailable" });
+  // No evaluator is reached from the preview: a test answers as a server that is down, unless the
+  // scenario lets Auto mode turn on; an evaluation itself never succeeds.
+  if (method === "POST" && path === "/evaluate/check") {
+    return json({ status: scenario.evaluator ? "valid" : "unavailable" });
+  }
+  if (method === "POST" && path === "/evaluate") {
+    return json({ error: "Evaluation unavailable or lease lost" }, 409);
+  }
   throw new Error(`[preview broker] no fixture for ${method} ${path}`);
 }
 

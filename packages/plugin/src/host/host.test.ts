@@ -118,6 +118,24 @@ describe("a host that can only run SQL", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  // The broker caps an automatic approval at Read on what the gate declared.
+  it.each(["read", "write", "destructive", undefined] as const)(
+    "hands the broker the access the gate declared: %s",
+    async (access) => {
+      const { broker, execution } = setup();
+      execution.remember(delivered());
+      expect((await execution.commit({ ...classified, access })).ok).toBe(true);
+      expect(broker.executing).toHaveBeenCalledWith(
+        classified.requestId,
+        classified.leaseId,
+        undefined,
+        undefined,
+        undefined,
+        access,
+      );
+    },
+  );
+
   it("refuses a text the gate did not classify, before any broker call", async () => {
     const { broker, run, execution } = setup();
     execution.remember(delivered());

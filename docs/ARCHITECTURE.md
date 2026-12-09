@@ -80,9 +80,8 @@ execution, so arming and disarming take effect immediately. Read is not a guaran
 side effects: a `SELECT` can call a volatile function, so the human approval on the visible
 SQL is the real backstop. See [`SECURITY.md`](../SECURITY.md).
 
-Auto mode is a separate ephemeral toggle that forces Read only. Confirming a switch
-to Write or Destructive disables Auto mode before arming the selected mode. Cancelling
-the confirmation leaves Auto mode active. Its PostgreSQL-only subset requires successful parsing, complete catalog
+Auto mode is a separate ephemeral toggle, independent of the armed mode: it approves reads
+only whatever is armed, and arming or disarming a mode leaves it as it is. Its PostgreSQL-only subset requires successful parsing, complete catalog
 metadata, local sensitivity checks and an evaluation by the chosen evaluator. Provider errors or concerns
 leave manual controls available. The plugin and broker revalidate authority after awaited
 operations. See [Auto mode](AUTO-MODE.md) for the supported subset and sharing boundary.
@@ -262,7 +261,9 @@ the proposal is failed as `execution_unknown` and never re-run, so a query is ne
 executed twice.
 
 `/executing` issues an **attempt** with the transition and answers its id and the lease
-deadline. A result of an execution (`approved`, with or without `error`) is accepted only on an
+deadline. The plugin posts the class its gate computed (`access`); the broker reserves an
+automatic approval only when that class is `read`, or, when no class is posted, only while the
+reported mode is Read. A result of an execution (`approved`, with or without `error`) is accepted only on an
 `executing` request under that attempt, and a rejection only on a `leased` one; any other
 status is refused. If final authority checks stop a reserved execution before `runQuery`, the
 plugin uses `POST /execution/withdraw`, naming the attempt, to return it to `leased`; the

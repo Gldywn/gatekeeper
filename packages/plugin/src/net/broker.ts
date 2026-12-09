@@ -1,4 +1,5 @@
 import type {
+  AccessMode,
   ActivityPage,
   ApprovalAttribution,
   AutoEvaluation,
@@ -320,17 +321,19 @@ export class BrokerClient {
   }
 
   // The broker's reservation: the attempt a result must name, and the lease deadline then.
+  // `access` is the class the gate declared; the broker reserves an automatic one only as a read.
   async executing(
     id: string,
     leaseId: string,
     approval?: ApprovalAttribution,
     sensitivity?: SensitivityRecord,
     heavy?: true,
+    access?: AccessMode,
   ): Promise<{ attemptId: string; leaseExpiresAt: number } | null> {
     const reply = await this.holder("/executing", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, leaseId, approval, sensitivity, heavy }),
+      body: JSON.stringify({ id, leaseId, approval, sensitivity, heavy, access }),
     });
     const body = reply.body as { attemptId?: unknown; leaseExpiresAt?: unknown } | undefined;
     return reply.ok &&

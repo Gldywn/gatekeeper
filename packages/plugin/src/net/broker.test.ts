@@ -528,11 +528,30 @@ describe("the host lease", () => {
       attemptId: "attempt_000000000001",
       leaseExpiresAt: 99,
     });
+    // Undeclared, the body stays as an older plugin sent it.
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("access");
     expect(await c.withdrawExecution("req-1", "lease-1", "attempt_000000000001")).toBe(true);
     expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
       id: "req-1",
       leaseId: "lease-1",
       attemptId: "attempt_000000000001",
+    });
+  });
+
+  it("posts the access the gate declared with the reservation", async () => {
+    const c = client();
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValueOnce(
+        reply(200, { ok: true, attemptId: "attempt_000000000001", leaseExpiresAt: 99 }),
+      );
+    const approval = { source: "automatic" as const };
+    await c.executing("req-1", "lease-1", approval, undefined, undefined, "read");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      id: "req-1",
+      leaseId: "lease-1",
+      approval,
+      access: "read",
     });
   });
 });

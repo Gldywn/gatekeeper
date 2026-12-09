@@ -453,10 +453,11 @@ body {
   flex: none;
 }
 
-/* Header armed banner: a toned chip present only while a mode is armed, with an X that
-   disarms. Amber for write, red for destructive; collapsed (empty) at read-only. */
+/* Header armed chips, each with an X that turns off only its own: AUTO MODE, then the armed
+   mode (amber for write, red for destructive). Collapsed (empty) with neither on. */
 .armed {
   display: inline-flex;
+  gap: 6px;
   flex: none;
   /* Above the header honeycomb (a screen-blend deco) so an armed chip stays fully solid. */
   position: relative;
@@ -1045,9 +1046,8 @@ label.qs-row {
   height: 14px;
 }
 
-/* ---- Styled mode dropdown (display-only; read-only is enforced regardless) ----
-   A risk dot escalates green -> amber -> red as the mode would widen; only read-only
-   is live today, so the other two options are dimmed and inert. */
+/* ---- Mode menus: the bar's access selector and Settings' Execution mode ----
+   A risk dot escalates green -> amber -> red as the mode widens. */
 .mode-dd {
   position: relative;
   display: inline-flex;
@@ -1081,10 +1081,6 @@ label.qs-row {
   font-size: 12.5px;
   cursor: pointer;
   transition: border-color var(--dur) var(--ease);
-}
-.dd-trigger.compact {
-  min-width: 132px;
-  padding: 5px 9px;
 }
 .dd-trigger:hover {
   border-color: var(--edge-strong);
@@ -1125,23 +1121,35 @@ label.qs-row {
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 11px;
+  width: 100%;
   padding: 6px 11px;
+  border: 0;
   border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
   user-select: none;
+}
+.dd-opt:hover {
+  background: var(--hi);
+}
+.dd-opt:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
 }
 .dd-opt.sel {
   background: color-mix(in oklch, var(--ok) 11%, transparent);
 }
-.dd-opt.off {
-  opacity: 0.5;
-}
 .dd-opt .o-name {
+  display: block;
   font-size: 13px;
   font-weight: 560;
   color: var(--text);
 }
 .dd-opt .o-allow {
+  display: block;
   margin-top: 1px;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1154,6 +1162,31 @@ label.qs-row {
 .dd-check svg {
   width: 15px;
   height: 15px;
+}
+/* The bar's access selector: a feature hint's button whose glyph and tone name the armed
+   mode, green at Read-only, tinted amber or red once a mode is armed. */
+.mode-dd.access .access-btn {
+  color: var(--ok);
+}
+.mode-dd.access[data-mode="write"] .access-btn {
+  color: var(--amber);
+  background: color-mix(in oklch, var(--amber) 14%, transparent);
+}
+.mode-dd.access[data-mode="destructive"] .access-btn {
+  color: var(--danger);
+  background: color-mix(in oklch, var(--danger) 14%, transparent);
+}
+.access-menu {
+  z-index: 20;
+}
+.access-menu .pop-eyebrow {
+  margin: 0;
+  padding: 4px 11px 6px;
+}
+.access-confirm {
+  margin: 5px 6px 0;
+  padding: 0 5px;
+  border-top: 1px solid var(--hi);
 }
 
 .card {
@@ -4046,10 +4079,6 @@ p.auto-message[data-tone="ok"] {
 /* Dimmed while Auto mode is off, yet still editable: a key can be saved before enabling. */
 #autoSettings:not([data-on="true"]) .auto-key .confirm-input:not(:focus) {
   opacity: 0.55;
-}
-/* The reason an option is off is prose, not the SQL it would allow. */
-.dd-opt.off .o-allow {
-  font-family: var(--font-ui);
 }
 p.auto-message[data-tone="busy"] {
   color: var(--muted);

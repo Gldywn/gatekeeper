@@ -102,9 +102,11 @@ describe("Auto mode surfaces", () => {
       expect(html).not.toContain("Auto mode");
       expect(html).toContain('data-mode-opt="write"');
       expect(html).toContain('data-mode-opt="destructive"');
+      // Auto mode and the armed mode are independent: arming one never turns the other off.
       expect(autoPopHtml(DEFAULT_SETTINGS)).toContain(
-        "confirming Write or Destructive turns off Auto mode",
+        "now run without your approval. Everything else still waits for you.</p>",
       );
+      expect(autoPopHtml(DEFAULT_SETTINGS)).not.toContain("turns off Auto mode");
       expect(autoPopHtml(DEFAULT_SETTINGS)).not.toContain("stay unavailable");
     },
   );

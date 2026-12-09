@@ -361,13 +361,16 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
           const row = store.get(id);
           const issued = broker.evaluations.get(id);
           const conn = store.getConnection();
+          // An automatic approval is a read whatever mode is armed: the class the plugin's gate
+          // declared must say so. A plugin that declares none keeps the rule it was built for.
+          const read = body.access === undefined ? conn?.mode === "read" : body.access === "read";
           if (
             approval.evaluation?.policy !== AUTO_POLICY ||
             !issued ||
             issued.generation !== generation ||
             issued.lease !== body.leaseId ||
             !conn ||
-            conn.mode !== "read" ||
+            !read ||
             issued.scope !== connectionScopeKey(conn) ||
             issued.schema !== conn.schema ||
             !isDeepStrictEqual(issued.evaluation, approval.evaluation) ||
@@ -532,7 +535,9 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
         row.leaseId === body.leaseId &&
         (row.leaseExpiresAt ?? 0) > Date.now() &&
         row.expiresAt > Date.now() &&
-        conn?.mode === "read" &&
+        // Whatever mode is armed: an evaluation authorizes nothing, /executing caps its use at
+        // Read.
+        conn !== null &&
         connectionScopeKey(conn) === body.scope &&
         (!row.connection || row.connection === body.scope)
       );

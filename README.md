@@ -43,7 +43,7 @@ Auto mode lets your agent read without waiting for you. It checks each new Postg
 
 <p align="center"><img src="docs/assets/readme-auto-mode.gif" alt="An agent proposes a read. It passes the four local checks, then the evaluator on the provider you choose, Jev by TypeSafe here, whose four scores stay under their cutoffs, and runs with 7 rows. A read that returns emails fails the last local check and waits for review." width="100%"></p>
 
-- **Reads only.** It never approves a write, and arming Write or Destructive mode turns it off.
+- **Reads only.** It never approves a write, even with Write or Destructive mode armed.
 - **PostgreSQL today.** It handles a restricted set of single `SELECT` statements over named tables.
 - **What the evaluator sees.** It receives the SQL structure and the names and types the query refers to, never the result rows.
 - **Audit Trail.** Every automatic approval is recorded with the evaluator's answers.

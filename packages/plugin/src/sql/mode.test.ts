@@ -1,8 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { classifyQuery } from "./classify";
-import { isApprovable, modeRank, permits } from "./mode";
+import { ceiling, isApprovable, modeRank, permits } from "./mode";
 
 const pg = "postgresql";
+
+describe("ceiling", () => {
+  it("judges an automatic approval at Read whatever mode is armed", () => {
+    for (const mode of ["read", "write", "destructive"] as const) {
+      expect(ceiling(mode, true), mode).toBe("read");
+      expect(permits(classifyQuery("SELECT 1", pg), ceiling(mode, true)), mode).toBe(true);
+      for (const sql of ["UPDATE users SET id = 2", "DELETE FROM users", "DROP TABLE users"]) {
+        expect(permits(classifyQuery(sql, pg), ceiling(mode, true)), `${mode}: ${sql}`).toBe(false);
+      }
+    }
+  });
+
+  it("leaves a human approval to the armed mode", () => {
+    for (const mode of ["read", "write", "destructive"] as const) {
+      expect(ceiling(mode, false)).toBe(mode);
+    }
+  });
+});
 
 describe("modeRank", () => {
   it("orders read < write < destructive", () => {

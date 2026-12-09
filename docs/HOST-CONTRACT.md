@@ -107,7 +107,9 @@ failed.
 - `access` (`read`, `write` or `destructive`) is the highest class the request may carry: the
   class the core's gate computed, or `destructive` for a statement no parser read that the
   human confirmed. A host that enforces access itself treats it as an upper bound and refuses
-  above what it allows.
+  above what it allows. A host that reserves through the broker passes it on: the broker
+  reserves an automatic approval only for `read`, and, when the host declares nothing, only
+  while the reported mode is Read.
 - `stoppable` tells the host whether the core will offer Stop for this run, so a host that
   must prepare a statement to make it stoppable does so only then.
 
