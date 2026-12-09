@@ -26,6 +26,22 @@ describe("overflowState", () => {
   });
 });
 
+// Listeners as a browser keeps them: by type and capture flag. A scroll does not bubble, so only a
+// capturing listener on the document sees both the box's scroll and the dialog's around it.
+function target() {
+  const on = new Map<string, () => void>();
+  const key = (type: string, opts?: boolean | AddEventListenerOptions) =>
+    `${type}:${typeof opts === "boolean" ? opts : Boolean(opts?.capture)}`;
+  return {
+    on,
+    addEventListener: (type: string, fn: () => void, opts?: boolean | AddEventListenerOptions) =>
+      on.set(key(type, opts), fn),
+    removeEventListener: (type: string, fn: () => void, opts?: boolean | EventListenerOptions) => {
+      if (on.get(key(type, opts)) === fn) on.delete(key(type, opts));
+    },
+  };
+}
+
 function fakes(content = 300, view = 300, { focused = false } = {}) {
   const classes = new Set<string>();
   const frame = {
@@ -34,35 +50,25 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
     },
   };
   const attrs = new Map<string, string>();
-  const on: Record<string, (() => void) | undefined> = {};
-  const listen = (type: string, fn: () => void) => {
-    on[type] = fn;
-  };
-  const unlisten = (type: string, fn: () => void) => {
-    if (on[type] === fn) on[type] = undefined;
-  };
+  const doc = { ...target(), activeElement: null as unknown, defaultView: { innerHeight: 800 } };
+  const own = target();
   // The box's bottom edge on screen; the dialog's viewport is 800px high.
   const rect = { bottom: 500 };
   const box = {
     clientHeight: view,
     scrollHeight: content,
     scrollTop: 0,
-    ownerDocument: {
-      activeElement: null as unknown,
-      defaultView: { innerHeight: 800 },
-      addEventListener: listen,
-      removeEventListener: unlisten,
-    },
+    ownerDocument: doc,
     getBoundingClientRect: () => rect,
     set tabIndex(v: number) {
       attrs.set("tabindex", String(v));
     },
     setAttribute: vi.fn((k: string, v: string) => attrs.set(k, v)),
     removeAttribute: (k: string) => attrs.delete(k),
-    addEventListener: listen,
-    removeEventListener: unlisten,
+    addEventListener: own.addEventListener,
+    removeEventListener: own.removeEventListener,
   };
-  if (focused) box.ownerDocument.activeElement = box;
+  if (focused) doc.activeElement = box;
   let resized: () => void = () => {};
   const disconnect = vi.fn();
   vi.stubGlobal(
@@ -87,17 +93,23 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
     box as unknown as HTMLElement,
     ended,
   );
+  // Any scroll in the document, the box's or the dialog's.
+  const scroll = () => doc.on.get("scroll:true")?.();
   const scrollTo = (top: number) => {
     box.scrollTop = top;
-    on.scroll?.();
+    scroll();
   };
+  const blur = () => own.on.get("blur:false")?.();
   return {
     classes,
     attrs,
     box,
     rect,
-    on,
+    doc,
+    own,
+    scroll,
     scrollTo,
+    blur,
     resize: () => resized(),
     disconnect,
     dispose,
@@ -146,7 +158,7 @@ describe("overflowCue", () => {
     expect(f.attrs.size).toBe(0);
     f.dispose();
     expect(f.disconnect).toHaveBeenCalledOnce();
-    expect(f.on.scroll).toBeUndefined();
+    expect(f.doc.on.size + f.own.on.size).toBe(0);
   });
 
   it("keeps the tab stop of a focused box that comes to fit, until the focus leaves it", () => {
@@ -156,7 +168,7 @@ describe("overflowCue", () => {
     // Dropping it now would drop the focus out of the dialog.
     expect(f.attrs.get("tabindex")).toBe("0");
     f.box.ownerDocument.activeElement = null;
-    f.on.blur?.();
+    f.blur();
     expect(f.attrs.size).toBe(0);
   });
 
@@ -200,14 +212,14 @@ describe("overflowCue", () => {
     // Back to the top, then the dialog scrolls to the box's bottom: the last line never showed.
     f.scrollTo(0);
     f.rect.bottom = 700;
-    f.on.scroll?.();
+    f.scroll();
     expect(f.ended).not.toHaveBeenCalled();
     // The dialog's own scroll is enough once the box sits at its end.
     f.box.scrollTop = 600;
     f.rect.bottom = 1000;
-    f.on.scroll?.();
+    f.scroll();
     f.rect.bottom = 700;
-    f.on.scroll?.();
+    f.scroll();
     expect(f.ended).toHaveBeenCalledOnce();
     // A clip that hides only the padding under the last line leaves that line on screen.
     const padded = fakes(900);
@@ -231,7 +243,34 @@ describe("overflowCue", () => {
     const f = fakes(900);
     f.dispose();
     expect(f.disconnect).toHaveBeenCalledOnce();
-    expect(f.on.scroll).toBeUndefined();
-    expect(f.on.blur).toBeUndefined();
+    expect(f.doc.on.size + f.own.on.size).toBe(0);
+  });
+
+  it("keeps the hint while the dialog still hides the last line, the box at its own end", () => {
+    const f = fakes(900);
+    f.rect.bottom = 840;
+    f.scrollTo(600);
+    expect([...f.classes]).toEqual(["more"]);
+    expect(f.ended).not.toHaveBeenCalled();
+    f.rect.bottom = 780;
+    f.scroll();
+    expect([...f.classes]).toEqual([]);
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a statement that fits alone, whatever the dialog hides of its box", () => {
+    const f = fakes(300);
+    f.rect.bottom = 1000;
+    f.scroll();
+    expect([...f.classes]).toEqual([]);
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("listens to the document's scrolls while it captures, and to nothing once disposed", () => {
+    const f = fakes(900);
+    expect([...f.doc.on.keys()]).toEqual(["scroll:true"]);
+    expect([...f.own.on.keys()]).toEqual(["blur:false"]);
+    f.dispose();
+    expect(f.doc.on.size + f.own.on.size).toBe(0);
   });
 });

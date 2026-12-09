@@ -410,7 +410,7 @@ describe("the run confirm's capped SQL", () => {
     expect(unread).not.toContain("confirmGate");
   });
 
-  function mount(content: number, view = 300) {
+  function mount(content: number, view = 300, dialogBottom = 500) {
     let resized = () => {};
     const disconnect = vi.fn();
     vi.stubGlobal(
@@ -438,13 +438,16 @@ describe("the run confirm's capped SQL", () => {
     };
     const note = { hidden: true, style: { visibility: "" } };
     const boxAttrs = new Map<string, string>();
-    const on: Record<string, (() => void) | undefined> = {};
-    const listen = (type: string, fn: () => void) => {
-      on[type] = fn;
+    // Listeners by type and capture flag, as a browser keeps them.
+    const on = new Map<string, () => void>();
+    const key = (type: string, opts?: boolean | AddEventListenerOptions) =>
+      `${type}:${typeof opts === "boolean" ? opts : Boolean(opts?.capture)}`;
+    const listen = (type: string, fn: () => void, opts?: boolean | AddEventListenerOptions) =>
+      on.set(key(type, opts), fn);
+    const unlisten = (type: string, fn: () => void, opts?: boolean | EventListenerOptions) => {
+      if (on.get(key(type, opts)) === fn) on.delete(key(type, opts));
     };
-    const unlisten = (type: string, fn: () => void) => {
-      if (on[type] === fn) on[type] = undefined;
-    };
+    const rect = { bottom: dialogBottom };
     const box = {
       clientHeight: view,
       scrollHeight: content,
@@ -453,10 +456,12 @@ describe("the run confirm's capped SQL", () => {
       ownerDocument: {
         activeElement: null,
         defaultView: { innerHeight: 800 },
-        addEventListener: listen,
-        removeEventListener: unlisten,
+        addEventListener: (type: string, fn: () => void, opts?: AddEventListenerOptions) =>
+          listen(`document ${type}`, fn, opts),
+        removeEventListener: (type: string, fn: () => void, opts?: EventListenerOptions) =>
+          unlisten(`document ${type}`, fn, opts),
       },
-      getBoundingClientRect: () => ({ bottom: 500 }),
+      getBoundingClientRect: () => rect,
       get tabIndex() {
         return Number(boxAttrs.get("tabindex") ?? -1);
       },
@@ -501,7 +506,7 @@ describe("the run confirm's capped SQL", () => {
       });
     const scrollTo = (top: number) => {
       box.scrollTop = top;
-      on.scroll?.();
+      on.get("document scroll:true")?.();
     };
     return {
       modal,
@@ -579,7 +584,7 @@ describe("the run confirm's capped SQL", () => {
     const m = mount(900);
     m.modal.cancel();
     expect(m.disconnect).toHaveBeenCalledOnce();
-    expect(m.on.scroll).toBeUndefined();
+    expect(m.on.size).toBe(0);
     // An arm confirm after it confirms at once.
     const armed = vi.fn();
     m.modal.open({ tone: "write", heading: "h", body: "", confirmLabel: "Go", onConfirm: armed });
@@ -591,5 +596,13 @@ describe("the run confirm's capped SQL", () => {
     expect(m.go.disabled).toBe(true);
     m.run();
     expect(m.onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("holds Run when only the dialog hides the last line of a box that overflows", () => {
+    // 10px over its cap, within the box's own slack, but 200px of the box under the fold.
+    const m = mount(310, 300, 1000);
+    expect(m.go.disabled).toBe(true);
+    const fits = mount(300, 300, 1000);
+    expect(fits.go.disabled).toBe(false);
   });
 });

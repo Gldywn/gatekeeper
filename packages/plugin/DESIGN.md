@@ -381,7 +381,7 @@ or goes away.
 Its SQL box is capped at 40vh and scrolls on its own, and blank lines kept inside a comment or a
 value can push the rest of a statement below it. While the box overflows (operator decision,
 2026-12-09): its bottom edge fades under "More below" with a chevron, centred inside the box in
-the primary text colour, until the last line is in view; the box is a tab stop named "SQL
+the primary text colour, until the last line is on screen; the box is a tab stop named "SQL
 statement" with the amber focus ring, kept while it holds the focus; and Run waits until the last
 line of the statement has been on screen once. A line counts once its glyphs show: its half-leading
 and the box's bottom padding may stay hidden, by the box's own scroll or by the dialog's around it.

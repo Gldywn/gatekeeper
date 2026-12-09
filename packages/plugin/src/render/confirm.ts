@@ -1,7 +1,7 @@
 import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import { takeOver } from "../modal";
-import { measure, overflowCue } from "../overflow-cue";
+import { boxState, overflowCue } from "../overflow-cue";
 import { tokenize } from "../sql/format";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
@@ -176,7 +176,7 @@ export class ConfirmModal {
     if (box && frame) {
       // Run waits until the end of an overflowing statement has been in view once (operator
       // decision). A box with no size yet waits too, until the cue can measure it.
-      if (!spec.challenge && (measure(box)?.more ?? true)) this.hold(panel, true);
+      if (!spec.challenge && (boxState(box)?.pending ?? true)) this.hold(panel, true);
       this.uncue = overflowCue(frame, box, () => this.hold(panel, false));
     }
     // While Run waits, the reading starts in the box, where the arrows and End scroll at once; a

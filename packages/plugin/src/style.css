@@ -3078,6 +3078,7 @@ label.qs-row {
   outline-offset: 1px;
 }
 .confirm-actions {
+  container: confirm-actions / inline-size;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -3091,6 +3092,13 @@ label.qs-row {
   min-width: 0;
   margin: 0;
   line-height: 1.3;
+}
+/* After the rule above, whose shorthand would undo it. Wrapping by itself, the row would keep
+   Cancel beside the note and send Run alone below. */
+@container confirm-actions (width < 380px) {
+  .confirm-actions > .confirm-gate {
+    flex-basis: 100%;
+  }
 }
 .confirm-gate[hidden] {
   display: none;
