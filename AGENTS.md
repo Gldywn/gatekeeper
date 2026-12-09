@@ -17,6 +17,8 @@ connection itself, with its conformance suite; nothing shipped imports it.
 Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
+- anything the plugin and the server say to each other, or the store: `docs/ARCHITECTURE.md`,
+  Compatibility. A plugin and a server one minor version apart must keep working.
 - risk classification, pairing, access modes, data handling: `SECURITY.md`
 - anything the plugin asks of Beekeeper (queries, schema, storage, the broker dialogue):
   `docs/HOST-CONTRACT.md`. The core imports `#host`, never the SDK.

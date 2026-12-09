@@ -298,10 +298,11 @@ caller never sees it). The plugin reads it off its 1 Hz `/pending` poll, so a ne
 owner shows within a second. A release build of the plugin also asks GitHub once per start
 for the latest release (see [`SECURITY.md`](../SECURITY.md), Network).
 
-The bottom-left indicator and Settings > Version compare the three. A side behind the other
-is a warning, with what to do; both sides behind the latest release is only news; a dev
-build on either side gets no advice. A server that sends no header, or one the plugin
-cannot reach, shows as unknown.
+The bottom-left indicator and Settings > Version compare the three. A side outside the
+compatibility window of the other (see Compatibility) is a warning, with what to do. A side
+behind inside the window, or both sides behind the latest release, is only news. A dev build
+on either side gets no advice. A server that sends no header, or one the plugin cannot reach,
+shows as unknown.
 
 The agent sees the server's version too: `get_connection_info` returns it as
 `gatekeeperVersion`, the package version without the dev stamp, so a dev build reports the
@@ -309,6 +310,70 @@ version in its `package.json`. The `gatekeeper` skill states its own version in 
 bumped with every release, and compares the two. When the server is newer, the agent tells
 its user once per session to update the skills. Otherwise, or with an older server that
 sends no field, it says nothing.
+
+## Compatibility
+
+The plugin and the server update on their own schedules. Beekeeper updates the plugin when it
+starts, the server reaches npm after the plugin release, and `pnpm dlx` can take up to two more
+days to start it, while a long agent session keeps the server it started with. A plugin and a
+server of the same major version, at most one minor version apart, keep working, in both
+directions. A patch counts as its minor and never changes what one side says to the other in a
+way the previous minor cannot read. The rule holds from 1.2 on (1.2 with 1.3, and so on); 1.1
+and 1.2 do not work together (see [`INSTALL.md`](INSTALL.md), The host lease). A pair outside
+the window is not supported, and the version display only advises on it.
+
+**Server first.** A change the older side cannot read ships over three successive minor
+versions of the same major:
+
+1. Minor N: the server accepts the old and the new form, completely (routes, the CORS
+   preflight's header list, every handshake), from N's first patch on. The plugin still sends
+   the old form.
+2. Minor N+1: the plugin switches to the new form, which every server in the window reads.
+3. Minor N+2: the server drops the old form.
+
+The server carries both forms because it is the side that lags. The plugin never has to
+detect what the server supports. The price is that a feature reaches people one release later.
+
+What needs the three releases, and what does not:
+
+- A new optional field in a JSON body the server reads leniently, or a new field in an
+  answer: no staging, as long as an older reader that ignores the field still behaves safely.
+  A field that carries a restriction the other side must honour is staged, so that the oldest
+  server in the window already enforces it.
+- A new field in a body the server parses strictly (the evaluator routes): staged, since an
+  older server answers 400. Keep those parsers strict where an ignored field could change what
+  is authorised, disclosed or sent.
+- A new request header: staged. An older server's CORS preflight does not list it, so the
+  browser blocks the request and the plugin sees a server it cannot reach. Prefer a body or
+  query field. A test pins the headers the plugin sends to the ones the server allows.
+- A new optional route: the caller reads a 404 that means the route itself is missing as
+  "this server predates it" and keeps the feature off with a message, as the evaluator check
+  does. A 404 for a resource (`/results/<id>`) keeps its own meaning. A failed fetch, a timeout
+  or a blocked preflight proves nothing about the other side.
+- A new mandatory step or a changed meaning (the host lease, attempt ids): staged.
+- The store: migrations stay additive, and a new column's default keeps the old meaning. An
+  older server can take the broker port over and serve rows a newer one wrote, so it must still
+  read them the safe way. Additive SQL alone is not enough. Where an older server would act
+  wrongly, the store makes it fail instead, as the `requests_keep` trigger does (see Retention).
+
+**Security.** The safe side wins whenever the two sides disagree:
+
+- A declaration an older peer does not send gives it no added authority. Without `access`,
+  `/executing` keeps the older rule and lets an automatic approval through only while Read is
+  armed.
+- A guard only a newer server enforces: the plugin keeps the feature that depends on it off
+  against an older server.
+- A 404, a network failure, a blocked preflight or a missing field never opens a path that ends
+  in execution. An incompatible peer is never answered with 401, which makes the plugin drop its
+  pairing.
+- The plugin is the execution gate, and no server can raise an older plugin's gate. Inside the
+  window, the older plugin's gate applies.
+
+**Breaking changes.** Only a new major version, or a security release that closes a real
+bypass and refuses older versions on purpose, may break the window. Either one says so in its
+release notes. The side that refuses says which side to update, rather than looking connected
+with nothing to approve, or unreachable; versions released before that refusal exists cannot
+show it.
 
 ## Retention
 

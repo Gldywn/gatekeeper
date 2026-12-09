@@ -128,7 +128,8 @@ Tools > Manage Plugins.
 
 ## Updating
 
-Each piece updates on its own. The plugin's Settings, under Version, shows which side is behind.
+Each piece updates on its own. From 1.2 on, a plugin and a server one minor version apart keep
+working. The plugin's Settings, under Version, shows which side is behind.
 
 - **Plugin.** Update it in Beekeeper's plugin manager, Tools > Manage Plugins. A plugin
   installed from the release zip that the plugin manager does not list updates from the new
@@ -147,9 +148,9 @@ Each piece updates on its own. The plugin's Settings, under Version, shows which
   24 hours before they use a newly published version (`minimumReleaseAge`, 1440 minutes by
   default). pnpm 12 can also keep starting the server it cached for up to another day
   (`dlxCacheMaxAge`). Beekeeper updates the plugin when it starts, unless Auto-update is
-  unticked for Gatekeeper in Tools > Manage Plugins. When a release needs the plugin and the
-  server updated together, keep it unticked and update the plugin only once Settings, under
-  Version, shows your server on the new version. To skip the 24-hour wait, add
+  unticked for Gatekeeper in Tools > Manage Plugins. A new major version, or a security release
+  that says so, needs both updated together: keep Auto-update unticked for it and update the
+  plugin only once Settings, under Version, shows your server on the new version. To skip the 24-hour wait, add
   `@gldywn/gatekeeper-mcp-server` to
   [`minimumReleaseAgeExclude`](https://pnpm.io/settings/dependency-resolution#minimumreleaseageexclude)
   in pnpm's [global `config.yaml`](https://pnpm.io/configuring#global-configuration).
@@ -161,7 +162,7 @@ Each piece updates on its own. The plugin's Settings, under Version, shows which
 An update keeps the pairing. The plugin keeps its token in Beekeeper's storage, not in its
 folder.
 
-**The host lease.** The version that lets one server serve several hosts, one at a time,
+**The host lease (1.2.0).** The version that lets one server serve several hosts, one at a time,
 changes what the plugin and the server say to each other, with no compatibility either way.
 Update the plugin and the server together, then restart every agent session that uses
 Gatekeeper. A plugin from before it shows as connected with nothing to approve, and the server
