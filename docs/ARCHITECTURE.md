@@ -286,7 +286,10 @@ residual case are in [`SECURITY.md`](../SECURITY.md#stopping-a-running-query).
 The plugin caps the rows it forwards to the agent (10,000 rows, 8 MiB counted in UTF-8 bytes over
 the whole result) so a bulk read never floods the agent context or the LLM provider. The agent
 still learns the true size: `terminal.truncated` says it capped and `terminal.rowCount` is the
-true pre-cap total. The kept copy (see Retention) is this same capped result.
+true pre-cap total. A host may also stop reading at its own cap
+([host contract](HOST-CONTRACT.md#executing-an-approved-request)): then no one knows the total,
+so `rowCount` is absent and the history records none. The kept copy (see Retention) is this same
+capped result.
 
 ## Versions
 

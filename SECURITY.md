@@ -349,7 +349,9 @@ page mints a code. Gatekeeper assumes a single-user machine where no other progr
 port first and no other OS user reads the page while the plugin is not connected.
 
 Only a host that pairs by code withholds the code. A host that needs no pairing says so on its
-requests (`X-Gatekeeper-Pairing: none`): it counts as paired for the agent-facing tools, but
+requests (`X-Gatekeeper-Pairing: none`). The host's own code sets this when it creates its broker
+client: nothing the client stores or receives turns it on, and a client set this way refuses to
+pair by code or open the pairing page. Such a host counts as paired for the agent-facing tools, but
 while it is the only host connected a request to the page can mint a code, under the same
 single use, attempt cap, guess budget and CORS rule. Two hosts that both pair by code cannot
 both pair at once: the second gets no code while the first is open. Presence is counted on the
@@ -384,8 +386,9 @@ reach, and every tool answers `ISOLATED`.
   size (8 MiB, counted in UTF-8 bytes over the whole result), so a bulk read never floods the
   agent context or the LLM provider, and never overruns the broker body limit with the sealed
   copy that rides beside it. The agent still learns the shape: the result carries `truncated`
-  and the true `rowCount`, and the human sees the cap under the result grid. The history keeps
-  exactly this capped result, never more.
+  and the true `rowCount`, and the human sees the cap under the result grid. When the host
+  stopped reading at its own cap, no one knows the total: `rowCount` is absent, never the
+  length of the rows sent. The history keeps exactly this capped result, never more.
 - **Local store.** Proposals live in a SQLite database under `~/.gatekeeper` (`0700`). That
   database holds proposal SQL, intent and engine errors in clear, which can contain personal
   data. It also holds approved results twice:

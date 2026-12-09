@@ -78,7 +78,7 @@ every key stored before them.
 | Operation | Params | Result |
 |---|---|---|
 | `execution.commit` | `{ requestId, leaseId, sql, access?, approval?, sensitivity?, heavy? }` | `{ ok: true, attemptId }` or `{ ok: false }` |
-| `execution.run` | `{ attemptId, stoppable }` | `{ fields: [{ name }], rows: [{ column: value }], affectedRows? }` |
+| `execution.run` | `{ attemptId, stoppable }` | `{ fields: [{ name }], rows: [{ column: value }], affectedRows?, truncated? }` |
 | `execution.withdraw` | `{ attemptId }` | `boolean` |
 | `execution.stop` | `{ attemptId }` | `{ kind: "sent" }`, `{ kind: "notFound" }` or `{ kind: "error", message }` |
 
@@ -112,6 +112,12 @@ failed.
   while the reported mode is Read.
 - `stoppable` tells the host whether the core will offer Stop for this run, so a host that
   must prepare a statement to make it stoppable does so only then.
+- `truncated: true` says the host stopped reading at its own cap: `rows` is a prefix, at least
+  one more row existed, and the total is unknown. The core then reports no row count to the
+  agent or the history, and tells the human the total is unknown; it never takes the length
+  of `rows` for the total. Absent or false, `rows` is the whole result. A host that can set it
+  needs a server that keeps an unknown total (this version or later): an older server records
+  the length of the rows it received as the total.
 
 ### Fixed reads
 
@@ -183,7 +189,11 @@ this below the operations:
 - `broker.postSchema` takes the generation the collection started under, and drops the post
   when the lease changed hands since.
 - A host that needs no pairing says so on its requests (`X-Gatekeeper-Pairing: none`), so its
-  presence does not withhold the pairing code from a host that does.
+  presence does not withhold the pairing code from a host that does. `BrokerClient` sends it
+  when the host creates it with `pairing: "none"`, which only the host's own code sets; such a
+  client never pairs by code: `broker.exchange` answers a failure without any request and
+  `broker.openPairingPage` opens nothing. A server older than the host lease ignores the
+  header and counts the host as one that pairs by code, so it withholds codes.
 
 In this version the broker operations are not message-shaped yet. Their binding is the HTTP
 client's own methods (`BrokerClient` in `packages/plugin/src/net/broker.ts`), with positional
@@ -222,21 +232,35 @@ wire.
 | Fixture preview | `packages/plugin/preview/host.ts` | answers from synthetic data, for UI work |
 
 `packages/plugin/package.json` maps `#host` to the shipped adapter; the preview build aliases
-it to the fixture adapter. `packages/plugin/src/host/sql.ts` holds the reference
-implementation of the execution and catalog operations for a host that can only run SQL
-(reservation, single-use attempt, stop by tagged statement). Both adapters use it, and another
-TypeScript host can too.
+it to the fixture adapter.
+
+`packages/plugin/src/host/execution.ts` holds the bookkeeping of the execution operations,
+shared by every TypeScript host: the text each request was delivered with, the deadline as
+renewals move it, single use and withdrawal (`reservedExecution`). A host supplies only a
+**runner**, which gets each attempt's id, request id, text, deadline and `stoppable`:
+
+- `prepare(attempt)` builds the statement and returns its hand-off, both synchronously. The
+  bookkeeping then reads the clock, consumes the attempt and calls the hand-off at once, which
+  gives the statement to the driver before it returns, or to a process that checks `deadline`
+  again where it dispatches.
+- `stop({ attemptId })` cancels a running attempt, or answers `notFound`.
+
+`packages/plugin/src/host/sql.ts` holds the runner and the catalog operations of a host that
+can only run SQL (stop by tagged statement), which both adapters use.
 
 The demo on the marketing site (`landing/src/demo/`) is not an adapter yet: it runs the
 shipped adapter over an in-page stand-in for the client's SDK.
 
 `packages/executor` is not an adapter either: it is a reference executor for PostgreSQL, for a
 host that holds the connection itself, and the conformance suite another executor runs. It
-would sit behind `execution.run` and `execution.stop` ([The reference executor](EXECUTOR.md)).
-No adapter uses it yet.
+would sit behind `execution.run` and `execution.stop` as a runner
+([The reference executor](EXECUTOR.md#composing-it-with-the-host-contract)). No adapter uses it
+yet.
 
 `packages/plugin/src/host/host.test.ts` checks that both adapters serve every name in
-`HOST_OPS`, and pins the execution rules above.
+`HOST_OPS`, and pins the execution rules above. `packages/plugin/src/host/execution.test.ts`
+runs one bookkeeping suite (delivery, renewal, deadline, single use, withdrawal) against the
+shipped adapter and against a small host on the reference executor.
 
 ## Known limits of this version
 
