@@ -4542,7 +4542,13 @@ export class Gatekeeper {
       if (!recorded) this.unrecorded.add(item);
       const answered = note === NOT_DELIVERED_NOTE || note === "query failed";
       if (recorded || answered) {
-        const rowless = item.result && { ...item.result, fields: [], rows: [] };
+        // Without its rows, a cut copy would claim none were sent: the kept copy tells the cut.
+        const rowless = item.result && {
+          ...item.result,
+          fields: [],
+          rows: [],
+          truncated: false,
+        };
         const listed = { ...item, result: rowless, ...(kept ? { kept: true } : {}) };
         if (!recorded) this.unrecorded.add(listed);
         this.decided.unshift(listed);
