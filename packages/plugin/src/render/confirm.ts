@@ -128,6 +128,12 @@ export class ConfirmModal {
     root.addEventListener("keydown", (e) => {
       // An input method's Enter commits its text; it is not the person confirming.
       if (e.isComposing) return;
+      // A held Enter repeats: the press that picked a mode must not also click the confirm it
+      // opened on.
+      if (e.key === "Enter" && e.repeat && this.spec) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Enter" && (e.target as HTMLElement).closest("[data-confirm-input]")) {
         e.preventDefault();
         this.confirm();

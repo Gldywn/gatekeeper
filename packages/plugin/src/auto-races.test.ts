@@ -135,6 +135,8 @@ function harness() {
     autoDeferred: new Set<string>(),
     autoBusy: false,
     autoRuns: 0,
+    humanChanges: 0,
+    holdGeneration: 0,
     mode: "read",
     databaseType: "postgresql",
     conn: {
@@ -1236,7 +1238,9 @@ describe("Auto mode beside an armed mode", () => {
     expect(signal.aborted).toBe(true);
     first.resolve(evaluation());
     await evaluating;
-    // Held while the write runs: the read neither ran nor was evaluated again.
+    // Held while the write runs: the read neither ran nor was evaluated again, and says nothing
+    // a person would start reading, since Auto mode takes it again.
+    expect(card.autoStatus).toBeUndefined();
     expect(app.broker.executing).toHaveBeenCalledOnce();
     expect(app.broker.evaluate).toHaveBeenCalledOnce();
     expect(app.autoEnabled).toBe(true);
@@ -1246,6 +1250,55 @@ describe("Auto mode beside an armed mode", () => {
     expect(app.broker.evaluate).toHaveBeenCalledTimes(2);
     expect(app.broker.executing).toHaveBeenCalledTimes(2);
     expect(app.broker.executing.mock.calls[1][5]).toBe("read");
+  });
+  // Only the evaluation a write cut off starts over: a refusal already handed back stays a person's.
+  it("leaves a read the evaluator refused with the person across a person's write", async () => {
+    const { app, card } = harness();
+    app.mode = "write";
+    app.settingsStore.get = () => ({ confirmWrites: false });
+    const write: Card = {
+      ...card,
+      id: "write",
+      leaseId: "write-lease",
+      sql: "UPDATE public.products SET quantity = 0",
+    };
+    app.cards.push(write);
+    app.execution.remember(write);
+    vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
+      complete: true,
+      reasons: [],
+      input: { dialect: "postgresql", sql: card.sql, dependencies: [] },
+    });
+    const concern = {
+      ...evaluation(),
+      eligible: false,
+      reasons: ["Potential personal disclosure"],
+    };
+    app.broker.evaluate.mockResolvedValueOnce(concern).mockResolvedValue(evaluation());
+    await app.evaluateNext();
+    expect(card.autoStatus).toBe("Needs review: Potential personal disclosure");
+    await app.approve(write.id);
+    expect(query).toHaveBeenCalledWith(executed(write.sql));
+    await app.evaluateNext();
+    expect(app.broker.evaluate).toHaveBeenCalledOnce();
+    expect(card.evaluation).toEqual(concern);
+    expect(card.autoStatus).toBe("Needs review: Potential personal disclosure");
+    expect(app.broker.executing).toHaveBeenCalledOnce();
+    expect(query).not.toHaveBeenCalledWith(executed(card.sql));
+  });
+  // A broker with an older rule refuses an automatic decision once Write is armed; the request
+  // stays leased, so the read waits for a person instead of failing.
+  it("hands a read back to a person when its automatic reservation is refused", async () => {
+    const { app, card } = harness();
+    mockCatalog(card.sql, { "public.products": { quantity: "int4" } });
+    app.broker.evaluate.mockResolvedValue(evaluation());
+    app.broker.executing.mockResolvedValueOnce(null);
+    await app.evaluateNext();
+    expect(app.broker.executing).toHaveBeenCalledOnce();
+    expect(app.finish).not.toHaveBeenCalled();
+    expect(card.state).toBe("ready");
+    expect(card.autoStatus).toBe("Needs review: Connection or approval authority changed");
+    expect(query).not.toHaveBeenCalledWith(executed(card.sql));
   });
   it.each(["write", "destructive"])(
     "shows the AUTO MODE chip, then the %s chip to its right",

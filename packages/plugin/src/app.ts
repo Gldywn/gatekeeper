@@ -295,6 +295,9 @@ export class Gatekeeper {
   // A person's approved statements other than reads, running now: any may change the catalog an
   // evaluation read, so Auto mode starts none meanwhile.
   private humanChanges = 0;
+  // Moves when one starts, so what Auto mode was evaluating or about to run no longer holds.
+  // Apart from autoGeneration, which also marks the reads this activation has already tried.
+  private holdGeneration = 0;
   private autoAbort?: AbortController;
   private autoCard?: Card;
   // Proposals already waiting when Auto mode was switched on. Enabling delegates the
@@ -2542,13 +2545,13 @@ export class Gatekeeper {
     section?.focus({ preventScroll: true });
   }
 
-  // Auto mode stays on: the evaluation in flight and an automatic approval not yet dispatched
-  // lose their generation, and their reads are evaluated again once the person's statement ends.
-  // Off, nothing is in flight, and a pending activation keeps its own generation.
+  // Auto mode stays on. The evaluation in flight and an automatic approval not yet dispatched no
+  // longer hold; only the read whose evaluation this cut off is tried again, once the statement
+  // ends. A read Auto mode already handed back stays with the person.
   private holdAuto(): void {
     this.humanChanges++;
-    if (!this.autoEnabled) return;
-    this.autoGeneration++;
+    this.holdGeneration++;
+    if (this.autoCard && !this.autoAbort?.signal.aborted) this.autoCard.autoAttempt = undefined;
     this.autoAbort?.abort();
   }
 
@@ -2984,6 +2987,7 @@ export class Gatekeeper {
     const card = this.cards.find((c) => this.autoWillTake(c));
     if (!card) return;
     const generation = this.autoGeneration;
+    const hold = this.holdGeneration;
     const conn = this.connGeneration;
     const active = this.activeGen;
     const lease = card.leaseId;
@@ -2992,6 +2996,7 @@ export class Gatekeeper {
     const valid = () =>
       this.autoEnabled &&
       generation === this.autoGeneration &&
+      hold === this.holdGeneration &&
       conn === this.connGeneration &&
       active === this.activeGen &&
       this.cards.includes(card) &&
@@ -3087,8 +3092,14 @@ export class Gatekeeper {
     } finally {
       window.clearTimeout(timer);
       free();
-      if (card.state === "ready" && card.autoStatus === AUTO_EVALUATING)
-        this.reviewCard(card, "Evaluation cancelled or authority changed");
+      // Cut off by a person's write and tried again after it: it waits for Auto mode, not for a
+      // person, so it says nothing a person would start reading.
+      if (card.state === "ready" && card.autoStatus === AUTO_EVALUATING) {
+        if (card.autoAttempt === undefined) {
+          card.autoStatus = undefined;
+          this.renderQueue();
+        } else this.reviewCard(card, "Evaluation cancelled or authority changed");
+      }
       void this.evaluateNext();
     }
     if (!run) return;
@@ -3909,6 +3920,7 @@ export class Gatekeeper {
     const gen = this.connGeneration;
     const active = this.activeGen;
     const auto = this.autoGeneration;
+    const hold = this.holdGeneration;
     const lease = card.leaseId;
     const sql = card.sql;
     const load = card.load;
@@ -3925,6 +3937,7 @@ export class Gatekeeper {
         (this.autoEnabled &&
           card.load === load &&
           auto === this.autoGeneration &&
+          hold === this.holdGeneration &&
           !autoSignal?.aborted &&
           rule !== undefined &&
           currentEvaluation(evaluation, rule)));
@@ -3940,9 +3953,9 @@ export class Gatekeeper {
     // Read whatever is armed (`ceiling`).
     const verdict = classifyQuery(card.sql, this.databaseType);
     const mode = ceiling(this.mode, Boolean(evaluation));
-    // Auto mode decides nothing about what is not a plain read, whatever is armed: it hands it
-    // back to a person, neither approved nor refused.
-    if ((verdict.blocked || verdict.class !== "read") && evaluation) {
+    // Auto mode decides nothing about what its ceiling does not permit (a blocked statement, an
+    // unread one, anything but a read): it hands it back to a person, neither approved nor refused.
+    if (evaluation && !permits(verdict, mode)) {
       this.reviewCard(card, "A parsed single read is required");
       return;
     }
@@ -4018,7 +4031,9 @@ export class Gatekeeper {
     const access = verdict.class === "unknown" ? "destructive" : verdict.class;
     const attemptId = await this.postExecuting(card, access, sql);
     if (!attemptId) {
-      if (this.holds(card, lease)) this.finish(id, "failed", "lease lost");
+      // A refused automatic decision (stale, or a broker with an older rule) leaves the request
+      // leased: it goes to a person, never to a failure.
+      if (this.holds(card, lease) && !evaluation) this.finish(id, "failed", "lease lost");
       else this.reviewCard(card, "Connection or approval authority changed", Boolean(evaluation));
       return;
     }

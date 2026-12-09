@@ -91,25 +91,22 @@ describe("Auto mode surfaces", () => {
     expect(custom).toContain("data-key-remove");
     expect(custom).toContain("Plain http is accepted for 127.0.0.1 only.");
   });
-  it.each([false, true])(
-    "offers a confirmed switch out of Auto mode in the compact=%s menu",
-    (compact) => {
-      const html = modeDropdown("read", compact, true);
-      expect(html).not.toContain("aria-disabled");
-      // The menu keeps its ordinary labels; what a switch costs is explained in the
-      // popover and in the arm confirm, not repeated under every option.
-      expect(html).toContain('adds <code class="kw">INSERT</code>, <code class="kw">UPDATE</code>');
-      expect(html).not.toContain("Auto mode");
-      expect(html).toContain('data-mode-opt="write"');
-      expect(html).toContain('data-mode-opt="destructive"');
-      // Auto mode and the armed mode are independent: arming one never turns the other off.
-      expect(autoPopHtml(DEFAULT_SETTINGS)).toContain(
-        "now run without your approval. Everything else still waits for you.</p>",
-      );
-      expect(autoPopHtml(DEFAULT_SETTINGS)).not.toContain("turns off Auto mode");
-      expect(autoPopHtml(DEFAULT_SETTINGS)).not.toContain("stay unavailable");
-    },
-  );
+  it("offers every mode with Auto mode on, its menu saying nothing of Auto mode", () => {
+    const html = modeDropdown("read");
+    expect(html).not.toContain("aria-disabled");
+    // The menu keeps its ordinary labels; what arming means for Auto mode is said in the
+    // popover and in the arm confirm, not repeated under every option.
+    expect(html).toContain('adds <code class="kw">INSERT</code>, <code class="kw">UPDATE</code>');
+    expect(html).not.toContain("Auto mode");
+    expect(html).toContain('data-mode-opt="write"');
+    expect(html).toContain('data-mode-opt="destructive"');
+    // Auto mode and the armed mode are independent: arming one never turns the other off.
+    expect(autoPopHtml(DEFAULT_SETTINGS)).toContain(
+      "now run without your approval. Everything else still waits for you.</p>",
+    );
+    expect(autoPopHtml(DEFAULT_SETTINGS)).not.toContain("turns off Auto mode");
+    expect(autoPopHtml(DEFAULT_SETTINGS)).not.toContain("stay unavailable");
+  });
   it("keeps manual actions during evaluation and says only where a read was held", () => {
     const card = {
       id: "r1",
