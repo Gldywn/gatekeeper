@@ -201,6 +201,43 @@ body {
   background: color-mix(in oklch, var(--amber) 14%, transparent);
   white-space: nowrap;
 }
+/* The dialect tag and the path, the tag first. In a narrow tab the tag gives way first (below). */
+.chip-tail {
+  display: flex;
+  flex: 1 1 0;
+  flex-flow: row-reverse wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.chip-tail .chip-path {
+  order: 0;
+}
+.chip-tail .badge {
+  order: 1;
+}
+/* Narrow: laid out from the right with the path ahead of it, the tag is the item that wraps,
+   and a one-line clip hides it; the path then shortens with an ellipsis. The name keeps the
+   dialect as its title. */
+@media (max-width: 540px) {
+  .chip-tail {
+    /* Far enough that a wrapped tag starts below the clip, whatever the fonts. */
+    row-gap: 32px;
+    max-height: 20px;
+    overflow: hidden;
+  }
+  .chip-tail .chip-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 20px;
+  }
+  .chip-tail .badge {
+    /* With its 2px padding, the one line the clip keeps. */
+    line-height: 16px;
+  }
+}
 /* Check and read-only layers popover, anchored under the
    database glyph (its arrow lands on it) and opened with no JS toggle. */
 .ro-pop {
@@ -226,7 +263,15 @@ body {
     opacity var(--dur) var(--ease) 300ms,
     visibility 0s linear calc(var(--dur) + 300ms);
 }
-.chip-db:hover ~ .ro-pop,
+/* As the server popover: hover waits so a pointer crossing the glyph leaves the rows under it
+   free; the keyboard and a pointer already on the popover never wait. */
+.chip-db:hover ~ .ro-pop {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--dur) var(--ease) 250ms,
+    visibility 0s 250ms;
+}
 .chip-db:focus-visible ~ .ro-pop,
 .ro-pop:hover,
 .ro-pop:focus-within {
@@ -477,7 +522,9 @@ body {
 .armed:empty {
   display: none;
 }
-/* The chips and the right cluster share a wrapper that only narrow tabs lay out. */
+/* The connection chip and the server glyph, then the chips and the right cluster, each share a
+   wrapper that only narrow tabs lay out. */
+.bar-head,
 .bar-tail {
   display: contents;
 }
@@ -486,6 +533,18 @@ body {
    shrink, so the chips can only give way to the buttons inside one box; past the stack, the
    buttons wrap under it. */
 @media (max-width: 540px) {
+  /* The server glyph stays beside the connection chip: short of room, the chip gives way (its
+     dialect tag first, see .chip-tail) rather than the glyph dropping to a row of its own. */
+  .bar-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .bar-head .conn-chip {
+    flex: 0 1 auto;
+  }
   .bar-tail {
     display: flex;
     flex: 1 1 auto;
@@ -506,13 +565,6 @@ body {
   }
   .armed-off {
     margin-left: auto;
-  }
-}
-/* At 400px or less the connection chip can fill its row and send the server glyph to the next:
-   the chips then share the glyph's row, and the buttons wrap under them. */
-@media (max-width: 400px) {
-  .bar-tail {
-    display: contents;
   }
 }
 .armed-chip {

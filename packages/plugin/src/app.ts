@@ -1552,11 +1552,13 @@ export class Gatekeeper {
     return `
   <header class="bar">
     <span class="hive-wrap" aria-hidden="true"><span class="hive"></span></span>
+    <span class="bar-head">
     <span class="conn-chip" id="conn"></span>
     <span class="agent-link" id="agentLink">
       <span class="ag-ico" tabindex="0" role="img" aria-describedby="agentPop">${botIcon}${botOffIcon}</span>
       <span class="ro-pop ag-pop" id="agentPop" role="tooltip"><div class="ro-pop-head" aria-hidden="true">Gatekeeper server</div><div class="ag-slot"></div></span>
       <span class="sr-only" id="agentLive" aria-live="polite"></span>
+    </span>
     </span>
     <span class="bar-tail">
     <span class="armed" id="armed"></span>

@@ -198,7 +198,7 @@ describe("renderAccessCue", () => {
   });
 });
 
-describe("server popover styles", () => {
+describe("status popover styles", () => {
   const css = rules(readFileSync(new URL("./style.css", import.meta.url), "utf8"));
   const opening = (selector: string) =>
     css.find((r) =>
@@ -214,5 +214,8 @@ describe("server popover styles", () => {
     expect(opening(".ag-ico:hover ~ .ag-pop")).toMatch(/visibility 0s 250ms/);
     expect(opening(".ag-ico:focus-visible ~ .ag-pop")).toMatch(/visibility 0s;/);
     expect(opening(".ag-pop:hover")).toMatch(/visibility 0s;/);
+    expect(opening(".chip-db:hover ~ .ro-pop")).toMatch(/visibility 0s 250ms/);
+    expect(opening(".chip-db:focus-visible ~ .ro-pop")).toMatch(/visibility 0s;/);
+    expect(opening(".ro-pop:focus-within")).toMatch(/visibility 0s;/);
   });
 });

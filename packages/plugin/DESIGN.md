@@ -111,16 +111,19 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 - **Header**: the connection chip (database glyph, connection name, dialect, database; the
   database spelled out whenever it is known, never invented; no schema, since a proposal can
   target any), the server glyph, then the settings. Statuses sit on the left, settings on the
-  right. The gear opens Settings itself, with no menu in between (operator decision,
-  2026-12-09); Settings already holds every toggle the gear's old menu carried. The glyphs
-  carry a status dot and a popover with the detail, hung under its glyph with the pointer on it
-  at every width, slid only as far as the header's edges require, above the header rows it
-  covers (operator decision, 2026-12-09). The server's opens on hover after 250ms, so a pointer
-  only crossing its glyph leaves the buttons under it free, and at once on keyboard focus; once
-  open it stays while hovered (operator decision, 2026-12-09). The header shows no other check or
-  read-only word. Each read-only layer's help is
-  the same outline mark as the legend's (`helpCircleIcon`, 15px, faint, brighter on hover, an
-  amber focus ring), drawn rather than a font "?" so it is centred whatever the system font.
+  right. At 540px or less the server glyph stays beside the connection chip: short of room, the
+  chip's dialect tag gives way first (the connection name keeps the dialect as its title), then
+  the database name shortens with an ellipsis (operator decision, 2026-12-09). The gear opens
+  Settings itself, with no menu in between (operator decision, 2026-12-09); Settings already
+  holds every toggle the gear's old menu carried. The glyphs carry a status dot and a popover
+  with the detail, hung under its glyph with the pointer on it at every width, slid only as far
+  as the header's edges require, above the header rows it covers (operator decision,
+  2026-12-09). Both open on hover after 250ms, so a pointer only crossing a glyph leaves the rows
+  under it free, and at once on keyboard focus; once open they stay while hovered (operator
+  decision, 2026-12-09). The header shows no other check or read-only word. Each read-only
+  layer's help is the same outline mark as the legend's (`helpCircleIcon`, 15px, faint,
+  brighter on hover, an amber focus ring), drawn rather than a font "?" so it is centred
+  whatever the system font.
 - **Feature hints** (Auto mode, Schema access) share one shape: an icon with a pulsing dot
   while off, a popover on hover or keyboard focus with one direct action (filled to enable,
   tinted to disable), and the icon itself opening its Settings section.
@@ -151,14 +154,11 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   place, so an open menu, the focus and the badge's motion survive it.
 - **Armed chips**, after the server glyph: AUTO MODE, then the armed Write or Destructive chip to
   its right, each with an X that turns off only its own. Both can show at once; around 900px the
-  right cluster then wraps under them, accepted (operator decision, 2026-12-09). From 401 to
-  540px the chips keep the buttons' row: when side by side they would push the buttons onto a
-  row of their own, the armed mode's chip drops under AUTO MODE and both take the room left of
-  the buttons at one width, labels left and the X on the right edge (operator decisions,
-  2026-12-09). There, when the connection chip fills the first row, the server glyph can sit
-  alone on the next, a row more than before with two chips: a known limit. At 400px or less the
-  chips share the server glyph's row instead, stacking the same way when side by side does not
-  fit, and the buttons wrap under them; nothing runs past the header's edge.
+  right cluster then wraps under them, accepted (operator decision, 2026-12-09). At 540px or
+  less the chips keep the buttons' row: when side by side they would push the buttons onto a row
+  of their own, the armed mode's chip drops under AUTO MODE and both take the room left of the
+  buttons at one width, labels left and the X on the right edge; past that, the buttons wrap
+  under the chips. Nothing runs past the header's edge (operator decisions, 2026-12-09).
 - **Agents strip**: one line of chips (presence dot, tool icon, project, active or idle). No
   count of what waits: the Queue owns that. Chips that do not fit fold into "+N more", whose
   popover shows the same facts; the session task shows on hover in both.
