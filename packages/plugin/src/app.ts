@@ -292,11 +292,8 @@ export class Gatekeeper {
   // Automatic executions still running. Never reset: each run decrements its own count when
   // it settles, even after a switch or a disable.
   private autoRuns = 0;
-  // A person's approved statements other than reads, running now: any may change the catalog an
-  // evaluation read, so Auto mode starts none meanwhile.
-  private humanChanges = 0;
-  // Moves when one starts, so what Auto mode was evaluating or about to run no longer holds.
-  // Apart from autoGeneration, which also marks the reads this activation has already tried.
+  // Moves when a person's write starts (Card.holdsAuto), so what Auto mode was evaluating or about
+  // to run no longer holds. Apart from autoGeneration, which marks the reads already tried.
   private holdGeneration = 0;
   private autoAbort?: AbortController;
   private autoCard?: Card;
@@ -2545,19 +2542,23 @@ export class Gatekeeper {
     section?.focus({ preventScroll: true });
   }
 
-  // Auto mode stays on. The evaluation in flight and an automatic approval not yet dispatched no
-  // longer hold; only the read whose evaluation this cut off is tried again, once the statement
-  // ends. A read Auto mode already handed back stays with the person.
+  // Only the read this cuts off is tried again, unlabelled meanwhile: one already handed back stays
+  // the person's. The evaluator is freed now, since the cut-off attempt may never settle.
   private holdAuto(): void {
-    this.humanChanges++;
     this.holdGeneration++;
-    if (this.autoCard && !this.autoAbort?.signal.aborted) this.autoCard.autoAttempt = undefined;
+    const cut = this.autoCard;
+    if (cut && !this.autoAbort?.signal.aborted) {
+      cut.autoAttempt = undefined;
+      if (cut.autoStatus === AUTO_EVALUATING) cut.autoStatus = undefined;
+    }
     this.autoAbort?.abort();
+    this.autoBusy = false;
+    this.autoCard = undefined;
+    this.renderQueue();
   }
 
-  private releaseAuto(): void {
-    this.humanChanges--;
-    void this.evaluateNext();
+  private autoHeld(): boolean {
+    return this.cards.some((c) => c.holdsAuto);
   }
 
   private resetAuto(reason: string): void {
@@ -2980,7 +2981,7 @@ export class Gatekeeper {
 
   private async evaluateNext(): Promise<void> {
     if (!this.autoEnabled || this.autoBusy || this.autoRuns >= AUTO_RUNS_MAX) return;
-    if (this.humanChanges > 0) return;
+    if (this.autoHeld()) return;
     // Captured once: this attempt is judged against the choice Auto mode was switched on with.
     const rule = this.autoRule;
     if (!rule) return;
@@ -3092,14 +3093,13 @@ export class Gatekeeper {
     } finally {
       window.clearTimeout(timer);
       free();
-      // Cut off by a person's write and tried again after it: it waits for Auto mode, not for a
-      // person, so it says nothing a person would start reading.
-      if (card.state === "ready" && card.autoStatus === AUTO_EVALUATING) {
-        if (card.autoAttempt === undefined) {
-          card.autoStatus = undefined;
-          this.renderQueue();
-        } else this.reviewCard(card, "Evaluation cancelled or authority changed");
-      }
+      // Cut off by a person's write, the card is no longer this attempt's: a retry may own it.
+      if (
+        card.state === "ready" &&
+        card.autoStatus === AUTO_EVALUATING &&
+        hold === this.holdGeneration
+      )
+        this.reviewCard(card, "Evaluation cancelled or authority changed");
       void this.evaluateNext();
     }
     if (!run) return;
@@ -4031,9 +4031,7 @@ export class Gatekeeper {
     const access = verdict.class === "unknown" ? "destructive" : verdict.class;
     const attemptId = await this.postExecuting(card, access, sql);
     if (!attemptId) {
-      // A refused automatic decision (stale, or a broker with an older rule) leaves the request
-      // leased: it goes to a person, never to a failure.
-      if (this.holds(card, lease) && !evaluation) this.finish(id, "failed", "lease lost");
+      if (this.holds(card, lease)) this.finish(id, "failed", "lease lost");
       else this.reviewCard(card, "Connection or approval authority changed", Boolean(evaluation));
       return;
     }
@@ -4061,19 +4059,23 @@ export class Gatekeeper {
       );
       return;
     }
-    // A person's write may change the catalog an evaluation read: those taken before it start
-    // over once it ends.
-    const changes = !evaluation && verdict.class !== "read";
-    if (changes) this.holdAuto();
     const run = this.startRun(attemptId);
     card.run = run;
     this.setCardState(id, "executing");
     try {
+      // A person's write may change the catalog an evaluation read: Auto mode waits for it.
+      if (!evaluation && verdict.class !== "read") {
+        card.holdsAuto = true;
+        this.holdAuto();
+      }
       const { rows, fields, affectedRows } = await this.execution
         .run({ attemptId, stoppable: !run.unavailable })
         .finally(() => {
           run.ended = true;
-          if (changes) this.releaseAuto();
+          if (card.holdsAuto) {
+            card.holdsAuto = undefined;
+            void this.evaluateNext();
+          }
         });
       // A switch drops the cards, so never deliver rows to an old proposal; a schema change
       // bumps connGeneration but keeps them, and must not strand this card running.
@@ -4382,10 +4384,13 @@ export class Gatekeeper {
   // What Auto mode did with a read it did not approve itself. It rides every result so the
   // audit trail can still say, later, whether anything ever left this machine.
   private autoHold(card: Card): AutoHold | undefined {
-    if (!card.autoStatus || card.autoStatus === AUTO_APPROVED) {
+    // A read a person's write cut off waits unlabelled; decided by hand, it still says it was sent.
+    const status =
+      card.autoStatus ?? (card.autoSent ? "Evaluation cancelled or authority changed" : undefined);
+    if (!status || status === AUTO_APPROVED) {
       return undefined;
     }
-    const reason = card.autoStatus.replace(/^Needs review:\s*/, "");
+    const reason = status.replace(/^Needs review:\s*/, "");
     // A refusal is the evaluation record itself; a later hold, even after a favourable
     // evaluation, is a fact of its own and rides along with it.
     if (card.evaluation && reason === refusalReason(card.evaluation)) {

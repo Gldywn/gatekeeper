@@ -83,9 +83,11 @@ person, and the broker reserves an automatic approval only for a statement the p
 declares a read (or, for a plugin that declares nothing, only while Read is armed). An
 evaluation in flight when a mode is armed carries on, still capped at a read. While a
 statement you approved runs and is not a read, Auto mode starts no evaluation, since it may
-change the catalog an evaluation reads. The one it cut off starts over once the statement ends;
-a read Auto mode already handed back to you stays yours. Reads that arrive meanwhile wait for
-it without an alert, unless still waiting at half their life (see below). The arm
+change the catalog an evaluation reads. The evaluation it cut off starts over once the
+statement ends; an automatic approval not yet sent to the database comes back to you, and so
+does a read Auto mode had already handed back. Reads that arrive meanwhile wait for it without
+an alert, unless still waiting at half their life (see below). The wait belongs to the queue on
+screen: a connection switch ends it, whatever became of the old statement. The arm
 confirm says so ("Auto mode stays on and still approves reads only."), and Destructive
 still requires typing the database name. Mixing versions: a newer plugin with an older
 broker keeps Auto mode working in Read only, so upgrade both, the broker first.
