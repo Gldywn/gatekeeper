@@ -340,8 +340,9 @@ release later.
 
 When an answer must change and the request cannot tell an older plugin from a newer one, the
 order turns around: plugin N reads both answers, server N+1 sends the new one, and plugin N+2
-stops reading the old one. Plugin N+2 then depends on server N+1 as step 2 depends on server N:
-it ships in a minor, at least two days after npm started serving N+1.
+stops reading the old one, each from its minor's first patch on. Plugin N+2 then depends on
+server N+1 as step 2 depends on server N: it ships at least two days after npm started serving
+N+1.
 
 What needs the three releases, and what does not:
 
