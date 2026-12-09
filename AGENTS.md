@@ -89,8 +89,8 @@ The human checks the real plugin inside Beekeeper Studio once before merging:
    (`pnpm dev` also starts the Docker test databases first). Restart Beekeeper once after
    linking. `pnpm dev` stops every other Gatekeeper server, so start it before restarting the
    agent sessions `dev:link` listed. From a linked worktree, check with an agent session
-   started outside the repo (or Codex): Claude Code and OpenCode sessions inside it stay
-   isolated (see below).
+   started outside the repo: Claude Code, OpenCode and Codex sessions inside it stay isolated
+   (see below).
 3. Connect Beekeeper to the test databases from `pnpm db:up` (synthetic data), never to a
    real database.
 
@@ -100,10 +100,11 @@ the dev shim, so run `pnpm build` before testing a real install.
 
 ## The MCP server and the shared queue
 
-`.mcp.json` and `opencode.jsonc` start this checkout's `packages/server/dist/index.js`, through
-`scripts/mcp-server.mjs`, whenever an agent session opens in the repo. In the primary checkout
-(a standalone clone with its `.git` folder inside counts as one) it takes over nothing: while
-the human's `pnpm dev` holds the broker port it runs MCP-only and shares
+`.mcp.json`, `opencode.jsonc` and `.codex/config.toml` start this checkout's
+`packages/server/dist/index.js`, through `scripts/mcp-server.mjs`, whenever an agent session
+opens in the repo (Codex: only in a project it trusts, started at the checkout root). In the
+primary checkout (a standalone clone with its `.git` folder inside counts as one) it takes over
+nothing: while the human's `pnpm dev` holds the broker port it runs MCP-only and shares
 `~/.gatekeeper/requests.db` with it. In a linked worktree, or any checkout whose `.git` is a
 file, it gets its own database and token (state in the checkout's gitignored `.gatekeeper/`)
 and no broker, never touches the shared ones, and every tool answers `ISOLATED`. Your MCP tools

@@ -58,9 +58,14 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   it and run `pnpm dev` (after `pnpm dev:link`) in the other one; starting it there without
   stopping the first one replaces it, so the last one started wins. `pnpm dev:status` names
   the process holding the port. macOS and Linux only.
-- **Claude Code and OpenCode** read the committed `.mcp.json` / `opencode.jsonc` when you run
-  the agent inside the repo. Both run `scripts/mcp-server.mjs`, which starts this checkout's
-  `packages/server/dist/index.js` (Claude Code prompts once to trust the workspace). The agent
+- **Claude Code, OpenCode and Codex** read the committed `.mcp.json` / `opencode.jsonc` /
+  `.codex/config.toml` when you run the agent inside the repo. All three run
+  `scripts/mcp-server.mjs`, which starts this checkout's `packages/server/dist/index.js`
+  (Claude Code prompts once to trust the workspace. Codex reads its project config only in a
+  project you trust, a linked worktree taking its main checkout's trust, and merges that entry
+  into the user-level `gatekeeper` one key by key, so a key the project leaves out, such as
+  `env` or `cwd`, still comes from the user entry. Start Codex at the checkout root or point
+  `-C` at it: a session opened in a subfolder gets no Gatekeeper tools.) The agent
   gets the branch's last build, not its current sources, so an MCP change needs `pnpm build`
   and a reconnect; a checkout with no build has no Gatekeeper tools.
   - **In the primary checkout** (the one that holds the shared `.git` folder, as
@@ -91,9 +96,9 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   when the file does not parse back to the same config with only those changed. `CODEX_HOME`
   is honoured; with `CLAUDE_CONFIG_DIR` set, Claude Code is left to you. A client with no
   entry gets none. OpenCode is reported only: its global config is JSONC, edit it by hand.
-  Claude Code and OpenCode sessions inside a checkout keep its build, since its project config
-  outranks the user one, and in a linked worktree that build is isolated (see above). Codex has
-  no project config here, so its sessions follow the link too.
+  Agent sessions inside a checkout keep its build, since its project config outranks the user
+  one, and in a linked worktree that build is isolated (see above). A Codex session in a project
+  it does not trust ignores the project config, so it follows the link too.
 - **Agent sessions to restart:** `dev:link` then stops the published servers still running
   and lists the sessions they belonged to, read from their parent processes, plus the sessions
   still on another checkout's build from an earlier link's entry (listed, not stopped);
@@ -106,7 +111,7 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   after the sessions, `pnpm dev` stops their new servers again. Without it the broker goes to
   whichever surviving server takes the port first, possibly another worktree's build;
   `dev:status` names it and warns. From a linked worktree, check with an agent session started
-  outside the repo (or Codex): Claude Code and OpenCode sessions inside it stay isolated.
+  outside the repo: agent sessions inside it stay isolated.
 - **Plugin:** `pnpm dev:link` symlinks `packages/plugin/` into Beekeeper's plugins folder, so
   a rebuild is picked up without reinstalling. Run it from any checkout or worktree; it
   targets that one. An installed release in the slot is moved to

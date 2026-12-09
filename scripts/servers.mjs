@@ -110,8 +110,8 @@ export function identify(command, cwd) {
 }
 
 // Sessions on another checkout's build by an absolute path, i.e. a user-level entry an earlier
-// dev:link wrote: project configs start their build by a relative one. Codex has none, so its
-// sessions inside that checkout count too.
+// dev:link wrote: project configs start their build by a relative one. Codex skips the project
+// config of a project it does not trust, so its sessions inside that checkout count too.
 export function sessionsOnOtherBuilds(list, root, cwdOf) {
   const sessions = new Map();
   for (const server of findServers({ published: false }, list)) {
