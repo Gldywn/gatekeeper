@@ -237,9 +237,12 @@ describe("the run confirm's upsert sentence reads the engine's own lexing", () =
 // Found in the cross-read: each input reached a wrong cut, a lost mark or a cut marker.
 describe("the cut holds on the engine's rarer spellings", () => {
   it("SQLite: a Tcl-style parameter holds its parenthesised suffix", () => {
-    const html = sqlBody("SELECT $x(a'), email, $y(b') FROM users", false, "sqlite", marks);
-    expect(html).toContain(pii("email"));
-    expect(strings(html)).toEqual([]);
+    for (const sigil of ["$", "@", ":", "#"]) {
+      const sql = `SELECT ${sigil}x(a'), email, ${sigil}y(b') FROM users`;
+      const html = sqlBody(sql, false, "sqlite", marks);
+      expect(html).toContain(pii("email"));
+      expect(strings(html)).toEqual([]);
+    }
     // Whitespace before the closing parenthesis leaves the parameter open: nothing to trust.
     expect(sqlBody("SELECT $x(a' b), email FROM users", false, "sqlite", marks)).not.toContain(
       "<span",

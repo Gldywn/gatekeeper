@@ -64,7 +64,7 @@ const LEXICONS: Record<string, Lexicon> = {
     quotes: { "'": VALUE, '"': EITHER, "[": { close: "]", role: "name", doubled: true } },
   },
   sqlite: {
-    sigils: "@:$",
+    sigils: "@:$#",
     name: "$",
     tcl: true,
     line: [],
