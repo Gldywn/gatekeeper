@@ -3081,12 +3081,13 @@ label.qs-row {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--s3);
 }
-/* Why Run waits: the card's blocker note, on the buttons' row so its release moves neither. */
-/* Two lines of it, on a narrow tab, stay within a button's height. */
+/* Why Run waits, in the card's blocker style: beside the buttons while there is room, on its own
+   line above them on a narrower tab. Released, it keeps its room, so no button moves. */
 .confirm-actions > .confirm-gate {
-  flex: 1 1 0;
+  flex: 1 1 12em;
   min-width: 0;
   margin: 0;
   line-height: 1.3;

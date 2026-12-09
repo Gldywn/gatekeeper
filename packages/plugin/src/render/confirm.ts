@@ -1,7 +1,7 @@
 import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import { takeOver } from "../modal";
-import { overflowCue } from "../overflow-cue";
+import { measure, overflowCue } from "../overflow-cue";
 import { tokenize } from "../sql/format";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
@@ -79,7 +79,7 @@ export function confirmHtml(spec: ConfirmSpec): string {
     : block;
   // Why Run waits, beside it, so its release moves no button. Shown by ConfirmModal.hold.
   const held = capped
-    ? `<p class="nb-msg confirm-gate" id="confirmGate" hidden>${alertTriangleIcon}<span>Read to the end of the statement to run it.</span></p>`
+    ? `<p class="nb-msg confirm-gate" id="confirmGate" hidden>${alertTriangleIcon}<span>Scroll to the end of the statement to run it.</span></p>`
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";
@@ -175,13 +175,14 @@ export class ConfirmModal {
     const frame = box?.parentElement;
     if (box && frame) {
       // Run waits until the end of an overflowing statement has been in view once (operator
-      // decision); one that fits is released as the cue first measures it.
-      if (!spec.challenge) this.hold(panel, true);
+      // decision). A box with no size yet waits too, until the cue can measure it.
+      if (!spec.challenge && (measure(box)?.more ?? true)) this.hold(panel, true);
       this.uncue = overflowCue(frame, box, () => this.hold(panel, false));
     }
-    // While Run waits, the reading starts in the box, where the arrows and End scroll at once.
-    if (this.held) {
-      box?.focus();
+    // While Run waits, the reading starts in the box, where the arrows and End scroll at once; a
+    // box not measured yet is no tab stop, so the focus goes where a fitting statement's does.
+    if (this.held && box?.tabIndex === 0) {
+      box.focus();
       return;
     }
     // A run confirm opens on Cancel: Enter pressed twice from Approve must not run the write.
@@ -239,7 +240,11 @@ export class ConfirmModal {
     const go = panel.querySelector<HTMLButtonElement>("[data-confirm-go]");
     const note = panel.querySelector<HTMLElement>("#confirmGate");
     if (go) go.disabled = on;
-    if (note) note.hidden = !on;
+    // Released, the note keeps its room, so no button moves however the row wrapped.
+    if (note) {
+      note.hidden = false;
+      note.style.visibility = on ? "" : "hidden";
+    }
     for (const el of [go, panel.querySelector<HTMLElement>("[data-sql-frame] > pre")]) {
       if (on) el?.setAttribute("aria-describedby", "confirmGate");
       else el?.removeAttribute("aria-describedby");
