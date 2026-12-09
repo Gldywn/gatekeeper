@@ -13,8 +13,9 @@ to deterministic checks and an additional evaluator. See [Auto mode](docs/AUTO-M
 
 - **Human approval is the default boundary.** Auto mode is an explicit, ephemeral
   delegation that permits eligible reads without another click. Writes always require
-  human approval. Confirming Write or Destructive disables Auto mode before arming that
-  execution mode. Cancelling the confirmation preserves the current mode.
+  human approval. Auto mode and the armed execution mode are independent: arming Write or
+  Destructive leaves Auto mode on, and an automatic approval is still capped at a read
+  whatever is armed. Cancelling an arm confirmation preserves the current mode.
 - **The agent never holds credentials.** Queries run through Beekeeper's already
   authenticated connection. For a hard backstop, point Beekeeper at a read replica or a
   role with only the privileges you are willing to approve.
@@ -39,6 +40,13 @@ Auto mode is explicitly enabled and its stricter read-only conditions all pass.
 The armed mode is in memory only. It is never persisted, and it resets to read-only on a
 connection switch or a re-pair. The plugin re-classifies the statement and re-checks the
 armed mode at the moment of execution, so arming and disarming take effect immediately.
+
+The armed mode widens what a person may approve, never what Auto mode may approve. The
+plugin's gate judges an automatic approval at Read whatever is armed, and hands anything but
+a plain read back to a person. It tells the broker the class of what it is about to run, and
+the broker reserves an automatic approval only for a read. A plugin that does not say which
+class keeps the older rule: the broker reserves its automatic approvals only while Read is
+armed.
 
 ### Read mode is not a zero-side-effect guarantee
 

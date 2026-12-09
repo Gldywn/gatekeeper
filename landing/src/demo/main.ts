@@ -21,9 +21,10 @@ const QUIET_MS = 12_000;
 // after, by the same agent.
 const ASK_AGAIN_MS = 30_000;
 // What would change how the plugin runs stays out of a visitor's reach: menus open, their
-// switches and Settings do not. The AUTO MODE chip's ✕ is one of the Auto mode toggles.
+// switches and Settings do not: the access menu opens, its modes and its switch do not. The
+// AUTO MODE chip's ✕ is one of the Auto mode toggles.
 const LOCKED =
-  "#settingsAll, #verDock, #settingsPop .switch-row, [data-mode-trigger], [data-auto-toggle], [data-schema-toggle]";
+  "#settingsAll, #verDock, #settingsPop .switch-row, #accessCtl .switch-row, [data-mode-opt], [data-auto-toggle], [data-schema-toggle]";
 const HINTS = "[data-auto-settings], [data-schema-settings]";
 // A read now and then, sometimes a second close behind it.
 const GAP_MS: [number, number] = [4_000, 11_000];
@@ -72,7 +73,7 @@ const HELD_MS = 60_000;
 const busy = () =>
   [...html.querySelectorAll('[role="dialog"]')].some((d) => d.getClientRects().length > 0) ||
   html.querySelector(
-    '[data-flyout-trigger][aria-expanded="true"], #settingsGear[aria-expanded="true"], [data-demo-open]',
+    '[data-flyout-trigger][aria-expanded="true"], [data-mode-trigger][aria-expanded="true"], #settingsGear[aria-expanded="true"], [data-demo-open]',
   ) !== null;
 const touched = () => {
   const since = Date.now() - touchedAt;

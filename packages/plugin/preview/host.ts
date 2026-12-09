@@ -1,6 +1,7 @@
 import type { GatekeeperHost, HostStorage } from "../src/host/contract";
 import { sqlCatalog, sqlExecution } from "../src/host/sql";
 import { BrokerClient } from "../src/net/broker";
+import { AUTO_KEY } from "../src/sql/auto";
 import { probeReadOnly, type SqlAnswer } from "../src/sql/readonly-probe";
 import { installBroker } from "./broker";
 import { COLUMNS, CONNECTION, duplicateRows, SQL, scenario, weekRows } from "./fixtures";
@@ -14,9 +15,13 @@ const realBroker = scenario.broker > 0 ? `http://127.0.0.1:${scenario.broker}` :
 
 // A paired tab, so the preview opens on the queue, unless the scenario asks for the pairing screen.
 const token = realBroker ? scenario.token : "preview-token";
-const store = new Map<string, unknown>(
-  scenario.paired && token ? [["enc:gatekeeper.token", token]] : [],
-);
+const store = new Map<string, unknown>([
+  ...(scenario.paired && token ? [["enc:gatekeeper.token", token] as const] : []),
+  // In-memory only: with a real broker the synthetic key would reach a real evaluator check.
+  ...(scenario.evaluator && !realBroker
+    ? [[`enc:${AUTO_KEY}`, "preview-synthetic-key"] as const]
+    : []),
+]);
 
 const storage: HostStorage = {
   async get<T>({ key, secret }: { key: string; secret?: boolean }) {

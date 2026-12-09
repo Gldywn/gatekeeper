@@ -320,6 +320,38 @@ describe("ConfirmModal", () => {
     expect(onConfirm).toHaveBeenCalledTimes(2);
     expect(modal.isOpen).toBe(true);
   });
+
+  // Enter picks a mode on its keydown; held, it repeats onto the confirm's focused action.
+  it("lets no repeated Enter act on an open confirm", () => {
+    const on: Record<string, (e: unknown) => void> = {};
+    const panel = { innerHTML: "", hidden: true, querySelector: () => ({ focus: vi.fn() }) };
+    const modal = new ConfirmModal({
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        on[type] = fn;
+      },
+      querySelector: () => panel,
+    } as unknown as HTMLElement);
+    const repeat = {
+      key: "Enter",
+      repeat: true,
+      target: { closest: () => null },
+      preventDefault: vi.fn(),
+    };
+    on.keydown(repeat);
+    expect(repeat.preventDefault).not.toHaveBeenCalled();
+    modal.open({
+      tone: "write",
+      heading: "Enable Write Mode",
+      body: "",
+      confirmLabel: "Enable Write Mode",
+      onConfirm: vi.fn(),
+    });
+    on.keydown(repeat);
+    expect(repeat.preventDefault).toHaveBeenCalledOnce();
+    const press = { ...repeat, repeat: false, preventDefault: vi.fn() };
+    on.keydown(press);
+    expect(press.preventDefault).not.toHaveBeenCalled();
+  });
 });
 
 describe("takeOver", () => {

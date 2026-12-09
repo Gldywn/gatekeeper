@@ -10,6 +10,12 @@ export function modeRank(mode: RiskMode): number {
   return MODE_RANK[mode];
 }
 
+// The mode an approval is judged at. Auto mode approves reads only, whatever the human armed:
+// an armed mode grants authority to the human's own approvals, never to automatic ones.
+export function ceiling(mode: RiskMode, automatic: boolean): RiskMode {
+  return automatic ? "read" : mode;
+}
+
 // Whether a statement may run: never a blocked one, an unknown one only on the human's
 // confirmation of that one request (`once`), any other up to the armed mode's rank.
 export function permits(v: RiskVerdict, mode: RiskMode, once = false): boolean {

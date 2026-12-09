@@ -24,6 +24,9 @@ export type Presence = "active" | "idle" | "gone";
 export interface Card extends Proposal {
   state: CardState;
   autoAttempt?: number;
+  // A statement other than a read that a person approved, still running: Auto mode starts no
+  // evaluation meanwhile. On the card, so the hold leaves with it on a connection switch.
+  holdsAuto?: true;
   autoStatus?: string;
   // Why the last human approval stopped before the SQL ran: a plain fact, never an Auto mode hold.
   executionNotice?: string;

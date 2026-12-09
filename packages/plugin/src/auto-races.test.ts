@@ -135,6 +135,7 @@ function harness() {
     autoDeferred: new Set<string>(),
     autoBusy: false,
     autoRuns: 0,
+    holdGeneration: 0,
     mode: "read",
     databaseType: "postgresql",
     conn: {
@@ -943,8 +944,44 @@ describe("shared manual/automatic execution authority", () => {
     expect(app.autoHold(card)).toBeUndefined();
     expect(app.broker.executing).not.toHaveBeenCalled();
   });
-  it.each(["off", "write", "destructive"])(
-    "records switching to %s during evaluation and ignores a late provider approval",
+  it("records switching off during evaluation and ignores a late provider approval", async () => {
+    const { app, card } = harness();
+    vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
+      complete: true,
+      reasons: [],
+      input: { dialect: "postgresql", sql: card.sql, dependencies: [] },
+    });
+    const response = deferred<AutoEvaluation>();
+    app.broker.evaluate.mockReturnValue(response.promise);
+    const pending = app.evaluateNext();
+    await vi.waitFor(() => expect(app.broker.evaluate).toHaveBeenCalledOnce());
+    const signal = app.broker.evaluate.mock.calls[0][5] as AbortSignal;
+    await app.toggleAuto({ closest: () => null });
+    expect(app.mode).toBe("read");
+    expect(signal.aborted).toBe(true);
+    expect(card.autoStatus).toBe("Needs review: Auto mode disabled while evaluating");
+    response.resolve(evaluation());
+    await pending;
+    expect(card.autoStatus).toBe("Needs review: Auto mode disabled while evaluating");
+    expect(card.evaluation).toBeUndefined();
+    expect(query).not.toHaveBeenCalled();
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    await app.reject(card.id);
+    expect(app.broker.result).toHaveBeenCalledWith(
+      card.id,
+      card.leaseId,
+      expect.objectContaining({
+        autoHold: {
+          sent: true,
+          reason: "Auto mode disabled while evaluating",
+          model: AUTO_MODEL,
+        },
+      }),
+    );
+  });
+  // An armed mode is the human's authority; an automatic approval stays a read whatever it is.
+  it.each(["write", "destructive"])(
+    "keeps the evaluation when %s is confirmed meanwhile, and runs the read",
     async (next) => {
       const { app, card } = harness();
       vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
@@ -957,36 +994,19 @@ describe("shared manual/automatic execution authority", () => {
       const pending = app.evaluateNext();
       await vi.waitFor(() => expect(app.broker.evaluate).toHaveBeenCalledOnce());
       const signal = app.broker.evaluate.mock.calls[0][5] as AbortSignal;
-      if (next === "off") {
-        await app.toggleAuto({ closest: () => null });
-      } else {
-        app.confirmModal = { open: vi.fn() };
-        app.requestMode(next);
-        expect(app.autoEnabled).toBe(true);
-        expect(signal.aborted).toBe(false);
-        app.confirmModal.open.mock.calls[0][0].onConfirm();
-      }
-      expect(app.mode).toBe(next === "off" ? "read" : next);
-      expect(signal.aborted).toBe(true);
-      expect(card.autoStatus).toBe("Needs review: Auto mode disabled while evaluating");
+      const generation = app.autoGeneration;
+      app.confirmModal = { open: vi.fn() };
+      app.requestMode(next);
+      app.confirmModal.open.mock.calls[0][0].onConfirm();
+      expect(app.mode).toBe(next);
+      expect(app.autoEnabled).toBe(true);
+      expect(app.autoGeneration).toBe(generation);
+      expect(signal.aborted).toBe(false);
       response.resolve(evaluation());
       await pending;
-      expect(card.autoStatus).toBe("Needs review: Auto mode disabled while evaluating");
-      expect(card.evaluation).toBeUndefined();
-      expect(query).not.toHaveBeenCalled();
-      expect(app.broker.executing).not.toHaveBeenCalled();
-      await app.reject(card.id);
-      expect(app.broker.result).toHaveBeenCalledWith(
-        card.id,
-        card.leaseId,
-        expect.objectContaining({
-          autoHold: {
-            sent: true,
-            reason: "Auto mode disabled while evaluating",
-            model: AUTO_MODEL,
-          },
-        }),
-      );
+      await vi.waitFor(() => expect(query).toHaveBeenLastCalledWith(executed(card.sql)));
+      expect(app.broker.executing).toHaveBeenCalledOnce();
+      expect(app.broker.executing.mock.calls[0][5]).toBe("read");
     },
   );
   it.each([
@@ -1087,9 +1107,8 @@ describe("shared manual/automatic execution authority", () => {
     const generation = app.autoGeneration;
     app.requestMode(next);
     expect(app.confirmModal.isOpen).toBe(true);
-    // What confirming does to Auto mode is one line of its own, naming the mode it enables.
-    const mode = next === "write" ? "Write" : "Destructive";
-    expect(panel.innerHTML).toContain(`Enabling ${mode} mode automatically turns off Auto mode.`);
+    // What confirming means for Auto mode is one line of its own.
+    expect(panel.innerHTML).toContain("Auto mode stays on and still approves reads only.");
     expect(panel.innerHTML).toContain('<p class="confirm-auto">');
     if (next === "destructive") expect(panel.innerHTML).toContain("data-confirm-go disabled");
     expect(app.confirmModal.cancel()).toBe(true);
@@ -1100,7 +1119,7 @@ describe("shared manual/automatic execution authority", () => {
     expect(app.reportConnection).not.toHaveBeenCalled();
   });
   it.each(["write", "destructive"])(
-    "does not let a pending activation override a confirmed switch to %s",
+    "ends a pending activation with both Auto mode and a switch to %s confirmed meanwhile",
     async (next) => {
       const { app } = harness();
       app.autoEnabled = false;
@@ -1112,26 +1131,311 @@ describe("shared manual/automatic execution authority", () => {
       app.confirmModal.open.mock.calls[0][0].onConfirm();
       key.resolve("saved-key");
       await pending;
-      expect(app.autoEnabled).toBe(false);
+      expect(app.autoEnabled).toBe(true);
       expect(app.mode).toBe(next);
-      expect(app.autoKey).toBe("");
-      expect(app.reportConnection).toHaveBeenCalledOnce();
-      expect(app.broker.checkEvaluator).not.toHaveBeenCalled();
+      expect(app.autoKey).toBe("saved-key");
+      expect(app.broker.checkEvaluator).toHaveBeenCalledOnce();
+      expect(app.confirmModal.cancel).not.toHaveBeenCalled();
     },
   );
-  it("never restores previous write authority when Auto mode is toggled off", async () => {
+  it.each(["write", "destructive"])(
+    "keeps %s armed when Auto mode turns on, then off",
+    async (mode) => {
+      const { app } = harness();
+      app.autoEnabled = false;
+      app.mode = mode;
+      app.confirmModal = { cancel: vi.fn() };
+      storageRead.mockResolvedValue("saved-key");
+      await app.toggleAuto({ ...control(), closest: () => null });
+      expect(app.autoEnabled).toBe(true);
+      expect(app.mode).toBe(mode);
+      await app.toggleAuto({ closest: () => null });
+      expect(app.autoEnabled).toBe(false);
+      expect(app.mode).toBe(mode);
+    },
+  );
+  it("keeps Auto mode on when the armed mode drops back to Read-only", () => {
     const { app } = harness();
-    app.autoEnabled = false;
-    app.mode = "write";
-    app.confirmModal = { cancel: vi.fn() };
-    storageRead.mockResolvedValue("saved-key");
-    await app.toggleAuto({ ...control(), closest: () => null });
+    app.mode = "destructive";
+    const generation = app.autoGeneration;
+    app.requestMode("write");
+    app.applyMode("read");
+    expect(app.mode).toBe("read");
     expect(app.autoEnabled).toBe(true);
-    expect(app.mode).toBe("read");
-    await app.toggleAuto({ closest: () => null });
-    expect(app.autoEnabled).toBe(false);
-    expect(app.mode).toBe("read");
+    expect(app.autoGeneration).toBe(generation);
   });
+});
+
+describe("Auto mode beside an armed mode", () => {
+  it.each(["write", "destructive"])(
+    "still runs an eligible read automatically with %s armed, declared as a read",
+    async (mode) => {
+      const { app, card } = harness();
+      app.mode = mode;
+      mockCatalog(card.sql, { "public.products": { quantity: "int4" } });
+      app.broker.evaluate.mockResolvedValue(evaluation());
+      await app.evaluateNext();
+      await vi.waitFor(() => expect(query).toHaveBeenLastCalledWith(executed(card.sql)));
+      expect(app.broker.executing).toHaveBeenCalledOnce();
+      expect(app.broker.executing.mock.calls[0][2]).toMatchObject({ source: "automatic" });
+      expect(app.broker.executing.mock.calls[0][5]).toBe("read");
+    },
+  );
+  // A regression upstream (selection, analysis) must still meet the gate: whatever is armed,
+  // an automatic approval of anything but a plain read goes back to a person, unrun and undecided.
+  it.each([
+    ["read", "UPDATE public.products SET quantity = 0"],
+    ["write", "UPDATE public.products SET quantity = 0"],
+    ["destructive", "UPDATE public.products SET quantity = 0"],
+    ["write", "DELETE FROM public.products"],
+    ["destructive", "DELETE FROM public.products"],
+    ["destructive", "DROP TABLE public.products"],
+    ["destructive", "SELECT 1; DELETE FROM public.products"],
+  ])("with %s armed, never approves %s automatically", async (mode, sql) => {
+    const { app, card } = harness();
+    app.mode = mode;
+    // No run confirm to stand in for the gate: only the ceiling keeps this from running.
+    app.settingsStore.get = () => ({ confirmWrites: false });
+    app.confirmModal = { open: vi.fn(), dismissFor: vi.fn() };
+    card.sql = sql;
+    app.execution = delivered(app, card);
+    await app.approve(card.id, false, evaluation());
+    expect(app.confirmModal.open).not.toHaveBeenCalled();
+    expect(card.state).toBe("ready");
+    expect(card.autoStatus).toBe("Needs review: A parsed single read is required");
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    expect(app.broker.result).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  });
+  // A person's write may change the catalog the evaluation read: Auto mode holds, then starts over.
+  it("evaluates a read again once a person's write that ran meanwhile ends", async () => {
+    const { app, card } = harness();
+    app.mode = "write";
+    app.settingsStore.get = () => ({ confirmWrites: false });
+    const write: Card = {
+      ...card,
+      id: "write",
+      leaseId: "write-lease",
+      sql: "UPDATE public.products SET quantity = 0",
+    };
+    app.cards.push(write);
+    app.execution.remember(write);
+    vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
+      complete: true,
+      reasons: [],
+      input: { dialect: "postgresql", sql: card.sql, dependencies: [] },
+    });
+    const first = deferred<AutoEvaluation>();
+    app.broker.evaluate.mockReturnValueOnce(first.promise).mockResolvedValue(evaluation());
+    const evaluating = app.evaluateNext();
+    await vi.waitFor(() => expect(app.broker.evaluate).toHaveBeenCalledOnce());
+    const signal = app.broker.evaluate.mock.calls[0][5] as AbortSignal;
+    const ran = deferred<{ results: { rows: never[]; fields: never[] }[] }>();
+    query.mockImplementationOnce(() => ran.promise);
+    const human = app.approve(write.id);
+    await vi.waitFor(() => expect(query).toHaveBeenCalledWith(executed(write.sql)));
+    expect(signal.aborted).toBe(true);
+    first.resolve(evaluation());
+    await evaluating;
+    // Held while the write runs: the read neither ran nor was evaluated again, and says nothing
+    // a person would start reading, since Auto mode takes it again.
+    expect(card.autoStatus).toBeUndefined();
+    expect(app.broker.executing).toHaveBeenCalledOnce();
+    expect(app.broker.evaluate).toHaveBeenCalledOnce();
+    expect(app.autoEnabled).toBe(true);
+    ran.resolve({ results: [{ rows: [], fields: [] }] });
+    await human;
+    await vi.waitFor(() => expect(query).toHaveBeenLastCalledWith(executed(card.sql)));
+    expect(app.broker.evaluate).toHaveBeenCalledTimes(2);
+    expect(app.broker.executing).toHaveBeenCalledTimes(2);
+    expect(app.broker.executing.mock.calls[1][5]).toBe("read");
+  });
+  // A person's UPDATE beside the harness read, with Write armed and no run confirm in the way.
+  function personWrite(app: ReturnType<typeof harness>["app"], card: Card): Card {
+    app.mode = "write";
+    app.settingsStore.get = () => ({ confirmWrites: false });
+    const write: Card = {
+      ...card,
+      id: "write",
+      leaseId: "write-lease",
+      sql: "UPDATE public.products SET quantity = 0",
+    };
+    app.cards.push(write);
+    app.execution.remember(write);
+    return write;
+  }
+  const readInput = (sql: string) => ({
+    complete: true,
+    reasons: [],
+    input: { dialect: "postgresql" as const, sql, dependencies: [] },
+  });
+  // A host call the abort cannot reach may settle after the retry started: it must not relabel it.
+  it("lets a cut-off evaluation that settles late leave its retry alone", async () => {
+    const { app, card } = harness();
+    const write = personWrite(app, card);
+    const late = deferred<ReturnType<typeof readInput>>();
+    vi.spyOn(app.annotator, "inspectRead")
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValue(readInput(card.sql));
+    const retry = deferred<AutoEvaluation>();
+    app.broker.evaluate.mockReturnValueOnce(retry.promise);
+    const cut = app.evaluateNext();
+    await vi.waitFor(() => expect(app.annotator.inspectRead).toHaveBeenCalledOnce());
+    await app.approve(write.id);
+    expect(query).toHaveBeenCalledWith(executed(write.sql));
+    // The write ended and the evaluator was freed at once: the retry runs while the cut call hangs.
+    await vi.waitFor(() => expect(app.broker.evaluate).toHaveBeenCalledOnce());
+    expect(card.autoStatus).toBe(AUTO_EVALUATING);
+    late.resolve(readInput(card.sql));
+    await cut;
+    expect(card.autoStatus).toBe(AUTO_EVALUATING);
+    retry.resolve(evaluation());
+    await vi.waitFor(() => expect(query).toHaveBeenLastCalledWith(executed(card.sql)));
+    expect(app.broker.executing).toHaveBeenCalledTimes(2);
+  });
+  // Decided by hand during the write, a read whose SQL already left still says it was sent.
+  it("records that a read cut off by a person's write was sent, when rejected by hand", async () => {
+    const { app, card } = harness();
+    const write = personWrite(app, card);
+    vi.spyOn(app.annotator, "inspectRead").mockResolvedValue(readInput(card.sql));
+    app.broker.evaluate.mockReturnValueOnce(deferred<AutoEvaluation>().promise);
+    void app.evaluateNext();
+    await vi.waitFor(() => expect(app.broker.evaluate).toHaveBeenCalledOnce());
+    const ran = deferred<{ results: { rows: never[]; fields: never[] }[] }>();
+    query.mockImplementationOnce(() => ran.promise);
+    const human = app.approve(write.id);
+    await vi.waitFor(() => expect(query).toHaveBeenCalledWith(executed(write.sql)));
+    expect(card.autoStatus).toBeUndefined();
+    await app.reject(card.id);
+    expect(app.broker.result).toHaveBeenCalledWith(
+      card.id,
+      card.leaseId,
+      expect.objectContaining({
+        autoHold: {
+          sent: true,
+          reason: "Evaluation cancelled or authority changed",
+          model: AUTO_MODEL,
+        },
+      }),
+    );
+    ran.resolve({ results: [{ rows: [], fields: [] }] });
+    await human;
+  });
+  // The next read's evaluation owns the abort: only the hold check stops a reservation in flight.
+  it("withdraws an automatic approval awaiting its reservation when a person's write starts", async () => {
+    const { app, card } = harness();
+    const write = personWrite(app, card);
+    const next: Card = {
+      ...card,
+      id: "next",
+      leaseId: "next-lease",
+      sql: "SELECT quantity FROM public.products LIMIT 5",
+    };
+    app.cards.splice(1, 0, next);
+    app.execution.remember(next);
+    vi.spyOn(app.annotator, "inspectRead").mockImplementation(async (sql: string) =>
+      readInput(sql),
+    );
+    const reservation = deferred<Reserved>();
+    app.broker.executing.mockReturnValueOnce(reservation.promise);
+    const nextEvaluation = deferred<AutoEvaluation>();
+    app.broker.evaluate
+      .mockResolvedValueOnce(evaluation())
+      .mockReturnValueOnce(nextEvaluation.promise)
+      .mockResolvedValue(evaluation());
+    void app.evaluateNext();
+    await vi.waitFor(() => expect(app.broker.executing).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(app.broker.evaluate).toHaveBeenCalledTimes(2));
+    expect(app.broker.evaluate.mock.calls[1][0]).toBe(next.id);
+    await app.approve(write.id);
+    expect(query).toHaveBeenCalledWith(executed(write.sql));
+    reservation.resolve(reserved());
+    await vi.waitFor(() => expect(app.broker.withdrawExecution).toHaveBeenCalledOnce());
+    expect(query).not.toHaveBeenCalledWith(executed(card.sql));
+    expect(card.state).toBe("ready");
+    expect(card.autoStatus).toBe(
+      "Needs review: Execution stopped before SQL ran. Approval authority changed",
+    );
+  });
+  // The hold leaves with the cards on a connection switch, whatever became of the old statement.
+  it("lets Auto mode evaluate on a new connection while a write on the old one never settles", async () => {
+    const { app, card } = harness();
+    const write = personWrite(app, card);
+    vi.spyOn(app.annotator, "inspectRead").mockResolvedValue(readInput(card.sql));
+    query.mockImplementationOnce(() => new Promise(() => {}));
+    void app.approve(write.id);
+    await vi.waitFor(() => expect(query).toHaveBeenCalledWith(executed(write.sql)));
+    app.onConnectionSwitch();
+    const fresh: Card = { ...card, id: "fresh", leaseId: "fresh-lease", autoAttempt: undefined };
+    app.cards = [fresh];
+    app.execution.remember(fresh);
+    // As a new activation leaves it.
+    Object.assign(app, {
+      autoEnabled: true,
+      autoGeneration: app.autoGeneration + 1,
+      autoKey: "synthetic-key",
+      autoRule: activeEvaluator(DEFAULT_SETTINGS),
+    });
+    app.broker.evaluate.mockResolvedValue(evaluation());
+    await app.evaluateNext();
+    expect(app.broker.evaluate).toHaveBeenCalledOnce();
+    expect(app.broker.evaluate.mock.calls[0][0]).toBe(fresh.id);
+  });
+  // Only the evaluation a write cut off starts over: a refusal already handed back stays a person's.
+  it("leaves a read the evaluator refused with the person across a person's write", async () => {
+    const { app, card } = harness();
+    app.mode = "write";
+    app.settingsStore.get = () => ({ confirmWrites: false });
+    const write: Card = {
+      ...card,
+      id: "write",
+      leaseId: "write-lease",
+      sql: "UPDATE public.products SET quantity = 0",
+    };
+    app.cards.push(write);
+    app.execution.remember(write);
+    vi.spyOn(app.annotator, "inspectRead").mockResolvedValue({
+      complete: true,
+      reasons: [],
+      input: { dialect: "postgresql", sql: card.sql, dependencies: [] },
+    });
+    const concern = {
+      ...evaluation(),
+      eligible: false,
+      reasons: ["Potential personal disclosure"],
+    };
+    app.broker.evaluate.mockResolvedValueOnce(concern).mockResolvedValue(evaluation());
+    await app.evaluateNext();
+    expect(card.autoStatus).toBe("Needs review: Potential personal disclosure");
+    await app.approve(write.id);
+    expect(query).toHaveBeenCalledWith(executed(write.sql));
+    await app.evaluateNext();
+    expect(app.broker.evaluate).toHaveBeenCalledOnce();
+    expect(card.evaluation).toEqual(concern);
+    expect(card.autoStatus).toBe("Needs review: Potential personal disclosure");
+    expect(app.broker.executing).toHaveBeenCalledOnce();
+    expect(query).not.toHaveBeenCalledWith(executed(card.sql));
+  });
+  it.each(["write", "destructive"])(
+    "shows the AUTO MODE chip, then the %s chip to its right",
+    (mode) => {
+      const { app } = harness();
+      const armed = { innerHTML: "" };
+      app.root = { querySelector: (s: string) => (s === "#armed" ? armed : null) };
+      app.mode = mode;
+      app.renderArmed();
+      const label = mode === "write" ? "WRITE MODE" : "DESTRUCTIVE MODE";
+      expect(armed.innerHTML).toContain("AUTO MODE");
+      expect(armed.innerHTML).toContain(label);
+      expect(armed.innerHTML.indexOf("AUTO MODE")).toBeLessThan(armed.innerHTML.indexOf(label));
+      expect(armed.innerHTML).toContain("data-auto-toggle");
+      expect(armed.innerHTML).toContain("data-disarm");
+      app.autoEnabled = false;
+      app.renderArmed();
+      expect(armed.innerHTML).not.toContain("AUTO MODE");
+      expect(armed.innerHTML).toContain(label);
+    },
+  );
 });
 
 describe("Auto mode queue while an approved read executes", () => {

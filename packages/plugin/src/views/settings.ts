@@ -197,7 +197,7 @@ export class SettingsView {
               <span class="set-desc">Which statements can run once you approve.</span>
               <span class="set-note">Resets to read-only on load or a connection switch.</span>
             </div>
-            <span class="set-control" id="modeCtlSettings">${modeDropdown(this.mode(), false, this.auto())}</span>
+            <span class="set-control" id="modeCtlSettings">${modeDropdown(this.mode())}</span>
           </div>
           <div class="set-row">
             <div class="set-text">

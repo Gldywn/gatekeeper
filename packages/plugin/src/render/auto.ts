@@ -119,7 +119,7 @@ export function autoPopHtml(s: EvaluatorSettings | undefined): string {
           </span>
           <span class="sa-body sa-on">
             ${title}
-            <p>Eligible <code class="kw">SELECT</code> reads now run without your approval. Everything else still waits for you, and <b>confirming Write or Destructive turns off Auto mode</b>.</p>
+            <p>Eligible <code class="kw">SELECT</code> reads now run without your approval. Everything else still waits for you.</p>
             <button class="sa-enable tonal" type="button" data-auto-toggle>Disable Auto mode</button>
           </span>
         </span>`;

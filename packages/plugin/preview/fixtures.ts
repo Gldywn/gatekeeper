@@ -26,6 +26,9 @@ export const scenario = {
   paired: num("paired", 1),
   // Seconds no server answers after load; with paired=0, the no-server screen and its hint.
   down: num("down", 0),
+  // 1: a synthetic TypeSafe key is saved and the evaluator check passes, so Auto mode can turn
+  // on; no evaluation ever succeeds, so every read Auto mode takes comes back for review.
+  evaluator: num("evaluator", 0),
   // A real broker on this loopback port instead of the in-memory one, with this token and this
   // host name: each preview page is then a host of its own.
   broker: num("broker", 0),

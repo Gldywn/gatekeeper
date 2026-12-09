@@ -75,16 +75,27 @@ cutoffs. A newer plugin on an older server says "Restart the Gatekeeper server t
 evaluator. It predates this plugin." Records from before this change carry no cutoffs; they
 display as before.
 
-Enabling first forces Read only and cancels an open mode confirmation. Write and
-Destructive remain selectable. Confirming either mode disables Auto mode before granting
-the selected authority, invalidating in-flight evaluations and pending activation.
-Cancelling that confirmation leaves Auto mode active. Destructive still requires typing
-the database name. Disabling Auto mode directly leaves Read only.
+Auto mode and the armed execution mode are independent. Enabling Auto mode leaves the armed
+mode as it is, arming Write or Destructive leaves Auto mode on, and disabling Auto mode
+leaves the armed mode as it is. Whatever is armed, Auto mode approves eligible reads only:
+the plugin's gate judges an automatic approval at Read and hands anything else back to a
+person, and the broker reserves an automatic approval only for a statement the plugin
+declares a read (or, for a plugin that declares nothing, only while Read is armed). An
+evaluation in flight when a mode is armed carries on, still capped at a read. While a
+statement you approved runs and is not a read, Auto mode starts no evaluation, since it may
+change the catalog an evaluation reads. The evaluation it cut off starts over once the
+statement ends; an automatic approval not yet sent to the database comes back to you, and so
+does a read Auto mode had already handed back. Reads that arrive meanwhile wait for it without
+an alert, unless still waiting at half their life (see below). The wait belongs to the queue on
+screen: a connection switch ends it, whatever became of the old statement. The arm
+confirm says so ("Auto mode stays on and still approves reads only."), and Destructive
+still requires typing the database name. Mixing versions: a newer plugin with an older
+broker keeps Auto mode working in Read only, so upgrade both, the broker first.
 Enabling delegates the approvals to come, never the ones already waiting: proposals
 already in the queue at that moment stay manual for as long as this activation lasts,
 so one click can never execute a request a human was still weighing up.
-While enabled, the header shows an AUTO MODE chip in the slot Write and Destructive use,
-and the Settings switch reflects the same in-memory boolean. The chip's close button
+While enabled, the header shows an AUTO MODE chip, with the Write or Destructive chip to its
+right when one is armed, and the Settings switch reflects the same in-memory boolean. The chip's close button
 disables immediately and returns focus to the Auto icon. The chip's ring pulse and the
 icon's discovery dot respect reduced motion. There is no Pause
 state. Reload, re-pair, tab takeover, connection identity or default-schema change, and

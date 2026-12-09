@@ -411,6 +411,93 @@ describe("plugin-only automatic evaluation", () => {
       expect(store.listActivity(body.scope)[0].approval).toEqual({ source: "human", evaluation });
     },
   );
+  describe("the read ceiling of an automatic approval, whatever mode is armed", () => {
+    // The armed mode the plugin reported, set after the proposal is claimed: it never moves
+    // the connection's scope.
+    const arm = (mode: string) => store.setConnection({ ...store.getConnection()!, mode });
+    // An issued decision for a fresh read, then its automatic reservation with `extra` posted.
+    const reserve = async (mode: string, extra: Record<string, unknown>) => {
+      const body = payload();
+      arm(mode);
+      const evaluated = await call("POST", "/evaluate", { token: TOKEN, body });
+      expect(evaluated.status).toBe(200);
+      const approval = { source: "automatic", evaluation: JSON.parse(evaluated.body) };
+      return (
+        await call("POST", "/executing", {
+          token: TOKEN,
+          body: { id: body.id, leaseId: body.leaseId, approval, ...extra },
+        })
+      ).status;
+    };
+    beforeEach(() => {
+      evaluator.mockImplementation(async (_input, _key, _signal, digest) => answer(digest));
+    });
+    it.each(["read", "write", "destructive"])("evaluates a read with %s armed", async (mode) => {
+      const body = payload();
+      arm(mode);
+      expect((await call("POST", "/evaluate", { token: TOKEN, body })).status).toBe(200);
+      expect(evaluator).toHaveBeenCalledOnce();
+    });
+    it.each(["read", "write", "destructive"])(
+      "reserves a read declared as one with %s armed",
+      async (mode) => {
+        expect(await reserve(mode, { access: "read" })).toBe(200);
+      },
+    );
+    it.each([
+      ["read", "write"],
+      ["read", "destructive"],
+      ["write", "write"],
+      ["destructive", "destructive"],
+      ["destructive", "READ"],
+      ["read", 1],
+      ["read", null],
+    ])("with %s armed, refuses an automatic approval declared as %j", async (mode, access) => {
+      expect(await reserve(mode, { access })).toBe(409);
+    });
+    // A plugin that predates the declaration keeps the rule it was built for: Read armed.
+    it.each([
+      ["read", 200],
+      ["write", 409],
+      ["destructive", 409],
+    ])(
+      "keeps the Read rule when the access is not declared, with %s armed",
+      async (mode, status) => {
+        expect(await reserve(mode, {})).toBe(status);
+      },
+    );
+    it.each(["write", "destructive"])(
+      "keeps a read evaluated in Read usable once %s is armed during inference",
+      async (mode) => {
+        const body = payload();
+        evaluator.mockImplementation(async (_input, _key, _signal, digest) => {
+          arm(mode);
+          return answer(digest);
+        });
+        const evaluated = await call("POST", "/evaluate", { token: TOKEN, body });
+        expect(evaluated.status).toBe(200);
+        expect(store.getConnection()?.mode).toBe(mode);
+        const approval = { source: "automatic", evaluation: JSON.parse(evaluated.body) };
+        const reserve = (access?: string) =>
+          call("POST", "/executing", {
+            token: TOKEN,
+            body: { id: body.id, leaseId: body.leaseId, approval, access },
+          });
+        // Undeclared, it falls back on Read and is refused; declared a read, it is reserved.
+        expect((await reserve()).status).toBe(409);
+        expect((await reserve("read")).status).toBe(200);
+      },
+    );
+    it("leaves a human approval to the armed mode whatever access it declares", async () => {
+      const body = payload();
+      arm("destructive");
+      const reply = await call("POST", "/executing", {
+        token: TOKEN,
+        body: { id: body.id, leaseId: body.leaseId, access: "destructive" },
+      });
+      expect(reply.status).toBe(200);
+    });
+  });
   it.each([false, true])(
     "persists a plugin-reported hold with sent=%s outside result data",
     async (sent) => {

@@ -118,6 +118,17 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 - **Feature hints** (Auto mode, Schema access) share one shape: an icon with a pulsing dot
   while off, a popover on hover or keyboard focus with one direct action (filled to enable,
   tinted to disable), and the icon itself opening its Settings section.
+- **Access selector**, after the two hints, before the divider and the gear: the hints' 28px
+  button, its glyph and tone naming the armed mode (shield, green, at Read-only; pencil, amber,
+  tinted, for Write; triangle, red, tinted, for Destructive), its name and tooltip "Access
+  mode: <mode>". A click opens the modes under an "Access" eyebrow, the same items as Settings'
+  Execution mode, and Double confirmation once a mode is armed. It is the header's only mode
+  control: the gear menu no longer carries one (operator decision, 2026-12-09). The items are
+  buttons: the arrows move between them, Enter or Space picks one, Escape closes onto the
+  button, and a raise opens the arm confirm, which hands the focus back to the button.
+- **Armed chips**, after the server glyph: AUTO MODE, then the armed Write or Destructive chip to
+  its right, each with an X that turns off only its own. Both can show at once; around 900px the
+  right cluster then wraps under them, accepted (operator decision, 2026-12-09).
 - **Agents strip**: one line of chips (presence dot, tool icon, project, active or idle). No
   count of what waits: the Queue owns that. Chips that do not fit fold into "+N more", whose
   popover shows the same facts; the session task shows on hover in both.
@@ -358,9 +369,9 @@ X. It opens with the focus on the rows, so the arrows and Page Down scroll at on
 back to Enlarge. A new selection, a reset or the database notice puts the rows back first.
 
 **Confirms.** An arm confirm says what the mode lets you approve and opens on its action; a
-typed challenge (Destructive) opens on its input. When arming turns Auto mode off, one plain
-line under the text says so, led by the bolt ("Enabling Write mode automatically turns off Auto
-mode."), never an alert box. The run confirm (the double confirmation) is titled by the
+typed challenge (Destructive) opens on its input. With Auto mode on, one plain line under the
+text says it stays on, led by the bolt ("Auto mode stays on and still approves reads only."),
+never an alert box. The run confirm (the double confirmation) is titled by the
 operation ("Run this UPDATE?"), says what it does where in one sentence ("It changes rows of
 invoices on <db>, once, when you confirm."; an upsert "adds or changes rows of"), then shows the
 table matrix and the SQL, its button naming the operation ("Run UPDATE"). It opens on Cancel,

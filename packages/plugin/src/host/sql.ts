@@ -90,7 +90,7 @@ export function sqlExecution(deps: {
       }
     },
 
-    async commit({ requestId, leaseId, sql, approval, sensitivity, heavy }) {
+    async commit({ requestId, leaseId, sql, access, approval, sensitivity, heavy }) {
       // Read before pruning: a request whose deadline just passed reaches the broker, and the
       // core's final guard withdraws it, as the core decides on deadlines.
       const record = delivered.get(requestId);
@@ -104,6 +104,7 @@ export function sqlExecution(deps: {
         approval,
         sensitivity,
         heavy,
+        access,
       );
       if (!reserved) return { ok: false };
       // The broker hands a request over only once its lease ended: past this, it may have.

@@ -63,7 +63,7 @@ import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml } from "./render/agen
 import { AUTO_APPROVED, autoIcon, autoPopHtml, refusalReason, SAVED_KEY_MASK } from "./render/auto";
 import { ConfirmModal, runSentence } from "./render/confirm";
 import { connChipInner } from "./render/connchip";
-import { modeDropdown, switchInput } from "./render/controls";
+import { accessSelector, modeDropdown, switchInput } from "./render/controls";
 import { type DbCheck, dbLink, dbLinkLabel, dbStatusHtml, nextCheckText } from "./render/dblink";
 import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./render/detail";
 import { exportTriggerHtml } from "./render/export";
@@ -104,7 +104,7 @@ import { classifyQuery, type RiskClass } from "./sql/classify";
 import { engineFor } from "./sql/engine";
 import { statementReceipt } from "./sql/inspect";
 import { agentMessage, checkLoad, type LoadResult, planLoad } from "./sql/load";
-import { modeRank, permits, type RiskMode } from "./sql/mode";
+import { ceiling, modeRank, permits, type RiskMode } from "./sql/mode";
 import { textSchema } from "./sql/output";
 import {
   type EndpointReadOnly,
@@ -188,7 +188,7 @@ const AUTO_DENY_MESSAGE = "Rejected automatically by the load check.";
 // the layer sits between this plugin and the database, then what makes it read-only; the
 // badge beside it gives the live state, so the text never changes with the mode.
 const HELP_GATEKEEPER =
-  "This plugin's approval gate, before Beekeeper. In Read-only or Auto mode it lets only reads through. A statement it cannot read runs if you confirm it.";
+  "This plugin's approval gate, before Beekeeper. In Read-only mode it lets only reads through. A statement it cannot read runs if you confirm it.";
 const HELP_BEEKEEPER =
   "The saved connection in Beekeeper, between this plugin and the database. With its read-only mode on, it blocks every write.";
 const HELP_ENDPOINT =
@@ -292,6 +292,9 @@ export class Gatekeeper {
   // Automatic executions still running. Never reset: each run decrements its own count when
   // it settles, even after a switch or a disable.
   private autoRuns = 0;
+  // Moves when a person's write starts (Card.holdsAuto), so what Auto mode was evaluating or about
+  // to run no longer holds. Apart from autoGeneration, which marks the reads already tried.
+  private holdGeneration = 0;
   private autoAbort?: AbortController;
   private autoCard?: Card;
   // Proposals already waiting when Auto mode was switched on. Enabling delegates the
@@ -624,19 +627,22 @@ export class Gatekeeper {
       }
       this.setSettingsOpen(false);
     });
-    // The styled mode dropdowns (settings overlay and quick popover) open/close like
-    // the gear popover: the trigger toggles, a click outside dismisses. Selecting an
-    // option requests that mode (a raise confirms; a drop applies at once).
+    // The mode menus open/close like the gear popover. A pick closes the menu first, which hands
+    // the focus to the trigger: that is where the arm confirm returns it.
     document.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
       const trigger = target.closest<HTMLElement>("[data-mode-trigger]");
       if (trigger) {
-        this.toggleModeMenu(trigger);
+        // Enter or Space on the trigger is a click with no pointer: it opens on the items.
+        this.toggleModeMenu(trigger, e.detail === 0);
         return;
       }
       const opt = target.closest<HTMLElement>("[data-mode-opt]");
       if (opt) {
+        const owner = opt.closest("[data-mode-menu]")?.parentElement;
         this.closeModeMenus();
+        // A pointer pick need not have focused the item; the arm confirm returns to the opener.
+        owner?.querySelector<HTMLElement>("[data-mode-trigger]")?.focus({ preventScroll: true });
         this.requestMode(opt.getAttribute("data-mode-opt") as RiskMode);
         return;
       }
@@ -644,6 +650,15 @@ export class Gatekeeper {
         return;
       }
       this.closeModeMenus();
+    });
+    document.addEventListener("keydown", (e) => this.onModeKey(e));
+    // Focus leaving a mode control closes its menu, and stays where it went.
+    document.addEventListener("focusin", (e) => {
+      for (const menu of this.root.querySelectorAll<HTMLElement>("[data-mode-menu]")) {
+        if (!menu.hidden && !menu.parentElement?.contains(e.target as Node)) {
+          this.closeModeMenu(menu, false);
+        }
+      }
     });
     // Refresh the moment the tab is looked at again (reopened or refocused), so
     // the queue is never stale while the human is watching it.
@@ -1577,15 +1592,11 @@ export class Gatekeeper {
           </span>
         </span>
       </span>
+      <span id="accessCtl">${accessSelector(this.mode, this.confirmRow())}</span>
       <span class="dsep"></span>
       <span class="gear-wrap">
         <button class="gear" id="settingsGear" type="button" aria-label="Settings" aria-haspopup="true" aria-expanded="false">${gearIcon}</button>
         <div class="settings-pop" id="settingsPop" role="menu" aria-label="Settings" hidden>
-          <div class="pop-group">
-            <div class="pop-eyebrow">Access</div>
-            <div class="qs-row"><span class="qs-name">Mode</span><span class="qs-ctl" id="modeCtlHeader">${modeDropdown(this.mode, true)}</span></div>
-            <div id="confirmQuickRow"${this.mode === "read" ? " hidden" : ""}>${quickSwitch("confirmWrites", "Double confirmation", s.confirmWrites)}</div>
-          </div>
           <div class="pop-group">
             <div class="pop-eyebrow">Detection</div>
             ${DETECTION_TOGGLES.map((t) => quickSwitch(t.key, t.name, Boolean(s[t.key]), exampleChip(t))).join("")}
@@ -1685,16 +1696,20 @@ export class Gatekeeper {
     this.root
       .querySelector<HTMLElement>("#results")!
       .addEventListener("click", (e) => this.onInboxClick(e));
-    // The armed banner's X drops straight back to read-only (no confirm on a drop).
+    // The armed chip's X drops straight back to read-only (no confirm on a drop), and the focus
+    // goes to the access button, the control that arms it again.
     this.root.querySelector<HTMLElement>("#armed")!.addEventListener("click", (e) => {
       if ((e.target as HTMLElement).closest("[data-disarm]")) {
         this.applyMode("read");
+        this.root.querySelector<HTMLElement>("#accessCtl [data-mode-trigger]")?.focus();
       }
     });
     this.root.querySelector<HTMLButtonElement>("#settingsGear")!.addEventListener("click", (e) => {
       // Stop the bubble so the document dismiss handler does not immediately
-      // re-close the popover this same click just opened.
+      // re-close the popover this same click just opened; the access menu it would have
+      // dismissed closes here instead.
       e.stopPropagation();
+      this.closeModeMenus();
       const pop = this.root.querySelector<HTMLElement>("#settingsPop")!;
       this.setSettingsOpen(pop.hidden);
     });
@@ -1731,8 +1746,9 @@ export class Gatekeeper {
         void host.openExternal({ url: ISSUES_URL });
       }
     });
-    // The quick-menu switches are real inputs; persist on toggle and re-sync surfaces.
-    this.root.querySelector<HTMLElement>("#settingsPop")!.addEventListener("change", (e) => {
+    // The header's switches (the settings popover, the access menu) are real inputs; persist on
+    // toggle and re-sync surfaces.
+    this.root.querySelector<HTMLElement>(".bar")!.addEventListener("change", (e) => {
       const input = (e.target as HTMLElement).closest<HTMLInputElement>("input[data-setting]");
       if (input) {
         void this.updateSetting(input.dataset.setting!, input.checked);
@@ -2358,8 +2374,9 @@ export class Gatekeeper {
     return closed;
   }
 
-  // Show one mode menu at a time, closing any other first.
-  private toggleModeMenu(trigger: HTMLElement): void {
+  // Show one mode menu at a time, closing any other first. Opened from the keyboard, the focus
+  // lands on the armed mode's item.
+  private toggleModeMenu(trigger: HTMLElement, onItems = false): void {
     const menu = trigger.parentElement?.querySelector<HTMLElement>("[data-mode-menu]");
     if (!menu) {
       return;
@@ -2367,9 +2384,21 @@ export class Gatekeeper {
     const open = menu.hidden;
     this.closeModeMenus();
     if (open) {
+      // Opened from the keyboard no click dismisses the gear popover: one menu at a time.
+      this.setSettingsOpen(false);
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
+      if (onItems) this.focusModeItem(menu, "");
     }
+  }
+
+  // A menu closed with the focus inside it hands the focus to its trigger, never to the page.
+  private closeModeMenu(menu: HTMLElement, restoreFocus: boolean): void {
+    const trigger = menu.parentElement?.querySelector<HTMLElement>("[data-mode-trigger]");
+    const inside = menu.contains(document.activeElement);
+    menu.hidden = true;
+    trigger?.setAttribute("aria-expanded", "false");
+    if (restoreFocus && inside) trigger?.focus({ preventScroll: true });
   }
 
   // Close every open mode menu; returns whether one was actually open.
@@ -2377,14 +2406,50 @@ export class Gatekeeper {
     let closed = false;
     for (const menu of this.root.querySelectorAll<HTMLElement>("[data-mode-menu]")) {
       if (!menu.hidden) {
-        menu.hidden = true;
+        this.closeModeMenu(menu, true);
         closed = true;
       }
     }
-    for (const trigger of this.root.querySelectorAll<HTMLElement>("[data-mode-trigger]")) {
-      trigger.setAttribute("aria-expanded", "false");
-    }
     return closed;
+  }
+
+  // From outside the items (the trigger), the checked item; among them, the key's move, wrapping.
+  private focusModeItem(menu: HTMLElement, key: string): void {
+    const items = [...menu.querySelectorAll<HTMLElement>("[data-mode-opt]")];
+    const from = items.indexOf(document.activeElement as HTMLElement);
+    const checked = Math.max(
+      items.findIndex((el) => el.getAttribute("aria-checked") === "true"),
+      0,
+    );
+    const at =
+      key === "Home"
+        ? 0
+        : key === "End"
+          ? items.length - 1
+          : from < 0
+            ? checked
+            : (from + (key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+    items[at]?.focus({ preventScroll: true });
+  }
+
+  // Arrows open a mode menu from its trigger and move between its items; Enter and Space are
+  // the buttons' own, Escape is the app's Escape chain.
+  private onModeKey(e: KeyboardEvent): void {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const target = e.target as HTMLElement | null;
+    const trigger = target?.closest?.<HTMLElement>("[data-mode-trigger]");
+    if (trigger) {
+      const menu = trigger.parentElement?.querySelector<HTMLElement>("[data-mode-menu]");
+      if (!menu || e.key === "Home" || e.key === "End") return;
+      e.preventDefault();
+      if (menu.hidden) this.toggleModeMenu(trigger, true);
+      else this.focusModeItem(menu, "");
+      return;
+    }
+    const menu = target?.closest?.<HTMLElement>("[data-mode-menu]");
+    if (!menu || !target?.closest("[data-mode-opt]")) return;
+    e.preventDefault();
+    this.focusModeItem(menu, e.key);
   }
 
   private async updateSetting(key: string, value: boolean | number): Promise<void> {
@@ -2404,7 +2469,9 @@ export class Gatekeeper {
     }
     const toggle = this.root.querySelector<HTMLInputElement>("#autoSettings [data-auto-toggle]");
     if (toggle) toggle.checked = this.autoEnabled;
-    this.renderModeSurfaces();
+    // Only the chips: the mode controls do not depend on Auto mode, and rebuilding them would
+    // replace the control an open arm confirm hands the focus back to.
+    this.renderArmed();
     // The popover button that just flipped is now hidden, so hand focus to its counterpart.
     if (focused?.closest("#autoHint [data-auto-toggle]")) {
       this.root
@@ -2475,6 +2542,25 @@ export class Gatekeeper {
     section?.focus({ preventScroll: true });
   }
 
+  // Only the read this cuts off is tried again, unlabelled meanwhile: one already handed back stays
+  // the person's. The evaluator is freed now, since the cut-off attempt may never settle.
+  private holdAuto(): void {
+    this.holdGeneration++;
+    const cut = this.autoCard;
+    if (cut && !this.autoAbort?.signal.aborted) {
+      cut.autoAttempt = undefined;
+      if (cut.autoStatus === AUTO_EVALUATING) cut.autoStatus = undefined;
+    }
+    this.autoAbort?.abort();
+    this.autoBusy = false;
+    this.autoCard = undefined;
+    this.renderQueue();
+  }
+
+  private autoHeld(): boolean {
+    return this.cards.some((c) => c.holdsAuto);
+  }
+
   private resetAuto(reason: string): void {
     this.autoEnabled = false;
     this.autoGeneration++;
@@ -2496,8 +2582,8 @@ export class Gatekeeper {
   private async toggleAuto(toggle: HTMLElement): Promise<void> {
     if (this.autoEnabled || (toggle instanceof HTMLInputElement && !toggle.checked)) {
       const fromMarker = toggle.closest("#armed");
+      // The armed mode is the human's own and stays as it is.
       this.resetAuto("Auto mode disabled");
-      this.applyMode("read");
       // The broker hears of it now, so what Auto mode was holding rings without waiting.
       this.pokePoll();
       if (fromMarker) this.root.querySelector<HTMLElement>("#autoHint .sa-hint")?.focus();
@@ -2514,7 +2600,8 @@ export class Gatekeeper {
       return;
     }
     const body = toggle.closest<HTMLElement>(".auto-body");
-    // Captured before the first await, so a mode switch confirmed meanwhile wins.
+    // Captured before the first await, so a disable or a switch of connection meanwhile wins.
+    // Arming a mode does not: an automatic approval stays a read whatever is armed.
     const generation = ++this.autoGeneration;
     const connection = this.connGeneration;
     const active = this.activeGen;
@@ -2594,8 +2681,6 @@ export class Gatekeeper {
         fail("This connection's settings are still loading. Try again.");
         return;
       }
-      this.confirmModal.cancel();
-      this.applyMode("read");
       this.autoKey = key;
       this.autoRule = rule;
       this.autoSlot = slot;
@@ -2896,12 +2981,14 @@ export class Gatekeeper {
 
   private async evaluateNext(): Promise<void> {
     if (!this.autoEnabled || this.autoBusy || this.autoRuns >= AUTO_RUNS_MAX) return;
+    if (this.autoHeld()) return;
     // Captured once: this attempt is judged against the choice Auto mode was switched on with.
     const rule = this.autoRule;
     if (!rule) return;
     const card = this.cards.find((c) => this.autoWillTake(c));
     if (!card) return;
     const generation = this.autoGeneration;
+    const hold = this.holdGeneration;
     const conn = this.connGeneration;
     const active = this.activeGen;
     const lease = card.leaseId;
@@ -2910,6 +2997,7 @@ export class Gatekeeper {
     const valid = () =>
       this.autoEnabled &&
       generation === this.autoGeneration &&
+      hold === this.holdGeneration &&
       conn === this.connGeneration &&
       active === this.activeGen &&
       this.cards.includes(card) &&
@@ -3005,7 +3093,12 @@ export class Gatekeeper {
     } finally {
       window.clearTimeout(timer);
       free();
-      if (card.state === "ready" && card.autoStatus === AUTO_EVALUATING)
+      // Cut off by a person's write, the card is no longer this attempt's: a retry may own it.
+      if (
+        card.state === "ready" &&
+        card.autoStatus === AUTO_EVALUATING &&
+        hold === this.holdGeneration
+      )
         this.reviewCard(card, "Evaluation cancelled or authority changed");
       void this.evaluateNext();
     }
@@ -3043,15 +3136,16 @@ export class Gatekeeper {
   }
 
   private openModeArm(next: RiskMode): void {
-    // Auto mode runs in Read-only only, so raising the mode switches it off.
-    const autoNotice = (mode: string) =>
-      this.autoEnabled ? `Enabling ${mode} mode automatically turns off Auto mode.` : undefined;
+    // Raising the mode leaves Auto mode on, still limited to reads; the confirm says so.
+    const autoNotice = this.autoEnabled
+      ? "Auto mode stays on and still approves reads only."
+      : undefined;
     if (next === "write") {
       this.confirmModal.open({
         tone: "write",
         heading: "Enable Write Mode",
         body: "Write mode lets you approve INSERT and UPDATE statements. Each still runs only on your one-click approval, one at a time.",
-        autoNotice: autoNotice("Write"),
+        autoNotice,
         confirmLabel: "Enable Write Mode",
         onConfirm: () => this.applyMode("write"),
       });
@@ -3063,7 +3157,7 @@ export class Gatekeeper {
       tone: "destructive",
       heading: "Enable Destructive Mode",
       body: "Destructive mode lets you approve DELETE, DROP, TRUNCATE and other data-changing statements. Type the database name to confirm.",
-      autoNotice: autoNotice("Destructive"),
+      autoNotice,
       confirmLabel: "Enable Destructive Mode",
       challenge: {
         label: "Type the database name to confirm",
@@ -3080,8 +3174,7 @@ export class Gatekeeper {
     if (next === this.mode) {
       return;
     }
-    // Invalidate running evaluations and pending activation before granting write authority.
-    if (next !== "read") this.resetAuto("Auto mode disabled");
+    // Auto mode stays as it is: the armed mode never widens what it may approve (`ceiling`).
     this.mode = next;
     this.renderConnLabel();
     this.renderModeSurfaces();
@@ -3089,55 +3182,57 @@ export class Gatekeeper {
     void this.reportConnection();
   }
 
-  // Re-render both mode dropdowns (header popover, settings overlay when open) and the
-  // armed banner in place, without a full shell rebuild.
+  // Re-render both mode controls (the bar's access selector, the settings overlay when open)
+  // and the armed chips in place, without a full shell rebuild.
   private renderModeSurfaces(): void {
-    // A confirmed arm hands the focus back to the dropdown it came from, rebuilt here.
+    // A confirmed arm hands the focus back to the control it came from, rebuilt here.
     const focused = (document.activeElement as HTMLElement | null)?.closest?.(
-      "#modeCtlHeader, #modeCtlSettings",
+      "#accessCtl, #modeCtlSettings",
     )?.id;
-    const header = this.root.querySelector<HTMLElement>("#modeCtlHeader");
-    if (header) {
-      header.innerHTML = modeDropdown(this.mode, true, this.autoEnabled);
+    const bar = this.root.querySelector<HTMLElement>("#accessCtl");
+    if (bar) {
+      bar.innerHTML = accessSelector(this.mode, this.confirmRow());
     }
     const overlay = this.root.querySelector<HTMLElement>("#modeCtlSettings");
     if (overlay) {
-      overlay.innerHTML = modeDropdown(this.mode, false, this.autoEnabled);
+      overlay.innerHTML = modeDropdown(this.mode);
     }
     if (focused) {
       this.root
         .querySelector<HTMLElement>(`#${focused} [data-mode-trigger]`)
         ?.focus({ preventScroll: true });
     }
-    // Double-confirmation only matters once a write/destructive mode is armed, so the quick
-    // menu surfaces it only then; the full settings screen always shows it to preconfigure.
-    const confirmRow = this.root.querySelector<HTMLElement>("#confirmQuickRow");
-    if (confirmRow) {
-      confirmRow.hidden = this.mode === "read";
-    }
     this.renderArmed();
   }
 
-  // The header armed banner, present only when a mode is armed: a toned chip with an X
-  // that drops back to read-only.
+  // Double confirmation, in the bar's access menu while a mode is armed; the full settings
+  // screen always shows it, to preconfigure.
+  private confirmRow(): string {
+    return quickSwitch(
+      "confirmWrites",
+      "Double confirmation",
+      this.settingsStore.get().confirmWrites,
+    );
+  }
+
+  // The header's armed chips: AUTO MODE, then the armed mode to its right, each with an X that
+  // turns off only its own.
   private renderArmed(): void {
     const el = this.root.querySelector<HTMLElement>("#armed");
     if (!el) {
       return;
     }
-    // Auto mode forces read, so it takes the same slot and never shares it.
-    if (this.autoEnabled) {
-      el.innerHTML = `<span class="armed-chip auto"><span class="armed-ico">${autoIcon}</span>AUTO MODE<button class="armed-off" type="button" data-auto-toggle title="Disable Auto mode" aria-label="Disable Auto mode">${xIcon}</button></span>`;
-      return;
-    }
+    const auto = this.autoEnabled
+      ? `<span class="armed-chip auto"><span class="armed-ico">${autoIcon}</span>AUTO MODE<button class="armed-off" type="button" data-auto-toggle title="Disable Auto mode" aria-label="Disable Auto mode">${xIcon}</button></span>`
+      : "";
     if (this.mode === "read") {
-      el.innerHTML = "";
+      el.innerHTML = auto;
       return;
     }
     const tone = this.mode === "destructive" ? "destructive" : "write";
     const label = this.mode === "destructive" ? "DESTRUCTIVE MODE" : "WRITE MODE";
     const icon = this.mode === "destructive" ? alertTriangleIcon : pencilIcon;
-    el.innerHTML = `<span class="armed-chip ${tone}"><span class="armed-ico">${icon}</span>${label}<button class="armed-off" type="button" data-disarm title="Disarm, back to read-only" aria-label="Disarm, back to read-only">${xIcon}</button></span>`;
+    el.innerHTML = `${auto}<span class="armed-chip ${tone}"><span class="armed-ico">${icon}</span>${label}<button class="armed-off" type="button" data-disarm title="Disarm, back to read-only" aria-label="Disarm, back to read-only">${xIcon}</button></span>`;
   }
 
   // A setting changed (from either surface): re-sync both control surfaces, re-read Recently
@@ -3825,6 +3920,7 @@ export class Gatekeeper {
     const gen = this.connGeneration;
     const active = this.activeGen;
     const auto = this.autoGeneration;
+    const hold = this.holdGeneration;
     const lease = card.leaseId;
     const sql = card.sql;
     const load = card.load;
@@ -3841,7 +3937,7 @@ export class Gatekeeper {
         (this.autoEnabled &&
           card.load === load &&
           auto === this.autoGeneration &&
-          this.mode === "read" &&
+          hold === this.holdGeneration &&
           !autoSignal?.aborted &&
           rule !== undefined &&
           currentEvaluation(evaluation, rule)));
@@ -3853,11 +3949,13 @@ export class Gatekeeper {
       return;
     }
     // SAFETY-CRITICAL: the real gate. Never run a statement the armed mode cannot
-    // approve, nor a blocked (empty or multi-statement) one.
+    // approve, nor a blocked (empty or multi-statement) one. An automatic approval is judged at
+    // Read whatever is armed (`ceiling`).
     const verdict = classifyQuery(card.sql, this.databaseType);
-    // No mode covers a statement no parser read: only a person's confirmation, never Auto mode,
-    // which hands it back rather than deciding anything about it.
-    if (verdict.class === "unknown" && evaluation) {
+    const mode = ceiling(this.mode, Boolean(evaluation));
+    // Auto mode decides nothing about what its ceiling does not permit (a blocked statement, an
+    // unread one, anything but a read): it hands it back to a person, neither approved nor refused.
+    if (evaluation && !permits(verdict, mode)) {
       this.reviewCard(card, "A parsed single read is required");
       return;
     }
@@ -3867,7 +3965,7 @@ export class Gatekeeper {
       this.confirmOnce(card);
       return;
     }
-    if (!permits(verdict, this.mode, once)) {
+    if (!permits(verdict, mode, once)) {
       const reason = this.modeBlockReason(verdict.blocked, verdict.class);
       const recorded = await this.postResult(card, {
         status: "rejected",
@@ -3941,7 +4039,11 @@ export class Gatekeeper {
     // postExecuting round-trip could go unseen; re-read live before touching the DB.
     const connected = await this.checkConnection();
     const finalVerdict = classifyQuery(card.sql, this.databaseType);
-    if (!connected || !valid() || !permits(finalVerdict, this.mode, once)) {
+    if (
+      !connected ||
+      !valid() ||
+      !permits(finalVerdict, ceiling(this.mode, Boolean(evaluation)), once)
+    ) {
       try {
         if (!(await this.execution.withdraw({ attemptId }))) card.authorityLost = true;
       } catch {
@@ -3961,10 +4063,19 @@ export class Gatekeeper {
     card.run = run;
     this.setCardState(id, "executing");
     try {
+      // A person's write may change the catalog an evaluation read: Auto mode waits for it.
+      if (!evaluation && verdict.class !== "read") {
+        card.holdsAuto = true;
+        this.holdAuto();
+      }
       const { rows, fields, affectedRows } = await this.execution
         .run({ attemptId, stoppable: !run.unavailable })
         .finally(() => {
           run.ended = true;
+          if (card.holdsAuto) {
+            card.holdsAuto = undefined;
+            void this.evaluateNext();
+          }
         });
       // A switch drops the cards, so never deliver rows to an old proposal; a schema change
       // bumps connGeneration but keeps them, and must not strand this card running.
@@ -4273,10 +4384,13 @@ export class Gatekeeper {
   // What Auto mode did with a read it did not approve itself. It rides every result so the
   // audit trail can still say, later, whether anything ever left this machine.
   private autoHold(card: Card): AutoHold | undefined {
-    if (!card.autoStatus || card.autoStatus === AUTO_APPROVED) {
+    // A read a person's write cut off waits unlabelled; decided by hand, it still says it was sent.
+    const status =
+      card.autoStatus ?? (card.autoSent ? "Evaluation cancelled or authority changed" : undefined);
+    if (!status || status === AUTO_APPROVED) {
       return undefined;
     }
-    const reason = card.autoStatus.replace(/^Needs review:\s*/, "");
+    const reason = status.replace(/^Needs review:\s*/, "");
     // A refusal is the evaluation record itself; a later hold, even after a favourable
     // evaluation, is a fact of its own and rides along with it.
     if (card.evaluation && reason === refusalReason(card.evaluation)) {
