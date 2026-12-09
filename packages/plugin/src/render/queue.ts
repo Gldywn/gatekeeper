@@ -1,4 +1,13 @@
-import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
+import {
+  capitalize,
+  clock,
+  escapeHtml,
+  escapeName,
+  escapeSql,
+  PREVIEW_CHARS,
+  previewSql,
+  relAge,
+} from "../html";
 import {
   checkIcon,
   clockIcon,
@@ -13,7 +22,7 @@ import {
 
 import { classifyQuery, type RiskClass } from "../sql/classify";
 import { engineFor } from "../sql/engine";
-import { formatSql, type Scan } from "../sql/format";
+import { formatSql, type Tok } from "../sql/format";
 import { highlight } from "../sql/highlight";
 import { analyzeTableOps } from "../sql/inspect";
 import type { Line, LoadResult, Segment } from "../sql/load";
@@ -89,10 +98,11 @@ export function cardGate(
   };
 }
 
-// A statement no parser read stays uncoloured: the colouring's tokenizer would colour a statement
-// after '\' as part of a string. Only an engine's own scanner may lay one out, so a value cannot
-// change; without one, a statement shows as written. So does one holding a hidden character: a
-// marker's brackets would split the name it sits in, and the colouring would find a keyword there.
+// Colour, marks and bidi runs follow the engine's own cut of the text it reads: the statement as
+// sent, or the layout its scanner proved. Without a cut it can trust, the statement shows plain.
+// Only an engine's own scanner may lay one out, so a value cannot change. A statement no parser
+// read, or one holding a hidden character, keeps its runs but no colour: a marker's brackets would
+// split the name it sits in.
 export function sqlBody(
   sql: string,
   verbatim: boolean,
@@ -100,9 +110,13 @@ export function sqlBody(
   marks?: SchemaContext | null,
 ): string {
   const hidden = visibleControls(sql) !== sql;
-  const scan = verbatim || !databaseType ? null : engineFor(databaseType).scan;
-  const shown = (scan && !hidden ? formatSql(sql, scan) : null) ?? asWritten(sql, scan);
-  const html = verbatim || hidden ? escapeSql(shown) : highlight(shown, marks?.pii, marks?.client);
+  const engine = databaseType ? engineFor(databaseType) : null;
+  const scan = verbatim ? null : (engine?.scan ?? null);
+  const text = (scan && !hidden ? formatSql(sql, scan) : null) ?? sql;
+  const toks = engine?.lex(text);
+  const html = toks
+    ? highlight(shownTokens(toks, Boolean(scan?.(text))), marks, !(verbatim || hidden))
+    : escapeSql(markBlankRuns(visibleControls(text)));
   // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
   // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
@@ -118,24 +132,54 @@ export function sqlBlockHtml(
   { pre = "sql", bodyId }: { pre?: string; bodyId?: string } = {},
 ): string {
   const id = bodyId ? ` id="${bodyId}"` : "";
-  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(JSON.stringify(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body"${id}>${sqlBody(sql, verbatim, databaseType, marks)}</code></pre>`;
+  return `<pre class="${pre}"><button class="copy-sql" type="button" data-copy-sql="${escapeHtml(JSON.stringify(sql))}" aria-label="Copy SQL">${copyIcon}</button><code class="sql-body" dir="ltr"${id}>${sqlBody(sql, verbatim, databaseType, marks)}</code></pre>`;
 }
 
-// Runs of blank lines are marked only where the engine's scanner proves them between tokens, so a
-// value keeps its own. Without a scanner nothing tells a value from a gap: every run is marked.
-function asWritten(sql: string, scan: Scan | null): string {
-  const toks = scan?.(sql);
-  if (!toks) return markBlankRuns(visibleControls(sql));
-  return toks
-    .map((t, i) => {
-      const v = visibleControls(t.v);
-      if (t.t !== "ws") return v;
-      // A stand-in for each neighbouring token, so the lines a gap shares with them are not blank.
-      const before = i > 0 ? "x" : "";
-      const after = i < toks.length - 1 ? "x" : "";
-      return markBlankRuns(before + v + after).slice(before.length, after ? -1 : undefined);
-    })
-    .join("");
+// Each token as shown: hidden characters as markers, and runs of blank lines as one marked line,
+// only between tokens where the scanner proves them gaps. Without it nothing tells a value from a
+// gap: every run is marked. A blank run never straddles tokens, so a token at a time is the same.
+function shownTokens(toks: Tok[], gapsOnly: boolean): Tok[] {
+  return toks.map((t, i) => {
+    const v = visibleControls(t.v);
+    if (gapsOnly && t.t !== "ws") return { ...t, v };
+    // A stand-in for each neighbouring token, so the lines a gap shares with them are not blank.
+    const before = i > 0 ? "x" : "";
+    const after = i < toks.length - 1 ? "x" : "";
+    return {
+      ...t,
+      v: markBlankRuns(before + v + after).slice(before.length, after ? -1 : undefined),
+    };
+  });
+}
+
+// A request with no intent is named by its SQL on one line, its whitespace folded and cut as the
+// plain preview is, with the bidi runs of the SQL block.
+export function requestTitle(
+  req: { intent?: string; sql: string },
+  databaseType: string | undefined,
+): string {
+  if (req.intent) return escapeHtml(capitalize(req.intent));
+  const toks = databaseType ? engineFor(databaseType).lex(req.sql) : null;
+  if (!toks) return escapeHtml(previewSql(req.sql));
+  const line: Tok[] = [];
+  for (const t of toks) {
+    const v = t.t === "ws" ? " " : visibleControls(t.v).replace(/\s+/g, " ");
+    if (v === " " && (line[line.length - 1]?.v ?? " ").endsWith(" ")) continue;
+    line.push({ ...t, v });
+  }
+  const last = line[line.length - 1];
+  if (last) last.v = last.v.trimEnd();
+  let left = PREVIEW_CHARS;
+  const shown: Tok[] = [];
+  for (const t of line) {
+    if (left <= 0) break;
+    // Never half a character.
+    const v = t.v.slice(0, left).replace(/[\ud800-\udbff]$/, "");
+    shown.push({ ...t, v });
+    left -= t.v.length;
+  }
+  const more = line.reduce((n, t) => n + t.v.length, 0) > PREVIEW_CHARS;
+  return `<bdi dir="ltr">${highlight(shown, null, false)}${more ? "..." : ""}</bdi>`;
 }
 
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatSql, tokenize } from "./format";
+import { formatSql } from "./format";
+import { tokenize } from "./lex";
 import { scanPg } from "./pg/parse";
 
 const fmt = (sql: string) => formatSql(sql, scanPg);

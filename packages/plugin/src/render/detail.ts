@@ -1,12 +1,5 @@
 import { canEncrypt } from "../archive-availability";
-import {
-  capitalize,
-  escapeHtml,
-  escapeName,
-  formatCount,
-  previewSql,
-  sessionDisplayName,
-} from "../html";
+import { capitalize, escapeHtml, escapeName, formatCount, sessionDisplayName } from "../html";
 import {
   agentBadge,
   checkIcon,
@@ -28,7 +21,7 @@ import { parseStopNote } from "../sql/stop";
 import type { HistItem } from "../types";
 import { approvalHtml } from "./auto";
 import { flyoutMenu } from "./controls";
-import { accessMatrix, heavyBadge, riskBadge, sqlBlockHtml } from "./queue";
+import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from "./queue";
 
 // An agent cancellation is stored as an expiry; this note is what tells the two apart.
 export const CANCELLED_NOTE = "cancelled by the agent";
@@ -56,15 +49,15 @@ export function detailHtml(
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
         ${statusHtml(item, source)}${resultHtml(item, databaseType, cls, loadingRows)}
-        ${requestFoldHtml(item, requestOpen)}
+        ${requestFoldHtml(item, requestOpen, databaseType)}
         <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls)}</div>
       </div>`;
 }
 
 // Once decided, what was asked folds under one line that names it by its intent; the whole line
 // opens it. It starts closed on each item and keeps its state while that item re-renders.
-function requestFoldHtml(item: HistItem, open: boolean): string {
-  const what = escapeHtml(item.intent ? capitalize(item.intent) : previewSql(item.sql));
+function requestFoldHtml(item: HistItem, open: boolean, databaseType: string): string {
+  const what = requestTitle(item, databaseType);
   return `<button class="rq-row" type="button" data-request-toggle aria-expanded="${open}" aria-controls="detail-rq"><span class="rq-chev">${chevronDown}</span><span class="rq-label">${open ? "Hide" : "Show"} request</span><span class="rq-intent">${what}</span></button>`;
 }
 
@@ -279,8 +272,8 @@ function resultGrid(loading = false): string {
 
 // The held rows over the whole tab: the request named as in its fold, the Queue's own count while
 // its tab is out of sight, then the result bar and grid moved in below (views/detail.ts).
-export function resultsDialogHtml(item: HistItem, pending: number): string {
-  const what = escapeHtml(item.intent ? capitalize(item.intent) : previewSql(item.sql));
+export function resultsDialogHtml(item: HistItem, pending: number, databaseType: string): string {
+  const what = requestTitle(item, databaseType);
   return `<div class="detail-card results-card" role="dialog" aria-modal="true" aria-labelledby="resultsTitle"><div class="panel-head"><span class="panel-head-ico">${tableIcon}</span><span class="panel-title" id="resultsTitle">${what}</span><button class="results-queue" type="button" data-results-queue${pending ? "" : " hidden"}>Queue<span class="n">${pending}</span></button><button class="detail-close" type="button" data-results-close aria-label="Close" title="Close">${xIcon}</button></div></div>`;
 }
 
@@ -293,7 +286,7 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): stri
     item.connection ? `on ${escapeHtml(item.connection)}` : "",
   ].filter(Boolean);
   return `<div class="pd-who">${agentBadge(harness)}<span class="pd-name">${escapeHtml(sessionDisplayName(item.session, item.id))}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>
-        <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${escapeHtml(item.intent ? capitalize(item.intent) : previewSql(item.sql))}</span></div>
+        <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${requestTitle(item, databaseType)}</span></div>
         <div class="meta">${meta.join(" &middot; ")}</div>
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
         <div class="cs-legend" id="detail-cs"></div>

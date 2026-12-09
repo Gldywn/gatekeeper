@@ -213,7 +213,9 @@ describe("recentRowHtml", () => {
   it("opens the local history, titled by the SQL when there is no intent", () => {
     const html = recentRowHtml(item, false);
     expect(html).toContain('data-row="q_ef56" data-select="hist" aria-current="false"');
-    expect(html).toContain('<span class="ix-title">DELETE FROM users WHERE id = 1</span>');
+    expect(html).toContain(
+      '<span class="ix-title"><bdi dir="ltr">DELETE FROM users WHERE id = 1</bdi></span>',
+    );
     expect(html).toContain(`data-age="${T}"`);
     expect(html).not.toContain("ix-note");
   });

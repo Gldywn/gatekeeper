@@ -156,7 +156,7 @@ export class DetailView {
       this.root.querySelector<HTMLElement>("#detail-grid [data-result-zoom]"),
     );
     this.enlarged = { overlay, wrapper, parent, next: wrapper.nextSibling, release };
-    overlay.innerHTML = resultsDialogHtml(item, this.pending);
+    overlay.innerHTML = resultsDialogHtml(item, this.pending, this.databaseType());
     overlay.querySelector(".results-card")?.append(wrapper);
     overlay.hidden = false;
     this.grid.redraw();

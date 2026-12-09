@@ -145,23 +145,31 @@ property), plus a short list of characters that draw nothing or a blank with nei
 detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
 taken from the SQL. In the SQL block a statement holding one is shown as written, never reflowed
 or coloured. The Markdown and CSV exports fold every run of two or more blank lines into one marked line,
-values included, and break the line at a lone carriage return. Outside quotes and comments, the colouring reads every other
-character beyond ASCII as part of a bare name, as PostgreSQL, MySQL and SQLite do, so a keyword
-glued to one is not coloured. Copy SQL carries the statement exactly as it runs. So does the JSON
+values included, and break the line at a lone carriage return. The colouring and the marks follow
+the engine's own cut of the statement: PostgreSQL's scanner, or the documented lexical rules of
+MySQL, MariaDB, SQL Server, SQLite, BigQuery and Snowflake at their default settings. A statement
+is shown plain, never coloured, where a session setting could move a boundary (a backslash before
+a closing quote in MySQL, MariaDB or a PostgreSQL ordinary string, a bracket on MariaDB, an
+executable comment, Snowflake's `//`), where a value or a comment is left open, and on any other
+engine. A double-quoted token whose role a setting decides (MySQL, MariaDB, SQL Server, SQLite) is
+coloured neither as a value nor as a marked name. Each token holding a character beyond ASCII (a
+value, a quoted or bare name, a comment) is drawn as its own left-to-right run, in the SQL block
+and in the one-line title alike, so right-to-left letters cannot reorder the tokens around it.
+Copy SQL and the exports get no direction mark. Copy SQL carries the statement exactly as it runs. So does the JSON
 export once parsed, each hidden character written as its `\u` escape so the file shows none. A
 tool that renders the decoded value may show them again. The executed SQL is never altered by this
 display step.
 
 Known limits. The rule covers these characters, not every glyph a font may draw blank or alike.
-Right-to-left letters, with no control character at all, can still reorder the values drawn
-around them, such as the arguments of a function call. A marker is plain text: the same text
+Inside one value, name or comment, right-to-left letters keep the browser's own ordering, and a
+statement shown plain for want of a cut gets no runs. A marker is plain text: the same text
 typed into a value or a quoted name reads the same, so two distinct names can look identical on
-screen. The colouring cuts tokens with a rough tokenizer, not each engine's own scanner: inside
-a PostgreSQL dollar-quoted value or nested comment, a MySQL `#` comment, or a SQL Server name
-holding `@` or in brackets, it can colour a word as a keyword the engine never reads there, or
-draw code that runs as a string or a comment. The one-line title of a decided request with no
-intent flattens the SQL's line breaks. Its SQL block keeps them. None of these changes how the
-statement is classified, and Copy SQL hands over the real text.
+screen. The lexical rules hold at each engine's default settings: a mode that changes how text is
+cut beyond those named above can still make the display draw a boundary the engine does not
+read, and a comment an engine nests where its rules say it does not shows its tail as code. The
+one-line title of a decided request with no intent flattens the SQL's line breaks. Its SQL block
+keeps them. None of these changes how the statement is classified, and Copy SQL hands over the
+real text.
 
 Known limit: session settings. In the Beekeeper plugin, approved statements run on Beekeeper's
 own connections, which it reuses from one statement to the next. A statement approved

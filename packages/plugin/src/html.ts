@@ -50,15 +50,13 @@ export function relAge(createdAt: number): string {
   return `${Math.floor(s / 86_400)}d ago`;
 }
 
-const HIST_SQL_PREVIEW_CHARS = 140;
+export const PREVIEW_CHARS = 140;
 
 // Truncate the raw SQL before highlight()/escapeHtml() run, so highlight() only
 // ever wraps complete substrings; slicing already-highlighted HTML could cut a tag.
 export function previewSql(sql: string): string {
   const flat = visibleControls(sql).replace(/\s+/g, " ").trim();
-  return flat.length > HIST_SQL_PREVIEW_CHARS
-    ? `${flat.slice(0, HIST_SQL_PREVIEW_CHARS)}...`
-    : flat;
+  return flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS)}...` : flat;
 }
 
 export function sessionDisplayName(session: SessionMeta | null, fallback: string): string {

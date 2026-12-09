@@ -196,6 +196,7 @@ packages/
       sql/classify.ts  risk classifier (the execution gate), per engine
       sql/engine.ts    picks the parser per engine: PostgreSQL's own (sql/pg/), node-sql-parser (sql/nsp/)
       sql/sanitize.ts  surfaces bidi/invisible chars in displayed SQL
+      sql/lex.ts       the display's cut per grammar where no scanner runs (colour, marks, bidi runs)
       result.ts      result cap (what the agent is sent, and the history keeps)
       archive.ts     seals and opens kept results (key in Beekeeper's encrypted storage)
       style.css

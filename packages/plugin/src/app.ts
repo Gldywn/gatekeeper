@@ -3885,6 +3885,7 @@ export class Gatekeeper {
       },
       sql,
       verbatim: true,
+      databaseType: this.databaseType,
       confirmLabel: "Run statement",
       requestId: id,
       // Run confirms what was on screen: the same card, text, lease and pairing. A request
@@ -4008,6 +4009,7 @@ export class Gatekeeper {
             receipt?.tables ?? [],
             connTag(this.connectionName),
             destructive,
+            this.databaseType,
           ),
           matrix: accessMatrix(card.sql, this.databaseType, verdict.class, card.schema),
         },

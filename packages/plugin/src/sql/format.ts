@@ -2,7 +2,8 @@
 // scanner and nothing else: a value, a quoted name or a comment is one token, kept as written.
 // Re-scanning the result backstops that, falling back to the statement as written on any drift.
 
-type TokType = "str" | "word" | "op" | "punct" | "comment" | "ws";
+// A quoted name, a value, or "quoted": either one, as a session setting decides.
+type TokType = "str" | "name" | "quoted" | "word" | "op" | "punct" | "comment" | "ws";
 export interface Tok {
   t: TokType;
   v: string;
@@ -13,78 +14,6 @@ export interface Tok {
 // The engine's scanner: the statement cut into its tokens and the whitespace between them,
 // or null where the engine has none or cannot cut the text.
 export type Scan = (sql: string) => Tok[] | null;
-
-// Longest first, so ">=" wins over ">" and "->>" over "->".
-const MULTI_OPS = ["->>", "#>>", ">=", "<=", "<>", "!=", "||", "::", "->", "#>"];
-
-// PostgreSQL, MySQL and SQLite read every character beyond ASCII as part of a name, and only ASCII
-// whitespace as a gap, so a keyword glued to one is no keyword. An engine's other spellings
-// (dollar quotes, MySQL's # comment, SQL Server's @ in a name) take that engine's own scanner.
-const WORD = /[A-Za-z0-9_$.\u0080-\uffff]/;
-const SPACE = /[ \t\n\r\f\v]/;
-
-// A rough cut for colour and for picking out words. It knows no engine's quoting in full, so
-// the layout never relies on it.
-export function tokenize(sql: string): Tok[] {
-  const toks: Tok[] = [];
-  const n = sql.length;
-  let i = 0;
-  while (i < n) {
-    const c = sql[i];
-    if (SPACE.test(c)) {
-      let j = i + 1;
-      while (j < n && SPACE.test(sql[j])) j++;
-      toks.push({ t: "ws", v: sql.slice(i, j) });
-      i = j;
-    } else if (c === "'" || c === '"' || c === "`") {
-      const q = c;
-      let j = i + 1;
-      while (j < n) {
-        if (q !== "`" && sql[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (sql[j] === q) {
-          if (sql[j + 1] === q) {
-            j += 2;
-            continue;
-          }
-          j++;
-          break;
-        }
-        j++;
-      }
-      toks.push({ t: "str", v: sql.slice(i, j) });
-      i = j;
-    } else if (c === "-" && sql[i + 1] === "-") {
-      let j = i + 2;
-      while (j < n && sql[j] !== "\n") j++;
-      toks.push({ t: "comment", v: sql.slice(i, j) });
-      i = j;
-    } else if (c === "/" && sql[i + 1] === "*") {
-      let j = i + 2;
-      while (j < n && !(sql[j] === "*" && sql[j + 1] === "/")) j++;
-      j = Math.min(n, j + 2);
-      toks.push({ t: "comment", v: sql.slice(i, j) });
-      i = j;
-    } else if (WORD.test(c)) {
-      let j = i + 1;
-      while (j < n && WORD.test(sql[j])) j++;
-      toks.push({ t: "word", v: sql.slice(i, j) });
-      i = j;
-    } else {
-      const op = MULTI_OPS.find((o) => sql.startsWith(o, i));
-      if (op) {
-        toks.push({ t: "op", v: op });
-        i += op.length;
-      } else {
-        toks.push({ t: "punct", v: c });
-        i++;
-      }
-    }
-  }
-  return toks;
-}
 
 // Drives only the space-before-"(" choice (a keyword wants a space, a function call
 // does not); it never affects which tokens are emitted.

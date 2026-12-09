@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { highlight } from "./highlight";
+import { highlight as render } from "./highlight";
+import { tokenize } from "./lex";
+import { lexPg } from "./pg/parse";
+
+// The renderer over PostgreSQL's own cut, or another grammar's where named.
+const highlight = (sql: string, pii?: string[], client?: string[], grammar?: string) =>
+  render((grammar ? tokenize(sql, grammar) : lexPg(sql)) ?? [], { pii, client });
 
 describe("highlight (pinned output for the Phase 2 rewrite)", () => {
   it("wraps SQL keywords in kw", () => {
@@ -46,11 +52,11 @@ describe("highlight (pinned output for the Phase 2 rewrite)", () => {
     );
   });
 
-  it("leaves a dollar-quoted value as written: the tokenizer has no such string token", () => {
+  it("colours a dollar-quoted value as one value, as the scanner cuts it", () => {
     expect(
       highlight("SELECT id FROM firms WHERE company_name = $$ACME$$", undefined, ["company_name"]),
     ).toBe(
-      '<span class="kw">SELECT</span> id <span class="kw">FROM</span> firms <span class="kw">WHERE</span> <span class="client-col" title="Client data">company_name</span> = $$ACME$$',
+      '<span class="kw">SELECT</span> id <span class="kw">FROM</span> firms <span class="kw">WHERE</span> <span class="client-col" title="Client data">company_name</span> = <span class="st">$$ACME$$</span>',
     );
   });
 
@@ -79,7 +85,7 @@ describe("highlight (pinned output for the Phase 2 rewrite)", () => {
   });
 
   it("keeps a backtick-quoted pii identifier flagged (MySQL)", () => {
-    expect(highlight("SELECT `email` FROM users", ["email"])).toBe(
+    expect(highlight("SELECT `email` FROM users", ["email"], [], "mysql")).toBe(
       '<span class="kw">SELECT</span> `<span class="pii-col" title="Possible PII">email</span>` <span class="kw">FROM</span> users',
     );
   });
@@ -151,7 +157,7 @@ describe("highlight on names beyond ASCII", () => {
   it("never colours a keyword inside a name", () => {
     const out = highlight("SELECT ssn FROM users u·WHERE·false");
     expect(out).not.toContain('<span class="kw">WHERE</span>');
-    expect(out).toContain(" u·WHERE·false");
+    expect(out).toContain(` <bdi dir="ltr">u·WHERE·false</bdi>`);
   });
 
   it("marks a sensitive name as one word", () => {

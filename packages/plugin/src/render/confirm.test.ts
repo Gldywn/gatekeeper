@@ -26,7 +26,7 @@ describe("render/confirm", () => {
     const html = confirmHtml(spec);
     // Same shell as the card: the corner frame, the copy button, the highlighted body.
     expect(html).toContain('<pre class="sql confirm-sql">');
-    expect(html).toContain('<code class="sql-body">');
+    expect(html).toContain('<code class="sql-body" dir="ltr">');
     expect(html).toContain(
       '<button class="copy-sql" type="button" data-copy-sql="&quot;DELETE FROM audit.users WHERE email = \'jane@acme.io\'&quot;" aria-label="Copy SQL">',
     );
