@@ -114,8 +114,11 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   right. The gear opens Settings itself, with no menu in between (operator decision,
   2026-12-09); Settings already holds every toggle the gear's old menu carried. The glyphs
   carry a status dot and a popover with the detail, hung under its glyph with the pointer on it
-  at every width, slid only as far as the header's edges require (operator decision,
-  2026-12-09); the header shows no other check or read-only word. Each read-only layer's help is
+  at every width, slid only as far as the header's edges require, above the header rows it
+  covers (operator decision, 2026-12-09). The server's opens on hover after 250ms, so a pointer
+  only crossing its glyph leaves the buttons under it free, and at once on keyboard focus; once
+  open it stays while hovered (operator decision, 2026-12-09). The header shows no other check or
+  read-only word. Each read-only layer's help is
   the same outline mark as the legend's (`helpCircleIcon`, 15px, faint, brighter on hover, an
   amber focus ring), drawn rather than a font "?" so it is centred whatever the system font.
 - **Feature hints** (Auto mode, Schema access) share one shape: an icon with a pulsing dot

@@ -197,3 +197,22 @@ describe("renderAccessCue", () => {
     expect(vi.mocked(patchAccessCue).mock.calls.at(-1)?.[1]).toEqual({ write: 0, destructive: 0 });
   });
 });
+
+describe("server popover styles", () => {
+  const css = rules(readFileSync(new URL("./style.css", import.meta.url), "utf8"));
+  const opening = (selector: string) =>
+    css.find((r) =>
+      r.selector
+        .split(",")
+        .map((s) => s.trim())
+        .includes(selector),
+    )?.body ?? "";
+
+  // Hover waits so a pointer crossing the glyph leaves the buttons under it free; the keyboard
+  // and a pointer already on the popover never wait.
+  it("opens on hover after a short wait, at once from the keyboard", () => {
+    expect(opening(".ag-ico:hover ~ .ag-pop")).toMatch(/visibility 0s 250ms/);
+    expect(opening(".ag-ico:focus-visible ~ .ag-pop")).toMatch(/visibility 0s;/);
+    expect(opening(".ag-pop:hover")).toMatch(/visibility 0s;/);
+  });
+});

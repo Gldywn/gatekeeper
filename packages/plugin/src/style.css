@@ -672,7 +672,15 @@ body {
   margin-bottom: 0;
   border-bottom: 0;
 }
-.ag-ico:hover ~ .ag-pop,
+/* Hover opens it after a short wait, so a pointer only crossing the glyph does not drop it over the
+   buttons under it; the keyboard opens it at once, and once open it stays while hovered. */
+.ag-ico:hover ~ .ag-pop {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--dur) var(--ease) 250ms,
+    visibility 0s 250ms;
+}
 .ag-ico:focus-visible ~ .ag-pop,
 .ag-pop:hover {
   opacity: 1;
