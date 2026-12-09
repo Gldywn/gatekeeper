@@ -1,5 +1,5 @@
-// Agent or database text placed after fixed text on a line, or in a table cell: it cannot end the
-// line or open markup, and each character is escaped only where CommonMark or GFM gives it a meaning.
+// Agent or database text after fixed text on a line, or in a table cell: escaped only where CommonMark
+// or GFM gives a character a meaning, it cannot end the line or open markup (GFM still links bare URLs).
 export function mdText(text: string): string {
   return (
     text
