@@ -326,13 +326,21 @@ the window is not supported, and the version display only advises on it.
 versions of the same major:
 
 1. Minor N: the server accepts the old and the new form, completely (routes, the CORS
-   preflight's header list, every handshake), from N's first patch on. The plugin still sends
-   the old form.
-2. Minor N+1: the plugin switches to the new form, which every server in the window reads.
-3. Minor N+2: the server drops the old form.
+   preflight's header list, every handshake, every guard it enforces), from N's first patch on.
+   It keeps answering a request in the old form the way an older plugin reads it, and gives the
+   new answer only to a request in the new form. The plugin still sends the old form.
+2. Minor N+1, never a patch, and at least two days after npm started serving N: the plugin
+   switches to the new form, which every server in the window reads. Sooner, `pnpm dlx` with
+   its default settings can still start a server from before N.
+3. Minor N+2: the server drops the old form and the old answers.
 
-The server carries both forms because it is the side that lags. The plugin never has to
-detect what the server supports. The price is that a feature reaches people one release later.
+The server carries both forms because it is the side that lags. For a staged change the plugin
+never has to detect what the server supports. The price is that a feature reaches people one
+release later.
+
+When an answer must change and the request cannot tell an older plugin from a newer one, the
+order turns around: plugin N reads both answers, server N+1 sends the new one, and plugin N+2
+stops reading the old one.
 
 What needs the three releases, and what does not:
 
@@ -345,12 +353,22 @@ What needs the three releases, and what does not:
   is authorised, disclosed or sent.
 - A new request header: staged. An older server's CORS preflight does not list it, so the
   browser blocks the request and the plugin sees a server it cannot reach. Prefer a body or
-  query field. A test pins the headers the plugin sends to the ones the server allows.
-- A new optional route: the caller reads a 404 that means the route itself is missing as
-  "this server predates it" and keeps the feature off with a message, as the evaluator check
-  does. A 404 for a resource (`/results/<id>`) keeps its own meaning. A failed fetch, a timeout
-  or a blocked preflight proves nothing about the other side.
-- A new mandatory step or a changed meaning (the host lease, attempt ids): staged.
+  query field. `PLUGIN_REQUEST_HEADERS` in `packages/shared` lists each header the plugin sends
+  with the release whose server first allowed it; tests on both sides fail when the plugin sends
+  an unlisted header, when a header is newer than the oldest server the next release must
+  reach, or when the server stops allowing one.
+- A new optional route: the caller reads a 404 as "this server predates it" and keeps the
+  feature off with a message, as the evaluator check does, only when the route never answers
+  404 for another reason. The broker answers an unknown route and a missing resource
+  (`/results/<id>`) with the same 404. Otherwise the feature stays off without claiming the
+  server is old. A failed fetch, a timeout or a blocked preflight proves nothing about the
+  other side.
+- A value both sides must match exactly (the Auto mode policy, the built-in model and its
+  cutoffs): staged, and the server checks the older value with the checks that went with it.
+  Until both sides match, the server refuses the evaluation and Auto mode hands every read back
+  to a person.
+- A new mandatory step, a changed meaning (the host lease, attempt ids) or a new guard the
+  plugin relies on: staged.
 - The store: migrations stay additive, and a new column's default keeps the old meaning. An
   older server can take the broker port over and serve rows a newer one wrote, so it must still
   read them the safe way. Additive SQL alone is not enough. Where an older server would act
@@ -361,8 +379,9 @@ What needs the three releases, and what does not:
 - A declaration an older peer does not send gives it no added authority. Without `access`,
   `/executing` keeps the older rule and lets an automatic approval through only while Read is
   armed.
-- A guard only a newer server enforces: the plugin keeps the feature that depends on it off
-  against an older server.
+- A guard the server enforces is staged like any other change, so every server in the window
+  has it before the plugin relies on it. The plugin cannot tell from the wire whether an
+  existing route enforces a guard.
 - A 404, a network failure, a blocked preflight or a missing field never opens a path that ends
   in execution. An incompatible peer is never answered with 401, which makes the plugin drop its
   pairing.
@@ -371,9 +390,10 @@ What needs the three releases, and what does not:
 
 **Breaking changes.** Only a new major version, or a security release that closes a real
 bypass and refuses older versions on purpose, may break the window. Either one says so in its
-release notes. The side that refuses says which side to update, rather than looking connected
-with nothing to approve, or unreachable; versions released before that refusal exists cannot
-show it.
+release notes, with the order to update the two sides in and how to check the server's version
+without the plugin, which may not be able to read it. The side that refuses says which side to
+update, rather than looking connected with nothing to approve, or unreachable; versions
+released before that refusal exists cannot show it.
 
 ## Retention
 

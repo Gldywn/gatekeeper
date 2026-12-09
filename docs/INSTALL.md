@@ -149,8 +149,8 @@ working. The plugin's Settings, under Version, shows which side is behind.
   default). pnpm 12 can also keep starting the server it cached for up to another day
   (`dlxCacheMaxAge`). Beekeeper updates the plugin when it starts, unless Auto-update is
   unticked for Gatekeeper in Tools > Manage Plugins. A new major version, or a security release
-  that says so, needs both updated together: keep Auto-update unticked for it and update the
-  plugin only once Settings, under Version, shows your server on the new version. To skip the 24-hour wait, add
+  that says so, needs both updated together: keep Auto-update unticked for it and follow the
+  order its release notes give. To skip the 24-hour wait, add
   `@gldywn/gatekeeper-mcp-server` to
   [`minimumReleaseAgeExclude`](https://pnpm.io/settings/dependency-resolution#minimumreleaseageexclude)
   in pnpm's [global `config.yaml`](https://pnpm.io/configuring#global-configuration).

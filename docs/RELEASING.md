@@ -108,7 +108,10 @@ These need a human with account access. None of them are in the repo.
    approval: approve it. Review the version and CHANGELOG, and merge once `ci` passes. It
    also fails when `server.json` does not carry the new version. Check that nothing in it
    breaks the previous minor without staging
-   ([`ARCHITECTURE.md`](ARCHITECTURE.md), Compatibility); only a major version may.
+   ([`ARCHITECTURE.md`](ARCHITECTURE.md), Compatibility). Only a major version, or a security
+   release whose notes say so, may; its notes give the order to update the two sides in. A
+   plugin that switches to a staged form ships in a minor, at least two days after npm started
+   serving the server that reads it.
 3. `release-please.yml` creates the **draft** release and immediately runs
    `release-plugin.yml`, which typechecks, builds, tests, and attaches:
    - `manifest.json` (loose, named exactly that)
