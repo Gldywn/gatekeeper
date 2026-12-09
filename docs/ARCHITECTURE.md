@@ -340,7 +340,8 @@ release later.
 
 When an answer must change and the request cannot tell an older plugin from a newer one, the
 order turns around: plugin N reads both answers, server N+1 sends the new one, and plugin N+2
-stops reading the old one.
+stops reading the old one. Plugin N+2 then depends on server N+1 as step 2 depends on server N:
+it ships in a minor, at least two days after npm started serving N+1.
 
 What needs the three releases, and what does not:
 
@@ -355,8 +356,10 @@ What needs the three releases, and what does not:
   browser blocks the request and the plugin sees a server it cannot reach. Prefer a body or
   query field. `PLUGIN_REQUEST_HEADERS` in `packages/shared` lists each header the plugin sends
   with the release whose server first allowed it; tests on both sides fail when the plugin sends
-  an unlisted header, when a header is newer than the oldest server the next release must
-  reach, or when the server stops allowing one.
+  an unlisted header, when a header is newer than the first patch of the last released minor,
+  or when the server stops allowing one. They assume the plugin starts sending a header in a
+  minor release (a `feat` commit); a patch must reach the previous minor's server, which the
+  tests cannot check.
 - A new optional route: the caller reads a 404 as "this server predates it" and keeps the
   feature off with a message, as the evaluator check does, only when the route never answers
   404 for another reason. The broker answers an unknown route and a missing resource
@@ -390,10 +393,10 @@ What needs the three releases, and what does not:
 
 **Breaking changes.** Only a new major version, or a security release that closes a real
 bypass and refuses older versions on purpose, may break the window. Either one says so in its
-release notes, with the order to update the two sides in and how to check the server's version
-without the plugin, which may not be able to read it. The side that refuses says which side to
-update, rather than looking connected with nothing to approve, or unreachable; versions
-released before that refusal exists cannot show it.
+release notes, with the order to update the two sides in and how to check, without the plugin
+(which may not be able to read it), the version of the server that holds the broker. The side
+that refuses says which side to update, rather than looking connected with nothing to approve,
+or unreachable; versions released before that refusal exists cannot show it.
 
 ## Retention
 

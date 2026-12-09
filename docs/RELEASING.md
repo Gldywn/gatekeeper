@@ -109,9 +109,12 @@ These need a human with account access. None of them are in the repo.
    also fails when `server.json` does not carry the new version. Check that nothing in it
    breaks the previous minor without staging
    ([`ARCHITECTURE.md`](ARCHITECTURE.md), Compatibility). Only a major version, or a security
-   release whose notes say so, may; its notes give the order to update the two sides in. A
-   plugin that switches to a staged form ships in a minor, at least two days after npm started
-   serving the server that reads it.
+   release whose notes say so, may; its notes give the order to update the two sides in, and
+   how to check, without the plugin, the version of the server that holds the broker. A plugin
+   that relies on something the previous minor's server started doing (a staged form, the end
+   of an old answer) ships in a minor (a `feat` commit), at least two days after npm started
+   serving that server. A patch Release PR adds no entry to `PLUGIN_REQUEST_HEADERS`
+   (`packages/shared`) since the last tag.
 3. `release-please.yml` creates the **draft** release and immediately runs
    `release-plugin.yml`, which typechecks, builds, tests, and attaches:
    - `manifest.json` (loose, named exactly that)
