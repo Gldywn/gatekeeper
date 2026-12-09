@@ -13,7 +13,7 @@ import {
 
 import { classifyQuery, type RiskClass } from "../sql/classify";
 import { engineFor } from "../sql/engine";
-import { formatSql, type Tok } from "../sql/format";
+import { layout, type Tok } from "../sql/format";
 import { highlight } from "../sql/highlight";
 import { analyzeTableOps } from "../sql/inspect";
 import type { Line, LoadResult, Segment } from "../sql/load";
@@ -103,14 +103,14 @@ export function sqlBody(
   const hidden = visibleControls(sql) !== sql;
   const engine = databaseType ? engineFor(databaseType) : null;
   const scan = verbatim ? null : (engine?.scan ?? null);
-  // A cut refused on the text as sent refuses its layout too.
+  // A cut refused on the text as sent refuses its layout too. Only the scanner's tokens carry its
+  // kinds: only they prove a layout, and a gap between two tokens.
   const cut = engine?.lex(sql) ?? null;
-  const laid = cut && scan && !hidden ? formatSql(sql, scan) : null;
-  const text = laid ?? sql;
-  const toks = laid ? (engine?.lex(laid) ?? null) : cut;
+  const scanned = scan !== null && cut?.some((t) => t.k !== undefined) === true;
+  const toks = (scanned && !hidden ? layout(cut, scan) : null) ?? cut;
   const html = toks
-    ? highlight(shownTokens(toks, Boolean(scan?.(text))), marks, !(verbatim || hidden))
-    : escapeSql(markBlankRuns(visibleControls(text)));
+    ? highlight(shownTokens(toks, scanned), marks, !(verbatim || hidden))
+    : escapeSql(markBlankRuns(visibleControls(sql)));
   // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
   // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');

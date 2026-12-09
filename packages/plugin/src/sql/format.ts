@@ -229,15 +229,30 @@ function reflow(toks: Tok[]): string {
   return lines.join("\n");
 }
 
+// The layout of a statement the scanner cut, as the scanner's own tokens, or null where it would
+// not scan back to the same tokens, kind and text alike.
+export function layout(toks: Tok[], scan: Scan): Tok[] | null {
+  try {
+    const out = reflow(toks);
+    const again = scan(out);
+    return out && again && sameTokens(toks, again) ? again : null;
+  } catch {
+    return null;
+  }
+}
+
 // The statement laid out for reading, or null to show it as written: the engine has no scanner,
-// or the layout would not scan back to the same tokens, kind and text alike.
+// or the layout would not scan back to the same tokens.
 export function formatSql(sql: string, scan: Scan): string | null {
   try {
     const toks = scan(sql);
-    if (!toks) return null;
-    const out = reflow(toks);
-    const again = scan(out);
-    return out && again && sameTokens(toks, again) ? out : null;
+    return (
+      (toks &&
+        layout(toks, scan)
+          ?.map((t) => t.v)
+          .join("")) ??
+      null
+    );
   } catch {
     return null;
   }
