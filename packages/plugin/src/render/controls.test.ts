@@ -108,4 +108,17 @@ describe("access cue", () => {
     expect(html).toContain('aria-label="Access mode: Read-only"');
     expect(html).toContain('<span id="accessCue" hidden></span>');
   });
+
+  // patchAccessCue and the app find their way by these and say nothing when one is missing, so a
+  // rename would switch the cue off with no other test failing.
+  it("renders every hook the cue is patched through", () => {
+    const html = accessSelector("write", "");
+    expect(html).toContain('<span class="mode-dd access"');
+    expect(html).toContain('class="sa-hint access-btn"');
+    expect(html).toContain('id="accessCue"');
+    for (const mode of ["read", "write", "destructive"]) {
+      expect(html).toContain(`data-mode-opt="${mode}"`);
+    }
+    expect(html.match(/class="o-text"/g)).toHaveLength(3);
+  });
 });

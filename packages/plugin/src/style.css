@@ -477,17 +477,22 @@ body {
 }
 /* Narrow: the chips keep the buttons' row and stack under AUTO MODE, one width, only when side
    by side they would push the buttons onto a row of their own. Flex lines break before items
-   shrink, so the chips can only give way to the buttons inside one box. */
+   shrink, so the chips can only give way to the buttons inside one box; past the stack, the
+   buttons wrap under it. */
 @media (max-width: 540px) {
   .bar-tail {
     display: flex;
     flex: 1 1 auto;
     align-items: center;
     gap: var(--s3);
+    flex-wrap: wrap;
     min-width: 0;
   }
   .armed {
-    flex: 0 1 auto;
+    /* Lines break on its widest chip, it grows to the chips side by side, no further. */
+    flex: 1 1 0;
+    min-width: min-content;
+    max-width: max-content;
     flex-wrap: wrap;
   }
   .armed-chip {

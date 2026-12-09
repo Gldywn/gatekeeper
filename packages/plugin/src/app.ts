@@ -63,7 +63,13 @@ import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml } from "./render/agen
 import { AUTO_APPROVED, autoIcon, autoPopHtml, refusalReason, SAVED_KEY_MASK } from "./render/auto";
 import { ConfirmModal, runSentence } from "./render/confirm";
 import { connChipInner } from "./render/connchip";
-import { accessSelector, modeDropdown, patchAccessCue, switchInput } from "./render/controls";
+import {
+  accessSelector,
+  cueLevel,
+  modeDropdown,
+  patchAccessCue,
+  switchInput,
+} from "./render/controls";
 import { type DbCheck, dbLink, dbLinkLabel, dbStatusHtml, nextCheckText } from "./render/dblink";
 import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./render/detail";
 import { exportTriggerHtml } from "./render/export";
@@ -281,8 +287,8 @@ export class Gatekeeper {
   // on load, on a connection switch, and on re-pair.
   private mode: RiskMode = "read";
   // What the access button's badge last showed, so only news replays its entrance.
-  private cueLevel: "write" | "destructive" | null = null;
-  private cueTotal = 0;
+  private shownLevel: "write" | "destructive" | null = null;
+  private shownTotal = 0;
   private autoEnabled = false;
   private autoGeneration = 0;
   private autoKey = "";
@@ -3185,6 +3191,8 @@ export class Gatekeeper {
       hint.querySelector(".sa-hint")?.setAttribute("aria-label", schemaAccessLabel(on));
     }
     this.renderQueueList();
+    // Auto-deny heavy changes which waiting requests a human can decide.
+    this.renderAccessCue();
     void this.refreshRecent();
     for (const card of [...this.cards]) {
       void this.analyzeSchema(card);
@@ -3747,11 +3755,11 @@ export class Gatekeeper {
     const wrap = this.root.querySelector<HTMLElement>("#accessCtl .mode-dd.access");
     if (!wrap) return;
     const needs = this.accessNeeds();
-    const level = needs.write ? "write" : needs.destructive ? "destructive" : null;
+    const level = cueLevel(needs);
     const total = needs.write + needs.destructive;
-    const news = level !== null && (level !== this.cueLevel || total > this.cueTotal);
-    this.cueLevel = level;
-    this.cueTotal = total;
+    const news = level !== null && (level !== this.shownLevel || total > this.shownTotal);
+    this.shownLevel = level;
+    this.shownTotal = total;
     patchAccessCue(wrap, needs, !news);
   }
 

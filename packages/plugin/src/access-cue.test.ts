@@ -162,11 +162,11 @@ describe("renderAccessCue", () => {
   function cueHarness(cards: Card[]) {
     const app = harness(cards) as ReturnType<typeof harness> & {
       root: { querySelector: () => object };
-      cueLevel: null;
-      cueTotal: number;
+      shownLevel: null;
+      shownTotal: number;
       renderAccessCue(): void;
     };
-    Object.assign(app, { root: { querySelector: () => ({}) }, cueLevel: null, cueTotal: 0 });
+    Object.assign(app, { root: { querySelector: () => ({}) }, shownLevel: null, shownTotal: 0 });
     return app;
   }
   const still = () => vi.mocked(patchAccessCue).mock.calls.at(-1)?.[2];

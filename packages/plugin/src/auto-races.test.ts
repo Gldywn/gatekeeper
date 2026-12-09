@@ -2274,6 +2274,22 @@ describe("load check", () => {
     });
   });
 
+  // The access button's cue is drawn after auto-deny has reserved its card: a heavy write it
+  // takes never pops a badge a person could not act on.
+  it.each([
+    ["never counts a heavy write auto-deny takes", HEAVY, 0],
+    ["counts a write once its load check clears it", LIGHT, 1],
+  ] as const)("%s", async (_, result, write) => {
+    const { app, card } = harness();
+    card.sql = "UPDATE public.big SET flag = true";
+    const seen: unknown[] = [];
+    app.renderAccessCue = vi.fn(() => seen.push(app.accessNeeds()));
+    arrive(app, card, Promise.resolve(result));
+    await flush();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]).toEqual({ write, destructive: 0 });
+  });
+
   it("wins against Auto mode and never lets the read run", async () => {
     const { app, card } = harness();
     const settled = deferred<LoadResult | undefined>();

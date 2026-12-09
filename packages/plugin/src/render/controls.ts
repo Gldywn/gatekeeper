@@ -111,7 +111,7 @@ type Need = "write" | "destructive";
 const NEED_NAME: Record<Need, string> = { write: "Write", destructive: "Destructive" };
 
 // The smallest raise that unblocks something: the button never points past what is needed.
-function cueLevel(needs: ModeNeeds): Need | null {
+export function cueLevel(needs: ModeNeeds): Need | null {
   return needs.write ? "write" : needs.destructive ? "destructive" : null;
 }
 

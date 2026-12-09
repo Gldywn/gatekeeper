@@ -20,11 +20,11 @@ const QUIET_MS = 12_000;
 // A waiting request that ended (it expired, or a visitor decided it) is asked again this long
 // after, by the same agent.
 const ASK_AGAIN_MS = 30_000;
-// What would change how the plugin runs stays out of a visitor's reach: the gear (it opens
-// Settings) does nothing, and the access menu opens but its modes and its switch do not. The
-// AUTO MODE chip's ✕ is one of the Auto mode toggles.
+// What would change how the plugin runs stays out of a visitor's reach: the gear and Auto mode's
+// evaluator row (both open Settings) do nothing, and the access menu opens but its modes and its
+// switch do not. The AUTO MODE chip's ✕ is one of the Auto mode toggles.
 const LOCKED =
-  "#settingsGear, #verDock, #accessCtl .switch-row, [data-mode-opt], [data-auto-toggle], [data-schema-toggle]";
+  "#settingsGear, #verDock, #accessCtl .switch-row, [data-mode-opt], [data-auto-toggle], [data-schema-toggle], [data-evaluator-open]";
 const HINTS = "[data-auto-settings], [data-schema-settings]";
 // A read now and then, sometimes a second close behind it.
 const GAP_MS: [number, number] = [4_000, 11_000];
