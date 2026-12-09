@@ -115,9 +115,9 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   2026-12-09); Settings already holds every toggle the gear's old menu carried. The glyphs
   carry a status dot and a popover with the detail, hung under its glyph with the pointer on it
   at every width, slid only as far as the header's edges require (operator decision,
-  2026-12-09); the header shows no other check or read-only word. Each read-only layer's help is the same outline mark as the
-  legend's (`helpCircleIcon`, 15px, faint, brighter on hover, an amber focus ring), drawn rather
-  than a font "?" so it is centred whatever the system font.
+  2026-12-09); the header shows no other check or read-only word. Each read-only layer's help is
+  the same outline mark as the legend's (`helpCircleIcon`, 15px, faint, brighter on hover, an
+  amber focus ring), drawn rather than a font "?" so it is centred whatever the system font.
 - **Feature hints** (Auto mode, Schema access) share one shape: an icon with a pulsing dot
   while off, a popover on hover or keyboard focus with one direct action (filled to enable,
   tinted to disable), and the icon itself opening its Settings section.

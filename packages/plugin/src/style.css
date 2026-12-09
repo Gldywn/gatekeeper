@@ -105,6 +105,12 @@ body {
   position: relative;
   z-index: 1;
 }
+/* The two status glyphs' popovers hang over the header rows that follow (the server glyph, the
+   chips, the buttons in a narrow tab), so their owners sit a layer up; a closed popover is
+   hidden and takes no pointer. */
+.conn-chip {
+  z-index: 3;
+}
 
 /* The connection identity wrapped as one bordered object: db glyph, name,
    dialect badge, database/schema path, and the read-only lock. */
@@ -597,7 +603,7 @@ body {
    and its name. */
 .agent-link {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: inline-flex;
   flex: none;
 }
@@ -683,11 +689,6 @@ body {
   opacity: 0;
   visibility: hidden;
   transition: none;
-}
-/* Open, the server popover rises above the header rows under its glyph (the chips, the
-   buttons), which come later and sit on the same layer. */
-.agent-link:has(.ag-ico:hover, .ag-ico:focus-visible, .ag-pop:hover) {
-  z-index: 2;
 }
 .sr-only {
   position: absolute;
