@@ -100,10 +100,11 @@ function coloured(
     const cls = marked(tk.v, toks, i, piiSet, clientSet);
     return cls ? markSpan(cls, tk.v) : escapeSql(tk.v);
   }
-  // A quoted name keeps its flag: quoting it does not make it a value.
+  // A quoted name keeps its flag: quoting it does not make it a value. It is looked up by the
+  // name it spells, a doubled closing quote read as one, and shown as written.
   if (tk.t === "name") {
     const [open, inner, close] = delimit(tk.v);
-    const cls = marked(inner, toks, i, piiSet, clientSet);
+    const cls = marked(inner.split(close + close).join(close), toks, i, piiSet, clientSet);
     return cls ? `${escapeSql(open)}${markSpan(cls, inner)}${escapeSql(close)}` : escapeSql(tk.v);
   }
   // A value is never marked: the agent wrote it, so it already knows it. A key read through a
@@ -111,7 +112,7 @@ function coloured(
   if (tk.t === "str") {
     const [open, inner, close] = delimit(tk.v);
     const prev = significant(toks, i, -1);
-    if (open.endsWith("'") && prev?.t === "op" && JSON_OPERATORS.has(prev.v)) {
+    if (prev?.t === "op" && JSON_OPERATORS.has(prev.v)) {
       const keys = jsonKeySpan(inner, piiSet, clientSet);
       if (keys !== null) return `${escapeSql(open)}${keys}${escapeSql(close)}`;
     }

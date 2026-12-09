@@ -17,6 +17,8 @@ interface Lexicon {
   // besides ASCII letters, digits, `_` and anything beyond ASCII.
   sigils: string;
   name: string;
+  // A variable may go on with Tcl's `::name` and end in a `(...)` suffix (SQLite).
+  tcl?: boolean;
   // Line comments besides `--`, which end at LF only, or at CR as well.
   line: string[];
   lf?: boolean;
@@ -64,6 +66,7 @@ const LEXICONS: Record<string, Lexicon> = {
   sqlite: {
     sigils: "@:$",
     name: "$",
+    tcl: true,
     line: [],
     lf: true,
     quotes: {
@@ -175,7 +178,22 @@ export function tokenize(sql: string, grammar?: string): Tok[] | null {
     }
     let j = i;
     while (j < n && lx.sigils.includes(sql[j])) j++;
-    while (j < n && (LETTER.test(sql[j]) || lx.name.includes(sql[j]))) j++;
+    const named = j;
+    for (;;) {
+      while (j < n && (LETTER.test(sql[j]) || lx.name.includes(sql[j]))) j++;
+      if (!lx.tcl || named === i) break;
+      if (sql.startsWith("::", j)) {
+        j += 2;
+        continue;
+      }
+      // Anything but whitespace up to the `)`, quotes included.
+      if (sql[j] === "(" && j > named) {
+        while (j < n && !SPACE.test(sql[j]) && sql[j] !== ")") j++;
+        if (sql[j] !== ")") return null;
+        j++;
+      }
+      break;
+    }
     if (j > i) {
       push("word", j);
       continue;

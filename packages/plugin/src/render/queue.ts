@@ -112,8 +112,11 @@ export function sqlBody(
   const hidden = visibleControls(sql) !== sql;
   const engine = databaseType ? engineFor(databaseType) : null;
   const scan = verbatim ? null : (engine?.scan ?? null);
-  const text = (scan && !hidden ? formatSql(sql, scan) : null) ?? sql;
-  const toks = engine?.lex(text);
+  // A cut refused on the text as sent refuses its layout too.
+  const cut = engine?.lex(sql) ?? null;
+  const laid = cut && scan && !hidden ? formatSql(sql, scan) : null;
+  const text = laid ?? sql;
+  const toks = laid ? (engine?.lex(laid) ?? null) : cut;
   const html = toks
     ? highlight(shownTokens(toks, Boolean(scan?.(text))), marks, !(verbatim || hidden))
     : escapeSql(markBlankRuns(visibleControls(text)));
@@ -163,22 +166,28 @@ export function requestTitle(
   if (!toks) return escapeHtml(previewSql(req.sql));
   const line: Tok[] = [];
   for (const t of toks) {
-    const v = t.t === "ws" ? " " : visibleControls(t.v).replace(/\s+/g, " ");
+    const v = t.t === "ws" ? " " : t.v.replace(/[ \t\n\r\f\v]+/g, " ");
     if (v === " " && (line[line.length - 1]?.v ?? " ").endsWith(" ")) continue;
     line.push({ ...t, v });
   }
   const last = line[line.length - 1];
-  if (last) last.v = last.v.trimEnd();
+  if (last) last.v = last.v.replace(/ $/, "");
+  // Cut at the plain preview's length, never inside a character or a hidden character's marker.
   let left = PREVIEW_CHARS;
+  let more = false;
   const shown: Tok[] = [];
   for (const t of line) {
-    if (left <= 0) break;
-    // Never half a character.
-    const v = t.v.slice(0, left).replace(/[\ud800-\udbff]$/, "");
+    let v = "";
+    for (const ch of t.v) {
+      const seen = visibleControls(ch);
+      more = seen.length > left;
+      if (more) break;
+      v += seen;
+      left -= seen.length;
+    }
     shown.push({ ...t, v });
-    left -= t.v.length;
+    if (more) break;
   }
-  const more = line.reduce((n, t) => n + t.v.length, 0) > PREVIEW_CHARS;
   return `<bdi dir="ltr">${highlight(shown, null, false)}${more ? "..." : ""}</bdi>`;
 }
 

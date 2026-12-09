@@ -185,7 +185,7 @@ describe("each token holding a letter beyond ASCII is its own bidi run", () => {
       }
       expect(text(html)).toContain("transfer('אב', 'גד', 100)");
       // Copy SQL carries the statement as sent: no direction mark added.
-      expect(html).not.toMatch(/[‎‏‪-‮⁦-⁩]/);
+      expect(html).not.toMatch(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
     }
   });
 
@@ -221,5 +221,55 @@ describe("the run confirm's upsert sentence reads the engine's own lexing", () =
         "mysql",
       ),
     ).toBe("It changes data on <db>, once, when you confirm.");
+  });
+
+  it("reads an upsert clause only from consecutive words", () => {
+    const say = (sql: string) => runSentence(sql, "INSERT", ["target"], "<db>", false);
+    expect(say("INSERT INTO target SELECT x$on, conflict, x$do, update FROM source")).toContain(
+      "It adds rows to",
+    );
+    expect(say("INSERT INTO target SELECT a FROM s ON CONFLICT (a) DO UPDATE SET a = 1")).toContain(
+      "It adds or changes rows of",
+    );
+  });
+});
+
+// Found in the cross-read: each input reached a wrong cut, a lost mark or a cut marker.
+describe("the cut holds on the engine's rarer spellings", () => {
+  it("SQLite: a Tcl-style parameter holds its parenthesised suffix", () => {
+    const html = sqlBody("SELECT $x(a'), email, $y(b') FROM users", false, "sqlite", marks);
+    expect(html).toContain(pii("email"));
+    expect(strings(html)).toEqual([]);
+    // Whitespace before the closing parenthesis leaves the parameter open: nothing to trust.
+    expect(sqlBody("SELECT $x(a' b), email FROM users", false, "sqlite", marks)).not.toContain(
+      "<span",
+    );
+  });
+
+  it("marks a JSON key in a dollar-quoted value", () => {
+    expect(sqlBody("SELECT profile->>$$email$$ FROM users", false, "postgresql", marks)).toContain(
+      `$$${pii("email")}$$`,
+    );
+  });
+
+  it("marks a quoted name by the name it spells, doubled quotes read as one", () => {
+    const flagged = { ...marks, pii: ['e"mail', "a]b"] };
+    expect(sqlBody('SELECT "e""mail" FROM users', false, "postgresql", flagged)).toContain(
+      `&quot;${pii("e&quot;&quot;mail")}&quot;`,
+    );
+    expect(sqlBody("SELECT [a]]b] FROM users", false, "sqlserver", flagged)).toContain(
+      `[${pii("a]]b")}]`,
+    );
+  });
+
+  it("refuses a PostgreSQL cut before laying the statement out", () => {
+    const sql = "SELECT 'a\\', email, 'b' FROM users";
+    expect(sqlBody(sql, false, "postgresql", marks)).toBe(sql);
+  });
+
+  it("never cuts a hidden character's marker out of a title", () => {
+    const title = requestTitle({ sql: `SELECT '${"a".repeat(128)}\u202e'` }, "postgresql");
+    expect(text(title)).not.toMatch(/\[U\+[0-9A-F]{0,3}\.\.\.$/);
+    expect(text(title).endsWith("...")).toBe(true);
   });
 });

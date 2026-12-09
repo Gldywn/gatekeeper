@@ -230,15 +230,16 @@ const RUN_VERBS: Record<string, string> = {
   TRUNCATE: "empties",
 };
 
-// An upsert's INSERT may change an existing row instead of adding one. Read on the words of the
-// engine's own cut, so no comment, value or quoted name can hide or fake it; with no cut to trust
-// the sentence names no operation. A name may hold a line separator: hence the s flag.
-const UPSERT = /\bon conflict\b.*\bdo update\b|\bon duplicate key update\b/is;
+// An upsert's INSERT may change an existing row instead of adding one. Read on the engine's own
+// cut, one token at a time, so no comment, value, quoted name or punctuation can hide, fake or
+// join the clause's words; with no cut to trust the sentence names no operation. A name may hold
+// a line separator: hence the s flag.
+const UPSERT = /(?:^| )on conflict (?:.* )?do update(?: |$)|(?:^| )on duplicate key update(?: |$)/s;
 const words = (sql: string, databaseType: string) =>
   engineFor(databaseType)
     .lex(sql)
-    ?.filter((t) => t.t === "word")
-    .map((t) => t.v)
+    ?.filter((t) => t.t !== "ws" && t.t !== "comment")
+    .map((t) => (t.t === "word" ? t.v.toLowerCase() : "\0"))
     .join(" ");
 
 // What the statement does, to which table, on which database, before its SQL. With no single

@@ -418,7 +418,7 @@ markers are for reading only: Copy SQL and the JSON export carry the statement e
 hidden characters included, the JSON writing each as its `\u` escape (operator decisions,
 2026-12-07).
 
-**Right-to-left text** in SQL never reorders the tokens around it: the SQL block and the one-line
+**Right-to-left text** in SQL never reorders the tokens around it where the engine's own cut holds: the SQL block and the one-line
 title run left to right, and each token holding a character beyond ASCII (a value, a quoted or
 bare name, a comment) is its own left-to-right isolate (`<bdi dir="ltr">`), coloured or not, from
 the engine's own cut. An ASCII token holds no right-to-left letter, so it needs none. Copy SQL and
