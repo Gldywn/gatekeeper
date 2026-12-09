@@ -40,6 +40,11 @@ describe("durable audit counts", () => {
       affectedRows: null,
     },
     { result: { rows: [{ a: 1 }, { a: 2 }] }, rowCount: 2, affectedRows: null },
+    {
+      result: { rows: [{ a: 1 }, { a: 2 }], truncated: true, rowCount: null },
+      rowCount: null,
+      affectedRows: null,
+    },
     { result: { rows: "two" }, rowCount: null, affectedRows: null },
   ])("extracts only known scalar counts from $result", ({ result, rowCount, affectedRows }) => {
     expect(factsOf("approved", JSON.stringify(result))).toEqual({

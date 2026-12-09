@@ -5,7 +5,8 @@ export interface Field {
 export interface HistResult {
   fields: Field[];
   rows: Record<string, unknown>[];
-  /** Rows the query returned. null when only an Audit Trail entry is left and it recorded none. */
+  /** Rows the query returned. null when the host cut the rows (total unknown), or when only an
+   * Audit Trail entry is left and it recorded none. */
   rowCount: number | null;
   /** Rows a write changed. Absent means the host did not report it, never zero. */
   affectedRows?: number;
@@ -29,19 +30,21 @@ export const RESULT_MAX_BYTES = 8 * 1024 * 1024;
 const utf8 = new TextEncoder();
 
 // Measured in UTF-8 bytes over the whole result, the size the broker and the kept copy hold.
-// Fields too large on their own leave only the counts; the true row count always survives.
+// Fields too large on their own leave only the counts; the true row count always survives,
+// unless the host cut the rows first (`hostCut`), when no one knows it.
 export function capResult(
   rows: Record<string, unknown>[],
   fields: Field[],
   budgetBytes = RESULT_MAX_BYTES,
   maxRows = RESULT_MAX_ROWS,
   affectedRows?: number,
+  hostCut = false,
 ): HistResult {
   const shape = (kept: Record<string, unknown>[], f: Field[], truncated: boolean): HistResult => ({
     fields: f,
     rows: kept,
-    rowCount: rows.length,
-    truncated,
+    rowCount: hostCut ? null : rows.length,
+    truncated: hostCut || truncated,
     ...(affectedRows === undefined ? {} : { affectedRows }),
   });
   const fits = (r: HistResult) => utf8.encode(JSON.stringify(r)).length <= budgetBytes;

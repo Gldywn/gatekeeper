@@ -107,8 +107,8 @@ export function knownCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-// `extracted` is the JSON array SQLite returns for the reason, error, rowCount and affectedRows
-// paths of result_json; `rowsLength` the length of its rows array when it holds one.
+// `extracted` is the JSON array SQLite returns for the reason, error, rowCount, affectedRows and
+// truncated paths of result_json; `rowsLength` the length of its rows array when it holds one.
 export function outcomeFacts(
   state: RequestState,
   extracted: string | null,
@@ -129,15 +129,16 @@ export function outcomeFacts(
   if (!Array.isArray(values)) {
     return facts;
   }
-  const [reason, error, rowCount, affectedRows] = values;
+  const [reason, error, rowCount, affectedRows, truncated] = values;
   if (state === "rejected") {
     facts.reason = typeof reason === "string" ? reason : null;
   } else if (state === "failed") {
     facts.error = typeof error === "string" ? error : null;
   } else if (state === "approved") {
     // A scalar count only, never the elements. Prefer the stored true count (the plugin
-    // may have capped the forwarded rows), falling back to the array length.
-    facts.rowCount = knownCount(rowCount) ?? knownCount(rowsLength);
+    // may have capped the forwarded rows), falling back to the array length, unless the rows
+    // were cut with no count: a prefix of an unknown total.
+    facts.rowCount = knownCount(rowCount) ?? (truncated === true ? null : knownCount(rowsLength));
     facts.affectedRows = knownCount(affectedRows);
   }
   return facts;

@@ -321,7 +321,8 @@ export function resolve(
           rows: outcome.rows,
           fields: outcome.fields,
           truncated: outcome.truncated ?? false,
-          rowCount: outcome.rowCount ?? outcome.rows.length,
+          // null stays null: a host that cut its rows knows no total.
+          rowCount: outcome.rowCount === undefined ? outcome.rows.length : outcome.rowCount,
           ...(outcome.affectedRows !== undefined ? { affectedRows: outcome.affectedRows } : {}),
         }
       : outcome.status === "rejected"
@@ -362,7 +363,9 @@ export function resolve(
       toState: state,
       detail:
         outcome.status === "approved"
-          ? `${outcome.rowCount ?? outcome.rows.length} rows`
+          ? "rowCount" in result && result.rowCount !== null
+            ? `${result.rowCount} rows`
+            : null
           : outcome.status === "rejected"
             ? (outcome.reason ?? null)
             : outcome.error,
@@ -506,6 +509,7 @@ export function sweep(ctx: StoreContext): void {
       SELECT id,
         CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.rowCount') END AS row_count,
         CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.affectedRows') END AS affected_rows,
+        CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.truncated') END AS truncated,
         CASE WHEN json_valid(result_json) THEN CASE WHEN json_type(result_json, '$.rows') = 'array'
           THEN json_array_length(result_json, '$.rows') END END AS returned_count
       FROM requests WHERE state = 'approved' AND decided_at IS NOT NULL AND decided_at < ?
@@ -515,11 +519,14 @@ export function sweep(ctx: StoreContext): void {
       id: string;
       row_count: unknown;
       affected_rows: unknown;
+      truncated: unknown;
       returned_count: unknown;
     }[];
     const update = ctx.db.prepare("UPDATE requests SET result_json = ? WHERE id = ?");
     for (const row of expiredResults) {
-      const rowCount = knownCount(row.row_count) ?? knownCount(row.returned_count);
+      // Cut rows with no count are a prefix, so their length is no total.
+      const rowCount =
+        knownCount(row.row_count) ?? (row.truncated === 1 ? null : knownCount(row.returned_count));
       const affectedRows = knownCount(row.affected_rows);
       update.run(
         JSON.stringify({

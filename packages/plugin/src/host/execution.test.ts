@@ -3,6 +3,7 @@ import type { Executor } from "../../../executor/src/contract.ts";
 import { type Fake, rowsReply, startFake } from "../../../executor/src/fake-peer.ts";
 import { createPgExecutor } from "../../../executor/src/pg.ts";
 import { BrokerClient } from "../net/broker";
+import { capResult } from "../result";
 import type { HostExecution, HostStorage } from "./contract";
 import { type ReservedExecution, type Runner, reservedExecution } from "./execution";
 
@@ -119,6 +120,7 @@ function executorRunner(executor: Executor, maxRows: number): Runner {
           rows: outcome.rows.map((row) =>
             Object.fromEntries(fields.map((f, i) => [f.name, row[i]])),
           ),
+          truncated: outcome.truncated,
         };
       },
     stop: ({ attemptId }) => executor.cancel({ attemptId }),
@@ -314,5 +316,27 @@ describe.each(hosts)("the reservation bookkeeping of %s", (_name, create) => {
       // Withdrawn, the request waits for a later decision.
       expect((await host.execution.commit(classified(A))).ok).toBe(true);
     });
+  });
+});
+
+describe("a host on the reference executor that stops at its row cap", () => {
+  let host: HostUnder;
+  beforeEach(async () => {
+    vi.useFakeTimers({ now: T0, toFake: ["Date"] });
+    stubBroker();
+    host = await executorHost(1);
+  });
+  afterEach(async () => {
+    await host.close?.();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("hands the core a cut result, which reaches the agent with no total", async () => {
+    const attemptId = await committed(host);
+    const result = await host.execution.run({ attemptId, stoppable: false });
+    expect(result).toMatchObject({ rows: [{ value: "1" }], truncated: true });
+    const forAgent = capResult(result.rows, result.fields, undefined, undefined, undefined, true);
+    expect(forAgent).toMatchObject({ rowCount: null, truncated: true });
   });
 });

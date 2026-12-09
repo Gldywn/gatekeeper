@@ -100,6 +100,20 @@ describe("render/detail", () => {
     expect(detailHtml(item, "hist", pg)).not.toContain("Only the first");
   });
 
+  it("says the total is unknown when the host cut the result, rows or none", () => {
+    const cut = { ...item, result: { ...result, rowCount: null, truncated: true } };
+    const html = detailHtml(cut, "hist", pg);
+    expect(text(fact(html) ?? "")).toBe("SELECT on audit.users completed.");
+    expect(html).toContain("detail-grid");
+    expect(html).toContain(
+      "Only the first 2 rows were sent to the agent. The total is unknown.</p>",
+    );
+    const none = detailHtml({ ...cut, result: { ...cut.result, rows: [] } }, "hist", pg);
+    expect(none).toContain("No rows were sent to the agent. The total is unknown.</p>");
+    expect(none).not.toContain("not available");
+    expect(none).not.toContain("detail-grid");
+  });
+
   it("marks a hidden character in the table its receipt names", () => {
     const html = detailHtml({ ...item, sql: 'SELECT id FROM "us\u00a0ers"' }, "hist", pg);
     expect(text(fact(html) ?? "")).toBe("SELECT on us[U+00A0]ers completed, returning 2 rows.");

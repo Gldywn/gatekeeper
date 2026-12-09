@@ -96,7 +96,7 @@ export function listActivity(
            EXISTS (SELECT 1 FROM results k WHERE k.request_id = r.id) AS kept,
            r.row_count, r.affected_rows,
            CASE WHEN r.row_count IS NULL AND json_valid(r.result_json) THEN json_extract(r.result_json,
-             '$.reason', '$.error', '$.rowCount', '$.affectedRows') END AS facts,
+             '$.reason', '$.error', '$.rowCount', '$.affectedRows', '$.truncated') END AS facts,
            CASE WHEN r.row_count IS NULL AND json_valid(r.result_json)
              THEN CASE json_type(r.result_json, '$.rows')
                WHEN 'array' THEN json_array_length(r.result_json, '$.rows') END END AS rows_length

@@ -4068,7 +4068,7 @@ export class Gatekeeper {
         card.holdsAuto = true;
         this.holdAuto();
       }
-      const { rows, fields, affectedRows } = await this.execution
+      const { rows, fields, affectedRows, truncated } = await this.execution
         .run({ attemptId, stoppable: !run.unavailable })
         .finally(() => {
           run.ended = true;
@@ -4086,8 +4086,8 @@ export class Gatekeeper {
       // which would read as an answer instead of a non-answer, and an unknown one may be a read.
       const changed =
         verdict.class === "write" || verdict.class === "destructive" ? affectedRows : undefined;
-      // What the agent receives is also what the history keeps, with the true count.
-      const forAgent = capResult(rows, fields, undefined, undefined, changed);
+      // What the agent receives is also what the history keeps, with the true count when known.
+      const forAgent = capResult(rows, fields, undefined, undefined, changed, truncated === true);
       // Sealed while still executing, so the lease keeps renewing however long sealing takes.
       // The kept copy rides with the decision; failing to seal it never holds back the rows.
       const archive = canEncrypt()
@@ -4105,7 +4105,7 @@ export class Gatekeeper {
         rows: forAgent.rows,
         fields: forAgent.fields,
         truncated: forAgent.truncated,
-        rowCount: forAgent.rowCount,
+        ...(forAgent.rowCount === null ? {} : { rowCount: forAgent.rowCount }),
         ...(changed !== undefined ? { affectedRows: changed } : {}),
         ...(archive ? { archive } : {}),
       });
