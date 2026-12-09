@@ -3084,12 +3084,16 @@ label.qs-row {
   flex-wrap: wrap;
   gap: var(--s3);
 }
-/* Cancel and Run wrap as one: a narrow row breaks before both, never between them. */
+/* Cancel and Run wrap as one: a narrow row breaks before both, never between them. Only a pair
+   wider than the whole row stacks, rather than push Cancel off its left edge. */
 .confirm-buttons {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--s3);
+  max-width: 100%;
 }
 /* Why Run waits, in the card's blocker style: beside the buttons while there is room, on its own
    line above them on a narrower tab. Released, it keeps its room, so no button moves. */
