@@ -76,6 +76,17 @@ describe("render/resultexport", () => {
     expect(md).toContain("| x\\\\\\|y | &lt;!-- \\| forged \\| row \\| |\n");
   });
 
+  // GFM links a bare URL from its source text, so these escapes stay in that link (SECURITY.md).
+  it("emits a URL cell with the escapes any text gets", () => {
+    const r: HistResult = {
+      fields: [{ name: "url" }],
+      rows: [{ url: "https://example.org/~alice/_next/app.js" }],
+      rowCount: 1,
+      truncated: false,
+    };
+    expect(resultMarkdown(r)).toContain("| https://example.org/\\~alice/\\_next/app.js |\n");
+  });
+
   it("exports a Markdown table over mixed cell types in column order", () => {
     expect(resultMarkdown(result)).toBe(
       "| id | name | active | meta | note |\n" +
