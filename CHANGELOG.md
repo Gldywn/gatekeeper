@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.2.0](https://github.com/Gldywn/gatekeeper/compare/v1.1.0...v1.2.0) (2026-12-09)
+
+
+### Features
+
+* keep Auto mode on beside Write and Destructive ([#114](https://github.com/Gldywn/gatekeeper/issues/114)) ([b025b66](https://github.com/Gldywn/gatekeeper/commit/b025b66007f5a36c81be2e57016e79f683e58974))
+* list the server on the official MCP Registry ([#112](https://github.com/Gldywn/gatekeeper/issues/112)) ([efa9a86](https://github.com/Gldywn/gatekeeper/commit/efa9a867c2a08f569adcd33f95cb7adc486dea5e))
+* serve one active host at a time under a broker host lease ([#103](https://github.com/Gldywn/gatekeeper/issues/103)) ([59cadd2](https://github.com/Gldywn/gatekeeper/commit/59cadd2eda760cb916050b0288677e0011fc7fdc))
+
+
+### Bug Fixes
+
+* **landing:** keep the plugin demo inside the home page ([#104](https://github.com/Gldywn/gatekeeper/issues/104)) ([27e1c70](https://github.com/Gldywn/gatekeeper/commit/27e1c70d4c292538b394d7865cee21a91faa10e6))
+* **landing:** serve the demo's PostgreSQL grammar instead of a 404 ([#107](https://github.com/Gldywn/gatekeeper/issues/107)) ([795b52d](https://github.com/Gldywn/gatekeeper/commit/795b52dd7c93fcef0dde422381391ddd9e09ca9e))
+* name the requestId that submit_query returns ([#97](https://github.com/Gldywn/gatekeeper/issues/97)) ([b987999](https://github.com/Gldywn/gatekeeper/commit/b987999a06c59e3a1b2f1c73f199cb1f119e3b3d))
+* **plugin:** lay out SQL without changing any value ([#110](https://github.com/Gldywn/gatekeeper/issues/110)) ([72b503d](https://github.com/Gldywn/gatekeeper/commit/72b503dc4399134e69af2746601a9a477df4d20c))
+* **plugin:** mark every hidden character in the SQL the human reads ([#111](https://github.com/Gldywn/gatekeeper/issues/111)) ([c2cc45d](https://github.com/Gldywn/gatekeeper/commit/c2cc45ddbe5b3cee59d5b6332e57af96fb3c0eb6))
+* **plugin:** run an unread statement on two clicks ([#106](https://github.com/Gldywn/gatekeeper/issues/106)) ([e94daf5](https://github.com/Gldywn/gatekeeper/commit/e94daf56924550c38c527f7e2a23503ea466ddf3)), closes [#86](https://github.com/Gldywn/gatekeeper/issues/86)
+* **plugin:** say what to check when no server answers ([#100](https://github.com/Gldywn/gatekeeper/issues/100)) ([c7dc9f3](https://github.com/Gldywn/gatekeeper/commit/c7dc9f3418a4352c79651571c872c1f35a15363b))
+* **plugin:** show and copy the SQL with its own line endings ([#108](https://github.com/Gldywn/gatekeeper/issues/108)) ([5f9e53f](https://github.com/Gldywn/gatekeeper/commit/5f9e53f3614a9ae6a8c4bc3a4d2230a622070c62))
+* **plugin:** stop guessing the class of a statement no parser reads ([#102](https://github.com/Gldywn/gatekeeper/issues/102)) ([9cddefd](https://github.com/Gldywn/gatekeeper/commit/9cddefdbf86c8a479012c6cea3b35155cc8101e3)), closes [#86](https://github.com/Gldywn/gatekeeper/issues/86)
+* **server:** keep agents waiting while the plugin can still approve ([#105](https://github.com/Gldywn/gatekeeper/issues/105)) ([b8468c4](https://github.com/Gldywn/gatekeeper/commit/b8468c4ce90e10b7e82651864ba0e5d4b319ccdf))
+
 ## [1.1.0](https://github.com/Gldywn/gatekeeper/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 
