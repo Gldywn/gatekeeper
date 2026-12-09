@@ -61,13 +61,14 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
 - **Claude Code, OpenCode and Codex** read the committed `.mcp.json` / `opencode.jsonc` /
   `.codex/config.toml` when you run the agent inside the repo. All three run
   `scripts/mcp-server.mjs`, which starts this checkout's `packages/server/dist/index.js`
-  (Claude Code prompts once to trust the workspace. Codex reads its project config only in a
+  (Claude Code prompts once to trust the workspace). Codex reads its project config only in a
   project you trust, a linked worktree taking its main checkout's trust, and merges that entry
-  into the user-level `gatekeeper` one key by key, so a key the project leaves out, such as
-  `env` or `cwd`, still comes from the user entry. Start Codex at the checkout root or point
-  `-C` at it: a session opened in a subfolder gets no Gatekeeper tools.) The agent
-  gets the branch's last build, not its current sources, so an MCP change needs `pnpm build`
-  and a reconnect; a checkout with no build has no Gatekeeper tools.
+  into the user-level `gatekeeper` one key by key: a key the project leaves out, such as `env`
+  or `cwd`, still comes from the user entry. Leave `cwd` unset there: Codex would run the
+  launcher in that folder, and the primary checkout's one shares its state. Start Codex at the
+  checkout root or point `-C` at it: a session opened in a subfolder gets no Gatekeeper tools.
+  The agent gets the branch's last build, not its current sources, so an MCP change needs
+  `pnpm build` and a reconnect; a checkout with no build has no Gatekeeper tools.
   - **In the primary checkout** (the one that holds the shared `.git` folder, as
     `pnpm dev:status` names it; every standalone clone with its `.git` folder inside is the
     primary of its own repository) the server takes over nothing: next to a dev server it runs
@@ -94,7 +95,8 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
   Codex by rewriting the `command` and `args` lines of `[mcp_servers.gatekeeper]` (adding an
   `args` line a global binary has none of), refused
   when the file does not parse back to the same config with only those changed. `CODEX_HOME`
-  is honoured; with `CLAUDE_CONFIG_DIR` set, Claude Code is left to you. A client with no
+  is honoured; keep it outside the checkout, where its `config.toml` would be the tracked
+  project config. With `CLAUDE_CONFIG_DIR` set, Claude Code is left to you. A client with no
   entry gets none. OpenCode is reported only: its global config is JSONC, edit it by hand.
   Agent sessions inside a checkout keep its build, since its project config outranks the user
   one, and in a linked worktree that build is isolated (see above). A Codex session in a project

@@ -18,11 +18,12 @@ dist/
 .orch/
 skills-lock.json
 
-# Local, machine-specific: rulesync input and the Codex home (holds credentials), except the
-# committed project config
+# Local: rulesync input, and every .codex/ folder (one can hold Codex credentials) except the
+# committed project config. Keep CODEX_HOME outside the checkout: its config.toml would be the
+# tracked file.
 .rulesync/
-.codex/*
-!.codex/config.toml
+**/.codex/*
+!/.codex/config.toml
 
 # Machine-specific dev skill target(s) read by scripts/dev.mjs
 .dev-skills

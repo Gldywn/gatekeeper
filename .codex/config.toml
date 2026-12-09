@@ -1,6 +1,8 @@
 # Same launcher as .mcp.json and opencode.jsonc: outside the primary checkout it gives the
 # session an isolated server. No cwd on purpose: without one, Codex starts the server in the
 # session's folder, while a relative cwd would follow the folder Codex itself was launched from.
+# Codex merges this entry into a user-level one of the same name, so a cwd set there still
+# applies and must stay unset.
 [mcp_servers.gatekeeper]
 command = "node"
 args = ["scripts/mcp-server.mjs"]
