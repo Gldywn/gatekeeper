@@ -161,8 +161,10 @@ tool that renders the decoded value may show them again. The executed SQL is nev
 display step.
 
 Known limits. The rule covers these characters, not every glyph a font may draw blank or alike.
-Inside one value, name or comment, right-to-left letters keep the browser's own ordering, and a
-statement shown plain for want of a cut gets no runs. A marker is plain text: the same text
+Inside one value, name or comment, right-to-left letters keep the browser's own ordering. Where no
+cut holds, which an agent can bring about with one literal on some engines, each run of characters
+beyond ASCII is drawn as its own run instead, so a value of several right-to-left words reads word
+by word. A marker is plain text: the same text
 typed into a value or a quoted name reads the same, so two distinct names can look identical on
 screen. The lexical rules hold at each engine's default settings: a mode that changes how text is
 cut beyond those named above can still make the display draw a boundary the engine does not

@@ -14,7 +14,7 @@ import {
 import { classifyQuery, type RiskClass } from "../sql/classify";
 import { engineFor } from "../sql/engine";
 import { layout, type Tok } from "../sql/format";
-import { highlight } from "../sql/highlight";
+import { highlight, isolateRuns } from "../sql/highlight";
 import { analyzeTableOps } from "../sql/inspect";
 import type { Line, LoadResult, Segment } from "../sql/load";
 import { permits, type RiskMode } from "../sql/mode";
@@ -110,7 +110,7 @@ export function sqlBody(
   const toks = (scanned && !hidden ? layout(cut, scan) : null) ?? cut;
   const html = toks
     ? highlight(shownTokens(toks, scanned), marks, !(verbatim || hidden))
-    : escapeSql(markBlankRuns(visibleControls(sql)));
+    : isolateRuns(escapeSql(markBlankRuns(visibleControls(sql))));
   // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
   // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
@@ -182,7 +182,9 @@ export function requestTitle(
     shown.push({ ...t, v });
     if (more) break;
   }
-  const html = cut ? highlight(shown, null, false) : escapeHtml(shown.map((t) => t.v).join(""));
+  const html = cut
+    ? highlight(shown, null, false)
+    : isolateRuns(escapeHtml(shown.map((t) => t.v).join("")));
   return `<bdi dir="ltr">${html}${more ? "..." : ""}</bdi>`;
 }
 

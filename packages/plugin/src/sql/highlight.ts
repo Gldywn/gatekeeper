@@ -126,6 +126,13 @@ function coloured(
 // left-to-right run, a token holding one cannot pull the tokens around it into reverse order.
 const BEYOND_ASCII = /[^\0-\x7f]/;
 
+// Without a cut, each run of characters beyond ASCII is the run: nothing moves across an ASCII
+// character, though a value of several right-to-left words then reads word by word. Escaping
+// writes ASCII only, so this runs on the escaped text.
+export function isolateRuns(html: string): string {
+  return html.replace(/[^\0-\x7f]+/g, (run) => `<bdi dir="ltr">${run}</bdi>`);
+}
+
 // The SQL block's HTML from the engine's own cut, so colour, marks and bidi runs follow the
 // tokens the engine reads. Uncoloured, it keeps the runs: a statement no parser read, or one
 // holding a hidden character.

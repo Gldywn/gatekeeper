@@ -194,6 +194,20 @@ describe("each token holding a letter beyond ASCII is its own bidi run", () => {
     expect(title).toContain(`<bdi dir="ltr">'אב'</bdi>`);
     expect(text(title).replace(/&quot;/g, '"')).toBe(sql);
   });
+
+  // An agent can force the plain path with one literal: two values must not swap there either.
+  it("isolates each run beyond ASCII where no cut holds", () => {
+    for (const [engine, sql] of [
+      ["mysql", "INSERT INTO pay (a, s, b, n) VALUES ('א', 1000, 900000, 'ב'), ('\\'', 0, 0, '')"],
+      ["snowflake", "INSERT INTO pay (a, s, b, n) VALUES ('א', 1000, 900000, 'ב') // x"],
+      ["redshift", "INSERT INTO pay (a, s, b, n) VALUES ('א', 1000, 900000, 'ב')"],
+    ]) {
+      for (const html of [sqlBody(sql, false, engine), requestTitle({ sql }, engine)]) {
+        expect(html).toContain(`'<bdi dir="ltr">א</bdi>', 1000, 900000, '<bdi dir="ltr">ב</bdi>'`);
+        expect(text(html)).toBe(sql);
+      }
+    }
+  });
 });
 
 describe("the run confirm's upsert sentence reads the engine's own lexing", () => {
