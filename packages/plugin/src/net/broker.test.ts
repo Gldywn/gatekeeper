@@ -1,6 +1,8 @@
 import { PLUGIN_REQUEST_HEADERS } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { host } from "#host";
+import pluginPackage from "../../package.json";
+import { compareVersions } from "../version";
 import { BrokerClient, evaluationFailure } from "./broker";
 import { connectionScopeKey } from "./scope";
 
@@ -595,28 +597,43 @@ describe("request headers", () => {
       readOnly: false,
       mode: "read" as const,
     };
-    await c.probe();
-    await c.exchange("418302");
-    await c.postConnection(snapshot);
-    await c.pending(scope, ["req_0123456789ab"]);
-    await c.inflight(scope);
-    await c.sessions(scope);
-    await c.activity(scope, { decidedAt: 1, id: "req_0123456789ab" }, 10);
-    await c.resultArchive("req_0123456789ab", scope);
-    await c.renew("req-1", "lease-1");
-    await c.executing("req-1", "lease-1", { source: "human" }, undefined, undefined, "read");
-    await c.withdrawExecution("req-1", "lease-1", "attempt_000000000001");
-    await c.evaluate("req-1", "lease-1", scope, "key", {} as never, new AbortController().signal, {
-      config: {} as never,
-      cutoffs: {} as never,
-      builtIn: true,
-    });
-    await c.checkEvaluator({} as never, "key");
-    await c.result("req-1", "lease-1", { status: "rejected" });
-    await c.postConnection(snapshot);
-    await c.postSchema({ connectionName: scope, scope, access: true } as never, 7);
-    await c.touchSchema();
+    // In call order: the lease that pending() takes first lets the later calls post as holder.
+    const drive: Record<string, () => Promise<unknown>> = {
+      probe: () => c.probe(),
+      exchange: () => c.exchange("418302"),
+      pending: () => c.pending(scope, ["req_0123456789ab"]),
+      postConnection: () => c.postConnection(snapshot),
+      inflight: () => c.inflight(scope),
+      sessions: () => c.sessions(scope),
+      activity: () => c.activity(scope, { decidedAt: 1, id: "req_0123456789ab" }, 10),
+      resultArchive: () => c.resultArchive("req_0123456789ab", scope),
+      renew: () => c.renew("req-1", "lease-1"),
+      executing: () =>
+        c.executing("req-1", "lease-1", { source: "human" }, undefined, undefined, "read"),
+      withdrawExecution: () => c.withdrawExecution("req-1", "lease-1", "attempt_000000000001"),
+      evaluate: () =>
+        c.evaluate("req-1", "lease-1", scope, "key", {} as never, new AbortController().signal, {
+          config: {} as never,
+          cutoffs: {} as never,
+          builtIn: true,
+        }),
+      checkEvaluator: () => c.checkEvaluator({} as never, "key"),
+      result: () => c.result("req-1", "lease-1", { status: "rejected" }),
+      postSchema: () => c.postSchema({ connectionName: scope, scope, access: true } as never, 7),
+      touchSchema: () => c.touchSchema(),
+    };
+    for (const call of Object.values(drive)) await call();
 
+    // Token storage and the pairing page's browser window send nothing to the broker; the
+    // private helpers are reached through the calls above.
+    const noRequest = ["loadToken", "paired", "setToken", "clearToken", "openPairingPage"];
+    const internal = ["identity", "lease", "holder", "read", "request", "connHeader"];
+    expect(
+      Object.getOwnPropertyNames(BrokerClient.prototype)
+        .filter((name) => name !== "constructor")
+        .sort(),
+      "Drive every new BrokerClient method here, or list it as sending nothing to the broker.",
+    ).toEqual([...Object.keys(drive), ...noRequest, ...internal].sort());
     expect([...routes].sort()).toEqual([
       "GET /activity",
       "GET /inflight",
@@ -639,6 +656,23 @@ describe("request headers", () => {
     expect(
       [...names].sort(),
       "A new request header breaks an older server's CORS preflight. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).",
-    ).toEqual(PLUGIN_REQUEST_HEADERS.map((name) => name.toLowerCase()).sort());
+    ).toEqual(
+      Object.keys(PLUGIN_REQUEST_HEADERS)
+        .map((name) => name.toLowerCase())
+        .sort(),
+    );
+  });
+
+  it("sends no header a server the next release must reach does not allow", () => {
+    // package.json holds the last release; the plugin switches to a staged header only in a
+    // minor, so the next plugin must reach every server from the first patch of that minor on.
+    const [major, minor] = pluginPackage.version.split(".");
+    const oldest = `${major}.${minor}.0`;
+    for (const [name, since] of Object.entries(PLUGIN_REQUEST_HEADERS)) {
+      expect(
+        compareVersions(since, oldest),
+        `${name} was first allowed by server ${since}, newer than ${oldest}. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).`,
+      ).toBeLessThanOrEqual(0);
+    }
   });
 });

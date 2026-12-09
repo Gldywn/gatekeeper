@@ -202,13 +202,12 @@ export interface BuildIdentity {
   dev?: { sha?: string; branch?: string };
 }
 
-// Every request header the plugin sends to the broker, pinned by a test on each side. An older
-// server's CORS preflight blocks a header it does not list, so a new one is staged: the oldest
-// server in the compatibility window allows it first (docs/ARCHITECTURE.md, Compatibility).
-export const PLUGIN_REQUEST_HEADERS = [
-  "Authorization",
-  "Content-Type",
-  "X-Gatekeeper-Connection",
-  "X-Gatekeeper-Generation",
-  "X-Gatekeeper-Host",
-] as const;
+// Each request header the plugin sends, with the release whose server first allowed it, checked
+// by a test on each side (docs/ARCHITECTURE.md, Compatibility). Test-only: no server ships it.
+export const PLUGIN_REQUEST_HEADERS: Readonly<Record<string, string>> = {
+  Authorization: "0.1.0",
+  "Content-Type": "0.1.0",
+  "X-Gatekeeper-Connection": "0.1.0",
+  "X-Gatekeeper-Generation": "1.2.0",
+  "X-Gatekeeper-Host": "1.2.0",
+};

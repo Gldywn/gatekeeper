@@ -1293,12 +1293,23 @@ describe("host identity", () => {
     const allowed = String(reply.headers["access-control-allow-headers"])
       .toLowerCase()
       .split(/,\s*/);
-    for (const name of PLUGIN_REQUEST_HEADERS) {
+    for (const name of Object.keys(PLUGIN_REQUEST_HEADERS)) {
       expect(
         allowed,
         "A new request header breaks an older server's CORS preflight. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).",
       ).toContain(name.toLowerCase());
     }
+    expect(
+      allowed.sort(),
+      "Keep allowing a header until no plugin in the window sends it (docs/ARCHITECTURE.md, Compatibility).",
+    ).toEqual([
+      "authorization",
+      "content-type",
+      "x-gatekeeper-connection",
+      "x-gatekeeper-generation",
+      "x-gatekeeper-host",
+      "x-gatekeeper-pairing",
+    ]);
   });
 });
 
