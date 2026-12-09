@@ -59,7 +59,12 @@ import { connectionScopeKey } from "./net/scope";
 import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
 import { overlayScroll } from "./overlay-scroll";
 import { entryFlags } from "./render/activity";
-import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml } from "./render/agentlink";
+import {
+  agentLinkAge,
+  agentLinkLabel,
+  agentLinkStatusHtml,
+  agentPopPlacement,
+} from "./render/agentlink";
 import { AUTO_APPROVED, autoIcon, autoPopHtml, refusalReason, SAVED_KEY_MASK } from "./render/auto";
 import { ConfirmModal, runSentence } from "./render/confirm";
 import { connChipInner } from "./render/connchip";
@@ -2280,18 +2285,25 @@ export class Gatekeeper {
     if (glyph.matches(".lg-slot")) placeLegendPop(glyph);
   }
 
-  // The server popover opens leftwards when rightwards would cross the header's edge (a long
-  // connection name). Measured on entry and on every tick, so a resize with the focus kept on
-  // the glyph is corrected within a second; a geometry fix only, nothing is rebuilt.
+  // The server popover hangs under its glyph at every width, slid only as far as the header's
+  // edges require. Measured on entry and on every tick, so a resize with the focus kept on the
+  // glyph is corrected within a second; a geometry fix only, nothing is rebuilt.
   private placeAgentPop(): void {
+    const link = this.root.querySelector("#agentLink");
     const glyph = this.root.querySelector(".ag-ico");
     const pop = this.root.querySelector<HTMLElement>("#agentPop");
     const bar = this.root.querySelector(".bar");
-    if (!glyph || !pop || !bar) {
+    if (!link || !glyph || !pop || !bar) {
       return;
     }
-    const room = bar.getBoundingClientRect().right - glyph.getBoundingClientRect().left;
-    pop.toggleAttribute("data-flip", pop.offsetWidth > room);
+    const { x, pointer } = agentPopPlacement(
+      glyph.getBoundingClientRect(),
+      bar.getBoundingClientRect(),
+      pop.offsetWidth,
+      link.getBoundingClientRect().left,
+    );
+    pop.style.setProperty("--pop-x", `${x}px`);
+    pop.style.setProperty("--pointer-x", `${pointer}px`);
   }
 
   // A flyout format menu (audit export, result copy/export) opens/closes like the mode

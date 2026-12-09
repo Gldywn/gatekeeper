@@ -502,6 +502,13 @@ body {
     margin-left: auto;
   }
 }
+/* At 400px or less the connection chip can fill its row and send the server glyph to the next:
+   the chips then share the glyph's row, and the buttons wrap under them. */
+@media (max-width: 400px) {
+  .bar-tail {
+    display: contents;
+  }
+}
 .armed-chip {
   display: inline-flex;
   align-items: center;
@@ -646,17 +653,13 @@ body {
 .agent-link[data-state="error"] .ag-ico::after {
   background: var(--danger);
 }
-/* The check popover's shell, its arrow on the glyph, and only the status inside. */
+/* The check popover's shell, its arrow on the glyph, and only the status inside. The app slides
+   it inside the header and keeps the arrow on the glyph (placeAgentPop). */
 .ag-pop {
-  left: -3.5px;
+  left: var(--pop-x, -3.5px);
 }
-.ag-pop[data-flip] {
-  left: auto;
-  right: -3.5px;
-}
-.ag-pop[data-flip]::before {
-  left: auto;
-  right: 12px;
+.ag-pop::before {
+  left: var(--pointer-x, 12px);
 }
 .ag-pop .db-status {
   padding-bottom: 0;
@@ -681,22 +684,10 @@ body {
   visibility: hidden;
   transition: none;
 }
-/* Narrow: hang the popover from the header's left edge so it cannot run off the right one. */
-@media (max-width: 540px) {
-  .agent-link {
-    position: static;
-  }
-  .ag-ico {
-    z-index: 1;
-  }
-  .ag-pop,
-  .ag-pop[data-flip] {
-    left: var(--s3);
-    right: auto;
-  }
-  .ag-pop::before {
-    display: none;
-  }
+/* Open, the server popover rises above the header rows under its glyph (the chips, the
+   buttons), which come later and sit on the same layer. */
+.agent-link:has(.ag-ico:hover, .ag-ico:focus-visible, .ag-pop:hover) {
+  z-index: 2;
 }
 .sr-only {
   position: absolute;
@@ -2751,7 +2742,7 @@ label.qs-row {
 .set-group-head {
   margin-bottom: var(--s2);
 }
-/* Shared with the quick popover's group eyebrow so the page and popover match. */
+/* Shared with the access menu's eyebrow so the page and the menu match. */
 .set-group-name,
 .pop-eyebrow {
   display: block;

@@ -113,8 +113,9 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   target any), the server glyph, then the settings. Statuses sit on the left, settings on the
   right. The gear opens Settings itself, with no menu in between (operator decision,
   2026-12-09); Settings already holds every toggle the gear's old menu carried. The glyphs
-  carry a status dot and a popover with the detail; the header shows no other check or
-  read-only word. Each read-only layer's help is the same outline mark as the
+  carry a status dot and a popover with the detail, hung under its glyph with the pointer on it
+  at every width, slid only as far as the header's edges require (operator decision,
+  2026-12-09); the header shows no other check or read-only word. Each read-only layer's help is the same outline mark as the
   legend's (`helpCircleIcon`, 15px, faint, brighter on hover, an amber focus ring), drawn rather
   than a font "?" so it is centred whatever the system font.
 - **Feature hints** (Auto mode, Schema access) share one shape: an icon with a pulsing dot
@@ -147,11 +148,14 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   place, so an open menu, the focus and the badge's motion survive it.
 - **Armed chips**, after the server glyph: AUTO MODE, then the armed Write or Destructive chip to
   its right, each with an X that turns off only its own. Both can show at once; around 900px the
-  right cluster then wraps under them, accepted (operator decision, 2026-12-09). At 540px or
-  less the chips keep the buttons' row: when side by side they would push the buttons onto a
+  right cluster then wraps under them, accepted (operator decision, 2026-12-09). From 401 to
+  540px the chips keep the buttons' row: when side by side they would push the buttons onto a
   row of their own, the armed mode's chip drops under AUTO MODE and both take the room left of
   the buttons at one width, labels left and the X on the right edge (operator decisions,
-  2026-12-09).
+  2026-12-09). There, when the connection chip fills the first row, the server glyph can sit
+  alone on the next, a row more than before with two chips: a known limit. At 400px or less the
+  chips share the server glyph's row instead, stacking the same way when side by side does not
+  fit, and the buttons wrap under them; nothing runs past the header's edge.
 - **Agents strip**: one line of chips (presence dot, tool icon, project, active or idle). No
   count of what waits: the Queue owns that. Chips that do not fit fold into "+N more", whose
   popover shows the same facts; the session task shows on hover in both.
@@ -395,12 +399,12 @@ back to Enlarge. A new selection, a reset or the database notice puts the rows b
 typed challenge (Destructive) opens on its input. With Auto mode on, one plain line under the
 text, led by the bolt, says who decides what ("Writes always wait for you. Auto mode only
 approves reads.", "Destructive statements always wait for you. Auto mode only approves reads.";
-operator decision, 2026-12-09), never an alert box. The run confirm (the double confirmation) is titled by the
-operation ("Run this UPDATE?"), says what it does where in one sentence ("It changes rows of
-invoices on <db>, once, when you confirm."; an upsert "adds or changes rows of"), then shows the
-table matrix and the SQL, its button naming the operation ("Run UPDATE"). It opens on Cancel,
-so Enter twice from Approve never runs a write, and it closes itself when its request expires
-or goes away.
+operator decision, 2026-12-09), never an alert box. The run confirm (the double confirmation)
+is titled by the operation ("Run this UPDATE?"), says what it does where in one sentence ("It
+changes rows of invoices on <db>, once, when you confirm."; an upsert "adds or changes rows
+of"), then shows the table matrix and the SQL, its button naming the operation ("Run UPDATE").
+It opens on Cancel, so Enter twice from Approve never runs a write, and it closes itself when its
+request expires or goes away.
 
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves

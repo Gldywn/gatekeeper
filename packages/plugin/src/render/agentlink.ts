@@ -44,3 +44,25 @@ export function agentLinkAge(state: ConnectionState, answeredAt: number, now: nu
   if (state === "error") return `for ${span(now - answeredAt)}`;
   return "";
 }
+
+interface Span {
+  left: number;
+  right: number;
+}
+
+// Where the server popover hangs, in its wrapper's coordinates: under the glyph with its pointer
+// on the glyph's middle, slid only as far as the header's padding requires (a long connection
+// name, a narrow tab). `pointer` is the pointer's left in the popover.
+export function agentPopPlacement(
+  glyph: Span,
+  bar: Span,
+  popWidth: number,
+  origin: number,
+): { x: number; pointer: number } {
+  const EDGE = 12;
+  // The pointer's middle at rest: the popover's 1px edge, its 12px offset, half its 9px.
+  const TIP = 17.5;
+  const middle = (glyph.left + glyph.right) / 2;
+  const left = Math.max(bar.left + EDGE, Math.min(middle - TIP, bar.right - EDGE - popWidth));
+  return { x: left - origin, pointer: middle - left - (TIP - 12) };
+}

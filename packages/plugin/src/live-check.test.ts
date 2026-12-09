@@ -436,29 +436,34 @@ describe("status popovers", () => {
     expect(link.removeAttribute).toHaveBeenCalledWith("data-dismissed");
   });
 
-  it("opens the server popover leftwards only when rightwards would cross the header", () => {
+  it("hangs the server popover under its glyph, slid only as far as the header requires", () => {
     const app = harness();
     const rect = (left: number, right: number) => ({
       getBoundingClientRect: () => ({ left, right }),
     });
+    const vars = new Map<string, string>();
     const pop = {
       offsetWidth: 200,
-      flip: false,
-      toggleAttribute(_: string, on: boolean) {
-        this.flip = on;
-      },
+      style: { setProperty: (k: string, v: string) => vars.set(k, v) },
     };
     const parts: Record<string, unknown> = {
-      ".ag-ico": rect(450, 466),
+      "#agentLink": rect(296, 324),
+      ".ag-ico": rect(296, 324),
       "#agentPop": pop,
       ".bar": rect(0, 600),
     };
     app.root = { querySelector: (s: string) => parts[s] ?? null };
+    // Room on the right: the popover starts just left of the glyph, its pointer at rest.
     app.placeAgentPop();
-    expect(pop.flip).toBe(true);
-    parts[".ag-ico"] = rect(300, 316);
+    expect(vars.get("--pop-x")).toBe("-3.5px");
+    expect(vars.get("--pointer-x")).toBe("12px");
+    // Near the right edge (a long name, or a narrow tab): it slides left, the pointer stays on
+    // the glyph's middle.
+    parts["#agentLink"] = rect(540, 568);
+    parts[".ag-ico"] = rect(540, 568);
     app.placeAgentPop();
-    expect(pop.flip).toBe(false);
+    expect(vars.get("--pop-x")).toBe("-152px");
+    expect(vars.get("--pointer-x")).toBe("160.5px");
   });
 });
 

@@ -116,6 +116,8 @@ describe("header", () => {
     expect(html).toMatch(/<button class="gear" id="settingsGear"[^>]*aria-haspopup="dialog"/);
     expect(html).toMatch(/<button class="gear"[^>]*title="Settings"/);
     expect(html).not.toMatch(/id="settingsGear"[^>]*aria-expanded/);
+    // The cue finds the access selector through this id.
+    expect(html).toContain('<span id="accessCtl">');
   });
 });
 
