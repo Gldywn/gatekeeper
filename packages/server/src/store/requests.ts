@@ -341,7 +341,9 @@ export function resolve(
         JSON.stringify(result),
         policy == null ? null : JSON.stringify(policy),
         now,
-        "rowCount" in result ? result.rowCount : null,
+        // -1 when the host cut the rows: knownCount reads it as unknown, so the history never
+        // parses the rows to learn that, here or in an older server.
+        "rowCount" in result ? (result.rowCount ?? -1) : null,
         "affectedRows" in result ? result.affectedRows : null,
         id,
         leaseId,

@@ -1581,6 +1581,13 @@ describe("a result the host cut at its own cap", () => {
       id,
       rowCount: null,
     });
+    // Unknown in the count column itself, so the history never parses the rows to learn it.
+    const { db } = (
+      store as unknown as { ctx: { db: { prepare(sql: string): { get(id: string): unknown } } } }
+    ).ctx;
+    expect(db.prepare("SELECT row_count FROM requests WHERE id = ?").get(id)).toEqual({
+      row_count: -1,
+    });
     const audit = store.readAudit(id).find((e) => e.event === "approved");
     expect(audit?.detail ?? "").not.toMatch(/\d+ rows/);
   });
