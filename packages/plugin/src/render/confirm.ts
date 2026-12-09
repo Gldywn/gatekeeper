@@ -93,8 +93,10 @@ export function confirmHtml(spec: ConfirmSpec): string {
         ${legend}${sql}
         ${challenge}
         <div class="confirm-actions">${held}
-          <button class="confirm-cancel" type="button" data-confirm-cancel>${escapeHtml(spec.cancelLabel ?? "Cancel")}</button>
-          <button class="confirm-go ${spec.tone}" type="button" data-confirm-go${locked}>${escapeHtml(spec.confirmLabel)}</button>
+          <span class="confirm-buttons">
+            <button class="confirm-cancel" type="button" data-confirm-cancel>${escapeHtml(spec.cancelLabel ?? "Cancel")}</button>
+            <button class="confirm-go ${spec.tone}" type="button" data-confirm-go${locked}>${escapeHtml(spec.confirmLabel)}</button>
+          </span>
         </div>
       </div>`;
 }

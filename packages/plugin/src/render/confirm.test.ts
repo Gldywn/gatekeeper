@@ -405,6 +405,10 @@ describe("the run confirm's capped SQL", () => {
     );
     expect(html).toContain('<p class="nb-msg confirm-gate" id="confirmGate" hidden><svg');
     expect(html).toContain("<span>Scroll to the end of the statement to run it.</span></p>");
+    // Cancel and Run in one group: a narrow row breaks before both, never between them.
+    expect(html).toMatch(
+      /<\/p>\s*<span class="confirm-buttons">\s*<button class="confirm-cancel"[\s\S]*?<button class="confirm-go[^>]*>[^<]*<\/button>\s*<\/span>\s*<\/div>/,
+    );
     const unread = confirmHtml({ ...spec, verbatim: true });
     expect(unread).not.toContain("sql-frame");
     expect(unread).not.toContain("confirmGate");

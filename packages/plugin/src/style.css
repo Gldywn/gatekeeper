@@ -3078,11 +3078,17 @@ label.qs-row {
   outline-offset: 1px;
 }
 .confirm-actions {
-  container: confirm-actions / inline-size;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
+  gap: var(--s3);
+}
+/* Cancel and Run wrap as one: a narrow row breaks before both, never between them. */
+.confirm-buttons {
+  display: flex;
+  flex: none;
+  align-items: center;
   gap: var(--s3);
 }
 /* Why Run waits, in the card's blocker style: beside the buttons while there is room, on its own
@@ -3092,13 +3098,6 @@ label.qs-row {
   min-width: 0;
   margin: 0;
   line-height: 1.3;
-}
-/* After the rule above, whose shorthand would undo it. Wrapping by itself, the row would keep
-   Cancel beside the note and send Run alone below. */
-@container confirm-actions (width < 380px) {
-  .confirm-actions > .confirm-gate {
-    flex-basis: 100%;
-  }
 }
 .confirm-gate[hidden] {
   display: none;
