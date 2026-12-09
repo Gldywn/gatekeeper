@@ -166,7 +166,9 @@ statement shown plain for want of a cut gets no runs. A marker is plain text: th
 typed into a value or a quoted name reads the same, so two distinct names can look identical on
 screen. The lexical rules hold at each engine's default settings: a mode that changes how text is
 cut beyond those named above can still make the display draw a boundary the engine does not
-read, and a comment an engine nests where its rules say it does not shows its tail as code. The
+read, and a comment an engine nests where its rules say it does not shows its tail as code. A name
+written with PostgreSQL's Unicode escapes (`U&"..."`) is not marked in the SQL itself, though the
+legend still names it. The
 one-line title of a decided request with no intent flattens the SQL's line breaks. Its SQL block
 keeps them. None of these changes how the statement is classified, and Copy SQL hands over the
 real text.

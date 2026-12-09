@@ -1,13 +1,4 @@
-import {
-  capitalize,
-  clock,
-  escapeHtml,
-  escapeName,
-  escapeSql,
-  PREVIEW_CHARS,
-  previewSql,
-  relAge,
-} from "../html";
+import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
 import {
   checkIcon,
   clockIcon,
@@ -162,18 +153,21 @@ export function requestTitle(
   databaseType: string | undefined,
 ): string {
   if (req.intent) return escapeHtml(capitalize(req.intent));
-  const toks = databaseType ? engineFor(databaseType).lex(req.sql) : null;
-  if (!toks) return escapeHtml(previewSql(req.sql));
+  const cut = databaseType ? engineFor(databaseType).lex(req.sql) : null;
+  // Space, tab, CR and LF fold to one space: every other control shows as its marker.
   const line: Tok[] = [];
-  for (const t of toks) {
-    const v = t.t === "ws" ? " " : t.v.replace(/[ \t\n\r\f\v]+/g, " ");
-    if (v === " " && (line[line.length - 1]?.v ?? " ").endsWith(" ")) continue;
+  let tail = " ";
+  for (const t of cut ?? [{ t: "word", v: req.sql }]) {
+    let v = t.v.replace(/[ \t\n\r]+/g, " ");
+    if (tail.endsWith(" ")) v = v.replace(/^ /, "");
+    if (!v) continue;
     line.push({ ...t, v });
+    tail = v;
   }
   const last = line[line.length - 1];
   if (last) last.v = last.v.replace(/ $/, "");
-  // Cut at the plain preview's length, never inside a character or a hidden character's marker.
-  let left = PREVIEW_CHARS;
+  // Cut at 140 characters, never inside a character or a hidden character's marker.
+  let left = 140;
   let more = false;
   const shown: Tok[] = [];
   for (const t of line) {
@@ -188,7 +182,8 @@ export function requestTitle(
     shown.push({ ...t, v });
     if (more) break;
   }
-  return `<bdi dir="ltr">${highlight(shown, null, false)}${more ? "..." : ""}</bdi>`;
+  const html = cut ? highlight(shown, null, false) : escapeHtml(shown.map((t) => t.v).join(""));
+  return `<bdi dir="ltr">${html}${more ? "..." : ""}</bdi>`;
 }
 
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push

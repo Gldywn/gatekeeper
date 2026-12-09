@@ -267,9 +267,23 @@ describe("the cut holds on the engine's rarer spellings", () => {
     expect(sqlBody(sql, false, "postgresql", marks)).toBe(sql);
   });
 
-  it("never cuts a hidden character's marker out of a title", () => {
-    const title = requestTitle({ sql: `SELECT '${"a".repeat(128)}\u202e'` }, "postgresql");
-    expect(text(title)).not.toMatch(/\[U\+[0-9A-F]{0,3}\.\.\.$/);
-    expect(text(title).endsWith("...")).toBe(true);
+  it("never cuts a hidden character's marker out of a title, with or without a cut", () => {
+    for (const engine of ["postgresql", "redshift", undefined]) {
+      const title = text(requestTitle({ sql: `SELECT '${"a".repeat(128)}\u202e'` }, engine));
+      expect(title).not.toMatch(/\[U\+[0-9A-F]{0,3}\.\.\.$/);
+      expect(title.endsWith("...")).toBe(true);
+    }
+  });
+
+  it("folds only space, tab and line breaks in a title: other controls show as markers", () => {
+    for (const engine of ["postgresql", "redshift"]) {
+      expect(text(requestTitle({ sql: "SELECT 'a\fb',\v1" }, engine))).toBe(
+        "SELECT 'a[U+000C]b',[U+000B]1",
+      );
+      expect(text(requestTitle({ sql: "DELETE FROM t x\u00a0WHERE\u00a0false\n" }, engine))).toBe(
+        "DELETE FROM t x[U+00A0]WHERE[U+00A0]false",
+      );
+      expect(text(requestTitle({ sql: "SELECT *\n\tFROM  t" }, engine))).toBe("SELECT * FROM t");
+    }
   });
 });
