@@ -61,12 +61,27 @@ describe("render/resultexport", () => {
     expect(resultMarkdown(r)).toBe("| col | note |\n| --- | --- |\n| a\\|b | line1 line2 |\n");
   });
 
+  it("keeps a cell or a column name from changing the Markdown table", () => {
+    const r: HistResult = {
+      fields: [{ name: "a|b" }, { name: "note" }],
+      rows: [{ "a|b": "x\\|y", note: "<!--\n| forged | row |" }],
+      rowCount: 1,
+      truncated: false,
+    };
+    const md = resultMarkdown(r);
+    // GFM splits a row on every pipe that no backslash escapes.
+    const cells = (line: string) => line.replace(/\\./g, "").split("|").length - 2;
+    expect(md.split("\n").filter(Boolean).map(cells)).toEqual([2, 2, 2]);
+    expect(md).not.toContain("<");
+    expect(md).toContain("| x\\\\\\|y | &lt;!-- \\| forged \\| row \\| |\n");
+  });
+
   it("exports a Markdown table over mixed cell types in column order", () => {
     expect(resultMarkdown(result)).toBe(
       "| id | name | active | meta | note |\n" +
         "| --- | --- | --- | --- | --- |\n" +
         '| 1 | Acme | true | {"tier":"gold"} | hi |\n' +
-        '| -5 | a,b"c | false | [1,2] |  |\n',
+        '| -5 | a,b"c | false | \\[1,2] |  |\n',
     );
   });
 

@@ -1,4 +1,5 @@
 import { csvFormulaGuard, csvQuote } from "../csv";
+import { mdText } from "../markdown";
 import { type HistResult, resultColumns } from "../result";
 
 // A cell rendered as plain text for CSV/Markdown: a SQL null (or a missing key) blanks
@@ -37,19 +38,13 @@ export function resultCsv(result: HistResult): string {
   return `\ufeff${body}\r\n`;
 }
 
-// Pipes are escaped so a value can't break the column structure, and any newline is
-// collapsed to a space so each row stays on one Markdown line.
-function mdEscape(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
-}
-
 // Held rows as a GitHub-flavoured Markdown table, columns in resultColumns() order.
 export function resultMarkdown(result: HistResult): string {
   const cols = resultColumns(result);
-  const header = `| ${cols.map(mdEscape).join(" | ")} |`;
+  const header = `| ${cols.map(mdText).join(" | ")} |`;
   const divider = `| ${cols.map(() => "---").join(" | ")} |`;
   const rows = result.rows.map(
-    (row) => `| ${cols.map((name) => mdEscape(cellText(row[name]))).join(" | ")} |`,
+    (row) => `| ${cols.map((name) => mdText(cellText(row[name]))).join(" | ")} |`,
   );
   return `${[header, divider, ...rows].join("\n")}\n`;
 }
