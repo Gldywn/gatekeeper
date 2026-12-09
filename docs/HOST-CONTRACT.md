@@ -293,8 +293,9 @@ shipped adapter and against a small host on the reference executor.
 - **Pairing failures are display text** (`broker.exchange`), because one of them is the
   server's own message.
 - **A host that needs no pairing has no recovery path in the core.** With no stored token at
-  start, or after a 401, the core clears the token and shows the pairing screen, where such a
-  client refuses to pair. The host provides a valid token again and the page reloads.
+  start, or after a 401 (which also clears the stored token), the core shows the pairing
+  screen, where such a client refuses to pair. The host provides a valid token again and the
+  page reloads.
 - **The history does not record that a host cut a result.** Its entry keeps no row count; once
   the kept rows are gone or cannot be opened, it says the rows are not available, without the
   note that the total is unknown.
