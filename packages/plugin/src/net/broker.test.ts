@@ -575,10 +575,10 @@ describe("request headers", () => {
 
   it("sends only the headers every server in the window allows", async () => {
     const names = new Set<string>();
-    const routes = new Set<string>();
+    const routes: string[] = [];
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       const { pathname } = new globalThis.URL(url);
-      routes.add(`${init?.method ?? "GET"} ${pathname}`);
+      routes.push(`${init?.method ?? "GET"} ${pathname}`);
       for (const name of new Headers(init?.headers).keys()) names.add(name);
       return {
         ok: true,
@@ -597,12 +597,13 @@ describe("request headers", () => {
       readOnly: false,
       mode: "read" as const,
     };
-    // In call order: the lease that pending() takes first lets the later calls post as holder.
+    // In call order, as the app starts: the connection is remembered, then the lease pending()
+    // takes posts it, then the later calls post as holder.
     const drive: Record<string, () => Promise<unknown>> = {
       probe: () => c.probe(),
       exchange: () => c.exchange("418302"),
-      pending: () => c.pending(scope, ["req_0123456789ab"]),
       postConnection: () => c.postConnection(snapshot),
+      pending: () => c.pending(scope, ["req_0123456789ab"]),
       inflight: () => c.inflight(scope),
       sessions: () => c.sessions(scope),
       activity: () => c.activity(scope, { decidedAt: 1, id: "req_0123456789ab" }, 10),
@@ -623,6 +624,15 @@ describe("request headers", () => {
       touchSchema: () => c.touchSchema(),
     };
     for (const call of Object.values(drive)) await call();
+    await c.postConnection(snapshot);
+    // Once from the lease, before the first poll, and once as holder.
+    const leased = routes.indexOf("POST /host/lease");
+    expect(routes.slice(leased, leased + 3)).toEqual([
+      "POST /host/lease",
+      "POST /connection",
+      "GET /pending",
+    ]);
+    expect(routes.filter((r) => r === "POST /connection")).toHaveLength(2);
 
     // Token storage and the pairing page's browser window send nothing to the broker; the
     // private helpers are reached through the calls above.
@@ -634,7 +644,7 @@ describe("request headers", () => {
         .sort(),
       "Drive every new BrokerClient method here, or list it as sending nothing to the broker.",
     ).toEqual([...Object.keys(drive), ...noRequest, ...internal].sort());
-    expect([...routes].sort()).toEqual([
+    expect([...new Set(routes)].sort()).toEqual([
       "GET /activity",
       "GET /inflight",
       "GET /pair/status",
