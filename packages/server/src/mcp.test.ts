@@ -27,6 +27,10 @@ const SKILL = readFileSync(
   "utf8",
 );
 
+const { version: PACKAGE_VERSION } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
+
 type ToolInfo = { name: string; description?: string; inputSchema: Record<string, unknown> };
 
 let client: Client;
@@ -73,10 +77,7 @@ describe("server instructions", () => {
   });
 
   it("introduces itself with the package version", () => {
-    const { version } = JSON.parse(
-      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-    ) as { version: string };
-    expect(client.getServerVersion()?.version).toBe(version);
+    expect(client.getServerVersion()?.version).toBe(PACKAGE_VERSION);
   });
 
   it("states the whole waiting contract within Codex's guaranteed window", () => {
@@ -178,6 +179,13 @@ describe("the skill", () => {
 
   it("states the wait bound the server actually enforces", () => {
     expect(SKILL).toContain(`${MAX_WAIT_MS} is the maximum the server accepts`);
+  });
+
+  // Fails a release whose bump missed the body, where the agent reads its version.
+  it("states its own version in the body, the same as the server's", () => {
+    expect(SKILL).toContain(
+      `This skill is version ${PACKAGE_VERSION}. <!-- x-release-please-version -->`,
+    );
   });
 });
 
@@ -382,7 +390,7 @@ describe("get_connection_info", () => {
     expect(describeOf("get_connection_info")).toContain(
       "approvalHost is where the human approves, so tell them to look there.",
     );
-    expect(await info()).toEqual({ connected: false });
+    expect(await info()).toEqual({ connected: false, gatekeeperVersion: PACKAGE_VERSION });
     const connection = {
       connectionName: "crm",
       databaseType: "mysql",
@@ -395,6 +403,14 @@ describe("get_connection_info", () => {
     expect(answer).toMatchObject({ connectionName: "crm", approvalHost: "Beekeeper Studio" });
     expect(answer).not.toHaveProperty("hostKind");
     expect(answer).not.toHaveProperty("profileId");
+  });
+
+  // The skill compares its own version with this one to tell the user it is out of date.
+  it("names the Gatekeeper server's version, connected or not", async () => {
+    expect((await info()).gatekeeperVersion).toBe(PACKAGE_VERSION);
+    const connection = { connectionName: "crm", databaseType: "mysql", databaseName: "crm" };
+    store.takeLease("host-aaaa", { connection }, 30_000);
+    expect((await info()).gatekeeperVersion).toBe(PACKAGE_VERSION);
   });
 
   it("leaves approvalHost out when the active host declared no name", async () => {
