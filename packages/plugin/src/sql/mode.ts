@@ -26,3 +26,19 @@ export function permits(v: RiskVerdict, mode: RiskMode, once = false): boolean {
 export function isApprovable(sql: string, databaseType: string, mode: RiskMode): boolean {
   return permits(classifyQuery(sql, databaseType), mode);
 }
+
+// How many statements of each class wait for a mode above the armed one. Unknown is left out:
+// it runs on a confirmation of its own, in any mode. A blocked statement no mode can approve.
+export interface ModeNeeds {
+  write: number;
+  destructive: number;
+}
+
+export function modeNeeds(verdicts: RiskVerdict[], mode: RiskMode): ModeNeeds {
+  const needs: ModeNeeds = { write: 0, destructive: 0 };
+  for (const v of verdicts) {
+    if (v.blocked || (v.class !== "write" && v.class !== "destructive")) continue;
+    if (rank(v.class) > modeRank(mode)) needs[v.class]++;
+  }
+  return needs;
+}

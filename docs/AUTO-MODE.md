@@ -88,9 +88,10 @@ statement ends; an automatic approval not yet sent to the database comes back to
 does a read Auto mode had already handed back. Reads that arrive meanwhile wait for it without
 an alert, unless still waiting at half their life (see below). The wait belongs to the queue on
 screen: a connection switch ends it, whatever became of the old statement. The arm
-confirm says so ("Auto mode stays on and still approves reads only."), and Destructive
-still requires typing the database name. Mixing versions: a newer plugin with an older
-broker keeps Auto mode working in Read only, so upgrade both, the broker first.
+confirm says so ("Writes always wait for you. Auto mode only approves reads.", and the same for
+destructive statements), and Destructive still requires typing the database name. Mixing
+versions: a newer plugin with an older broker keeps Auto mode working in Read only, so upgrade
+both, the broker first.
 Enabling delegates the approvals to come, never the ones already waiting: proposals
 already in the queue at that moment stay manual for as long as this activation lasts,
 so one click can never execute a request a human was still weighing up.

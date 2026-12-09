@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyQuery } from "./classify";
-import { ceiling, isApprovable, modeRank, permits } from "./mode";
+import { ceiling, isApprovable, modeNeeds, modeRank, permits } from "./mode";
 
 const pg = "postgresql";
 
@@ -88,5 +88,41 @@ describe("permits", () => {
     expect(
       permits(classifyQuery("SELECT `id` FROM users; DROP TABLE users", pg), "destructive", true),
     ).toBe(false);
+  });
+});
+
+describe("modeNeeds", () => {
+  const v = (sql: string) => classifyQuery(sql, pg);
+  const write = v("UPDATE invoices SET status = 'void' WHERE id = 1");
+  const destructive = v("DELETE FROM invoices WHERE id = 1");
+
+  it("counts a write waiting at Read-only", () => {
+    expect(modeNeeds([write], "read")).toEqual({ write: 1, destructive: 0 });
+  });
+
+  it("counts a destructive statement waiting at Read-only and at Write", () => {
+    expect(modeNeeds([destructive], "read")).toEqual({ write: 0, destructive: 1 });
+    expect(modeNeeds([destructive], "write")).toEqual({ write: 0, destructive: 1 });
+  });
+
+  it("counts each class on its own when both wait", () => {
+    expect(modeNeeds([write, destructive, write], "read")).toEqual({ write: 2, destructive: 1 });
+    expect(modeNeeds([write, destructive], "write")).toEqual({ write: 0, destructive: 1 });
+  });
+
+  it("counts nothing the armed mode already allows", () => {
+    expect(modeNeeds([write], "write")).toEqual({ write: 0, destructive: 0 });
+    expect(modeNeeds([write, destructive], "destructive")).toEqual({ write: 0, destructive: 0 });
+  });
+
+  it("never counts a read, an unknown or a blocked statement", () => {
+    const unknown = v("SELEKT nonsense FROM");
+    const blocked = v("DELETE FROM a; DELETE FROM b");
+    expect(unknown.class).toBe("unknown");
+    expect(blocked.blocked).toBe(true);
+    expect(modeNeeds([v("SELECT 1"), unknown, blocked], "read")).toEqual({
+      write: 0,
+      destructive: 0,
+    });
   });
 });

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { accessSelector, modeDropdown } from "./controls";
+import { alertTriangleIcon, pencilIcon } from "../icons";
+import {
+  accessCueBadge,
+  accessCueText,
+  accessSelector,
+  modeDropdown,
+  modeNeedLine,
+} from "./controls";
 
 const NAMES = { read: "Read-only", write: "Write", destructive: "Destructive" } as const;
 
@@ -51,5 +58,54 @@ describe("modeDropdown", () => {
       'role="menuitemradio" aria-checked="true" tabindex="-1" data-mode-opt="destructive"',
     );
     expect(html).not.toContain('role="option"');
+  });
+});
+
+describe("access cue", () => {
+  const none = { write: 0, destructive: 0 };
+
+  it("names the smallest mode a waiting query requires", () => {
+    expect(accessCueText({ write: 1, destructive: 0 })).toBe(
+      "Write mode is required to approve a pending query.",
+    );
+    expect(accessCueText({ write: 2, destructive: 0 })).toBe(
+      "Write mode is required to approve 2 pending queries.",
+    );
+    expect(accessCueText({ write: 0, destructive: 1 })).toBe(
+      "Destructive mode is required to approve a pending query.",
+    );
+    expect(accessCueText({ write: 0, destructive: 3 })).toBe(
+      "Destructive mode is required to approve 3 pending queries.",
+    );
+    expect(accessCueText({ write: 1, destructive: 1 })).toBe(
+      "Pending queries require Write or Destructive mode.",
+    );
+    expect(accessCueText(none)).toBe("");
+  });
+
+  it("badges the button with the glyph of the smallest mode to arm", () => {
+    const write = accessCueBadge({ write: 1, destructive: 1 }, false);
+    expect(write).toContain('class="access-cue"');
+    expect(write).toContain('data-need="write"');
+    expect(write).toContain('aria-hidden="true"');
+    expect(write).toContain(pencilIcon);
+    const destructive = accessCueBadge({ write: 0, destructive: 1 }, false);
+    expect(destructive).toContain('data-need="destructive"');
+    expect(destructive).toContain(alertTriangleIcon);
+    expect(accessCueBadge({ write: 1, destructive: 0 }, true)).toContain(
+      'class="access-cue still"',
+    );
+    expect(accessCueBadge(none, false)).toBe("");
+  });
+
+  it("says under each needed mode how many queries require it", () => {
+    expect(modeNeedLine(1)).toBe("Required by a pending query.");
+    expect(modeNeedLine(2)).toBe("Required by 2 pending queries.");
+  });
+
+  it("keeps the button's name and leaves room for the requirement", () => {
+    const html = accessSelector("read", "");
+    expect(html).toContain('aria-label="Access mode: Read-only"');
+    expect(html).toContain('<span id="accessCue" hidden></span>');
   });
 });

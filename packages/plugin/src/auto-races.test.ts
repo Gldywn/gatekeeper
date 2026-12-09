@@ -131,7 +131,6 @@ function harness() {
     keySeq: 0,
     keyIssues: new Map(),
     keyLatest: new Map(),
-    setSettingsOpen: vi.fn(),
     autoDeferred: new Set<string>(),
     autoBusy: false,
     autoRuns: 0,
@@ -1108,7 +1107,11 @@ describe("shared manual/automatic execution authority", () => {
     app.requestMode(next);
     expect(app.confirmModal.isOpen).toBe(true);
     // What confirming means for Auto mode is one line of its own.
-    expect(panel.innerHTML).toContain("Auto mode stays on and still approves reads only.");
+    expect(panel.innerHTML).toContain(
+      next === "write"
+        ? "Writes always wait for you. Auto mode only approves reads."
+        : "Destructive statements always wait for you. Auto mode only approves reads.",
+    );
     expect(panel.innerHTML).toContain('<p class="confirm-auto">');
     if (next === "destructive") expect(panel.innerHTML).toContain("data-confirm-go disabled");
     expect(app.confirmModal.cancel()).toBe(true);
