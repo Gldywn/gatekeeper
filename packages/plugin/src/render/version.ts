@@ -23,7 +23,10 @@ function status(icon: string, text: string, cls = ""): string {
   return `<span class="set-desc ver-status${cls ? ` ${cls}` : ""}">${icon}<span>${text}</span></span>`;
 }
 
-const ADVICE = {
+const ADVICE: Record<
+  "Plugin" | "Server",
+  { peer: string; fix: string; restart: string; note?: string }
+> = {
   Plugin: {
     peer: "server",
     fix: "Update the plugin in Beekeeper Studio.",
@@ -33,17 +36,22 @@ const ADVICE = {
     peer: "plugin",
     fix: "Update it if its version is pinned.",
     restart: "your agent sessions",
+    // pnpm waits a day before it resolves a new version and can reuse its cache for another
+    // (docs/INSTALL.md, Updating), so a restart alone may not bring the update yet.
+    note: "With pnpm dlx, the update can take up to two days.",
   },
 };
 
 function advice(name: "Plugin" | "Server", r: Extract<VersionRow, { kind: "behind" }>): string {
-  const { peer, fix, restart } = ADVICE[name];
+  const { peer, fix, restart, note } = ADVICE[name];
   const lead =
     r.tone === "warn"
       ? `Older than the ${peer} (${escapeHtml(r.peer)}).`
       : `Gatekeeper <span class="ver-new">${escapeHtml(r.latest)}</span> is available.`;
   return `${status(r.tone === "warn" ? alertTriangleIcon : arrowUpCircleIcon, `${lead} ${fix}`)}
-              <span class="ver-then">Then restart ${restart}.</span>`;
+              <span class="ver-then">Then restart ${restart}.</span>${
+                note ? `\n              <span class="set-note ver-note">${note}</span>` : ""
+              }`;
 }
 
 function rowHtml(name: "Plugin" | "Server", r: VersionRow): string {
