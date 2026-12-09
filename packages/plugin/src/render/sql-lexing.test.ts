@@ -89,7 +89,7 @@ describe("colouring along the engine's own lexing", () => {
 
   it("SQLite: a bracketed name ends at its first ]", () => {
     expect(live("SELECT [it's], password FROM users", "sqlite")).toBe(true);
-    expect(live("SELECT [a]]], password FROM users", "sqlite")).toBe(true);
+    expect(live("SELECT [a]], password, [b] FROM users", "sqlite")).toBe(true);
   });
 
   it("BigQuery: a # comment and a triple-quoted value hold their apostrophes", () => {
