@@ -239,5 +239,6 @@ the shared bookkeeping does the rest (delivery, renewals, deadline, single use, 
 `packages/plugin/src/host/execution.test.ts` builds this host over the executor and its fake
 peer, and runs the same bookkeeping suite as the shipped adapter. The executor's rows are
 positional; mapping them to the contract's name-keyed rows, which lose a duplicate column name,
-is the host's step, and a known limit of the contract. A host that can return a cut result
-needs a server that keeps an unknown total ([host contract](HOST-CONTRACT.md#executing-an-approved-request)).
+is the host's step, and a known limit of the contract. Every executor cap can cut a result, so
+before such a host runs, every server process sharing the store runs a version that keeps an
+unknown total ([host contract](HOST-CONTRACT.md#executing-an-approved-request)).

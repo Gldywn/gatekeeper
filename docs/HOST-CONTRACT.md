@@ -115,9 +115,12 @@ failed.
 - `truncated: true` says the host stopped reading at its own cap: `rows` is a prefix, at least
   one more row existed, and the total is unknown. The core then reports no row count to the
   agent or the history, and tells the human the total is unknown; it never takes the length
-  of `rows` for the total. Absent or false, `rows` is the whole result. A host that can set it
-  needs a server that keeps an unknown total (this version or later): an older server records
-  the length of the rows it received as the total.
+  of `rows` for the total. Absent or false, `rows` is the whole result. Before a host may set
+  it, every server process that shares the store runs this version or later, the agents'
+  MCP-only sessions included, and none is downgraded before the agents' copies of cut results
+  are purged (about ten minutes after their decision). An older process takes the length of the
+  rows for the total: in the result it serves its agent, and in the record its purge writes,
+  where the false total stays for good.
 
 ### Fixed reads
 
@@ -165,7 +168,8 @@ navigation with no token: the page is not readable by a cross-origin request.
 
 The two routes that reserve and release an execution are not here: only `execution.commit` and
 `execution.withdraw` reach them. A host that needs no pairing answers `broker.paired` with
-`true`.
+`true`: with `BrokerClient`, it stores its token in its protected store, under the client's
+token key, before the core starts.
 
 One host at a time claims, executes and reports its connection: the one that holds the
 server's **host lease** ([details](ARCHITECTURE.md#one-active-host)). The host's client does
@@ -192,8 +196,7 @@ this below the operations:
   presence does not withhold the pairing code from a host that does. `BrokerClient` sends it
   when the host creates it with `pairing: "none"`, which only the host's own code sets; such a
   client never pairs by code: `broker.exchange` answers a failure without any request and
-  `broker.openPairingPage` opens nothing. A server older than the host lease ignores the
-  header and counts the host as one that pairs by code, so it withholds codes.
+  `broker.openPairingPage` opens nothing.
 
 In this version the broker operations are not message-shaped yet. Their binding is the HTTP
 client's own methods (`BrokerClient` in `packages/plugin/src/net/broker.ts`), with positional
@@ -289,6 +292,14 @@ shipped adapter and against a small host on the reference executor.
   one. Cells are whatever the host's driver returns; a message host sends JSON values.
 - **Pairing failures are display text** (`broker.exchange`), because one of them is the
   server's own message.
+- **A host that needs no pairing has no recovery path in the core.** With no stored token at
+  start, or after a 401, the core clears the token and shows the pairing screen, where such a
+  client refuses to pair. The host provides a valid token again and the page reloads.
+- **The history does not record that a host cut a result.** Its entry keeps no row count; once
+  the kept rows are gone or cannot be opened, it says the rows are not available, without the
+  note that the total is unknown.
+- **The runner does not receive `access`.** A runner on the reference executor runs reads only;
+  a runner that can write needs the class the gate declared.
 - **The access mode is armed in the core.** `access` lets a host enforce it, but no operation
   arms a mode on the host side.
 - **Two things bypass the host**: the release lookup (a direct request to the public GitHub
