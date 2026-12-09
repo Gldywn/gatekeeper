@@ -303,6 +303,13 @@ is a warning, with what to do; both sides behind the latest release is only news
 build on either side gets no advice. A server that sends no header, or one the plugin
 cannot reach, shows as unknown.
 
+The agent sees the server's version too: `get_connection_info` returns it as
+`gatekeeperVersion`, the package version without the dev stamp, so a dev build reports the
+version in its `package.json`. The `gatekeeper` skill states its own version in its body,
+bumped with every release, and compares the two. When the server is newer, the agent tells
+its user once per session to update the skills. Otherwise, or with an older server that
+sends no field, it says nothing.
+
 ## Retention
 
 The agent-facing technical audit records the lifecycle (decision, timestamps, SQL digest,

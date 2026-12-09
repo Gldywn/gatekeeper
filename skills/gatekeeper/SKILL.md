@@ -70,7 +70,7 @@ If any of those three identifying fields changed since you started, do not carry
 
 This skill is version 1.2.0. <!-- x-release-please-version -->
 
-Once per session, compare this version with `gatekeeperVersion` from `get_connection_info`, the version of the Gatekeeper server you talk to. If the server is newer, tell your user in one sentence that their Gatekeeper skills are out of date and give them `npx skills update gatekeeper install-gatekeeper`. Keep working without waiting for an answer. Otherwise, or if the field is missing, say nothing about the version.
+Once per session, compare this version with `gatekeeperVersion` from `get_connection_info`, the version of the Gatekeeper server you talk to. If the server is newer (compare major, then minor, then patch, as numbers: 1.10.0 is newer than 1.9.0), tell your user in one sentence that their Gatekeeper skills are out of date and give them `npx skills update gatekeeper install-gatekeeper`. Keep working without waiting for an answer. Otherwise, or if the field is missing, say nothing about the version.
 
 ## If a call comes back NOT_PAIRED
 
