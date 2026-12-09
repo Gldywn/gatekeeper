@@ -1,3 +1,4 @@
+import { PLUGIN_REQUEST_HEADERS } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { host } from "#host";
 import { BrokerClient, evaluationFailure } from "./broker";
@@ -553,5 +554,91 @@ describe("the host lease", () => {
       approval,
       access: "read",
     });
+  });
+});
+
+describe("request headers", () => {
+  // Every route answered as the client expects, so each call reaches the network.
+  const answers: Record<string, unknown> = {
+    "/host/lease": { held: true, generation: 7, expiresAt: 0 },
+    "/pair/exchange": { token: "cap-tok" },
+    "/inflight": { inflight: [] },
+    "/sessions": { sessions: [] },
+    "/activity": { activity: [], more: false },
+    "/results/req_0123456789ab": { payload: "c2VhbGVk" },
+    "/lease/renew": { leaseExpiresAt: 99 },
+    "/executing": { ok: true, attemptId: "attempt_000000000001", leaseExpiresAt: 99 },
+    "/evaluate/check": { status: "valid" },
+  };
+
+  it("sends only the headers every server in the window allows", async () => {
+    const names = new Set<string>();
+    const routes = new Set<string>();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const { pathname } = new globalThis.URL(url);
+      routes.add(`${init?.method ?? "GET"} ${pathname}`);
+      for (const name of new Headers(init?.headers).keys()) names.add(name);
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => answers[pathname] ?? { ok: true },
+      };
+    });
+    const c = client();
+    const scope = "gatekeeper_test";
+    const snapshot = {
+      connectionName: scope,
+      databaseType: "postgresql",
+      databaseName: "gatekeeper_test",
+      schema: "public",
+      readOnly: false,
+      mode: "read" as const,
+    };
+    await c.probe();
+    await c.exchange("418302");
+    await c.postConnection(snapshot);
+    await c.pending(scope, ["req_0123456789ab"]);
+    await c.inflight(scope);
+    await c.sessions(scope);
+    await c.activity(scope, { decidedAt: 1, id: "req_0123456789ab" }, 10);
+    await c.resultArchive("req_0123456789ab", scope);
+    await c.renew("req-1", "lease-1");
+    await c.executing("req-1", "lease-1", { source: "human" }, undefined, undefined, "read");
+    await c.withdrawExecution("req-1", "lease-1", "attempt_000000000001");
+    await c.evaluate("req-1", "lease-1", scope, "key", {} as never, new AbortController().signal, {
+      config: {} as never,
+      cutoffs: {} as never,
+      builtIn: true,
+    });
+    await c.checkEvaluator({} as never, "key");
+    await c.result("req-1", "lease-1", { status: "rejected" });
+    await c.postConnection(snapshot);
+    await c.postSchema({ connectionName: scope, scope, access: true } as never, 7);
+    await c.touchSchema();
+
+    expect([...routes].sort()).toEqual([
+      "GET /activity",
+      "GET /inflight",
+      "GET /pair/status",
+      "GET /pending",
+      "GET /results/req_0123456789ab",
+      "GET /sessions",
+      "POST /connection",
+      "POST /evaluate",
+      "POST /evaluate/check",
+      "POST /executing",
+      "POST /execution/withdraw",
+      "POST /host/lease",
+      "POST /lease/renew",
+      "POST /pair/exchange",
+      "POST /result",
+      "POST /schema",
+      "POST /schema/touch",
+    ]);
+    expect(
+      [...names].sort(),
+      "A new request header breaks an older server's CORS preflight. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).",
+    ).toEqual(PLUGIN_REQUEST_HEADERS.map((name) => name.toLowerCase()).sort());
   });
 });

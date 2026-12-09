@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { PLUGIN_REQUEST_HEADERS } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBroker } from "./broker.js";
 import { PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS } from "./config.js";
@@ -1285,6 +1286,19 @@ describe("host identity", () => {
         "X-Gatekeeper-Pairing",
       ]),
     );
+  });
+
+  it("allows every request header the plugin sends", async () => {
+    const reply = await call("OPTIONS", "/pending");
+    const allowed = String(reply.headers["access-control-allow-headers"])
+      .toLowerCase()
+      .split(/,\s*/);
+    for (const name of PLUGIN_REQUEST_HEADERS) {
+      expect(
+        allowed,
+        "A new request header breaks an older server's CORS preflight. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).",
+      ).toContain(name.toLowerCase());
+    }
   });
 });
 

@@ -201,3 +201,14 @@ export interface BuildIdentity {
   version: string;
   dev?: { sha?: string; branch?: string };
 }
+
+// Every request header the plugin sends to the broker, pinned by a test on each side. An older
+// server's CORS preflight blocks a header it does not list, so a new one is staged: the oldest
+// server in the compatibility window allows it first (docs/ARCHITECTURE.md, Compatibility).
+export const PLUGIN_REQUEST_HEADERS = [
+  "Authorization",
+  "Content-Type",
+  "X-Gatekeeper-Connection",
+  "X-Gatekeeper-Generation",
+  "X-Gatekeeper-Host",
+] as const;
