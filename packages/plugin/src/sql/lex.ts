@@ -127,7 +127,8 @@ export function tokenize(sql: string, grammar?: string): Tok[] | null {
       push("ws", j);
       continue;
     }
-    const dashes = sql.startsWith("--", i) && !(lx.dashSpace && sql.charCodeAt(i + 2) > 32);
+    const next = sql.charCodeAt(i + 2);
+    const dashes = sql.startsWith("--", i) && !(lx.dashSpace && next > 32 && next !== 127);
     if (dashes || lx.line.some((o) => sql.startsWith(o, i))) {
       let j = i + 1;
       while (j < n && sql[j] !== "\n" && (lx.lf || sql[j] !== "\r")) j++;

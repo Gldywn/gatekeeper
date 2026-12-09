@@ -51,8 +51,11 @@ describe("colouring along the engine's own lexing", () => {
     }
   });
 
-  it("MySQL: -- opens a comment only before a space", () => {
+  it("MySQL: -- opens a comment only before whitespace or a control character", () => {
     expect(live("SELECT 2--1, password FROM users", "mysql")).toBe(true);
+    // DEL is a control character to MySQL: the line is a comment.
+    expect(live("SELECT 1 --\x7f 'a\n, password FROM users", "mysql")).toBe(true);
+    expect(live("SELECT 1 --\x7f password\n, 2 FROM users", "mysql")).toBe(false);
   });
 
   it("MySQL: a backslash-quote whose meaning depends on sql_mode is shown plain", () => {
