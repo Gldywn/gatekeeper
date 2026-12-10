@@ -150,6 +150,27 @@ describe("colouring along the engine's own lexing", () => {
     expect(sqlBody("SELECT 1 -- x\r\n, 2", true, "mysql")).toBe("SELECT 1 -- x&#13;\n, 2");
   });
 
+  // An agent can refuse the cut with one literal: where a lone CR never ends a comment, every one
+  // shows as its marker there (operator decision).
+  it("draws every lone CR as its marker where no cut holds, on engines that read on past it", () => {
+    for (const [engine, sql] of [
+      ["mysql", "SELECT 'it\\'s' -- x\r, password FROM users"],
+      ["mariadb", "SELECT 'it\\'s' -- x\r, password FROM users"],
+      ["sqlite", "SELECT 1 -- x\r, password FROM users\n/*"],
+    ]) {
+      expect(cut(sql, engine)).toBeNull();
+      expect(sqlBody(sql, true, engine)).toBe(sql.replace("\r", "[U+000D]"));
+    }
+    // A CR ends a comment on PostgreSQL, and nothing is known of an engine without rules.
+    for (const [engine, sql] of [
+      ["postgresql", "SELECT 'a\\' -- x\rDROP TABLE t"],
+      ["redshift", "SELECT 1 -- x\rDROP TABLE t"],
+    ]) {
+      expect(cut(sql, engine)).toBeNull();
+      expect(sqlBody(sql, true, engine)).toContain('-- x<span class="cr">&#13;</span>DROP');
+    }
+  });
+
   it("neither marks nor colours a double-quoted token whose role a setting decides", () => {
     for (const engine of ["mysql", "sqlserver", "sqlite"]) {
       expect(cut('SELECT "email" FROM users', engine)?.[2].t).toBe("quoted");

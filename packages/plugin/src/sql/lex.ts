@@ -103,6 +103,11 @@ const MULTI_OPS = ["->>", "#>>", ">=", "<=", "<>", "!=", "||", "::", "->", "#>"]
 const SPACE = /[ \t\n\r\f\v]/;
 const LETTER = /[A-Za-z0-9_\u0080-\uffff]/;
 
+// Whether a lone CR leaves the grammar's line comments running, so it never ends one.
+export function crKeepsComments(grammar: string): boolean {
+  return LEXICONS[grammar]?.lf === true;
+}
+
 // The statement cut by the facts of the grammar node-sql-parser reads it with, or null where the
 // grammar has none here or the cut is not sound.
 export function tokenize(sql: string, grammar?: string): Tok[] | null {

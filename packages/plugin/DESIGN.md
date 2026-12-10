@@ -417,7 +417,9 @@ exports, which also fold every run of two or more blank lines, values included, 
 markers are for reading only: Copy SQL and the JSON export carry the statement exactly as it runs,
 hidden characters included, the JSON writing each as its `\u` escape (operator decisions,
 2026-12-07). A lone CR the cut places inside a comment shows as `[U+000D]`, without a break: MySQL and
-SQLite read the comment on past it, and a break would draw its tail as a line that runs (operator
+SQLite read the comment on past it, and a break would draw its tail as a line that runs. Where no
+cut holds on MySQL, MariaDB or SQLite, every lone CR shows so: none ends anything there. Elsewhere
+the break stays, as a CR may end a comment (operator
 decision, 2026-12-10).
 
 **Right-to-left text** in SQL never reorders the tokens around it: the SQL block and the one-line

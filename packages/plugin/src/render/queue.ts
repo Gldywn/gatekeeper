@@ -16,6 +16,7 @@ import { engineFor } from "../sql/engine";
 import { layout, type Tok } from "../sql/format";
 import { highlight, isolateRuns } from "../sql/highlight";
 import { analyzeTableOps } from "../sql/inspect";
+import { crKeepsComments } from "../sql/lex";
 import type { Line, LoadResult, Segment } from "../sql/load";
 import { permits, type RiskMode } from "../sql/mode";
 import { visibleControls } from "../sql/sanitize";
@@ -110,7 +111,7 @@ export function sqlBody(
   const toks = (scanned && !hidden ? layout(cut, scan) : null) ?? cut;
   const html = toks
     ? highlight(shownTokens(toks, scanned), marks, !(verbatim || hidden))
-    : isolateRuns(escapeSql(markBlankRuns(visibleControls(sql))));
+    : isolateRuns(escapeSql(markBlankRuns(plainCRs(visibleControls(sql), engine?.dialect))));
   // A kept CR draws nothing: a lone one (no LF next, marks aside) would join lines PostgreSQL
   // reads apart, as a -- comment ends there. CSS draws its break; SQL's own "&#13;" is escaped.
   return html.replace(/&#13;(?!(?:<[^>]*>)*\n)/g, '<span class="cr">&#13;</span>');
@@ -153,6 +154,13 @@ function commentCRs(v: string, next: string): string {
   return v.replace(/\r(?!\n)/g, (cr, at: number) =>
     at === v.length - 1 && next.startsWith("\n") ? cr : "[U+000D]",
   );
+}
+
+// Without a cut, any lone CR may sit in a comment. Where the engine's comments run on past one,
+// it ends nothing, so every one shows as its marker (operator decision). Elsewhere a CR may end a
+// comment, and the break is the safe side.
+function plainCRs(text: string, grammar: string | undefined): string {
+  return grammar && crKeepsComments(grammar) ? text.replace(/\r(?!\n)/g, "[U+000D]") : text;
 }
 
 // A request with no intent is named by its SQL on one line, its whitespace folded and cut as the
