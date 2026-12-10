@@ -196,6 +196,8 @@ GROUP BY month`,
   bracketWrite: "UPDATE customers SET [it's] = 1, phone = NULL WHERE id = 42",
   // Two right-to-left values side by side, which the browser would draw swapped.
   rtl: "INSERT INTO payments (payer, payee, amount_eur) VALUES ('אלף', 'בית', 100)",
+  // A lone CR inside a -- comment: MySQL and SQLite read the comment on to the LF.
+  crComment: "UPDATE customers SET name = 'Ana' -- set by hand\r, phone = NULL WHERE id = 42",
 };
 
 // eol=crlf or eol=cr sends every statement with that line ending, as an agent on Windows may.
@@ -380,7 +382,8 @@ export function proposals(): Proposal[] {
       session: session(0),
     },
     // queue=9 to 13 add a construct per engine that only its own lexing reads (engine=mysql for
-    // the # comment, engine=sqlserver for the brackets), then two right-to-left values.
+    // the # comment, engine=sqlserver for the brackets), then two right-to-left values; queue=14
+    // a lone CR inside a comment (engine=mysql or sqlite).
     ...(
       [
         ["req_c4e1a7d93b20", SQL.dollarRead, "read a note written with an apostrophe"],
@@ -388,6 +391,7 @@ export function proposals(): Proposal[] {
         ["req_e2f9c5b7a614", SQL.hashWrite, "rename the customer and clear the phone"],
         ["req_f6a0d2e8c935", SQL.bracketWrite, "flag the customer and clear the phone"],
         ["req_a7c3e9b1d058", SQL.rtl, "record the transfer"],
+        ["req_b3d7f1a9c062", SQL.crComment, "rename the customer, by hand"],
       ] as const
     ).map(([id, sql, intent], k) => ({
       id,
