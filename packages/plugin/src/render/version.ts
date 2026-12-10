@@ -8,7 +8,7 @@ import {
   gitBranchIcon,
   helpCircleIcon,
 } from "../icons";
-import { compareVersions, type VersionDock, type VersionRow, type VersionStatus } from "../version";
+import type { VersionDock, VersionRow, VersionStatus } from "../version";
 
 function value(r: VersionRow): string {
   if (r.kind === "unknown") return `<span class="ver none">unknown</span>`;
@@ -23,7 +23,10 @@ function status(icon: string, text: string, cls = ""): string {
   return `<span class="set-desc ver-status${cls ? ` ${cls}` : ""}">${icon}<span>${text}</span></span>`;
 }
 
-const ADVICE = {
+const ADVICE: Record<
+  "Plugin" | "Server",
+  { peer: string; fix: string; restart: string; note?: string }
+> = {
   Plugin: {
     peer: "server",
     fix: "Update the plugin in Beekeeper Studio.",
@@ -33,17 +36,22 @@ const ADVICE = {
     peer: "plugin",
     fix: "Update it if its version is pinned.",
     restart: "your agent sessions",
+    // pnpm waits a day before it resolves a new version and can reuse its cache for another
+    // (docs/INSTALL.md, Updating), so a restart alone may not bring the update yet.
+    note: "With pnpm dlx, the update can take up to two days.",
   },
 };
 
 function advice(name: "Plugin" | "Server", r: Extract<VersionRow, { kind: "behind" }>): string {
-  const { peer, fix, restart } = ADVICE[name];
+  const { peer, fix, restart, note } = ADVICE[name];
   const lead =
     r.tone === "warn"
       ? `Older than the ${peer} (${escapeHtml(r.peer)}).`
       : `Gatekeeper <span class="ver-new">${escapeHtml(r.latest)}</span> is available.`;
   return `${status(r.tone === "warn" ? alertTriangleIcon : arrowUpCircleIcon, `${lead} ${fix}`)}
-              <span class="ver-then">Then restart ${restart}.</span>`;
+              <span class="ver-then">Then restart ${restart}.</span>${
+                note ? `\n              <span class="set-note ver-note">${note}</span>` : ""
+              }`;
 }
 
 function rowHtml(name: "Plugin" | "Server", r: VersionRow): string {
@@ -81,16 +89,20 @@ function describe(b: BuildIdentity | null): string {
   return `dev${b.dev.sha ? ` ${b.dev.sha}` : ""}${branch}`;
 }
 
-// Plain text for title / aria-label; the caller assigns it, never as HTML.
+// Plain text for title / aria-label; the caller assigns it, never as HTML. The label replaces
+// the corner's own text for a screen reader, so it says what the corner shows.
 export function versionDockTitle(
   plugin: BuildIdentity,
   server: BuildIdentity | null,
-  latest: string | null,
+  dock: VersionDock,
 ): string {
-  const behind =
-    latest !== null &&
-    [plugin, server].some((b) => b && !b.dev && compareVersions(b.version, latest) < 0);
-  return `Plugin ${describe(plugin)} · Server ${describe(server)}${behind ? ` · Latest ${latest}` : ""}`;
+  const state =
+    dock.kind === "update"
+      ? ` · Latest ${dock.latest}`
+      : dock.kind === "mismatch"
+        ? " · Version mismatch"
+        : "";
+  return `Plugin ${describe(plugin)} · Server ${describe(server)}${state}`;
 }
 
 export function versionDockHtml(dock: VersionDock): { cls: string; html: string } {

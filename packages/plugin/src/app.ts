@@ -2514,7 +2514,7 @@ export class Gatekeeper {
     const dock = this.root.querySelector<HTMLButtonElement>("#verDock");
     if (dock) {
       const { cls, html } = versionDockHtml(status.dock);
-      const title = versionDockTitle(...this.versionInputs());
+      const title = versionDockTitle(__GK_BUILD__, this.serverIdentity, status.dock);
       dock.className = `ver-dock${cls ? ` ${cls}` : ""}`;
       dock.innerHTML = html;
       dock.title = title;
