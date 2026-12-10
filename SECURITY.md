@@ -447,7 +447,13 @@ reach, and every tool answers `ISOLATED`.
   connection scoping) does show the raw SQL, because it is the operator's own review view.
   Its Markdown, CSV, and JSON exports carry the SQL with trojan-source guards applied (markers
   in Markdown and CSV, `\u` escapes in JSON), the CSV with formula-injection guards too, and
-  never include result rows.
+  never include result rows. In Markdown, the trail export and Copy as Markdown on a result,
+  every text an agent or the database wrote is escaped (`mdText` in `packages/plugin/src/markdown.ts`)
+  so that, in CommonMark and GFM, it adds no line, block, table cell, raw HTML, explicit link or
+  image, and the SQL sits in a fence longer than any backtick run inside it. The guarantee covers
+  CommonMark and GFM syntax, not a viewer's own extensions. A GFM viewer may still show a bare URL
+  or email address in that text as a link. A URL link is built from the escaped text: a `~` in the
+  URL then reads `\~`, in the link and in its target.
 - Its PII and Client flags never query the connected database. Flags computed now describe
   what the statement returns to the agent, never a column it only filters on or a value it
   carries. A JSON key the grammar shows being read anywhere in the statement (an operator such

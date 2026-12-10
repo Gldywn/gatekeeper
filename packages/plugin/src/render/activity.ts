@@ -10,6 +10,7 @@ import {
   outcomeMeta,
 } from "../html";
 import { agentBadge, alertTriangleIcon, chevronDown } from "../icons";
+import { mdText } from "../markdown";
 import { textSchema } from "../sql/output";
 import { escapeHiddenJson, visibleControls } from "../sql/sanitize";
 import { type SchemaContext, sensitivityOf } from "../sql/schema";
@@ -298,7 +299,7 @@ export function activityMarkdownDays(
   const keys = [...days.keys()];
   const lines: string[] = ["# Gatekeeper Audit Trail", ""];
   if (connectionName) {
-    lines.push(`- Connection: ${connectionName}`);
+    lines.push(`- Connection: ${mdText(connectionName)}`);
   }
   if (keys.length === 1) {
     lines.push(`- Day: ${keys[0]}`);
@@ -320,12 +321,12 @@ export function activityMarkdownDays(
     for (const [sessionId, list] of sessions) {
       const first = list[0];
       const label = first.project?.trim() || first.harness?.trim() || sessionId;
-      lines.push(`### ${label} (${sessionId})`);
+      lines.push(`### ${mdText(label)} (${mdText(sessionId)})`);
       if (first.harness?.trim()) {
-        lines.push(`- Harness: ${first.harness.trim()}`);
+        lines.push(`- Harness: ${mdText(first.harness.trim())}`);
       }
       if (first.sessionLabel?.trim()) {
-        lines.push(`- Task: ${first.sessionLabel.trim()}`);
+        lines.push(`- Task: ${mdText(first.sessionLabel.trim())}`);
       }
       lines.push("");
       for (const e of list) {
@@ -349,7 +350,7 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
   const status = capitalize(statusLabel(e));
   const intent = e.intent?.trim();
   const lines = [
-    `#### ${new Date(ts).toLocaleTimeString()} · ${intent ? `${status} · ${capitalize(intent)}` : status}`,
+    `#### ${new Date(ts).toLocaleTimeString()} · ${intent ? `${status} · ${mdText(capitalize(intent))}` : status}`,
   ];
   const entryFlags = flags.get(e.id);
   if (entryFlags?.length) {
@@ -359,16 +360,17 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
   if (latency !== "—") {
     lines.push(`- Latency: ${latency}`);
   }
-  lines.push(`- Request: ${e.id}`);
+  lines.push(`- Request: ${mdText(e.id)}`);
   if (e.approval) lines.push(`- Approval: ${approvalLabel(e.approval)}`);
   // A refused read keeps its evaluation outside any approval: it is written all the same.
   const evaluation = e.approval?.evaluation ?? e.evaluation;
-  if (e.approval || evaluation) lines.push(`- Evaluation: ${JSON.stringify(evaluation ?? null)}`);
+  if (e.approval || evaluation)
+    lines.push(`- Evaluation: ${mdText(JSON.stringify(evaluation ?? null))}`);
   if (e.autoHold || (evaluation && e.approval?.source !== "automatic"))
     lines.push(
-      `- Auto mode: ${autoOutcome(evaluation, e.autoHold)}${heldLocally(evaluation, e.autoHold) ? " Nothing was sent to the evaluator." : ""}`,
+      `- Auto mode: ${mdText(autoOutcome(evaluation, e.autoHold))}${heldLocally(evaluation, e.autoHold) ? " Nothing was sent to the evaluator." : ""}`,
     );
-  if (e.autoHold) lines.push(`- Auto mode reason: ${e.autoHold.reason}`);
+  if (e.autoHold) lines.push(`- Auto mode reason: ${mdText(e.autoHold.reason)}`);
   if (e.heavy) lines.push("- Load check: flagged heavy");
   if (e.state === "approved" && e.affectedRows != null) {
     lines.push(`- Rows changed: ${e.affectedRows}`);
@@ -377,10 +379,10 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
     lines.push(`- Rows returned: ${e.rowCount}`);
   }
   if (e.reason?.trim()) {
-    lines.push(`- Reason: ${e.reason.trim()}`);
+    lines.push(`- Reason: ${mdText(e.reason.trim())}`);
   }
   if (e.error?.trim()) {
-    lines.push(`- Error: ${e.error.trim()}`);
+    lines.push(`- Error: ${mdText(e.error.trim())}`);
   }
   const sqlBody = readableSql(e.sql);
   const fence = codeFence(sqlBody);
