@@ -191,6 +191,19 @@ JOIN JSON_TABLE(i.payments, '$[*]' COLUMNS (amount_eur DECIMAL(10, 2) PATH '$.am
 WHERE i.status = 'invoice:paid'
 GROUP BY month`,
   hidden: "DELETE FROM invoices x\u00a0WHERE\u00a0false",
+  // Each quotes an apostrophe in a construct only its engine reads as one token: a rough cut
+  // would open a value there and draw the live SQL after it as text.
+  dollarRead:
+    "SELECT $$it's$$ AS note, (SELECT email FROM customers WHERE id = 42) AS contact, 'y' AS flag",
+  dollarWrite:
+    "UPDATE customers SET name = $$it's$$ WHERE id = 42 AND name <> 'x' RETURNING email, phone",
+  hashWrite: "UPDATE customers SET name = 'Ana' # it's fixed\n, phone = NULL WHERE id = 42",
+  bracketWrite: "UPDATE customers SET [it's] = 1, phone = NULL WHERE id = 42",
+  // Two right-to-left values side by side, which the browser would draw swapped.
+  rtl: "INSERT INTO payments (payer, payee, amount_eur) VALUES ('אלף', 'בית', 100)",
+  // A lone CR inside a -- comment: MySQL and SQLite read the comment on to the LF.
+  crComment: "UPDATE customers SET name = 'Ana' -- set by hand\r, phone = NULL WHERE id = 42",
+  crPlain: "UPDATE customers SET name = 'O\\'Brien' -- set by hand\r, phone = NULL WHERE id = 42",
   // Blank lines inside a comment are part of it and kept, so they push the WHERE below a capped
   // box.
   padded: `UPDATE invoices SET status = 'void'
@@ -389,6 +402,29 @@ export function proposals(): Proposal[] {
       sessionId: session(1).sessionId,
       session: session(1),
     },
+    // queue=10 to 14 add a construct per engine that only its own lexing reads (engine=mysql for
+    // the # comment, engine=sqlserver for the brackets), then two right-to-left values; queue=15
+    // a lone CR inside a comment (engine=mysql or sqlite), queue=16 the same where a backslash-quote
+    // refuses the cut (engine=mysql).
+    ...(
+      [
+        ["req_c4e1a7d93b20", SQL.dollarRead, "read a note written with an apostrophe"],
+        ["req_d8b3f6a01e47", SQL.dollarWrite, "rename the customer"],
+        ["req_e2f9c5b7a614", SQL.hashWrite, "rename the customer and clear the phone"],
+        ["req_f6a0d2e8c935", SQL.bracketWrite, "flag the customer and clear the phone"],
+        ["req_a7c3e9b1d058", SQL.rtl, "record the transfer"],
+        ["req_b3d7f1a9c062", SQL.crComment, "rename the customer, by hand"],
+        ["req_c9e2a4f7b183", SQL.crPlain, "rename the customer, by hand, with a quote"],
+      ] as const
+    ).map(([id, sql, intent], k) => ({
+      id,
+      sql,
+      intent,
+      createdAt: NOW - 90 + k * 10,
+      expiresAt: NOW + 4.9 * MIN,
+      sessionId: session(1).sessionId,
+      session: session(1),
+    })),
   ];
   // The access button's cue: need=destructive swaps the default write for a DELETE, need=both
   // adds the DELETE after it.

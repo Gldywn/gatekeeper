@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatSql, tokenize } from "./format";
+import { formatSql } from "./format";
+import { tokenize } from "./lex";
 import { scanPg } from "./pg/parse";
 
 const fmt = (sql: string) => formatSql(sql, scanPg);
@@ -159,7 +160,7 @@ describe("formatSql", () => {
   it("lays nothing out without a scanner, or for text the scanner rejects", () => {
     expect(formatSql("SELECT a, b FROM t", () => null)).toBeNull();
     // A scanner that gives no kinds cannot prove the layout either.
-    expect(formatSql("SELECT a, b FROM t", tokenize)).toBeNull();
+    expect(formatSql("SELECT a, b FROM t", (s) => tokenize(s, "mysql"))).toBeNull();
     expect(fmt("SELECT 'unterminated")).toBeNull();
     expect(fmt("")).toBeNull();
     expect(() => fmt("!!! not a query")).not.toThrow();

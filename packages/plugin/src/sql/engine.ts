@@ -1,4 +1,4 @@
-import type { Scan } from "./format";
+import type { Scan, Tok } from "./format";
 import type { LoadWalk } from "./load-plan";
 import { nspEngine } from "./nsp/engine";
 import { pgEngine } from "./pg/engine";
@@ -24,6 +24,9 @@ export interface SqlEngine {
   // Its own scanner, which the display lays the statement out by; it returns null where none is
   // loaded.
   scan: Scan;
+  // The cut the display colours and isolates by, null where it cannot be trusted: then the
+  // statement shows plain.
+  lex(sql: string): Tok[] | null;
 }
 
 // The single place that maps Beekeeper's databaseType to a parser. Only a real PostgreSQL

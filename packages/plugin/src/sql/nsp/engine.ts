@@ -1,4 +1,5 @@
 import type { SqlEngine } from "../engine";
+import { tokenize } from "../lex";
 import { unreadWalk } from "../load-plan";
 import { type RiskVerdict, unread as unreadText } from "../risk";
 import { classifyNsp, parsesAsSeveral } from "./classify";
@@ -68,8 +69,10 @@ export function nspEngine(databaseType: string): SqlEngine {
       countsRows: (sql) => (unread(sql) ? null : inspect.countsRows(sql, grammar)),
       output: (sql, columns) => (unread(sql) ? null : outputNsp(sql, grammar, columns)),
       load: (sql) => (unread(sql) ? unreadWalk() : loadNsp(sql, grammar)),
-      // node-sql-parser exposes no scanner: the display shows these statements as written.
+      // node-sql-parser exposes no scanner: the display shows these statements as written, cut
+      // by their grammar's lexical facts. An engine read with the PostgreSQL grammar has none.
       scan: () => null,
+      lex: (sql) => tokenize(sql, grammar),
     };
     engines.set(grammar, engine);
   }

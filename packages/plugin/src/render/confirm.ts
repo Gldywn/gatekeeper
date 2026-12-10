@@ -2,7 +2,7 @@ import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import { takeOver } from "../modal";
 import { boxState, overflowCue } from "../overflow-cue";
-import { tokenize } from "../sql/format";
+import { engineFor } from "../sql/engine";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
 import { sensitiveLegend, sqlBlockHtml } from "./queue";
@@ -281,14 +281,16 @@ const RUN_VERBS: Record<string, string> = {
   TRUNCATE: "empties",
 };
 
-// An upsert's INSERT may change an existing row instead of adding one. Read on the rough
-// tokenizer's words: an ordinary comment or string cannot hide or fake it, but a quoting it does
-// not know ($$'$$, MySQL's # comment) can. A name may hold a line separator: hence the s flag.
-const UPSERT = /\bon conflict\b.*\bdo update\b|\bon duplicate key update\b/is;
-const words = (sql: string) =>
-  tokenize(sql)
-    .filter((t) => t.t === "word")
-    .map((t) => t.v)
+// An upsert's INSERT may change an existing row instead of adding one. Read on the engine's own
+// cut, one token at a time, so no comment, value, quoted name or punctuation can hide, fake or
+// join the clause's words. With no cut to trust, an INSERT may add or change rows. A name may hold
+// a line separator: hence the s flag.
+const UPSERT = /(?:^| )on conflict (?:.* )?do update(?: |$)|(?:^| )on duplicate key update(?: |$)/s;
+const words = (sql: string, databaseType: string) =>
+  engineFor(databaseType)
+    .lex(sql)
+    ?.filter((t) => t.t !== "ws" && t.t !== "comment")
+    .map((t) => (t.t === "word" ? t.v.toLowerCase() : "\0"))
     .join(" ");
 
 // What the statement does, to which table, on which database, before its SQL. With no single
@@ -299,8 +301,10 @@ export function runSentence(
   tables: string[],
   database: string,
   destructive: boolean,
+  databaseType = "postgresql",
 ): string {
-  const key = op === "INSERT" && UPSERT.test(words(sql)) ? "UPSERT" : op;
+  const said = op === "INSERT" ? words(sql, databaseType) : "";
+  const key = said === undefined || (said && UPSERT.test(said)) ? "UPSERT" : op;
   const verb = key && tables.length ? RUN_VERBS[key] : undefined;
   const names = tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ");
   return verb

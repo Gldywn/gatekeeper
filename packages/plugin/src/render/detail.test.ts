@@ -85,7 +85,7 @@ describe("render/detail", () => {
     expect(html).toContain('<span class="intent">List account contacts</span>');
     expect(html).toContain('<div class="meta">q_ab12 &middot; s1 &middot; on prod-analytics</div>');
     expect(html).toContain('<th scope="row" class="nm">audit.users</th><td class="mk on read">');
-    expect(html).toContain('<code class="sql-body" id="detail-sqlbody">');
+    expect(html).toContain('<code class="sql-body" dir="ltr" id="detail-sqlbody">');
   });
 
   it("says how many rows the agent was sent when the kept result was cut", () => {
@@ -160,7 +160,7 @@ describe("render/detail", () => {
   });
 
   it("names the enlarged rows as the fold does, with the Queue's count only while one waits", () => {
-    const html = resultsDialogHtml(item, 0);
+    const html = resultsDialogHtml(item, 0, "postgresql");
     expect(html).toContain(
       '<div class="detail-card results-card" role="dialog" aria-modal="true" aria-labelledby="resultsTitle">',
     );
@@ -169,11 +169,17 @@ describe("render/detail", () => {
     );
     expect(html).toContain('data-results-queue hidden>Queue<span class="n">0</span>');
     expect(html).toContain('data-results-close aria-label="Close" title="Close"');
-    expect(resultsDialogHtml(item, 2)).toContain(
+    expect(resultsDialogHtml(item, 2, "postgresql")).toContain(
       'data-results-queue>Queue<span class="n">2</span>',
     );
-    const unnamed = resultsDialogHtml({ ...item, intent: undefined, sql: "SELECT <b> FROM t" }, 0);
-    expect(unnamed).toContain('id="resultsTitle">SELECT &lt;b&gt; FROM t</span>');
+    const unnamed = resultsDialogHtml(
+      { ...item, intent: undefined, sql: "SELECT <b> FROM t" },
+      0,
+      "postgresql",
+    );
+    expect(unnamed).toContain(
+      'id="resultsTitle"><bdi dir="ltr">SELECT &lt;b&gt; FROM t</bdi></span>',
+    );
   });
 
   it("keeps the count of rows it cannot show, and says only that they are not available", () => {

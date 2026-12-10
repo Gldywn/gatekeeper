@@ -63,6 +63,8 @@ function ordinaryString(token: ScanToken): boolean {
 const STRINGS = new Set([SCONST, 262, 263, 264]);
 const OPERATORS = new Set([265, 268, 269, 270, 271, 272, 273, 274]);
 const COMMENTS = new Set([275, 276]);
+// IDENT and UIDENT: a bare name, or one in double quotes.
+const NAMES = new Set([258, 259]);
 // PostgreSQL's own whitespace (`space` in its scan.l): a gap holding anything else is not one.
 const SPACE = /^[ \t\n\r\f\v]*$/;
 
@@ -98,6 +100,7 @@ export function scanPg(sql: string): Tok[] | null {
     const end = index[token.end];
     if (start === undefined || end === undefined || start < at || !gap(start)) return null;
     const k = token.tokenType;
+    const v = sql.slice(start, end);
     const t = COMMENTS.has(k)
       ? "comment"
       : STRINGS.has(k)
@@ -106,9 +109,20 @@ export function scanPg(sql: string): Tok[] | null {
           ? "op"
           : k < 256
             ? "punct"
-            : "word";
-    toks.push({ t, v: sql.slice(start, end), k });
+            : NAMES.has(k) && /^(?:u&)?"/i.test(v)
+              ? "name"
+              : "word";
+    toks.push({ t, v, k });
     at = end;
   }
   return gap(sql.length) ? toks : null;
+}
+
+// What the display colours and isolates by: the scanner's cut, refused where a backslash-quote
+// makes it depend on standard_conforming_strings, as readPg refuses it.
+export function lexPg(sql: string): Tok[] | null {
+  const toks = scanPg(sql);
+  return toks?.some((t) => t.k === SCONST && !/^[eE$]/.test(t.v) && t.v.includes("\\'"))
+    ? null
+    : toks;
 }

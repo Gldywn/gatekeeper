@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { escapeHtml, escapeSql, previewSql, relAge, withSqlKeywords } from "./html";
+import { escapeHtml, escapeSql, relAge, withSqlKeywords } from "./html";
 
 describe("escapeSql", () => {
   // The HTML parser reads a raw CR as LF; the reference reaches the page as CR. Prose keeps its
@@ -33,15 +33,5 @@ describe("relAge", () => {
       "1d ago",
     ]);
     vi.useRealTimers();
-  });
-});
-
-describe("previewSql", () => {
-  // The title of an item with no intent reads as SQL too: a no-break space must not pass as one.
-  it("marks hidden characters before it flattens the statement", () => {
-    expect(previewSql("DELETE FROM t x\u00a0WHERE\u00a0false\n")).toBe(
-      "DELETE FROM t x[U+00A0]WHERE[U+00A0]false",
-    );
-    expect(previewSql("SELECT *\n\tFROM  t")).toBe("SELECT * FROM t");
   });
 });
