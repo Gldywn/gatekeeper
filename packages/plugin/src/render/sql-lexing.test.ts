@@ -135,6 +135,21 @@ describe("colouring along the engine's own lexing", () => {
     expect(live(lone, "sqlserver")).toBe(true);
   });
 
+  // A break drawn inside a comment would show the text the engine still reads as a comment on a
+  // line of its own, as if it ran (operator decision).
+  it("draws a lone CR inside a comment as its marker, without a break", () => {
+    const lone = "SELECT 1 -- x\r, password FROM users";
+    for (const engine of ["sqlite", "mysql", "mariadb"]) {
+      const html = sqlBody(lone, classifyQuery(lone, engine).class === "unknown", engine, marks);
+      expect(html).toBe("SELECT 1 -- x[U+000D], password FROM users");
+    }
+    // Where the comment ends at the CR, the CR still breaks the line.
+    expect(sqlBody(lone, true, "sqlserver")).toContain('-- x<span class="cr">&#13;</span>,');
+    // In a block comment too, but a CRLF is a line end like any other.
+    expect(sqlBody("SELECT 1 /* a\rb */", false, "postgresql")).toContain("/* a[U+000D]b */");
+    expect(sqlBody("SELECT 1 -- x\r\n, 2", true, "mysql")).toBe("SELECT 1 -- x&#13;\n, 2");
+  });
+
   it("neither marks nor colours a double-quoted token whose role a setting decides", () => {
     for (const engine of ["mysql", "sqlserver", "sqlite"]) {
       expect(cut('SELECT "email" FROM users', engine)?.[2].t).toBe("quoted");

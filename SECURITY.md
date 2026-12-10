@@ -155,7 +155,9 @@ engine. A double-quoted token whose role a setting decides (MySQL, MariaDB, SQL 
 coloured neither as a value nor as a marked name. Each token holding a character beyond ASCII (a
 value, a quoted or bare name, a comment) is drawn as its own left-to-right run, in the SQL block
 and in the one-line title alike, so right-to-left letters cannot reorder the tokens around it.
-Copy SQL and the exports get no direction mark. Copy SQL carries the statement exactly as it runs. So does the JSON
+Copy SQL and the exports get no direction mark. A lone carriage return the cut places inside a
+comment shows as its `[U+000D]` marker, without a line break: MySQL and SQLite read the comment on
+past it, so a break would draw its tail as a line that runs. Copy SQL carries the statement exactly as it runs. So does the JSON
 export once parsed, each hidden character written as its `\u` escape so the file shows none. A
 tool that renders the decoded value may show them again. The executed SQL is never altered by this
 display step.

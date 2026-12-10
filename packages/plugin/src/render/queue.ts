@@ -134,7 +134,7 @@ export function sqlBlockHtml(
 // gap: every run is marked. A blank run never straddles tokens, so a token at a time is the same.
 function shownTokens(toks: Tok[], gapsOnly: boolean): Tok[] {
   return toks.map((t, i) => {
-    const v = visibleControls(t.v);
+    const v = visibleControls(t.t === "comment" ? commentCRs(t.v, toks[i + 1]?.v ?? "") : t.v);
     if (gapsOnly && t.t !== "ws") return { ...t, v };
     // A stand-in for each neighbouring token, so the lines a gap shares with them are not blank.
     const before = i > 0 ? "x" : "";
@@ -144,6 +144,15 @@ function shownTokens(toks: Tok[], gapsOnly: boolean): Tok[] {
       v: markBlankRuns(before + v + after).slice(before.length, after ? -1 : undefined),
     };
   });
+}
+
+// The engine reads on past a lone CR inside a comment: a break there would show the rest of the
+// comment as a line that runs. It shows as its marker instead (operator decision). A CR whose LF
+// opens the next token ends the line as any CRLF does.
+function commentCRs(v: string, next: string): string {
+  return v.replace(/\r(?!\n)/g, (cr, at: number) =>
+    at === v.length - 1 && next.startsWith("\n") ? cr : "[U+000D]",
+  );
 }
 
 // A request with no intent is named by its SQL on one line, its whitespace folded and cut as the

@@ -416,7 +416,9 @@ run confirm, the receipt) show the same markers, and so do the SQL of the Markdo
 exports, which also fold every run of two or more blank lines, values included, and break lines at a lone CR. The
 markers are for reading only: Copy SQL and the JSON export carry the statement exactly as it runs,
 hidden characters included, the JSON writing each as its `\u` escape (operator decisions,
-2026-12-07).
+2026-12-07). A lone CR the cut places inside a comment shows as `[U+000D]`, without a break: MySQL and
+SQLite read the comment on past it, and a break would draw its tail as a line that runs (operator
+decision, 2026-12-10).
 
 **Right-to-left text** in SQL never reorders the tokens around it: the SQL block and the one-line
 title run left to right, and each token holding a character beyond ASCII (a value, a quoted or
