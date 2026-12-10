@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { takeOver } from "../modal";
 import { ConfirmModal, type ConfirmSpec, confirmHtml, runSentence } from "./confirm";
 import { cardHtml, UNTRACED_NOTE } from "./queue";
@@ -391,5 +391,222 @@ describe("takeOver", () => {
     expect(inbox.inert).toBe(false);
     expect(opener.focus).toHaveBeenCalledOnce();
     expect(gear.focus).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the run confirm's capped SQL", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("frames a parsed statement with its hint and its held-Run note, and leaves an unread one bare", () => {
+    const html = confirmHtml({ ...spec, requestId: "a" });
+    expect(html).toContain('<div class="sql-frame" data-sql-frame><pre class="sql confirm-sql">');
+    expect(html).toMatch(
+      /<span class="sql-more" aria-hidden="true"><svg[\s\S]*<\/svg>More below<\/span><\/div>/,
+    );
+    expect(html).toContain('<p class="nb-msg confirm-gate" id="confirmGate" hidden><svg');
+    expect(html).toContain("<span>Scroll to the end of the statement to run it.</span></p>");
+    // Cancel and Run in one group: a narrow row breaks before both, never between them.
+    expect(html).toMatch(
+      /<\/p>\s*<span class="confirm-buttons">\s*<button class="confirm-cancel"[\s\S]*?<button class="confirm-go[^>]*>[^<]*<\/button>\s*<\/span>\s*<\/div>/,
+    );
+    const unread = confirmHtml({ ...spec, verbatim: true });
+    expect(unread).not.toContain("sql-frame");
+    expect(unread).not.toContain("confirmGate");
+  });
+
+  function mount(content: number, view = 300, dialogBottom = 500) {
+    let resized = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(fn: () => void) {
+          resized = fn;
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    vi.stubGlobal("getComputedStyle", () => ({
+      paddingBottom: "12px",
+      lineHeight: "18.6px",
+      fontSize: "12px",
+    }));
+    const focused: string[] = [];
+    const goAttrs = new Map<string, string>();
+    const go = {
+      disabled: false,
+      setAttribute: (k: string, v: string) => goAttrs.set(k, v),
+      removeAttribute: (k: string) => goAttrs.delete(k),
+      focus: () => focused.push("go"),
+    };
+    const note = { hidden: true, style: { visibility: "" } };
+    const boxAttrs = new Map<string, string>();
+    // Listeners by type and capture flag, as a browser keeps them.
+    const on = new Map<string, () => void>();
+    const key = (type: string, opts?: boolean | AddEventListenerOptions) =>
+      `${type}:${typeof opts === "boolean" ? opts : Boolean(opts?.capture)}`;
+    const listen = (type: string, fn: () => void, opts?: boolean | AddEventListenerOptions) =>
+      on.set(key(type, opts), fn);
+    const unlisten = (type: string, fn: () => void, opts?: boolean | EventListenerOptions) => {
+      if (on.get(key(type, opts)) === fn) on.delete(key(type, opts));
+    };
+    const rect = { bottom: dialogBottom };
+    const box = {
+      clientHeight: view,
+      scrollHeight: content,
+      scrollTop: 0,
+      parentElement: { classList: { toggle: () => {} } },
+      ownerDocument: {
+        activeElement: null,
+        defaultView: { innerHeight: 800 },
+        addEventListener: (type: string, fn: () => void, opts?: AddEventListenerOptions) =>
+          listen(`document ${type}`, fn, opts),
+        removeEventListener: (type: string, fn: () => void, opts?: EventListenerOptions) =>
+          unlisten(`document ${type}`, fn, opts),
+      },
+      getBoundingClientRect: () => rect,
+      get tabIndex() {
+        return Number(boxAttrs.get("tabindex") ?? -1);
+      },
+      set tabIndex(v: number) {
+        boxAttrs.set("tabindex", String(v));
+      },
+      setAttribute: (k: string, v: string) => boxAttrs.set(k, v),
+      removeAttribute: (k: string) => boxAttrs.delete(k),
+      addEventListener: listen,
+      removeEventListener: unlisten,
+      focus: () => focused.push("box"),
+    };
+    const panel = {
+      innerHTML: "",
+      hidden: true,
+      querySelector: (s: string): unknown => {
+        // As in the page: the box exists only where the confirm framed a statement.
+        if (s === "[data-sql-frame] > pre") {
+          return panel.innerHTML.includes("data-sql-frame") ? box : null;
+        }
+        if (s === "#confirmGate") return panel.innerHTML.includes("confirmGate") ? note : null;
+        if (s === "[data-confirm-go]") return go;
+        if (s === "[data-confirm-cancel]") return { focus: () => focused.push("cancel") };
+        return null;
+      },
+    };
+    const root: Record<string, (e: unknown) => void> = {};
+    const modal = new ConfirmModal({
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        root[type] = fn;
+      },
+      querySelector: () => panel,
+    } as unknown as HTMLElement);
+    const onConfirm = vi.fn();
+    modal.open({ ...spec, tone: "write", requestId: "a", onConfirm });
+    const run = () =>
+      root.click({
+        target: {
+          closest: (s: string) =>
+            s === "#confirm" ? panel : s === "[data-confirm-go]" ? go : null,
+        },
+      });
+    const scrollTo = (top: number) => {
+      box.scrollTop = top;
+      on.get("document scroll:true")?.();
+    };
+    return {
+      modal,
+      go,
+      goAttrs,
+      note,
+      box,
+      boxAttrs,
+      on,
+      focused,
+      run,
+      scrollTo,
+      onConfirm,
+      disconnect,
+      resize: () => resized(),
+    };
+  }
+
+  it("holds Run on a statement that overflows until its end has been in view", () => {
+    const m = mount(900);
+    expect(m.go.disabled).toBe(true);
+    expect(m.note.hidden).toBe(false);
+    expect(m.goAttrs.get("aria-describedby")).toBe("confirmGate");
+    expect(m.boxAttrs.get("aria-describedby")).toBe("confirmGate");
+    // The reading starts in the box, where the arrows and End scroll at once.
+    expect(m.focused).toEqual(["box"]);
+    m.run();
+    expect(m.onConfirm).not.toHaveBeenCalled();
+    m.scrollTo(300);
+    expect(m.go.disabled).toBe(true);
+    m.scrollTo(600);
+    expect(m.go.disabled).toBe(false);
+    // The note keeps its room, so no button moves, however the row wrapped.
+    expect(m.note.hidden).toBe(false);
+    expect(m.note.style.visibility).toBe("hidden");
+    expect(m.goAttrs.has("aria-describedby")).toBe(false);
+    expect(m.boxAttrs.has("aria-describedby")).toBe(false);
+    // Going back up to read again does not take Run away.
+    m.scrollTo(0);
+    expect(m.go.disabled).toBe(false);
+    m.run();
+    expect(m.onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("releases Run when a resize brings the whole statement into view", () => {
+    const m = mount(900);
+    m.box.clientHeight = 900;
+    m.resize();
+    expect(m.go.disabled).toBe(false);
+  });
+
+  it("holds Run on a box with no size yet, with the focus on Cancel, until it is measured", () => {
+    const m = mount(0, 0);
+    expect(m.go.disabled).toBe(true);
+    // A box not yet measured is no tab stop: the focus goes where a fitting statement's does.
+    expect(m.focused).toEqual(["cancel"]);
+    m.box.clientHeight = 300;
+    m.box.scrollHeight = 300;
+    m.resize();
+    expect(m.go.disabled).toBe(false);
+  });
+
+  it("leaves a statement that fits as it was: Run live, the focus on Cancel", () => {
+    const m = mount(300);
+    expect(m.go.disabled).toBe(false);
+    expect(m.note.hidden).toBe(true);
+    expect(m.note.style.visibility).toBe("");
+    expect(m.goAttrs.size).toBe(0);
+    expect(m.focused).toEqual(["cancel"]);
+    m.run();
+    expect(m.onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("starts the next confirm fresh once a held one closes", () => {
+    const m = mount(900);
+    m.modal.cancel();
+    expect(m.disconnect).toHaveBeenCalledOnce();
+    expect(m.on.size).toBe(0);
+    // An arm confirm after it confirms at once.
+    const armed = vi.fn();
+    m.modal.open({ tone: "write", heading: "h", body: "", confirmLabel: "Go", onConfirm: armed });
+    m.go.disabled = false;
+    m.run();
+    expect(armed).toHaveBeenCalledOnce();
+    // And the next overflowing run confirm holds again.
+    m.modal.open({ ...spec, tone: "write", requestId: "b", onConfirm: m.onConfirm });
+    expect(m.go.disabled).toBe(true);
+    m.run();
+    expect(m.onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("holds Run when only the dialog hides the last line of a box that overflows", () => {
+    // 10px over its cap, within the box's own slack, but 200px of the box under the fold.
+    const m = mount(310, 300, 1000);
+    expect(m.go.disabled).toBe(true);
+    const fits = mount(300, 300, 1000);
+    expect(fits.go.disabled).toBe(false);
   });
 });

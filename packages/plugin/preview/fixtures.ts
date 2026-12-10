@@ -189,6 +189,11 @@ JOIN JSON_TABLE(i.payments, '$[*]' COLUMNS (amount_eur DECIMAL(10, 2) PATH '$.am
 WHERE i.status = 'invoice:paid'
 GROUP BY month`,
   hidden: "DELETE FROM invoices x\u00a0WHERE\u00a0false",
+  // Blank lines inside a comment are part of it and kept, so they push the WHERE below a capped
+  // box.
+  padded: `UPDATE invoices SET status = 'void'
+/* duplicates found by the nightly check${"\n".repeat(40)}*/
+WHERE invoice_number IN ('INV-2610-1040', 'INV-2610-1047')`,
 };
 
 // eol=crlf or eol=cr sends every statement with that line ending, as an agent on Windows may.
@@ -371,6 +376,16 @@ export function proposals(): Proposal[] {
       expiresAt: NOW + 4.9 * MIN,
       sessionId: session(0).sessionId,
       session: session(0),
+    },
+    // queue=9 adds a write whose comment holds enough blank lines to overflow a capped box.
+    {
+      id: "req_c4e9a2d7f816",
+      sql: SQL.padded,
+      intent: "void the duplicate invoices",
+      createdAt: NOW - 100,
+      expiresAt: NOW + 4.9 * MIN,
+      sessionId: session(1).sessionId,
+      session: session(1),
     },
   ];
   return list

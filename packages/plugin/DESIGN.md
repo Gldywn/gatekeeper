@@ -381,6 +381,20 @@ table matrix and the SQL, its button naming the operation ("Run UPDATE"). It ope
 so Enter twice from Approve never runs a write, and it closes itself when its request expires
 or goes away.
 
+Its SQL box is capped at 40vh and scrolls on its own, and blank lines kept inside a comment or a
+value can push the rest of a statement below it. While the box overflows (operator decision,
+2026-12-09): its bottom edge fades under "More below" with a chevron, centred inside the box in
+the primary text colour, until the last line is on screen; the box is a tab stop named "SQL
+statement" with the amber focus ring, kept while it holds the focus; and Run waits until the last
+line of the statement has been on screen once. A line counts once its glyphs show: its half-leading
+and the box's bottom padding may stay hidden, by the box's own scroll or by the dialog's around it.
+"Scroll to the end of the statement to run it." says why, in the card's blocker style, beside the
+buttons, or on its own line above them on a narrower tab, and describes Run and the box to a
+screen reader. Released, it keeps its room, so no button moves. The confirm then opens on the box,
+where the arrows and End scroll at once; Tab goes on to Copy SQL, Cancel and Run. Scrolling, End or
+a taller window releases Run for good. A statement that fits shows none of this and opens on
+Cancel.
+
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves
 ("Export 31 queries"). It reads the trail only as far as the period needs, and states the scope
