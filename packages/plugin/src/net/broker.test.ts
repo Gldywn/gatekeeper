@@ -151,6 +151,56 @@ describe("exchanging a pairing code", () => {
   });
 });
 
+describe("a host that needs no pairing", () => {
+  const unpaired = (open = vi.fn()) =>
+    new BrokerClient({
+      baseUrl: URL,
+      tokenKey: KEY,
+      storage: host.storage,
+      open,
+      delivered: vi.fn(),
+      renewed: vi.fn(),
+      pairing: "none",
+    });
+  const pairingHeaders = () =>
+    fetchMock.mock.calls.map(([, init]) => init?.headers?.["X-Gatekeeper-Pairing"]);
+
+  it("says so on every authenticated request, the lease call included", async () => {
+    const c = unpaired();
+    await c.setToken("secret");
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
+    await c.pending("app");
+    await c.sessions("app");
+    await c.touchSchema();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(pairingHeaders()).toEqual(["none", "none", "none", "none"]);
+  });
+
+  it("a host that pairs by code never sends it", async () => {
+    const c = client();
+    await c.setToken("secret");
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
+    await c.pending("app");
+    await c.sessions("app");
+    expect(pairingHeaders()).toEqual([undefined, undefined, undefined]);
+  });
+
+  // A host that declares none and then paired by code would keep the broker minting codes.
+  it("never pairs by code: no exchange, no token, no pairing page", async () => {
+    const open = vi.fn();
+    const c = unpaired(open);
+    expect(await c.exchange("418302")).toEqual({ ok: false, error: "Pairing failed." });
+    await c.openPairingPage();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(encStore.get(KEY)).toBeUndefined();
+  });
+});
+
 describe("endpoint requests", () => {
   // Sent even empty: an absent list is how the broker recognises a plugin that never calls a
   // human, whose submissions must keep ringing.

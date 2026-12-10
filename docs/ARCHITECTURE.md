@@ -286,7 +286,10 @@ residual case are in [`SECURITY.md`](../SECURITY.md#stopping-a-running-query).
 The plugin caps the rows it forwards to the agent (10,000 rows, 8 MiB counted in UTF-8 bytes over
 the whole result) so a bulk read never floods the agent context or the LLM provider. The agent
 still learns the true size: `terminal.truncated` says it capped and `terminal.rowCount` is the
-true pre-cap total. The kept copy (see Retention) is this same capped result.
+true pre-cap total. A host may also stop reading at its own cap
+([host contract](HOST-CONTRACT.md#executing-an-approved-request)): then no one knows the total,
+so `rowCount` is absent and the history records none. The kept copy (see Retention) is this same
+capped result.
 
 ## Versions
 
@@ -302,6 +305,13 @@ The bottom-left indicator and Settings > Version compare the three. A side behin
 is a warning, with what to do; both sides behind the latest release is only news; a dev
 build on either side gets no advice. A server that sends no header, or one the plugin
 cannot reach, shows as unknown.
+
+The agent sees the server's version too: `get_connection_info` returns it as
+`gatekeeperVersion`, the package version without the dev stamp, so a dev build reports the
+version in its `package.json`. The `gatekeeper` skill states its own version in its body,
+bumped with every release, and compares the two. When the server is newer, the agent tells
+its user once per session to update the skills. Otherwise, or with an older server that
+sends no field, it says nothing.
 
 ## Retention
 

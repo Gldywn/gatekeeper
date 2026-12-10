@@ -1,6 +1,6 @@
 // The agents' user-level gatekeeper MCP entries, which dev:link points at a checkout's build and
-// dev:unlink puts back. A project config (.mcp.json, opencode.jsonc) outranks them inside a
-// checkout; Codex has none in this repo, so its sessions there follow these entries too.
+// dev:unlink puts back. A project config (.mcp.json, opencode.jsonc, .codex/config.toml) outranks
+// them inside a checkout, except for Codex in a project it does not trust.
 
 import { spawnSync } from "node:child_process";
 import {

@@ -66,6 +66,12 @@ Read it again, on your own initiative, at the two moments where a switch is both
 
 If any of those three identifying fields changed since you started, do not carry on quietly. Tell the human what the target was, what it is now, and ask whether to continue against the new one. Whatever they answer, the schema you read earlier describes the old database: call `get_schema` again before you write SQL against the new one. If nothing changed, say nothing: this check earns its place by being silent almost every time.
 
+## Check this skill is up to date
+
+This skill is version 1.2.0. <!-- x-release-please-version -->
+
+Once per session, compare this version with `gatekeeperVersion` from `get_connection_info`, the version of the Gatekeeper server you talk to. If the server is newer (compare major, then minor, then patch, as numbers: 1.10.0 is newer than 1.9.0), tell your user in one sentence that their Gatekeeper skills are out of date and give them `npx skills update gatekeeper install-gatekeeper`. Keep working without waiting for an answer. Otherwise, or if the field is missing, say nothing about the version.
+
 ## If a call comes back NOT_PAIRED
 
 The human's plugin is not connected to Gatekeeper yet. Reply with only the `pairing_url` from the error, then wait for their confirmation. Never open or fetch that page yourself. The human opens it and enters the code in Beekeeper Studio. Do not investigate it or retry the call. If they tell you the plugin was never installed, or the Gatekeeper tools are not there at all, hand it to the `install-gatekeeper` skill and stop.
@@ -101,14 +107,14 @@ Avoid the `Label: detail` shape (`Analytics: …`, `Note: …`) in the intent, t
 - `get_query_result({ request_id, wait_ms? })`: read one query's outcome (rows if approved). With `wait_ms` (25000 max) it waits, bounded, for a decision. If it comes back `pending`, `leased`, or `executing`, call it again. Never treat a non-terminal return as an answer.
 - `cancel_query({ request_id })`: withdraw a proposal of this session that is still `pending` or `leased`. Once it is `executing`, only the human can ask to stop it.
 - `get_schema({ schema?, tables? })`: the connected database's structure (schemas, tables, columns with types, primary and foreign keys) and its `databaseType`, so you can write valid SQL without a probing round trip. No row data, and no human approval needed. Available only when the human has turned on Schema access. On a large database a call without arguments returns `mode: "index"`, table names with column counts only: call it again with the `tables` you need (exact, unqualified names, with `schema` passed separately) to read their columns. `hint` says when tables did not fit or were not found. `complete: false` (or `null`, unknown) or a table marked `incomplete` means part of the tables or columns could not be read, so a name missing there is not proof it does not exist; keys are best effort. The structure is as of `collectedAt`: a table created since (a migration run outside Beekeeper, or a statement you just got approved) can be missing until the plugin collects again, so after a schema change confirm with an introspection query instead of concluding the table is absent. Read it once and reuse it, and read it again when the connection changes under you.
-- `get_connection_info()`: non-sensitive context about the connected database (dialect, database name, default schema, read-only, the human's armed mode), or `connected: false` when no plugin has reported a connection yet. Never host, user, or credentials. Informational only.
+- `get_connection_info()`: non-sensitive context about the connected database (dialect, database name, default schema, read-only, the human's armed mode), or `connected: false` when no plugin has reported a connection yet. Both carry `gatekeeperVersion`, the server's version. Never host, user, or credentials. Informational only.
 - `run_query({ sql, intent })`: submit plus a single bounded wait, for a quick one-off. It waits at most 25 seconds and then returns whatever state it is in, **which may still be `pending`**. Prefer `submit_query` plus the waiting patterns above, especially when you want more than one query in flight.
 
 ## Read results promptly
 
 Approved rows are held for about 10 minutes and then stripped. If you poll, see `approved`, and only read the rows after a long detour, you get `purged: true` with an empty row set and have to propose the query again. Read a query's rows when it resolves.
 
-The plugin also caps how many rows reach you, by count and by bytes, so a bulk read never floods your context. `truncated` says the cap fired and `rowCount` is the true total before it. A truncated result is a slice, not the answer: never conclude on it as if it were complete. Say what you actually got, then go back with something narrower, an aggregate, or an explicit `LIMIT`, so the shape of what you receive is your decision rather than the cap's.
+The plugin also caps how many rows reach you, by count and by bytes, so a bulk read never floods your context. `truncated` says a cap fired. `rowCount` is the true total before it, and is absent when the total is unknown. A truncated result is a slice, not the answer: never conclude on it as if it were complete. Say what you actually got, then go back with something narrower, an aggregate, or an explicit `LIMIT`, so the shape of what you receive is your decision rather than the cap's.
 
 An approved write returns no rows: read `affectedRows` for how many it changed. Treat a missing `affectedRows` as unknown, not as zero, and when you need certainty there, propose a read that checks the change.
 

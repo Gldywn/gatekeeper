@@ -36,6 +36,9 @@ export const scenario = {
   name: params.get("name") ?? undefined,
   // destructive or both: what waits above Read-only, instead of the default write.
   need: params.get("need"),
+  // The rows a host keeps before it stops reading, as a host on the reference executor does at
+  // its cap: a longer result comes back cut, with no total. -1 runs every result whole.
+  cut: num("cut", -1),
 };
 
 export const PAIRING_CODE = "482913";

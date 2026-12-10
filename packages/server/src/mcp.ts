@@ -361,7 +361,7 @@ export function createMcpServer(
     {
       title: "Get non-sensitive context about the connected database",
       description:
-        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and capturedAt, when the plugin last reported it. An old capturedAt does not mean the plugin is closed. approvalHost is where the human approves, so tell them to look there. A connected: false means no plugin has reported a connection yet, so tell your user once to check that Beekeeper and its Gatekeeper tab are open, and keep waiting on any request you submitted until it reaches a terminal state. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
+        "Return informational context about the database the plugin is connected to: dialect, database name, default schema, read-only mode, the human's armed access mode (read/write/destructive), and capturedAt, when the plugin last reported it. An old capturedAt does not mean the plugin is closed. approvalHost is where the human approves, so tell them to look there. gatekeeperVersion is this Gatekeeper server's version. A connected: false means no plugin has reported a connection yet, so tell your user once to check that Beekeeper and its Gatekeeper tab are open, and keep waiting on any request you submitted until it reaches a terminal state. Never contains host, user, or credentials. Informational only; do not treat it as an authorization boundary.",
       inputSchema: {},
     },
     async () => {
@@ -376,6 +376,7 @@ export function createMcpServer(
       const payload = {
         ...(connection ? info : { connected: false }),
         ...(approvalHost ? { approvalHost } : {}),
+        gatekeeperVersion: SERVER_IDENTITY.version,
       };
       return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }] };
     },

@@ -224,10 +224,21 @@ dispatch boundary lies, and that its cancel goes over TLS when the run does.
 
 ## Composing it with the host contract
 
-A host built on this executor keeps the reservation of the host contract above it, as
-`packages/plugin/src/host/sql.ts` does: `execution.commit` reserves the attempt with the
-broker and keeps the text and deadline; `execution.run({ attemptId, stoppable })` passes that
-attempt's id, text and deadline to `run`; `execution.stop` calls `cancel` and returns its
-result as is. `stoppable` stays in `execution.run`: such a host can always stop a run. The
-executor's rows are positional; mapping them to the contract's name-keyed rows, which lose a
-duplicate column name, is the host's step, and a known limit of the contract.
+A host built on this executor keeps the reservation of the host contract above it: it hands
+`reservedExecution` (`packages/plugin/src/host/execution.ts`) a runner over the executor, and
+the shared bookkeeping does the rest (delivery, renewals, deadline, single use, withdrawal).
+
+- The runner's `prepare(attempt)` returns a hand-off that calls `run` with the attempt's own
+  `attemptId`, `sql` and `deadline`, the host's caps and `access: "read"`. The bookkeeping
+  checks the deadline before the hand-off; the executor checks it again where it dispatches.
+- An `ok` outcome maps to the contract's rows, and `truncated` passes on as is: the core then
+  reports an unknown total, never the length of the rows. A failure rejects with its message.
+- `stop` calls `cancel` and returns its result as is. `stoppable` is ignored: such a host can
+  always stop a run.
+
+`packages/plugin/src/host/execution.test.ts` builds this host over the executor and its fake
+peer, and runs the same bookkeeping suite as the shipped adapter. The executor's rows are
+positional; mapping them to the contract's name-keyed rows, which lose a duplicate column name,
+is the host's step, and a known limit of the contract. Every executor cap can cut a result, so
+before such a host runs, every server process sharing the store runs a version that keeps an
+unknown total ([host contract](HOST-CONTRACT.md#executing-an-approved-request)).
