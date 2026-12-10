@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionState } from "../types";
-import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml } from "./agentlink";
+import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml, agentPopPlacement } from "./agentlink";
 
 const T = 1_800_000_000_000;
 
@@ -27,5 +27,21 @@ describe("agent link", () => {
     expect(agentLinkAge("error", T - 14_000, T)).toBe("for 14s");
     expect(agentLinkAge("error", T - 180_000, T)).toBe("for 3m");
     expect(agentLinkAge("error", 0, T)).toBe("");
+  });
+});
+
+describe("agentPopPlacement", () => {
+  const bar = { left: 0, right: 400 };
+  it("keeps the popover inside the header on both sides, the pointer on the glyph", () => {
+    // A glyph at the start of a row: the popover cannot start left of the header's padding.
+    expect(agentPopPlacement({ left: 13, right: 41 }, bar, 200, 13)).toEqual({
+      x: -1,
+      pointer: 9.5,
+    });
+    // Near the right edge: slid left until its right side meets the padding.
+    expect(agentPopPlacement({ left: 360, right: 388 }, bar, 200, 360)).toEqual({
+      x: -172,
+      pointer: 180.5,
+    });
   });
 });

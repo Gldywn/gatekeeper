@@ -59,11 +59,22 @@ import { connectionScopeKey } from "./net/scope";
 import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
 import { overlayScroll } from "./overlay-scroll";
 import { entryFlags } from "./render/activity";
-import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml } from "./render/agentlink";
+import {
+  agentLinkAge,
+  agentLinkLabel,
+  agentLinkStatusHtml,
+  agentPopPlacement,
+} from "./render/agentlink";
 import { AUTO_APPROVED, autoIcon, autoPopHtml, refusalReason, SAVED_KEY_MASK } from "./render/auto";
 import { ConfirmModal, runSentence } from "./render/confirm";
 import { connChipInner } from "./render/connchip";
-import { accessSelector, modeDropdown, switchInput } from "./render/controls";
+import {
+  accessSelector,
+  cueLevel,
+  modeDropdown,
+  patchAccessCue,
+  switchInput,
+} from "./render/controls";
 import { type DbCheck, dbLink, dbLinkLabel, dbStatusHtml, nextCheckText } from "./render/dblink";
 import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./render/detail";
 import { exportTriggerHtml } from "./render/export";
@@ -104,7 +115,7 @@ import { classifyQuery, type RiskClass } from "./sql/classify";
 import { engineFor } from "./sql/engine";
 import { statementReceipt } from "./sql/inspect";
 import { agentMessage, checkLoad, type LoadResult, planLoad } from "./sql/load";
-import { ceiling, modeRank, permits, type RiskMode } from "./sql/mode";
+import { ceiling, type ModeNeeds, modeNeeds, modeRank, permits, type RiskMode } from "./sql/mode";
 import { textSchema } from "./sql/output";
 import {
   type EndpointReadOnly,
@@ -134,7 +145,7 @@ import {
 import { ActivityView } from "./views/activity";
 import { DetailView } from "./views/detail";
 import { ExportDialog } from "./views/export";
-import { DETECTION_TOGGLES, exampleChip, SettingsView } from "./views/settings";
+import { SettingsView } from "./views/settings";
 
 const POLL_MS = 1000;
 // Requests one poll reports as left to a human; the rest ride the next. The broker takes more.
@@ -223,11 +234,6 @@ interface Finished {
   autoDenied?: boolean;
 }
 
-// A quick-menu switch row: the setting name and its live, persisted toggle.
-function quickSwitch(setting: string, label: string, checked: boolean, example = ""): string {
-  return `<label class="qs-row switch-row"><span class="qs-name">${label}${example}</span>${switchInput(setting, label, checked)}</label>`;
-}
-
 function newInstanceId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -285,6 +291,9 @@ export class Gatekeeper {
   // Ephemeral armed access mode: in-memory only, never persisted. Resets to "read"
   // on load, on a connection switch, and on re-pair.
   private mode: RiskMode = "read";
+  // What the access button's badge last showed, so only news replays its entrance.
+  private shownLevel: "write" | "destructive" | null = null;
+  private shownTotal = 0;
   private autoEnabled = false;
   private autoGeneration = 0;
   private autoKey = "";
@@ -360,6 +369,7 @@ export class Gatekeeper {
   private breatheLoop?: Loop;
   private prevCardIds = new Set<string>();
   private stripObserver?: ResizeObserver;
+  private headObserver?: ResizeObserver;
   private overlayScrolls: (() => void)[] = [];
   private noticeRelease: (() => void) | undefined;
   // Agents the roster shows as there, and whether one is active, for the empty right pane.
@@ -577,7 +587,7 @@ export class Gatekeeper {
         ) {
           return;
         }
-        // Then one layer per press: the enlarged rows, Settings, the settings popover, and in a
+        // Then one layer per press: the enlarged rows, Settings, and in a
         // narrow tab the list behind an open item. The database notice stays until its own
         // buttons, whatever it covers.
         const notice = this.root.querySelector<HTMLElement>("#notice");
@@ -588,11 +598,6 @@ export class Gatekeeper {
         if (settings && !settings.hidden) {
           // The evaluator page first steps back to Settings, then Settings closes.
           if (!this.settingsView.back()) this.settingsView.close();
-          return;
-        }
-        const pop = this.root.querySelector<HTMLElement>("#settingsPop");
-        if (pop && !pop.hidden) {
-          this.setSettingsOpen(false);
           return;
         }
         if (!notice?.hidden) {
@@ -614,20 +619,7 @@ export class Gatekeeper {
       const target = e.target as Element;
       if (!target.closest("#agentsPop, [data-agents-more]")) this.setAgentsPopOpen(false);
     });
-    // A click anywhere outside the gear or the open popover dismisses it. Bound
-    // once (the gear/popover are re-created per render, so this reads them live).
-    document.addEventListener("click", (e) => {
-      const pop = this.root.querySelector<HTMLElement>("#settingsPop");
-      if (!pop || pop.hidden) {
-        return;
-      }
-      const target = e.target as Node;
-      if (pop.contains(target) || this.root.querySelector("#settingsGear")?.contains(target)) {
-        return;
-      }
-      this.setSettingsOpen(false);
-    });
-    // The mode menus open/close like the gear popover. A pick closes the menu first, which hands
+    // A mode menu opens and closes on its trigger. A pick closes the menu first, which hands
     // the focus to the trigger: that is where the arm confirm returns it.
     document.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
@@ -1213,7 +1205,7 @@ export class Gatekeeper {
     // The endpoint belongs to the old database; check the new one from scratch.
     this.resetCheck();
     // Settings are per connection; the overlay now shows a different scope, so close
-    // it and reload (which re-syncs the quick-menu switches and the activity trigger).
+    // it and reload (which re-syncs the header switches and the activity trigger).
     this.settingsView.close();
     this.hideDbNotice();
     this.renderConnLabel();
@@ -1275,6 +1267,7 @@ export class Gatekeeper {
       this.connHtml = chip;
       this.statusHtml = "";
       this.layersHtml = "";
+      this.fitHead();
     }
     const engine = dbDisplayName(this.conn?.databaseType ?? "");
     el.querySelector(".chip-db")?.setAttribute("aria-label", dbLinkLabel(this.dbCheck(), engine));
@@ -1554,7 +1547,7 @@ export class Gatekeeper {
     input.focus();
   }
 
-  // The header quick menu ("Guards") reflects the live per-connection settings, so it
+  // The header reflects the live per-connection settings (the hints, Double confirmation), so it
   // is built here rather than as a static const.
   private headerHtml(): string {
     const s = this.settingsStore.get();
@@ -1567,6 +1560,7 @@ export class Gatekeeper {
       <span class="ro-pop ag-pop" id="agentPop" role="tooltip"><div class="ro-pop-head" aria-hidden="true">Gatekeeper server</div><div class="ag-slot"></div></span>
       <span class="sr-only" id="agentLive" aria-live="polite"></span>
     </span>
+    <span class="bar-tail">
     <span class="armed" id="armed"></span>
     <span class="bar-right">
       <span class="sa-hint-wrap auto" id="autoHint" data-on="${this.autoEnabled}">
@@ -1594,18 +1588,8 @@ export class Gatekeeper {
       </span>
       <span id="accessCtl">${accessSelector(this.mode, this.confirmRow())}</span>
       <span class="dsep"></span>
-      <span class="gear-wrap">
-        <button class="gear" id="settingsGear" type="button" aria-label="Settings" aria-haspopup="true" aria-expanded="false">${gearIcon}</button>
-        <div class="settings-pop" id="settingsPop" role="menu" aria-label="Settings" hidden>
-          <div class="pop-group">
-            <div class="pop-eyebrow">Detection</div>
-            ${DETECTION_TOGGLES.map((t) => quickSwitch(t.key, t.name, Boolean(s[t.key]), exampleChip(t))).join("")}
-          </div>
-          <div class="pop-foot">
-            <button class="pop-full" id="settingsAll" type="button">Open all settings ${externalLinkIcon}</button>
-          </div>
-        </div>
-      </span>
+      <button class="gear" id="settingsGear" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog">${gearIcon}</button>
+    </span>
     </span>
   </header>`;
   }
@@ -1630,6 +1614,7 @@ export class Gatekeeper {
     this.rosterSig = "";
     this.resetInbox();
     this.stripObserver?.disconnect();
+    this.headObserver?.disconnect();
     this.releaseShell();
     this.root.innerHTML = `
       <div class="gk">
@@ -1686,6 +1671,8 @@ export class Gatekeeper {
     // Remeasured on width changes, so the chips that fit follow the tab's size.
     this.stripObserver = new ResizeObserver(() => this.layoutStrip());
     this.stripObserver.observe(strip);
+    this.headObserver = new ResizeObserver(() => this.fitHead());
+    this.headObserver.observe(this.root.querySelector<HTMLElement>(".bar")!);
     this.overlayScrolls = [...this.root.querySelectorAll<HTMLElement>(".ov-rail")].map((rail) =>
       overlayScroll(rail.nextElementSibling as HTMLElement, rail),
     );
@@ -1704,17 +1691,8 @@ export class Gatekeeper {
         this.root.querySelector<HTMLElement>("#accessCtl [data-mode-trigger]")?.focus();
       }
     });
-    this.root.querySelector<HTMLButtonElement>("#settingsGear")!.addEventListener("click", (e) => {
-      // Stop the bubble so the document dismiss handler does not immediately
-      // re-close the popover this same click just opened; the access menu it would have
-      // dismissed closes here instead.
-      e.stopPropagation();
+    this.root.querySelector<HTMLButtonElement>("#settingsGear")!.addEventListener("click", () => {
       this.closeModeMenus();
-      const pop = this.root.querySelector<HTMLElement>("#settingsPop")!;
-      this.setSettingsOpen(pop.hidden);
-    });
-    this.root.querySelector<HTMLButtonElement>("#settingsAll")!.addEventListener("click", () => {
-      this.setSettingsOpen(false);
       this.settingsView.open();
     });
     this.root.querySelector<HTMLElement>("#schemaHint")?.addEventListener("click", async (e) => {
@@ -1728,7 +1706,6 @@ export class Gatekeeper {
           )
           ?.focus();
       } else if (target.closest("[data-schema-settings]")) {
-        this.setSettingsOpen(false);
         this.settingsView.open();
         this.root.querySelector<HTMLElement>('#settings [data-setting="schemaAccess"]')?.focus();
       }
@@ -1746,7 +1723,7 @@ export class Gatekeeper {
         void host.openExternal({ url: ISSUES_URL });
       }
     });
-    // The header's switches (the settings popover, the access menu) are real inputs; persist on
+    // The header's switches (the access menu's) are real inputs; persist on
     // toggle and re-sync surfaces.
     this.root.querySelector<HTMLElement>(".bar")!.addEventListener("change", (e) => {
       const input = (e.target as HTMLElement).closest<HTMLInputElement>("input[data-setting]");
@@ -2200,6 +2177,27 @@ export class Gatekeeper {
     return true;
   }
 
+  // In a narrow tab the server glyph stays beside the connection chip when hiding the chip's
+  // dialect tag alone makes room for it; otherwise the tag stays and the glyph wraps as before.
+  // No container query can tell, so it is measured: the exception DESIGN.md records (Shell).
+  private fitHead(): void {
+    const bar = this.root.querySelector<HTMLElement>(".bar");
+    const chip = this.root.querySelector<HTMLElement>("#conn");
+    const glyph = this.root.querySelector<HTMLElement>("#agentLink .ag-ico");
+    if (!bar || !chip || !glyph) {
+      return;
+    }
+    bar.removeAttribute("data-tight");
+    const dropped = () => glyph.getBoundingClientRect().top >= chip.getBoundingClientRect().bottom;
+    if (!chip.querySelector(".badge") || !dropped()) {
+      return;
+    }
+    bar.setAttribute("data-tight", "");
+    if (dropped()) {
+      bar.removeAttribute("data-tight");
+    }
+  }
+
   // Hides the chips past the strip's end and counts them on "+N more", which stays visible
   // itself: its own width is reserved before any chip is measured.
   private layoutStrip(): void {
@@ -2313,36 +2311,25 @@ export class Gatekeeper {
     if (glyph.matches(".lg-slot")) placeLegendPop(glyph);
   }
 
-  // The server popover opens leftwards when rightwards would cross the header's edge (a long
-  // connection name). Measured on entry and on every tick, so a resize with the focus kept on
-  // the glyph is corrected within a second; a geometry fix only, nothing is rebuilt.
+  // The server popover hangs under its glyph at every width, slid only as far as the header's
+  // edges require. Measured on entry and on every tick, so a resize with the focus kept on the
+  // glyph is corrected within a second; a geometry fix only, nothing is rebuilt.
   private placeAgentPop(): void {
+    const link = this.root.querySelector("#agentLink");
     const glyph = this.root.querySelector(".ag-ico");
     const pop = this.root.querySelector<HTMLElement>("#agentPop");
     const bar = this.root.querySelector(".bar");
-    if (!glyph || !pop || !bar) {
+    if (!link || !glyph || !pop || !bar) {
       return;
     }
-    const room = bar.getBoundingClientRect().right - glyph.getBoundingClientRect().left;
-    pop.toggleAttribute("data-flip", pop.offsetWidth > room);
-  }
-
-  // Show or hide the safeguards popover, keeping the gear's aria-expanded and
-  // open styling in sync. No-ops on screens without the header (e.g. pairing).
-  private setSettingsOpen(open: boolean): void {
-    const gear = this.root.querySelector<HTMLButtonElement>("#settingsGear");
-    const pop = this.root.querySelector<HTMLElement>("#settingsPop");
-    if (!gear || !pop) {
-      return;
-    }
-    pop.hidden = !open;
-    gear.setAttribute("aria-expanded", String(open));
-    gear.classList.toggle("open", open);
-    if (!open) {
-      this.closeModeMenus();
-      // Closed from inside (an Escape, a confirmed arm): the focus must not go with it.
-      if (pop.contains(document.activeElement)) gear.focus({ preventScroll: true });
-    }
+    const { x, pointer } = agentPopPlacement(
+      glyph.getBoundingClientRect(),
+      bar.getBoundingClientRect(),
+      pop.offsetWidth,
+      link.getBoundingClientRect().left,
+    );
+    pop.style.setProperty("--pop-x", `${x}px`);
+    pop.style.setProperty("--pointer-x", `${pointer}px`);
   }
 
   // A flyout format menu (audit export, result copy/export) opens/closes like the mode
@@ -2384,8 +2371,6 @@ export class Gatekeeper {
     const open = menu.hidden;
     this.closeModeMenus();
     if (open) {
-      // Opened from the keyboard no click dismisses the gear popover: one menu at a time.
-      this.setSettingsOpen(false);
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
       if (onItems) this.focusModeItem(menu, "");
@@ -2483,7 +2468,6 @@ export class Gatekeeper {
   }
 
   private openAutoSettings(): void {
-    this.setSettingsOpen(false);
     this.settingsView.open();
     const section = this.root.querySelector<HTMLElement>("#autoSettings");
     section?.scrollIntoView({ block: "center" });
@@ -2535,7 +2519,6 @@ export class Gatekeeper {
   }
 
   private openVersionSettings(): void {
-    this.setSettingsOpen(false);
     this.settingsView.open();
     const section = this.root.querySelector<HTMLElement>("#versionSettings");
     section?.scrollIntoView({ block: "center" });
@@ -2782,7 +2765,6 @@ export class Gatekeeper {
   }
 
   private openEvaluator(focus: string, message?: string): void {
-    this.setSettingsOpen(false);
     this.settingsView.openEvaluator(focus);
     if (message) this.evaluatorMessage(message);
   }
@@ -3115,7 +3097,7 @@ export class Gatekeeper {
 
   private async resetSettings(): Promise<void> {
     await this.settingsStore.reset();
-    // Re-render the open overlay to the defaults, re-sync the quick menu and hint, and clear
+    // Re-render the open overlay to the defaults, re-sync the header switches and hint, and clear
     // the schema (schemaAccess is back off).
     this.settingsView.open();
     this.onSettingsChanged();
@@ -3137,8 +3119,9 @@ export class Gatekeeper {
 
   private openModeArm(next: RiskMode): void {
     // Raising the mode leaves Auto mode on, still limited to reads; the confirm says so.
+    const waits = next === "write" ? "Writes" : "Destructive statements";
     const autoNotice = this.autoEnabled
-      ? "Auto mode stays on and still approves reads only."
+      ? `${waits} always wait for you. Auto mode only approves reads.`
       : undefined;
     if (next === "write") {
       this.confirmModal.open({
@@ -3203,16 +3186,15 @@ export class Gatekeeper {
         ?.focus({ preventScroll: true });
     }
     this.renderArmed();
+    this.renderAccessCue();
   }
 
   // Double confirmation, in the bar's access menu while a mode is armed; the full settings
   // screen always shows it, to preconfigure.
   private confirmRow(): string {
-    return quickSwitch(
-      "confirmWrites",
-      "Double confirmation",
-      this.settingsStore.get().confirmWrites,
-    );
+    const name = "Double confirmation";
+    const on = this.settingsStore.get().confirmWrites;
+    return `<label class="qs-row switch-row"><span class="qs-name">${name}</span>${switchInput("confirmWrites", name, on)}</label>`;
   }
 
   // The header's armed chips: AUTO MODE, then the armed mode to its right, each with an X that
@@ -3247,13 +3229,15 @@ export class Gatekeeper {
       hint.querySelector(".sa-hint")?.setAttribute("aria-label", schemaAccessLabel(on));
     }
     this.renderQueueList();
+    // Auto-deny heavy changes which waiting requests a human can decide.
+    this.renderAccessCue();
     void this.refreshRecent();
     for (const card of [...this.cards]) {
       void this.analyzeSchema(card);
     }
   }
 
-  // Mirror the live settings into every rendered control (quick menu and overlay)
+  // Mirror the live settings into every rendered control (access menu and overlay)
   // by property, not a rebuild, so the input the human just touched keeps its focus.
   private syncSettingControls(): void {
     const s = this.settingsStore.get();
@@ -3588,6 +3572,9 @@ export class Gatekeeper {
       card.loadChecked = true;
       this.renderCardLoad(card);
       if (arrival) void this.autoDeny(card, load, bound);
+      // A write held back while auto-deny could still take it now waits for a human, unless
+      // auto-deny just reserved it (synchronously, above): counting it would replay the badge.
+      this.renderAccessCue();
     });
   }
 
@@ -3785,6 +3772,33 @@ export class Gatekeeper {
       this.renderSelection();
     }
     this.updateTabTitle();
+    this.renderAccessCue();
+  }
+
+  // The requests a higher mode would let a human approve, by class. None on a connection known
+  // to be unwritable: no mode would let them run there.
+  private accessNeeds(): ModeNeeds {
+    if (this.connectionReadOnly()) return { write: 0, destructive: 0 };
+    const waiting = this.cards.filter((c) => this.waitsForHuman(c));
+    return modeNeeds(
+      waiting.map((c) => classifyQuery(c.sql, this.databaseType)),
+      this.mode,
+    );
+  }
+
+  // The access button's badge plays its entrance for news only: a new level, or one more
+  // request than last shown. A rebuild or a request leaving keeps it still. By count, not by id:
+  // a request that lapsed without a render, then an arrival, keeps the total and plays nothing.
+  private renderAccessCue(): void {
+    const wrap = this.root.querySelector<HTMLElement>("#accessCtl .mode-dd.access");
+    if (!wrap) return;
+    const needs = this.accessNeeds();
+    const level = cueLevel(needs);
+    const total = needs.write + needs.destructive;
+    const news = level !== null && (level !== this.shownLevel || total > this.shownTotal);
+    this.shownLevel = level;
+    this.shownTotal = total;
+    patchAccessCue(wrap, needs, !news);
   }
 
   private renderQueueList(): void {

@@ -105,6 +105,12 @@ body {
   position: relative;
   z-index: 1;
 }
+/* The two status glyphs' popovers hang over the header rows that follow (the server glyph, the
+   chips, the buttons in a narrow tab), so their owners sit a layer up; a closed popover is
+   hidden and takes no pointer. */
+.conn-chip {
+  z-index: 3;
+}
 
 /* The connection identity wrapped as one bordered object: db glyph, name,
    dialect badge, database/schema path, and the read-only lock. */
@@ -195,7 +201,7 @@ body {
   background: color-mix(in oklch, var(--amber) 14%, transparent);
   white-space: nowrap;
 }
-/* Check and read-only layers popover: same shell as .settings-pop, anchored under the
+/* Check and read-only layers popover, anchored under the
    database glyph (its arrow lands on it) and opened with no JS toggle. */
 .ro-pop {
   position: absolute;
@@ -220,7 +226,15 @@ body {
     opacity var(--dur) var(--ease) 300ms,
     visibility 0s linear calc(var(--dur) + 300ms);
 }
-.chip-db:hover ~ .ro-pop,
+/* As the server popover: hover waits so a pointer crossing the glyph leaves the rows under it
+   free; the keyboard and a pointer already on the popover never wait. */
+.chip-db:hover ~ .ro-pop {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--dur) var(--ease) 250ms,
+    visibility 0s 250ms;
+}
 .chip-db:focus-visible ~ .ro-pop,
 .ro-pop:hover,
 .ro-pop:focus-within {
@@ -230,17 +244,22 @@ body {
     opacity var(--dur) var(--ease),
     visibility 0s;
 }
-.ro-pop::before {
+/* A popover's pointer: a small square turned on its top edge, under the control that opened it.
+   Each popover places it. */
+.ro-pop::before,
+.access-menu::before {
   content: "";
   position: absolute;
   top: -5px;
-  left: 12px;
   width: 9px;
   height: 9px;
   background: var(--surface);
   border-left: 1px solid var(--edge);
   border-top: 1px solid var(--edge);
   transform: rotate(45deg);
+}
+.ro-pop::before {
+  left: 12px;
 }
 /* Invisible bridge over the chip-to-popover gap so the cursor can travel down onto
    the popover without :hover dropping and closing it mid-move. */
@@ -466,6 +485,49 @@ body {
 .armed:empty {
   display: none;
 }
+/* The chips and the right cluster share a wrapper that only narrow tabs lay out. */
+.bar-tail {
+  display: contents;
+}
+/* Narrow: the chips keep the buttons' row and stack under AUTO MODE, one width, only when side
+   by side they would push the buttons onto a row of their own. Flex lines break before items
+   shrink, so the chips can only give way to the buttons inside one box; past the stack, the
+   buttons wrap under it. */
+@media (max-width: 540px) {
+  /* Set by the app when hiding the dialect tag alone keeps the server glyph beside the chip
+     (fitHead); the name keeps the dialect as its title. */
+  .bar[data-tight] #conn .badge {
+    display: none;
+  }
+  .bar-tail {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--s3);
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .armed {
+    /* Lines break on its widest chip, it grows to the chips side by side, no further. */
+    flex: 1 1 0;
+    min-width: min-content;
+    max-width: max-content;
+    flex-wrap: wrap;
+  }
+  .armed-chip {
+    flex: 1 1 auto;
+  }
+  .armed-off {
+    margin-left: auto;
+  }
+}
+/* At 400px or less the connection chip can fill its row and send the server glyph to the next:
+   the chips then share the glyph's row, and the buttons wrap under them. */
+@media (max-width: 400px) {
+  .bar-tail {
+    display: contents;
+  }
+}
 .armed-chip {
   display: inline-flex;
   align-items: center;
@@ -554,7 +616,7 @@ body {
    and its name. */
 .agent-link {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: inline-flex;
   flex: none;
 }
@@ -610,24 +672,28 @@ body {
 .agent-link[data-state="error"] .ag-ico::after {
   background: var(--danger);
 }
-/* The check popover's shell, its arrow on the glyph, and only the status inside. */
+/* The check popover's shell, its arrow on the glyph, and only the status inside. The app slides
+   it inside the header and keeps the arrow on the glyph (placeAgentPop). */
 .ag-pop {
-  left: -3.5px;
+  left: var(--pop-x, -3.5px);
 }
-.ag-pop[data-flip] {
-  left: auto;
-  right: -3.5px;
-}
-.ag-pop[data-flip]::before {
-  left: auto;
-  right: 12px;
+.ag-pop::before {
+  left: var(--pointer-x, 12px);
 }
 .ag-pop .db-status {
   padding-bottom: 0;
   margin-bottom: 0;
   border-bottom: 0;
 }
-.ag-ico:hover ~ .ag-pop,
+/* Hover opens it after a short wait, so a pointer only crossing the glyph does not drop it over the
+   buttons under it; the keyboard opens it at once, and once open it stays while hovered. */
+.ag-ico:hover ~ .ag-pop {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--dur) var(--ease) 250ms,
+    visibility 0s 250ms;
+}
 .ag-ico:focus-visible ~ .ag-pop,
 .ag-pop:hover {
   opacity: 1;
@@ -644,23 +710,6 @@ body {
   opacity: 0;
   visibility: hidden;
   transition: none;
-}
-/* Narrow: hang the popover from the header's left edge so it cannot run off the right one. */
-@media (max-width: 540px) {
-  .agent-link {
-    position: static;
-  }
-  .ag-ico {
-    z-index: 1;
-  }
-  .ag-pop,
-  .ag-pop[data-flip] {
-    left: var(--s3);
-    right: auto;
-  }
-  .ag-pop::before {
-    display: none;
-  }
 }
 .sr-only {
   position: absolute;
@@ -686,7 +735,6 @@ body {
   }
 }
 
-/* Settings gear + its safeguards popover, anchored at the bar's right edge. */
 /* The Schema access header hint: the map glyph with a pulsing amber dot while off,
    a green check while on, and a hover popover. */
 .sa-hint-wrap {
@@ -859,11 +907,6 @@ body {
 .sa-enable:hover {
   background: color-mix(in oklch, var(--amber) 88%, white);
 }
-.gear-wrap {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
 .gear {
   display: inline-flex;
   align-items: center;
@@ -880,8 +923,7 @@ body {
     color var(--dur) var(--ease),
     background var(--dur) var(--ease);
 }
-.gear:hover,
-.gear.open {
+.gear:hover {
   color: var(--text);
   background: var(--hi);
 }
@@ -894,36 +936,6 @@ body {
   height: 16px;
 }
 
-/* Safeguards popover: a read-only summary of what Gatekeeper is enforcing. */
-.settings-pop {
-  position: absolute;
-  top: calc(100% + 9px);
-  right: 0;
-  z-index: 6;
-  width: 288px;
-  padding: 11px 13px 10px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: 9px;
-  box-shadow:
-    var(--elev-pop),
-    inset 0 1px 0 var(--hi);
-}
-.settings-pop[hidden] {
-  display: none;
-}
-.settings-pop::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  right: 10px;
-  width: 9px;
-  height: 9px;
-  background: var(--surface);
-  border-left: 1px solid var(--edge);
-  border-top: 1px solid var(--edge);
-  transform: rotate(45deg);
-}
 .pop-head {
   margin-bottom: 4px;
   font-size: 9.5px;
@@ -948,31 +960,13 @@ label.qs-row {
   font-size: 12px;
   color: var(--text);
 }
-/* The detection's sample, as on the settings page, a size down to fit the menu's line. */
-.qs-name .set-ex {
-  font-size: 10px;
-  padding: 0 5px;
-}
-/* The quick menu mirrors the settings page taxonomy: eyebrow groups (Access, then
-   Detection) reusing the page's eyebrow so the two surfaces read as one system. */
-.pop-group {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 0 9px;
-}
-.pop-group + .pop-group {
-  border-top: 1px solid var(--hi);
-}
-.pop-eyebrow {
-  margin-bottom: 6px;
-}
 .qs-ctl {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
 }
 /* A real checkbox restyled as a track+knob: ON slides the knob and tints the track
-   green (--ok). Shared by the quick menu and the settings overlay. */
+   green (--ok). Shared by the access menu and the settings overlay. */
 .switch {
   appearance: none;
   -webkit-appearance: none;
@@ -1017,35 +1011,6 @@ label.qs-row {
 .switch-row .switch {
   margin-left: auto;
 }
-.pop-foot {
-  margin-top: 7px;
-  padding-top: 8px;
-  border-top: 1px solid var(--edge);
-}
-.pop-full {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 3px 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 560;
-  color: var(--amber);
-}
-.pop-full:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-.pop-full svg {
-  width: 14px;
-  height: 14px;
-}
-
 /* ---- Mode menus: the bar's access selector and Settings' Execution mode ----
    A risk dot escalates green -> amber -> red as the mode widens. */
 .mode-dd {
@@ -1142,6 +1107,10 @@ label.qs-row {
 .dd-opt.sel {
   background: color-mix(in oklch, var(--ok) 11%, transparent);
 }
+/* So a hovered row's highlight never meets the selected one's. */
+.dd-opt + .dd-opt {
+  margin-top: 2px;
+}
 .dd-opt .o-name {
   display: block;
   font-size: 13px;
@@ -1177,16 +1146,116 @@ label.qs-row {
   background: color-mix(in oklch, var(--danger) 14%, transparent);
 }
 .access-menu {
+  top: calc(100% + 9px);
   z-index: 20;
+}
+/* Centred on the 28px button: (28px - 9px) / 2, less the menu's 1px edge. */
+.access-menu::before {
+  right: 8.5px;
 }
 .access-menu .pop-eyebrow {
   margin: 0;
   padding: 4px 11px 6px;
 }
 .access-confirm {
-  margin: 5px 6px 0;
-  padding: 0 5px;
+  margin: 6px 6px 0;
+  padding: 6px 5px 4px;
   border-top: 1px solid var(--hi);
+}
+
+/* The access button's cue while a waiting request needs a higher mode: a badge with the glyph
+   of the mode to arm, in its colour, on the corner of the button. */
+.access-cue[data-need="write"],
+.dd-need[data-need="write"] {
+  --need: var(--amber);
+  --need-ink: var(--amber-ink);
+}
+.access-cue[data-need="destructive"],
+.dd-need[data-need="destructive"] {
+  --need: var(--danger);
+  --need-ink: var(--danger-ink);
+}
+.access-cue {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  color: var(--need-ink);
+  background: var(--need);
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+.access-cue svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 3;
+}
+/* An entrance, then two pings, then still. */
+@media (prefers-reduced-motion: no-preference) {
+  .access-cue {
+    animation: access-cue-in 360ms var(--ease-out) both;
+  }
+  .access-cue::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 1.5px solid var(--need);
+    opacity: 0;
+    animation: access-cue-ping 2.2s var(--ease-out) 2;
+  }
+}
+.access-cue.still,
+.access-cue.still::after {
+  animation: none;
+}
+@keyframes access-cue-in {
+  0% {
+    transform: scale(0);
+  }
+  65% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes access-cue-ping {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.75;
+  }
+  70%,
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+/* In the access menu, each mode a waiting query requires: the badge in the check's slot and one
+   line under its description. */
+.dd-need {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  color: var(--need-ink);
+  background: var(--need);
+}
+.dd-need svg {
+  width: 9px;
+  height: 9px;
+  stroke-width: 3;
+}
+.dd-opt .o-need {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text);
 }
 
 .card {
@@ -2687,7 +2756,7 @@ label.qs-row {
 .set-group-head {
   margin-bottom: var(--s2);
 }
-/* Shared with the quick popover's group eyebrow so the page and popover match. */
+/* Shared with the access menu's eyebrow so the page and the menu match. */
 .set-group-name,
 .pop-eyebrow {
   display: block;

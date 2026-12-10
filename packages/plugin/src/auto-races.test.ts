@@ -131,7 +131,6 @@ function harness() {
     keySeq: 0,
     keyIssues: new Map(),
     keyLatest: new Map(),
-    setSettingsOpen: vi.fn(),
     autoDeferred: new Set<string>(),
     autoBusy: false,
     autoRuns: 0,
@@ -1108,7 +1107,11 @@ describe("shared manual/automatic execution authority", () => {
     app.requestMode(next);
     expect(app.confirmModal.isOpen).toBe(true);
     // What confirming means for Auto mode is one line of its own.
-    expect(panel.innerHTML).toContain("Auto mode stays on and still approves reads only.");
+    expect(panel.innerHTML).toContain(
+      next === "write"
+        ? "Writes always wait for you. Auto mode only approves reads."
+        : "Destructive statements always wait for you. Auto mode only approves reads.",
+    );
     expect(panel.innerHTML).toContain('<p class="confirm-auto">');
     if (next === "destructive") expect(panel.innerHTML).toContain("data-confirm-go disabled");
     expect(app.confirmModal.cancel()).toBe(true);
@@ -2269,6 +2272,22 @@ describe("load check", () => {
       sent,
       autoDenied: true,
     });
+  });
+
+  // The access button's cue is drawn after auto-deny has reserved its card: a heavy write it
+  // takes never pops a badge a person could not act on.
+  it.each([
+    ["never counts a heavy write auto-deny takes", HEAVY, 0],
+    ["counts a write once its load check clears it", LIGHT, 1],
+  ] as const)("%s", async (_, result, write) => {
+    const { app, card } = harness();
+    card.sql = "UPDATE public.big SET flag = true";
+    const seen: unknown[] = [];
+    app.renderAccessCue = vi.fn(() => seen.push(app.accessNeeds()));
+    arrive(app, card, Promise.resolve(result));
+    await flush();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]).toEqual({ write, destructive: 0 });
   });
 
   it("wins against Auto mode and never lets the read run", async () => {

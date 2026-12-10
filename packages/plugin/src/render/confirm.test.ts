@@ -381,7 +381,7 @@ describe("takeOver", () => {
     expect(inbox.inert).toBe(false);
     expect(settings.inert).toBe(true);
     expect(opener.focus).toHaveBeenCalledOnce();
-    // The opener gone by then (the gear menu's own button): the fallback takes the focus.
+    // The opener gone by then (a button its own rebuild replaced): the fallback takes the focus.
     opener.isConnected = false;
     takeOver(overlay as unknown as HTMLElement, () => gear as unknown as HTMLElement)();
     expect(gear.focus).toHaveBeenCalledOnce();

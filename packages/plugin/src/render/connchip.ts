@@ -12,9 +12,11 @@ export function connChipInner(
   const db = live
     ? '<span class="chip-db" tabindex="0" role="img" aria-label="Database check" aria-describedby="connPop">'
     : '<span class="chip-db" aria-hidden="true">';
+  // A narrow header can hide the dialect tag to keep the server glyph beside the chip (fitHead in
+  // the app), so the name carries the dialect as its title too.
   return (
     `${db}${dbCylinderIcon}</span>` +
-    `<span class="chip-name">${escapeHtml(conn.name)}</span>` +
+    `<span class="chip-name" title="${escapeHtml(conn.dialect)}">${escapeHtml(conn.name)}</span>` +
     `<span class="badge">${escapeHtml(conn.dialect)}</span>` +
     (path ? `<span class="chip-path">${escapeHtml(path)}</span>` : "")
   );

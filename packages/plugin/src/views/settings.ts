@@ -77,7 +77,7 @@ export class SettingsView {
     }
     const inside = panel.contains(panel.ownerDocument?.activeElement ?? null);
     if (panel.hidden) {
-      // Opened from the gear's menu, whose button hides at once: the gear takes the focus back.
+      // The focus returns to the control that opened Settings, else to the gear.
       this.release = takeOver(panel, () => this.root.querySelector<HTMLElement>("#settingsGear"));
       this.page = "main";
     }
@@ -267,7 +267,7 @@ function groupHead(name: string): string {
   return `<div class="set-group-head"><span class="set-group-name">${name}</span></div>`;
 }
 
-// The detection's sample in its own on-card style, beside its name here and in the quick menu.
+// The detection's sample in its own on-card style, beside its name.
 export function exampleChip(t: Pick<ToggleSpec, "example">): string {
   return t.example
     ? `<span class="set-ex ${t.example.cls}">${escapeHtml(t.example.text)}</span>`

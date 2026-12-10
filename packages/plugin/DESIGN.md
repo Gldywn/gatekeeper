@@ -114,10 +114,20 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 - **Header**: the connection chip (database glyph, connection name, dialect, database; the
   database spelled out whenever it is known, never invented; no schema, since a proposal can
   target any), the server glyph, then the settings. Statuses sit on the left, settings on the
-  right. The glyphs carry a status dot and a popover with the detail; the header shows no
-  other check or read-only word. Each read-only layer's help is the same outline mark as the
-  legend's (`helpCircleIcon`, 15px, faint, brighter on hover, an amber focus ring), drawn rather
-  than a font "?" so it is centred whatever the system font.
+  right. At 540px or less, when the first row cannot hold the connection chip and the server
+  glyph, the chip's dialect tag hides if that alone keeps the glyph beside the chip (the name
+  keeps the dialect as its title); otherwise the tag stays and the glyph wraps (operator
+  decisions, 2026-12-09 and 2026-12-10). The gear opens
+  Settings itself, with no menu in between (operator decision, 2026-12-09); Settings already
+  holds every toggle the gear's old menu carried. The glyphs carry a status dot and a popover
+  with the detail, hung under its glyph with the pointer on it at every width, slid only as far
+  as the header's edges require, above the header rows it covers (operator decision,
+  2026-12-09). Both open on hover after 250ms, so a pointer only crossing a glyph leaves the rows
+  under it free, and at once on keyboard focus; once open they stay while hovered (operator
+  decision, 2026-12-09). The header shows no other check or read-only word. Each read-only
+  layer's help is the same outline mark as the legend's (`helpCircleIcon`, 15px, faint,
+  brighter on hover, an amber focus ring), drawn rather than a font "?" so it is centred
+  whatever the system font.
 - **Feature hints** (Auto mode, Schema access) share one shape: an icon with a pulsing dot
   while off, a popover on hover or keyboard focus with one direct action (filled to enable,
   tinted to disable), and the icon itself opening its Settings section.
@@ -126,12 +136,35 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   tinted, for Write; triangle, red, tinted, for Destructive), its name and tooltip "Access
   mode: <mode>". A click opens the modes under an "Access" eyebrow, the same items as Settings'
   Execution mode, and Double confirmation once a mode is armed. It is the header's only mode
-  control: the gear menu no longer carries one (operator decision, 2026-12-09). The items are
-  buttons: the arrows move between them, Enter or Space picks one, Escape closes onto the
-  button, and a raise opens the arm confirm, which hands the focus back to the button.
+  control (operator decision, 2026-12-09). The items are buttons: the arrows move between them,
+  Enter or Space picks one, Escape closes onto the button, and a raise opens the arm confirm,
+  which hands the focus back to the button. The menu
+  hangs 9px under the button with the popover pointer centred on it; its rows keep 2px apart,
+  as in Settings' Execution mode, so a hovered row's highlight never meets the selected one's;
+  Double confirmation keeps the menu's inset, with air above and below its divider.
+- **Access cue** (operator decision, 2026-12-09): while a request a human can decide now needs a
+  mode above the armed one, the access button wears a badge on its corner, the glyph of the
+  mode to arm in that mode's colour (Write's pencil on amber, Destructive's triangle on red). It
+  names the smallest mode that unblocks something, so it never points past what is needed; the
+  menu marks every mode a waiting query requires with the same glyph in the check's slot and
+  "Required by a pending query." (or "Required by 2 pending queries.") under its description.
+  The button keeps its name; its description, and the second line of its tooltip, says the
+  requirement as a blocker does: "Write mode is required to approve a pending query.", "...
+  2 pending queries.", "Destructive mode is required to approve a pending query.", or "Pending
+  queries require Write or Destructive mode." when both wait. An unknown statement never counts
+  (it needs a confirmation, not a mode), nor a blocked one (no mode approves it), nor anything
+  on a connection known to be unwritable. The cue leaves as soon as nothing waits above the
+  armed mode: armed, approved, declined, expired or withdrawn. A queue update patches it in
+  place, so an open menu, the focus and the badge's motion survive it.
 - **Armed chips**, after the server glyph: AUTO MODE, then the armed Write or Destructive chip to
   its right, each with an X that turns off only its own. Both can show at once; around 900px the
-  right cluster then wraps under them, accepted (operator decision, 2026-12-09).
+  right cluster then wraps under them, accepted (operator decision, 2026-12-09). At 540px or
+  less the chips keep the buttons' row: when side by side they would push the buttons onto a row
+  of their own, the armed mode's chip drops under AUTO MODE and both take the room left of the
+  buttons at one width, labels left and the X on the right edge; past that, the buttons wrap
+  under the chips. At 400px or less, if the server glyph still wraps, the chips share its row and
+  the buttons wrap under them. Nothing runs past the header's edge (operator decisions,
+  2026-12-09).
 - **Agents strip**: one line of chips (presence dot, tool icon, project, active or idle). No
   count of what waits: the Queue owns that. Chips that do not fit fold into "+N more", whose
   popover shows the same facts; the session task shows on hover in both.
@@ -154,6 +187,8 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 Container queries own the layout tiers, never a resize listener: `gk-inbox` (size, on
 `.inbox`) makes the panes take turns at 640px or less, the list or the item with "Back to the
 list". `.gk` itself gets no `container-type`: layout containment would trap the fixed overlays.
+One exception, measured on resize: whether hiding the connection chip's dialect tag keeps the
+server glyph beside it in a narrow header (operator decision, 2026-12-10).
 
 Layering and scrolling hold a few invariants a change can break:
 
@@ -280,7 +315,7 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
   runs around the SQL block at the brackets' width, radius and position, so its fill covers
   them cleanly as it passes.
 - The detection toggles (PII, client data) are display preferences for the
-  requests still to decide, applied live. Settings and its quick menu show each with a sample
+  requests still to decide, applied live. Settings shows each with a sample
   of what it surfaces, in that detection's own accent.
 
 **Running.** Once execution starts, Stop takes Approve's place, beside "Running" and the
@@ -338,7 +373,7 @@ The outcome comes first, then what was asked.
 Every overlay window (Settings, the export, the confirms, the database notice, the enlarged
 rows) is a modal dialog: `role="dialog"`, `aria-modal`, the visible elements beside it inert
 while open (`takeOver` in `src/modal.ts`), the focus inside, then back on the control that opened
-it, or on a fallback when that control is gone (the gear for Settings opened from its menu, the
+it, or on a fallback when that control is gone (the gear for Settings, the
 open tab for the notice, which opens on its own, and for the export). Every action in it is a real
 button, reachable by keyboard. The database notice opens on Continue and stays until one of its
 own buttons: Escape does not dismiss it. Their frame reads solid over the Inbox's veil: a dark
@@ -373,13 +408,14 @@ back to Enlarge. A new selection, a reset or the database notice puts the rows b
 
 **Confirms.** An arm confirm says what the mode lets you approve and opens on its action; a
 typed challenge (Destructive) opens on its input. With Auto mode on, one plain line under the
-text says it stays on, led by the bolt ("Auto mode stays on and still approves reads only."),
-never an alert box. The run confirm (the double confirmation) is titled by the
-operation ("Run this UPDATE?"), says what it does where in one sentence ("It changes rows of
-invoices on <db>, once, when you confirm."; an upsert "adds or changes rows of"), then shows the
-table matrix and the SQL, its button naming the operation ("Run UPDATE"). It opens on Cancel,
-so Enter twice from Approve never runs a write, and it closes itself when its request expires
-or goes away.
+text, led by the bolt, says who decides what ("Writes always wait for you. Auto mode only
+approves reads.", "Destructive statements always wait for you. Auto mode only approves reads.";
+operator decision, 2026-12-09), never an alert box. The run confirm (the double confirmation)
+is titled by the operation ("Run this UPDATE?"), says what it does where in one sentence ("It
+changes rows of invoices on <db>, once, when you confirm."; an upsert "adds or changes rows
+of"), then shows the table matrix and the SQL, its button naming the operation ("Run UPDATE").
+It opens on Cancel, so Enter twice from Approve never runs a write, and it closes itself when its
+request expires or goes away.
 
 Its SQL box is capped at 40vh and scrolls on its own, and blank lines kept inside a comment or a
 value can push the rest of a statement below it. While the box overflows (operator decision,
@@ -475,6 +511,9 @@ and never waits on an animation.
   an evaluation, the waiting mark. Two invitations also loop, the star's halo and the release
   arrow's nudge; add no other decorative loop or glow. A green dot holds still; data never
   pulses.
+- The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
+  again only for news (a new level, one more request waiting), never for a rebuild or a request
+  leaving. Under reduced motion it is a still badge from the start.
 - A layout tier change never retriggers an entrance.
 
 ## Anti-slop

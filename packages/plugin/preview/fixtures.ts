@@ -34,6 +34,8 @@ export const scenario = {
   broker: num("broker", 0),
   token: params.get("token"),
   name: params.get("name") ?? undefined,
+  // destructive or both: what waits above Read-only, instead of the default write.
+  need: params.get("need"),
   // The rows a host keeps before it stops reading, as a host on the reference executor does at
   // its cap: a longer result comes back cut, with no total. -1 runs every result whole.
   cut: num("cut", -1),
@@ -388,8 +390,22 @@ export function proposals(): Proposal[] {
       session: session(1),
     },
   ];
+  // The access button's cue: need=destructive swaps the default write for a DELETE, need=both
+  // adds the DELETE after it.
+  const purge = {
+    id: "req_d7c3a0b9e641",
+    sql: "DELETE FROM invoices WHERE status = 'draft' AND issued_at < '2026-01-01'",
+    intent: "delete last year's draft invoices",
+    createdAt: NOW - 5_000,
+    expiresAt: NOW + 4.9 * MIN,
+    sessionId: session(1).sessionId,
+    session: session(1),
+  };
+  const need = scenario.need;
+  if (need === "destructive") list[2] = purge;
+  if (need === "both") list.splice(3, 0, purge);
   return list
-    .slice(0, scenario.queue)
+    .slice(0, scenario.queue + (need === "both" ? 1 : 0))
     .map((p) => ({ ...p, leaseId: `lease_${p.id}`, leaseExpiresAt: NOW + 30_000 }));
 }
 
