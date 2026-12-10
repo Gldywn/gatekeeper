@@ -219,3 +219,40 @@ describe("status popover styles", () => {
     expect(opening(".ro-pop:focus-within")).toMatch(/visibility 0s;/);
   });
 });
+
+describe("fitHead", () => {
+  // The server glyph's row as the layout would give it: on the chip's row (top 10) when it fits,
+  // on the next (top 50) when not; hiding the tag frees `freed` pixels.
+  function head(room: number, need: number, freed: number) {
+    const attrs = new Set<string>();
+    const bar = {
+      hasAttribute: (a: string) => attrs.has(a),
+      setAttribute: (a: string) => attrs.add(a),
+      removeAttribute: (a: string) => attrs.delete(a),
+    };
+    const chip = {
+      getBoundingClientRect: () => ({ bottom: 40 }),
+      querySelector: () => ({}),
+    };
+    const glyph = {
+      getBoundingClientRect: () => ({
+        top: need - (attrs.has("data-tight") ? freed : 0) <= room ? 10 : 50,
+      }),
+    };
+    const parts: Record<string, unknown> = {
+      ".bar": bar,
+      "#conn": chip,
+      "#agentLink .ag-ico": glyph,
+    };
+    const app = Object.create(Gatekeeper.prototype);
+    app.root = { querySelector: (s: string) => parts[s] ?? null };
+    (app as { fitHead(): void }).fitHead();
+    return attrs.has("data-tight");
+  }
+
+  it("hides the dialect tag only when that alone keeps the glyph beside the chip", () => {
+    expect(head(400, 380, 90)).toBe(false); // fits as it is
+    expect(head(400, 450, 90)).toBe(true); // fits once the tag is gone
+    expect(head(400, 520, 90)).toBe(false); // too long either way: the tag stays
+  });
+});

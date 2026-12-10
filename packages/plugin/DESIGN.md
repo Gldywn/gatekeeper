@@ -111,9 +111,10 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 - **Header**: the connection chip (database glyph, connection name, dialect, database; the
   database spelled out whenever it is known, never invented; no schema, since a proposal can
   target any), the server glyph, then the settings. Statuses sit on the left, settings on the
-  right. At 540px or less the server glyph stays beside the connection chip: short of room, the
-  chip's dialect tag gives way first (the connection name keeps the dialect as its title), then
-  the database name shortens with an ellipsis (operator decision, 2026-12-09). The gear opens
+  right. At 540px or less, when the first row cannot hold the connection chip and the server
+  glyph, the chip's dialect tag hides if that alone keeps the glyph beside the chip (the name
+  keeps the dialect as its title); otherwise the tag stays and the glyph wraps (operator
+  decisions, 2026-12-09 and 2026-12-10). The gear opens
   Settings itself, with no menu in between (operator decision, 2026-12-09); Settings already
   holds every toggle the gear's old menu carried. The glyphs carry a status dot and a popover
   with the detail, hung under its glyph with the pointer on it at every width, slid only as far
@@ -158,7 +159,9 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   less the chips keep the buttons' row: when side by side they would push the buttons onto a row
   of their own, the armed mode's chip drops under AUTO MODE and both take the room left of the
   buttons at one width, labels left and the X on the right edge; past that, the buttons wrap
-  under the chips. Nothing runs past the header's edge (operator decisions, 2026-12-09).
+  under the chips. At 400px or less, if the server glyph still wraps, the chips share its row and
+  the buttons wrap under them. Nothing runs past the header's edge (operator decisions,
+  2026-12-09).
 - **Agents strip**: one line of chips (presence dot, tool icon, project, active or idle). No
   count of what waits: the Queue owns that. Chips that do not fit fold into "+N more", whose
   popover shows the same facts; the session task shows on hover in both.
@@ -181,6 +184,8 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 Container queries own the layout tiers, never a resize listener: `gk-inbox` (size, on
 `.inbox`) makes the panes take turns at 640px or less, the list or the item with "Back to the
 list". `.gk` itself gets no `container-type`: layout containment would trap the fixed overlays.
+One exception, measured on resize: whether hiding the connection chip's dialect tag keeps the
+server glyph beside it in a narrow header (operator decision, 2026-12-10).
 
 Layering and scrolling hold a few invariants a change can break:
 

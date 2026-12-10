@@ -369,6 +369,7 @@ export class Gatekeeper {
   private breatheLoop?: Loop;
   private prevCardIds = new Set<string>();
   private stripObserver?: ResizeObserver;
+  private headObserver?: ResizeObserver;
   private overlayScrolls: (() => void)[] = [];
   private noticeRelease: (() => void) | undefined;
   // Agents the roster shows as there, and whether one is active, for the empty right pane.
@@ -1266,6 +1267,7 @@ export class Gatekeeper {
       this.connHtml = chip;
       this.statusHtml = "";
       this.layersHtml = "";
+      this.fitHead();
     }
     const engine = dbDisplayName(this.conn?.databaseType ?? "");
     el.querySelector(".chip-db")?.setAttribute("aria-label", dbLinkLabel(this.dbCheck(), engine));
@@ -1552,13 +1554,11 @@ export class Gatekeeper {
     return `
   <header class="bar">
     <span class="hive-wrap" aria-hidden="true"><span class="hive"></span></span>
-    <span class="bar-head">
     <span class="conn-chip" id="conn"></span>
     <span class="agent-link" id="agentLink">
       <span class="ag-ico" tabindex="0" role="img" aria-describedby="agentPop">${botIcon}${botOffIcon}</span>
       <span class="ro-pop ag-pop" id="agentPop" role="tooltip"><div class="ro-pop-head" aria-hidden="true">Gatekeeper server</div><div class="ag-slot"></div></span>
       <span class="sr-only" id="agentLive" aria-live="polite"></span>
-    </span>
     </span>
     <span class="bar-tail">
     <span class="armed" id="armed"></span>
@@ -1614,6 +1614,7 @@ export class Gatekeeper {
     this.rosterSig = "";
     this.resetInbox();
     this.stripObserver?.disconnect();
+    this.headObserver?.disconnect();
     this.releaseShell();
     this.root.innerHTML = `
       <div class="gk">
@@ -1670,6 +1671,8 @@ export class Gatekeeper {
     // Remeasured on width changes, so the chips that fit follow the tab's size.
     this.stripObserver = new ResizeObserver(() => this.layoutStrip());
     this.stripObserver.observe(strip);
+    this.headObserver = new ResizeObserver(() => this.fitHead());
+    this.headObserver.observe(this.root.querySelector<HTMLElement>(".bar")!);
     this.overlayScrolls = [...this.root.querySelectorAll<HTMLElement>(".ov-rail")].map((rail) =>
       overlayScroll(rail.nextElementSibling as HTMLElement, rail),
     );
@@ -2172,6 +2175,27 @@ export class Gatekeeper {
     pop.hidden = !open;
     more?.setAttribute("aria-expanded", String(open));
     return true;
+  }
+
+  // In a narrow tab the server glyph stays beside the connection chip when hiding the chip's
+  // dialect tag alone makes room for it; otherwise the tag stays and the glyph wraps as before.
+  // No container query can tell, so it is measured: the exception DESIGN.md records (Shell).
+  private fitHead(): void {
+    const bar = this.root.querySelector<HTMLElement>(".bar");
+    const chip = this.root.querySelector<HTMLElement>("#conn");
+    const glyph = this.root.querySelector<HTMLElement>("#agentLink .ag-ico");
+    if (!bar || !chip || !glyph) {
+      return;
+    }
+    bar.removeAttribute("data-tight");
+    const dropped = () => glyph.getBoundingClientRect().top >= chip.getBoundingClientRect().bottom;
+    if (!chip.querySelector(".badge") || !dropped()) {
+      return;
+    }
+    bar.setAttribute("data-tight", "");
+    if (dropped()) {
+      bar.removeAttribute("data-tight");
+    }
   }
 
   // Hides the chips past the strip's end and counts them on "+N more", which stays visible
