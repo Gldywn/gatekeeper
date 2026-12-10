@@ -198,6 +198,7 @@ GROUP BY month`,
   rtl: "INSERT INTO payments (payer, payee, amount_eur) VALUES ('אלף', 'בית', 100)",
   // A lone CR inside a -- comment: MySQL and SQLite read the comment on to the LF.
   crComment: "UPDATE customers SET name = 'Ana' -- set by hand\r, phone = NULL WHERE id = 42",
+  crPlain: "UPDATE customers SET name = 'O\\'Brien' -- set by hand\r, phone = NULL WHERE id = 42",
 };
 
 // eol=crlf or eol=cr sends every statement with that line ending, as an agent on Windows may.
@@ -383,7 +384,8 @@ export function proposals(): Proposal[] {
     },
     // queue=9 to 13 add a construct per engine that only its own lexing reads (engine=mysql for
     // the # comment, engine=sqlserver for the brackets), then two right-to-left values; queue=14
-    // a lone CR inside a comment (engine=mysql or sqlite).
+    // a lone CR inside a comment (engine=mysql or sqlite), queue=15 the same where a backslash-quote
+    // refuses the cut (engine=mysql).
     ...(
       [
         ["req_c4e1a7d93b20", SQL.dollarRead, "read a note written with an apostrophe"],
@@ -392,6 +394,7 @@ export function proposals(): Proposal[] {
         ["req_f6a0d2e8c935", SQL.bracketWrite, "flag the customer and clear the phone"],
         ["req_a7c3e9b1d058", SQL.rtl, "record the transfer"],
         ["req_b3d7f1a9c062", SQL.crComment, "rename the customer, by hand"],
+        ["req_c9e2a4f7b183", SQL.crPlain, "rename the customer, by hand, with a quote"],
       ] as const
     ).map(([id, sql, intent], k) => ({
       id,
