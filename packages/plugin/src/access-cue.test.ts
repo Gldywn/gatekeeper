@@ -223,8 +223,8 @@ describe("status popover styles", () => {
 describe("fitHead", () => {
   // The server glyph's row as the layout would give it: on the chip's row (top 10) when it fits,
   // on the next (top 50) when not; hiding the tag frees `freed` pixels.
-  function head(room: number, need: number, freed: number) {
-    const attrs = new Set<string>();
+  function head(room: number, need: number, freed: number, wasTight = false) {
+    const attrs = new Set<string>(wasTight ? ["data-tight"] : []);
     const bar = {
       hasAttribute: (a: string) => attrs.has(a),
       setAttribute: (a: string) => attrs.add(a),
@@ -252,6 +252,7 @@ describe("fitHead", () => {
 
   it("hides the dialect tag only when that alone keeps the glyph beside the chip", () => {
     expect(head(400, 380, 90)).toBe(false); // fits as it is
+    expect(head(400, 380, 90, true)).toBe(false); // a tag hidden before comes back once it fits
     expect(head(400, 450, 90)).toBe(true); // fits once the tag is gone
     expect(head(400, 520, 90)).toBe(false); // too long either way: the tag stays
   });
