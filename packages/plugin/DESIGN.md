@@ -435,7 +435,7 @@ markers are for reading only: Copy SQL and the JSON export carry the statement e
 hidden characters included, the JSON writing each as its `\u` escape (operator decisions,
 2026-12-07). A lone CR the cut places inside a comment shows as `[U+000D]`, without a break: MySQL and
 SQLite read the comment on past it, and a break would draw its tail as a line that runs. Where no
-cut holds on MySQL, MariaDB or SQLite, every lone CR shows so: none ends anything there. Elsewhere
+cut holds on MySQL, MariaDB or SQLite, every lone CR shows so: none ends a line comment there. Elsewhere
 the break stays, as a CR may end a comment (operator
 decision, 2026-12-10).
 
