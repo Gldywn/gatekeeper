@@ -156,7 +156,7 @@ coloured neither as a value nor as a marked name. Each token holding a character
 value, a quoted or bare name, a comment) is drawn as its own left-to-right run, in the SQL block
 and in the one-line title alike, so right-to-left letters cannot reorder the tokens around it.
 Copy SQL and the exports get no direction mark. A lone carriage return the cut places inside a
-comment shows as its `[U+000D]` marker, without a line break: MySQL and SQLite read the comment on
+comment shows as its `[U+000D]` marker, without a line break: MySQL, MariaDB and SQLite read the comment on
 past it, so a break would draw its tail as a line that runs. Where no cut holds on those engines,
 every lone carriage return shows as its marker. Copy SQL carries the statement exactly as it runs. So does the JSON
 export once parsed, each hidden character written as its `\u` escape so the file shows none. A
@@ -177,7 +177,7 @@ legend still names it. A carriage return alone can show as a line break on an en
 Gatekeeper does not know, which may read it inside a comment. Such statements are always shown
 unread. The
 one-line title of a decided request with no intent flattens the SQL's line breaks. Its SQL block
-keeps them. None of these changes how the statement is classified, and Copy SQL hands over the
+keeps them, but for a lone CR shown as its marker. None of these changes how the statement is classified, and Copy SQL hands over the
 real text.
 
 Known limit: session settings. In the Beekeeper plugin, approved statements run on Beekeeper's
