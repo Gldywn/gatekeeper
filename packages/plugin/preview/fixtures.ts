@@ -34,6 +34,9 @@ export const scenario = {
   broker: num("broker", 0),
   token: params.get("token"),
   name: params.get("name") ?? undefined,
+  // The rows a host keeps before it stops reading, as a host on the reference executor does at
+  // its cap: a longer result comes back cut, with no total. -1 runs every result whole.
+  cut: num("cut", -1),
 };
 
 export const PAIRING_CODE = "482913";
@@ -199,6 +202,11 @@ GROUP BY month`,
   // A lone CR inside a -- comment: MySQL and SQLite read the comment on to the LF.
   crComment: "UPDATE customers SET name = 'Ana' -- set by hand\r, phone = NULL WHERE id = 42",
   crPlain: "UPDATE customers SET name = 'O\\'Brien' -- set by hand\r, phone = NULL WHERE id = 42",
+  // Blank lines inside a comment are part of it and kept, so they push the WHERE below a capped
+  // box.
+  padded: `UPDATE invoices SET status = 'void'
+/* duplicates found by the nightly check${"\n".repeat(40)}*/
+WHERE invoice_number IN ('INV-2610-1040', 'INV-2610-1047')`,
 };
 
 // eol=crlf or eol=cr sends every statement with that line ending, as an agent on Windows may.
@@ -382,9 +390,19 @@ export function proposals(): Proposal[] {
       sessionId: session(0).sessionId,
       session: session(0),
     },
-    // queue=9 to 13 add a construct per engine that only its own lexing reads (engine=mysql for
-    // the # comment, engine=sqlserver for the brackets), then two right-to-left values; queue=14
-    // a lone CR inside a comment (engine=mysql or sqlite), queue=15 the same where a backslash-quote
+    // queue=9 adds a write whose comment holds enough blank lines to overflow a capped box.
+    {
+      id: "req_c4e9a2d7f816",
+      sql: SQL.padded,
+      intent: "void the duplicate invoices",
+      createdAt: NOW - 100,
+      expiresAt: NOW + 4.9 * MIN,
+      sessionId: session(1).sessionId,
+      session: session(1),
+    },
+    // queue=10 to 14 add a construct per engine that only its own lexing reads (engine=mysql for
+    // the # comment, engine=sqlserver for the brackets), then two right-to-left values; queue=15
+    // a lone CR inside a comment (engine=mysql or sqlite), queue=16 the same where a backslash-quote
     // refuses the cut (engine=mysql).
     ...(
       [
@@ -400,7 +418,7 @@ export function proposals(): Proposal[] {
       id,
       sql,
       intent,
-      createdAt: NOW - 200 + k * 10,
+      createdAt: NOW - 90 + k * 10,
       expiresAt: NOW + 4.9 * MIN,
       sessionId: session(1).sessionId,
       session: session(1),

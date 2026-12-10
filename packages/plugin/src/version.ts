@@ -18,6 +18,19 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+// The compatibility window (docs/ARCHITECTURE.md, Compatibility): same major, minors at most
+// one apart. Outside it the pair is unsupported; inside it a gap is only news.
+function compatible(a: string, b: string): boolean {
+  const x = TRIPLE.exec(a);
+  const y = TRIPLE.exec(b);
+  return (
+    x !== null &&
+    y !== null &&
+    Number(x[1]) === Number(y[1]) &&
+    Math.abs(Number(x[2]) - Number(y[2])) <= 1
+  );
+}
+
 const field = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 && value.length <= 200 ? value : undefined;
 
@@ -64,7 +77,8 @@ export type VersionRow =
   | { kind: "plain"; version: string }
   | { kind: "dev"; sha?: string; branch?: string }
   | { kind: "unknown" }
-  // warn: below the other side (amber); info: only a newer release is out (neutral).
+  // warn: below the other side and outside its window (amber); info: a newer version is out,
+  // from a release or from the other side inside the window (neutral).
   | { kind: "behind"; version: string; tone: "warn"; peer: string }
   | { kind: "behind"; version: string; tone: "info"; latest: string };
 
@@ -81,12 +95,21 @@ export interface VersionStatus {
   dock: VersionDock;
 }
 
+// The highest of the versions given, null when none is.
+function newest(...versions: (string | null)[]): string | null {
+  return versions.reduce<string | null>(
+    (top, v) => (v !== null && (top === null || compareVersions(v, top) > 0) ? v : top),
+    null,
+  );
+}
+
 function row(own: string, peer: string | null, latest: string | null): VersionRow {
-  if (peer !== null && compareVersions(own, peer) < 0) {
+  if (peer !== null && compareVersions(own, peer) < 0 && !compatible(own, peer)) {
     return { kind: "behind", version: own, tone: "warn", peer };
   }
-  if (latest !== null && compareVersions(own, latest) < 0) {
-    return { kind: "behind", version: own, tone: "info", latest };
+  const ahead = newest(peer, latest);
+  if (ahead !== null && compareVersions(own, ahead) < 0) {
+    return { kind: "behind", version: own, tone: "info", latest: ahead };
   }
   // With neither side known, nothing was compared: show the version without a verdict.
   if (peer === null && latest === null) return { kind: "plain", version: own };
@@ -94,7 +117,7 @@ function row(own: string, peer: string | null, latest: string | null): VersionRo
 }
 
 // A dev side makes nothing comparable, so no advice at all. A mismatch outranks a newer
-// release, which is only news while both sides agree.
+// version, which is only news while both sides sit inside each other's window.
 export function versionStatus(
   plugin: BuildIdentity,
   server: BuildIdentity | null,
@@ -113,11 +136,14 @@ export function versionStatus(
   const serverRow = server
     ? row(server.version, plugin.version, latest)
     : { kind: "unknown" as const };
-  const behind = (tone: "warn" | "info") =>
-    [pluginRow, serverRow].some((r) => r.kind === "behind" && r.tone === tone);
+  const rows = [pluginRow, serverRow];
+  // The corner offers what the rows offer, so the two never disagree.
+  const offered = newest(
+    ...rows.map((r) => (r.kind === "behind" && r.tone === "info" ? r.latest : null)),
+  );
   let dock: VersionDock = { kind: "ok", version: plugin.version };
-  if (behind("warn")) dock = { kind: "mismatch" };
-  else if (behind("info") && latest !== null) dock = { kind: "update", latest };
+  if (rows.some((r) => r.kind === "behind" && r.tone === "warn")) dock = { kind: "mismatch" };
+  else if (offered !== null) dock = { kind: "update", latest: offered };
   else if (serverRow.kind === "unknown") dock = { kind: "unknown" };
   return { plugin: pluginRow, server: serverRow, dock };
 }

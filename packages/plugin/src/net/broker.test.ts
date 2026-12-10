@@ -1,5 +1,8 @@
+import { PLUGIN_REQUEST_HEADERS } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { host } from "#host";
+import pluginPackage from "../../package.json";
+import { compareVersions } from "../version";
 import { BrokerClient, evaluationFailure } from "./broker";
 import { connectionScopeKey } from "./scope";
 
@@ -148,6 +151,56 @@ describe("exchanging a pairing code", () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     const outcome = await client().exchange("418302");
     expect(outcome.ok).toBe(false);
+  });
+});
+
+describe("a host that needs no pairing", () => {
+  const unpaired = (open = vi.fn()) =>
+    new BrokerClient({
+      baseUrl: URL,
+      tokenKey: KEY,
+      storage: host.storage,
+      open,
+      delivered: vi.fn(),
+      renewed: vi.fn(),
+      pairing: "none",
+    });
+  const pairingHeaders = () =>
+    fetchMock.mock.calls.map(([, init]) => init?.headers?.["X-Gatekeeper-Pairing"]);
+
+  it("says so on every authenticated request, the lease call included", async () => {
+    const c = unpaired();
+    await c.setToken("secret");
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
+    await c.pending("app");
+    await c.sessions("app");
+    await c.touchSchema();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(pairingHeaders()).toEqual(["none", "none", "none", "none"]);
+  });
+
+  it("a host that pairs by code never sends it", async () => {
+    const c = client();
+    await c.setToken("secret");
+    fetchMock
+      .mockResolvedValueOnce(granted())
+      .mockResolvedValue({ ok: true, status: 204, headers: new Headers() });
+    await c.pending("app");
+    await c.sessions("app");
+    expect(pairingHeaders()).toEqual([undefined, undefined, undefined]);
+  });
+
+  // A host that declares none and then paired by code would keep the broker minting codes.
+  it("never pairs by code: no exchange, no token, no pairing page", async () => {
+    const open = vi.fn();
+    const c = unpaired(open);
+    expect(await c.exchange("418302")).toEqual({ ok: false, error: "Pairing failed." });
+    await c.openPairingPage();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(encStore.get(KEY)).toBeUndefined();
   });
 });
 
@@ -553,5 +606,133 @@ describe("the host lease", () => {
       approval,
       access: "read",
     });
+  });
+});
+
+describe("request headers", () => {
+  // Every route answered as the client expects, so each call reaches the network.
+  const answers: Record<string, unknown> = {
+    "/host/lease": { held: true, generation: 7, expiresAt: 0 },
+    "/pair/exchange": { token: "cap-tok" },
+    "/inflight": { inflight: [] },
+    "/sessions": { sessions: [] },
+    "/activity": { activity: [], more: false },
+    "/results/req_0123456789ab": { payload: "c2VhbGVk" },
+    "/lease/renew": { leaseExpiresAt: 99 },
+    "/executing": { ok: true, attemptId: "attempt_000000000001", leaseExpiresAt: 99 },
+    "/evaluate/check": { status: "valid" },
+  };
+
+  it("sends only the headers every server in the window allows", async () => {
+    const names = new Set<string>();
+    const routes: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const { pathname } = new globalThis.URL(url);
+      routes.push(`${init?.method ?? "GET"} ${pathname}`);
+      for (const name of new Headers(init?.headers).keys()) names.add(name);
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => answers[pathname] ?? { ok: true },
+      };
+    });
+    const c = client();
+    const scope = "gatekeeper_test";
+    const snapshot = {
+      connectionName: scope,
+      databaseType: "postgresql",
+      databaseName: "gatekeeper_test",
+      schema: "public",
+      readOnly: false,
+      mode: "read" as const,
+    };
+    // In call order, as the app starts: the connection is remembered, then the lease pending()
+    // takes posts it, then the later calls post as holder.
+    const drive: Record<string, () => Promise<unknown>> = {
+      probe: () => c.probe(),
+      exchange: () => c.exchange("418302"),
+      postConnection: () => c.postConnection(snapshot),
+      pending: () => c.pending(scope, ["req_0123456789ab"]),
+      inflight: () => c.inflight(scope),
+      sessions: () => c.sessions(scope),
+      activity: () => c.activity(scope, { decidedAt: 1, id: "req_0123456789ab" }, 10),
+      resultArchive: () => c.resultArchive("req_0123456789ab", scope),
+      renew: () => c.renew("req-1", "lease-1"),
+      executing: () =>
+        c.executing("req-1", "lease-1", { source: "human" }, undefined, undefined, "read"),
+      withdrawExecution: () => c.withdrawExecution("req-1", "lease-1", "attempt_000000000001"),
+      evaluate: () =>
+        c.evaluate("req-1", "lease-1", scope, "key", {} as never, new AbortController().signal, {
+          config: {} as never,
+          cutoffs: {} as never,
+          builtIn: true,
+        }),
+      checkEvaluator: () => c.checkEvaluator({} as never, "key"),
+      result: () => c.result("req-1", "lease-1", { status: "rejected" }),
+      postSchema: () => c.postSchema({ connectionName: scope, scope, access: true } as never, 7),
+      touchSchema: () => c.touchSchema(),
+    };
+    for (const call of Object.values(drive)) await call();
+    await c.postConnection(snapshot);
+    // Once from the lease, before the first poll, and once as holder.
+    const leased = routes.indexOf("POST /host/lease");
+    expect(routes.slice(leased, leased + 3)).toEqual([
+      "POST /host/lease",
+      "POST /connection",
+      "GET /pending",
+    ]);
+    expect(routes.filter((r) => r === "POST /connection")).toHaveLength(2);
+
+    // Token storage and the pairing page's browser window send nothing to the broker; the
+    // private helpers are reached through the calls above.
+    const noRequest = ["loadToken", "paired", "setToken", "clearToken", "openPairingPage"];
+    const internal = ["identity", "lease", "holder", "read", "request", "connHeader"];
+    expect(
+      Object.getOwnPropertyNames(BrokerClient.prototype)
+        .filter((name) => name !== "constructor")
+        .sort(),
+      "Drive every new BrokerClient method here, or list it as sending nothing to the broker.",
+    ).toEqual([...Object.keys(drive), ...noRequest, ...internal].sort());
+    expect([...new Set(routes)].sort()).toEqual([
+      "GET /activity",
+      "GET /inflight",
+      "GET /pair/status",
+      "GET /pending",
+      "GET /results/req_0123456789ab",
+      "GET /sessions",
+      "POST /connection",
+      "POST /evaluate",
+      "POST /evaluate/check",
+      "POST /executing",
+      "POST /execution/withdraw",
+      "POST /host/lease",
+      "POST /lease/renew",
+      "POST /pair/exchange",
+      "POST /result",
+      "POST /schema",
+      "POST /schema/touch",
+    ]);
+    expect(
+      [...names].sort(),
+      "A new request header breaks an older server's CORS preflight. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).",
+    ).toEqual(
+      Object.keys(PLUGIN_REQUEST_HEADERS)
+        .map((name) => name.toLowerCase())
+        .sort(),
+    );
+  });
+
+  it("sends no header a server the next release must reach does not allow", () => {
+    // package.json holds the last release; the plugin switches to a staged header only in a
+    // minor, so the next plugin must reach every server from the first patch of that minor on.
+    const [major, minor] = pluginPackage.version.split(".");
+    const oldest = `${major}.${minor}.0`;
+    for (const [name, since] of Object.entries(PLUGIN_REQUEST_HEADERS)) {
+      expect(
+        compareVersions(since, oldest),
+        `${name} was first allowed by server ${since}, newer than ${oldest}. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).`,
+      ).toBeLessThanOrEqual(0);
+    }
   });
 });

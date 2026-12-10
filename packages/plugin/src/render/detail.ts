@@ -227,9 +227,11 @@ function resultHtml(
   }
   const line = `<p class="dt-fact">${head}${parts.length ? `, ${parts.join(" and ")}` : ""}.</p>`;
   const rows = r?.rows.length ?? 0;
+  // The host stopped reading at its cap: its rows are all there is, even none.
+  const cutByHost = r?.truncated === true && r.rowCount === null;
   // Rows that should be there: a count above zero, or a read whose count was never recorded. A
   // known zero and a write's empty result have nothing missing.
-  const owed = Boolean(r?.rowCount) || (r?.rowCount == null && cls === "read");
+  const owed = !cutByHost && (Boolean(r?.rowCount) || (r?.rowCount == null && cls === "read"));
   // Whatever kept them from showing (decided before rows were kept, a key this Beekeeper no
   // longer has, a failed read), one sentence: the reader can do nothing different about any.
   // A Beekeeper without Web Crypto is the exception, which updating it fixes.
@@ -241,8 +243,9 @@ function resultHtml(
         ? `<p class="dt-fact dt-quiet">${canEncrypt() ? "These rows are not available." : NO_ENCRYPTION}</p>`
         : "";
   // The kept result is what the agent was sent, so a cut says how many rows that was.
-  const cap =
-    rows && r?.truncated
+  const cap = cutByHost
+    ? `<p class="dt-fact dt-quiet">${rows ? `Only the first ${formatCount(rows)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
+    : rows && r?.truncated
       ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(rows)} rows were sent to the agent to avoid context pollution.</p>`
       : "";
   return `<div class="dt-result">${line}${body}${cap}</div>`;

@@ -16,6 +16,8 @@
       .g-pane, .g-pane-detail { height: auto; }
       .g-pane .pane-body, .g-pane-detail .pane-body { overflow: visible; }
       .g-detail { display: grid; grid-template-columns: 240px minmax(0, 760px); gap: 16px; align-items: start; margin-bottom: 18px; }
+      /* In the narrow frame (frame.html?page=gallery) the label goes above, so the state keeps the tab's width. */
+      @media (max-width: 600px) { .g-detail { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
     </style>
   </head>
   <body>

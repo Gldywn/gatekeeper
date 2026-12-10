@@ -1,5 +1,7 @@
 import { escapeHtml, escapeName, withSqlKeywords } from "../html";
+import { alertTriangleIcon, chevronDown } from "../icons";
 import { takeOver } from "../modal";
+import { boxState, overflowCue } from "../overflow-cue";
 import { engineFor } from "../sql/engine";
 import type { SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
@@ -65,10 +67,19 @@ export function confirmHtml(spec: ConfirmSpec): string {
     : "";
   // The same SQL block as the queue card, down to the corner frame and the copy button:
   // the last thing a human reads before a write must not be a different rendering of it.
-  const sql = spec.sql
+  const block = spec.sql
     ? sqlBlockHtml(spec.sql, Boolean(spec.verbatim), spec.databaseType, spec.schema, {
         pre: `sql confirm-sql${spec.verbatim ? " verbatim" : ""}`,
       })
+    : "";
+  // Only a parsed statement's box is capped; the frame carries its overflow cue (overflow-cue.ts).
+  const capped = Boolean(block) && !spec.verbatim;
+  const sql = capped
+    ? `<div class="sql-frame" data-sql-frame>${block}<span class="sql-more" aria-hidden="true">${chevronDown}More below</span></div>`
+    : block;
+  // Why Run waits, beside it, so its release moves no button. Shown by ConfirmModal.hold.
+  const held = capped
+    ? `<p class="nb-msg confirm-gate" id="confirmGate" hidden>${alertTriangleIcon}<span>Scroll to the end of the statement to run it.</span></p>`
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";
@@ -81,9 +92,11 @@ export function confirmHtml(spec: ConfirmSpec): string {
         ${spec.autoNotice ? `<p class="confirm-auto">${autoIcon}<span>${escapeHtml(spec.autoNotice)}</span></p>` : ""}
         ${legend}${sql}
         ${challenge}
-        <div class="confirm-actions">
-          <button class="confirm-cancel" type="button" data-confirm-cancel>${escapeHtml(spec.cancelLabel ?? "Cancel")}</button>
-          <button class="confirm-go ${spec.tone}" type="button" data-confirm-go${locked}>${escapeHtml(spec.confirmLabel)}</button>
+        <div class="confirm-actions">${held}
+          <span class="confirm-buttons">
+            <button class="confirm-cancel" type="button" data-confirm-cancel>${escapeHtml(spec.cancelLabel ?? "Cancel")}</button>
+            <button class="confirm-go ${spec.tone}" type="button" data-confirm-go${locked}>${escapeHtml(spec.confirmLabel)}</button>
+          </span>
         </div>
       </div>`;
 }
@@ -94,6 +107,8 @@ export class ConfirmModal {
   private readonly root: HTMLElement;
   private spec: ConfirmSpec | null = null;
   private release: (() => void) | undefined;
+  private uncue: (() => void) | undefined;
+  private held = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -122,7 +137,7 @@ export class ConfirmModal {
       }
       const go = this.panel()?.querySelector<HTMLButtonElement>("[data-confirm-go]");
       if (go) {
-        go.disabled = !challengeMet(input.value, this.spec.challenge.expected);
+        go.disabled = this.held || !challengeMet(input.value, this.spec.challenge.expected);
       }
     });
     root.addEventListener("keydown", (e) => {
@@ -157,6 +172,21 @@ export class ConfirmModal {
     this.release ??= takeOver(panel);
     panel.innerHTML = confirmHtml(spec);
     panel.hidden = false;
+    // Measured once shown: a hidden box has no height to overflow.
+    const box = panel.querySelector<HTMLElement>("[data-sql-frame] > pre");
+    const frame = box?.parentElement;
+    if (box && frame) {
+      // Run waits until the end of an overflowing statement has been in view once (operator
+      // decision). A box with no size yet waits too, until the cue can measure it.
+      if (!spec.challenge && (boxState(box)?.pending ?? true)) this.hold(panel, true);
+      this.uncue = overflowCue(frame, box, () => this.hold(panel, false));
+    }
+    // While Run waits, the reading starts in the box, where the arrows and End scroll at once; a
+    // box not measured yet is no tab stop, so the focus goes where a fitting statement's does.
+    if (this.held && box?.tabIndex === 0) {
+      box.focus();
+      return;
+    }
     // A run confirm opens on Cancel: Enter pressed twice from Approve must not run the write.
     // A statement no parser read opens on the dialog, at its top: focusing a button under a long
     // statement would scroll its start out of view before anyone read it.
@@ -192,7 +222,7 @@ export class ConfirmModal {
 
   private confirm(): void {
     const spec = this.spec;
-    if (!spec) {
+    if (!spec || this.held) {
       return;
     }
     if (spec.challenge) {
@@ -205,8 +235,29 @@ export class ConfirmModal {
     spec.onConfirm();
   }
 
+  // The note says why Run waits, to the eye beside it and to a reader on Run and the box.
+  private hold(panel: HTMLElement, on: boolean): void {
+    if (on === this.held) return;
+    this.held = on;
+    const go = panel.querySelector<HTMLButtonElement>("[data-confirm-go]");
+    const note = panel.querySelector<HTMLElement>("#confirmGate");
+    if (go) go.disabled = on;
+    // Released, the note keeps its room, so no button moves however the row wrapped.
+    if (note) {
+      note.hidden = false;
+      note.style.visibility = on ? "" : "hidden";
+    }
+    for (const el of [go, panel.querySelector<HTMLElement>("[data-sql-frame] > pre")]) {
+      if (on) el?.setAttribute("aria-describedby", "confirmGate");
+      else el?.removeAttribute("aria-describedby");
+    }
+  }
+
   private teardown(): void {
     this.spec = null;
+    this.held = false;
+    this.uncue?.();
+    this.uncue = undefined;
     const panel = this.panel();
     if (panel) {
       panel.hidden = true;

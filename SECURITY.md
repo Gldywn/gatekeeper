@@ -366,7 +366,9 @@ page mints a code. Gatekeeper assumes a single-user machine where no other progr
 port first and no other OS user reads the page while the plugin is not connected.
 
 Only a host that pairs by code withholds the code. A host that needs no pairing says so on its
-requests (`X-Gatekeeper-Pairing: none`): it counts as paired for the agent-facing tools, but
+requests (`X-Gatekeeper-Pairing: none`). The host's own code sets this when it creates its broker
+client: nothing the client stores or receives turns it on, and a client set this way refuses to
+pair by code or open the pairing page. Such a host counts as paired for the agent-facing tools, but
 while it is the only host connected a request to the page can mint a code, under the same
 single use, attempt cap, guess budget and CORS rule. Two hosts that both pair by code cannot
 both pair at once: the second gets no code while the first is open. Presence is counted on the
@@ -401,8 +403,9 @@ reach, and every tool answers `ISOLATED`.
   size (8 MiB, counted in UTF-8 bytes over the whole result), so a bulk read never floods the
   agent context or the LLM provider, and never overruns the broker body limit with the sealed
   copy that rides beside it. The agent still learns the shape: the result carries `truncated`
-  and the true `rowCount`, and the human sees the cap under the result grid. The history keeps
-  exactly this capped result, never more.
+  and the true `rowCount`, and the human sees the cap under the result grid. When the host
+  stopped reading at its own cap, no one knows the total: `rowCount` is absent, never the
+  length of the rows sent. The history keeps exactly this capped result, never more.
 - **Local store.** Proposals live in a SQLite database under `~/.gatekeeper` (`0700`). That
   database holds proposal SQL, intent and engine errors in clear, which can contain personal
   data. It also holds approved results twice:
@@ -464,7 +467,13 @@ reach, and every tool answers `ISOLATED`.
   connection scoping) does show the raw SQL, because it is the operator's own review view.
   Its Markdown, CSV, and JSON exports carry the SQL with trojan-source guards applied (markers
   in Markdown and CSV, `\u` escapes in JSON), the CSV with formula-injection guards too, and
-  never include result rows.
+  never include result rows. In Markdown, the trail export and Copy as Markdown on a result,
+  every text an agent or the database wrote is escaped (`mdText` in `packages/plugin/src/markdown.ts`)
+  so that, in CommonMark and GFM, it adds no line, block, table cell, raw HTML, explicit link or
+  image, and the SQL sits in a fence longer than any backtick run inside it. The guarantee covers
+  CommonMark and GFM syntax, not a viewer's own extensions. A GFM viewer may still show a bare URL
+  or email address in that text as a link. A URL link is built from the escaped text: a `~` in the
+  URL then reads `\~`, in the link and in its target.
 - Its PII and Client flags never query the connected database. Flags computed now describe
   what the statement returns to the agent, never a column it only filters on or a value it
   carries. A JSON key the grammar shows being read anywhere in the statement (an operator such

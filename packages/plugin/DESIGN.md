@@ -39,8 +39,11 @@ you typed yourself; it is never decoration. Red marks the destructive class, fai
 possible PII; a value in the SQL is never marked, since the agent wrote it. `--auto` reuses the existing shapes (the armed
 chip, the hint, the note, the row bolt) and adds only what evaluation needs: the evaluating row
 dot and the ring around the SQL. Versions follow the same rule: amber only when the plugin and
-the server are out of step, on the side that has to act; a newer release while both agree is
-green.
+the server are outside each other's compatibility window (another major version, or two minor
+versions or more apart), on the side that has to act; a newer release, or a peer ahead inside
+the window, is green, with the same "is available" lead. A lagging server's row ends, in both
+tones, with "With pnpm dlx, the update can take up to two days." in the note voice (operator
+decision, 2026-12-09).
 
 ## Signatures
 
@@ -377,6 +380,20 @@ invoices on <db>, once, when you confirm."; an upsert "adds or changes rows of")
 table matrix and the SQL, its button naming the operation ("Run UPDATE"). It opens on Cancel,
 so Enter twice from Approve never runs a write, and it closes itself when its request expires
 or goes away.
+
+Its SQL box is capped at 40vh and scrolls on its own, and blank lines kept inside a comment or a
+value can push the rest of a statement below it. While the box overflows (operator decision,
+2026-12-09): its bottom edge fades under "More below" with a chevron, centred inside the box in
+the primary text colour, until the last line is on screen; the box is a tab stop named "SQL
+statement" with the amber focus ring, kept while it holds the focus; and Run waits until the last
+line of the statement has been on screen once. A line counts once its glyphs show: its half-leading
+and the box's bottom padding may stay hidden, by the box's own scroll or by the dialog's around it.
+"Scroll to the end of the statement to run it." says why, in the card's blocker style, beside the
+buttons, or on its own line above them on a narrower tab, and describes Run and the box to a
+screen reader. Released, it keeps its room, so no button moves. The confirm then opens on the box,
+where the arrows and End scroll at once; Tab goes on to Copy SQL, Cancel and Run. Scrolling, End or
+a taller window releases Run for good. A statement that fits shows none of this and opens on
+Cancel.
 
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves
