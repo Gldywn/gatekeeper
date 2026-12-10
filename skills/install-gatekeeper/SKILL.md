@@ -1,7 +1,7 @@
 ---
 name: install-gatekeeper
 description: Install Gatekeeper end to end and leave it working for the agent you run in. You register the MCP server through the client's own command, or give the human the entry to paste, and check the companion gatekeeper skill; the human installs the Beekeeper Studio plugin and types the one-time pairing code, from the exact steps you give them. Use when someone asks to install, set up, finish setting up, update, uninstall or repair Gatekeeper, when the Gatekeeper MCP tools are missing or the server will not connect, or when the plugin has never been installed or paired.
-version: 1.2.0 # x-release-please-version
+version: 1.3.0 # x-release-please-version
 ---
 
 # Install Gatekeeper

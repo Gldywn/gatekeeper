@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3.0](https://github.com/Gldywn/gatekeeper/compare/v1.2.0...v1.3.0) (2026-12-10)
+
+
+### Features
+
+* close three host contract gaps for hosts other than Beekeeper ([#119](https://github.com/Gldywn/gatekeeper/issues/119)) ([7324c74](https://github.com/Gldywn/gatekeeper/commit/7324c7479f986196b2eac5e7854f60caaacc1ead))
+* keep a plugin and a server one minor apart compatible ([#120](https://github.com/Gldywn/gatekeeper/issues/120)) ([eca49d5](https://github.com/Gldywn/gatekeeper/commit/eca49d509cca188efbda6d08248abd9da82118a6))
+* **plugin:** badge the access button when a request needs a mode ([#122](https://github.com/Gldywn/gatekeeper/issues/122)) ([6589f5e](https://github.com/Gldywn/gatekeeper/commit/6589f5e6852def5b14b078fea64848cc67adfe52))
+* **plugin:** hold Run until an overflowing statement's end is read ([#121](https://github.com/Gldywn/gatekeeper/issues/121)) ([919f440](https://github.com/Gldywn/gatekeeper/commit/919f440212f6f311e9ab587aa66314605331db96))
+* tell the agent when its gatekeeper skill is out of date ([#115](https://github.com/Gldywn/gatekeeper/issues/115)) ([2730de3](https://github.com/Gldywn/gatekeeper/commit/2730de39276e7f19f643b3e692ae80a47bc0a6f4))
+
+
+### Bug Fixes
+
+* **plugin:** escape agent text in the Markdown exports ([#118](https://github.com/Gldywn/gatekeeper/issues/118)) ([8d0bd12](https://github.com/Gldywn/gatekeeper/commit/8d0bd12e23c90ef3f82d2d95bdd971a2fd196012))
+* **plugin:** show SQL along each engine's lexing, keep RTL in order ([#123](https://github.com/Gldywn/gatekeeper/issues/123)) ([e9e8289](https://github.com/Gldywn/gatekeeper/commit/e9e82896b3fc1697c9427d78683c308e7b721aae))
+
 ## [1.2.0](https://github.com/Gldywn/gatekeeper/compare/v1.1.0...v1.2.0) (2026-12-09)
 
 

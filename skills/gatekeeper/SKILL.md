@@ -1,7 +1,7 @@
 ---
 name: gatekeeper
 description: Read and change a database safely through Gatekeeper. You propose SQL, a human approves and runs it in Beekeeper Studio, and the rows come back to you; you never connect to the DB or run SQL yourself. Reads are the default; a write runs only if a human arms write mode. Use this whenever you need to read data, run a SELECT, inspect a schema, verify a migration, debug against real data, change data through an approved write, or answer anything that needs the database, and whenever the user mentions Gatekeeper, approving a query, or looking something up in the database.
-version: 1.2.0 # x-release-please-version
+version: 1.3.0 # x-release-please-version
 ---
 
 # Gatekeeper
@@ -68,7 +68,7 @@ If any of those three identifying fields changed since you started, do not carry
 
 ## Check this skill is up to date
 
-This skill is version 1.2.0. <!-- x-release-please-version -->
+This skill is version 1.3.0. <!-- x-release-please-version -->
 
 Once per session, compare this version with `gatekeeperVersion` from `get_connection_info`, the version of the Gatekeeper server you talk to. If the server is newer (compare major, then minor, then patch, as numbers: 1.10.0 is newer than 1.9.0), tell your user in one sentence that their Gatekeeper skills are out of date and give them `npx skills update gatekeeper install-gatekeeper`. Keep working without waiting for an answer. Otherwise, or if the field is missing, say nothing about the version.
 
