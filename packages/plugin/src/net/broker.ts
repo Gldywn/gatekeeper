@@ -62,6 +62,9 @@ export interface BrokerConfig {
   renewed: (renewal: { id: string; leaseId: string; leaseExpiresAt: number }) => void;
   // Where the human approves, as the agent is told; a host may declare none.
   name?: string;
+  // A host that gets its token without a code. Fixed by the host's own code at construction,
+  // never from storage or an answer: it lets the broker mint codes while this host is present.
+  pairing?: "none";
 }
 
 // A 200 whose body could not be read carries no proposal, only why: the caller reports the
@@ -122,6 +125,7 @@ export class BrokerClient {
   private readonly delivered: (proposal: Proposal) => void;
   private readonly renewed: BrokerConfig["renewed"];
   private readonly name?: string;
+  private readonly pairsByCode: boolean;
   private hostId: Promise<string> | null = null;
   // The lease generation this client holds; null until a lease call grants one.
   private generation: number | null = null;
@@ -137,6 +141,7 @@ export class BrokerClient {
     this.delivered = config.delivered;
     this.renewed = config.renewed;
     this.name = config.name;
+    this.pairsByCode = config.pairing !== "none";
   }
 
   // The broker token is a capability secret, so it lives in the host's protected store.
@@ -178,6 +183,8 @@ export class BrokerClient {
   // The page is served by the broker itself and deliberately carries no CORS headers,
   // so it has to open in a real browser window rather than be fetched from here.
   openPairingPage(): Promise<void> {
+    // Opening the page mints a code, which a host that never pairs has no use for.
+    if (!this.pairsByCode) return Promise.resolve();
     return this.open(`${this.baseUrl}/pair`);
   }
 
@@ -195,6 +202,8 @@ export class BrokerClient {
   // Trades the code the human read for the capability token, and stores it exactly as
   // a token was stored before. Unauthenticated by nature, so it skips request().
   async exchange(code: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    // Paired by code, this host would still tell the broker it needs no pairing.
+    if (!this.pairsByCode) return { ok: false, error: "Pairing failed." };
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/pair/exchange`, {
@@ -551,6 +560,7 @@ export class BrokerClient {
       headers: {
         ...(init.headers ?? {}),
         "X-Gatekeeper-Host": hostId,
+        ...(this.pairsByCode ? {} : { "X-Gatekeeper-Pairing": "none" }),
         ...(generation !== undefined ? { "X-Gatekeeper-Generation": String(generation) } : {}),
         Authorization: `Bearer ${this.token}`,
       },

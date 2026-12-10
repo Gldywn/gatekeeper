@@ -150,6 +150,7 @@ export function migrate(db: Database.Database): void {
   for (const alter of [
     "ALTER TABLE requests ADD COLUMN connection TEXT",
     // An approved result's counts beside it, so the activity view never parses its rows.
+    // row_count is -1 when the host cut the rows and the total is unknown: never sum it.
     "ALTER TABLE requests ADD COLUMN row_count INTEGER",
     "ALTER TABLE requests ADD COLUMN affected_rows INTEGER",
     "ALTER TABLE sessions ADD COLUMN last_active INTEGER",

@@ -55,6 +55,9 @@ export interface QueryRows {
   fields: { name: string }[];
   rows: Record<string, unknown>[];
   affectedRows?: number;
+  // The host stopped reading at its own cap: `rows` is a prefix, at least one more row existed,
+  // and the total is unknown. Absent or false, `rows` is the whole result.
+  truncated?: boolean;
 }
 
 export interface CommitRequest {

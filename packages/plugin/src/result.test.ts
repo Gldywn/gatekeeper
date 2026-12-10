@@ -55,4 +55,22 @@ describe("capResult", () => {
     const rows = Array.from({ length: 250 }, (_, i) => ({ i }));
     expect(capResult(rows, [], 64).rowCount).toBe(250);
   });
+
+  // The host stopped reading at its own cap: the rows are a prefix and the total is unknown.
+  it("reports a result the host cut as incomplete with an unknown total", () => {
+    const rows = [{ a: 1 }, { a: 2 }];
+    expect(capResult(rows, [{ name: "a" }], undefined, undefined, undefined, true)).toEqual({
+      fields: [{ name: "a" }],
+      rows,
+      rowCount: null,
+      truncated: true,
+    });
+  });
+
+  it("keeps the total unknown when its own cap cuts a cut result further", () => {
+    const rows = Array.from({ length: 250 }, (_, i) => ({ i }));
+    const r = capResult(rows, [{ name: "i" }], 64, undefined, undefined, true);
+    expect(r.rowCount).toBeNull();
+    expect(r.truncated).toBe(true);
+  });
 });

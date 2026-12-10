@@ -114,7 +114,7 @@ Avoid the `Label: detail` shape (`Analytics: …`, `Note: …`) in the intent, t
 
 Approved rows are held for about 10 minutes and then stripped. If you poll, see `approved`, and only read the rows after a long detour, you get `purged: true` with an empty row set and have to propose the query again. Read a query's rows when it resolves.
 
-The plugin also caps how many rows reach you, by count and by bytes, so a bulk read never floods your context. `truncated` says the cap fired and `rowCount` is the true total before it. A truncated result is a slice, not the answer: never conclude on it as if it were complete. Say what you actually got, then go back with something narrower, an aggregate, or an explicit `LIMIT`, so the shape of what you receive is your decision rather than the cap's.
+The plugin also caps how many rows reach you, by count and by bytes, so a bulk read never floods your context. `truncated` says a cap fired. `rowCount` is the true total before it, and is absent when the total is unknown. A truncated result is a slice, not the answer: never conclude on it as if it were complete. Say what you actually got, then go back with something narrower, an aggregate, or an explicit `LIMIT`, so the shape of what you receive is your decision rather than the cap's.
 
 An approved write returns no rows: read `affectedRows` for how many it changed. Treat a missing `affectedRows` as unknown, not as zero, and when you need certainty there, propose a read that checks the change.
 

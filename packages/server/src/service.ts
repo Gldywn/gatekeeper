@@ -34,9 +34,10 @@ export interface TerminalResult {
   error?: string;
   /** True when the result rows were stripped after the retention window. */
   purged?: boolean;
-  /** True when the plugin capped the forwarded rows (see rowCount for the real total). */
+  /** True when the plugin or the host capped the forwarded rows (see rowCount for the real total). */
   truncated?: boolean;
-  /** The true number of rows the query returned, even if `rows` was capped below it. */
+  /** The true number of rows the query returned, even if `rows` was capped below it. Absent
+   * when the host stopped reading at its own cap and the total is unknown. */
   rowCount?: number;
   /** Rows changed by an approved write. Absent means unknown, never zero. */
   affectedRows?: number;
@@ -58,7 +59,7 @@ function terminalOf(req: GatekeeperRequest): TerminalResult {
     error?: string;
     purged?: boolean;
     truncated?: boolean;
-    rowCount?: number;
+    rowCount?: number | null;
     affectedRows?: number;
   };
   switch (req.state) {
@@ -82,7 +83,12 @@ function terminalOf(req: GatekeeperRequest): TerminalResult {
         rows: result.rows ?? [],
         fields: result.fields ?? [],
         truncated: result.truncated ?? false,
-        rowCount: result.rowCount ?? result.rows?.length ?? 0,
+        // Absent when the host cut the rows and no one knows the total, never their length.
+        ...(typeof result.rowCount === "number"
+          ? { rowCount: result.rowCount }
+          : result.truncated
+            ? {}
+            : { rowCount: result.rows?.length ?? 0 }),
         ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
       };
     case "rejected":

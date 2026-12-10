@@ -34,6 +34,9 @@ export const scenario = {
   broker: num("broker", 0),
   token: params.get("token"),
   name: params.get("name") ?? undefined,
+  // The rows a host keeps before it stops reading, as a host on the reference executor does at
+  // its cap: a longer result comes back cut, with no total. -1 runs every result whole.
+  cut: num("cut", -1),
 };
 
 export const PAIRING_CODE = "482913";
