@@ -648,16 +648,28 @@ const DETAILS: { label: string; item: HistItem; loading?: boolean }[] = [
 // are drawn here.
 const rel = (version: string) => ({ version });
 const VERSIONS = [
-  { label: "Up to date", status: versionStatus(rel("1.1.0"), rel("1.1.0"), "1.1.0") },
+  { label: "Up to date", status: versionStatus(rel("1.4.0"), rel("1.4.0"), "1.4.0") },
   {
     label: "Both behind the latest release",
-    status: versionStatus(rel("1.0.0"), rel("1.0.0"), "1.1.0"),
+    status: versionStatus(rel("1.3.0"), rel("1.3.0"), "1.4.0"),
   },
   {
-    label: "Server older than the plugin",
-    status: versionStatus(rel("1.1.0"), rel("1.0.0"), "1.1.0"),
+    label: "Server a patch behind the plugin",
+    status: versionStatus(rel("1.4.1"), rel("1.4.0"), "1.4.1"),
   },
-  { label: "Server unknown", status: versionStatus(rel("1.1.0"), null, null) },
+  {
+    label: "Server one minor behind the plugin",
+    status: versionStatus(rel("1.4.0"), rel("1.3.0"), "1.4.0"),
+  },
+  {
+    label: "Server two minors behind the plugin",
+    status: versionStatus(rel("1.4.0"), rel("1.2.0"), "1.4.0"),
+  },
+  {
+    label: "Plugin one minor behind the server",
+    status: versionStatus(rel("1.3.0"), rel("1.4.0"), "1.4.0"),
+  },
+  { label: "Server unknown", status: versionStatus(rel("1.4.0"), null, null) },
 ];
 
 function versionsSection(): string {

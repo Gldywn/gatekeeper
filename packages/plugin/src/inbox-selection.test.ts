@@ -122,6 +122,21 @@ describe("Inbox selection", () => {
     expect(app.refreshRecent).toHaveBeenCalledOnce();
   });
 
+  // Without its rows the listed copy cannot tell how many were sent: the kept copy says it.
+  it("lists a result the host cut without claiming the cut", () => {
+    const app = harness();
+    app.selection.queue = { kind: "card", id: "a" };
+    const result = { fields: [{ name: "a" }], rows: [{ a: 1 }], rowCount: null, truncated: true };
+    app.finish("a", "approved", "", { result, recorded: true, kept: true });
+    expect(app.selection.queue).toMatchObject({ item: { result } });
+    expect(app.decided[0].result).toEqual({
+      fields: [],
+      rows: [],
+      rowCount: null,
+      truncated: false,
+    });
+  });
+
   it("leaves the Audit Trail's open entry alone when the queue's card is decided", () => {
     const app = harness();
     app.tab = "audit";

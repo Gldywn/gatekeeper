@@ -39,8 +39,11 @@ you typed yourself; it is never decoration. Red marks the destructive class, fai
 possible PII; a value in the SQL is never marked, since the agent wrote it. `--auto` reuses the existing shapes (the armed
 chip, the hint, the note, the row bolt) and adds only what evaluation needs: the evaluating row
 dot and the ring around the SQL. Versions follow the same rule: amber only when the plugin and
-the server are out of step, on the side that has to act; a newer release while both agree is
-green.
+the server are outside each other's compatibility window (another major version, or two minor
+versions or more apart), on the side that has to act; a newer release, or a peer ahead inside
+the window, is green, with the same "is available" lead. A lagging server's row ends, in both
+tones, with "With pnpm dlx, the update can take up to two days." in the note voice (operator
+decision, 2026-12-09).
 
 ## Signatures
 

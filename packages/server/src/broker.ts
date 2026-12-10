@@ -899,7 +899,13 @@ function toOutcome(body: Record<string, unknown>): Outcome {
       rows,
       fields: Array.isArray(body.fields) ? body.fields : [],
       truncated: body.truncated === true,
-      rowCount: typeof body.rowCount === "number" ? body.rowCount : rows.length,
+      // Cut rows without a count are a prefix of an unknown total, never the total itself.
+      rowCount:
+        typeof body.rowCount === "number"
+          ? body.rowCount
+          : body.truncated === true
+            ? null
+            : rows.length,
       // No default: a plugin that cannot report it must leave the agent without an
       // answer rather than with a zero it would trust.
       ...(typeof body.affectedRows === "number" ? { affectedRows: body.affectedRows } : {}),

@@ -68,9 +68,11 @@ export type Outcome =
       rows: unknown[];
       fields: unknown[];
       // The plugin caps the rows it forwards so a bulk read never floods the agent
-      // context; `truncated` says it capped, `rowCount` is the true pre-cap total.
+      // context; `truncated` says it capped, `rowCount` is the true pre-cap total. null when the
+      // host cut the rows itself and no one knows the total; absent from a plugin that never
+      // sent one, whose rows were the whole result.
       truncated?: boolean;
-      rowCount?: number;
+      rowCount?: number | null;
       // How many rows the statement changed, on a write only. Absent means the plugin had
       // no count to give, which is not the same as zero.
       affectedRows?: number;

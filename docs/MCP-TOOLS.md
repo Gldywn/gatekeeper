@@ -68,8 +68,8 @@ with `GATEKEEPER_BROKER_PORT=off` has no broker, so every call fails with `ISOLA
 
 A ticket is `{ requestId, state, createdAt, expiresAt, terminal? }`, where `terminal` carries
 the `rows` and `fields` of an approved query. The plugin caps the forwarded rows so a bulk
-read never floods the agent context: `terminal.truncated` says it capped and
-`terminal.rowCount` is the true pre-cap total.
+read never floods the agent context: `terminal.truncated` says a cap fired.
+`terminal.rowCount` is the true pre-cap total, and is absent when the total is unknown.
 
 An approved write returns no rows, so `terminal.affectedRows` carries what it changed
 instead. The field is omitted when the host reported no count, and an absent count means

@@ -1,5 +1,6 @@
 import type { GatekeeperHost, HostStorage } from "../src/host/contract";
-import { sqlCatalog, sqlExecution } from "../src/host/sql";
+import { type Runner, reservedExecution } from "../src/host/execution";
+import { sqlCatalog, sqlRunner } from "../src/host/sql";
 import { BrokerClient } from "../src/net/broker";
 import { AUTO_KEY } from "../src/sql/auto";
 import { probeReadOnly, type SqlAnswer } from "../src/sql/readonly-probe";
@@ -94,7 +95,27 @@ const broker = new BrokerClient({
   name: scenario.name,
 });
 
-const execution = sqlExecution({ broker, run, engine: () => CONNECTION.databaseType });
+// With cut=N, a result longer than N rows stops there, as a host on the executor stops at its cap.
+function cutAt(runner: Runner, cap: number): Runner {
+  return {
+    ...runner,
+    prepare: (attempt) => {
+      const send = runner.prepare(attempt);
+      return async () => {
+        const result = await send();
+        return result.rows.length > cap
+          ? { ...result, rows: result.rows.slice(0, cap), truncated: true }
+          : result;
+      };
+    },
+  };
+}
+
+const runner = sqlRunner({ run, engine: () => CONNECTION.databaseType });
+const execution = reservedExecution({
+  broker,
+  runner: scenario.cut >= 0 ? cutAt(runner, scenario.cut) : runner,
+});
 
 export const host: GatekeeperHost = {
   connection: {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { PLUGIN_REQUEST_HEADERS } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBroker } from "./broker.js";
 import { PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS } from "./config.js";
@@ -1286,6 +1287,30 @@ describe("host identity", () => {
       ]),
     );
   });
+
+  it("allows every request header the plugin sends", async () => {
+    const reply = await call("OPTIONS", "/pending");
+    const allowed = String(reply.headers["access-control-allow-headers"])
+      .toLowerCase()
+      .split(/,\s*/);
+    for (const name of Object.keys(PLUGIN_REQUEST_HEADERS)) {
+      expect(
+        allowed,
+        "A new request header breaks an older server's CORS preflight. Stage it: the oldest server in the window must allow it first (docs/ARCHITECTURE.md, Compatibility).",
+      ).toContain(name.toLowerCase());
+    }
+    expect(
+      allowed.sort(),
+      "Keep allowing a header until no plugin in the window sends it (docs/ARCHITECTURE.md, Compatibility).",
+    ).toEqual([
+      "authorization",
+      "content-type",
+      "x-gatekeeper-connection",
+      "x-gatekeeper-generation",
+      "x-gatekeeper-host",
+      "x-gatekeeper-pairing",
+    ]);
+  });
 });
 
 describe("POST /host/lease", () => {
@@ -1531,5 +1556,105 @@ describe("pairing presence", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("a result the host cut at its own cap", () => {
+  const conn = {
+    connectionName: "cut",
+    databaseType: "postgresql",
+    databaseName: "cut",
+    schema: "public",
+    readOnly: false,
+    mode: "read",
+  };
+
+  // The host stopped reading: the rows are a prefix and nobody knows the total.
+  async function cut(rows: unknown[]) {
+    store.setConnection(conn);
+    const submitted = store.submit({ sessionId: "s1", sql: "SELECT a FROM t" });
+    const c = store.claimNext("plug_test", 30000, connectionScopeKey(conn))!;
+    const attemptId = await execute(c.id, c.leaseId);
+    const reply = await call("POST", "/result", {
+      token: TOKEN,
+      body: {
+        id: c.id,
+        leaseId: c.leaseId,
+        attemptId,
+        status: "approved",
+        rows,
+        fields: [{ name: "a" }],
+        truncated: true,
+      },
+    });
+    expect(reply.status).toBe(200);
+    return submitted.id;
+  }
+
+  it.each([
+    ["some rows", [{ a: 1 }, { a: 2 }]],
+    ["an empty prefix", []],
+  ])("never turns %s into a total, for the agent or the history", async (_, rows) => {
+    const id = await cut(rows);
+    expect((await getQueryResult(store, "s1", id)).terminal).toEqual({
+      status: "approved",
+      rows,
+      fields: [{ name: "a" }],
+      truncated: true,
+    });
+    expect(store.listActivity(connectionScopeKey(conn))[0]).toMatchObject({
+      id,
+      rowCount: null,
+    });
+    // Unknown in the count column itself, so the history never parses the rows to learn it.
+    const { db } = (
+      store as unknown as { ctx: { db: { prepare(sql: string): { get(id: string): unknown } } } }
+    ).ctx;
+    expect(db.prepare("SELECT row_count FROM requests WHERE id = ?").get(id)).toEqual({
+      row_count: -1,
+    });
+    const audit = store.readAudit(id).find((e) => e.event === "approved");
+    expect(audit?.detail ?? "").not.toMatch(/\d+ rows/);
+  });
+
+  it("keeps the total unknown once the rows are purged", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const id = await cut([{ a: 1 }, { a: 2 }]);
+      vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
+      store.sweep();
+      expect(store.get(id)?.result).toEqual({ purged: true });
+      expect((await getQueryResult(store, "s1", id)).terminal).toEqual({
+        status: "approved",
+        purged: true,
+        rows: [],
+        fields: [],
+      });
+      expect(store.listActivity(connectionScopeKey(conn))[0].rowCount).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still takes a result with no count from a plugin that never sent one as complete", async () => {
+    store.setConnection(conn);
+    const submitted = store.submit({ sessionId: "s1", sql: "SELECT a FROM t" });
+    const c = store.claimNext("plug_test", 30000, connectionScopeKey(conn))!;
+    const attemptId = await execute(c.id, c.leaseId);
+    await call("POST", "/result", {
+      token: TOKEN,
+      body: {
+        id: c.id,
+        leaseId: c.leaseId,
+        attemptId,
+        status: "approved",
+        rows: [{ a: 1 }, { a: 2 }],
+        fields: [{ name: "a" }],
+      },
+    });
+    expect((await getQueryResult(store, "s1", submitted.id)).terminal).toMatchObject({
+      truncated: false,
+      rowCount: 2,
+    });
   });
 });

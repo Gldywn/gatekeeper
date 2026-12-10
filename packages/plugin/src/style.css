@@ -4303,8 +4303,9 @@ p.auto-message[data-tone="busy"] {
 .ver-status.unknown svg {
   color: var(--faint);
 }
-/* warn: out of step with the other side, so amber. info: only a newer release, so the
-   sentence leaves muted but nothing turns amber. */
+/* warn: outside the other side's window, so amber. info: a newer version is out, from a release
+   or from the other side inside the window, so the sentence leaves muted but nothing turns
+   amber. */
 .set-row.warn,
 .set-row.info {
   align-items: flex-start;
@@ -4335,6 +4336,11 @@ p.auto-message[data-tone="busy"] {
   margin-top: 6px;
   font-weight: 650;
   color: var(--text);
+}
+/* A secondary sentence under the steps, in the settings' note voice. */
+.ver-note {
+  padding-left: 18px;
+  margin-top: 2px;
 }
 /* The version, docked at the start of the status line in the FABs' quieter material. */
 .ver-dock {

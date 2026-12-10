@@ -201,3 +201,13 @@ export interface BuildIdentity {
   version: string;
   dev?: { sha?: string; branch?: string };
 }
+
+// Each request header the plugin sends, with the release whose server first allowed it, checked
+// by a test on each side (docs/ARCHITECTURE.md, Compatibility). Test-only: no server ships it.
+export const PLUGIN_REQUEST_HEADERS: Readonly<Record<string, string>> = {
+  Authorization: "0.1.0",
+  "Content-Type": "0.1.0",
+  "X-Gatekeeper-Connection": "0.1.0",
+  "X-Gatekeeper-Generation": "1.2.0",
+  "X-Gatekeeper-Host": "1.2.0",
+};

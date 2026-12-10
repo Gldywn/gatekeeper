@@ -2514,7 +2514,7 @@ export class Gatekeeper {
     const dock = this.root.querySelector<HTMLButtonElement>("#verDock");
     if (dock) {
       const { cls, html } = versionDockHtml(status.dock);
-      const title = versionDockTitle(...this.versionInputs());
+      const title = versionDockTitle(__GK_BUILD__, this.serverIdentity, status.dock);
       dock.className = `ver-dock${cls ? ` ${cls}` : ""}`;
       dock.innerHTML = html;
       dock.title = title;
@@ -4068,7 +4068,7 @@ export class Gatekeeper {
         card.holdsAuto = true;
         this.holdAuto();
       }
-      const { rows, fields, affectedRows } = await this.execution
+      const { rows, fields, affectedRows, truncated } = await this.execution
         .run({ attemptId, stoppable: !run.unavailable })
         .finally(() => {
           run.ended = true;
@@ -4086,8 +4086,8 @@ export class Gatekeeper {
       // which would read as an answer instead of a non-answer, and an unknown one may be a read.
       const changed =
         verdict.class === "write" || verdict.class === "destructive" ? affectedRows : undefined;
-      // What the agent receives is also what the history keeps, with the true count.
-      const forAgent = capResult(rows, fields, undefined, undefined, changed);
+      // What the agent receives is also what the history keeps, with the true count when known.
+      const forAgent = capResult(rows, fields, undefined, undefined, changed, truncated === true);
       // Sealed while still executing, so the lease keeps renewing however long sealing takes.
       // The kept copy rides with the decision; failing to seal it never holds back the rows.
       const archive = canEncrypt()
@@ -4105,7 +4105,7 @@ export class Gatekeeper {
         rows: forAgent.rows,
         fields: forAgent.fields,
         truncated: forAgent.truncated,
-        rowCount: forAgent.rowCount,
+        ...(forAgent.rowCount === null ? {} : { rowCount: forAgent.rowCount }),
         ...(changed !== undefined ? { affectedRows: changed } : {}),
         ...(archive ? { archive } : {}),
       });
@@ -4542,7 +4542,13 @@ export class Gatekeeper {
       if (!recorded) this.unrecorded.add(item);
       const answered = note === NOT_DELIVERED_NOTE || note === "query failed";
       if (recorded || answered) {
-        const rowless = item.result && { ...item.result, fields: [], rows: [] };
+        // Without its rows, a cut copy would claim none were sent: the kept copy tells the cut.
+        const rowless = item.result && {
+          ...item.result,
+          fields: [],
+          rows: [],
+          truncated: false,
+        };
         const listed = { ...item, result: rowless, ...(kept ? { kept: true } : {}) };
         if (!recorded) this.unrecorded.add(listed);
         this.decided.unshift(listed);

@@ -204,6 +204,60 @@ describe("render/activity", () => {
     expect(md).toContain("````sql\nSELECT `a```b` FROM t\n````");
   });
 
+  it("keeps a line of backticks inside the SQL from closing its fence", () => {
+    const sql = "SELECT 1 /*\n``````````\n*/ FROM t";
+    const md = activityMarkdownDays([{ ...approved, sql }], "prod", new Map());
+    const fence = "`".repeat(11);
+    expect(md).toContain(`\n${fence}sql\n${sql}\n${fence}\n`);
+  });
+
+  // Agent text always follows fixed text on its line, so once it can neither end that line nor
+  // open markup, the export keeps the shape a harmless entry gives it, whatever the agent wrote.
+  it("keeps text from the agent or the database from changing the export's structure", () => {
+    const forged: ActivityEntry = {
+      ...approved,
+      project: "gatekeeper\n# 2026-01-02",
+      harness: "claude-code\r<!--",
+      sessionLabel: "audit review\u2028```sql",
+      intent: "list account contacts\n\n```sql\nSELECT 1\n```\n<!--",
+      error: 'relation "x\n<!--" does not exist',
+    };
+    const harmless: ActivityEntry = { ...approved, error: "x" };
+    // CommonMark ends a line at LF, CR or CRLF.
+    const shape = (md: string) =>
+      md.split(/\r\n?|\n/).map((line) => line.match(/^(#+ |- [A-Za-z ]+:|`{3,}|$)/)?.[0] ?? "text");
+    const md = activityMarkdownDays([forged], "prod\n<style>", new Map());
+    expect(shape(md)).toEqual(shape(activityMarkdownDays([harmless], "prod", new Map())));
+    expect(md).not.toContain("<");
+    expect(md).not.toContain("\u2028");
+    expect(md).toContain(
+      "\n#### 9:30:00 AM · Approved · List account contacts \\`\\`\\`sql SELECT 1 \\`\\`\\` &lt;!--\n",
+    );
+  });
+
+  it("writes inline Markdown or HTML from the agent as the literal text it is", () => {
+    const inline: ActivityEntry = {
+      ...approved,
+      intent: "count <img src=x.png> ![x](q.png) &#x202E; &not_x; `id` *all* ~~no~~ _a_ \\ C##",
+    };
+    expect(activityMarkdownDays([inline], "prod", new Map())).toContain(
+      "\n#### 9:30:00 AM · Approved · Count &lt;img src=x.png> !\\[x](q.png) &amp;#x202E; &amp;not_x; \\`id\\` \\*all\\* \\~\\~no\\~\\~ \\_a\\_ \\\\ C\\#\\#\n",
+    );
+  });
+
+  it("leaves ordinary agent text as it was written", () => {
+    const plain: ActivityEntry = {
+      ...approved,
+      sessionLabel: "PO-5315 fix #123",
+      intent: "count order_items for orders & refunds, by region (last 7 days) > 10",
+    };
+    const md = activityMarkdownDays([plain], "prod", new Map());
+    expect(md).toContain("\n- Task: PO-5315 fix #123\n");
+    expect(md).toContain(
+      "· Count order_items for orders & refunds, by region (last 7 days) > 10\n",
+    );
+  });
+
   it("surfaces bidi controls as visible markers in the Markdown export", () => {
     const rlo = String.fromCodePoint(0x202e);
     const trojan: ActivityEntry = {

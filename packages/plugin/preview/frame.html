@@ -12,13 +12,16 @@
     <iframe id="f" title="Gatekeeper preview"></iframe>
     <script type="module">
       // Fixed-size frame around the preview, to check narrow and short plugin tabs.
+      // page=gallery frames the state gallery instead of the app.
       const p = new URLSearchParams(location.search);
       const f = document.getElementById("f");
       f.width = p.get("w") ?? "440";
       f.height = p.get("h") ?? "800";
+      const page = p.get("page") === "gallery" ? "gallery" : "index";
       p.delete("w");
       p.delete("h");
-      f.src = `/preview/index.html?${p}`;
+      p.delete("page");
+      f.src = `/preview/${page}.html?${p}`;
     </script>
   </body>
 </html>

@@ -100,6 +100,42 @@ describe("render/detail", () => {
     expect(detailHtml(item, "hist", pg)).not.toContain("Only the first");
   });
 
+  it("says the total is unknown when the host cut the result, rows or none", () => {
+    const cut = { ...item, result: { ...result, rowCount: null, truncated: true } };
+    const html = detailHtml(cut, "hist", pg);
+    expect(text(fact(html) ?? "")).toBe("SELECT on audit.users completed.");
+    expect(html).toContain("detail-grid");
+    expect(html).toContain(
+      "Only the first 2 rows were sent to the agent. The total is unknown.</p>",
+    );
+    const none = detailHtml({ ...cut, result: { ...cut.result, rows: [] } }, "hist", pg);
+    expect(none).toContain("No rows were sent to the agent. The total is unknown.</p>");
+    expect(none).not.toContain("not available");
+    expect(none).not.toContain("detail-grid");
+  });
+
+  // As the list holds it, a cut result has no rows and no cut flag: it claims nothing about what
+  // was sent while the kept copy loads, and says the rows are unavailable if none can be read.
+  it("never says no rows were sent for a cut result listed without its rows", () => {
+    const rowless = {
+      ...item,
+      kept: true,
+      result: { fields: [], rows: [], rowCount: null, truncated: false },
+    };
+    const loading = detailHtml(rowless, "hist", pg, false, true);
+    expect(loading).not.toContain("were sent to the agent");
+    const missing = detailHtml(rowless, "hist", pg);
+    expect(missing).not.toContain("were sent to the agent");
+    expect(missing).toContain("These rows are not available.");
+  });
+
+  it("says no rows were sent when the core's cap also dropped a cut result's columns", () => {
+    const shed = { ...item, result: { fields: [], rows: [], rowCount: null, truncated: true } };
+    expect(detailHtml(shed, "hist", pg)).toContain(
+      "No rows were sent to the agent. The total is unknown.</p>",
+    );
+  });
+
   it("marks a hidden character in the table its receipt names", () => {
     const html = detailHtml({ ...item, sql: 'SELECT id FROM "us\u00a0ers"' }, "hist", pg);
     expect(text(fact(html) ?? "")).toBe("SELECT on us[U+00A0]ers completed, returning 2 rows.");
