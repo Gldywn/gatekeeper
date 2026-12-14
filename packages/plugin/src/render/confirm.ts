@@ -2,8 +2,7 @@ import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import { takeOver } from "../modal";
 import { boxState, overflowCue } from "../overflow-cue";
-import { engineFor } from "../sql/engine";
-import type { SchemaContext } from "../sql/schema";
+import type { Receipt, SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
 import { sensitiveLegend, sqlBlockHtml } from "./queue";
 
@@ -274,37 +273,22 @@ export class ConfirmModal {
 
 const RUN_VERBS: Record<string, string> = {
   INSERT: "adds rows to",
-  UPSERT: "adds or changes rows of",
+  UNKNOWN_INSERT: "adds or changes rows of",
   UPDATE: "changes rows of",
   DELETE: "removes rows from",
   DROP: "drops",
   TRUNCATE: "empties",
 };
 
-// An upsert's INSERT may change an existing row instead of adding one. Read on the engine's own
-// cut, one token at a time, so no comment, value, quoted name or punctuation can hide, fake or
-// join the clause's words. With no cut to trust, an INSERT may add or change rows. A name may hold
-// a line separator: hence the s flag.
-const UPSERT = /(?:^| )on conflict (?:.* )?do update(?: |$)|(?:^| )on duplicate key update(?: |$)/s;
-const words = (sql: string, databaseType: string) =>
-  engineFor(databaseType)
-    .lex(sql)
-    ?.filter((t) => t.t !== "ws" && t.t !== "comment")
-    .map((t) => (t.t === "word" ? t.v.toLowerCase() : "\0"))
-    .join(" ");
-
 // What the statement does, to which table, on which database, before its SQL. With no single
 // operation the parse can vouch for, it names the database only.
 export function runSentence(
-  sql: string,
-  op: string | undefined,
-  tables: string[],
+  receipt: Receipt | null,
   database: string,
   destructive: boolean,
-  databaseType = "postgresql",
 ): string {
-  const said = op === "INSERT" ? words(sql, databaseType) : "";
-  const key = said === undefined || (said && UPSERT.test(said)) ? "UPSERT" : op;
+  const { op, tables = [], upsert } = receipt ?? {};
+  const key = upsert ? "UPDATE" : op === "INSERT" && upsert === undefined ? "UNKNOWN_INSERT" : op;
   const verb = key && tables.length ? RUN_VERBS[key] : undefined;
   const names = tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ");
   return verb

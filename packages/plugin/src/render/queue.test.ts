@@ -563,7 +563,7 @@ describe("render/queue", () => {
       true,
     );
     expect(note).toContain('<code class="name">inv[U+00A0]oices</code>');
-    expect(runSentence("", "DELETE", ["inv\u00a0oices"], "db", true)).toContain(
+    expect(runSentence({ op: "DELETE", tables: ["inv\u00a0oices"] }, "db", true)).toContain(
       '<code class="name">inv[U+00A0]oices</code>',
     );
   });

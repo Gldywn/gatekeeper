@@ -1050,7 +1050,11 @@ describe("statementReceipt", () => {
     ["DROP TABLE tmp_imports", "DROP", ["tmp_imports"]],
     ["TRUNCATE sessions", "TRUNCATE", ["sessions"]],
   ])("names %s as one operation on its tables", (sql, op, tables) => {
-    expect(statementReceipt(sql, "postgresql")).toEqual({ op, tables });
+    expect(statementReceipt(sql, "postgresql")).toEqual({
+      op,
+      tables,
+      ...(op === "INSERT" && { upsert: false }),
+    });
   });
 
   it.each([

@@ -198,10 +198,13 @@ export interface TableOps {
   writeOp: string | null;
 }
 
-// The one operation a simple statement performs and the tables it names, for the decided receipt.
+// The operation named in the dialog and receipt, and the tables it affects. REPLACE keeps
+// the generic heading but its effect on existing rows is known.
 export interface Receipt {
-  op: string;
+  op: string | null;
   tables: string[];
+  // Only an explicit false warrants saying an INSERT just adds rows.
+  upsert?: boolean;
 }
 
 export function formatRef(ref: TableRef): string {
