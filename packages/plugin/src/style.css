@@ -1878,7 +1878,7 @@ label.qs-row {
 .waiting-mark {
   width: 76px;
   height: 76px;
-  background: url("./assets/gatekeeper-logo.svg") center / contain no-repeat;
+  background: url("./assets/gatekeeper-logo.svg?no-inline") center / contain no-repeat;
   filter: drop-shadow(0 2px 5px oklch(0% 0 0 / 0.4));
 }
 @media (prefers-reduced-motion: no-preference) {
