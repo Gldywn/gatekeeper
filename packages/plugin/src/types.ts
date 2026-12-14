@@ -23,6 +23,10 @@ export type Presence = "active" | "idle" | "gone";
 
 export interface Card extends Proposal {
   state: CardState;
+  // Kept across redraws of the same request, never shared with a new card.
+  endSeen?: boolean;
+  // Keep the Copy column at the same width when the pane redraws mid-scroll.
+  sqlPinned?: boolean;
   autoAttempt?: number;
   // A statement other than a read that a person approved, still running: Auto mode starts no
   // evaluation meanwhile. On the card, so the hold leaves with it on a connection switch.

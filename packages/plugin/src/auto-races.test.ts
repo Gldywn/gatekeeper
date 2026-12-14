@@ -99,6 +99,7 @@ function harness() {
     id: "req",
     sql: "SELECT quantity FROM public.products LIMIT 10",
     state: "ready",
+    endSeen: true,
     leaseId: "lease",
     leaseExpiresAt: Date.now() + 60000,
     expiresAt: Date.now() + 60000,
@@ -721,6 +722,44 @@ describe("shared manual/automatic execution authority", () => {
     app.resetAuto("Auto mode disabled");
     expect(app.autoDeferred.size).toBe(0);
   });
+  it.each([
+    ["SELECT 1", true],
+    ["SELECT 1", false],
+    ["UPDATE products SET quantity = 1", false],
+    ["DELETE FROM products", false],
+  ] as const)(
+    "holds direct approval of %s until the end was seen (confirmWrites %s)",
+    async (sql, confirmWrites) => {
+      const { app, card } = harness();
+      app.mode = "destructive";
+      app.settingsStore.get = () => ({ confirmWrites });
+      card.sql = sql;
+      card.endSeen = false;
+      app.execution = delivered(app, card);
+      expect(app.gateFor(card).approveEnabled).toBe(false);
+      await app.approve(card.id);
+      expect(app.broker.executing).not.toHaveBeenCalled();
+      expect(card.state).toBe("ready");
+      card.endSeen = true;
+      expect(app.gateFor(card).approveEnabled).toBe(true);
+      await app.approve(card.id);
+      expect(app.broker.executing).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("keeps a write's confirm when the setting changes during its connection check", async () => {
+    const { app, card } = harness();
+    app.mode = "write";
+    card.sql = "UPDATE products SET quantity = 1";
+    card.endSeen = false;
+    app.confirmModal.open = vi.fn();
+    const pending = app.approve(card.id);
+    app.settingsStore.get = () => ({ confirmWrites: false });
+    await pending;
+    expect(app.broker.executing).not.toHaveBeenCalled();
+    expect(app.confirmModal.open).toHaveBeenCalledOnce();
+  });
+
   it("names the attempt it ran under in the result, and none in a decline", async () => {
     const { app, card } = harness();
     await app.approve(card.id);

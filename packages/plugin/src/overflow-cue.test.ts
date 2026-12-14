@@ -42,7 +42,11 @@ function target() {
   };
 }
 
-function fakes(content = 300, view = 300, { focused = false } = {}) {
+function fakes(
+  content = 300,
+  view = 300,
+  { focused = false, card = false, rewrap = 0, direct = true } = {},
+) {
   const classes = new Set<string>();
   const frame = {
     classList: {
@@ -50,12 +54,40 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
     },
   };
   const attrs = new Map<string, string>();
-  const doc = { ...target(), activeElement: null as unknown, defaultView: { innerHeight: 800 } };
+  const doc = {
+    ...target(),
+    hidden: false,
+    activeElement: null as unknown,
+    defaultView: { innerHeight: 800 },
+  };
+  const inbox = { inert: false };
+  const note = { id: "why", hidden: true };
+  const request = { sqlPinned: false };
+  let changed = () => {};
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      constructor(fn: () => void) {
+        changed = fn;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
   const own = target();
   // The box's bottom edge on screen; the dialog's viewport is 800px high.
-  const rect = { bottom: 500 };
+  const bottom = rewrap ? 450 : 500;
+  const rect = { top: bottom - view, bottom };
+  const pane = { top: 100, bottom: 600, scrollTop: 0 };
+  const bar = { top: 450 };
   const box = {
     clientHeight: view,
+    classList: {
+      add(k: string) {
+        classes.add(k);
+        rect.bottom += rewrap;
+      },
+    },
     scrollHeight: content,
     scrollTop: 0,
     ownerDocument: doc,
@@ -70,6 +102,7 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
   };
   if (focused) doc.activeElement = box;
   let resized: () => void = () => {};
+  const observed = new Set<HTMLElement>();
   const disconnect = vi.fn();
   vi.stubGlobal(
     "ResizeObserver",
@@ -77,7 +110,9 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
       constructor(fn: () => void) {
         resized = fn;
       }
-      observe() {}
+      observe(el: HTMLElement) {
+        observed.add(el);
+      }
       disconnect = disconnect;
     },
   );
@@ -89,9 +124,23 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
   }));
   const ended = vi.fn();
   const dispose = overflowCue(
-    frame as unknown as HTMLElement,
+    direct ? (frame as unknown as HTMLElement) : null,
     box as unknown as HTMLElement,
     ended,
+    card
+      ? {
+          request,
+          pane: {
+            getBoundingClientRect: () => pane,
+            get scrollTop() {
+              return pane.scrollTop;
+            },
+            closest: () => inbox,
+          } as unknown as HTMLElement,
+          bar: { getBoundingClientRect: () => bar } as HTMLElement,
+          note: note as HTMLElement,
+        }
+      : undefined,
   );
   // Any scroll in the document, the box's or the dialog's.
   const scroll = () => doc.on.get("scroll:true")?.();
@@ -105,6 +154,13 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
     attrs,
     box,
     rect,
+    pane,
+    inbox,
+    request,
+    note,
+    changed: () => changed(),
+    bar,
+    observed,
     doc,
     own,
     scroll,
@@ -119,6 +175,102 @@ function fakes(content = 300, view = 300, { focused = false } = {}) {
 
 describe("overflowCue", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("pins Copy on a two-step card without adding a hold or tab stop", () => {
+    const f = fakes(300, 300, { card: true, direct: false });
+    expect(f.request.sqlPinned).toBe(true);
+    expect(f.classes.has("pinned")).toBe(true);
+    expect(f.attrs.size).toBe(0);
+    expect(f.note.hidden).toBe(true);
+    expect(f.ended).not.toHaveBeenCalled();
+    f.rect.bottom = 450;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("measures a restored scroll position after sticky Copy narrows the SQL", () => {
+    const f = fakes(420, 420, { card: true, rewrap: 38 });
+    expect(f.ended).not.toHaveBeenCalled();
+    expect(f.note.hidden).toBe(false);
+    f.rect.bottom = 450;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the card layout steady as the whole statement scrolls into view", () => {
+    const f = fakes(300, 300, { card: true });
+    f.pane.scrollTop = 60;
+    f.rect.top -= 60;
+    f.rect.bottom -= 60;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+    expect(f.attrs.get("tabindex")).toBe("0");
+  });
+
+  it("only shows the card note after the first visible measurement calls for it", () => {
+    const f = fakes(0, 0, { card: true });
+    expect(f.note.hidden).toBe(true);
+    f.inbox.inert = true;
+    f.box.clientHeight = 300;
+    f.box.scrollHeight = 300;
+    f.resize();
+    expect(f.note.hidden).toBe(true);
+    f.inbox.inert = false;
+    f.changed();
+    expect(f.note.hidden).toBe(false);
+    expect(f.attrs.get("aria-describedby")).toBe("why");
+  });
+
+  it("holds the card behind its sticky bar and makes the SQL a keyboard stop", () => {
+    const f = fakes(300, 300, { card: true });
+    expect(f.ended).not.toHaveBeenCalled();
+    expect(f.classes.has("more")).toBe(true);
+    expect(f.attrs.get("tabindex")).toBe("0");
+    f.rect.bottom = 467;
+    f.scroll();
+    expect(f.ended).not.toHaveBeenCalled();
+    f.rect.bottom = 464.5;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+    f.rect.bottom = 500;
+    f.scroll();
+    expect(f.classes.has("more")).toBe(true);
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("does not count the end above the pane or under a modal or a hidden tab", () => {
+    const f = fakes(300, 300, { card: true });
+    f.rect.bottom = 110;
+    f.scroll();
+    expect(f.ended).not.toHaveBeenCalled();
+    expect(f.classes.has("more")).toBe(false);
+    f.inbox.inert = true;
+    f.rect.bottom = 410;
+    f.resize();
+    expect(f.ended).not.toHaveBeenCalled();
+    f.doc.hidden = true;
+    f.inbox.inert = false;
+    f.changed();
+    expect(f.ended).not.toHaveBeenCalled();
+    f.doc.hidden = false;
+    f.doc.on.get("visibilitychange:false")?.();
+    expect(f.ended).toHaveBeenCalledOnce();
+    f.dispose();
+    expect(f.doc.on.size).toBe(0);
+  });
+
+  it("releases on resize only when both the pane and the actions leave the end visible", () => {
+    const f = fakes(300, 300, { card: true });
+    expect(f.observed.size).toBe(3);
+    f.pane.bottom = 400;
+    f.bar.top = 520;
+    f.resize();
+    expect(f.ended).not.toHaveBeenCalled();
+    f.pane.bottom = 550;
+    f.resize();
+    expect(f.ended).toHaveBeenCalledOnce();
+    expect(f.attrs.size).toBe(0);
+  });
 
   it("cues and takes the focus only while the box overflows", () => {
     const f = fakes();
@@ -268,7 +420,7 @@ describe("overflowCue", () => {
 
   it("listens to the document's scrolls while it captures, and to nothing once disposed", () => {
     const f = fakes(900);
-    expect([...f.doc.on.keys()]).toEqual(["scroll:true"]);
+    expect([...f.doc.on.keys()]).toEqual(["scroll:true", "visibilitychange:false"]);
     expect([...f.own.on.keys()]).toEqual(["blur:false"]);
     f.dispose();
     expect(f.doc.on.size + f.own.on.size).toBe(0);

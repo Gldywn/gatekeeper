@@ -58,6 +58,7 @@ const card: Card = {
   sessionId: "s1",
   session,
   state: "ready",
+  endSeen: true,
   schema: {
     tables: ["audit.users"],
     pii: ["email"],
@@ -126,6 +127,7 @@ describe("render/queue", () => {
       sessionId: "s1",
       session,
       state: "ready",
+      endSeen: true,
     };
   }
 
@@ -134,6 +136,22 @@ describe("render/queue", () => {
     expect(html).toContain('class="card "');
     expect(html).not.toContain("risk-badge");
     expect(html).toContain('data-approve="q1" >Approve</button>');
+  });
+
+  it("uses the run hint only for a direct approval, with other blockers first", () => {
+    const write = { ...ready("q2", "UPDATE logs SET id = 1"), endSeen: false };
+    const held = cardHtml(write, "postgresql", noDrafts, "write", false, false);
+    expect(held).toContain("Scroll to the end of the statement to run it.");
+    expect(held).toContain('data-approve="q2" aria-describedby="gate-q2" disabled');
+    expect(held).toContain("More below");
+    const blocked = cardHtml(write, "postgresql", noDrafts, "read", false, false);
+    expect(blocked).toContain("Write mode is required");
+    expect(blocked).not.toContain("Scroll to the end");
+    const confirm = cardHtml(write, "postgresql", noDrafts, "write", false, true);
+    expect(confirm).not.toContain("Scroll to the end");
+    expect(confirm).toContain('data-approve="q2" >Approve write</button>');
+    const reopened = cardHtml({ ...write, sqlPinned: true }, "postgresql", noDrafts, "write");
+    expect(reopened).toContain('<pre class="sql pinned">');
   });
 
   it("renders a write card in write mode: amber badge, Approve write, the table under Write", () => {

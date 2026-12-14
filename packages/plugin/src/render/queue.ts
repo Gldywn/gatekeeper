@@ -11,6 +11,7 @@ import {
   xCircleIcon,
 } from "../icons";
 
+import { SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
 import { classifyQuery, type RiskClass } from "../sql/classify";
 import { engineFor } from "../sql/engine";
 import { layout, type Tok } from "../sql/format";
@@ -286,6 +287,10 @@ function executionNote(card: Card): string {
   return `<div class="cs-unparsed" role="status">${warnIcon}<span>${text}</span></div>`;
 }
 
+export function runsDirectly(cls: RiskClass, confirmWrites: boolean): boolean {
+  return cls === "read" || (cls !== "unknown" && !confirmWrites);
+}
+
 // An evaluation in flight blocks Approve like a gate, its sentence above the actions, while
 // Reject stays open. Shared with the app, so an action row rebuilt in place matches the card.
 export function cardGateFor(
@@ -293,11 +298,17 @@ export function cardGateFor(
   databaseType: string,
   mode: RiskMode,
   connReadOnly: boolean,
+  confirmWrites = true,
 ): CardGate {
   const gate = cardGate(card.sql, databaseType, mode, connReadOnly);
-  return card.state === "ready" && card.autoStatus === AUTO_EVALUATING
-    ? { ...gate, approveEnabled: false, note: evalNote(card.autoModel) }
-    : gate;
+  if (card.state !== "ready") return gate;
+  if (card.autoStatus === AUTO_EVALUATING) {
+    return { ...gate, approveEnabled: false, note: evalNote(card.autoModel) };
+  }
+  if (gate.approveEnabled && !card.endSeen && runsDirectly(gate.cls, confirmWrites)) {
+    return { ...gate, approveEnabled: false, note: SCROLL_NOTE };
+  }
+  return gate;
 }
 
 export function cardHtml(
@@ -306,9 +317,10 @@ export function cardHtml(
   denyDrafts: Map<string, string>,
   mode: RiskMode = "read",
   connReadOnly = false,
+  confirmWrites = true,
 ): string {
   const evaluating = card.state === "ready" && card.autoStatus === AUTO_EVALUATING;
-  const gate = cardGateFor(card, databaseType, mode, connReadOnly);
+  const gate = cardGateFor(card, databaseType, mode, connReadOnly, confirmWrites);
   const run = card.state === "executing" ? card.run : undefined;
   let bar: string;
   if (run) {
@@ -316,12 +328,19 @@ export function cardHtml(
   } else if (card.state !== "ready") {
     bar = `<div class="actions"><span class="busy"><span class="spin"></span>${busyLabel(card.state)}&hellip;</span></div>`;
   } else {
+    // Measure without the note first: showing it can itself push the last line out of view.
+    const held = gate.note === SCROLL_NOTE;
     const blocker = gate.note
-      ? `<div class="nb-msg${evaluating ? " auto" : ""}" id="gate-${card.id}"${evaluating ? ' role="status"' : ""}>${evaluating ? autoIcon : ALERT_ICON}<span>${escapeHtml(gate.note)}</span></div>`
+      ? `<div class="nb-msg${evaluating ? " auto" : ""}" id="gate-${card.id}"${evaluating ? ' role="status"' : ""}${held ? " hidden" : ""}>${evaluating ? autoIcon : ALERT_ICON}<span>${escapeHtml(gate.note)}</span></div>`
       : "";
-    bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt);
+    const cue =
+      held || (gate.approveEnabled && runsDirectly(gate.cls, confirmWrites))
+        ? `<div class="sql-frame">${SQL_MORE}</div>`
+        : "";
+    bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt) + cue;
   }
   const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", databaseType, card.schema, {
+    pre: card.sqlPinned ? "sql pinned" : "sql",
     bodyId: `sqlbody-${card.id}`,
   });
   // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.

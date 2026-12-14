@@ -1,7 +1,8 @@
-// Blank lines kept inside a comment or a value can push the rest of a statement below a capped
-// box, where nothing showed it was there.
+import { chevronDown } from "./icons";
 
 const LABEL = "SQL statement";
+export const SCROLL_NOTE = "Scroll to the end of the statement to run it.";
+export const SQL_MORE = `<span class="sql-more" aria-hidden="true">${chevronDown}More below</span>`;
 
 export interface Overflow {
   overflows: boolean;
@@ -14,56 +15,98 @@ export function overflowState(view: number, content: number, top: number, slack 
   return { overflows, more: overflows && top + view < content - Math.max(1, slack) };
 }
 
-// The last line is in view once its glyphs are: the box's bottom padding and the line's half-leading
-// may stay below, as when a line is scrolled into view, and zoom stops a scroll a fraction short.
-// `clipped` is how much of the box's bottom something around it hides.
-function measure(box: HTMLElement, clipped = 0): Overflow | null {
-  // A box with no size (a tab hidden at mount) would read as fitting, its end as in view.
-  if (box.clientHeight === 0) return null;
-  const css = getComputedStyle(box);
-  const px = (value: string) => Number.parseFloat(value) || 0;
-  const slack = px(css.paddingBottom) + (px(css.lineHeight) - px(css.fontSize)) / 2 + 1;
-  return overflowState(box.clientHeight - clipped, box.scrollHeight, box.scrollTop, slack);
+interface CardView {
+  pane: HTMLElement;
+  bar: HTMLElement;
+  note?: HTMLElement | null;
+  request: { sqlPinned?: boolean };
 }
 
-// Null while the box has no size. `pending` while the content overflows the box and its last line
-// has yet to show, hidden by the box's own scroll or by the dialog around it, which scrolls too.
-export function boxState(box: HTMLElement): { overflows: boolean; pending: boolean } | null {
-  const own = measure(box);
-  if (!own) return null;
+// The card scrolls as one pane. Even an uncapped SQL block can end behind its sticky actions.
+export function boxState(box: HTMLElement, card?: CardView) {
+  // A box with no size (a tab hidden at mount) would read as fitting, its end as in view.
+  if (!box.clientHeight) return null;
+  const css = getComputedStyle(box);
+  const px = (value: string) => Number.parseFloat(value) || 0;
+  // The glyphs count. Padding and half-leading may stay below, and zoom can stop a pixel short.
+  const font = px(css.fontSize);
+  const below = px(css.paddingBottom) + (px(css.lineHeight) - font) / 2;
   const view = box.ownerDocument.defaultView?.innerHeight ?? 0;
-  const clipped = Math.max(0, box.getBoundingClientRect().bottom - view);
+  const rect = box.getBoundingClientRect();
+  const pane = card?.pane.getBoundingClientRect();
+  const edge =
+    card && pane ? Math.min(view, pane.bottom, card.bar.getBoundingClientRect().top) : view;
+  const clipped = Math.max(0, rect.bottom - edge);
+  const own = box.scrollHeight > box.clientHeight;
+  const more =
+    (card !== undefined || own) &&
+    overflowState(box.clientHeight - clipped, box.scrollHeight, box.scrollTop, below + 1).more;
+  // A restored pane position can skip the last line entirely.
+  const above = pane !== undefined && rect.bottom - below - font < pane.top - 1;
   return {
-    overflows: own.overflows,
-    pending: own.overflows && measure(box, clipped)?.more !== false,
+    overflows: own || more || (pane !== undefined && rect.top < pane.top),
+    pending: more || above,
+    cue: more && (!pane || rect.top < edge),
   };
 }
 
 // The cue hangs from `frame`, which does not scroll, so it stays on the box's visible edge.
 // `onEnd` runs once, the first time the end of the content is on screen.
-export function overflowCue(frame: HTMLElement, box: HTMLElement, onEnd?: () => void): () => void {
+export function overflowCue(
+  frame: HTMLElement | null,
+  box: HTMLElement,
+  onEnd?: () => void,
+  card?: CardView,
+): () => void {
   const doc = box.ownerDocument;
+  const inbox = card?.pane.closest<HTMLElement>("#inbox");
   let stop: boolean | undefined;
   let ended = false;
   const place = () => {
-    const state = boxState(box);
+    let state = boxState(box, card);
     if (!state) return;
-    frame.classList.toggle("more", state.pending);
-    if (!state.pending && !ended) {
-      ended = true;
-      onEnd?.();
+    // Keep the column on redraws, even when the pane is scrolled to show the whole SQL.
+    let reflow = false;
+    if (card && state.overflows && !card.request.sqlPinned) {
+      card.request.sqlPinned = true;
+      box.classList.add("pinned");
+      reflow = true;
     }
-    // A tab stop while there is something to scroll (its Copy button would not scroll it), and
-    // while it holds the focus, which would otherwise fall out of the dialog.
-    const next = state.overflows || doc.activeElement === box;
-    if (next === stop) return;
-    stop = next;
-    if (next) {
-      box.tabIndex = 0;
-      box.setAttribute("role", "region");
-      box.setAttribute("aria-label", LABEL);
-    } else {
-      for (const name of ["tabindex", "role", "aria-label"]) box.removeAttribute(name);
+    // A blocked or two-step card keeps its existing tab order.
+    const next =
+      state.overflows ||
+      doc.activeElement === box ||
+      Boolean(card?.request.sqlPinned && card.pane.scrollTop);
+    if (frame && next !== stop) {
+      stop = next;
+      if (next) {
+        box.tabIndex = 0;
+        box.setAttribute("role", "region");
+        box.setAttribute("aria-label", LABEL);
+        if (!card) reflow = true;
+      } else {
+        for (const name of ["tabindex", "role", "aria-label"]) box.removeAttribute(name);
+      }
+    }
+    // Making room for Copy can wrap the last line below the visible edge.
+    if (reflow) {
+      state = boxState(box, card);
+      if (!state) return;
+    }
+    // Classic scrollbars take room inside the frame. Overlay scrollbars take none.
+    if (frame && !card && box.offsetWidth) {
+      frame.style.setProperty("--sql-gutter", `${box.offsetWidth - box.clientWidth}px`);
+    }
+    frame?.classList.toggle("more", state.cue);
+    if (ended || inbox?.inert || doc.hidden) return;
+    if (!state.pending) {
+      ended = true;
+      if (card?.note) box.removeAttribute("aria-describedby");
+      onEnd?.();
+    } else if (frame && card?.note?.hidden) {
+      // Showing the note before the first visible measurement could itself hide the end.
+      card.note.hidden = false;
+      box.setAttribute("aria-describedby", card.note.id);
     }
   };
   // Captured on the document, which sees the box's own scroll and the dialog's around it.
@@ -73,8 +116,20 @@ export function overflowCue(frame: HTMLElement, box: HTMLElement, onEnd?: () => 
   // resize the box itself.
   const resize = new ResizeObserver(place);
   resize.observe(box);
+  // An overlay or a hidden tab can clear without a scroll or a resize.
+  const modal = inbox ? new MutationObserver(place) : null;
+  if (inbox) modal?.observe(inbox, { attributes: true, attributeFilter: ["inert"] });
+  doc.addEventListener("visibilitychange", place);
+  if (card) {
+    resize.observe(card.pane);
+    resize.observe(card.bar);
+    // The table matrix and legend above the SQL arrive independently of the statement.
+    if (card.bar.parentElement) resize.observe(card.bar.parentElement);
+  }
   place();
   return () => {
+    modal?.disconnect();
+    doc.removeEventListener("visibilitychange", place);
     doc.removeEventListener("scroll", place, { capture: true });
     box.removeEventListener("blur", place);
     resize.disconnect();
