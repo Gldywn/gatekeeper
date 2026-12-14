@@ -34,7 +34,7 @@ let store: RequestStore;
 let accesses: AccessRegistry;
 let relayAccess: ReturnType<AccessRegistry["register"]>;
 const signing = generateKeyPairSync("ed25519");
-const identity = await issueIdentity();
+let identity: Awaited<ReturnType<typeof issueIdentity>>;
 const helper = fileURLToPath(new URL("./headers-fixture.mjs", import.meta.url));
 
 function headers(secret: string): Record<string, string> {
@@ -112,7 +112,17 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
+const version = spawnSync("openssl", ["version"], { encoding: "utf8" });
+const hasOpenSSL = Number(/^OpenSSL (\d+)\./.exec(version.stdout ?? "")?.[1]) >= 3;
+const httpsTest = it.runIf(hasOpenSSL);
+if (!hasOpenSSL) {
+  const reason = "HTTPS tests require OpenSSL 3 or newer on PATH.";
+  if (process.env.CI) throw new Error(reason);
+  process.stderr.write(`${reason}\n`);
+}
+
 async function http() {
+  identity ??= await issueIdentity();
   const listener = await listenHttp(runtime, accesses, identity);
   cleanup.push(listener.close);
   const access = accesses.register("https");
@@ -168,7 +178,8 @@ it("keeps the registration across restart and renewal, never across revocation",
   expect(result.stdout.length).toBe(0);
 });
 
-it("discards the issuer after issuance and refuses a new authority on the same port", async () => {
+httpsTest("discards the issuer and refuses a new CA on the same port", async () => {
+  identity ??= await issueIdentity();
   const { dir } = socketPath();
   const replacement = await issueIdentity(dir);
   expect(readdirSync(dir)).toEqual([]);
@@ -207,7 +218,25 @@ it("discards the issuer after issuance and refuses a new authority on the same p
   expect(received).toHaveBeenCalledOnce();
 });
 
-it("rejects foreign authorities, browser origins and unregistered clients before initialize", async () => {
+httpsTest("keeps the bearer credential out of SDK tool metadata", async () => {
+  const create = runtime.createSession;
+  let stripped = false;
+  vi.spyOn(runtime, "createSession").mockImplementationOnce((project) => {
+    const session = create(project);
+    session.server.registerTool("probe", {}, async ({ requestInfo }) => {
+      const headers = requestInfo?.headers;
+      stripped = !!headers?.["mcp-session-id"] && !("authorization" in headers);
+      return { content: [] };
+    });
+    return session;
+  });
+  const { connect } = await http();
+  const { client } = await connect();
+  await client.callTool({ name: "probe" });
+  expect(stripped).toBe(true);
+});
+
+httpsTest("rejects foreign hosts, origins and unregistered clients", async () => {
   const { auth, post, url } = await http();
   const sessions = vi.spyOn(runtime, "createSession");
   for (const host of ["127.0.0.1", "127.0.0.1:1", `localhost:${url.port}`]) {
@@ -251,7 +280,7 @@ const proposal = {
   },
 };
 
-it("records only the successful retry after a 401 or 404 without a repetition key", async () => {
+httpsTest("records only the retry after 401 or 404 without a repetition key", async () => {
   const { connect, post, access, auth } = await http();
   const a = await connect();
   const id = { "mcp-session-id": a.transport.sessionId! };
@@ -273,7 +302,7 @@ it("records only the successful retry after a 401 or 404 without a repetition ke
   }
 });
 
-it("rechecks access after upload and closes a revoked session before a retry", async () => {
+httpsTest("rechecks access after upload and closes a revoked session before a retry", async () => {
   const { connect, url, access, auth } = await http();
   const { transport } = await connect();
   const { sessionId } = store.listSessions(null)[0];
@@ -302,7 +331,7 @@ it("rechecks access after upload and closes a revoked session before a retry", a
   expect(store.listSessionRequests(sessionId)).toEqual([]);
 });
 
-it("keeps the recorded proposal when access ends during a wait, without a retry refusal", async () => {
+httpsTest("keeps the proposal on revocation during a wait without prompting retry", async () => {
   const { connect, post, access, auth } = await http();
   const { transport } = await connect();
   const { sessionId } = store.listSessions(null)[0];
@@ -314,7 +343,7 @@ it("keeps the recorded proposal when access ends during a wait, without a retry 
   expect(store.listSessionRequests(sessionId).map((row) => row.state)).toEqual(["pending"]);
 });
 
-it("checks access and the transport session before dispatch, including after DELETE", async () => {
+httpsTest("checks access and session before dispatch, including after DELETE", async () => {
   const { connect, post, auth } = await http();
   const a = await connect();
   const b = await connect();
@@ -350,7 +379,7 @@ it("checks access and the transport session before dispatch, including after DEL
   expect(store.listSessionRequests(theirs.sessionId)).toHaveLength(1);
 });
 
-it("expires an idle HTTP session even with a heartbeat and an open event stream", async () => {
+httpsTest("expires an idle session despite heartbeats and an open event stream", async () => {
   const { connect, post, auth } = await http();
   vi.useFakeTimers({
     toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
@@ -385,7 +414,7 @@ const cancel = (requestId: number) => ({
   params: { requestId },
 });
 
-it("closes a cancelled HTTP wait without cancelling the proposal", async () => {
+httpsTest("closes a cancelled HTTP wait without cancelling the proposal", async () => {
   const { connect, post, auth } = await http();
   const { client, transport } = await connect();
   await client.callTool(submit);
@@ -531,9 +560,9 @@ it.runIf(nativeRelay)(
   30000,
 );
 
-it.runIf(nativeRelay)(
-  "stops the relay when the verified service refuses a stale credential",
-  async () => {
+it.runIf(nativeRelay).each(["renew", "revoke"] as const)(
+  "stops the relay when the verified service refuses a stale credential after %s",
+  async (change) => {
     const { path, dir } = socketPath();
     const command = buildRelay(dir);
     const listener = await startSocket(path);
@@ -542,7 +571,7 @@ it.runIf(nativeRelay)(
     const closed = vi.fn();
     client.onclose = closed;
     await client.connect(relayTransport(command, path));
-    accesses.renew(relayAccess.registrationId);
+    accesses[change](relayAccess.registrationId);
     await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce(), { timeout: 3000 });
     const stale = new Client(clientInfo);
     await expect(stale.connect(relayTransport(command, path))).rejects.toThrow(

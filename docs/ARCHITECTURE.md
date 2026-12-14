@@ -42,9 +42,11 @@ The history and retention rules still apply.
 One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
 a random `registrationId` and a separate random secret for HTTPS or the relay. The
 registry stores only the digest of the secret. The plugin's broker token has no role
-here. Renewal preserves the ID. Revocation closes the sessions and a new registration
-gets a new ID. Neither the ID nor the name in `clientInfo` proves access. No registration
-grants database access or ownership of another session's requests.
+here. The secret lasts until renewal or revocation. Renewal replaces it for every
+holder and preserves the ID. Revocation closes the sessions. Proposals already
+recorded can still be approved. A new registration gets a new ID. Neither the ID
+nor the name in `clientInfo` proves access. No registration grants database access
+or ownership of another session's requests.
 
 Streamable HTTP uses HTTPS on `127.0.0.1` at `/mcp`. The listener requires its exact
 Host and port and refuses every Origin, including `null`. It checks a single bearer
@@ -54,8 +56,10 @@ or 404. Both refusals precede dispatch. Tool failures travel in MCP responses.
 After a lost reply, check the original session or ask the user to check the Audit Trail.
 An empty session after reconnect tells you nothing about an earlier submission.
 
-`issueIdentity` creates a local CA, signs one certificate for the loopback IP and
-discards the encrypted CA key and its temporary passphrase. The CA has no name
+The test issuer `issueIdentity` runs OpenSSL from `PATH`. The Mac package must issue
+certificates without relying on an installed tool. The issuer creates a local CA,
+signs one certificate for the loopback IP and discards the encrypted CA key and
+its temporary passphrase. The CA has no name
 constraints because Claude Code rejected the IP restriction in testing. Clients need
 the public root before connecting. Renewal requires a new root and client restart.
 Never add the root to system trust. Use the private relay when the launcher cannot
@@ -64,8 +68,10 @@ pass `CODEX_CA_CERTIFICATE` to Codex at startup.
 `headers-fixture.mjs` models the JSON output of `headersHelper` and `http_headers_helper`.
 The test supplies the secret over a pipe. The fixture has no credential store. A signed
 helper must authenticate its caller and verify the approved registration and destination
-before releasing a short-lived credential. Verify which registration the service actually
-receives. A project can inherit a competing account credential such as
+before releasing a short-lived credential. That requires separate expiring credentials
+per registration. Calling `renew` on each launch would invalidate other clients.
+Verify which registration the service actually receives. A project can inherit
+a competing account credential such as
 `bearer_token_env_var`. Reject conflicting sources during setup. These protections do
 not isolate processes that can read the same user's private files.
 
@@ -77,7 +83,11 @@ the peer PID from the kernel before sending its credential. The service checks a
 before creating a session and again for every message. Renewal closes the stream.
 The service confirms with `Gatekeeper/1` or rejects an unknown protocol with
 `Unsupported`. On `Denied` from the verified service, the relay exits. A new launch
-must supply a valid credential. The protocol number determines compatibility.
+must supply a valid credential. Preserve the service signing key across updates.
+Replacing it requires relaunching each relay with the new public key. Until then,
+the relay treats the service as unavailable.
+
+No relay has shipped yet. The protocol number determines compatibility.
 The version is informational and defaults to `Unknown`. Protocol 1 carries client
 requests, client notifications and service replies with stdio framing. A service
 must not initiate requests over this protocol. Both transports require `initialize`
