@@ -386,11 +386,13 @@ What needs the three releases, and what does not:
   broker also skips its alerts. Expiration, result purging and host handover still account
   for all rows. The column has TEXT affinity, so a numeric value can become text. The
   compatibility tests use a BLOB with the same bytes as a text scope to check this boundary.
-  No writer uses that format yet. Server 1.2.0 filters claims by connection but can still
-  act by ID under a lease issued by a newer broker. Ship the guard in the first patch of
-  a minor. Before writing other scopes, verify that every server in the compatibility
-  window enforces it. A writer must also keep a long-running older broker from acting on
-  such rows if it takes over the port.
+  No writer uses that format yet.
+
+  Servers that predate `LEGACY_SCOPE` in `packages/server/src/store/db.ts`, including
+  1.2.0, can still raise alerts for such rows and act by ID under a lease issued by a
+  newer broker. Ship the guard in the first patch of a minor. Before writing other scopes,
+  verify that every server in the compatibility window enforces it. A writer must also
+  keep a long-running older broker from acting on such rows if it takes over the port.
 
 **Security.** The safe side wins whenever the two sides disagree:
 
