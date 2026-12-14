@@ -4,6 +4,7 @@ import Foundation
 
 private typealias Message = [String: Any]
 private let unavailable = "Gatekeeper is unavailable."
+private let denied = "Gatekeeper denied access. Ask the user to connect this agent again."
 private let interrupted = "The connection was lost. The query may have run. Ask the user to check the Audit Trail before submitting it again."
 private let incompatible = "This Gatekeeper version is not compatible. Update Gatekeeper, then reconnect."
 
@@ -132,9 +133,9 @@ private final class Relay {
         pending.removeAll()
     }
 
-    func reject() -> Never {
-        if capabilities == nil, let id = initialize?.id { fail(id, incompatible) }
-        fputs(incompatible + "\n", stderr)
+    func reject(_ message: String = incompatible) -> Never {
+        if capabilities == nil, let id = initialize?.id { fail(id, message) }
+        fputs(message + "\n", stderr)
         exit(1)
     }
 
@@ -196,6 +197,7 @@ private final class Relay {
             phase = .hello
             if !sendLine(fd, secret) { disconnect() }
         case .hello:
+            if line == Data("Denied".utf8) { reject(denied) }
             guard line == Data("Gatekeeper/1".utf8), var call = initialize?.message,
                   var params = call["params"] as? Message else { reject() }
             // A newer service could otherwise select a revision the client never accepted.

@@ -435,7 +435,7 @@ it.skipIf(process.platform === "win32")(
     expect(await stream(2).read()).toBe("Unsupported");
     const wrong = stream(1, undefined, accesses.register("https").secret);
     await wrong.read();
-    expect(await wrong.read()).toBeUndefined();
+    expect(await wrong.read()).toBe("Denied");
     expect(sessions).not.toHaveBeenCalled();
     const a = stream(1);
     const b = stream(1, "2099-01-01");
@@ -527,6 +527,27 @@ it.runIf(nativeRelay)(
     chmodSync(path, 0o600);
     await vi.waitFor(() => expect(attempts).toBeGreaterThan(2), { timeout: 3500 });
     expect(unexpected).toBe(false);
+  },
+  30000,
+);
+
+it.runIf(nativeRelay)(
+  "stops the relay when the verified service refuses a stale credential",
+  async () => {
+    const { path, dir } = socketPath();
+    const command = buildRelay(dir);
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    const client = new Client(clientInfo);
+    const closed = vi.fn();
+    client.onclose = closed;
+    await client.connect(relayTransport(command, path));
+    accesses.renew(relayAccess.registrationId);
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce(), { timeout: 3000 });
+    const stale = new Client(clientInfo);
+    await expect(stale.connect(relayTransport(command, path))).rejects.toThrow(
+      "Gatekeeper denied access. Ask the user to connect this agent again.",
+    );
   },
   30000,
 );

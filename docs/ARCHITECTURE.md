@@ -76,7 +76,8 @@ that line and its PID, separated by a space. The relay verifies the signature us
 the peer PID from the kernel before sending its credential. The service checks access
 before creating a session and again for every message. Renewal closes the stream.
 The service confirms with `Gatekeeper/1` or rejects an unknown protocol with
-`Unsupported`. The protocol number determines compatibility.
+`Unsupported`. On `Denied` from the verified service, the relay exits. A new launch
+must supply a valid credential. The protocol number determines compatibility.
 The version is informational and defaults to `Unknown`. Protocol 1 carries client
 requests, client notifications and service replies with stdio framing. A service
 must not initiate requests over this protocol. Both transports require `initialize`

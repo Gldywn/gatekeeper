@@ -47,8 +47,9 @@ async function serve(
   socket.write(`${serviceProof(hello, key)}\n`);
   const secret = (await input.next()).value || undefined;
   const registrationId = accesses.authenticate("relay", secret);
-  if (!registrationId || socket.destroyed) {
-    socket.destroy();
+  if (socket.destroyed) return;
+  if (!registrationId) {
+    socket.end("Denied\n");
     return;
   }
   const unsubscribe = accesses.onChange((id) => {
