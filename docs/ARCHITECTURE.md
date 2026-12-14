@@ -25,6 +25,35 @@ separate pipes, and the plugin glues them:
   The plugin is the **client** and **pulls** work by polling the broker. Nothing is ever
   pushed into the iframe, which is what makes the design sandbox-compatible.
 
+## Shared service transports (development only)
+
+The npm entry still serves one MCP client over stdio. The separate listeners and native
+relay in `packages/server/transports` run only in tests. They are outside the server build
+and the published package. Do not connect a launcher until each request can prove a
+registered access and clients can verify the service on both channels.
+
+Each Streamable HTTP session and each private Unix stream gets a fresh MCP server from
+the same runtime. Only the launching stdio client inherits a project from the working
+directory. Open sessions share one heartbeat timer. A private stream ends on disconnect.
+HTTP sessions end on DELETE or after 30 minutes without a tool call. Heartbeats and open
+event streams never extend this deadline. Closing a session stops its waits and presence.
+The history and retention rules still apply.
+
+The HTTP listener accepts only loopback requests to `/mcp` with its exact Host and no
+Origin. Tests provide the access check. The transport ID is separate from the request
+owner in SQLite. Check access and session before dispatch because a client can repeat a
+submission on 401 or 404. Tool failures travel in MCP responses.
+
+On the Unix socket, the relay sends `Gatekeeper/1 <version>` on its own line. The service
+answers `Gatekeeper/1` or `Unsupported`. The protocol number determines compatibility.
+The version is informational and defaults to `Unknown`. MCP messages then use stdio
+framing. Both transports accept MCP revisions `2025-06-18` and `2025-11-25`.
+
+When the service disappears, the relay fails pending calls and keeps stdio open. It
+repeats only `initialize` and `notifications/initialized`, checking the negotiated revision
+and capabilities before resuming. The new session needs a new label. An empty queue there
+says nothing about whether an earlier submission ran.
+
 ## The loop (non-blocking)
 
 1. The agent calls `submit_query(sql, intent)`. The server enqueues the proposal and returns

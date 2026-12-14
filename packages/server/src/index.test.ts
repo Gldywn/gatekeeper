@@ -114,6 +114,7 @@ it("shares the broker queue and sweep but closes each MCP session independently"
 
   const a = await connect("one");
   const b = await connect("two");
+  expect(vi.getTimerCount()).toBe(2); // One sweep and one heartbeat for both clients.
   expect(listen).toHaveBeenCalledOnce();
   expect(store.getSession(a.sessionId)?.sessionLabel).toBe("one");
   expect(store.getSession(b.sessionId)?.sessionLabel).toBe("two");

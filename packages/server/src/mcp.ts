@@ -193,10 +193,46 @@ export const SERVER_INSTRUCTIONS =
 // queue even if other sessions keep the process alive.
 const wait = (signal: AbortSignal) => (ms: number) => sleep(ms, undefined, { signal });
 
+export function createPresence(store: RequestStore) {
+  const sessions = new Set<string>();
+  let timer: NodeJS.Timeout | undefined;
+  return {
+    join(id: string) {
+      sessions.add(id);
+      timer ??= setInterval(() => {
+        for (const session of sessions) {
+          try {
+            store.heartbeatSession(session);
+          } catch {
+            // A busy store can miss a heartbeat without taking down every client.
+            console.error("[gatekeeper] session heartbeat failed");
+            break;
+          }
+        }
+      }, SESSION_HEARTBEAT_MS).unref();
+    },
+    leave(id: string) {
+      if (!sessions.delete(id)) return;
+      if (!sessions.size) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+      try {
+        store.markSessionLeft(id);
+      } catch {
+        // The plugin also detects departure by the absence of heartbeats.
+        console.error("[gatekeeper] session heartbeat failed");
+      }
+    },
+  };
+}
+
 // The optional notifier lets tests run without raising desktop alerts.
 export function createMcpServer(
   store: RequestStore,
   notifier?: Notifier,
+  project: string | null = basename(process.cwd()),
+  presence = createPresence(store),
 ): { server: McpServer; sessionId: string } {
   // Request ownership belongs to the session, even when clients share a process.
   const sessionId = `sess_${randomBytes(9).toString("hex")}`;
@@ -207,27 +243,20 @@ export function createMcpServer(
 
   // Identify the connected harness (claude-code, codex, opencode, ...) and the
   // project it runs in, so the plugin can group pending proposals by session.
-  const project = basename(process.cwd());
   const identity = () => {
     const client = server.server.getClientVersion();
     return { harness: client?.name ?? null, harnessVersion: client?.version ?? null, project };
   };
 
-  // Register at handshake, before the first tool call. Repeated notifications
-  // must not leave a second heartbeat running after disconnect.
-  let heartbeat: NodeJS.Timeout | undefined;
+  // Register at handshake, before the first tool call.
+  let initialized = false;
   server.server.oninitialized = () => {
-    if (heartbeat || !server.isConnected()) return;
+    if (initialized || !server.isConnected()) return;
     store.upsertSession({ sessionId, ...identity() });
-    heartbeat = setInterval(() => store.heartbeatSession(sessionId), SESSION_HEARTBEAT_MS);
-    heartbeat.unref();
+    initialized = true;
+    presence.join(sessionId);
   };
-  server.server.onclose = () => {
-    if (!heartbeat) return;
-    clearInterval(heartbeat);
-    heartbeat = undefined;
-    store.markSessionLeft(sessionId);
-  };
+  server.server.onclose = () => presence.leave(sessionId);
 
   server.registerTool(
     "submit_query",
