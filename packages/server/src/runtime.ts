@@ -18,7 +18,7 @@ import {
   SWEEP_INTERVAL_MS,
   tokenPath,
 } from "./config.js";
-import { createMcpServer } from "./mcp.js";
+import { createMcpServer, createPresence } from "./mcp.js";
 import { createNotifier } from "./notify.js";
 import { pairingUrl } from "./pairing.js";
 import { ringDue } from "./service.js";
@@ -170,8 +170,9 @@ export async function startRuntime() {
   sweep.unref();
 
   // The launcher closes its sessions before releasing the resources they share.
+  const presence = createPresence(store);
   return {
-    createSession: () => createMcpServer(store, notifier),
+    createSession: (project?: string | null) => createMcpServer(store, notifier, project, presence),
     close() {
       if (shuttingDown) return;
       shuttingDown = true;
