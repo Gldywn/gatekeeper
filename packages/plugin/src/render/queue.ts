@@ -301,10 +301,11 @@ export function cardGateFor(
   confirmWrites = true,
 ): CardGate {
   const gate = cardGate(card.sql, databaseType, mode, connReadOnly);
-  if (card.state === "ready" && card.autoStatus === AUTO_EVALUATING) {
+  if (card.state !== "ready") return gate;
+  if (card.autoStatus === AUTO_EVALUATING) {
     return { ...gate, approveEnabled: false, note: evalNote(card.autoModel) };
   }
-  if (gate.approveEnabled && card.endSeen === false && runsDirectly(gate.cls, confirmWrites)) {
+  if (gate.approveEnabled && !card.endSeen && runsDirectly(gate.cls, confirmWrites)) {
     return { ...gate, approveEnabled: false, note: SCROLL_NOTE };
   }
   return gate;
@@ -339,6 +340,7 @@ export function cardHtml(
     bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt) + cue;
   }
   const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", databaseType, card.schema, {
+    pre: card.sqlPinned ? "sql pinned" : "sql",
     bodyId: `sqlbody-${card.id}`,
   });
   // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.

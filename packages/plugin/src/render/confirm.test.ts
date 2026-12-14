@@ -465,7 +465,7 @@ describe("the run confirm's capped SQL", () => {
     expect(unread).not.toContain("confirmGate");
   });
 
-  function mount(content: number, view = 300, dialogBottom = 500) {
+  function mount(content: number, view = 300, dialogBottom = 500, rewrap = 0) {
     let resized = () => {};
     const disconnect = vi.fn();
     vi.stubGlobal(
@@ -522,6 +522,7 @@ describe("the run confirm's capped SQL", () => {
       },
       set tabIndex(v: number) {
         boxAttrs.set("tabindex", String(v));
+        this.scrollHeight += rewrap;
       },
       setAttribute: (k: string, v: string) => boxAttrs.set(k, v),
       removeAttribute: (k: string) => boxAttrs.delete(k),
@@ -604,6 +605,15 @@ describe("the run confirm's capped SQL", () => {
     expect(m.go.disabled).toBe(false);
     m.run();
     expect(m.onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("holds Run when making room for Copy wraps the last line below the box", () => {
+    const m = mount(310, 300, 500, 19);
+    m.run();
+    expect(m.onConfirm).not.toHaveBeenCalled();
+    expect(m.go.disabled).toBe(true);
+    m.scrollTo(29);
+    expect(m.go.disabled).toBe(false);
   });
 
   it("releases Run when a resize brings the whole statement into view", () => {

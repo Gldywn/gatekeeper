@@ -1,7 +1,7 @@
 import { escapeHtml, escapeName, withSqlKeywords } from "../html";
 import { alertTriangleIcon } from "../icons";
 import { takeOver } from "../modal";
-import { boxState, overflowCue, SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
+import { overflowCue, SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
 import type { Receipt, SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
 import { sensitiveLegend, sqlBlockHtml } from "./queue";
@@ -175,8 +175,12 @@ export class ConfirmModal {
     if (box && frame) {
       // Run waits until the end of an overflowing statement has been in view once (operator
       // decision). A box with no size yet waits too, until the cue can measure it.
-      if (!spec.challenge && (boxState(box)?.pending ?? true)) this.hold(panel, true);
-      this.uncue = overflowCue(frame, box, () => this.hold(panel, false));
+      let seen = false;
+      this.uncue = overflowCue(frame, box, () => {
+        seen = true;
+        this.hold(panel, false);
+      });
+      if (!spec.challenge && !seen) this.hold(panel, true);
     }
     // While Run waits, the reading starts in the box, where the arrows and End scroll at once; a
     // box not measured yet is no tab stop, so the focus goes where a fitting statement's does.

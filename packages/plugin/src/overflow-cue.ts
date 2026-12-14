@@ -18,6 +18,8 @@ export function overflowState(view: number, content: number, top: number, slack 
 interface CardView {
   pane: HTMLElement;
   bar: HTMLElement;
+  note?: HTMLElement | null;
+  request: { sqlPinned?: boolean };
 }
 
 // The card scrolls as one pane. Even an uncapped SQL block can end behind its sticky actions.
@@ -51,7 +53,7 @@ export function boxState(box: HTMLElement, card?: CardView) {
 // The cue hangs from `frame`, which does not scroll, so it stays on the box's visible edge.
 // `onEnd` runs once, the first time the end of the content is on screen.
 export function overflowCue(
-  frame: HTMLElement,
+  frame: HTMLElement | null,
   box: HTMLElement,
   onEnd?: () => void,
   card?: CardView,
@@ -61,28 +63,50 @@ export function overflowCue(
   let stop: boolean | undefined;
   let ended = false;
   const place = () => {
-    const state = boxState(box, card);
+    let state = boxState(box, card);
     if (!state) return;
+    // Keep the column on redraws, even when the pane is scrolled to show the whole SQL.
+    let reflow = false;
+    if (card && state.overflows && !card.request.sqlPinned) {
+      card.request.sqlPinned = true;
+      box.classList.add("pinned");
+      reflow = true;
+    }
+    // A blocked or two-step card keeps its existing tab order.
+    const next =
+      state.overflows ||
+      doc.activeElement === box ||
+      Boolean(card?.request.sqlPinned && card.pane.scrollTop);
+    if (frame && next !== stop) {
+      stop = next;
+      if (next) {
+        box.tabIndex = 0;
+        box.setAttribute("role", "region");
+        box.setAttribute("aria-label", LABEL);
+        if (!card) reflow = true;
+      } else {
+        for (const name of ["tabindex", "role", "aria-label"]) box.removeAttribute(name);
+      }
+    }
+    // Making room for Copy can wrap the last line below the visible edge.
+    if (reflow) {
+      state = boxState(box, card);
+      if (!state) return;
+    }
     // Classic scrollbars take room inside the frame. Overlay scrollbars take none.
-    if (!card && box.offsetWidth) {
+    if (frame && !card && box.offsetWidth) {
       frame.style.setProperty("--sql-gutter", `${box.offsetWidth - box.clientWidth}px`);
     }
-    frame.classList.toggle("more", state.cue);
-    if (!state.pending && !ended && !inbox?.inert && !doc.hidden) {
+    frame?.classList.toggle("more", state.cue);
+    if (ended || inbox?.inert || doc.hidden) return;
+    if (!state.pending) {
       ended = true;
+      if (card?.note) box.removeAttribute("aria-describedby");
       onEnd?.();
-    }
-    // A tab stop while there is something to scroll (its Copy button would not scroll it), and
-    // while it holds the focus, which would otherwise fall out of the dialog.
-    const next = state.overflows || doc.activeElement === box;
-    if (next === stop) return;
-    stop = next;
-    if (next) {
-      box.tabIndex = 0;
-      box.setAttribute("role", "region");
-      box.setAttribute("aria-label", LABEL);
-    } else {
-      for (const name of ["tabindex", "role", "aria-label"]) box.removeAttribute(name);
+    } else if (frame && card?.note?.hidden) {
+      // Showing the note before the first visible measurement could itself hide the end.
+      card.note.hidden = false;
+      box.setAttribute("aria-describedby", card.note.id);
     }
   };
   // Captured on the document, which sees the box's own scroll and the dialog's around it.

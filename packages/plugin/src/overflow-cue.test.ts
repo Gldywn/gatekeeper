@@ -42,7 +42,11 @@ function target() {
   };
 }
 
-function fakes(content = 300, view = 300, { focused = false, card = false } = {}) {
+function fakes(
+  content = 300,
+  view = 300,
+  { focused = false, card = false, rewrap = 0, direct = true } = {},
+) {
   const classes = new Set<string>();
   const frame = {
     classList: {
@@ -57,6 +61,8 @@ function fakes(content = 300, view = 300, { focused = false, card = false } = {}
     defaultView: { innerHeight: 800 },
   };
   const inbox = { inert: false };
+  const note = { id: "why", hidden: true };
+  const request = { sqlPinned: false };
   let changed = () => {};
   vi.stubGlobal(
     "MutationObserver",
@@ -70,11 +76,18 @@ function fakes(content = 300, view = 300, { focused = false, card = false } = {}
   );
   const own = target();
   // The box's bottom edge on screen; the dialog's viewport is 800px high.
-  const rect = { top: 500 - view, bottom: 500 };
-  const pane = { top: 100, bottom: 600 };
+  const bottom = rewrap ? 450 : 500;
+  const rect = { top: bottom - view, bottom };
+  const pane = { top: 100, bottom: 600, scrollTop: 0 };
   const bar = { top: 450 };
   const box = {
     clientHeight: view,
+    classList: {
+      add(k: string) {
+        classes.add(k);
+        rect.bottom += rewrap;
+      },
+    },
     scrollHeight: content,
     scrollTop: 0,
     ownerDocument: doc,
@@ -111,16 +124,21 @@ function fakes(content = 300, view = 300, { focused = false, card = false } = {}
   }));
   const ended = vi.fn();
   const dispose = overflowCue(
-    frame as unknown as HTMLElement,
+    direct ? (frame as unknown as HTMLElement) : null,
     box as unknown as HTMLElement,
     ended,
     card
       ? {
+          request,
           pane: {
             getBoundingClientRect: () => pane,
+            get scrollTop() {
+              return pane.scrollTop;
+            },
             closest: () => inbox,
           } as unknown as HTMLElement,
           bar: { getBoundingClientRect: () => bar } as HTMLElement,
+          note: note as HTMLElement,
         }
       : undefined,
   );
@@ -138,6 +156,8 @@ function fakes(content = 300, view = 300, { focused = false, card = false } = {}
     rect,
     pane,
     inbox,
+    request,
+    note,
     changed: () => changed(),
     bar,
     observed,
@@ -155,6 +175,51 @@ function fakes(content = 300, view = 300, { focused = false, card = false } = {}
 
 describe("overflowCue", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("pins Copy on a two-step card without adding a hold or tab stop", () => {
+    const f = fakes(300, 300, { card: true, direct: false });
+    expect(f.request.sqlPinned).toBe(true);
+    expect(f.classes.has("pinned")).toBe(true);
+    expect(f.attrs.size).toBe(0);
+    expect(f.note.hidden).toBe(true);
+    expect(f.ended).not.toHaveBeenCalled();
+    f.rect.bottom = 450;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("measures a restored scroll position after sticky Copy narrows the SQL", () => {
+    const f = fakes(420, 420, { card: true, rewrap: 38 });
+    expect(f.ended).not.toHaveBeenCalled();
+    expect(f.note.hidden).toBe(false);
+    f.rect.bottom = 450;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the card layout steady as the whole statement scrolls into view", () => {
+    const f = fakes(300, 300, { card: true });
+    f.pane.scrollTop = 60;
+    f.rect.top -= 60;
+    f.rect.bottom -= 60;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+    expect(f.attrs.get("tabindex")).toBe("0");
+  });
+
+  it("only shows the card note after the first visible measurement calls for it", () => {
+    const f = fakes(0, 0, { card: true });
+    expect(f.note.hidden).toBe(true);
+    f.inbox.inert = true;
+    f.box.clientHeight = 300;
+    f.box.scrollHeight = 300;
+    f.resize();
+    expect(f.note.hidden).toBe(true);
+    f.inbox.inert = false;
+    f.changed();
+    expect(f.note.hidden).toBe(false);
+    expect(f.attrs.get("aria-describedby")).toBe("why");
+  });
 
   it("holds the card behind its sticky bar and makes the SQL a keyboard stop", () => {
     const f = fakes(300, 300, { card: true });

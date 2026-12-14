@@ -3085,22 +3085,22 @@ label.qs-row {
   margin: 0;
   pointer-events: none;
 }
-.card .sql[tabindex] {
+.card .sql.pinned {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   padding: 0 0 var(--s3);
 }
-.card .sql[tabindex] .sql-body {
+.card .sql.pinned .sql-body {
   grid-area: 1 / 1;
   padding: var(--s3) 34px 0 var(--s3);
 }
-.card .sql[tabindex]::before,
-.card .sql[tabindex] .copy-sql {
+.card .sql.pinned::before,
+.card .sql.pinned .copy-sql {
   grid-area: 1 / 1;
   position: sticky;
   place-self: start;
 }
-.card .sql[tabindex] .copy-sql {
+.card .sql.pinned .copy-sql {
   place-self: start end;
   margin: 6px;
 }

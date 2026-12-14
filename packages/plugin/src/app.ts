@@ -2140,16 +2140,21 @@ export class Gatekeeper {
     }
     // A rebuild must carry an open deny form's typed text and focus across.
     const focusedDeny = this.captureDenyDrafts(queue);
-    const focusedSql = queue.querySelector(".sql:focus") !== null;
+    const focusedSql =
+      queue.querySelector<HTMLElement>("[data-card]:has(.sql:focus)")?.dataset.card === card.id;
     const who = card.session?.project?.trim() || card.session?.harness?.trim() || card.sessionId;
     const task = card.session?.sessionLabel?.trim();
     queue.innerHTML = `<div class="pd-who">${agentBadge(card.session?.harness?.trim() || null)}<span class="pd-name">${escapeHtml(who)}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>${cardHtml(card, this.databaseType, this.denyDrafts, this.mode, this.connectionReadOnly(), this.settingsStore.get().confirmWrites)}`;
     const frame = queue.querySelector<HTMLElement>(".sql-frame");
     const box = queue.querySelector<HTMLElement>(".sql");
-    const bar = frame?.parentElement;
+    const bar = queue.querySelector<HTMLElement>(".dbar");
     const pane = queue.parentElement;
-    if (frame && box && bar && pane) {
-      const note = bar.querySelector<HTMLElement>(".nb-msg");
+    if (card.state === "ready" && box && bar && pane) {
+      const note = frame && bar.querySelector<HTMLElement>(".nb-msg");
+      if (focusedSql && frame) {
+        box.tabIndex = 0;
+        box.focus({ preventScroll: true });
+      }
       this.uncueCard = overflowCue(
         frame,
         box,
@@ -2160,16 +2165,10 @@ export class Gatekeeper {
           const approve = bar.querySelector<HTMLButtonElement>("[data-approve]");
           if (approve) approve.disabled = false;
           approve?.removeAttribute("aria-describedby");
-          box.removeAttribute("aria-describedby");
           note.style.visibility = "hidden";
         },
-        { pane, bar },
+        { pane, bar, note, request: card },
       );
-      if (note && !card.endSeen) {
-        note.hidden = false;
-        box.setAttribute("aria-describedby", note.id);
-      }
-      if (focusedSql) box.focus({ preventScroll: true });
     }
     if (focusedDeny) {
       const input = queue.querySelector<HTMLInputElement>(`[data-deny-input="${focusedDeny}"]`);
@@ -3529,7 +3528,7 @@ export class Gatekeeper {
     if (proposal.expiresAt - Date.now() <= 0) {
       return;
     }
-    const card: Card = { ...proposal, state: "ready", endSeen: false };
+    const card: Card = { ...proposal, state: "ready", endSeen: false, sqlPinned: false };
     this.cards.push(card);
     this.startLoad(card, true);
     this.renderQueue(card.id);

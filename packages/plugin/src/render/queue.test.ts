@@ -58,6 +58,7 @@ const card: Card = {
   sessionId: "s1",
   session,
   state: "ready",
+  endSeen: true,
   schema: {
     tables: ["audit.users"],
     pii: ["email"],
@@ -126,6 +127,7 @@ describe("render/queue", () => {
       sessionId: "s1",
       session,
       state: "ready",
+      endSeen: true,
     };
   }
 
@@ -148,6 +150,8 @@ describe("render/queue", () => {
     const confirm = cardHtml(write, "postgresql", noDrafts, "write", false, true);
     expect(confirm).not.toContain("Scroll to the end");
     expect(confirm).toContain('data-approve="q2" >Approve write</button>');
+    const reopened = cardHtml({ ...write, sqlPinned: true }, "postgresql", noDrafts, "write");
+    expect(reopened).toContain('<pre class="sql pinned">');
   });
 
   it("renders a write card in write mode: amber badge, Approve write, the table under Write", () => {

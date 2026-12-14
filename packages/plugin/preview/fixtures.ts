@@ -452,10 +452,11 @@ export function proposals(): Proposal[] {
   }
   // A read that runs straight from the card, with its last condition below the pane.
   if (params.has("long")) {
+    const prefix = params.has("wrap") ? "INV-REVIEWS-202610" : "INV-2610";
     list[0].sql = `SELECT invoice_number, amount_eur
 FROM invoices
 WHERE status = 'open'
-${Array.from({ length: Math.min(100, num("long", 40)) }, (_, i) => `AND invoice_number <> 'INV-2610-${1000 + i}'`).join("\n")}
+${Array.from({ length: Math.min(100, num("long", 40)) }, (_, i) => `AND invoice_number <> '${prefix}-${1000 + i}'`).join("\n")}
 ORDER BY amount_eur DESC
 LIMIT 20`;
     list[0].intent = "list the largest open invoices outside the review batch";
