@@ -3,6 +3,9 @@ import Database from "better-sqlite3";
 import type { StoreOptions } from "./types.js";
 
 export const OPEN_STATES = "('pending','leased','executing')";
+// A newer writer may store an opaque scope. An id or lease alone must not
+// make that row available to readers that only understand text and NULL.
+export const LEGACY_SCOPE = "typeof(connection) IN ('text', 'null')";
 
 // The state every module function shares: the one database handle, the injectable
 // clock, and the resolved TTL/backpressure knobs. The facade builds it once and

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -188,12 +189,16 @@ export const SERVER_INSTRUCTIONS =
   "get_connection_info. A failed query says why in terminal.error. Correct a wrong name or syntax " +
   "before proposing again, and after execution_unknown check whether a write ran before any retry.";
 
+// The SDK aborts pending tools when the transport closes. Stop polling the shared
+// queue even if other sessions keep the process alive.
+const wait = (signal: AbortSignal) => (ms: number) => sleep(ms, undefined, { signal });
+
 // The optional notifier lets tests run without raising desktop alerts.
 export function createMcpServer(
   store: RequestStore,
   notifier?: Notifier,
 ): { server: McpServer; sessionId: string } {
-  // One stdio client per process; this identifies its request ownership.
+  // Request ownership belongs to the session, even when clients share a process.
   const sessionId = `sess_${randomBytes(9).toString("hex")}`;
   const server = new McpServer(
     { name: "gatekeeper", version: SERVER_IDENTITY.version },
@@ -208,13 +213,20 @@ export function createMcpServer(
     return { harness: client?.name ?? null, harnessVersion: client?.version ?? null, project };
   };
 
-  // Register the session the moment the handshake completes, so an agent shows in
-  // the roster even before it submits anything, and heartbeat it for the life of
-  // the stdio connection so an idle-but-connected agent stays live.
+  // Register at handshake, before the first tool call. Repeated notifications
+  // must not leave a second heartbeat running after disconnect.
+  let heartbeat: NodeJS.Timeout | undefined;
   server.server.oninitialized = () => {
+    if (heartbeat || !server.isConnected()) return;
     store.upsertSession({ sessionId, ...identity() });
-    const heartbeat = setInterval(() => store.heartbeatSession(sessionId), SESSION_HEARTBEAT_MS);
+    heartbeat = setInterval(() => store.heartbeatSession(sessionId), SESSION_HEARTBEAT_MS);
     heartbeat.unref();
+  };
+  server.server.onclose = () => {
+    if (!heartbeat) return;
+    clearInterval(heartbeat);
+    heartbeat = undefined;
+    store.markSessionLeft(sessionId);
   };
 
   server.registerTool(
@@ -286,14 +298,14 @@ export function createMcpServer(
           ),
       },
     },
-    async ({ request_id, wait_ms }) => {
+    async ({ request_id, wait_ms }, { signal }) => {
       const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
       try {
         store.upsertSession({ sessionId, ...identity() });
-        return ok(await getQueryResult(store, sessionId, request_id, wait_ms ?? 0));
+        return ok(await getQueryResult(store, sessionId, request_id, wait_ms ?? 0, wait(signal)));
       } catch (err) {
         return fail(err);
       }
@@ -317,14 +329,14 @@ export function createMcpServer(
           ),
       },
     },
-    async ({ wait_ms }) => {
+    async ({ wait_ms }, { signal }) => {
       const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
       try {
         store.upsertSession({ sessionId, ...identity() });
-        const snapshot = await pollResults(store, sessionId, wait_ms ?? 0);
+        const snapshot = await pollResults(store, sessionId, wait_ms ?? 0, wait(signal));
         return {
           content: [{ type: "text" as const, text: JSON.stringify(snapshot, null, 2) }],
         };
@@ -436,14 +448,16 @@ export function createMcpServer(
           ),
       },
     },
-    async ({ sql, intent }) => {
+    async ({ sql, intent }, { signal }) => {
       const unpaired = checkPairing(store);
       if (unpaired) {
         return unpaired;
       }
       try {
         const submitted = submitQuery(store, { sessionId, sql, intent, ...identity() }, notifier);
-        return ok(await getQueryResult(store, sessionId, submitted.requestId, MAX_WAIT_MS));
+        return ok(
+          await getQueryResult(store, sessionId, submitted.requestId, MAX_WAIT_MS, wait(signal)),
+        );
       } catch (err) {
         return fail(err);
       }

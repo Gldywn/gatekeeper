@@ -1,5 +1,5 @@
 import { AUTO_LIVE_MS } from "../config.js";
-import type { StoreContext } from "./db.js";
+import { LEGACY_SCOPE, type StoreContext } from "./db.js";
 
 // Nobody decided yet and the proposal is still alive. A leased row can outlive its TTL, since
 // a sweep only expires pending rows, so the deadline is checked here too.
@@ -101,7 +101,12 @@ export function handOffAlerts(ctx: StoreContext, ids: string[], cooldownMs: numb
   if (!ids.length) return null;
   const params = Object.fromEntries(ids.map((id, i) => [`id${i}`, id]));
   const list = ids.map((_, i) => `@id${i}`).join(", ");
-  return alerted(ctx, `alert_stage = 0 AND id IN (${list}) AND ${WAITING}`, params, cooldownMs);
+  return alerted(
+    ctx,
+    `alert_stage = 0 AND id IN (${list}) AND ${LEGACY_SCOPE} AND ${WAITING}`,
+    params,
+    cooldownMs,
+  );
 }
 
 // Also any still owed at half their life: with every Auto mode run taken by long queries, the

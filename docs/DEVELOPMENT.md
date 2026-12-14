@@ -180,7 +180,8 @@ your agents' skills folders for live editing (see Dev wiring above).
 packages/
   server/
     src/
-      index.ts       broker + MCP wiring, token, shutdown
+      index.ts       npm entry, stdio and process shutdown
+      runtime.ts     shared queue, broker, token, cleanup and MCP session factory
       broker.ts      loopback HTTP endpoints
       mcp.ts         MCP tools
       pairing.ts     pairing gate on every tool, agent-facing notice
