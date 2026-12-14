@@ -434,6 +434,7 @@ function card(over: Partial<Card>): Card {
     sessionId: s.sessionId,
     session: s,
     state: "ready",
+    endSeen: true,
     schema: { tables: ["invoices", "payments"], pii: [], client: [], complete: true },
     ...over,
   };
