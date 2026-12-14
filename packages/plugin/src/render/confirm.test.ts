@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { takeOver } from "../modal";
+import { classifyQuery } from "../sql/classify";
+import { statementReceipt } from "../sql/inspect";
 import { ConfirmModal, type ConfirmSpec, confirmHtml, runSentence } from "./confirm";
 import { cardHtml, UNTRACED_NOTE } from "./queue";
 
@@ -111,51 +113,94 @@ describe("render/confirm", () => {
 });
 
 describe("runSentence", () => {
+  const insert = "INSERT INTO firms (id, n) VALUES (1, 'A')";
+  const say = (sql: string, engine = "postgresql") =>
+    runSentence(statementReceipt(sql, engine), "<db>", false);
+
+  it.each(["postgresql", "mysql", "mariadb", "sqlite"])(
+    "adds rows for a plain %s INSERT",
+    (engine) => {
+      expect(say(insert, engine)).toContain("It adds rows to");
+    },
+  );
+
+  it.each([
+    [
+      "postgresql",
+      "INSERT INTO firms (id, n) VALUES (1, $$'$$) ON CONFLICT (id) DO UPDATE SET n = 'B'",
+    ],
+    ["mysql", `${insert} # customer's name\nON DUPLICATE KEY UPDATE n = 'B'`],
+    ["mariadb", `${insert} ON DUPLICATE KEY UPDATE n = 'B'`],
+    ["mysql", "REPLACE INTO firms (id) VALUES (1)"],
+    ["mariadb", "REPLACE INTO firms (id) VALUES (1)"],
+    ["sqlite", "insert or replace into firms (id) values (1)"],
+    ["sqlite", "REPLACE INTO firms (id) VALUES (1)"],
+    ["redshift", `${insert} ON CONFLICT (id) DO UPDATE SET n = 'B'`],
+  ])("changes rows for %s %s", (engine, sql) => {
+    expect(say(sql, engine)).toContain('It changes rows of <code class="name">firms</code>');
+  });
+
+  it("keeps the unread confirmation for SQLite ON CONFLICT", () => {
+    // node-sql-parser's SQLite grammar rejects ON CONFLICT.
+    const sql = `${insert} ON CONFLICT (id) DO UPDATE SET n = 'B'`;
+    expect(classifyQuery(sql, "sqlite").class).toBe("unknown");
+    const receipt = statementReceipt(sql, "sqlite");
+    expect(receipt).toBeNull();
+    expect(runSentence(receipt, "<db>", true)).toBe("It runs on <db>, once, when you confirm.");
+  });
+
+  it("keeps an uncertain INSERT conservative unless the parse already sees an update", () => {
+    const sql = "INSERT INTO firms (n) VALUES ('it\\'s')";
+    expect(say(sql, "mysql")).toContain("It adds or changes rows of");
+    expect(say(insert, "redshift")).toContain("It adds or changes rows of");
+    expect(say(`${sql} ON DUPLICATE KEY UPDATE n = 'B'`, "mysql")).toContain("It changes rows of");
+  });
+
+  it("keeps the fallback when the engine sees an update outside the parsed value", () => {
+    const sql =
+      "INSERT INTO firms (id, n) VALUES (1, 'a\\') ON CONFLICT (id) DO UPDATE SET n = 7 --')";
+    expect(say(sql, "sqlite")).toContain("It adds or changes rows of");
+  });
+
   it("says what the statement does to which table on which database", () => {
-    expect(runSentence("", "UPDATE", ["billing.invoices"], "<db>", false)).toBe(
+    expect(runSentence({ op: "UPDATE", tables: ["billing.invoices"] }, "<db>", false)).toBe(
       'It changes rows of <code class="name">billing.invoices</code> on <db>, once, when you confirm.',
     );
-    expect(runSentence("", "DELETE", ["a<b"], "<db>", true)).toBe(
+    expect(runSentence({ op: "DELETE", tables: ["a<b"] }, "<db>", true)).toBe(
       'It removes rows from <code class="name">a&lt;b</code> on <db>, once, when you confirm.',
     );
-    // No single operation the parse vouches for: the database only.
-    expect(runSentence("", undefined, [], "<db>", false)).toBe(
+    expect(runSentence(null, "<db>", false)).toBe(
       "It changes data on <db>, once, when you confirm.",
-    );
-    expect(runSentence("", undefined, [], "<db>", true)).toBe(
-      "It runs on <db>, once, when you confirm.",
     );
   });
 
-  it("does not claim an upsert only adds rows", () => {
-    const say = (sql: string) => runSentence(sql, "INSERT", ["firms"], "<db>", false);
-    expect(say("INSERT INTO firms (id) VALUES (1)")).toContain("It adds rows to");
-    expect(
-      say("INSERT INTO firms (id, n) VALUES (1, 'A') ON CONFLICT (id) DO UPDATE SET n = 'B'"),
-    ).toContain("It adds or changes rows of");
-    expect(say("INSERT INTO firms (id) VALUES (1) ON DUPLICATE KEY UPDATE id = 2")).toContain(
-      "It adds or changes rows of",
-    );
-    expect(say("INSERT INTO firms (id) VALUES (1) ON CONFLICT DO NOTHING")).toContain(
+  it("distinguishes an update from ignored conflicts and quoted text", () => {
+    expect(say("INSERT INTO firms (id) SELECT id FROM staging FOR UPDATE", "mysql")).toContain(
       "It adds rows to",
     );
-    expect(
-      say(
-        "INSERT INTO firms (id) VALUES (1) ON /* policy */ CONFLICT (id) DO -- x\n UPDATE SET id = 2",
-      ),
-    ).toContain("It adds or changes rows of");
+    expect(say(`${insert} ON CONFLICT DO NOTHING`)).toContain("It adds rows to");
+    expect(say("INSERT OR IGNORE INTO firms (id) VALUES (1)", "sqlite")).toContain(
+      "It adds rows to",
+    );
+    expect(say(`${insert} ON /* policy */ CONFLICT (id) DO -- x\n UPDATE SET id = 2`)).toContain(
+      "It changes rows of",
+    );
     expect(say("INSERT INTO firms (n) VALUES ('on conflict do update')")).toContain(
       "It adds rows to",
     );
-    // A name beyond ASCII is one word, as the engine reads it: PostgreSQL reads one table name
-    // here, no ON CONFLICT clause.
     expect(say("INSERT INTO t (a) SELECT x FROM u·ON·CONFLICT·DO·UPDATE")).toContain(
       "It adds rows to",
+    );
+    expect(say("INSERT INTO target SELECT x$on, conflict, x$do, update FROM source")).toContain(
+      "It adds rows to",
+    );
+    expect(say("INSERT INTO target SELECT a FROM s ON CONFLICT (a) DO UPDATE SET a = 1")).toContain(
+      "It changes rows of",
     );
     for (const sep of ["\u2028", "\u2029"]) {
       expect(
         say(`INSERT INTO firms (a${sep}b) VALUES (1) ON CONFLICT (a${sep}b) DO UPDATE SET n = 2`),
-      ).toContain("It adds or changes rows of");
+      ).toContain("It changes rows of");
     }
   });
 

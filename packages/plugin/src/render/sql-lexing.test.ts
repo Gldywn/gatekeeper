@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { classifyQuery } from "../sql/classify";
 import { engineFor } from "../sql/engine";
 import { highlight } from "../sql/highlight";
-import { runSentence } from "./confirm";
 import { requestTitle, sqlBlockHtml, sqlBody } from "./queue";
 
 const marks = { tables: ["users"], pii: ["password", "email"], client: [], complete: true };
@@ -229,42 +228,6 @@ describe("each token holding a letter beyond ASCII is its own bidi run", () => {
         expect(text(html)).toBe(sql);
       }
     }
-  });
-});
-
-describe("the run confirm's upsert sentence reads the engine's own lexing", () => {
-  it("finds the update a MySQL # comment no longer hides", () => {
-    expect(
-      runSentence(
-        "INSERT INTO firms (id) VALUES (1) # it's\nON DUPLICATE KEY UPDATE id = 2",
-        "INSERT",
-        ["firms"],
-        "<db>",
-        false,
-        "mysql",
-      ),
-    ).toContain("It adds or changes rows of");
-  });
-
-  it("never says an INSERT only adds rows where the lexing cannot cut the statement", () => {
-    for (const [engine, sql] of [
-      ["mysql", "INSERT INTO firms (n) VALUES ('it\\'s')"],
-      ["redshift", "INSERT INTO firms (n) VALUES (1)"],
-    ]) {
-      expect(runSentence(sql, "INSERT", ["firms"], "<db>", false, engine)).toContain(
-        "It adds or changes rows of",
-      );
-    }
-  });
-
-  it("reads an upsert clause only from consecutive words", () => {
-    const say = (sql: string) => runSentence(sql, "INSERT", ["target"], "<db>", false);
-    expect(say("INSERT INTO target SELECT x$on, conflict, x$do, update FROM source")).toContain(
-      "It adds rows to",
-    );
-    expect(say("INSERT INTO target SELECT a FROM s ON CONFLICT (a) DO UPDATE SET a = 1")).toContain(
-      "It adds or changes rows of",
-    );
   });
 });
 

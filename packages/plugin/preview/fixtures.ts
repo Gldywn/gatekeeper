@@ -34,7 +34,7 @@ export const scenario = {
   broker: num("broker", 0),
   token: params.get("token"),
   name: params.get("name") ?? undefined,
-  // destructive or both: what waits above Read-only, instead of the default write.
+  // destructive or both changes the default write. upsert puts an insert first.
   need: params.get("need"),
   // The rows a host keeps before it stops reading, as a host on the reference executor does at
   // its cap: a longer result comes back cut, with no total. -1 runs every result whole.
@@ -438,6 +438,18 @@ export function proposals(): Proposal[] {
     session: session(1),
   };
   const need = scenario.need;
+  if (need === "upsert") {
+    list[0] = {
+      ...list[0],
+      intent: "save the customer name",
+      sql:
+        engine === "sqlite"
+          ? "INSERT OR REPLACE INTO customers (id, name) VALUES (42, 'Ana')"
+          : engine === "mysql" || engine === "mariadb"
+            ? "INSERT INTO customers (id, name) VALUES (42, 'Ana') # customer's name\nON DUPLICATE KEY UPDATE name = 'Ana'"
+            : "INSERT INTO customers (id, name) VALUES (42, $$'$$) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name",
+    };
+  }
   if (need === "destructive") list[2] = purge;
   if (need === "both") list.splice(3, 0, purge);
   return list

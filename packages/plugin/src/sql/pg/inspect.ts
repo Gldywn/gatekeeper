@@ -330,9 +330,13 @@ export function receiptPg(sql: string): Receipt | null {
   if (!ops) return null;
   if (op === "SELECT")
     return ops.writes.length || !ops.reads.length ? null : { op, tables: ops.reads };
-  return ops.writes.length === 1 && ops.writeOp === op.toLowerCase()
-    ? { op, tables: ops.writes }
-    : null;
+  if (ops.writes.length !== 1 || ops.writeOp !== op.toLowerCase()) return null;
+  const receipt: Receipt = { op, tables: ops.writes };
+  if (op === "INSERT") {
+    const clause = body.onConflictClause;
+    receipt.upsert = isNode(clause) && clause.action === "ONCONFLICT_UPDATE";
+  }
+  return receipt;
 }
 
 export function countsRowsPg(sql: string): boolean | null {

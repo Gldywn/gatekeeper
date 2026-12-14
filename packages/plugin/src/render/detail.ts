@@ -214,7 +214,7 @@ function resultHtml(
     return "";
   }
   const receipt = statementReceipt(item.sql, databaseType);
-  const head = receipt
+  const head = receipt?.op
     ? `<code class="kw">${receipt.op}</code> on ${receipt.tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ")} completed`
     : "Query completed";
   const r = item.result;

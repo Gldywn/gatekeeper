@@ -1,3 +1,4 @@
+import { tokenize } from "../lex";
 import {
   classifyColumn,
   dedupeRefs,
@@ -275,6 +276,31 @@ export function analyzeTableOps(sql: string, grammar: string): TableOps | null {
   };
 }
 
+function isUpsert(ast: Record<string, unknown>): boolean {
+  if (ast.on_duplicate_update) return true;
+  // SQLite keeps OR REPLACE as a pair of literals in their original case.
+  const policy = Array.isArray(ast.or) ? ast.or[1] : null;
+  if (isNode(policy) && String(policy.value).toLowerCase() === "replace") return true;
+  // The PostgreSQL grammar used for engines without their own distinguishes DO NOTHING here.
+  const action = isNode(ast.conflict) ? ast.conflict.action : null;
+  return isNode(action) && isNode(action.expr) && action.expr.type === "update";
+}
+
+// A parser can swallow an update inside a value the engine has already closed. The cut
+// can rule out a plain insert, but only the parse can establish an upsert.
+function plainInsert(sql: string, grammar: string): boolean {
+  const tokens = tokenize(sql, grammar);
+  if (!tokens) return false;
+  let previous = "";
+  for (const token of tokens) {
+    if (token.t === "ws" || token.t === "comment") continue;
+    const word = token.t === "word" ? token.v.toLowerCase() : "";
+    if (word === "update" && (previous === "do" || previous === "key")) return false;
+    previous = word;
+  }
+  return true;
+}
+
 // The one operation a simple statement performs and the tables it names, for the decided
 // receipt. Anything the parse cannot vouch for (several statements, a CTE, SELECT ... INTO,
 // MERGE, a call, several targets) gets null, and the receipt stays generic.
@@ -294,16 +320,23 @@ export function statementReceipt(sql: string, grammar: string): Receipt | null {
     return null;
   }
   const type = ast.type.toLowerCase();
-  const ops = RECEIPT_OPS.has(type) ? analyzeTableOps(sql, grammar) : null;
+  // REPLACE is its own statement, but tableList marks its target as an insert.
+  const writeOp = type === "replace" ? "insert" : type;
+  const ops = RECEIPT_OPS.has(writeOp) ? analyzeTableOps(sql, grammar) : null;
   if (!ops) {
     return null;
   }
   if (type === "select") {
     return ops.writes.length || !ops.reads.length ? null : { op: "SELECT", tables: ops.reads };
   }
-  return ops.writes.length === 1 && ops.writeOp === type
-    ? { op: type.toUpperCase(), tables: ops.writes }
-    : null;
+  if (ops.writes.length !== 1 || ops.writeOp !== writeOp) return null;
+  if (type === "replace") return { op: null, tables: ops.writes, upsert: true };
+  const receipt: Receipt = { op: type.toUpperCase(), tables: ops.writes };
+  if (type === "insert") {
+    if (isUpsert(ast)) receipt.upsert = true;
+    else if (plainInsert(sql, grammar)) receipt.upsert = false;
+  }
+  return receipt;
 }
 
 // Only a statement that changes rows has a meaningful affected count; null when unparsed.

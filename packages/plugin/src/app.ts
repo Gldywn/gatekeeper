@@ -3894,7 +3894,7 @@ export class Gatekeeper {
       body: "",
       facts: {
         // No mode bounds it, so the person is told it may write before Run (operator decision).
-        sentence: `${UNREAD_SENTENCE} It can change data. ${runSentence(sql, undefined, [], connTag(this.connectionName), true)}`,
+        sentence: `${UNREAD_SENTENCE} It can change data. ${runSentence(null, connTag(this.connectionName), true)}`,
         matrix: "",
       },
       sql,
@@ -4017,14 +4017,7 @@ export class Gatekeeper {
             : "Run this write?",
         body: "",
         facts: {
-          sentence: runSentence(
-            card.sql,
-            op,
-            receipt?.tables ?? [],
-            connTag(this.connectionName),
-            destructive,
-            this.databaseType,
-          ),
+          sentence: runSentence(receipt, connTag(this.connectionName), destructive),
           matrix: accessMatrix(card.sql, this.databaseType, verdict.class, card.schema),
         },
         sql: card.sql,

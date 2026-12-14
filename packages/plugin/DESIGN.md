@@ -412,8 +412,10 @@ text, led by the bolt, says who decides what ("Writes always wait for you. Auto 
 approves reads.", "Destructive statements always wait for you. Auto mode only approves reads.";
 operator decision, 2026-12-09), never an alert box. The run confirm (the double confirmation)
 is titled by the operation ("Run this UPDATE?"), says what it does where in one sentence ("It
-changes rows of invoices on <db>, once, when you confirm."; an upsert "adds or changes rows
-of"), then shows the table matrix and the SQL, its button naming the operation ("Run UPDATE").
+changes rows of invoices on <db>, once, when you confirm."), then shows the table matrix and
+the SQL, its button naming the operation ("Run UPDATE"). A plain INSERT "adds rows to" the
+table. An upsert or REPLACE "changes rows of" the table. Use "adds or changes rows of" when
+only the INSERT and its target are known. Unread statements keep the Unknown confirmation.
 It opens on Cancel, so Enter twice from Approve never runs a write, and it closes itself when its
 request expires or goes away.
 
