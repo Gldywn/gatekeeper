@@ -286,6 +286,21 @@ function isUpsert(ast: Record<string, unknown>): boolean {
   return isNode(action) && isNode(action.expr) && action.expr.type === "update";
 }
 
+// A parser can swallow an update inside a value the engine has already closed. The cut
+// can rule out a plain insert, but only the parse can establish an upsert.
+function plainInsert(sql: string, grammar: string): boolean {
+  const tokens = tokenize(sql, grammar);
+  if (!tokens) return false;
+  let previous = "";
+  for (const token of tokens) {
+    if (token.t === "ws" || token.t === "comment") continue;
+    const word = token.t === "word" ? token.v.toLowerCase() : "";
+    if (word === "update" && (previous === "do" || previous === "key")) return false;
+    previous = word;
+  }
+  return true;
+}
+
 // The one operation a simple statement performs and the tables it names, for the decided
 // receipt. Anything the parse cannot vouch for (several statements, a CTE, SELECT ... INTO,
 // MERGE, a call, several targets) gets null, and the receipt stays generic.
@@ -318,9 +333,8 @@ export function statementReceipt(sql: string, grammar: string): Receipt | null {
   if (type === "replace") return { op: null, tables: ops.writes, upsert: true };
   const receipt: Receipt = { op: type.toUpperCase(), tables: ops.writes };
   if (type === "insert") {
-    // Without a reliable cut, the engine may end a string before the parser does.
     if (isUpsert(ast)) receipt.upsert = true;
-    else if (tokenize(sql, grammar)) receipt.upsert = false;
+    else if (plainInsert(sql, grammar)) receipt.upsert = false;
   }
   return receipt;
 }

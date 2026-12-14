@@ -156,6 +156,12 @@ describe("runSentence", () => {
     expect(say(`${sql} ON DUPLICATE KEY UPDATE n = 'B'`, "mysql")).toContain("It changes rows of");
   });
 
+  it("keeps the fallback when the engine sees an update outside the parsed value", () => {
+    const sql =
+      "INSERT INTO firms (id, n) VALUES (1, 'a\\') ON CONFLICT (id) DO UPDATE SET n = 7 --')";
+    expect(say(sql, "sqlite")).toContain("It adds or changes rows of");
+  });
+
   it("says what the statement does to which table on which database", () => {
     expect(runSentence({ op: "UPDATE", tables: ["billing.invoices"] }, "<db>", false)).toBe(
       'It changes rows of <code class="name">billing.invoices</code> on <db>, once, when you confirm.',
@@ -169,6 +175,9 @@ describe("runSentence", () => {
   });
 
   it("distinguishes an update from ignored conflicts and quoted text", () => {
+    expect(say("INSERT INTO firms (id) SELECT id FROM staging FOR UPDATE", "mysql")).toContain(
+      "It adds rows to",
+    );
     expect(say(`${insert} ON CONFLICT DO NOTHING`)).toContain("It adds rows to");
     expect(say("INSERT OR IGNORE INTO firms (id) VALUES (1)", "sqlite")).toContain(
       "It adds rows to",
