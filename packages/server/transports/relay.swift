@@ -121,6 +121,11 @@ private final class Relay {
             return
         }
         guard let id = msg["id"] as? AnyHashable else {
+            // Cancelled handlers send no reply to release this slot.
+            if method == "notifications/cancelled", let params = msg["params"] as? Message,
+               let request = params["requestId"] as? AnyHashable {
+                pending.remove(request)
+            }
             if phase == .ready && initialized && !sendLine(fd, line) { disconnect() }
             return
         }

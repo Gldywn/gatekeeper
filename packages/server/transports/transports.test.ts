@@ -143,6 +143,31 @@ it("expires an idle HTTP session even with a heartbeat and an open event stream"
   );
 });
 
+const waiting = (id: number) => ({
+  jsonrpc: "2.0" as const,
+  id,
+  method: "tools/call",
+  params: { name: "poll_results", arguments: { wait_ms: 25000 } },
+});
+const cancel = (requestId: number) => ({
+  jsonrpc: "2.0" as const,
+  method: "notifications/cancelled",
+  params: { requestId },
+});
+
+it("closes a cancelled HTTP wait without cancelling the proposal", async () => {
+  const { connect, post } = await http();
+  const { client, transport } = await connect();
+  await client.callTool(submit);
+  const reads = vi.spyOn(store, "listSessionRequests");
+  const headers = { "mcp-session-id": transport.sessionId!, "x-test": "one" };
+  const pending = post(waiting(10), headers);
+  await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+  expect(await post(cancel(10), headers)).toBe(202);
+  expect(await pending).toBe(200);
+  expect(store.listSessionRequests(store.listSessions(null)[0].sessionId)[0].state).toBe("pending");
+});
+
 function socketPath() {
   const dir = mkdtempSync(join(tmpdir(), "gk-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -232,6 +257,38 @@ it.runIf(nativeRelay)(
       }),
     ).rejects.toThrow("Update Gatekeeper");
     expect(frames.join("")).toBe("Gatekeeper/1 1.1.0\n");
+  },
+  30000,
+);
+
+it.runIf(nativeRelay)(
+  "releases cancelled relay calls and delivers a dense result in the same session",
+  async () => {
+    const { path, dir } = socketPath();
+    const command = buildRelay(dir);
+    const listener = await listenSocket(runtime, path);
+    cleanup.push(listener.close);
+    const client = new Client(clientInfo);
+    cleanup.push(() => client.close());
+    const transport = new StdioClientTransport({ command, args: [path] });
+    await client.connect(transport);
+    await client.callTool(label);
+    await client.callTool(submit);
+    for (let id = 10; id < 140; id++) {
+      await transport.send(waiting(id));
+      await transport.send(cancel(id));
+    }
+    await client.ping();
+    const { id, leaseId } = store.claimNext("test", 30000)!;
+    const rows = Array(1000).fill({ values: Array(3000).fill(0) });
+    store.resolve(id, leaseId!, { status: "approved", rows, fields: [] });
+    const reply = await client.callTool({
+      name: "get_query_result",
+      arguments: { request_id: id },
+    });
+    expect(reply.isError).toBeFalsy();
+    expect(JSON.stringify(reply.content).length).toBeGreaterThan(6_000_000);
+    await client.ping();
   },
   30000,
 );

@@ -529,7 +529,8 @@ export function createMcpServer(
 }
 
 function ok(ticket: Ticket) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(ticket, null, 2) }] };
+  // Indenting dense rows can turn an 8 MiB result into a frame larger than 32 MiB.
+  return { content: [{ type: "text" as const, text: JSON.stringify(ticket) }] };
 }
 
 function fail(err: unknown) {
