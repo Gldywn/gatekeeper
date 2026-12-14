@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ let store: RequestStore;
 vi.mock("./broker.js", () => ({
   createBroker: (queue: RequestStore) => {
     store = queue;
-    return { listen, once: vi.fn(), off: vi.fn(), close };
+    return Object.assign(new EventEmitter(), { listen, close });
   },
 }));
 vi.mock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
@@ -70,6 +71,20 @@ describe("server entry", () => {
     await end[1]();
     expect(close).toHaveBeenCalledOnce();
     expect(process.exit).toHaveBeenCalledWith(0);
+  });
+
+  it("drops each failed listen callback before retrying the broker port", async () => {
+    const listeners: number[] = [];
+    listen.mockImplementation(function (this: EventEmitter, _port, _host, onListening) {
+      // Node's listen callback stays registered until the first successful bind.
+      this.once("listening", onListening);
+      listeners.push(this.listenerCount("listening"));
+      if (listeners.length < 3) this.emit("error", { code: "EADDRINUSE" });
+      else this.emit("listening");
+    });
+    await start("15999");
+    expect(listeners).toEqual([1, 1, 1]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("took over the broker"));
   });
 });
 

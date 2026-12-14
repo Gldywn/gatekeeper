@@ -98,6 +98,8 @@ export async function startRuntime() {
   const tryBind = (): Promise<boolean> =>
     new Promise((resolve) => {
       const onError = (err: NodeJS.ErrnoException) => {
+        // A failed bind leaves its callback waiting for a later successful listen.
+        broker.off("listening", onListening);
         if (err.code !== "EADDRINUSE") {
           console.error(`[gatekeeper] broker listen error: ${err.message}`);
         }
