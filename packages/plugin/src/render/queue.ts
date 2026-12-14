@@ -159,7 +159,7 @@ function commentCRs(v: string, next: string): string {
 // Without a cut, any lone CR may sit in a comment. Where the engine's comments run on past one,
 // it ends nothing, so every one shows as its marker (operator decision). Elsewhere a CR may end a
 // comment, and the break is the safe side.
-function plainCRs(text: string, grammar: string | undefined): string {
+export function plainCRs(text: string, grammar: string | undefined): string {
   return grammar && crKeepsComments(grammar) ? text.replace(/\r(?!\n)/g, "[U+000D]") : text;
 }
 
