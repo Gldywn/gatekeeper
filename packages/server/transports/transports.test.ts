@@ -141,6 +141,10 @@ it("expires an idle HTTP session even with a heartbeat and an open event stream"
   expect(await post(initialize, { "mcp-session-id": transport.sessionId!, "x-test": "one" })).toBe(
     404,
   );
+  const replacement = await connect();
+  expect(replacement.transport.sessionId).not.toEqual(transport.sessionId);
+  expect((await replacement.client.callTool(submit)).isError).toBeFalsy();
+  expect(store.listSessionRequests(sessionId)).toEqual([]);
 });
 
 const waiting = (id: number) => ({
@@ -184,22 +188,26 @@ it.skipIf(process.platform === "win32")(
     const listener = await listenSocket(runtime, path);
     cleanup.push(listener.close);
     const sessions = vi.spyOn(runtime, "createSession");
-    const stream = (version: number) => {
+    const stream = (version: number, protocolVersion = "2025-06-18") => {
       const socket = createConnection(path);
       cleanup.push(() => socket.destroy());
       const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
+      const request = { ...initialize, params: { ...initialize.params, protocolVersion } };
       socket.write(
-        `Gatekeeper/${version} 1.1.0\n${JSON.stringify(initialize)}\n${JSON.stringify(initialized)}\n`,
+        `Gatekeeper/${version} 1.1.0\n${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`,
       );
       return { socket, read: async () => (await reader.next()).value };
     };
     expect(await stream(2).read()).toBe("Unsupported");
     expect(sessions).not.toHaveBeenCalled();
     const a = stream(1);
-    const b = stream(1);
-    for (const connection of [a, b]) {
+    const b = stream(1, "2099-01-01");
+    for (const [connection, expected] of [
+      [a, "2025-06-18"],
+      [b, "2025-11-25"],
+    ] as const) {
       expect(await connection.read()).toBe("Gatekeeper/1");
-      expect(JSON.parse(await connection.read()).result.protocolVersion).toBe("2025-06-18");
+      expect(JSON.parse(await connection.read()).result.protocolVersion).toBe(expected);
     }
     const [first, second] = sessions.mock.results.map((result) => result.value.sessionId);
     expect(first).not.toEqual(second);
@@ -298,6 +306,7 @@ it.runIf(nativeRelay)(
   async () => {
     const { path, dir } = socketPath();
     const command = buildRelay(dir);
+    const createSession = runtime.createSession;
     const sessions = vi.spyOn(runtime, "createSession");
     const write = vi.spyOn(store, "submitNew");
     let service = await listenSocket(runtime, path);
@@ -306,6 +315,10 @@ it.runIf(nativeRelay)(
     cleanup.push(() => client.close());
     await client.connect(new StdioClientTransport({ command, args: [path] }), { timeout: 6500 });
     await client.callTool(label);
+    await client.callTool(submit);
+    const previous = write.mock.calls[0][0].sessionId;
+    const original = store.listSessionRequests(previous)[0];
+    write.mockClear();
     const lost = expect(
       client.callTool({ name: "run_query", arguments: { sql: "SELECT 1" } }),
     ).rejects.toThrow("Audit Trail");
@@ -313,6 +326,11 @@ it.runIf(nativeRelay)(
     await service.close();
     await lost;
     await expect(client.callTool(submit)).rejects.toThrow("unavailable");
+    sessions.mockImplementationOnce((project) => {
+      const session = createSession(project);
+      session.server.server.registerCapabilities({ prompts: {} });
+      return session;
+    });
     service = await listenSocket(runtime, path);
     await vi.waitFor(() => expect(sessions).toHaveBeenCalledTimes(2), { timeout: 3000 });
     const fresh = sessions.mock.results[1].value.sessionId;
@@ -321,6 +339,10 @@ it.runIf(nativeRelay)(
     expect(JSON.stringify(await client.callTool(submit))).toContain("NO_SESSION_LABEL");
     expect(write).toHaveBeenCalledOnce();
     expect(store.listSessionRequests(fresh)).toEqual([]);
+    await client.callTool(label);
+    await client.callTool(submit);
+    expect(store.listSessionRequests(fresh)[0].id).not.toBe(original.id);
+    expect(store.get(original.id)?.state).toBe("pending");
   },
   30000,
 );

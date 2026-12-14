@@ -46,13 +46,16 @@ submission on 401 or 404. Tool failures travel in MCP responses.
 
 On the Unix socket, the relay sends `Gatekeeper/1 <version>` on its own line. The service
 answers `Gatekeeper/1` or `Unsupported`. The protocol number determines compatibility.
-The version is informational and defaults to `Unknown`. MCP messages then use stdio
-framing. Both transports accept MCP revisions `2025-06-18` and `2025-11-25`.
+The version is informational and defaults to `Unknown`. Protocol 1 carries client
+requests, client notifications and service replies with stdio framing. A service
+must not initiate requests over this protocol. Both transports require `initialize`
+and negotiate only MCP revisions `2025-06-18` and `2025-11-25`.
 
 When the service disappears, the relay fails pending calls and keeps stdio open. It
 repeats only `initialize` and `notifications/initialized`, checking the negotiated revision
-and capabilities before resuming. The new session needs a new label. An empty queue there
-says nothing about whether an earlier submission ran.
+and capabilities before resuming. The new session needs a new label. The old session's
+proposals can still be approved. Reusing an idempotency key in a new session creates
+another proposal. Check the Audit Trail before submitting again.
 
 ## The loop (non-blocking)
 
@@ -344,6 +347,11 @@ its user once per session to update the skills. Otherwise, or with an older serv
 sends no field, it says nothing.
 
 ## Compatibility
+
+The private relay and service are intended to ship together. A running relay can outlive
+a service update. Keep the previous minor's relay protocol working on the next service.
+A service must support a new protocol before any relay requires it. On rollback, restart
+incompatible relays with the matching bundle. Never fall back to the standalone server.
 
 The plugin and the server update on their own schedules. Beekeeper updates the plugin when it
 starts, the server reaches npm after the plugin release, and `pnpm dlx` can take up to two more

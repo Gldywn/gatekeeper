@@ -173,7 +173,10 @@ private final class Relay {
             phase = .ready
             deadline = .infinity
             if let original = capabilities {
-                guard version == revision, caps == original else { reject() }
+                // New top-level capabilities are invisible to the connected client.
+                guard version == revision, original.allKeys.allSatisfy({
+                    (original[$0] as? NSObject)?.isEqual(caps[$0]) == true
+                }) else { reject() }
                 if initialized { finishHandshake() }
             } else {
                 capabilities = caps

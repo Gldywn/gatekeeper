@@ -281,7 +281,9 @@ export function createMcpServer(
           .string()
           .max(200)
           .optional()
-          .describe("Optional key so a retried submission returns the same request."),
+          .describe(
+            "Reuse this key to retrieve the same request within this session. After a reconnect, ask the user to check the Audit Trail before submitting again.",
+          ),
       },
     },
     async ({ sql, intent, idempotency_key }) => {
