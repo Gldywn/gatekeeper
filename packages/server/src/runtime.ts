@@ -142,6 +142,7 @@ export async function startRuntime() {
         brokerOwner = won;
         if (won) {
           console.error(`[gatekeeper] took over the broker on ${BROKER_HOST}:${port}`);
+          upkeep();
         } else {
           scheduleRebind();
         }
@@ -153,19 +154,22 @@ export async function startRuntime() {
 
   // Only the broker owner sweeps, to avoid redundant cross-process writes. It also raises the
   // alerts no submission can: the plugin gone, and the reminder at half a proposal's life.
-  const sweep = setInterval(() => {
-    if (brokerOwner) {
-      // A throw here would exit the process, taking this agent's MCP session down, and the
-      // next owner would hit the same failure. submit and claim still report it.
-      try {
-        store.sweep();
-      } catch (err) {
-        console.error(
-          `[gatekeeper] sweep failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-      ringDue(store, notifier);
+  function upkeep(): void {
+    if (!brokerOwner || shuttingDown) return;
+    // A throw from a timer would take every session down. Retry on the next tick.
+    try {
+      store.sweep();
+    } catch (err) {
+      console.error(
+        `[gatekeeper] sweep failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
+  }
+  upkeep();
+  process.on("SIGCONT", upkeep);
+  const sweep = setInterval(() => {
+    upkeep();
+    if (brokerOwner) ringDue(store, notifier);
   }, SWEEP_INTERVAL_MS);
   sweep.unref();
 
@@ -178,6 +182,7 @@ export async function startRuntime() {
       shuttingDown = true;
       clearTimeout(rebind);
       clearInterval(sweep);
+      process.off("SIGCONT", upkeep);
       broker.close();
       store.close();
     },

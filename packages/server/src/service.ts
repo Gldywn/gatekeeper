@@ -32,7 +32,7 @@ export interface TerminalResult {
   fields?: unknown[];
   reason?: string;
   error?: string;
-  /** True when the result rows were stripped after the retention window. */
+  /** True when the result rows are no longer available to the agent. */
   purged?: boolean;
   /** True when the plugin or the host capped the forwarded rows (see rowCount for the real total). */
   truncated?: boolean;
@@ -51,7 +51,7 @@ export interface Ticket {
   terminal?: TerminalResult;
 }
 
-function terminalOf(req: GatekeeperRequest): TerminalResult {
+function terminalOf(req: GatekeeperRequest, resultCutoff: number): TerminalResult {
   const result = (req.result ?? {}) as {
     rows?: unknown[];
     fields?: unknown[];
@@ -64,9 +64,12 @@ function terminalOf(req: GatekeeperRequest): TerminalResult {
   };
   switch (req.state) {
     case "approved":
-      if (result.purged) {
+      // The broker may be asleep or behind on its sweep, including on an idempotent retry.
+      if (result.purged || req.decidedAt === null || req.decidedAt < resultCutoff) {
         const counts = {
-          rowCount: knownCount(result.rowCount),
+          rowCount:
+            knownCount(result.rowCount) ??
+            (result.truncated || result.purged ? null : knownCount(result.rows?.length)),
           affectedRows: knownCount(result.affectedRows),
         };
         return {
@@ -102,7 +105,7 @@ function terminalOf(req: GatekeeperRequest): TerminalResult {
   }
 }
 
-export function toTicket(req: GatekeeperRequest): Ticket {
+export function toTicket(req: GatekeeperRequest, resultCutoff: number): Ticket {
   const ticket: Ticket = {
     requestId: req.id,
     state: req.state,
@@ -110,7 +113,7 @@ export function toTicket(req: GatekeeperRequest): Ticket {
     expiresAt: req.expiresAt,
   };
   if (isTerminal(req.state)) {
-    ticket.terminal = terminalOf(req);
+    ticket.terminal = terminalOf(req, resultCutoff);
   }
   return ticket;
 }
@@ -172,7 +175,7 @@ export function submitQuery(store: RequestStore, input: SubmitInput, notifier?: 
       // deliberately ignored
     }
   }
-  return toTicket(request);
+  return toTicket(request, store.resultCutoff);
 }
 
 // The alerts the broker raises follow the GATEKEEPER_NOTIFY of the process serving the plugin,
@@ -216,7 +219,7 @@ export async function getQueryResult(
     await sleep(POLL_MS);
     req = store.getForSession(requestId, sessionId);
   }
-  return toTicket(req);
+  return toTicket(req, store.resultCutoff);
 }
 
 export interface SessionResult {
@@ -261,5 +264,5 @@ export async function pollResults(
 
 /** Withdraw a pending or leased request the agent no longer wants. */
 export function cancelQuery(store: RequestStore, sessionId: string, requestId: string): Ticket {
-  return toTicket(store.cancel(requestId, sessionId));
+  return toTicket(store.cancel(requestId, sessionId), store.resultCutoff);
 }

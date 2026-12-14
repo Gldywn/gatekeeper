@@ -701,7 +701,7 @@ async function handle(broker: Broker, req: IncomingMessage, res: ServerResponse)
       // back in the pool. Settle the row first, so a lapsed lease has already become
       // pending (or expired) rather than reading as still leased.
       () => {
-        store.sweep();
+        store.settleQueue();
         return { state: store.get(String(body.id))?.state ?? null };
       },
     );

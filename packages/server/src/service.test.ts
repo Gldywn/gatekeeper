@@ -100,6 +100,44 @@ describe("getQueryResult", () => {
     });
   });
 
+  it("withholds overdue rows on reads and retries before the next purge", async () => {
+    let now = 1000;
+    const store = new RequestStore({ now: () => now, resultTtlMs: 100 });
+    try {
+      store.upsertSession({ sessionId: "s1" });
+      store.setSessionLabel("s1", "audit");
+      const input = { sessionId: "s1", sql: "SELECT 1", idempotencyKey: "retry" };
+      const { requestId } = submitQuery(store, input);
+      const claimed = store.claimNext("plugin", 1000)!;
+      store.resolve(requestId, claimed.leaseId!, {
+        status: "approved",
+        rows: [{ a: 1 }],
+        fields: [{ name: "a" }],
+        truncated: true,
+        rowCount: null,
+        affectedRows: 0,
+      });
+      now += 100;
+      expect(submitQuery(store, input).terminal?.rows).toEqual([{ a: 1 }]);
+      now++;
+      const read = await getQueryResult(store, "s1", requestId);
+      expect(read.terminal).toEqual({
+        status: "approved",
+        purged: true,
+        rows: [],
+        fields: [],
+        affectedRows: 0,
+      });
+      expect(submitQuery(store, input)).toEqual(read);
+      expect(store.claimNext("plugin", 1000)).toBeNull();
+      expect(store.get(requestId)?.result).toMatchObject({ rows: [{ a: 1 }] });
+      store.sweep();
+      expect(await getQueryResult(store, "s1", requestId)).toEqual(read);
+    } finally {
+      store.close();
+    }
+  });
+
   it("carries the changed-row count of an approved write", async () => {
     const store = fresh();
     const ticket = submitQuery(store, { sessionId: "s1", sql: "UPDATE t SET a = 1" });
@@ -143,8 +181,10 @@ describe("getQueryResult", () => {
           truncated: rowCount > 1,
         });
         now += 10 * 60_000 + 1;
+        const beforePurge = await getQueryResult(store, "s1", request.id);
         store.sweep();
         const read = await getQueryResult(store, "s1", request.id, 0);
+        expect(beforePurge).toEqual(read);
         expect(read.terminal).toEqual({
           status: "approved",
           purged: true,

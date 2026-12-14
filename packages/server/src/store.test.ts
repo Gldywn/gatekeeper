@@ -115,6 +115,15 @@ describe("submit", () => {
     // a different session is unaffected
     expect(store.submit({ sessionId: "s2", sql: "SELECT 9" }).state).toBe("pending");
   });
+
+  it("frees a place when both the lease and the proposal have lapsed", () => {
+    const { store, clock } = makeStore({ maxPendingPerSession: 1 });
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin", LEASE);
+    clock.t = first.expiresAt + 1;
+    expect(store.submit({ sessionId: "s1", sql: "SELECT 2" }).state).toBe("pending");
+    expect(store.get(first.id)?.state).toBe("expired");
+  });
 });
 
 describe("claim + resolve", () => {
@@ -176,10 +185,20 @@ describe("lease recovery", () => {
     const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
     store.claimNext("plugin-a", LEASE);
     clock.t += LEASE + 1;
-    // sweep runs inside claimNext; the abandoned proposal is claimable again
     const reclaimed = store.claimNext("plugin-b", LEASE);
     expect(reclaimed?.id).toBe(req.id);
     expect(reclaimed?.pluginId).toBe("plugin-b");
+  });
+
+  it("never offers a stale card, even when the claim itself releases its lease", () => {
+    const { store, clock } = makeStore();
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin-a", LEASE);
+    const second = store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    clock.t = second.expiresAt + 1;
+    expect(store.claimNext("plugin-b", LEASE)).toBeNull();
+    expect(store.get(first.id)?.state).toBe("expired");
+    expect(store.get(second.id)?.state).toBe("expired");
   });
 
   it("fails an execution whose lease expired as execution_unknown", () => {

@@ -33,6 +33,7 @@ import {
   renewLease,
   resolve,
   type SubmitOutcome,
+  settleQueue,
   submit,
   sweep,
   withdrawExecution,
@@ -224,6 +225,14 @@ export class RequestStore {
 
   sweep(): void {
     sweep(this.ctx);
+  }
+
+  settleQueue(): void {
+    settleQueue(this.ctx);
+  }
+
+  get resultCutoff(): number {
+    return this.ctx.now() - this.ctx.resultTtl;
   }
 
   readAudit(requestId?: string): AuditEntry[] {

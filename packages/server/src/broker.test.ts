@@ -843,6 +843,25 @@ describe("API key check", () => {
 });
 
 describe("a refused renewal reports where the request landed", () => {
+  it("expires a stale proposal after releasing its lease without purging history", async () => {
+    const proposal = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const leased = store.claimNext(HOST_ID, 30_000, SCOPE)!;
+    const sweep = vi.spyOn(store, "sweep");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(proposal.expiresAt + 1);
+      const res = await call("POST", "/lease/renew", {
+        token: TOKEN,
+        body: { id: proposal.id, leaseId: leased.leaseId },
+      });
+      expect(res.status).toBe(409);
+      expect(JSON.parse(res.body).state).toBe("expired");
+      expect(sweep).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("names the terminal state when the agent cancelled underneath the plugin", async () => {
     const { request: proposal } = store.submitNew({ sessionId: "s1", sql: "SELECT 1" });
     const leased = store.claimNext(HOST_ID, 30_000, SCOPE);

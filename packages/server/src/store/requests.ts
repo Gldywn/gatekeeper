@@ -37,7 +37,7 @@ export function submit(
   // are one atomic unit across processes; a lost idempotency race falls back to
   // the row the other process inserted.
   const run = ctx.db.transaction((): SubmitOutcome => {
-    sweep(ctx);
+    settleQueue(ctx);
 
     const replay = (): SubmitOutcome | undefined => {
       if (!input.idempotencyKey) return;
@@ -131,7 +131,7 @@ export function claimNext(
   connection: string | null = null,
 ): GatekeeperRequest | null {
   const claim = ctx.db.transaction((): GatekeeperRequest | null => {
-    sweep(ctx);
+    settleQueue(ctx);
     // Offer a proposal only if it is unstamped or stamped with the plugin's
     // current connection, so a query submitted for one database never runs on
     // another after a connection switch.
@@ -487,8 +487,8 @@ export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
   }
 }
 
-export function sweep(ctx: StoreContext): void {
-  const now = ctx.now();
+// A released lease can put an already expired proposal back in the queue.
+export function settleQueue(ctx: StoreContext, now = ctx.now()): void {
   sweepLeases(ctx, now);
   const expired = ctx.db
     .prepare(
@@ -503,6 +503,11 @@ export function sweep(ctx: StoreContext): void {
       toState: "expired",
     });
   }
+}
+
+export function sweep(ctx: StoreContext): void {
+  const now = ctx.now();
+  settleQueue(ctx, now);
   // Read scalar metadata only. Purging data must not erase the decision's counts,
   // and a transaction prevents another broker from recording the same purge twice.
   ctx.db.transaction(() => {

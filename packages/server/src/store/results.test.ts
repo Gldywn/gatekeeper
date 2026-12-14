@@ -42,7 +42,10 @@ describe("kept results", () => {
     const id = approve(SEALED);
     clock += 1_001;
     sweep(ctx);
-    expect(toTicket(get(ctx, id)!).terminal).toMatchObject({ purged: true, rows: [] });
+    expect(toTicket(get(ctx, id)!, clock - ctx.resultTtl).terminal).toMatchObject({
+      purged: true,
+      rows: [],
+    });
     expect(readArchive(ctx, id, null)).toEqual(SEALED);
     expect(listActivity(ctx, null)[0]).toMatchObject({ id, kept: true });
   });
