@@ -7,7 +7,8 @@ import { createBroker } from "./broker.js";
 import { PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS } from "./config.js";
 import { connectionScopeKey } from "./connection.js";
 import { AUTO_POLICY, EvaluationError } from "./evaluator.js";
-import { getQueryResult, pollResults } from "./service.js";
+import { getQueryResult, pollResults, ringDue } from "./service.js";
+import type { StoreContext } from "./store/db.js";
 import { RequestStore } from "./store.js";
 
 const TOKEN = "test-capability-token";
@@ -128,6 +129,76 @@ async function execute(
   return JSON.parse(reply.body).attemptId;
 }
 
+// A newer writer can share the queue without exposing its scope to text readers.
+function useOpaqueScope(id: string, scope = SCOPE) {
+  const { db } = (store as unknown as { ctx: StoreContext }).ctx;
+  db.prepare("UPDATE requests SET connection = ? WHERE id = ?").run(Buffer.from(scope), id);
+  const read = () => db.prepare("SELECT * FROM requests WHERE id = ?").get(id);
+  expect(read()).toMatchObject({ connection: Buffer.from(scope) });
+  return read;
+}
+
+describe("requests with a non-text scope", () => {
+  it.each([true, false])("keeps periodic alerts untouched (deferred: %s)", (defer) => {
+    if (defer) store.stampAuto(SCOPE);
+    const { request, deferred } = store.submitNew({ sessionId: "s1", sql: "SELECT 1" });
+    expect(deferred).toBe(defer);
+    const read = useOpaqueScope(request.id);
+    const before = read();
+    const remind = vi.fn();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(request.expiresAt - 1);
+      ringDue(store, { ...notifier, remind });
+      expect(notify).not.toHaveBeenCalled();
+      expect(remind).not.toHaveBeenCalled();
+      expect(read()).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses even the current holder and session without changing the row", async () => {
+    store.stampAuto(SCOPE);
+    const input = { sessionId: "s1", sql: "SELECT 1", idempotencyKey: "retry" };
+    const { request, deferred } = store.submitNew(input);
+    expect(deferred).toBe(true);
+    const { id, leaseId } = store.claimNext(HOST_ID, 30_000, SCOPE)!;
+    expect(id).toBe(request.id);
+    const read = useOpaqueScope(id);
+    const before = read();
+    const body = { id, leaseId, status: "rejected" };
+    for (const path of ["/lease/renew", "/executing", "/result"]) {
+      const reply = await call("POST", path, { token: TOKEN, body });
+      expect(reply.status, path).toBe(404);
+      expect(JSON.parse(reply.body)).toMatchObject({ code: "NOT_FOUND" });
+      if (path === "/lease/renew") expect(JSON.parse(reply.body).state).toBeNull();
+    }
+    expect((await call("GET", `/pending?attention=${id}`, { token: TOKEN })).status).toBe(204);
+    expect(notify).not.toHaveBeenCalled();
+    expect(store.listInflight(HOST_ID, SCOPE)).toEqual([]);
+    expect(store.listSessionRequests("s1")).toEqual([]);
+    expect(() => store.getForSession(id, "s1")).toThrow("NOT_FOUND");
+    expect(() => store.cancel(id, "s1")).toThrow("NOT_FOUND");
+    expect(() => store.submit(input)).toThrow("IDEMPOTENCY_MISMATCH");
+    expect(read()).toEqual(before);
+  });
+
+  it("cannot withdraw or settle even with the right execution attempt", async () => {
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const { id, leaseId } = store.claimNext(HOST_ID, 30_000, SCOPE)!;
+    const attemptId = await execute(id, leaseId);
+    const read = useOpaqueScope(id);
+    const before = read();
+    const body = { id, leaseId, attemptId, status: "approved", rows: [] };
+    for (const path of ["/execution/withdraw", "/result"]) {
+      const reply = await call("POST", path, { token: TOKEN, body });
+      expect(reply.status, path).toBe(404);
+    }
+    expect(read()).toEqual(before);
+  });
+});
+
 describe("plugin-only automatic evaluation", () => {
   function payload() {
     const conn = {
@@ -180,6 +251,13 @@ describe("plugin-only automatic evaluation", () => {
       },
     };
   }
+  it("rejects a non-text scope before inference", async () => {
+    const body = payload();
+    useOpaqueScope(body.id);
+    expect((await call("POST", "/evaluate", { token: TOKEN, body })).status).toBe(409);
+    expect(evaluator).not.toHaveBeenCalled();
+  });
+
   it("requires authentication and a matching live lease before inference", async () => {
     const body = payload();
     expect((await call("POST", "/evaluate", { body })).status).toBe(401);
@@ -1166,6 +1244,14 @@ describe("kept results", () => {
     expect(read.status).toBe(200);
     expect(read.headers["cache-control"]).toBe("no-store");
     expect(JSON.parse(read.body)).toEqual({ payload: sealed });
+  });
+
+  it("hides the same archive by id when the scope contains the same bytes as a BLOB", async () => {
+    const { id } = await approve(sealed);
+    const read = () => call("GET", `/results/${id}`, { token: TOKEN });
+    expect((await read()).status).toBe(200);
+    useOpaqueScope(id, connectionScopeKey(conn("alpha")));
+    expect((await read()).status).toBe(404);
   });
 
   it.each([

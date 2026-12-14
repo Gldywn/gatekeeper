@@ -2,7 +2,14 @@ import { connectionScopeKey } from "../connection.js";
 import { autoCovers } from "./alerts.js";
 import { logAudit } from "./audit.js";
 import { getConnection } from "./connection.js";
-import { digest, isUniqueViolation, OPEN_STATES, type StoreContext, token } from "./db.js";
+import {
+  digest,
+  isUniqueViolation,
+  LEGACY_SCOPE,
+  OPEN_STATES,
+  type StoreContext,
+  token,
+} from "./db.js";
 import { knownCount, type RawRow, toRequest } from "./rows.js";
 import { type GatekeeperRequest, type Outcome, type RequestState, StoreError } from "./types.js";
 
@@ -32,23 +39,26 @@ export function submit(
   const run = ctx.db.transaction((): SubmitOutcome => {
     sweep(ctx);
 
-    if (input.idempotencyKey) {
-      const existing = ctx.db
-        .prepare("SELECT * FROM requests WHERE session_id = ? AND idempotency_key = ?")
-        .get(input.sessionId, input.idempotencyKey) as RawRow | undefined;
-      if (existing) {
-        // A key is a promise that the same statement is being retried. Reusing it for
-        // different SQL would hand back the first statement's approval as if the second
-        // had run; refuse it loudly rather than silently confirm the wrong query.
-        if (existing.sql !== input.sql) {
-          throw new StoreError(
-            "IDEMPOTENCY_MISMATCH",
-            "This idempotency_key was already used for a different statement.",
-          );
-        }
-        return { request: toRequest(existing), created: false, deferred: false };
+    const replay = (): SubmitOutcome | undefined => {
+      if (!input.idempotencyKey) return;
+      const match = ctx.db
+        .prepare(
+          `SELECT *, ${LEGACY_SCOPE} AS supported FROM requests
+             WHERE session_id = ? AND idempotency_key = ?`,
+        )
+        .get(input.sessionId, input.idempotencyKey) as (RawRow & { supported: number }) | undefined;
+      if (!match) return;
+      // A retry must never return an approval for another scope or statement.
+      if (!match.supported || match.sql !== input.sql) {
+        throw new StoreError(
+          "IDEMPOTENCY_MISMATCH",
+          "This idempotency_key was already used for a different statement.",
+        );
       }
-    }
+      return { request: toRequest(match), created: false, deferred: false };
+    };
+    const previous = replay();
+    if (previous) return previous;
 
     const pending = ctx.db
       .prepare(
@@ -96,18 +106,8 @@ export function submit(
         .run({ ...row, alert_stage: deferred ? 0 : 1 });
     } catch (err) {
       if (input.idempotencyKey && isUniqueViolation(err)) {
-        const existing = ctx.db
-          .prepare("SELECT * FROM requests WHERE session_id = ? AND idempotency_key = ?")
-          .get(input.sessionId, input.idempotencyKey) as RawRow | undefined;
-        if (existing) {
-          if (existing.sql !== input.sql) {
-            throw new StoreError(
-              "IDEMPOTENCY_MISMATCH",
-              "This idempotency_key was already used for a different statement.",
-            );
-          }
-          return { request: toRequest(existing), created: false, deferred: false };
-        }
+        const winner = replay();
+        if (winner) return winner;
       }
       throw err;
     }
@@ -387,7 +387,7 @@ export function cancel(ctx: StoreContext, id: string, sessionId: string): Gateke
     const info = ctx.db
       .prepare(
         `UPDATE requests SET state = 'cancelled', decided_at = ?, lease_id = NULL, lease_expires_at = NULL
-             WHERE id = ? AND session_id = ? AND state IN ('pending', 'leased')`,
+             WHERE id = ? AND session_id = ? AND state IN ('pending', 'leased') AND ${LEGACY_SCOPE}`,
       )
       .run(now, id, sessionId);
     if (info.changes !== 1) {
@@ -404,7 +404,9 @@ export function cancel(ctx: StoreContext, id: string, sessionId: string): Gateke
 }
 
 export function get(ctx: StoreContext, id: string): GatekeeperRequest | null {
-  const row = ctx.db.prepare("SELECT * FROM requests WHERE id = ?").get(id) as RawRow | undefined;
+  const row = ctx.db.prepare(`SELECT * FROM requests WHERE id = ? AND ${LEGACY_SCOPE}`).get(id) as
+    | RawRow
+    | undefined;
   return row ? toRequest(row) : null;
 }
 
@@ -429,7 +431,7 @@ export function listSessionRequests(
   return ctx.db
     .prepare(
       `SELECT id, intent, state FROM requests
-           WHERE session_id = @sessionId
+           WHERE session_id = @sessionId AND ${LEGACY_SCOPE}
              AND (state IN ('pending', 'leased', 'executing') OR decided_at >= @cutoff)
            ORDER BY created_at ASC`,
     )

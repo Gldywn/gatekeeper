@@ -381,6 +381,19 @@ What needs the three releases, and what does not:
   read them the safe way. Additive SQL alone is not enough. Where an older server would act
   wrongly, the store makes it fail instead, as the `requests_keep` trigger does (see Retention).
 
+  In `requests.connection`, text and NULL belong to the current protocol. A request ID, a
+  lease or a retry key never grants access to a row with another SQLite storage class. The
+  broker also skips its alerts. Expiration, result purging and host handover still account
+  for all rows. The column has TEXT affinity, so a numeric value can become text. The
+  compatibility tests use a BLOB with the same bytes as a text scope to check this boundary.
+  No writer uses that format yet.
+
+  Servers that predate `LEGACY_SCOPE` in `packages/server/src/store/db.ts`, including
+  1.2.0, can still raise alerts for such rows and act by ID under a lease issued by a
+  newer broker. Ship the guard in the first patch of a minor. Before writing other scopes,
+  verify that every server in the compatibility window enforces it. A writer must also
+  keep a long-running older broker from acting on such rows if it takes over the port.
+
 **Security.** The safe side wins whenever the two sides disagree:
 
 - A declaration an older peer does not send gives it no added authority. Without `access`,

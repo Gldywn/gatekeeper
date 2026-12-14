@@ -1,9 +1,9 @@
 import { AUTO_LIVE_MS } from "../config.js";
-import type { StoreContext } from "./db.js";
+import { LEGACY_SCOPE, type StoreContext } from "./db.js";
 
 // Nobody decided yet and the proposal is still alive. A leased row can outlive its TTL, since
 // a sweep only expires pending rows, so the deadline is checked here too.
-const WAITING = "state IN ('pending', 'leased') AND expires_at > @now";
+const WAITING = `state IN ('pending', 'leased') AND expires_at > @now AND ${LEGACY_SCOPE}`;
 // The plugin covers a request while it reports in for the request's connection, or for
 // a request with none, which that plugin can claim too (see claimNext).
 const COVERED = `EXISTS (SELECT 1 FROM alerts WHERE id = 1 AND auto_seen_at > @now - ${AUTO_LIVE_MS}
