@@ -273,7 +273,7 @@ export class ConfirmModal {
 
 const RUN_VERBS: Record<string, string> = {
   INSERT: "adds rows to",
-  UNKNOWN_INSERT: "adds or changes rows of",
+  UPSERT: "adds or changes rows of",
   UPDATE: "changes rows of",
   DELETE: "removes rows from",
   DROP: "drops",
@@ -288,7 +288,7 @@ export function runSentence(
   destructive: boolean,
 ): string {
   const { op, tables = [], upsert } = receipt ?? {};
-  const key = upsert ? "UPDATE" : op === "INSERT" && upsert === undefined ? "UNKNOWN_INSERT" : op;
+  const key = upsert || (op === "INSERT" && upsert === undefined) ? "UPSERT" : op;
   const verb = key && tables.length ? RUN_VERBS[key] : undefined;
   const names = tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ");
   return verb

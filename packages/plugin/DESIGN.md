@@ -414,8 +414,9 @@ operator decision, 2026-12-09), never an alert box. The run confirm (the double 
 is titled by the operation ("Run this UPDATE?"), says what it does where in one sentence ("It
 changes rows of invoices on <db>, once, when you confirm."), then shows the table matrix and
 the SQL, its button naming the operation ("Run UPDATE"). A plain INSERT "adds rows to" the
-table. An upsert or REPLACE "changes rows of" the table. Use "adds or changes rows of" when
-only the INSERT and its target are known. Unread statements keep the Unknown confirmation.
+table. An upsert or REPLACE "adds or changes rows of" the table. Use the same wording when
+only the INSERT and its target are known or the parser and the engine disagree. Only UPDATE
+uses "changes rows of". Unread statements keep the Unknown confirmation.
 It opens on Cancel, so Enter twice from Approve never runs a write, and it closes itself when its
 request expires or goes away.
 

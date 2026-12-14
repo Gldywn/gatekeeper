@@ -136,8 +136,12 @@ describe("runSentence", () => {
     ["sqlite", "insert or replace into firms (id) values (1)"],
     ["sqlite", "REPLACE INTO firms (id) VALUES (1)"],
     ["redshift", `${insert} ON CONFLICT (id) DO UPDATE SET n = 'B'`],
-  ])("changes rows for %s %s", (engine, sql) => {
-    expect(say(sql, engine)).toContain('It changes rows of <code class="name">firms</code>');
+  ])("adds or changes rows for %s %s", (engine, sql) => {
+    const receipt = statementReceipt(sql, engine);
+    expect(receipt?.upsert).toBe(true);
+    expect(runSentence(receipt, "<db>", false)).toContain(
+      'It adds or changes rows of <code class="name">firms</code>',
+    );
   });
 
   it("keeps the unread confirmation for SQLite ON CONFLICT", () => {
@@ -149,11 +153,13 @@ describe("runSentence", () => {
     expect(runSentence(receipt, "<db>", true)).toBe("It runs on <db>, once, when you confirm.");
   });
 
-  it("keeps an uncertain INSERT conservative unless the parse already sees an update", () => {
+  it("uses the upsert wording when a plain INSERT is uncertain", () => {
     const sql = "INSERT INTO firms (n) VALUES ('it\\'s')";
     expect(say(sql, "mysql")).toContain("It adds or changes rows of");
     expect(say(insert, "redshift")).toContain("It adds or changes rows of");
-    expect(say(`${sql} ON DUPLICATE KEY UPDATE n = 'B'`, "mysql")).toContain("It changes rows of");
+    expect(say(`${sql} ON DUPLICATE KEY UPDATE n = 'B'`, "mysql")).toContain(
+      "It adds or changes rows of",
+    );
   });
 
   it("keeps the fallback when the engine sees an update outside the parsed value", () => {
@@ -183,7 +189,7 @@ describe("runSentence", () => {
       "It adds rows to",
     );
     expect(say(`${insert} ON /* policy */ CONFLICT (id) DO -- x\n UPDATE SET id = 2`)).toContain(
-      "It changes rows of",
+      "It adds or changes rows of",
     );
     expect(say("INSERT INTO firms (n) VALUES ('on conflict do update')")).toContain(
       "It adds rows to",
@@ -195,12 +201,12 @@ describe("runSentence", () => {
       "It adds rows to",
     );
     expect(say("INSERT INTO target SELECT a FROM s ON CONFLICT (a) DO UPDATE SET a = 1")).toContain(
-      "It changes rows of",
+      "It adds or changes rows of",
     );
     for (const sep of ["\u2028", "\u2029"]) {
       expect(
         say(`INSERT INTO firms (a${sep}b) VALUES (1) ON CONFLICT (a${sep}b) DO UPDATE SET n = 2`),
-      ).toContain("It changes rows of");
+      ).toContain("It adds or changes rows of");
     }
   });
 
