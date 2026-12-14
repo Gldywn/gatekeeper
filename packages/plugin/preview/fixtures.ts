@@ -450,6 +450,16 @@ export function proposals(): Proposal[] {
             : "INSERT INTO customers (id, name) VALUES (42, $$'$$) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name",
     };
   }
+  // A read that runs straight from the card, with its last condition below the pane.
+  if (params.has("long")) {
+    list[0].sql = `SELECT invoice_number, amount_eur
+FROM invoices
+WHERE status = 'open'
+${Array.from({ length: Math.min(100, num("long", 40)) }, (_, i) => `AND invoice_number <> 'INV-2610-${1000 + i}'`).join("\n")}
+ORDER BY amount_eur DESC
+LIMIT 20`;
+    list[0].intent = "list the largest open invoices outside the review batch";
+  }
   if (need === "destructive") list[2] = purge;
   if (need === "both") list.splice(3, 0, purge);
   return list

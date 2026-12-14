@@ -1,7 +1,7 @@
 import { escapeHtml, escapeName, withSqlKeywords } from "../html";
-import { alertTriangleIcon, chevronDown } from "../icons";
+import { alertTriangleIcon } from "../icons";
 import { takeOver } from "../modal";
-import { boxState, overflowCue } from "../overflow-cue";
+import { boxState, overflowCue, SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
 import type { Receipt, SchemaContext } from "../sql/schema";
 import { autoIcon } from "./auto";
 import { sensitiveLegend, sqlBlockHtml } from "./queue";
@@ -73,12 +73,10 @@ export function confirmHtml(spec: ConfirmSpec): string {
     : "";
   // Only a parsed statement's box is capped; the frame carries its overflow cue (overflow-cue.ts).
   const capped = Boolean(block) && !spec.verbatim;
-  const sql = capped
-    ? `<div class="sql-frame" data-sql-frame>${block}<span class="sql-more" aria-hidden="true">${chevronDown}More below</span></div>`
-    : block;
+  const sql = capped ? `<div class="sql-frame" data-sql-frame>${block}${SQL_MORE}</div>` : block;
   // Why Run waits, beside it, so its release moves no button. Shown by ConfirmModal.hold.
   const held = capped
-    ? `<p class="nb-msg confirm-gate" id="confirmGate" hidden>${alertTriangleIcon}<span>Scroll to the end of the statement to run it.</span></p>`
+    ? `<p class="nb-msg confirm-gate" id="confirmGate" hidden>${alertTriangleIcon}<span>${SCROLL_NOTE}</span></p>`
     : "";
   // And the same legend, so an output the card could not trace is not cleared here.
   const marks = spec.sql && spec.schema ? sensitiveLegend(spec.schema, "confirm") : "";

@@ -136,6 +136,20 @@ describe("render/queue", () => {
     expect(html).toContain('data-approve="q1" >Approve</button>');
   });
 
+  it("uses the run hint only for a direct approval, with other blockers first", () => {
+    const write = { ...ready("q2", "UPDATE logs SET id = 1"), endSeen: false };
+    const held = cardHtml(write, "postgresql", noDrafts, "write", false, false);
+    expect(held).toContain("Scroll to the end of the statement to run it.");
+    expect(held).toContain('data-approve="q2" aria-describedby="gate-q2" disabled');
+    expect(held).toContain("More below");
+    const blocked = cardHtml(write, "postgresql", noDrafts, "read", false, false);
+    expect(blocked).toContain("Write mode is required");
+    expect(blocked).not.toContain("Scroll to the end");
+    const confirm = cardHtml(write, "postgresql", noDrafts, "write", false, true);
+    expect(confirm).not.toContain("Scroll to the end");
+    expect(confirm).toContain('data-approve="q2" >Approve write</button>');
+  });
+
   it("renders a write card in write mode: amber badge, Approve write, the table under Write", () => {
     const html = cardHtml(
       ready("q2", "INSERT INTO logs (id) VALUES (1)"),

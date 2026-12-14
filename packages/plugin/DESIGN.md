@@ -434,6 +434,15 @@ where the arrows and End scroll at once; Tab goes on to Copy SQL, Cancel and Run
 a taller window releases Run for good. A statement that fits shows none of this and opens on
 Cancel.
 
+On the pending card, Approve waits the same way when it runs the statement directly. That
+covers reads and, with Double confirmation off, writes and destructive statements. The pane
+scrolls as a whole. Its decision bar can hide the last line even when the SQL box itself fits.
+The same cue sits above the bar, with the same explanation above the buttons. Once seen, the
+end counts for that request even if the person scrolls back up or reopens the card.
+
+Copy SQL and the top corner stay in sight while the statement scrolls. The bottom corner
+marks the end on a card. In the capped run confirm both corners stay on the frame.
+
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves
 ("Export 31 queries"). It reads the trail only as far as the period needs, and states the scope

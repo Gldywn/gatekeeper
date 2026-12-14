@@ -3064,8 +3064,47 @@ label.qs-row {
   margin: 0 0 var(--s4);
 }
 .sql-frame > .confirm-sql {
+  /* The absolute corners and Copy belong to the stationary frame, outside the scroll. */
+  position: static;
   margin: 0;
 }
+.sql-frame > .confirm-sql::after {
+  right: var(--sql-gutter, 0px);
+  z-index: 1;
+  pointer-events: none;
+}
+.sql-frame .copy-sql {
+  right: calc(6px + var(--sql-gutter, 0px));
+}
+.sql-frame > .confirm-sql[tabindex] {
+  padding-right: 34px;
+}
+.dbar > .sql-frame {
+  position: absolute;
+  inset: -1px var(--s3) auto;
+  margin: 0;
+  pointer-events: none;
+}
+.card .sql[tabindex] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 0 var(--s3);
+}
+.card .sql[tabindex] .sql-body {
+  grid-area: 1 / 1;
+  padding: var(--s3) 34px 0 var(--s3);
+}
+.card .sql[tabindex]::before,
+.card .sql[tabindex] .copy-sql {
+  grid-area: 1 / 1;
+  position: sticky;
+  place-self: start;
+}
+.card .sql[tabindex] .copy-sql {
+  place-self: start end;
+  margin: 6px;
+}
+.card .sql:focus-visible,
 .sql-frame > .confirm-sql:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: 2px;
@@ -3074,7 +3113,7 @@ label.qs-row {
 .sql-frame::after {
   content: "";
   position: absolute;
-  inset: auto 0 0;
+  inset: auto var(--sql-gutter, 0px) 0 0;
   height: 48px;
   border-radius: 0 0 4px 4px;
   background: linear-gradient(to bottom, transparent, var(--sunken) 60%);
@@ -3172,7 +3211,7 @@ label.qs-row {
   margin: 0;
   line-height: 1.3;
 }
-.confirm-gate[hidden] {
+.nb-msg[hidden] {
   display: none;
 }
 .confirm-cancel {

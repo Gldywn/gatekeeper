@@ -57,6 +57,7 @@ import { takeOver } from "./modal";
 import { evaluationFailure } from "./net/broker";
 import { connectionScopeKey } from "./net/scope";
 import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
+import { overflowCue } from "./overflow-cue";
 import { overlayScroll } from "./overlay-scroll";
 import { entryFlags } from "./render/activity";
 import {
@@ -101,6 +102,7 @@ import {
   paintLegend,
   placeLegendPop,
   readyActions,
+  runsDirectly,
   sqlBody,
   UNREAD_SENTENCE,
 } from "./render/queue";
@@ -371,6 +373,7 @@ export class Gatekeeper {
   private stripObserver?: ResizeObserver;
   private headObserver?: ResizeObserver;
   private overlayScrolls: (() => void)[] = [];
+  private uncueCard?: () => void;
   private noticeRelease: (() => void) | undefined;
   // Agents the roster shows as there, and whether one is active, for the empty right pane.
   private liveAgents = 0;
@@ -1598,6 +1601,8 @@ export class Gatekeeper {
   // its panes, an open confirm, Settings or notice, whose hold would outlive its nodes, and the
   // detail's grid, enlarged or not.
   private releaseShell(): void {
+    this.uncueCard?.();
+    this.uncueCard = undefined;
     for (const dispose of this.overlayScrolls) dispose();
     this.overlayScrolls = [];
     this.confirmModal.cancel();
@@ -2078,6 +2083,8 @@ export class Gatekeeper {
   // The right pane shows exactly the current selection. A decided request reopens only when
   // the selection changed (`force`), never on a poll, so its grid keeps its sort and page.
   private paintSelection(force = false): void {
+    this.uncueCard?.();
+    this.uncueCard = undefined;
     const sel = this.selection[this.tab];
     // The close control shows only while something is open in the Queue; the Audit Trail always
     // has its newest decision open, or its empty state.
@@ -2133,9 +2140,37 @@ export class Gatekeeper {
     }
     // A rebuild must carry an open deny form's typed text and focus across.
     const focusedDeny = this.captureDenyDrafts(queue);
+    const focusedSql = queue.querySelector(".sql:focus") !== null;
     const who = card.session?.project?.trim() || card.session?.harness?.trim() || card.sessionId;
     const task = card.session?.sessionLabel?.trim();
-    queue.innerHTML = `<div class="pd-who">${agentBadge(card.session?.harness?.trim() || null)}<span class="pd-name">${escapeHtml(who)}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>${cardHtml(card, this.databaseType, this.denyDrafts, this.mode, this.connectionReadOnly())}`;
+    queue.innerHTML = `<div class="pd-who">${agentBadge(card.session?.harness?.trim() || null)}<span class="pd-name">${escapeHtml(who)}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>${cardHtml(card, this.databaseType, this.denyDrafts, this.mode, this.connectionReadOnly(), this.settingsStore.get().confirmWrites)}`;
+    const frame = queue.querySelector<HTMLElement>(".sql-frame");
+    const box = queue.querySelector<HTMLElement>(".sql");
+    const bar = frame?.parentElement;
+    const pane = queue.parentElement;
+    if (frame && box && bar && pane) {
+      const note = bar.querySelector<HTMLElement>(".nb-msg");
+      this.uncueCard = overflowCue(
+        frame,
+        box,
+        () => {
+          card.endSeen = true;
+          if (!note) return;
+          // Request changes can replace the button while the person is reading.
+          const approve = bar.querySelector<HTMLButtonElement>("[data-approve]");
+          if (approve) approve.disabled = false;
+          approve?.removeAttribute("aria-describedby");
+          box.removeAttribute("aria-describedby");
+          note.style.visibility = "hidden";
+        },
+        { pane, bar },
+      );
+      if (note && !card.endSeen) {
+        note.hidden = false;
+        box.setAttribute("aria-describedby", note.id);
+      }
+      if (focusedSql) box.focus({ preventScroll: true });
+    }
     if (focusedDeny) {
       const input = queue.querySelector<HTMLInputElement>(`[data-deny-input="${focusedDeny}"]`);
       input?.focus();
@@ -3228,9 +3263,8 @@ export class Gatekeeper {
       hint.dataset.on = String(on);
       hint.querySelector(".sa-hint")?.setAttribute("aria-label", schemaAccessLabel(on));
     }
-    this.renderQueueList();
-    // Auto-deny heavy changes which waiting requests a human can decide.
-    this.renderAccessCue();
+    // Double confirmation changes which approvals run straight from the card.
+    this.renderQueue();
     void this.refreshRecent();
     for (const card of [...this.cards]) {
       void this.analyzeSchema(card);
@@ -3495,7 +3529,7 @@ export class Gatekeeper {
     if (proposal.expiresAt - Date.now() <= 0) {
       return;
     }
-    const card: Card = { ...proposal, state: "ready" };
+    const card: Card = { ...proposal, state: "ready", endSeen: false };
     this.cards.push(card);
     this.startLoad(card, true);
     this.renderQueue(card.id);
@@ -3926,6 +3960,16 @@ export class Gatekeeper {
     if (card?.state !== "ready" || card.authorityLost) {
       return;
     }
+    // The setting can change during checkConnection. Never skip a confirm the click relied on.
+    const confirmWrites = this.settingsStore.get().confirmWrites;
+    if (
+      !confirmed &&
+      !evaluation &&
+      !card.endSeen &&
+      runsDirectly(this.gateFor(card).cls, confirmWrites)
+    ) {
+      return;
+    }
     if (!evaluation && this.autoCard === card) this.autoAbort?.abort();
     // this.autoAbort moves on to the next read's evaluation once this card is reserved, so
     // keep the signal of the evaluation that cleared this one.
@@ -4000,7 +4044,7 @@ export class Gatekeeper {
     if (
       confirmed !== "run" &&
       (verdict.class === "write" || verdict.class === "destructive") &&
-      this.settingsStore.get().confirmWrites
+      (confirmWrites || this.settingsStore.get().confirmWrites)
     ) {
       this.setCardState(id, "ready");
       const destructive = verdict.class === "destructive";
@@ -4338,7 +4382,13 @@ export class Gatekeeper {
 
   // The armed-mode verdict for one card, matching what the queue renders.
   private gateFor(card: Card): CardGate {
-    return cardGateFor(card, this.databaseType, this.mode, this.connectionReadOnly());
+    return cardGateFor(
+      card,
+      this.databaseType,
+      this.mode,
+      this.connectionReadOnly(),
+      this.settingsStore.get().confirmWrites,
+    );
   }
 
   private modeBlockReason(blocked: boolean, cls: RiskClass): string {
