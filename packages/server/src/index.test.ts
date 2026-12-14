@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("server entry", () => {
-  it("catches up as soon as the broker starts or resumes", async () => {
+  it("catches up when the broker starts or receives SIGCONT", async () => {
     vi.stubEnv("GATEKEEPER_BROKER_PORT", "15999");
     listen.mockImplementation((_port, _host, onListening: () => void) => {
       vi.spyOn(store, "sweep");

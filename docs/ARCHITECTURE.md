@@ -464,7 +464,10 @@ purge them. Referenced sessions survive cleanup.
 Every approved result is kept twice, for two readers.
 
 - **The agent's copy**, in `requests.result_json`, in clear, is what `get_query_result` reads.
-  Its rows and fields are stripped 10 minutes after the decision. The remaining result contains
+  Agent reads and retries with the same idempotency key withhold rows and fields once the
+  decision is over 10 minutes old. The broker strips them on its next successful sweep.
+  It sweeps every five seconds, on taking ownership and on `SIGCONT`. After sleep without
+  that signal, the next timer tick catches up. The remaining result contains
   `purged: true` and any known `rowCount` (returned rows) and `affectedRows` (changed rows).
   Late agent reads still receive those scalars. Missing counts remain unknown, including for
   results purged by older versions. A known zero remains zero. This window is the agent's whole
