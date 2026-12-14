@@ -42,7 +42,10 @@ function deferred<T>() {
 const flush = () => new Promise((resolve) => setTimeout(resolve));
 
 // Plain objects stand in for the overlay and the few controls the dialog updates in place.
-function harness(activity: (scope?: string, before?: unknown) => Promise<ActivityPage | null>) {
+function harness(
+  activity: (scope?: string, before?: unknown) => Promise<ActivityPage | null>,
+  databaseType = "postgresql",
+) {
   const node = () => ({
     innerHTML: "",
     hidden: false,
@@ -97,7 +100,7 @@ function harness(activity: (scope?: string, before?: unknown) => Promise<Activit
     broker: { activity: broker },
     scope: () => "scope",
     connectionName: () => "billing-staging",
-    databaseType: () => "postgresql",
+    databaseType: () => databaseType,
   });
   // A click on one control, as the delegated listener sees it.
   const click = (selector: string) => {
@@ -106,16 +109,18 @@ function harness(activity: (scope?: string, before?: unknown) => Promise<Activit
     };
     for (const fn of handlers.click ?? []) fn({ target, shiftKey: false });
   };
-  const choosePeriod = (value: string) => {
+  const choose = (name: string, value: string) => {
     const target = {
-      name: "exPeriod",
+      name,
       value,
       dataset: {},
       closest: (sel: string) => (sel === "#export" ? panel : null),
     };
     for (const fn of handlers.change ?? []) fn({ target });
   };
-  return { dialog, panel, parts, doc, retry, broker, click, choosePeriod };
+  const choosePeriod = (value: string) => choose("exPeriod", value);
+  const chooseFormat = (value: string) => choose("exFormat", value);
+  return { dialog, panel, parts, doc, retry, broker, click, choosePeriod, chooseFormat };
 }
 
 beforeEach(() => {
@@ -165,6 +170,35 @@ describe("ExportDialog", () => {
     expect(args.data).toContain("- Request: q1");
     expect(args.data).not.toContain('"rows"');
     expect(panel.hidden).toBe(true);
+  });
+
+  describe.each([
+    ["mysql", "[U+000D]"],
+    ["mariadb", "[U+000D]"],
+    ["sqlite", "[U+000D]"],
+    ["postgresql", "\r\n"],
+    ["sqlserver", "\r\n"],
+    ["bigquery", "\r\n"],
+    ["redshift", "\r\n"],
+  ])("%s", (databaseType, cr) => {
+    it.each(["md", "csv", "json"])("exports a lone CR in a line comment to %s", async (format) => {
+      const sql = "SELECT 1 -- note\r, 2\r\n, 3";
+      const activity = [{ ...entry("q1", 1), sql }];
+      const { dialog, click, chooseFormat } = harness(
+        async () => ({ activity, more: false }),
+        databaseType,
+      );
+      dialog.open();
+      await flush();
+      chooseFormat(format);
+      click("[data-export-go]");
+      await flush();
+      const { data } = save.mock.calls[0][0];
+      const shown = `SELECT 1 -- note${cr}, 2\r\n, 3`;
+      if (format === "json") expect(JSON.parse(data)[0].sql).toBe(sql);
+      else if (format === "csv") expect(data).toContain(`,"${shown}"\r\n`);
+      else expect(data).toContain(`\`\`\`sql\n${shown}\n\`\`\``);
+    });
   });
 
   it("stays open with the host's error when the save fails, and can try again", async () => {

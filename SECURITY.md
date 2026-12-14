@@ -145,8 +145,10 @@ property), plus a short list of characters that draw nothing or a blank with nei
 detail, the run confirm, the Audit Trail, the SQL of the Markdown and CSV exports, and the names
 taken from the SQL. In the SQL block a statement holding one is shown as written, never reflowed
 or coloured. The Markdown and CSV exports fold every run of two or more blank lines into one marked line,
-values included, and break the line at a lone carriage return. The colouring and the marks follow
-the engine's own cut of the statement: PostgreSQL's scanner, or the documented lexical rules of
+values included. On MySQL, MariaDB and SQLite, both exports show a lone carriage return as
+`[U+000D]` so the rest of a line comment stays on the same line. On other engines it remains a
+line break. The colouring and the marks follow the engine's own cut of the statement:
+PostgreSQL's scanner, or the documented lexical rules of
 MySQL, MariaDB, SQL Server, SQLite, BigQuery and Snowflake at their default settings. A statement
 is shown plain, never coloured, where a session setting could move a boundary (a backslash before
 a closing quote in MySQL, MariaDB or a PostgreSQL ordinary string, a bracket on MariaDB, an

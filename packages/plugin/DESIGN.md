@@ -466,8 +466,10 @@ holding one shows as written, never laid out or coloured, as a statement no pars
 marker's own brackets would split the name it sits in, and the colouring would find a keyword
 there. The names the panel takes from the SQL (the table matrix, the legend, the load notes, the
 run confirm, the receipt) show the same markers, and so do the SQL of the Markdown and CSV
-exports, which also fold every run of two or more blank lines, values included, and break lines at a lone CR. The
-markers are for reading only: Copy SQL and the JSON export carry the statement exactly as it runs,
+exports, which also fold every run of two or more blank lines, values included. Both exports
+show each lone CR as `[U+000D]` on MySQL, MariaDB and SQLite, where it leaves a line comment
+open. Elsewhere it stays a line break. CRLF always stays a line break.
+The markers are for reading only: Copy SQL and the JSON export carry the statement exactly as it runs,
 hidden characters included, the JSON writing each as its `\u` escape (operator decisions,
 2026-12-07). A lone CR the cut places inside a comment shows as `[U+000D]`, without a break: MySQL and
 SQLite read the comment on past it, and a break would draw its tail as a line that runs. Where no

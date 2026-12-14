@@ -32,6 +32,7 @@ import {
   exportReadingRowHtml,
   exportStatusHtml,
 } from "../render/export";
+import { engineFor } from "../sql/engine";
 
 interface ExportDialogDeps {
   root: HTMLElement;
@@ -356,12 +357,13 @@ export class ExportDialog {
         () => gen === this.gen,
       );
       if (!flags || gen !== this.gen) return;
+      const grammar = engineFor(this.databaseType).dialect;
       const data =
         format === "csv"
-          ? activityCsv(entries, flags)
+          ? activityCsv(entries, flags, grammar)
           : format === "json"
             ? activityJson(entries, flags)
-            : activityMarkdownDays(entries, connection, flags);
+            : activityMarkdownDays(entries, connection, flags, grammar);
       await host.saveFile({
         data,
         fileName: exportFileName(connection, entries, format),
