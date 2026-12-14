@@ -7,7 +7,7 @@ import { createBroker } from "./broker.js";
 import { PAIRING_CODE_TTL_MS, PAIRING_IDLE_MS } from "./config.js";
 import { connectionScopeKey } from "./connection.js";
 import { AUTO_POLICY, EvaluationError } from "./evaluator.js";
-import { getQueryResult, pollResults } from "./service.js";
+import { getQueryResult, pollResults, ringDue } from "./service.js";
 import type { StoreContext } from "./store/db.js";
 import { RequestStore } from "./store.js";
 
@@ -130,15 +130,34 @@ async function execute(
 }
 
 // A newer writer can share the queue without exposing its scope to text readers.
-function useOpaqueScope(id: string) {
+function useOpaqueScope(id: string, scope = SCOPE) {
   const { db } = (store as unknown as { ctx: StoreContext }).ctx;
-  db.prepare("UPDATE requests SET connection = ? WHERE id = ?").run(Buffer.from(SCOPE), id);
+  db.prepare("UPDATE requests SET connection = ? WHERE id = ?").run(Buffer.from(scope), id);
   const read = () => db.prepare("SELECT * FROM requests WHERE id = ?").get(id);
-  expect(read()).toMatchObject({ connection: Buffer.from(SCOPE) });
+  expect(read()).toMatchObject({ connection: Buffer.from(scope) });
   return read;
 }
 
 describe("requests with a non-text scope", () => {
+  it.each([true, false])("keeps periodic alerts untouched (deferred: %s)", (defer) => {
+    if (defer) store.stampAuto(SCOPE);
+    const { request, deferred } = store.submitNew({ sessionId: "s1", sql: "SELECT 1" });
+    expect(deferred).toBe(defer);
+    const read = useOpaqueScope(request.id);
+    const before = read();
+    const remind = vi.fn();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(request.expiresAt - 1);
+      ringDue(store, { ...notifier, remind });
+      expect(notify).not.toHaveBeenCalled();
+      expect(remind).not.toHaveBeenCalled();
+      expect(read()).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses even the current holder and session without changing the row", async () => {
     store.stampAuto(SCOPE);
     const input = { sessionId: "s1", sql: "SELECT 1", idempotencyKey: "retry" };
@@ -1225,6 +1244,14 @@ describe("kept results", () => {
     expect(read.status).toBe(200);
     expect(read.headers["cache-control"]).toBe("no-store");
     expect(JSON.parse(read.body)).toEqual({ payload: sealed });
+  });
+
+  it("hides the same archive by id when the scope contains the same bytes as a BLOB", async () => {
+    const { id } = await approve(sealed);
+    const read = () => call("GET", `/results/${id}`, { token: TOKEN });
+    expect((await read()).status).toBe(200);
+    useOpaqueScope(id, connectionScopeKey(conn("alpha")));
+    expect((await read()).status).toBe(404);
   });
 
   it.each([
