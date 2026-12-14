@@ -270,6 +270,58 @@ it.runIf(nativeRelay)(
 );
 
 it.runIf(nativeRelay)(
+  "replays the negotiated revision and accepts only compatible capability changes",
+  async () => {
+    const { path, dir } = socketPath();
+    const command = buildRelay(dir);
+    const revisions: string[] = [];
+    let completed = 0;
+    const service = createServer((socket) => {
+      createInterface({ input: socket }).on("line", (line) => {
+        if (line === "Gatekeeper/1 Unknown") return socket.write("Gatekeeper/1\n");
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          revisions.push(msg.params.protocolVersion);
+          const tools = [
+            { listChanged: true },
+            { listChanged: true, added: true },
+            { listChanged: false },
+          ][completed];
+          const result = {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools },
+            serverInfo: clientInfo,
+          };
+          socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n`);
+        } else if (msg.method === "notifications/initialized") {
+          completed++;
+          socket.end();
+        }
+      });
+    });
+    service.listen(path);
+    await once(service, "listening");
+    cleanup.push(() => service.close());
+    const relay = new StdioClientTransport({ command, args: [path], stderr: "pipe" });
+    cleanup.push(() => relay.close());
+    const closed = vi.fn();
+    relay.onclose = closed;
+    relay.onmessage = vi.fn(() => relay.send({ ...initialized, jsonrpc: "2.0" }));
+    await relay.start();
+    await relay.send({
+      ...initialize,
+      jsonrpc: "2.0",
+      params: { ...initialize.params, protocolVersion: "2099-01-01" },
+    });
+    await vi.waitFor(() => expect(closed).toHaveBeenCalled(), { timeout: 5000 });
+    expect(revisions).toEqual(["2099-01-01", "2025-11-25", "2025-11-25"]);
+    expect(completed).toBe(2);
+    expect(relay.onmessage).toHaveBeenCalledOnce();
+  },
+  30000,
+);
+
+it.runIf(nativeRelay)(
   "releases cancelled relay calls and delivers a dense result in the same session",
   async () => {
     const { path, dir } = socketPath();

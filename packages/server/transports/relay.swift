@@ -78,6 +78,16 @@ private func decode(_ line: Data) -> Message? {
     try? JSONSerialization.jsonObject(with: line) as? Message
 }
 
+private func preserves(_ original: NSDictionary, in current: NSDictionary) -> Bool {
+    original.allKeys.allSatisfy { key in
+        if let nested = original[key] as? NSDictionary {
+            guard let updated = current[key] as? NSDictionary else { return false }
+            return preserves(nested, in: updated)
+        }
+        return (original[key] as? NSObject)?.isEqual(current[key]) == true
+    }
+}
+
 // Only the handshake survives a connection. After a lost reply we cannot tell
 // whether a proposal was recorded, even if the new session has an empty queue.
 private final class Relay {
@@ -86,7 +96,7 @@ private final class Relay {
     var fd: Int32 = -1
     var input = Lines()
     var replies = Lines()
-    var initialize: (id: AnyHashable, data: Data)?
+    var initialize: (id: AnyHashable, message: Message)?
     var capabilities: NSDictionary?
     var revision: String?
     var initialized = false
@@ -131,10 +141,8 @@ private final class Relay {
         }
         guard msg["id"] is String || msg["id"] is Int else { return }
         if method == "initialize" && initialize == nil {
-            // Re-encode the parsed object so a second JSON decoder cannot see a
-            // different method in a frame with duplicate keys.
-            guard let data = try? JSONSerialization.data(withJSONObject: msg) else { return }
-            initialize = (id, data)
+            // Keep the parsed message so duplicate keys cannot hide a different method.
+            initialize = (id, msg)
             deadline = now + 5
             return
         }
@@ -162,9 +170,16 @@ private final class Relay {
         switch phase {
         case .offline: return
         case .hello:
-            guard line == Data("Gatekeeper/1".utf8), let initCall = initialize else { reject() }
+            guard line == Data("Gatekeeper/1".utf8), var call = initialize?.message,
+                  var params = call["params"] as? Message else { reject() }
+            // A newer service could otherwise select a revision the client never accepted.
+            if let revision {
+                params["protocolVersion"] = revision
+                call["params"] = params
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: call) else { reject() }
             phase = .starting
-            if !sendLine(fd, initCall.data) { disconnect() }
+            if !sendLine(fd, data) { disconnect() }
         case .starting:
             guard let msg = decode(line), msg["id"] as? AnyHashable == initialize?.id,
                   let result = msg["result"] as? Message,
@@ -173,10 +188,7 @@ private final class Relay {
             phase = .ready
             deadline = .infinity
             if let original = capabilities {
-                // New top-level capabilities are invisible to the connected client.
-                guard version == revision, original.allKeys.allSatisfy({
-                    (original[$0] as? NSObject)?.isEqual(caps[$0]) == true
-                }) else { reject() }
+                guard version == revision, preserves(original, in: caps) else { reject() }
                 if initialized { finishHandshake() }
             } else {
                 capabilities = caps
