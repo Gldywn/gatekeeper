@@ -508,9 +508,9 @@ export function settleQueue(ctx: StoreContext, now = ctx.now()): void {
 export function sweep(ctx: StoreContext): void {
   const now = ctx.now();
   settleQueue(ctx, now);
-  // Read scalar metadata only. Purging data must not erase the decision's counts,
-  // and a transaction prevents another broker from recording the same purge twice.
-  ctx.db.transaction(() => {
+  // Take the write lock before reading counts. A concurrent heartbeat could otherwise
+  // invalidate the snapshot before the first update and abort the entire purge.
+  const purge = ctx.db.transaction(() => {
     // Rows nested past SQLite's 1000-level JSON cap would fail this whole SELECT on every
     // sweep; such a result is still purged, with unknown counts.
     const expiredResults = ctx.db
@@ -552,7 +552,8 @@ export function sweep(ctx: StoreContext): void {
         toState: "approved",
       });
     }
-  })();
+  });
+  purge.immediate();
 
   // Human-facing history is indefinite. Only technical events and sessions that
   // cannot supply attribution to any retained request are eligible for cleanup.
