@@ -50,6 +50,12 @@ There is no service to install and nothing to start by hand. `npx` fetches and c
 
 Check for an existing `gatekeeper` entry first. Client commands that show entries can print secrets. Never run them, read config files or ask for their contents. Ask the human to check all scopes their client reads, including user and project settings. Ask only whether the entry exists, its scope, whether it is enabled and whether it matches the command below. Keep environment values and credentials private.
 
+Tell the human where to look privately for enabled and disabled entries.
+
+- **Claude Code** stores user and local entries under `mcpServers` in `~/.claude.json` and shared project entries in `.mcp.json`.
+- **Codex CLI** uses `[mcp_servers.gatekeeper]` in `~/.codex/config.toml` and, for trusted projects, `.codex/config.toml`.
+- **Other clients** use the settings listed below.
+
 Leave existing entries alone. If the command or scope differs, the entry is disabled or the answer is uncertain, ask the human how to proceed. If an existing `npx` entry lacks `--allow-scripts=better-sqlite3`, ask them to add it before the package name and keep any version pin. Continue to step 3. **Only add an entry if the human confirms there is none.** An add can replace an existing entry in Codex CLI.
 
 For new `npx` entries, keep `--allow-scripts=better-sqlite3` before the package name. npm 12 needs it to build the SQLite driver. Older npm versions may warn that they don't recognize the flag. You can ignore that warning.
@@ -111,7 +117,7 @@ The `gatekeeper` skill teaches an agent to use the tools well: name the session,
 
 **Check** whether `gatekeeper` is among the skills available to you. The two skills usually arrive together.
 
-If it is missing, the human chooses a Gatekeeper release tag or full commit SHA they trust and reviews the skill at that revision. Give them this command with their chosen revision in place of `<ref>` and the current agent id (`claude-code`, `codex`, `opencode`, `cursor` or `gemini-cli`). Only the human runs it.
+If it is missing, point the human to [Gatekeeper releases](https://github.com/Gldywn/gatekeeper/releases). They choose a release tag or full commit SHA they trust and review `skills/gatekeeper/SKILL.md` at that revision. Give them this command with their chosen revision in place of `<ref>` and the current agent id (`claude-code`, `codex`, `opencode`, `cursor` or `gemini-cli`). Only the human runs it.
 
 ```bash
 npx skills add Gldywn/gatekeeper@<ref> -s gatekeeper -a <agent-id> -g
@@ -149,7 +155,7 @@ Pairing proves the channel. One approved query proves the whole loop, and it wal
 
 Explain that Read is the default. The human must arm the required mode and approve each classified change in Beekeeper Studio. A write requires at least Write mode. A destructive statement requires Destructive mode. A connection switch resets the mode. An unclassified statement can change data in any mode if the human confirms that specific statement.
 
-On macOS, the first pending query can trigger a notification permission prompt. The human chooses whether to receive banners.
+On macOS, the first pending query can trigger a notification permission prompt. If the human declines, banners stay off until they change Gatekeeper's permission in **System Settings > Notifications**.
 
 ## Always finish with the handoff
 
