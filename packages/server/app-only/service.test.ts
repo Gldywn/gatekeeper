@@ -159,6 +159,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       { target: billing.name },
       { ...proposal, target: " " },
       { ...proposal, target: "Billing\0" },
+      { ...proposal, target: "a".repeat(201) },
       { ...proposal, sql: " " },
       { ...proposal, sql: "SELECT 1; SELECT 2" },
       { ...proposal, sql: "SELECT '\ud800'" },
@@ -266,9 +267,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ctx.db.exec(
       "CREATE TRIGGER broken BEFORE INSERT ON request_targets BEGIN SELECT RAISE(ABORT, 'private'); END",
     );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const failed = await client.callTool({ name: propose, arguments: proposal });
     expect(failed.isError).toBe(true);
     expect(JSON.stringify(failed)).not.toContain("private");
+    expect(log.mock.calls).toEqual([["[gatekeeper] tool call failed"]]);
     expect(ctx.db.prepare("SELECT * FROM requests").all()).toEqual([]);
     expect(ctx.db.prepare("SELECT * FROM audit").all()).toEqual([]);
     ctx.db.exec("DROP TRIGGER broken");
@@ -299,6 +302,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("counts permission waits, bounds polling, and stops waits on abort or disconnect", async () => {
     const { ctx, client, registrationId } = await labeled();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const first = await call(client, propose, proposal);
     const input = { target: billing.name, sql: proposal.sql };
     for (let i = 1; i < 32; i++) await call(client, propose, input);
@@ -319,12 +323,33 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(decideTarget(ctx, first.requestId, registrationId, billing, true)).toBe(false);
     expect(await call(client, propose, proposal)).toMatchObject({ state: "expired" });
     const { requestId } = await call(client, propose, input);
-    const lost = client.callTool(waiting);
-    await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
+    const lost = Promise.allSettled(Array.from({ length: 32 }, () => client.callTool(waiting)));
+    await vi.waitFor(() => expect(ctx.waiters.size).toBe(32));
+    expect((await call(client, read, { request_id: requestId, wait_ms: 25_000 })).state).toBe(
+      "pending",
+    );
+    expect(ctx.waiters.size).toBe(32);
     await client.close();
-    await expect(lost).rejects.toThrow();
+    expect((await lost).every(({ status }) => status === "rejected")).toBe(true);
     expect(ctx.waiters.size).toBe(0);
     expect(get(ctx, requestId)?.state).toBe("pending");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("keeps open tickets visible when recent decisions fill the poll response", async () => {
+    const { client } = await labeled();
+    const pending = await call(client, propose, proposal);
+    const input = { target: "Unknown", sql: proposal.sql, intent: "\u0001".repeat(2000) };
+    const ids = [];
+    for (let i = 0; i < 201; i++) ids.push((await call(client, propose, input)).requestId);
+    const { results, truncated, pending: count } = await call(client, poll);
+    expect(count).toBe(1);
+    expect(truncated).toBe(true);
+    expect(results.map((row: { requestId: string }) => row.requestId)).toEqual([
+      pending.requestId,
+      ...ids.slice(1).reverse(),
+    ]);
+    expect((await call(client, read, { request_id: ids[0] })).state).toBe("rejected");
   });
 
   it("keeps dense frames compact and withholds rows on both read paths before cleanup", async () => {

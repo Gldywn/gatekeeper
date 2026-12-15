@@ -23,7 +23,28 @@ export function migrateTargets({ db }: StoreContext) {
     CHECK ((profile_id IS NULL) = (destination_revision IS NULL))
   );
   CREATE INDEX IF NOT EXISTS idx_open_session ON requests(session_id, id)
-    WHERE state IN ${OPEN_STATES}`);
+    WHERE state IN ${OPEN_STATES};
+  CREATE INDEX IF NOT EXISTS idx_session_decisions ON requests(session_id, decided_at)
+    WHERE decided_at IS NOT NULL`);
+}
+
+export function pollSession(ctx: StoreContext, sessionId: string) {
+  // Only open tickets count toward backpressure. Bound recent decisions separately
+  // so even 2,000 fully escaped characters per intent fit the relay's 32 MiB frame.
+  const limit = 200;
+  const list = "SELECT id AS requestId, intent, state FROM requests WHERE session_id = ?";
+  const open = ctx.db
+    .prepare(`${list} AND state IN ${OPEN_STATES} ORDER BY created_at`)
+    .all(sessionId);
+  const recent = ctx.db
+    .prepare(`${list} AND decided_at > ?
+    ORDER BY decided_at DESC, rowid DESC LIMIT ?`)
+    .all(sessionId, ctx.now() - ctx.resultTtl, limit + 1);
+  return {
+    results: open.concat(recent.slice(0, limit)),
+    pending: open.length,
+    ...(recent.length > limit && { truncated: true }),
+  };
 }
 
 export function profileScope({ profileId, destinationRevision }: Destination) {

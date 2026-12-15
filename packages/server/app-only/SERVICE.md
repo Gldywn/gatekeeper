@@ -21,8 +21,9 @@ referenced by history keep their attribution and cannot reconnect.
 
 ## Targeted requests
 
-`submit_targeted_query` takes the exact saved name in `target`, one `sql` statement
-and optional `intent` and `idempotency_key`. Each new request returns a pending
+`submit_targeted_query` takes the exact saved name in `target` (up to 200 UTF-16
+code units), one `sql` statement and optional `intent` and `idempotency_key`.
+Each new request returns a pending
 ticket. Missing, ambiguous and declined destinations get the same rejection on
 follow-up. No tool lists profiles or uses the currently displayed database.
 
@@ -34,8 +35,11 @@ the name again. Never resubmit automatically after losing a reply.
 Only the in-process test peer supplies `testProfiles` and releases requests from
 their separate waiting scope to a profile revision. No command executes SQL.
 The 32 open requests per session and 15-minute lifetime include permission waits.
-`poll_results` and `get_query_result` can wait up to 25 seconds. Disconnecting
-stops the wait. Only `cancel_query` withdraws a pending or leased request.
+`poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
+already waiting in the session, further calls return immediately. Disconnecting
+stops the wait. A poll returns every open ticket and the latest 200 decisions
+from the last ten minutes. If `truncated` is true, use `get_query_result` for
+older tickets. Only `cancel_query` withdraws a pending or leased request.
 Approved rows are available for ten minutes, including on retries.
 
 ## Administration

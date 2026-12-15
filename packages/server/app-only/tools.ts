@@ -4,12 +4,12 @@ import { z } from "zod";
 import { MAX_WAIT_MS, POLL_MS } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
 import { classifyRisk } from "../src/policy.js";
-import { isTerminal, toTicket } from "../src/service.js";
+import { toTicket } from "../src/service.js";
 import { OPEN_STATES, queueTransaction, type StoreContext } from "../src/store/db.js";
-import { cancel, getForSession, listSessionRequests, settleQueue } from "../src/store/requests.js";
+import { cancel, getForSession, settleQueue } from "../src/store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "../src/store/sessions.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
-import { type Profile, submitTargeted } from "./queue.js";
+import { type Profile, pollSession, submitTargeted } from "./queue.js";
 
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
@@ -86,6 +86,7 @@ export function registerTools(
   registrationId: string,
   authorized: () => boolean,
 ) {
+  let waits = 0;
   async function call(
     action: () => object | string,
     signal?: AbortSignal,
@@ -96,7 +97,16 @@ export function registerTools(
       if (!authorized()) return fail("Session unavailable.");
       upsertSession(ctx, { sessionId });
       if (signal) {
-        if (ms) await wait(ctx, sessionId, signal, ms, id);
+        // A session only needs one outstanding wait per open slot. Extra
+        // calls still get a checkpoint without adding recurring reads.
+        if (ms && waits < ctx.maxPending) {
+          waits++;
+          try {
+            await wait(ctx, sessionId, signal, ms, id);
+          } finally {
+            waits--;
+          }
+        }
         signal.throwIfAborted();
         if (!authorized()) return fail("Session unavailable.");
         // A read or cancellation can arrive before the first sweep after sleep.
@@ -112,6 +122,8 @@ export function registerTools(
         if (error.code === "IDEMPOTENCY_MISMATCH")
           return fail("This idempotency_key was already used for a different query.");
         if (error.code === "INVALID_STATE") return fail("This query cannot be cancelled.");
+      } else if (!signal?.aborted && !responseSignal.getStore()?.aborted) {
+        console.error("[gatekeeper] tool call failed");
       }
       return fail("Request unavailable.");
     }
@@ -140,8 +152,9 @@ export function registerTools(
           target: z
             .string()
             .min(1)
+            .max(200)
             .refine((value) => exact(value) && !!value.trim())
-            .describe("The exact saved database name."),
+            .describe("The exact saved database name. Leave out connection details and secrets."),
           sql: z.string().max(100_000).refine(exact),
           intent: z
             .string()
@@ -183,22 +196,10 @@ export function registerTools(
     "poll_results",
     {
       description:
-        "Check open queries and recent decisions in this session. Use get_query_result to read rows.",
+        "Check all open queries and up to 200 recent decisions in this session. If truncated, use get_query_result for older requests.",
       inputSchema: { wait_ms },
     },
-    ({ wait_ms }, { signal }) =>
-      call(
-        () => {
-          const results = listSessionRequests(ctx, sessionId).map(({ id, intent, state }) => ({
-            requestId: id,
-            intent,
-            state,
-          }));
-          return { results, pending: results.filter(({ state }) => !isTerminal(state)).length };
-        },
-        signal,
-        wait_ms,
-      ),
+    ({ wait_ms }, { signal }) => call(() => pollSession(ctx, sessionId), signal, wait_ms),
   );
   server.registerTool(
     "get_query_result",
