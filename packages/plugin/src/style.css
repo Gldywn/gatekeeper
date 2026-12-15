@@ -1,8 +1,72 @@
-/* Design tokens (the palette, spacing, type, easings, elevation) live in the
-   @gatekeeper/shared package, imported by both this plugin and the landing site
-   so the two can never drift. Kept at the very top: @import must precede all
-   other rules, and the tokens must resolve before anything references them. */
 @import "@gatekeeper/shared/tokens.css";
+
+@font-face {
+  font-family: "Gatekeeper Geist";
+  src: url("./assets/fonts/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Gatekeeper Geist Mono";
+  src: url("./assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* The standalone shell imports this sheet too. Only the embedded panel, its startup
+   screens and the tooltip Tabulator mounts outside the panel take these colours. */
+.gk,
+.standby,
+.gk-gallery,
+:host(.pv) > *,
+body:has(.gk, .gk-gallery) > .tabulator-tooltip {
+  --font-ui: "Gatekeeper Geist", system-ui, sans-serif;
+  --font-mono: "Gatekeeper Geist Mono", ui-monospace, monospace;
+  --ground: #090a0d;
+  --surface: #16171c;
+  --sunken: #0a0b0e;
+  --sql-fill: #0c0d11;
+  --sql-radius: 6px;
+  --text: #f7f6f3;
+  --muted: #bcbdc6;
+  --faint: #989aa6;
+  --amber: #ffce74;
+  --danger: #ff827c;
+  --client: #c3a2ff;
+  --ok: #74d6a4;
+  --edge: #ffffff19;
+  --hi: #ffffff0e;
+  --edge-strong: #ffffff30;
+  --r: 12px;
+  --dur: 160ms;
+  --fs-eyebrow: 10.5px;
+  --track-eyebrow: 0.09em;
+  --gold-fill: linear-gradient(#ffda88, #ffbf50);
+  --lift: inset 0 1px 0 #ffffff46, inset 0 -1px 1px #0002, 0 1px 3px #0004;
+  --pop-bg: #191a20;
+  --pop-border: #ffffff24;
+  --pop-shadow: 0 18px 46px #0008, 0 4px 10px #0004, inset 0 1px #ffffff0a;
+}
+.gk,
+.standby,
+.gk-gallery {
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-ui);
+  letter-spacing: -0.008em;
+}
+/* PluginView renders individual plugin fragments in a shadow root. Its fonts
+   are registered on the landing document, outside that root. */
+:host(.pv) > * {
+  --font-ui: var(--g-sans);
+  --font-mono: var(--g-mono);
+  font-family: var(--font-ui);
+  letter-spacing: -0.008em;
+  color: var(--text);
+}
+#app:has(> .gk) {
+  background: #090a0d;
+}
 
 * {
   box-sizing: border-box;
@@ -46,8 +110,6 @@ body {
   height: 100vh;
   max-width: min(100%, 1440px);
   margin-inline: auto;
-  padding-inline: clamp(var(--s4), 2.4vw, var(--s5));
-  padding-block: var(--s4) var(--s2);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -55,6 +117,8 @@ body {
     "top"
     "inbox"
     "status";
+  padding: clamp(7px, 1.3vw, 16px);
+  padding-bottom: 7px;
 }
 .bar {
   min-width: 0;
@@ -63,14 +127,11 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
-  padding: var(--s3);
+  padding: 12px 16px;
   border-radius: var(--r) var(--r) 0 0;
-  background: var(--surface);
+  background: linear-gradient(112deg, #222126, #191a1f 65%);
   border: 1px solid var(--edge);
-  box-shadow:
-    inset 0 1px 0 var(--hi),
-    inset 0 -1px 0 oklch(0% 0 0 / 0.18),
-    var(--elev-2);
+  box-shadow: inset 0 1px #ffffff08;
 }
 /* Second signature: a faint honeycomb cluster behind the header content. It rides
    its OWN clipped layer (not the bar's overflow) so the settings and read-only
@@ -87,7 +148,7 @@ body {
 .hive {
   position: absolute;
   top: 0;
-  right: 120px;
+  right: 135px;
   width: 400px;
   height: 100%;
   /* The honeycomb sits in the header's empty middle gap, not the corner; screen blend
@@ -95,10 +156,10 @@ body {
      both the left and the right so it never crowds the title or the connection status. */
   background: url("./assets/gatekeeper-deco.svg") center 12% / cover no-repeat;
   mix-blend-mode: screen;
-  opacity: 0.5;
+  opacity: 0.17;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(105deg, transparent 6%, #000 30%, #000 70%, transparent 94%);
-  mask-image: linear-gradient(105deg, transparent 6%, #000 30%, #000 70%, transparent 94%);
+  -webkit-mask-image: linear-gradient(110deg, transparent 4%, #000 46%, transparent 93%);
+  mask-image: linear-gradient(110deg, transparent 4%, #000 46%, transparent 93%);
 }
 .conn-chip,
 .bar-right {
@@ -112,19 +173,17 @@ body {
   z-index: 3;
 }
 
-/* The connection identity wrapped as one bordered object: db glyph, name,
-   dialect badge, database/schema path, and the read-only lock. */
 .conn-chip {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
-  padding: 5px 10px 5px 9px;
-  border: 1px solid var(--edge);
+  padding: 5px 0;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: color-mix(in oklch, var(--sunken) 55%, transparent);
+  background: none;
 }
 .conn-chip:empty {
   display: none;
@@ -136,8 +195,8 @@ body {
   color: var(--faint);
 }
 .chip-db .ico {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
 }
 /* In the header the glyph opens the check and read-only layers popover. */
 #conn .chip-db {
@@ -178,13 +237,14 @@ body {
 .chip-name {
   overflow-wrap: anywhere;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
+  letter-spacing: -0.018em;
 }
 .chip-path {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
   overflow-wrap: anywhere;
   min-width: 0;
@@ -201,8 +261,11 @@ body {
   background: color-mix(in oklch, var(--amber) 14%, transparent);
   white-space: nowrap;
 }
-/* Check and read-only layers popover, anchored under the
-   database glyph (its arrow lands on it) and opened with no JS toggle. */
+.conn-chip .badge {
+  font-size: 11.5px;
+  background: color-mix(in srgb, var(--amber) 7.8%, transparent);
+}
+/* The popover is anchored to the database glyph, which also handles keyboard focus. */
 .ro-pop {
   position: absolute;
   top: calc(100% + 9px);
@@ -211,12 +274,10 @@ body {
   width: max-content;
   max-width: min(272px, 78vw);
   padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: 9px;
-  box-shadow:
-    var(--elev-pop),
-    inset 0 1px 0 var(--hi);
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-border);
+  border-radius: 10px;
+  box-shadow: var(--pop-shadow);
   opacity: 0;
   visibility: hidden;
   /* Closing waits a beat: the cursor leaves the small glyph and crosses the chip, however
@@ -253,9 +314,9 @@ body {
   top: -5px;
   width: 9px;
   height: 9px;
-  background: var(--surface);
-  border-left: 1px solid var(--edge);
-  border-top: 1px solid var(--edge);
+  background: var(--pop-bg);
+  border-left: 1px solid var(--pop-border);
+  border-top: 1px solid var(--pop-border);
   transform: rotate(45deg);
 }
 .ro-pop::before {
@@ -750,13 +811,14 @@ body {
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--muted);
-  background: var(--hi);
+  background: #ffffff08;
   cursor: pointer;
 }
 .sa-hint:hover {
   color: var(--text);
+  background: var(--hi);
 }
 .sa-hint:focus-visible {
   outline: 2px solid var(--amber);
@@ -832,10 +894,10 @@ body {
   right: 0;
   width: 268px;
   padding: 12px 13px;
-  background: var(--surface);
-  border: 1px solid var(--edge-strong);
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-border);
   border-radius: 10px;
-  box-shadow: var(--elev-pop);
+  box-shadow: var(--pop-shadow);
   z-index: 20;
   opacity: 0;
   transform: translateY(-4px);
@@ -857,9 +919,9 @@ body {
   right: 15px;
   width: 9px;
   height: 9px;
-  background: var(--surface);
-  border-left: 1px solid var(--edge-strong);
-  border-top: 1px solid var(--edge-strong);
+  background: var(--pop-bg);
+  border-left: 1px solid var(--pop-border);
+  border-top: 1px solid var(--pop-border);
   transform: rotate(45deg);
 }
 /* Invisible bridge over the icon-to-popover gap so the cursor can travel down without
@@ -888,7 +950,7 @@ body {
 .sa-pop p {
   margin: 0;
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--muted);
 }
 .sa-enable {
@@ -915,7 +977,7 @@ body {
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   background: none;
   color: var(--muted);
   cursor: pointer;
@@ -983,6 +1045,9 @@ label.qs-row {
     background var(--dur) var(--ease),
     border-color var(--dur) var(--ease);
 }
+:where(.gk, .gk-gallery) .switch {
+  border-color: #ffffff3d;
+}
 .switch::before {
   content: "";
   position: absolute;
@@ -1038,7 +1103,7 @@ label.qs-row {
   gap: var(--s2);
   min-width: 156px;
   padding: 7px 10px;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--edge-strong);
   border-radius: 7px;
   background: var(--sunken);
   color: var(--text);
@@ -1048,7 +1113,7 @@ label.qs-row {
   transition: border-color var(--dur) var(--ease);
 }
 .dd-trigger:hover {
-  border-color: var(--edge-strong);
+  border-color: #ffffff55;
 }
 .dd-trigger:focus-visible {
   outline: 2px solid var(--amber);
@@ -1073,10 +1138,10 @@ label.qs-row {
   z-index: 7;
   min-width: 260px;
   padding: 5px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-border);
   border-radius: 10px;
-  box-shadow: var(--elev-pop);
+  box-shadow: var(--pop-shadow);
 }
 .dd-menu[hidden] {
   display: none;
@@ -1087,9 +1152,9 @@ label.qs-row {
   align-items: center;
   gap: 11px;
   width: 100%;
-  padding: 6px 11px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1113,7 +1178,7 @@ label.qs-row {
 }
 .dd-opt .o-name {
   display: block;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 560;
   color: var(--text);
 }
@@ -1121,7 +1186,7 @@ label.qs-row {
   display: block;
   margin-top: 1px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .dd-check {
@@ -1139,19 +1204,28 @@ label.qs-row {
 }
 .mode-dd.access[data-mode="write"] .access-btn {
   color: var(--amber);
-  background: color-mix(in oklch, var(--amber) 14%, transparent);
+  background: color-mix(in srgb, var(--amber) 10.2%, transparent);
 }
 .mode-dd.access[data-mode="destructive"] .access-btn {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 14%, transparent);
+  background: #ff827c1a;
 }
 .access-menu {
   top: calc(100% + 9px);
   z-index: 20;
+  width: clamp(260px, calc(100vw - 50px), 302px);
 }
 /* Centred on the 28px button: (28px - 9px) / 2, less the menu's 1px edge. */
 .access-menu::before {
   right: 8.5px;
+}
+@media (max-width: 385px) {
+  .dd-menu.access-menu {
+    right: -36px;
+  }
+  .access-menu::before {
+    right: 44.5px;
+  }
 }
 .access-menu .pop-eyebrow {
   margin: 0;
@@ -1254,7 +1328,7 @@ label.qs-row {
 .dd-opt .o-need {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text);
 }
 
@@ -1280,6 +1354,12 @@ label.qs-row {
     transition:
       opacity var(--dur) var(--ease),
       transform var(--dur) var(--ease);
+  }
+  .ix-row:not([aria-current="true"]) {
+    transition:
+      opacity var(--dur) var(--ease),
+      transform var(--dur) var(--ease),
+      background-color var(--dur-micro) var(--ease);
   }
   .card.leaving,
   .ix-row.leaving {
@@ -1321,16 +1401,16 @@ label.qs-row {
 .sql {
   position: relative;
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.55;
-  color: oklch(90% 0.02 250);
-  background: var(--sunken);
-  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.62;
+  color: #e3e3ed;
+  background: var(--sql-fill);
+  border-radius: var(--sql-radius);
   padding: var(--s3);
   margin: 0 0 var(--s3);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  box-shadow: inset 0 1px 2px oklch(0% 0 0 / 0.28);
+  box-shadow: inset 0 0 0 1px #ffffff10;
 }
 .sql::before,
 .sql::after {
@@ -1344,14 +1424,14 @@ label.qs-row {
   left: 0;
   border-top: 2px solid var(--edge-strong);
   border-left: 2px solid var(--edge-strong);
-  border-top-left-radius: 4px;
+  border-top-left-radius: var(--sql-radius);
 }
 .sql::after {
   bottom: 0;
   right: 0;
   border-bottom: 2px solid var(--edge-strong);
   border-right: 2px solid var(--edge-strong);
-  border-bottom-right-radius: 4px;
+  border-bottom-right-radius: var(--sql-radius);
 }
 /* A lone CR shows as a line break. Generated, so the text stays the SQL as sent. */
 .sql .cr::after {
@@ -1359,6 +1439,8 @@ label.qs-row {
 }
 .sql .kw {
   color: var(--amber);
+  font-weight: 550;
+  letter-spacing: 0.005em;
 }
 .sql .fn {
   color: var(--exec);
@@ -1439,9 +1521,9 @@ label.qs-row {
   display: inline-flex;
   align-items: center;
   height: 20px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
+  font-size: 10.5px;
+  font-weight: 630;
+  letter-spacing: 0.055em;
   text-transform: uppercase;
   padding: 0 8px;
   border-radius: 5px;
@@ -1472,11 +1554,11 @@ label.qs-row {
   margin-bottom: var(--s2);
   padding: 8px 10px;
   border: 1px solid color-mix(in oklch, var(--danger) 32%, transparent);
-  border-radius: 6px;
+  border-radius: 8px;
   background: color-mix(in oklch, var(--danger) 8%, transparent);
   color: var(--text);
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.55;
 }
 .cs-unparsed svg {
   flex: none;
@@ -1509,10 +1591,10 @@ label.qs-row {
 .cs-heavy {
   padding: 8px 11px;
   border: 1px solid color-mix(in oklch, var(--amber) 14%, var(--edge));
-  border-radius: 6px;
+  border-radius: 8px;
   background: color-mix(in oklch, var(--amber) 3%, transparent);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--text);
 }
 .cs-heavy p,
@@ -1664,7 +1746,7 @@ label.qs-row {
   border: none;
   border-radius: 5px;
   background: none;
-  color: var(--faint);
+  color: var(--muted);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -1675,7 +1757,7 @@ label.qs-row {
   height: 15px;
 }
 .deny-open:hover {
-  color: var(--muted);
+  color: var(--text);
 }
 .deny-open:focus-visible {
   outline: 2px solid var(--amber);
@@ -1700,11 +1782,14 @@ label.qs-row {
   gap: 2px;
   background: var(--sunken);
   border: 1px solid var(--edge);
-  border-radius: 5px;
+  border-radius: 7px;
 }
 .deny-field:focus-within {
   outline: 2px solid var(--amber);
   outline-offset: 1px;
+}
+.dbar .deny-field {
+  min-width: min(100%, 180px);
 }
 .deny-reason {
   flex: 1 1 auto;
@@ -1988,7 +2073,7 @@ label.qs-row {
   z-index: 5;
   overflow-y: auto;
   padding: var(--s4);
-  background: color-mix(in oklch, var(--ground) 90%, transparent);
+  background: #050609c9;
   animation: detail-in var(--dur) var(--ease);
 }
 @keyframes detail-in {
@@ -2056,20 +2141,30 @@ label.qs-row {
   font-weight: 650;
   letter-spacing: -0.01em;
   color: var(--text);
-  /* Tight box: measured against the head icon, line-height:1 lands the cap centre
-     within 0.2px of it, where matching the icon's 16px box drifts to 0.7px. */
   line-height: 1;
 }
-/* An overlay window (Settings, the confirm and notice dialogs) reads as one solid piece over the
-   Inbox: a dark outer line, a light inner one above the head's fill, a shadow beneath. */
+.detail .panel-title {
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.026em;
+}
 .detail {
   --frame-dark: oklch(9% 0.005 250);
 }
 .detail > .detail-card {
   position: relative;
-  border-color: var(--frame-dark);
+  border-color: var(--pop-border);
   border-radius: 8px;
-  box-shadow: 0 14px 36px oklch(0% 0 0 / 0.45);
+  box-shadow: var(--pop-shadow);
+  background: var(--pop-bg);
+}
+.detail > .detail-card:not(.results-card) {
+  --dialog-pad: clamp(14px, 2vw, 22px);
+  padding: var(--dialog-pad);
+}
+.detail > .detail-card:not(.results-card) > .panel-head {
+  margin: calc(-1 * var(--dialog-pad)) calc(-1 * var(--dialog-pad)) 8px;
+  padding: 14px var(--dialog-pad);
 }
 .detail > .detail-card::after {
   content: "";
@@ -2080,12 +2175,13 @@ label.qs-row {
     inset 0 0 0 1px color-mix(in oklch, var(--text) 11%, transparent),
     inset 0 2px 0 -1px color-mix(in oklch, var(--text) 9%, transparent);
   pointer-events: none;
+  opacity: 0.25;
 }
 .detail > .detail-card > .panel-head {
   border-radius: 7px 7px 0 0;
-  background: color-mix(in oklch, var(--sunken) 70%, transparent);
+  background: linear-gradient(#23242b, #202127);
   border-bottom-color: var(--frame-dark);
-  box-shadow: 0 1px 0 var(--hi);
+  box-shadow: none;
 }
 /* A ~24px rounded hover target with a ~15px glyph, harmonized across all three
    overlay heads (settings, activity, detail). */
@@ -2149,36 +2245,62 @@ label.qs-row {
 .gk-grid .tabulator-tableholder:focus {
   outline: none;
 }
-/* Header seated on --sunken: UI font, quiet uppercase labels, hairline underline. */
 .gk-grid .tabulator-header {
-  background: var(--sunken);
   border-bottom: 1px solid var(--edge);
   color: var(--muted);
 }
 .gk-grid .tabulator-col {
-  background: var(--sunken);
-  border-right: 1px solid var(--hi);
+  border-right: 1px solid var(--edge);
 }
-.gk-grid .tabulator-col .tabulator-col-content {
-  padding: 8px var(--s3);
+/* Keep room for the sorter beside right-aligned numeric headings. */
+.gk-grid.tabulator .tabulator-header .tabulator-col .tabulator-col-content {
+  padding: 8px;
+}
+.gk-grid.tabulator .tabulator-header .tabulator-col-title-holder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 5px;
+}
+.gk-grid.tabulator .tabulator-header .tabulator-col .tabulator-col-sorter {
+  position: static;
+}
+.gk-grid.tabulator .tabulator-header .tabulator-col .tabulator-col-title {
+  padding-right: 0;
 }
 .gk-grid .tabulator-col .tabulator-col-title {
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  font-weight: 650;
+  font: 550 11.5px var(--font-mono);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0;
   color: color-mix(in oklch, var(--text) 68%, transparent);
 }
 /* Sort arrow: faint at rest, amber (with a lit title) on the sorted column. */
-.gk-grid .tabulator-col .tabulator-col-sorter .tabulator-arrow {
-  border-top-color: var(--faint);
+.gk-grid.tabulator .tabulator-header
+  .tabulator-col[aria-sort]
+  .tabulator-col-content
+  .tabulator-col-sorter
+  .tabulator-arrow {
+  border-width: 0 4px 5px;
   border-bottom-color: var(--faint);
 }
-.gk-grid .tabulator-col[aria-sort="ascending"] .tabulator-arrow,
-.gk-grid .tabulator-col[aria-sort="descending"] .tabulator-arrow {
-  border-top-color: var(--amber);
+.gk-grid.tabulator .tabulator-header .tabulator-col[aria-sort="none"] .tabulator-arrow {
+  opacity: 0.46;
+}
+.gk-grid.tabulator
+  .tabulator-header
+  .tabulator-col[aria-sort="ascending"]
+  .tabulator-col-content
+  .tabulator-col-sorter
+  .tabulator-arrow {
   border-bottom-color: var(--amber);
+}
+.gk-grid.tabulator
+  .tabulator-header
+  .tabulator-col[aria-sort="descending"]
+  .tabulator-col-content
+  .tabulator-col-sorter
+  .tabulator-arrow {
+  border-width: 5px 4px 0;
+  border-top-color: var(--amber);
 }
 .gk-grid .tabulator-col[aria-sort="ascending"] .tabulator-col-title,
 .gk-grid .tabulator-col[aria-sort="descending"] .tabulator-col-title {
@@ -2187,21 +2309,13 @@ label.qs-row {
 .gk-grid .tabulator-col .tabulator-col-resize-handle:hover {
   background: var(--edge-strong);
 }
-/* Rows: hairline separators, a whisper of zebra, hover on --hi. */
 .gk-grid .tabulator-row {
-  background: transparent;
   border-bottom: 1px solid var(--hi);
   min-height: 31px;
 }
-.gk-grid .tabulator-row.tabulator-row-even {
-  background: color-mix(in oklch, var(--text) 4%, transparent);
-}
-.gk-grid .tabulator-row:hover {
-  background: color-mix(in oklch, var(--amber) 7%, transparent);
-}
 .gk-grid.tabulator .tabulator-cell {
-  padding: 7px var(--s3);
-  border-right: 1px solid transparent;
+  padding: 7px 8px;
+  border-right: 1px solid var(--hi);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -2248,6 +2362,7 @@ label.qs-row {
 .gk-grid .gk-json {
   color: var(--muted);
 }
+
 /* Cell-range / row selection accents, should Tabulator ever surface them. */
 .gk-grid .tabulator-row.tabulator-selected {
   background: color-mix(in oklch, var(--amber) 14%, transparent);
@@ -2287,12 +2402,14 @@ label.qs-row {
 .gk-grid .tabulator-footer .tabulator-page:disabled {
   opacity: 0.4;
 }
-/* The vendor midnight theme paints rows/tables/cells via deep selectors (0,3,0+) that
-   out-rank the token rules above, which left the grid light ("blanc sur blanc"). Force
-   every surface dark; these touch only backgrounds, so the pii/client text accents stand. */
-.gk-grid.tabulator,
+/* Midnight's deeply nested selectors outrank the grid rules. Override the fills
+   separately so the column flags keep their own text colours. */
 .gk-grid.tabulator .tabulator-header,
-.gk-grid.tabulator .tabulator-col,
+.gk-grid.tabulator .tabulator-col {
+  background: #18191f !important;
+  border-color: var(--edge);
+}
+.gk-grid.tabulator,
 .gk-grid.tabulator .tabulator-tableholder {
   background: var(--sunken) !important;
 }
@@ -2302,10 +2419,10 @@ label.qs-row {
   background: transparent !important;
 }
 .gk-grid.tabulator .tabulator-row.tabulator-row-even {
-  background: color-mix(in oklch, var(--text) 4%, transparent) !important;
+  background: #ffffff06 !important;
 }
 .gk-grid.tabulator .tabulator-row:hover {
-  background: color-mix(in oklch, var(--amber) 7%, transparent) !important;
+  background: color-mix(in srgb, var(--amber) 7.1%, transparent) !important;
 }
 /* Tabulator appends the tooltip to <body>, outside .gk-grid, so it is styled
    unscoped: the full value / pretty-printed JSON on our floating surface. */
@@ -2354,7 +2471,7 @@ label.qs-row {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 8px var(--s3);
+  padding: 11px var(--s3);
   background: var(--pane-bg);
   border: none;
   font: inherit;
@@ -2389,7 +2506,7 @@ label.qs-row {
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 8px;
+  border-radius: 7px;
   background: color-mix(in oklch, var(--text) 6%, transparent);
   font-size: 15px;
   font-weight: 650;
@@ -2397,8 +2514,9 @@ label.qs-row {
   color: var(--text);
 }
 .act-day:not(.collapsed) .act-day-tile {
-  background: color-mix(in oklch, var(--amber) 14%, transparent);
+  background: color-mix(in srgb, var(--amber) 7.8%, transparent);
   color: var(--amber);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 14.9%, transparent);
 }
 .act-day-text {
   display: grid;
@@ -2406,7 +2524,7 @@ label.qs-row {
   min-width: 0;
 }
 .act-day-label {
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
 }
@@ -2416,7 +2534,7 @@ label.qs-row {
   color: var(--faint);
 }
 .act-day-count {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
@@ -2471,8 +2589,7 @@ label.qs-row {
   border-top: 1px solid var(--hi);
 }
 
-/* The list tail (older page loading, or failed): rows in the day-head grammar, same tile slot,
-   gap, padding and separator, so the list never ends on a widget. */
+/* Keep the day header's tile slot and separator when fetching older entries. */
 .act-tail-row {
   display: flex;
   align-items: center;
@@ -2573,7 +2690,7 @@ label.qs-row {
   align-items: center;
   gap: var(--s2);
   padding: 7px var(--s3);
-  background: var(--ground);
+  background: #ffffff03;
   border-block: 1px solid var(--hi);
 }
 .act-group + .act-group {
@@ -2588,7 +2705,7 @@ label.qs-row {
 .act-sess-title {
   flex: 1 1 auto;
   font-size: 11.5px;
-  color: var(--faint);
+  color: var(--muted);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2613,7 +2730,7 @@ label.qs-row {
   color: var(--muted);
   background: color-mix(in oklch, var(--text) 5%, transparent);
   border: 1px solid var(--edge);
-  border-radius: 5px;
+  border-radius: 7px;
   padding: 4px 8px;
   cursor: pointer;
   transition:
@@ -2659,10 +2776,10 @@ label.qs-row {
   z-index: 7;
   min-width: 150px;
   padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  box-shadow: var(--elev-pop);
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-border);
+  border-radius: 10px;
+  box-shadow: var(--pop-shadow);
 }
 .flyout-menu[hidden] {
   display: none;
@@ -2686,6 +2803,7 @@ label.qs-row {
   font-size: 12px;
   cursor: pointer;
   text-align: left;
+  min-height: 32px;
 }
 .flyout-opt:hover {
   background: var(--hi);
@@ -2754,13 +2872,13 @@ label.qs-row {
 }
 /* Group header: a compact eyebrow that labels each bucket. */
 .set-group-head {
-  margin-bottom: var(--s2);
+  margin-bottom: 3px;
 }
 /* Shared with the access menu's eyebrow so the page and the menu match. */
 .set-group-name,
 .pop-eyebrow {
   display: block;
-  font-size: 9.5px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.07em;
   font-weight: 600;
@@ -2775,15 +2893,14 @@ label.qs-row {
 .set-row + .set-row {
   border-top: 1px solid var(--hi);
 }
-/* A gently emphasised setting (Schema access): a boxed, amber-tinted row with an icon and
-   a "recommended" tag; the toggle stays top-right like every other row. */
+/* The tint follows the actual switch state. */
 .set-row.recommend {
   align-items: flex-start;
   margin: var(--s3) 0 var(--s2);
   padding: var(--s3);
-  border: 1px dashed color-mix(in oklch, var(--amber) 38%, transparent);
+  border: 1px solid var(--edge);
   border-radius: 10px;
-  background: color-mix(in oklch, var(--amber) 5%, transparent);
+  background: #ffffff03;
 }
 .set-ico {
   display: inline-flex;
@@ -2809,7 +2926,7 @@ label.qs-row {
   min-width: 0;
 }
 .set-name {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 560;
   color: var(--text);
 }
@@ -2864,14 +2981,22 @@ label.qs-row {
   align-items: center;
   gap: 6px;
 }
+:where(.gk, .gk-gallery) .set-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+:where(.gk, .gk-gallery) .set-note {
+  font-size: 12px;
+  color: #a7a9b5;
+}
 .set-select {
   font: inherit;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text);
   background: var(--sunken);
-  border: 1px solid var(--edge);
-  border-radius: 5px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 7px;
   padding: 5px 8px;
   cursor: pointer;
 }
@@ -2882,10 +3007,11 @@ label.qs-row {
 
 /* ---- Pairing screen ---- */
 .standby {
-  min-height: min(60vh, 420px);
+  min-height: 100vh;
   display: grid;
   place-items: center;
   padding: var(--s5) var(--s4);
+  grid-template-columns: minmax(0, 1fr);
 }
 .standby-card {
   max-width: 380px;
@@ -2916,6 +3042,32 @@ label.qs-row {
   font-size: 13px;
   line-height: 1.5;
 }
+.standby .standby-card {
+  width: min(418px, 100%);
+  max-width: 100%;
+  border-radius: 16px;
+  padding: 32px;
+  background: linear-gradient(155deg, #212126, #16171c 70%);
+  box-shadow: var(--pop-shadow);
+  border: 1px solid var(--pop-border);
+}
+.standby .standby-ico svg {
+  stroke-width: 1.55;
+}
+.standby .standby-card h1 {
+  font-size: 20px;
+  letter-spacing: -0.026em;
+  font-weight: 620;
+}
+.standby .standby-card p {
+  line-height: 1.55;
+}
+.standby .err:empty {
+  min-height: 0;
+}
+.standby .err:not(:empty) {
+  font-size: 13px;
+}
 /* Direct child only: the pairing screen's button sits inside .pair-row, which
    already carries the spacing. */
 .standby-card > .btn.approve {
@@ -2923,7 +3075,7 @@ label.qs-row {
 }
 .pair-row {
   display: flex;
-  gap: var(--s2);
+  gap: 12px;
   margin-top: var(--s2);
 }
 .pair-row input {
@@ -2931,14 +3083,14 @@ label.qs-row {
   font-family: var(--font-mono);
   font-size: 16px;
   /* The trailing letter-space would push the digits off-centre without it. */
-  letter-spacing: 0.18em;
-  text-indent: 0.18em;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
   text-align: center;
-  width: 8.5ch;
+  width: 11ch;
   color: var(--text);
   background: var(--sunken);
-  border: 1px solid var(--edge);
-  border-radius: 5px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 7px;
   padding: 7px 10px;
 }
 .pair-row input:focus-visible {
@@ -3017,9 +3169,9 @@ label.qs-row {
 }
 .confirm-title {
   margin: 0 0 var(--s2);
-  font-size: 16px;
-  font-weight: 660;
-  letter-spacing: -0.01em;
+  font-size: 18px;
+  font-weight: 620;
+  letter-spacing: -0.026em;
 }
 .confirm-title.write {
   color: var(--amber);
@@ -3029,8 +3181,8 @@ label.qs-row {
 }
 .confirm-text {
   margin: 0 0 var(--s4);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.55;
   color: var(--muted);
 }
 /* What confirming does to Auto mode: one fact under the explanation, led by Auto mode's bolt,
@@ -3081,7 +3233,7 @@ label.qs-row {
 }
 .dbar > .sql-frame {
   position: absolute;
-  inset: -1px var(--s3) auto;
+  inset: -1px var(--detail-pad) auto;
   margin: 0;
   pointer-events: none;
 }
@@ -3115,8 +3267,8 @@ label.qs-row {
   position: absolute;
   inset: auto var(--sql-gutter, 0px) 0 0;
   height: 48px;
-  border-radius: 0 0 4px 4px;
-  background: linear-gradient(to bottom, transparent, var(--sunken) 60%);
+  border-radius: 0 0 var(--sql-radius) var(--sql-radius);
+  background: linear-gradient(to bottom, transparent, var(--sql-fill) 60%);
   pointer-events: none;
   opacity: 0;
 }
@@ -3238,7 +3390,7 @@ label.qs-row {
   font-weight: 600;
   cursor: pointer;
   border: none;
-  border-radius: 5px;
+  border-radius: 7px;
   padding: 7px 16px;
   transition: filter var(--dur) var(--ease);
 }
@@ -3246,7 +3398,7 @@ label.qs-row {
   filter: brightness(1.07);
 }
 .confirm-go:disabled {
-  opacity: 0.4;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 .confirm-go:focus-visible {
@@ -3257,18 +3409,38 @@ label.qs-row {
   background: var(--exec);
   color: oklch(18% 0.03 235);
 }
-.confirm-go.write {
-  background: var(--amber);
-  color: var(--amber-ink);
+:where(.gk, .standby, .gk-gallery, :host(.pv) > *) :is(.btn, .sa-enable, .confirm-input) {
+  border-radius: 7px;
 }
-.confirm-go.destructive {
-  background: var(--danger);
-  color: var(--danger-ink);
-}
-/* A statement no parser read: the card's neutral Approve, as its badge is neutral. */
+:where(.gk, .standby, .gk-gallery, :host(.pv) > *) .btn.approve,
 .confirm-go.unknown {
-  background: color-mix(in oklch, var(--text) 15%, transparent);
-  color: var(--text);
+  background: linear-gradient(#faf9f7, #dddde2);
+  color: #17181b;
+  box-shadow: var(--lift);
+  font-weight: 650;
+}
+:where(.gk, .gk-gallery) .btn.approve.write,
+.standby .btn.approve,
+.confirm-go.write {
+  background: var(--gold-fill);
+  color: var(--amber-ink);
+  box-shadow: var(--lift);
+}
+:where(.gk, .gk-gallery) .btn.approve.destructive,
+.confirm-go.destructive {
+  background: linear-gradient(#ff9591, #ff7269);
+  color: var(--danger-ink);
+  box-shadow: var(--lift);
+}
+:where(.gk, .standby, .gk-gallery) .btn.approve:disabled {
+  opacity: 0.55;
+}
+:where(.gk, .gk-gallery) .confirm-input {
+  border-color: var(--edge-strong);
+}
+.pair-row input::placeholder,
+.detail-card .confirm-input::placeholder {
+  color: var(--faint);
 }
 
 /* ---- Audit Trail export ----
@@ -3279,7 +3451,7 @@ label.qs-row {
 }
 .export-card {
   max-width: min(100%, 520px);
-  margin-top: 6vh;
+  margin-top: clamp(0px, calc(50vh - 368px), 6vh);
   display: flex;
   flex-direction: column;
   gap: var(--s4);
@@ -3309,15 +3481,16 @@ label.qs-row {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--edge);
-  border-radius: var(--r);
+  border-radius: 8px;
   overflow: hidden;
+  background: #101116;
 }
 .ex-opt {
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 36px;
-  padding: 7px 12px;
+  padding: 9px 12px;
   cursor: pointer;
 }
 .ex-opt + .ex-opt {
@@ -3327,17 +3500,17 @@ label.qs-row {
   background: color-mix(in oklch, var(--text) 3%, transparent);
 }
 .ex-opt:has(input:checked) {
-  background: var(--hi);
+  background: #ffffff0e;
 }
 .ex-name {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 560;
   color: var(--text);
 }
 .ex-when {
   margin-left: auto;
-  font-size: 11.5px;
-  color: var(--faint);
+  font-size: 12px;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -3353,7 +3526,7 @@ label.qs-row {
   display: inline-grid;
   place-items: center;
   background: var(--sunken);
-  border: 1px solid var(--edge-strong);
+  border: 1px solid #ffffff55;
   cursor: pointer;
   transition:
     background var(--dur) var(--ease),
@@ -3408,7 +3581,7 @@ label.qs-row {
 }
 /* Choose days: the trail's day anatomy in a well, the panes' thin thumb colour on its bar. */
 .ex-days {
-  max-height: 252px;
+  max-height: clamp(128px, 25vh, 260px);
   overflow-y: auto;
   border: 1px solid var(--edge);
   border-radius: var(--r);
@@ -3580,9 +3753,10 @@ label.qs-row {
   align-items: center;
   gap: 10px;
   margin: 0 0 10px;
-  font-size: 16px;
-  font-weight: 660;
+  font-size: 18px;
+  font-weight: 620;
   line-height: 1.3;
+  letter-spacing: -0.026em;
 }
 .dbn-ico {
   flex: none;
@@ -3678,9 +3852,10 @@ label.qs-row {
   font-size: 12.5px;
   font-weight: 640;
   color: var(--amber-ink);
-  background: var(--amber);
+  background: var(--gold-fill);
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
+  box-shadow: var(--lift);
 }
 .dbn-go:hover {
   background: color-mix(in oklch, var(--amber) 88%, white);
@@ -3694,25 +3869,20 @@ label.qs-row {
   margin-bottom: var(--s4);
   padding: 13px 14px;
   border-radius: 10px;
-  background:
-    radial-gradient(
-      120% 180% at 100% 0,
-      color-mix(in oklch, var(--amber) 15%, transparent),
-      transparent 60%
-    ),
-    var(--surface);
-  border: 1px solid color-mix(in oklch, var(--amber) 22%, var(--edge));
+  background: #ffffff03;
+  border: 1px solid var(--edge);
+  margin-top: var(--s4);
 }
 .starbar .ghtile {
   flex: none;
   display: grid;
   place-items: center;
-  width: 34px;
+  width: 24px;
   height: 34px;
   border-radius: 9px;
   color: var(--text);
-  background: var(--sunken);
-  border: 1px solid var(--edge);
+  background: none;
+  border: none;
 }
 .starbar .ghtile svg {
   width: 20px;
@@ -3741,8 +3911,8 @@ label.qs-row {
   font: inherit;
   font-size: 12px;
   font-weight: 640;
-  color: var(--amber-ink);
-  background: var(--amber);
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 8.6%, transparent);
   border: 0;
   border-radius: 8px;
   transition:
@@ -3761,7 +3931,7 @@ label.qs-row {
     transform 0.2s var(--ease-out);
 }
 .starbtn:hover .star {
-  fill: var(--amber-ink);
+  fill: currentColor;
   transform: rotate(-16deg) scale(1.1);
 }
 /* The star and feedback buttons, docked at the end of the status line. */
@@ -3787,8 +3957,8 @@ label.qs-row {
   position: relative;
   white-space: nowrap;
   color: var(--muted);
-  background: color-mix(in oklch, var(--surface) 90%, transparent);
-  border: 1px solid var(--edge-strong);
+  background: none;
+  border: 1px solid transparent;
   transition:
     width 0.28s var(--ease-out),
     padding 0.28s var(--ease-out),
@@ -3832,41 +4002,17 @@ label.qs-row {
   color: var(--text);
   background: var(--surface);
 }
-/* Not-yet-starred: a filled, tilted gold star with a pulsing amber halo, the same idea as
-   the Sharper-queries indicator, so the discreet pill still catches the eye. Stops once
-   starred (the .twinkle class is dropped). */
 .cta-fab.star.twinkle {
   color: var(--amber);
-  border-color: color-mix(in oklch, var(--amber) 42%, transparent);
+  border-color: transparent;
 }
 .cta-fab.star.twinkle .star {
   fill: var(--amber);
-  transform: rotate(-10deg);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .cta-fab.star.twinkle::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 999px;
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--amber) 55%, transparent);
-    animation: star-pulse 2.2s var(--ease-in-out) infinite;
-    pointer-events: none;
-  }
-  .cta-fab.star.twinkle:hover::after {
-    animation: none;
-  }
-}
-@keyframes star-pulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--amber) 55%, transparent);
-  }
-  70% {
-    box-shadow: 0 0 0 9px color-mix(in oklch, var(--amber) 0%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--amber) 0%, transparent);
-  }
+.cta-fab:focus-visible,
+.pair-link:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
 }
 
 /* ---- Auto mode ----
@@ -3967,9 +4113,13 @@ p.auto-message:empty {
     display: none;
   }
 }
-.set-row.recommend.auto {
-  border-color: color-mix(in oklch, var(--auto) 38%, transparent);
-  background: color-mix(in oklch, var(--auto) 5%, transparent);
+.set-row.recommend:has(.switch:checked) {
+  background: color-mix(in srgb, var(--amber) 3.1%, transparent);
+  border-color: color-mix(in srgb, var(--amber) 21.2%, transparent);
+}
+.set-row.recommend.auto:has(.switch:checked) {
+  background: color-mix(in srgb, var(--auto) 3.1%, transparent);
+  border-color: color-mix(in srgb, var(--auto) 21.2%, transparent);
 }
 .recommend.auto .set-ico,
 .cs-unparsed.auto svg {
@@ -4000,10 +4150,10 @@ p.auto-message:empty {
   margin-bottom: 7px;
   padding: 8px 10px;
   border: 1px solid color-mix(in oklch, var(--auto) 32%, transparent);
-  border-radius: 6px;
+  border-radius: 8px;
   background: color-mix(in oklch, var(--auto) 8%, transparent);
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.55;
   color: var(--text);
 }
 .auto-trace-line {
@@ -4056,13 +4206,13 @@ p.auto-message:empty {
   text-align: left;
   color: var(--text);
   background: var(--sunken);
-  border: 1px solid var(--edge);
+  border: 1px solid var(--edge-strong);
   border-radius: 7px;
   cursor: pointer;
   transition: border-color var(--dur) var(--ease);
 }
 .ev-row:hover {
-  border-color: var(--edge-strong);
+  border-color: #ffffff55;
 }
 .ev-row:focus-visible {
   outline: 2px solid var(--auto);
@@ -4202,7 +4352,7 @@ p.auto-message:empty {
   gap: 3px;
 }
 .ev-cut label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 .ev-cut .confirm-input {
@@ -4210,7 +4360,7 @@ p.auto-message:empty {
   font-variant-numeric: tabular-nums;
 }
 .ev-cut .confirm-input:disabled {
-  opacity: 0.7;
+  opacity: 0.82;
 }
 .ev-cut .confirm-input:focus-visible,
 .ev-page .confirm-input:focus-visible {
@@ -4290,7 +4440,7 @@ p.auto-message[data-tone="busy"] {
 .sql-ring {
   position: relative;
   margin-bottom: var(--s3);
-  border-radius: 4px;
+  border-radius: var(--sql-radius);
 }
 .sql-ring > .sql {
   margin-bottom: 0;
@@ -4299,7 +4449,7 @@ p.auto-message[data-tone="busy"] {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 4px;
+  border-radius: inherit;
   padding: 2px;
   background: conic-gradient(
     from -90deg,
@@ -4462,8 +4612,8 @@ p.auto-message[data-tone="busy"] {
   font-size: 11px;
   line-height: 1;
   color: var(--muted);
-  background: color-mix(in oklch, var(--surface) 90%, transparent);
-  border: 1px solid var(--edge);
+  background: none;
+  border: 1px solid transparent;
   border-radius: 999px;
   transition:
     color 0.18s,
@@ -4506,7 +4656,7 @@ p.auto-message[data-tone="busy"] {
   border-color: color-mix(in oklch, var(--ok) 28%, transparent);
 }
 /* A newer release is an invitation, not an alarm: the arrow nudges up and rests most of
-   the cycle, like the Star button's halo, and stays still under reduced motion. */
+   the cycle and stays still under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ver-dock.info .up {
     animation: ver-up 2.6s var(--ease-in-out) infinite;
@@ -4542,14 +4692,11 @@ p.auto-message[data-tone="busy"] {
   gap: var(--s2);
   min-width: 0;
   min-height: 42px;
-  padding: 7px var(--s3);
+  padding: 7px var(--s4);
   border: 1px solid var(--edge);
   border-top: 0;
   border-radius: 0 0 var(--r) var(--r);
-  background: var(--surface);
-  box-shadow:
-    inset 0 -1px 0 oklch(0% 0 0 / 0.18),
-    var(--elev-2);
+  background: #121318;
 }
 .strip-label {
   flex: none;
@@ -4561,10 +4708,18 @@ p.auto-message[data-tone="busy"] {
   letter-spacing: var(--track-eyebrow);
   text-transform: uppercase;
   color: var(--faint);
+  font-weight: 600;
 }
 .strip-n {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+.agents-strip .agent-chip,
+.agents-pop .agent-chip {
+  border-radius: 6px;
+  background: #ffffff04;
+  font-size: 12px;
 }
 .agents-strip .chips {
   flex: 1 1 auto;
@@ -4643,12 +4798,10 @@ p.auto-message[data-tone="busy"] {
   max-height: min(420px, 60vh);
   overflow-y: auto;
   padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: 9px;
-  box-shadow:
-    var(--elev-pop),
-    inset 0 1px 0 var(--hi);
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-border);
+  border-radius: 10px;
+  box-shadow: var(--pop-shadow);
 }
 .agents-pop .roster-list {
   margin-top: 6px;
@@ -4732,7 +4885,7 @@ p.auto-message[data-tone="busy"] {
   gap: var(--s3);
 }
 .pane {
-  --pane-bg: color-mix(in oklch, var(--surface) 55%, var(--ground));
+  --pane-bg: #121318;
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -4740,9 +4893,7 @@ p.auto-message[data-tone="busy"] {
   border: 1px solid var(--edge);
   border-radius: var(--r);
   background: var(--pane-bg);
-  box-shadow:
-    inset 0 1px 0 var(--hi),
-    var(--elev-1);
+  box-shadow: inset 0 1px #ffffff06;
   overflow: hidden;
 }
 .pane-head {
@@ -4750,10 +4901,10 @@ p.auto-message[data-tone="busy"] {
   display: flex;
   align-items: stretch;
   gap: var(--s2);
-  min-height: 42px;
-  padding: 0 var(--s3);
+  min-height: 46px;
+  padding: 0 var(--s4);
   border-bottom: 1px solid var(--edge);
-  background: color-mix(in oklch, var(--sunken) 45%, transparent);
+  background: none;
 }
 .pane-tabs {
   display: flex;
@@ -4770,19 +4921,22 @@ p.auto-message[data-tone="busy"] {
   background: none;
   color: var(--faint);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 560;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
+  letter-spacing: -0.012em;
 }
 .pane-tab svg {
   width: 14px;
   height: 14px;
 }
-.pane-tab:hover,
-.pane-tab[aria-selected="true"] {
+.pane-tab:hover {
   color: var(--text);
 }
-.pane-tab[aria-selected="true"]::after {
+.pane-tab[aria-selected="true"] {
+  color: var(--amber);
+}
+.pane-tab::after {
   content: "";
   position: absolute;
   left: 0;
@@ -4791,16 +4945,30 @@ p.auto-message[data-tone="busy"] {
   height: 2px;
   border-radius: 2px;
   background: var(--amber);
+  transform: scaleX(0.4);
+  opacity: 0;
+}
+.pane-tab[aria-selected="true"]::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pane-tab[aria-selected="true"]::after {
+    transition:
+      transform var(--dur) var(--ease-out),
+      opacity var(--dur) var(--ease-out);
+  }
 }
 .pane-tab:focus-visible {
   outline: 2px solid var(--amber);
-  outline-offset: 2px;
+  outline-offset: -1px;
   border-radius: 4px;
 }
 .pane-tab .n {
   color: var(--amber);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
 }
 .pane-tab .n:empty {
   display: none;
@@ -4854,8 +5022,18 @@ p.auto-message[data-tone="busy"] {
 .pane-list .pane-body {
   padding-bottom: var(--s2);
 }
+.pane-detail {
+  --pane-bg: var(--surface);
+  --detail-pad: clamp(12px, 2.1vw, 24px);
+}
+.pane-detail .pd-who {
+  padding-right: 22px;
+}
+.pane-detail .pane-close {
+  margin-top: -3px;
+}
 .pane-detail .pane-body {
-  padding: var(--s3);
+  padding: var(--detail-pad);
 }
 
 /* List rows: the state mark centred on the title's line, the title over who and what came
@@ -4867,21 +5045,23 @@ p.auto-message[data-tone="busy"] {
   display: flex;
   align-items: baseline;
   gap: 7px;
-  padding: 16px var(--s3) 7px;
+  padding: 20px 16px 7px;
   background: var(--pane-bg);
   font-size: var(--fs-eyebrow);
   letter-spacing: var(--track-eyebrow);
   text-transform: uppercase;
   color: var(--faint);
+  font-weight: 600;
 }
 .ix-group:first-child {
-  padding-top: 12px;
+  padding-top: 16px;
 }
 .ix-group.hot {
   color: var(--amber);
 }
 .ix-group .n {
   font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
 }
 .ix-group .n:empty {
   display: none;
@@ -4890,9 +5070,9 @@ p.auto-message[data-tone="busy"] {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
-  column-gap: 10px;
+  column-gap: 9px;
   width: 100%;
-  padding: 9px var(--s3);
+  padding: 10px 16px;
   border: 0;
   background: none;
   color: inherit;
@@ -4904,7 +5084,14 @@ p.auto-message[data-tone="busy"] {
   background: color-mix(in oklch, var(--text) 4%, transparent);
 }
 .ix-row[aria-current="true"] {
-  background: color-mix(in oklch, var(--text) 8%, transparent);
+  background: linear-gradient(
+    102deg,
+    color-mix(in srgb, var(--amber) 10.2%, transparent),
+    color-mix(in srgb, var(--amber) 4.3%, transparent)
+  );
+  box-shadow:
+    inset 0 1px color-mix(in srgb, var(--amber) 12.9%, transparent),
+    inset 0 -1px color-mix(in srgb, var(--amber) 10.2%, transparent);
 }
 .ix-row:focus-visible {
   outline: 2px solid var(--amber);
@@ -4917,38 +5104,46 @@ p.auto-message[data-tone="busy"] {
   height: 18px;
 }
 .ix-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--amber);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--amber) 20%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 10.2%, transparent);
 }
 .ix-mark .spin {
   width: 10px;
   height: 10px;
 }
 .ix-mark .hstate svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 .ix-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 .ix-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
-  font-weight: 600;
+  font-weight: 560;
   color: var(--text);
+  letter-spacing: -0.012em;
+}
+.ix-row[aria-current="true"] .ix-title {
+  color: #ffe0a6;
+}
+.ix-row[aria-current="true"] .ix-meta,
+.ix-row[aria-current="true"] .ix-side:not(.low, .run) {
+  color: var(--muted);
 }
 .ix-row.done .ix-title {
-  font-weight: 500;
-  color: color-mix(in oklch, var(--text) 82%, transparent);
+  font-weight: 470;
+  color: #dedee4;
 }
 .ix-row.done[aria-current="true"] .ix-title {
   color: var(--text);
@@ -4960,12 +5155,13 @@ p.auto-message[data-tone="busy"] {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--faint);
 }
 .ix-meta .harness-badge {
   width: 12px;
   height: 12px;
+  color: var(--muted);
 }
 .ix-who {
   flex: none;
@@ -5001,7 +5197,7 @@ p.auto-message[data-tone="busy"] {
   gap: 6px;
   line-height: 18px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--faint);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -5027,6 +5223,7 @@ p.auto-message[data-tone="busy"] {
     ". meta fact";
   align-items: center;
   row-gap: 2px;
+  padding-block: 7px;
 }
 .ix-row.done.grouped {
   grid-template-areas:
@@ -5099,8 +5296,9 @@ p.auto-message[data-tone="busy"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--faint);
+  letter-spacing: -0.012em;
 }
 
 /* The decided request, result first: the status and who decided, the receipt and its rows, a
@@ -5109,17 +5307,18 @@ p.auto-message[data-tone="busy"] {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: 16px;
+  letter-spacing: -0.02em;
 }
 .dt-st {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 650;
+  font-weight: 610;
 }
 .dt-st svg {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
 }
 .dt-status.ok .dt-st {
   color: var(--ok);
@@ -5135,7 +5334,7 @@ p.auto-message[data-tone="busy"] {
 }
 .dt-sub {
   margin-top: 3px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .dt-sub + .dt-sub {
@@ -5157,12 +5356,13 @@ p.auto-message[data-tone="busy"] {
 .dt-msg {
   margin-top: 8px;
   padding: 9px 12px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: color-mix(in oklch, var(--text) 5%, transparent);
   font-size: 12.5px;
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  line-height: 1.55;
 }
 .dt-msg.err {
   font-family: var(--font-mono);
@@ -5200,6 +5400,9 @@ p.auto-message[data-tone="busy"] {
   color: var(--muted);
 }
 /* The rows' own bar: Copy and Export left, where the rows start and end and the pages right. */
+.res {
+  border-radius: 9px;
+}
 .res-bar {
   display: flex;
   flex-wrap: wrap;
@@ -5209,7 +5412,7 @@ p.auto-message[data-tone="busy"] {
   border: 1px solid var(--edge);
   border-bottom: 0;
   border-radius: var(--r) var(--r) 0 0;
-  background: color-mix(in oklch, var(--sunken) 70%, var(--surface));
+  background: #1e1f26;
   font-size: 12px;
 }
 .res-tools {
@@ -5518,19 +5721,19 @@ p.auto-message[data-tone="busy"] {
 /* #queue stays a plain block: as a flex or grid box it would sit beside the floated close for its
    whole height, and every block of the card would lose the close's width. */
 #queue .pd-who {
-  margin: 0 0 24px;
+  margin: 0 0 20px;
 }
 #queue .pd-who .harness-badge {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
 }
 #queue .pd-name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0;
 }
 #queue .top {
-  --intent-line: calc(16px * 1.35);
+  --intent-line: calc(clamp(16px, 1.8vw, 20px) * 1.3);
 }
 /* With the heavy query badge the title row may hold two badges: they wrap ahead of the intent
    rather than squeeze it. */
@@ -5542,10 +5745,10 @@ p.auto-message[data-tone="busy"] {
   flex: 1 1 220px;
 }
 #queue .intent {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
+  font-size: clamp(16px, 1.8vw, 20px);
+  font-weight: 610;
+  letter-spacing: -0.028em;
+  line-height: 1.3;
 }
 #queue .meta {
   margin: 4px 0 0;
@@ -5584,9 +5787,9 @@ p.auto-message[data-tone="busy"] {
 .mx th {
   padding: 0 10px 6px 0;
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
+  font-size: 11px;
+  font-weight: 580;
+  letter-spacing: 0.045em;
   text-transform: uppercase;
   color: var(--faint);
   border-bottom: 1px solid var(--edge);
@@ -5600,8 +5803,8 @@ p.auto-message[data-tone="busy"] {
 .mx tbody th {
   font-family: var(--font-mono);
   font-weight: 400;
-  font-size: 12px;
-  letter-spacing: 0;
+  font-size: 12.5px;
+  letter-spacing: -0.012em;
   text-transform: none;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -5613,9 +5816,13 @@ p.auto-message[data-tone="busy"] {
   padding-right: 0;
 }
 .mx td.mk svg {
-  width: 14px;
-  height: 14px;
-  vertical-align: -2px;
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+  stroke-width: 2.4;
+}
+.mx tbody tr:hover {
+  background: #ffffff04;
 }
 .mx td.mk.on.read {
   color: var(--text);
@@ -5719,8 +5926,8 @@ p.auto-message[data-tone="busy"] {
 }
 .lg-hint svg {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
 }
 .lg.pii:is(:hover, :focus-visible) .lg-hint {
   color: var(--danger);
@@ -5735,13 +5942,13 @@ p.auto-message[data-tone="busy"] {
 /* The decision bar stays at the pane's foot while the request scrolls under it. */
 #queue .dbar {
   position: sticky;
-  bottom: calc(-1 * var(--s3));
+  bottom: calc(-1 * var(--detail-pad));
   z-index: 3;
-  margin: 16px calc(-1 * var(--s3)) calc(-1 * var(--s3));
-  padding: 10px var(--s3) 12px;
-  background: color-mix(in oklch, var(--surface) 92%, var(--ground));
+  margin: 20px calc(-1 * var(--detail-pad)) calc(-1 * var(--detail-pad));
+  padding: 14px var(--detail-pad);
+  background: #1b1c22;
   border-top: 1px solid var(--edge);
-  box-shadow: 0 -10px 24px color-mix(in oklch, var(--ground) 70%, transparent);
+  box-shadow: 0 -6px 12px #08080b33;
 }
 #queue .dbar .actions {
   flex-wrap: wrap;
@@ -5773,7 +5980,7 @@ p.auto-message[data-tone="busy"] {
 .nb-due {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -5800,12 +6007,13 @@ p.auto-message[data-tone="busy"] {
   text-align: center;
 }
 .pe-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  font-size: 16px;
+  font-weight: 580;
+  color: var(--text);
+  letter-spacing: -0.018em;
 }
 .pe-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--faint);
 }
 /* An empty list: the header's honeycomb, the middle cell holding the list's own icon. */
@@ -5813,7 +6021,7 @@ p.auto-message[data-tone="busy"] {
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: 16px;
+  gap: 6px;
   min-height: 100%;
   padding: 28px var(--s3);
   text-align: center;
@@ -5851,16 +6059,19 @@ p.auto-message[data-tone="busy"] {
   clip-path: inherit;
   background: var(--pane-bg);
 }
+.hx:not(.c) {
+  background: color-mix(in srgb, var(--amber) 21.2%, transparent);
+}
 .hx.c {
   left: 44px;
   top: 31px;
   display: grid;
   place-items: center;
-  background: color-mix(in oklch, var(--amber) 55%, transparent);
+  background: linear-gradient(140deg, #ffe4a5, #ffba4338);
   color: var(--amber);
 }
 .hx.c::after {
-  background: color-mix(in oklch, var(--amber) 14%, var(--pane-bg));
+  background: linear-gradient(135deg, #493821, #251f1b);
 }
 .hx.c svg {
   position: relative;
@@ -5894,12 +6105,16 @@ p.auto-message[data-tone="busy"] {
   max-width: 30ch;
 }
 .em-center b {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  font-size: 16px;
+  font-weight: 580;
+  color: var(--text);
+  letter-spacing: -0.018em;
+}
+.compact .em-center b {
+  font-size: 14px;
 }
 .em-center > span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--faint);
 }
 /* An empty right pane walks through what comes: a tile per step, then who is there, its dot
@@ -5911,13 +6126,14 @@ p.auto-message[data-tone="busy"] {
   padding: var(--s3);
 }
 .em-steps-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  font-size: 16px;
+  font-weight: 580;
+  color: var(--text);
+  letter-spacing: -0.018em;
 }
 .em-steps ol {
   display: grid;
-  gap: 12px;
+  gap: 18px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -5926,8 +6142,8 @@ p.auto-message[data-tone="busy"] {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
   column-gap: 10px;
-  align-items: start;
-  font-size: 12.5px;
+  align-items: center;
+  font-size: 13px;
   color: var(--muted);
 }
 .em-steps li b {
@@ -6063,5 +6279,129 @@ p.auto-message[data-tone="busy"] {
   }
   .pane-back {
     display: inline-flex;
+  }
+}
+
+@media (max-width: 540px) {
+  .gk {
+    padding: 6px;
+  }
+  .bar,
+  .agents-strip {
+    padding: 8px;
+    gap: 6px;
+  }
+  .conn-chip {
+    gap: 6px;
+    padding: 2px 0;
+  }
+  .chip-name {
+    font-size: 12px;
+  }
+  .chip-path,
+  .conn-chip .badge {
+    font-size: 10.5px;
+  }
+  .inbox {
+    margin-top: 7px;
+  }
+  .ix-row,
+  .ix-group,
+  .pane-head {
+    padding-inline: 11px;
+  }
+  .mx thead th:not(:first-child),
+  .mx td.mk {
+    width: 52px;
+  }
+  .sql {
+    font-size: 12px;
+  }
+  .detail {
+    padding: 8px;
+  }
+  .standby {
+    padding: 12px;
+  }
+  .standby .standby-card {
+    padding: 20px 16px;
+  }
+  .hive {
+    opacity: 0.06;
+  }
+  .set-row {
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .set-row:has(.set-select, .dd-trigger, .dz-reset) {
+    flex-wrap: wrap;
+  }
+  .set-row .set-name,
+  .set-name-line {
+    flex-wrap: wrap;
+  }
+  .starbar {
+    display: grid;
+    grid-template-columns: 24px 1fr auto;
+    gap: 8px;
+    padding: 10px;
+  }
+  .starbar-txt {
+    display: contents;
+  }
+  .starbar-t2 {
+    grid-column: 1 / -1;
+  }
+  .starbtn {
+    grid-area: 1 / 3;
+    padding: 6px 9px;
+  }
+  .ex-fmts {
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .ex-fmt {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 2px 6px;
+    font-size: 12px;
+  }
+  .ex-ext {
+    grid-column: 2;
+  }
+  .ex-opt {
+    padding: 7px 9px;
+    gap: 7px;
+  }
+  .confirm-card {
+    margin-top: 6vh;
+  }
+  .set-row.recommend .set-text,
+  .ev-facts {
+    overflow-wrap: anywhere;
+  }
+  .set-row.recommend {
+    padding: 10px;
+  }
+  .set-name-line {
+    gap: 4px;
+  }
+  .ev-cuts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ev-cut {
+    align-content: end;
+  }
+  .em-steps li {
+    align-items: start;
+  }
+  .pane-detail .pd-who {
+    padding: 0;
+  }
+  .actions {
+    gap: 7px;
+  }
+  :where(.gk, .gk-gallery, .standby) .btn.approve {
+    padding-inline: 12px;
   }
 }

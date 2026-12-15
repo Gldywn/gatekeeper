@@ -900,7 +900,7 @@ export class Gatekeeper {
     }
   }
 
-  // Once the human has starred (from anywhere), the home star stops twinkling for good.
+  // Both star links dismiss the highlight on the home screen.
   private async markStarred(): Promise<void> {
     if (this.starred) {
       return;
@@ -912,7 +912,7 @@ export class Gatekeeper {
     try {
       await host.storage.set({ key: STARRED_KEY, value: true });
     } catch {
-      // A failed write just risks the star twinkling again next launch; harmless.
+      // A failed write only brings the highlight back on the next launch.
     }
   }
 
@@ -3494,6 +3494,10 @@ export class Gatekeeper {
     const focused = el.contains(document.activeElement);
     el.innerHTML = agentsStripHtml(rows, live);
     this.layoutStrip();
+    // A font swap can widen the chips without resizing the strip itself.
+    if (document.fonts?.status === "loading") {
+      void document.fonts.ready.then(() => this.layoutStrip());
+    }
     if (open) this.setAgentsPopOpen(true);
     if (focused) this.refocusStrip();
     for (const loop of this.rosterLoops) {

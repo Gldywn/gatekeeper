@@ -21,19 +21,21 @@ them and the existing treatments before adding one. How to render and check a ch
 
 The palette is pinned and dark-committed (`tokens.css`, `color-scheme: dark`): it does not
 follow Beekeeper's theme, so the plugin reads the same on any of them.
+Keep the plugin palette and typography on the plugin surface. The standalone app imports
+this stylesheet for the embedded panel and uses the shared defaults for its own controls.
 
 | Token | Role |
 | --- | --- |
 | `--ground`, `--surface`, `--sunken` | page, cards and panes, wells (SQL, inputs) |
 | `--text`, `--muted`, `--faint` | primary text, secondary text, hints and metadata |
-| `--edge`, `--edge-strong`, `--hi` | tonal edges and the top highlight, derived from `--text` |
+| `--edge`, `--edge-strong`, `--hi` | translucent edges and the top highlight |
 | `--amber` | the accent (see below) |
 | `--ok`, `--danger` | approved and passing, destructive and failing |
 | `--exec` | executing |
 | `--client` | client-confidential data, a violet kept apart from the red of PII |
 | `--auto` | Auto mode, and nothing else |
 
-Colour always means something, read in its context. Amber is the primary action, the held
+Colour always means something, read in its context. Amber marks the active tab and row, the held
 state, SQL keywords, the write class, an open Audit Trail day, a declined outcome and a reason
 you typed yourself; it is never decoration. Red marks the destructive class, failures and
 possible PII; a value in the SQL is never marked, since the agent wrote it. `--auto` reuses the existing shapes (the armed
@@ -63,11 +65,13 @@ decision, 2026-12-09).
 
 ## Type
 
-- **Sans (system-ui) carries all prose**: intents, labels, buttons, notes. Labels such as
+- **Geist carries prose** including intents, labels, buttons and notes. Labels such as
   Read, Write and Delete are prose.
-- **Mono carries data only**: SQL, clocks, ids, counts, table and column names. Mono is never
+- **Geist Mono carries data** including SQL, clocks, ids, counts, table and column names. Mono is never
   the voice of a label.
 - Headings are roman, never italic.
+- Bundle the normal Latin variable fonts with the plugin. Fall back to the system fonts
+  for other scripts. Keep the font licences in `public/THIRD-PARTY-NOTICES.txt`.
 
 Inside prose, things are named in their own style:
 
@@ -221,6 +225,8 @@ Layering and scrolling hold a few invariants a change can break:
   pending row keeps its icon. Auto mode shows as one bolt, never twice; a decline by the load
   check takes its gauge as the row's glyph.
 - The open row is marked by tone, never by a coloured bar. Rows span the pane's full width.
+- Keep 10px above and below pending requests. Only Recently resolved and Audit Trail entries
+  use 7px. Day and session headers retain their own spacing.
 - Pending approval carries the count awaiting a decision; Recently resolved has no count.
 - The Audit Trail shows the current month day by day and folds earlier months. Each day is a
   calendar tile with its query and session totals, amber while open; Today opens when there is
@@ -232,6 +238,8 @@ Layering and scrolling hold a few invariants a change can break:
 
 Flat sections, read top to bottom: who asked, the intent with the risk badge centred on its
 first line, the tables, what the SQL marks, the SQL, then the decision.
+Read and unknown approvals use a light neutral fill, writes use amber and destructive
+operations use red. Keep the decision bar aligned with the SQL when it sticks to the pane.
 
 - **Tables**: an access matrix, one row per table, Read, Write and Delete columns. Delete is
   only for what removes data (DELETE, DROP, TRUNCATE); any other change is Write.
@@ -342,6 +350,7 @@ The outcome comes first, then what was asked.
   invoices completed, returning **39** rows.", "`UPDATE` on invoices completed, affecting **2**
   rows."). A DDL's conventional zero and a write's empty result are left out. This is the one
   place for the outcome's count; counts that were not recorded add no sentence of their own.
+- Set field names in uppercase Geist Mono and reserve space alongside for the sort arrow.
 - **Rows**: only a real table of rows gets a framed surface. Its top bar holds Copy and Export
   on the left, on the data they act on (the rows kept for this request, exactly what the agent
   was sent), then Enlarge, the position in those rows ("1–50 of 2,000", "11 of 11") and the pages
@@ -377,8 +386,8 @@ while open (`takeOver` in `src/modal.ts`), the focus inside, then back on the co
 it, or on a fallback when that control is gone (the gear for Settings, the
 open tab for the notice, which opens on its own, and for the export). Every action in it is a real
 button, reachable by keyboard. The database notice opens on Continue and stays until one of its
-own buttons: Escape does not dismiss it. Their frame reads solid over the Inbox's veil: a dark
-outer line, a light inner line, a shadow, and an engraved Settings head (`.detail > .detail-card`).
+own buttons: Escape does not dismiss it. The frame uses a translucent edge, a light inner
+line and a shadow over the dimmed Inbox (`.detail > .detail-card`).
 
 Escape removes one layer per press: an open confirm first, then the export, then an open menu or
 popover, then the enlarged rows, then Settings' evaluator page (back to Settings), then
@@ -537,11 +546,12 @@ and never waits on an animation.
   brings in a fresh row, `pulse` drives the waiting mark. CSS keyframes handle the rest (the
   executing spinner, the overlay entrance, the evaluating dot, skeletons, a decided row leaving
   Pending approval).
-- Animate `transform` and `opacity` by default. Two properties are exceptions, each with a
-  purpose: the Auto ring's fill and the star's halo.
+- The selected tab underline expands and fades in over 160ms. An unselected row changes
+  background colour on hover over 120ms. Both require `prefers-reduced-motion: no-preference`.
+- Animate `transform` and `opacity` by default. The Auto ring also animates its fill.
 - Infinite loops are for liveness and waiting: an active agent, a connecting or failing status,
-  an evaluation, the waiting mark. Two invitations also loop, the star's halo and the release
-  arrow's nudge; add no other decorative loop or glow. A green dot holds still; data never
+  an evaluation, the waiting mark. The release arrow also nudges periodically.
+  Keep the star still. A green dot holds still; data never
   pulses.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
