@@ -407,7 +407,7 @@ httpsTest("expires an idle session despite heartbeats and an open event stream",
   expect(store.listSessionRequests(sessionId)).toEqual([]);
 });
 
-const waiting = (id: number) => ({
+const waiting = (id: number | string) => ({
   jsonrpc: "2.0" as const,
   id,
   method: "tools/call",
@@ -419,25 +419,28 @@ const cancel = (requestId: number) => ({
   params: { requestId },
 });
 
-httpsTest("releases a disconnected POST without closing the session", async () => {
-  const { connect, post, auth } = await http();
-  const { client, transport } = await connect();
-  await client.callTool(submit);
-  const waits = vi.spyOn(store, "waitForDecision");
-  const controller = new AbortController();
-  const pending = post(
-    waiting(10),
-    { "mcp-session-id": transport.sessionId!, ...auth },
-    controller.signal,
-  );
-  await vi.waitFor(() => expect(waits).toHaveBeenCalled());
-  const signal = waits.mock.calls[0][1]!;
-  controller.abort();
-  await expect(pending).rejects.toThrow();
-  await vi.waitFor(() => expect(signal.aborted).toBe(true));
-  expect(getEventListeners(signal, "abort")).toHaveLength(0);
-  await client.ping();
-});
+httpsTest.each([0, "", 10])(
+  "releases a disconnected POST with ID %j without closing the session",
+  async (id) => {
+    const { connect, post, auth } = await http();
+    const { client, transport } = await connect();
+    await client.callTool(submit);
+    const waits = vi.spyOn(store, "waitForDecision");
+    const controller = new AbortController();
+    const pending = post(
+      waiting(id),
+      { "mcp-session-id": transport.sessionId!, ...auth },
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+    const signal = waits.mock.calls[0][1]!;
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    await client.ping();
+  },
+);
 
 httpsTest("closes a cancelled HTTP wait without cancelling the proposal", async () => {
   const { connect, post, auth } = await http();
