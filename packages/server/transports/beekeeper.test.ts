@@ -1,10 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { request, Server } from "node:http";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { BROKER_HOST, SWEEP_INTERVAL_MS } from "../src/config.js";
 import { RequestStore } from "../src/store.js";
 import { SERVER_IDENTITY } from "../src/version.js";
@@ -18,6 +20,18 @@ let path: string;
 let url: string;
 let token: string;
 let service: Awaited<ReturnType<typeof startBeekeeper>> | undefined;
+
+beforeAll(() => {
+  if (!windows) return;
+  const csc = join(
+    process.env.SystemRoot!,
+    "Microsoft.NET",
+    "Framework64",
+    "v4.0.30319",
+    "csc.exe",
+  );
+  execFileSync(csc, ["/nologo", "pipe.cs"], { cwd: import.meta.dirname, windowsHide: true });
+});
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "gk-"));
@@ -63,6 +77,9 @@ it("keeps the broker and cleanup running with no relay or plugin and reports the
   service = await startBeekeeper(path);
   await expect(listenPrivate(path, async () => {})).rejects.toThrow();
   if (!windows) expect(statSync(path).mode & 0o777).toBe(0o600);
+  const cancelled = createConnection(path);
+  await once(cancelled, "connect");
+  cancelled.destroy();
   vi.stubEnv("GATEKEEPER_NOTIFY", "sound");
   const [a, b] = await Promise.all([probe('{"notify":"off"}\n'), probe('{"notify":"sound"}\n')]);
   expect(JSON.parse(a)).toEqual({ notify: "off", notifyMismatch: false });
@@ -100,6 +117,41 @@ it("releases the broker when the private listener cannot start", async () => {
   if (!windows) chmodSync(other, 0o755);
   await expect(startBeekeeper(join(other, "relay"))).rejects.toThrow();
   service = await startBeekeeper(path);
+});
+
+it.each(["complete", "stalled"])("drains a %s plugin upload on shutdown", async (state) => {
+  const started = vi.spyOn(RequestStore.prototype, "markPaired");
+  service = await startBeekeeper(path);
+  const stop = vi.spyOn(Server.prototype, "close");
+  const upload = request(`${url}/host/lease`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Gatekeeper-Host": "plugin_test",
+      Connection: "close",
+    },
+  });
+  try {
+    upload.write('{"connection":');
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const closing = service.close();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+    if (state === "stalled") {
+      const disconnected = once(upload, "error");
+      vi.advanceTimersByTime(15_000);
+      await Promise.all([closing, disconnected]);
+      return;
+    }
+    const response = once(upload, "response");
+    upload.end('{"connectionName":"test","databaseType":"postgresql","databaseName":"test"}}');
+    const [reply] = await response;
+    reply.resume();
+    await closing;
+    expect(reply.statusCode).toBe(200);
+  } finally {
+    upload.destroy();
+  }
 });
 
 const previous = process.env.GATEKEEPER_TEST_PLUGIN_1_2 === "1";

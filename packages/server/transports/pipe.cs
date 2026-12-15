@@ -89,8 +89,17 @@ static class PrivatePipe {
         Console.WriteLine("ready");
         while (true) {
             Slots.Wait();
-            next.WaitForConnection();
             var relay = next;
+            try {
+                relay.WaitForConnection();
+            } catch (IOException) {
+                // A client may close before ConnectNamedPipe runs. Keep the name
+                // reserved until its replacement has been created.
+                next = Listen(args[0], false);
+                relay.Dispose();
+                Slots.Release();
+                continue;
+            }
             next = Listen(args[0], false);
             Forward(relay).ContinueWith(t => Environment.Exit(1), TaskContinuationOptions.OnlyOnFaulted);
         }

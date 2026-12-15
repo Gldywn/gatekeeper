@@ -26,19 +26,20 @@ export async function startBeekeeper(path: string) {
     throw new Error("Broker port required.");
   }
   const runtime = await startRuntime();
+  const shutdown = () => runtime.close({ drain: true });
   try {
     if (!runtime.brokerOwner) throw new Error("Broker port unavailable.");
     const listener = await listenPrivate(path, (socket) => answer(socket, runtime.notifyMode));
     let closing: Promise<void> | undefined;
     function close() {
-      closing ??= listener.close().finally(runtime.close);
+      closing ??= listener.close().finally(shutdown);
       return closing;
     }
     // A lost pipe helper leaves no way for a relay to reach this broker.
     void listener.closed.then(close);
     return { close };
   } catch (error) {
-    runtime.close();
+    await shutdown();
     throw error;
   }
 }

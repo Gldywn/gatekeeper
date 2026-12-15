@@ -47,9 +47,6 @@ jobs:
             packages/plugin/src/version.ts
           sparse-checkout-cone-mode: false
       - run: pnpm install --frozen-lockfile
-      - if: runner.os == 'Windows'
-        working-directory: packages/server/transports
-        run: '& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo pipe.cs'
       - run: pnpm --filter "@gldywn/gatekeeper-mcp-server" test transports/beekeeper.test.ts
         env:
           GATEKEEPER_TEST_PLUGIN_1_2: "1"

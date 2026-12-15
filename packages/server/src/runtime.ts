@@ -182,12 +182,23 @@ export async function startRuntime() {
     },
     notifyMode: deps.mode,
     createSession: (project?: string | null) => createMcpServer(store, notifier, project, presence),
-    close() {
+    close({ drain = false } = {}) {
       if (shuttingDown) return;
       shuttingDown = true;
       clearTimeout(rebind);
       clearInterval(sweep);
       process.off("SIGCONT", upkeep);
+      if (drain && broker.listening) {
+        // A plugin can still be uploading a decision. Allow the evaluator's
+        // 12-second deadline to pass, but don't wait forever on a stalled body.
+        return new Promise<void>((resolve) => {
+          const force = setTimeout(() => broker.closeAllConnections(), 15_000);
+          broker.close(() => {
+            clearTimeout(force);
+            resolve();
+          });
+        }).finally(() => store.close());
+      }
       broker.close();
       store.close();
     },
