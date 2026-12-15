@@ -1,7 +1,6 @@
 name: publish-server
 
-# Publishes @gldywn/gatekeeper-mcp-server to npm, which is what makes the one-line
-# `npx -y @gldywn/gatekeeper-mcp-server` install work.
+# Publishes @gldywn/gatekeeper-mcp-server to npm so npx can fetch it.
 #
 # Triggered by a human publishing the draft release (release-please drafts it, a human
 # reviews the attached plugin assets and clicks Publish). That human-attributed event does

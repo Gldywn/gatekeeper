@@ -29,7 +29,7 @@ install the plugin and use the `install-gatekeeper` skill to register this serve
 register it by hand. With Claude Code, run this command.
 
 ```bash
-claude mcp add gatekeeper --scope user -- npx -y @gldywn/gatekeeper-mcp-server
+claude mcp add gatekeeper --scope user -- npx -y --allow-scripts=better-sqlite3 @gldywn/gatekeeper-mcp-server
 ```
 
 Any client that reads `.mcp.json` takes this entry.
@@ -39,11 +39,14 @@ Any client that reads `.mcp.json` takes this entry.
   "mcpServers": {
     "gatekeeper": {
       "command": "npx",
-      "args": ["-y", "@gldywn/gatekeeper-mcp-server"]
+      "args": ["-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server"]
     }
   }
 }
 ```
+
+npm 12 needs the flag to build the SQLite driver. If the connection closes on startup,
+[check the cached copy](https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#if-npx-cannot-start-the-server).
 
 [Install](https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md) covers Codex,
 OpenCode, version pinning and pairing. The server requires Node 22 or later.

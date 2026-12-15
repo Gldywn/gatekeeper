@@ -2,7 +2,7 @@
   "mcpServers": {
     "gatekeeper": {
       "command": "npx",
-      "args": ["-y", "@gldywn/gatekeeper-mcp-server"]
+      "args": ["-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server"]
     }
   }
 }

@@ -49,10 +49,12 @@ There is no service to install and nothing to start by hand. `npx` fetches and c
 
 Look for an existing entry first, in every scope the client reads (for a JSON file, the human looks). If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. Otherwise go to step 3.
 
+For new `npx` entries, keep `--allow-scripts=better-sqlite3` before the package name. npm 12 needs it to build the SQLite driver. Older npm versions may warn that they don't recognize the flag. You can ignore that warning.
+
 **Claude Code** has its own command. `claude mcp get gatekeeper` shows an existing entry. If there is none:
 
 ```bash
-claude mcp add gatekeeper --scope user -- npx -y @gldywn/gatekeeper-mcp-server
+claude mcp add gatekeeper --scope user -- npx -y --allow-scripts=better-sqlite3 @gldywn/gatekeeper-mcp-server
 ```
 
 `--scope user` makes it available in every project. Use `--scope project` instead if the human wants it only here, which writes a shared `.mcp.json` in the repo. **Check:** `claude mcp get gatekeeper` now shows the entry.
@@ -60,7 +62,7 @@ claude mcp add gatekeeper --scope user -- npx -y @gldywn/gatekeeper-mcp-server
 **Codex CLI** has its own command too. `codex mcp get gatekeeper` shows an existing entry, or answers that no server of that name exists. Only in that case, add it, since `add` replaces an entry of the same name:
 
 ```bash
-codex mcp add gatekeeper -- npx -y @gldywn/gatekeeper-mcp-server
+codex mcp add gatekeeper -- npx -y --allow-scripts=better-sqlite3 @gldywn/gatekeeper-mcp-server
 ```
 
 It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekeeper` now shows it.
@@ -74,7 +76,7 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
     "mcp": {
       "gatekeeper": {
         "type": "local",
-        "command": ["npx", "-y", "@gldywn/gatekeeper-mcp-server"],
+        "command": ["npx", "-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server"],
         "enabled": true
       }
     }
@@ -88,13 +90,13 @@ It writes the entry to `~/.codex/config.toml`. **Check:** `codex mcp get gatekee
     "mcpServers": {
       "gatekeeper": {
         "command": "npx",
-        "args": ["-y", "@gldywn/gatekeeper-mcp-server"]
+        "args": ["-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server"]
       }
     }
   }
   ```
 
-Register it unpinned, as above, without asking about a version. A human who wants to pin one follows <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#2-the-mcp-server>. `pnpm dlx --allow-build=better-sqlite3 @gldywn/gatekeeper-mcp-server` works in place of `npx -y @gldywn/gatekeeper-mcp-server`, with pnpm 10.14 or later. Keep the flag before the package name: pnpm 10 and later do not run a dependency's build script unless it is allowed, and the server cannot start without that build.
+Register it unpinned, as above, without asking about a version. A human who wants to pin one follows <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#2-the-mcp-server>. With pnpm 10.14 or later, `pnpm dlx --allow-build=better-sqlite3 @gldywn/gatekeeper-mcp-server` works in place of the full `npx` command. Keep `--allow-build=better-sqlite3` before the package name so pnpm can build the SQLite driver.
 
 Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
 
@@ -149,7 +151,7 @@ Whatever happened, close with a short report the human can act on without re-rea
 Gatekeeper install
 
 Done
-- MCP server registered with claude mcp add (user scope): npx -y @gldywn/gatekeeper-mcp-server
+- MCP server registered with claude mcp add (user scope): npx -y --allow-scripts=better-sqlite3 @gldywn/gatekeeper-mcp-server
 - gatekeeper skill available to this agent
 
 Your turn, in this order
