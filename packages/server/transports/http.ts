@@ -9,16 +9,12 @@ import {
   isInitializedNotification,
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
-import { BROKER_HOST, ROSTER_IDLE_TTL_MS } from "../src/config.js";
+import { BROKER_HOST } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
-import type { startRuntime } from "../src/runtime.js";
 import type { AccessRegistry } from "./access.js";
 import type { issueIdentity } from "./identity.js";
 import { MAX_INPUT, supported } from "./protocol.js";
-
-type Runtime = Awaited<ReturnType<typeof startRuntime>>;
-
-const MAX_SESSIONS = 128;
+import type { ServiceSessions } from "./sessions.js";
 
 async function message(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -32,22 +28,15 @@ async function message(req: IncomingMessage): Promise<unknown> {
 }
 
 export async function listenHttp(
-  runtime: Pick<Runtime, "createSession">,
+  service: ServiceSessions,
   accesses: AccessRegistry,
   { cert, key }: Awaited<ReturnType<typeof issueIdentity>>,
 ) {
   function open(registrationId: string) {
-    const { server } = runtime.createSession(null);
     const id = randomUUID();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => id });
     let ready = false;
-    let deadline = Date.now() + ROSTER_IDLE_TTL_MS;
-    const idle = setTimeout(close, ROSTER_IDLE_TTL_MS).unref();
-    function close() {
-      if (sessions.delete(id)) void server.close();
-    }
     transport.onclose = () => {
-      clearTimeout(idle);
       sessions.delete(id);
     };
     transport.onmessage = (msg) => {
@@ -67,23 +56,15 @@ export async function listenHttp(
         }
       }
       if (isInitializedNotification(msg) && !("id" in msg)) ready = true;
-      if (isJSONRPCRequest(msg) && msg.method === "tools/call") {
-        deadline = Date.now() + ROSTER_IDLE_TTL_MS;
-        idle.refresh();
-      }
     };
-    const session = {
-      registrationId,
-      transport,
-      close,
-      ready: () => ready,
-      expired: () => Date.now() >= deadline,
-    };
+    const binding = service.open(transport, "http", registrationId);
+    if (!binding) return;
+    const session = { ...binding, transport, ready: () => ready };
     sessions.set(id, session);
-    return { session, connected: server.connect(transport) };
+    return session;
   }
 
-  const sessions = new Map<string, ReturnType<typeof open>["session"]>();
+  const sessions = new Map<string, NonNullable<ReturnType<typeof open>>>();
   const listener = createServer({ cert, key, requestTimeout: 10_000 }, (req, res) => {
     void handle(req, res).catch(() => {
       if (!res.headersSent) res.writeHead(500);
@@ -123,11 +104,12 @@ export async function listenHttp(
     const id = req.headers["mcp-session-id"];
     if (typeof id === "string") {
       const session = sessions.get(id);
-      if (!session || session.registrationId !== registrationId) return reject(404);
-      if (session.expired()) {
-        session.close();
+      if (
+        !session ||
+        service.registrationFor(session.sessionId) !== registrationId ||
+        session.expired()
+      )
         return reject(404);
-      }
       if (isJSONRPCRequest(body) && body.method === "tools/call") {
         if (!session.ready()) return reject(400);
         // The SDK ignores cancellation for falsy request IDs. Tie every wait
@@ -152,10 +134,10 @@ export async function listenHttp(
       return session.transport.handleRequest(req, res, body);
     }
     if (!supported(body)) return reject(400);
-    if (sessions.size >= MAX_SESSIONS) return reject(503);
-    const { session, connected } = open(registrationId);
+    const session = open(registrationId);
+    if (!session) return reject(503);
     try {
-      await connected;
+      await session.connected;
       await session.transport.handleRequest(req, res, body);
     } finally {
       if (!session.transport.sessionId) session.close();
@@ -169,7 +151,7 @@ export async function listenHttp(
   const unsubscribe = accesses.onChange((id, revoked) => {
     if (!revoked) return;
     for (const session of sessions.values()) {
-      if (session.registrationId === id) session.close();
+      if (service.registrationFor(session.sessionId) === id) session.close();
     }
   });
   return {
