@@ -1,11 +1,13 @@
 ---
 import { beekeeperMark } from "./agents";
+import Filaments from "./Filaments.astro";
 
 const repo = "https://github.com/Gldywn/gatekeeper";
 const cmd = "npx skills add Gldywn/gatekeeper";
 ---
 <section class="w section" id="install">
   <div class="panel">
+    <Filaments id="install-gold" />
     <div class="pitch">
       <img src="/gatekeeper-icon.svg" alt="" width="56" height="56" />
       <h2 class="headline">Install Gatekeeper <em>in a minute.</em></h2>
@@ -59,17 +61,27 @@ const cmd = "npx skills add Gldywn/gatekeeper";
 </script>
 
 <style>
-  .panel { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 9fr); gap: 28px clamp(32px, 4vw, 56px); padding: clamp(28px, 5vw, 64px); border-radius: 28px; background: radial-gradient(80% 110% at 0% 0%, color-mix(in oklch, var(--amber) 13%, transparent), transparent 62%), var(--g-card); box-shadow: inset 0 0 0 1px var(--g-line); }
-  .pitch { display: grid; gap: 18px; align-content: center; justify-items: start; }
-  .pitch img { width: 56px; height: 56px; filter: drop-shadow(0 12px 28px oklch(0% 0 0 / 0.5)); }
-  .pitch .headline { font-size: clamp(2rem, 3.6vw, 3rem); max-width: 12ch; }
+  #install { padding-top: clamp(32px, 5vw, 72px); scroll-margin-top: 80px; }
+  .panel {
+    position: relative; isolation: isolate; overflow: clip; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 9fr);
+    gap: 30px clamp(24px, 4vw, 52px); padding: clamp(24px, 4vw, 56px);
+    border: 1px solid transparent; border-radius: 24px;
+    background: radial-gradient(ellipse 75% 104% at 0% 0%, #ffb13a22, transparent 70%) padding-box, linear-gradient(var(--g-card), var(--g-card)) padding-box, var(--g-rim) border-box;
+  }
+  .panel :global(.filaments) { z-index: -1; height: 52%; top: -12%; scale: 1 -1; mask-image: linear-gradient(90deg, black, transparent 46%); }
+  .pitch { display: grid; gap: 20px; align-content: center; justify-items: start; }
+  .pitch img { width: 60px; height: 60px; filter: drop-shadow(0 4px 20px #ffae3338); }
+  .pitch .headline { font-size: clamp(2rem, 3.6vw, 3rem); max-width: 16ch; }
+  .pitch .headline em { display: block; }
   .pitch .lede { font-size: 16.5px; max-width: 36ch; }
   .pitch .lede a { color: var(--text); text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 40%, transparent); text-underline-offset: 3px; }
-  .links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+  .links .btn { font-size: 14px; padding: 14px 16px; }
   .steps { margin: 0; padding: 0; list-style: none; display: grid; align-content: center; }
-  .steps > li { display: grid; grid-template-columns: 48px minmax(0, 1fr); padding-block: 26px; }
-  .steps > li + li { border-top: 1px solid var(--g-line); }
-  .n { font: 400 44px / 1 var(--g-mono); letter-spacing: -0.04em; color: var(--amber); }
+  .steps > li { display: grid; grid-template-columns: 44px minmax(0, 1fr); position: relative; }
+  .steps > li:first-child { padding-bottom: 32px; }
+  .steps > li:first-child::before { content: ""; position: absolute; top: 38px; left: 15px; bottom: 8px; width: 1px; background: #ffce7440; }
+  .n { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font: 550 14px / 1 var(--g-mono); color: var(--g-gold); border: 1px solid #ffce7440; background: #ffce7412; }
   .b { display: grid; gap: 14px; min-width: 0; }
   h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
   h3 span { font-weight: 400; color: var(--faint); }
@@ -81,7 +93,7 @@ const cmd = "npx skills add Gldywn/gatekeeper";
   .bks-mark :global(svg) { display: block; width: 100%; height: 100%; }
   .b p { font-size: 14.5px; color: var(--muted); }
   /* Secondary to the install path above it: a tinted box, smaller chips, no solid amber chip. */
-  .first { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; justify-self: start; max-width: 100%; padding: 8px 12px 10px 10px; border-radius: 10px; background: color-mix(in oklch, var(--amber) 3.5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--amber) 14%, transparent); }
+  .first { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; max-width: 100%; padding: 12px; border-radius: 10px; background: #ffce740a; box-shadow: inset 0 0 0 1px #ffce7426; }
   .first > svg { width: 14px; height: 14px; margin-top: 2px; color: var(--amber); }
   .first > div { display: grid; gap: 7px; min-width: 0; }
   .first p { font-size: 13px; font-weight: 500; line-height: 1.4; color: var(--text); }
@@ -89,10 +101,20 @@ const cmd = "npx skills add Gldywn/gatekeeper";
   .first .menu-path li { padding: 2px 7px; border-radius: 5px; }
   .first .menu-path li + li::before { left: -10px; }
   .first .menu-path li:last-child { background: color-mix(in oklch, var(--amber) 14%, transparent); color: var(--amber); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--amber) 30%, transparent); }
-  .req { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--g-line); font-size: 13.5px; color: var(--faint); }
-  @media (max-width: 900px) {
-    .panel { grid-template-columns: minmax(0, 1fr); border-radius: 20px; }
-    .steps > li { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-    .n { font-size: 32px; }
+  .req { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--g-line); font-size: 13.5px; color: var(--muted); }
+  @media (max-width: 960px) {
+    .panel { grid-template-columns: minmax(0, 1fr); border-radius: 20px; max-width: 650px; margin-inline: auto; }
+    .panel :global(.filaments) { top: -42px; height: 220px; mask-image: linear-gradient(270deg, black, transparent 50%); }
+  }
+  @media (max-width: 560px) {
+    .panel { padding: 22px 18px; }
+    .pitch { gap: 14px; }
+    .pitch img { width: 46px; height: 46px; }
+    .pitch .lede { font-size: 15px; }
+    .links { width: 100%; display: grid; }
+    .steps > li { display: block; }
+    .steps > li:first-child::before { display: none; }
+    .n { position: absolute; }
+    h3 { padding-left: 40px; font-size: 17px; line-height: 1.6; }
   }
 </style>

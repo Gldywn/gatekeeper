@@ -12,13 +12,17 @@
 
 <style>
   footer { margin-top: clamp(72px, 9vw, 104px); }
-  .grid { border-top: 1px solid var(--g-line); padding-block: 40px 20px; display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 28px; font-size: 14px; color: var(--muted); }
+  .grid { border-top: 1px solid var(--g-line); padding-block: 44px; display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 28px; font-size: 14px; color: var(--muted); }
   .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; color: var(--text); }
   .brand img { width: 26px; height: 26px; }
   .line { margin-top: 12px; max-width: 46ch; }
   .h { display: block; font: 500 11.5px/1 var(--g-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); margin-bottom: 12px; }
   nav a { display: block; padding: 3px 0; }
   nav a:hover { color: var(--text); }
-  .legal { padding-bottom: 40px; font-size: 12.5px; color: var(--faint); }
-  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .legal { border-top: 1px solid var(--g-line); padding-block: 24px 40px; font-size: 13px; color: var(--faint); }
+  @media (max-width: 760px) {
+    .grid { grid-template-columns: 1fr 1fr; gap: 30px 12px; padding-block: 32px; }
+    .grid > div { grid-column: 1 / -1; }
+    nav a { padding-block: 7px; }
+  }
 </style>
