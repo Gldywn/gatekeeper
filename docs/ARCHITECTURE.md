@@ -42,11 +42,11 @@ HTTP sessions end on DELETE or after 30 minutes without a tool call. Heartbeats 
 event streams never extend this deadline. Closing a session stops its waits and presence.
 The history and retention rules still apply.
 
-`ServiceSessions` keeps the registration for each open session in memory. Both
-listeners require authentication. Each registration can have up to 32 open
-sessions, including incomplete handshakes. Each session owns its label, proposals,
-results and idempotency keys. A new session starts empty even when the registration stays
-the same.
+Both listeners require authentication. `ServiceSessions` keeps each registration ID
+in memory and allows up to 32 open sessions per registration, including incomplete
+handshakes. Only tests call `ServiceSessions.open` directly without a registration.
+Those sessions share a separate limit of 32. Each session owns its label, proposals,
+results and idempotency keys. A new session starts empty even with the same registration.
 
 One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
 a random `registrationId` and a separate random secret for HTTPS or the relay. The
