@@ -2,6 +2,7 @@ import type { ExportFormat, ExportMonth, ExportPeriod } from "../export";
 import { escapeHtml, formatCount } from "../html";
 import { alertTriangleIcon, chevronDown, downloadIcon, xCircleIcon, xIcon } from "../icons";
 import { activityTailError, dayCount, dayTitleHtml } from "./activity";
+import { VERSION_MISMATCH } from "./version";
 
 // The Audit Trail export: its trigger in the list pane's head, and the dialog that picks a period
 // or days and a format. Pure markup; views/export.ts owns the state and the updates.
@@ -66,12 +67,10 @@ export function exportDialogHtml(
       </div>`);
 }
 
-// A broker from before paging can cut its single page mid-day, so nothing it sends is a whole
-// period: the dialog states the requirement and offers nothing to pick.
+// A broker without paging can cut its single page mid-day, so no period is safe to export.
 export function exportLegacyHtml(): string {
   return card(`
-      <div class="nb-msg" data-export-legacy>${alertTriangleIcon}<span>An updated Gatekeeper server is required to export the Audit Trail.</span></div>
-      <p class="set-note">This server only sends its latest queries, which can cut a day short.</p>
+      <div class="nb-msg" data-export-legacy>${alertTriangleIcon}<span>${VERSION_MISMATCH}</span></div>
       <div class="confirm-actions"><button class="confirm-cancel" type="button" data-export-close>Close</button></div>`);
 }
 

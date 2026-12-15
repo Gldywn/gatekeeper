@@ -89,7 +89,8 @@ Inside prose, things are named in their own style:
   be parsed."); name the product only where it identifies something (the server, the skill).
 - A blocker states the requirement it misses ("Write mode is required to approve this query.",
   "PostgreSQL 10 or later is required to stop a query."), never a statement of fact about the
-  connection.
+  connection. When a Gatekeeper version mismatch blocks an action, use `VERSION_MISMATCH`
+  from `src/render/version.ts`. Leave update and restart instructions to Settings.
 - A note states its reason as the sentence, never a generic lead plus a chip. A hold or review
   note that hands a decision back ends with "Waiting for your review." No lecturing.
 - Counts are numbers, zero included ("returning 0 rows"). A write reports rows affected, the

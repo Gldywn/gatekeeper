@@ -10,6 +10,8 @@ import {
 } from "../icons";
 import type { VersionDock, VersionRow, VersionStatus } from "../version";
 
+export const VERSION_MISMATCH = "Gatekeeper version mismatch.";
+
 function value(r: VersionRow): string {
   if (r.kind === "unknown") return `<span class="ver none">unknown</span>`;
   if (r.kind === "dev") {

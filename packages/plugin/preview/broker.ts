@@ -65,7 +65,8 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
         )
       : sorted;
     const size = Math.min(Number(url.searchParams.get("limit") ?? PAGE) || PAGE, PAGE);
-    return json({ activity: older.slice(0, size), more: older.length > size });
+    const more = scenario.legacy ? undefined : older.length > size;
+    return json({ activity: older.slice(0, size), more });
   }
   const kept = /^\/results\/(req_[0-9a-f]+)$/.exec(path)?.[1];
   if (method === "GET" && kept) {
@@ -134,9 +135,9 @@ async function route(url: URL, init?: RequestInit): Promise<Response> {
     return empty();
   }
   if (method === "POST" && path === "/evaluate/key") return json({ status: "invalid" });
-  // No evaluator is reached from the preview: a test answers as a server that is down, unless the
-  // scenario lets Auto mode turn on; an evaluation itself never succeeds.
+  // The preview never reaches an evaluator, even when the connection check passes.
   if (method === "POST" && path === "/evaluate/check") {
+    if (scenario.legacy) return empty(404);
     return json({ status: scenario.evaluator ? "valid" : "unavailable" });
   }
   if (method === "POST" && path === "/evaluate") {

@@ -108,7 +108,12 @@ import {
 } from "./render/queue";
 import { type LayerState, readOnlyView } from "./render/readonly";
 import { presence } from "./render/roster";
-import { versionDockHtml, versionDockTitle, versionGroupHtml } from "./render/version";
+import {
+  VERSION_MISMATCH,
+  versionDockHtml,
+  versionDockTitle,
+  versionGroupHtml,
+} from "./render/version";
 import { capResult, type HistResult } from "./result";
 import { collectSchema } from "./schema-collect";
 import { filterSchema, type Settings, SettingsStore } from "./settings";
@@ -2680,7 +2685,7 @@ export class Gatekeeper {
         return;
       }
       if (verdict === "outdated") {
-        fail("Restart the Gatekeeper server to choose an evaluator. It predates this plugin.");
+        fail(VERSION_MISMATCH);
         return;
       }
       if (verdict === "unavailable") {
@@ -2911,10 +2916,7 @@ export class Gatekeeper {
           : verdict === "model-missing"
             ? [`${config.model} is not available with these settings.`, ""]
             : verdict === "outdated"
-              ? [
-                  "Restart the Gatekeeper server to choose an evaluator. It predates this plugin.",
-                  "",
-                ]
+              ? [VERSION_MISMATCH, ""]
               : ["The evaluator could not be reached. Try again.", ""];
     this.evaluatorMessage(text, tone);
   }
