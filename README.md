@@ -13,6 +13,7 @@
   <a href="https://github.com/Gldywn/gatekeeper/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=license" alt="License"></a>
   <a href="https://www.beekeeperstudio.io"><img src="https://img.shields.io/badge/Beekeeper_Studio-plugin-e8b94a?style=flat-square&labelColor=1c1e22" alt="Beekeeper Studio plugin"></a>
   <a href="https://www.npmjs.com/package/@gldywn/gatekeeper-mcp-server"><img src="https://img.shields.io/badge/MCP-server-e8b94a?style=flat-square&labelColor=1c1e22" alt="MCP server"></a>
+  <a href="https://glama.ai/mcp/servers/Gldywn/gatekeeper"><img src="https://img.shields.io/badge/Glama-listing-e8b94a?style=flat-square&labelColor=1c1e22" alt="Glama listing"></a>
 </p>
 
 <p align="center"><sub>Works with Claude Code, Codex, OpenCode and other MCP clients.</sub></p>
