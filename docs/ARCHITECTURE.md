@@ -116,6 +116,12 @@ Because submit and read are separate, an agent can keep several proposals in fli
 collect each result as its human decision lands. Approval is **pre-execution**, on the SQL
 text.
 
+When a decision, cancellation or expiry commits, the store wakes local tool calls
+with an empty signal. Each call reads its own session again. A decision in another
+session cannot end its wait. Calls also check every 250 ms because another process
+can commit to the same queue. Disconnecting a call stops its wait and leaves its
+proposal in the queue.
+
 ## Desktop alerts
 
 On macOS a proposal alerts only when a human is needed ([details](CONFIGURATION.md#desktop-notifications-macos)).

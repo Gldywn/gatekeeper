@@ -1,6 +1,6 @@
 import { stampAuto } from "./alerts.js";
 import { setConnection } from "./connection.js";
-import type { StoreContext } from "./db.js";
+import { queueTransaction, type StoreContext } from "./db.js";
 import { sweepLeases } from "./requests.js";
 import { HostRefusal } from "./types.js";
 
@@ -32,7 +32,7 @@ export function takeLease(
   request: { name?: string; connection?: Record<string, unknown> },
   leaseMs: number,
 ): LeaseGrant {
-  const run = ctx.db.transaction((): LeaseGrant => {
+  return queueTransaction(ctx, (): LeaseGrant => {
     // One clock read, taken once BEGIN IMMEDIATE holds the write lock.
     const now = ctx.now();
     const row = read(ctx);
@@ -86,7 +86,6 @@ export function takeLease(
       handedOver: true,
     };
   });
-  return run.immediate();
 }
 
 /** Run `fn` in one IMMEDIATE transaction, only for the holder of this generation of the lease. */
@@ -98,7 +97,7 @@ export function asHolder<T>(
   // The holder's poll alone extends the lease.
   heartbeatMs?: number,
 ): T {
-  const run = ctx.db.transaction((): T => {
+  return queueTransaction(ctx, (): T => {
     const row = read(ctx);
     if (!row || row.host_id !== hostId || row.generation !== generation) {
       throw new HostRefusal("NOT_HOLDER");
@@ -111,7 +110,6 @@ export function asHolder<T>(
     }
     return fn();
   });
-  return run.immediate();
 }
 
 /** The name the active host declared, while its lease or one of its request leases lives. */

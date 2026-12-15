@@ -10,6 +10,7 @@ import {
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import { BROKER_HOST, ROSTER_IDLE_TTL_MS } from "../src/config.js";
+import { responseSignal } from "../src/mcp.js";
 import type { startRuntime } from "../src/runtime.js";
 import type { AccessRegistry } from "./access.js";
 import type { issueIdentity } from "./identity.js";
@@ -127,8 +128,27 @@ export async function listenHttp(
         session.close();
         return reject(404);
       }
-      if (!session.ready() && isJSONRPCRequest(body) && body.method === "tools/call")
-        return reject(400);
+      if (isJSONRPCRequest(body) && body.method === "tools/call") {
+        if (!session.ready()) return reject(400);
+        // The SDK ignores cancellation for falsy request IDs. Tie every wait
+        // to its POST directly, even when the session stays open.
+        const response = new AbortController();
+        const requestId = body.id;
+        res.once("close", () => {
+          response.abort();
+          // Release the SDK's stream mapping before the HTTP adapter drops it.
+          if (!res.writableEnded) {
+            session.transport.onmessage?.({
+              jsonrpc: "2.0",
+              method: "notifications/cancelled",
+              params: { requestId },
+            });
+          }
+        });
+        return responseSignal.run(response.signal, () =>
+          session.transport.handleRequest(req, res, body),
+        );
+      }
       return session.transport.handleRequest(req, res, body);
     }
     if (!supported(body)) return reject(400);

@@ -1,6 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -189,9 +189,13 @@ export const SERVER_INSTRUCTIONS =
   "get_connection_info. A failed query says why in terminal.error. Correct a wrong name or syntax " +
   "before proposing again, and after execution_unknown check whether a write ran before any retry.";
 
-// The SDK aborts pending tools when the transport closes. Stop polling the shared
-// queue even if other sessions keep the process alive.
-const wait = (signal: AbortSignal) => (ms: number) => sleep(ms, undefined, { signal });
+// A response stream can close independently of its MCP session.
+export const responseSignal = new AsyncLocalStorage<AbortSignal>();
+
+function waitSignal(signal: AbortSignal): AbortSignal {
+  const response = responseSignal.getStore();
+  return response ? AbortSignal.any([signal, response]) : signal;
+}
 
 export function createPresence(store: RequestStore) {
   const sessions = new Set<string>();
@@ -336,7 +340,7 @@ export function createMcpServer(
       }
       try {
         store.upsertSession({ sessionId, ...identity() });
-        return ok(await getQueryResult(store, sessionId, request_id, wait_ms ?? 0, wait(signal)));
+        return ok(await getQueryResult(store, sessionId, request_id, wait_ms, waitSignal(signal)));
       } catch (err) {
         return fail(err);
       }
@@ -367,7 +371,7 @@ export function createMcpServer(
       }
       try {
         store.upsertSession({ sessionId, ...identity() });
-        const snapshot = await pollResults(store, sessionId, wait_ms ?? 0, wait(signal));
+        const snapshot = await pollResults(store, sessionId, wait_ms, waitSignal(signal));
         return {
           content: [{ type: "text" as const, text: JSON.stringify(snapshot, null, 2) }],
         };
@@ -487,7 +491,13 @@ export function createMcpServer(
       try {
         const submitted = submitQuery(store, { sessionId, sql, intent, ...identity() }, notifier);
         return ok(
-          await getQueryResult(store, sessionId, submitted.requestId, MAX_WAIT_MS, wait(signal)),
+          await getQueryResult(
+            store,
+            sessionId,
+            submitted.requestId,
+            MAX_WAIT_MS,
+            waitSignal(signal),
+          ),
         );
       } catch (err) {
         return fail(err);

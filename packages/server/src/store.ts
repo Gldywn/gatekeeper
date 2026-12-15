@@ -217,6 +217,22 @@ export class RequestStore {
     return getForSession(this.ctx, id, sessionId);
   }
 
+  // Another process can commit to the same queue without waking this store.
+  waitForDecision(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      signal?.throwIfAborted();
+      const wake = () => {
+        clearTimeout(timer);
+        this.ctx.waiters.delete(wake);
+        signal?.removeEventListener("abort", wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      this.ctx.waiters.add(wake);
+      signal?.addEventListener("abort", wake);
+    });
+  }
+
   listSessionRequests(
     sessionId: string,
   ): { id: string; intent: string | null; state: RequestState }[] {

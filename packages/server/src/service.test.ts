@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { getEventListeners } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTO_LIVE_MS, MAX_WAIT_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import { connectionScopeKey } from "./connection.js";
 import {
@@ -12,18 +13,9 @@ import {
 } from "./service.js";
 import { RequestStore } from "./store.js";
 
-// A wait driven by a fake clock: every sleep jumps the deadline clock forward, so a
-// bounded wait reaches its deadline without any real time passing.
-function fakeWait() {
-  const clock = { t: 0 };
-  return {
-    now: () => clock.t,
-    sleep: async (ms: number) => {
-      clock.t += ms;
-    },
-    elapsed: () => clock.t,
-  };
-}
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // Every submit path is gated on a session label, so seed one for s1; tests that
 // need a label-less session make their own bare store.
@@ -212,20 +204,48 @@ describe("getQueryResult", () => {
     },
   );
 
-  it("waits and returns once the request resolves during the wait", async () => {
+  it("wakes only after the holder commits, never on a rollback", async () => {
+    vi.useFakeTimers();
     const store = fresh();
     const ticket = submitQuery(store, { sessionId: "s1", sql: "SELECT 1" });
-    let resolved = false;
-    const sleep = async () => {
-      if (!resolved) {
-        const claimed = store.claimNext("plugin", 1000)!;
-        store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
-        resolved = true;
-      }
+    store.takeLease("p", { connection: { databaseType: "postgresql" } }, 1000);
+    const claimed = store.claimNext("p", 1000)!;
+    const reads = vi.spyOn(store, "getForSession");
+    const result = getQueryResult(store, "s1", ticket.requestId, 5000);
+    const decide = () => {
+      store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
+      expect(vi.getTimerCount()).toBe(1);
     };
-    const read = await getQueryResult(store, "s1", ticket.requestId, 5000, sleep);
-    expect(read.state).toBe("rejected");
-    expect(read.terminal?.reason).toBe("no");
+    expect(() =>
+      store.asHolder("p", 1, () => {
+        decide();
+        throw new Error("rollback");
+      }),
+    ).toThrow("rollback");
+    store.asHolder("p", 1, () => store.settleQueue());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toHaveBeenCalledOnce();
+    store.asHolder("p", 1, decide);
+    expect(vi.getTimerCount()).toBe(0);
+    expect((await result).terminal).toEqual({ status: "rejected", reason: "no" });
+  });
+
+  it("wakes on expiry during submission and on a lost execution during a sweep", async () => {
+    vi.useFakeTimers();
+    const store = new RequestStore({ proposalTtlMs: 10 });
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const expired = getQueryResult(store, "s1", first.id, 5000);
+    await vi.advanceTimersByTimeAsync(11);
+    const next = store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    expect(vi.getTimerCount()).toBe(0);
+    expect((await expired).state).toBe("expired");
+    const lease = store.claimNext("p", 10)!;
+    store.markExecuting(next.id, lease.leaseId!);
+    const lost = getQueryResult(store, "s1", next.id, 5000);
+    await vi.advanceTimersByTimeAsync(11);
+    store.sweep();
+    expect(vi.getTimerCount()).toBe(0);
+    expect((await lost).terminal).toEqual({ status: "failed", error: "execution_unknown" });
   });
 
   // The contract every tool description and the skill promise: a wait that runs out is a
@@ -234,19 +254,25 @@ describe("getQueryResult", () => {
   it("hands back the still-pending ticket when the wait runs out", async () => {
     const store = fresh();
     const ticket = submitQuery(store, { sessionId: "s1", sql: "SELECT 1" });
-    const wait = fakeWait();
-    const read = await getQueryResult(store, "s1", ticket.requestId, 5_000, wait.sleep, wait.now);
+    vi.useFakeTimers();
+    const result = getQueryResult(store, "s1", ticket.requestId, 5_000);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const read = await result;
     expect(read.state).toBe("pending");
     expect(read.terminal).toBeUndefined();
-    expect(wait.elapsed()).toBeGreaterThanOrEqual(5_000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("clamps a wait longer than the cap", async () => {
     const store = fresh();
     const ticket = submitQuery(store, { sessionId: "s1", sql: "SELECT 1" });
-    const wait = fakeWait();
-    await getQueryResult(store, "s1", ticket.requestId, MAX_WAIT_MS * 4, wait.sleep, wait.now);
-    expect(wait.elapsed()).toBeLessThan(MAX_WAIT_MS * 2);
+    vi.useFakeTimers();
+    const result = getQueryResult(store, "s1", ticket.requestId, MAX_WAIT_MS * 4);
+    await vi.advanceTimersByTimeAsync(MAX_WAIT_MS);
+    expect(vi.getTimerCount()).toBe(0);
+    expect((await result).state).toBe("pending");
   });
 
   it("enforces ownership", async () => {
@@ -263,30 +289,46 @@ describe("pollResults", () => {
     const store = fresh();
     submitQuery(store, { sessionId: "s1", sql: "SELECT 1" });
     submitQuery(store, { sessionId: "s1", sql: "SELECT 2" });
-    const wait = fakeWait();
-    const snap = await pollResults(store, "s1", 5_000, wait.sleep, wait.now);
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const result = pollResults(store, "s1", 501, controller.signal);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    const snap = await result;
     expect(snap.pending).toBe(2);
     expect(snap.results.every((r) => r.state === "pending")).toBe(true);
-    expect(wait.elapsed()).toBeGreaterThanOrEqual(5_000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("returns as soon as one of several open proposals resolves", async () => {
+  it("returns on a decision in this session while another request keeps waiting", async () => {
+    vi.useFakeTimers();
     const store = fresh();
-    submitQuery(store, { sessionId: "s1", sql: "SELECT 1" });
-    submitQuery(store, { sessionId: "s1", sql: "SELECT 2" });
-    const wait = fakeWait();
-    let resolved = false;
-    const sleep = async (ms: number) => {
-      await wait.sleep(ms);
-      if (!resolved) {
-        const claimed = store.claimNext("plugin", 1000)!;
-        store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
-        resolved = true;
-      }
-    };
-    const snap = await pollResults(store, "s1", MAX_WAIT_MS, sleep, wait.now);
-    expect(snap.pending).toBe(1);
-    expect(wait.elapsed()).toBeLessThan(MAX_WAIT_MS);
+    const a = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const b = store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    const other = store.submit({ sessionId: "s2", sql: "SELECT 3" });
+    const controller = new AbortController();
+    const waiting = getQueryResult(store, "s1", a.id, MAX_WAIT_MS, controller.signal);
+    const poll = pollResults(store, "s1", MAX_WAIT_MS);
+    store.cancel(other.id, "s2");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(2);
+    store.cancel(b.id, "s1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(await poll).toEqual({
+      pending: 1,
+      results: [
+        { requestId: a.id, state: "pending", intent: null },
+        { requestId: b.id, state: "cancelled", intent: null },
+      ],
+    });
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 });
 
