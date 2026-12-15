@@ -6,11 +6,9 @@ import { dirname, isAbsolute } from "node:path";
 import { deserializeMessage, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializedNotification, isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
-import type { startRuntime } from "../src/runtime.js";
 import type { AccessRegistry } from "./access.js";
 import { MAX_INPUT, supported } from "./protocol.js";
-
-type Runtime = Awaited<ReturnType<typeof startRuntime>>;
+import { MAX_SESSIONS_PER_TRANSPORT, type ServiceSessions } from "./sessions.js";
 
 async function* lines(socket: Socket) {
   let partial = "";
@@ -32,7 +30,7 @@ export function serviceProof(hello: string, key: KeyObject) {
 }
 
 async function serve(
-  runtime: Pick<Runtime, "createSession">,
+  service: ServiceSessions,
   socket: Socket,
   accesses: AccessRegistry,
   key: KeyObject,
@@ -69,13 +67,20 @@ async function serve(
       transport.onclose?.();
     },
   };
-  const { server } = runtime.createSession(null);
+  const session = service.open(transport, "relay", registrationId);
+  if (!session) {
+    // Capacity is temporary. EOF lets the relay retry initialization.
+    socket.destroy();
+    return;
+  }
   try {
-    await server.connect(transport);
+    await session.connected;
     socket.write("Gatekeeper/1\n");
     let phase: "initialize" | "initialized" | "ready" = "initialize";
     for await (const line of input) {
-      if (socket.destroyed || accesses.authenticate("relay", secret) !== registrationId) return;
+      const current = accesses.authenticate("relay", secret);
+      if (socket.destroyed || !current || current !== service.registrationFor(session.sessionId))
+        return;
       const msg = deserializeMessage(line);
       if (phase === "initialize") {
         if (!supported(msg)) {
@@ -93,12 +98,12 @@ async function serve(
       transport.onmessage?.(msg);
     }
   } finally {
-    await server.close();
+    await session.close();
   }
 }
 
 export async function listenSocket(
-  runtime: Pick<Runtime, "createSession">,
+  service: ServiceSessions,
   path: string,
   accesses: AccessRegistry,
   key: KeyObject,
@@ -115,13 +120,13 @@ export async function listenSocket(
 
   const streams = new Map<Socket, Promise<void>>();
   const listener = createServer((socket) => {
-    const finished = serve(runtime, socket, accesses, key).catch(() => {
+    const finished = serve(service, socket, accesses, key).catch(() => {
       socket.destroy();
     });
     streams.set(socket, finished);
     socket.once("close", () => streams.delete(socket));
   });
-  listener.maxConnections = 128;
+  listener.maxConnections = MAX_SESSIONS_PER_TRANSPORT;
   listener.listen(path);
   await once(listener, "listening");
   try {

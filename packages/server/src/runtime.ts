@@ -176,7 +176,8 @@ export async function startRuntime() {
   // The launcher closes its sessions before releasing the resources they share.
   const presence = createPresence(store);
   return {
-    createSession: (project?: string | null) => createMcpServer(store, notifier, project, presence),
+    createSession: (project?: string | null, isPresent?: () => boolean) =>
+      createMcpServer(store, notifier, project, presence, isPresent),
     close() {
       if (shuttingDown) return;
       shuttingDown = true;
