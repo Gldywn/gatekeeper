@@ -7,6 +7,8 @@ import { connectionScopeKey } from "./connection.js";
 import { pollResults } from "./service.js";
 import { releaseAlerts, remindAlerts } from "./store/alerts.js";
 import { createContext, migrate } from "./store/db.js";
+import { get, sweep } from "./store/requests.js";
+import { heartbeatSession, upsertSession } from "./store/sessions.js";
 import { RequestStore, StoreError } from "./store.js";
 
 // The composite scope key the store now stamps for a connection, matching the
@@ -115,6 +117,15 @@ describe("submit", () => {
     // a different session is unaffected
     expect(store.submit({ sessionId: "s2", sql: "SELECT 9" }).state).toBe("pending");
   });
+
+  it("frees a place when both the lease and the proposal have lapsed", () => {
+    const { store, clock } = makeStore({ maxPendingPerSession: 1 });
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin", LEASE);
+    clock.t = first.expiresAt + 1;
+    expect(store.submit({ sessionId: "s1", sql: "SELECT 2" }).state).toBe("pending");
+    expect(store.get(first.id)?.state).toBe("expired");
+  });
 });
 
 describe("claim + resolve", () => {
@@ -176,10 +187,20 @@ describe("lease recovery", () => {
     const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
     store.claimNext("plugin-a", LEASE);
     clock.t += LEASE + 1;
-    // sweep runs inside claimNext; the abandoned proposal is claimable again
     const reclaimed = store.claimNext("plugin-b", LEASE);
     expect(reclaimed?.id).toBe(req.id);
     expect(reclaimed?.pluginId).toBe("plugin-b");
+  });
+
+  it("never offers a stale card, even when the claim itself releases its lease", () => {
+    const { store, clock } = makeStore();
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin-a", LEASE);
+    const second = store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    clock.t = second.expiresAt + 1;
+    expect(store.claimNext("plugin-b", LEASE)).toBeNull();
+    expect(store.get(first.id)?.state).toBe("expired");
+    expect(store.get(second.id)?.state).toBe("expired");
   });
 
   it("fails an execution whose lease expired as execution_unknown", () => {
@@ -433,6 +454,37 @@ describe("multi-process (two connections, one file)", () => {
     } finally {
       a.close();
       b.close();
+      cleanup(path);
+    }
+  });
+
+  it("holds the write lock while reading counts for the periodic purge", () => {
+    const path = tmpDbPath();
+    const owner = createContext({ path, now: () => 2000, resultTtlMs: 100 });
+    const other = createContext({ path });
+    try {
+      migrate(owner.db);
+      upsertSession(owner, { sessionId: "s1" });
+      owner.db.exec(`INSERT INTO requests
+        (id, created_at, session_id, sql, state, decided_at, result_json, expires_at)
+        VALUES ('r', 1, 's1', 'SELECT 1', 'approved', 2, '{"rows":[{}]}', 3)`);
+      other.db.pragma("busy_timeout = 0");
+      let blocked = false;
+      owner.db.function("json_valid", (_text: unknown) => {
+        try {
+          heartbeatSession(other, "s1");
+        } catch (err) {
+          if ((err as { code: string }).code !== "SQLITE_BUSY") throw err;
+          blocked = true;
+        }
+        return 1;
+      });
+      sweep(owner);
+      expect(blocked).toBe(true);
+      expect(get(other, "r")?.result).toEqual({ purged: true, rowCount: 1 });
+    } finally {
+      other.db.close();
+      owner.db.close();
       cleanup(path);
     }
   });

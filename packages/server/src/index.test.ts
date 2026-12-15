@@ -52,6 +52,21 @@ afterEach(() => {
 });
 
 describe("server entry", () => {
+  it("catches up when the broker starts or receives SIGCONT", async () => {
+    vi.stubEnv("GATEKEEPER_BROKER_PORT", "15999");
+    listen.mockImplementation((_port, _host, onListening: () => void) => {
+      vi.spyOn(store, "sweep");
+      onListening();
+    });
+    const { startRuntime } = await import("./runtime.js");
+    const runtime = await startRuntime();
+    expect(store.sweep).toHaveBeenCalledOnce();
+    const resume = vi.mocked(process.on).mock.calls.find(([event]) => event === "SIGCONT")!;
+    resume[1]();
+    expect(store.sweep).toHaveBeenCalledTimes(2);
+    runtime.close();
+  });
+
   it("never listens with the broker off, not even to take over later", async () => {
     await start("off");
     expect(listen).not.toHaveBeenCalled();

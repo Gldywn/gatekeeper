@@ -105,7 +105,7 @@ describe("durable audit counts", () => {
       migrate(ctx.db);
       sweep(ctx);
       expect(listActivity(ctx, null)[0]).toMatchObject({ rowCount: null, affectedRows: null });
-      expect(toTicket(get(ctx, "old")!).terminal).toEqual({
+      expect(toTicket(get(ctx, "old")!, ctx.now() - ctx.resultTtl).terminal).toEqual({
         status: "approved",
         purged: true,
         rows: [],

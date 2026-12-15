@@ -411,7 +411,7 @@ reach, and every tool answers `ISOLATED`.
 - **Local store.** Proposals live in a SQLite database under `~/.gatekeeper` (`0700`). That
   database holds proposal SQL, intent and engine errors in clear, which can contain personal
   data. It also holds approved results twice:
-  - the agent's copy, in clear, for the 10-minute window the agent can read it in;
+  - the agent's copy, in clear until cleanup (see Retention below).
   - the kept copy, for good, sealed by the plugin (gzip, then AES-256-GCM bound to the request
     id) with a key the server never holds. The key lives in Beekeeper's encrypted plugin
     storage, the same place as the broker token. A result has no kept copy when the plugin
@@ -424,8 +424,8 @@ reach, and every tool answers `ISOLATED`.
   source. It is not the operating system's keychain. In plain words:
   - someone with a copy of `~/.gatekeeper` alone (a backup of that folder, a store attached to a
     bug report) cannot read the kept rows. They can read the SQL, intents, errors and the agent's
-    copies from the last 10 minutes, and possibly older stripped rows still in SQLite's write-ahead
-    log or free pages;
+    copies still awaiting cleanup. Stripped rows may remain in SQLite's write-ahead log or
+    free pages.
   - someone with a copy of the whole home folder or disk, a Time Machine backup included, can
     read everything, unless the disk or the backup is itself encrypted (FileVault, an encrypted
     backup);
@@ -438,8 +438,10 @@ reach, and every tool answers `ISOLATED`.
   write-ahead log, freed bytes in the main file are overwritten only once a checkpoint carries the
   change, nothing is overwritten in the write-ahead log, snapshots or backups, and there is no
   erasure deadline.
-- **Retention.** The agent's copy of approved rows and fields is stripped 10 minutes after the
-  decision; the kept copy stays. Decided requests remain indefinitely with SQL, intent, state,
+- **Retention.** The server stops returning approved rows and fields to the agent 10 minutes
+  after the decision. The clear copy stays on disk until the broker next completes cleanup.
+  An older server sharing the queue may still return those rows to their owner until then.
+  The sealed copy stays. Decided requests remain indefinitely with SQL, intent, state,
   timestamps, referenced session metadata, Auto mode attribution, who declined, and available
   `rowCount` and `affectedRows` scalars. Kept results grow the store (up to 8 MiB each before
   compression). Technical lifecycle events in `audit` and inactive
