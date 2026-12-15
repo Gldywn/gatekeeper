@@ -183,7 +183,7 @@ gh release download v0.1.0 --pattern manifest.json --output - | jq '{id, version
 
 # The one-line install path, from a clean cache. Only meaningful once the staged version
 # has been approved: before that, npm has nothing to resolve.
-npx -y @gldywn/gatekeeper-mcp-server@0.1.0 < /dev/null
+npx -y --allow-scripts=better-sqlite3 @gldywn/gatekeeper-mcp-server@0.1.0 < /dev/null
 #   expect: "[gatekeeper] broker on http://127.0.0.1:9999" then a clean exit
 
 # The MCP Registry listing. `search` matches substrings, so check the exact name.

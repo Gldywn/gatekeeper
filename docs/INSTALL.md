@@ -55,18 +55,21 @@ Beekeeper could not reach its registry, and turning on **Unlisted Plugins** lets
 ## 2. The MCP server
 
 Register the server with your agent. This also installs it, since `npx` downloads and caches
-it on first launch.
+it on first launch. npm 12 blocks dependency install scripts by default. Keep
+`--allow-scripts=better-sqlite3` before the package name so npm can build the SQLite
+driver. Older npm versions may warn that they don't recognize the flag. You can ignore
+that warning.
 
 ```bash
 # Claude Code
-claude mcp add gatekeeper --scope user -- npx -y @gldywn/gatekeeper-mcp-server
+claude mcp add gatekeeper --scope user -- npx -y --allow-scripts=better-sqlite3 @gldywn/gatekeeper-mcp-server
 ```
 
 ```toml
 # Codex CLI, in ~/.codex/config.toml
 [mcp_servers.gatekeeper]
 command = "npx"
-args = ["-y", "@gldywn/gatekeeper-mcp-server"]
+args = ["-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server"]
 ```
 
 For OpenCode, in `~/.config/opencode/opencode.json`:
@@ -76,7 +79,7 @@ For OpenCode, in `~/.config/opencode/opencode.json`:
   "mcp": {
     "gatekeeper": {
       "type": "local",
-      "command": ["npx", "-y", "@gldywn/gatekeeper-mcp-server"],
+      "command": ["npx", "-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server"],
       "enabled": true
     }
   }
@@ -92,6 +95,8 @@ Pin a version
 `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the version number, prints it
 back. Without a pin, a
 later launch can pick up a new release.
+
+If your client reports a closed connection, [check the server log](#if-npx-cannot-start-the-server).
 
 ## 3. The agent skill
 
@@ -135,7 +140,9 @@ working. The plugin's Settings, under Version, shows which side is behind.
   installed from the release zip that the plugin manager does not list updates from the new
   zip: extract it into a new folder, check that `manifest.json` sits directly in it, then
   replace the `gatekeeper` folder with it. Restart Beekeeper.
-- **MCP server.** Without a pinned version, `npx` can pick up a newer release when your agent
+- **MCP server.** If your `npx` entry lacks `--allow-scripts=better-sqlite3`, add it before
+  the package name. Keep any version pin when adding the flag.
+  Without a pinned version, `npx` can pick up a newer release when your agent
   next starts the server. With a pinned version, change it in your MCP config, but only once
   npm serves it: `npm view @gldywn/gatekeeper-mcp-server@<version> version`, with the new
   version number, prints it back. A release can show on GitHub a little before npm serves it,
@@ -202,6 +209,19 @@ Remove it with `npx skills remove update-gatekeeper`, adding `--global` for a gl
    Tools > Manage Plugins, or delete the `gatekeeper` folder from the plugins folder.
 5. **Skills.** Run `npx skills remove gatekeeper install-gatekeeper`, adding `--global` for a
    global install. Add `update-gatekeeper` if an older install still has it.
+
+## If npx cannot start the server
+
+If the client only says the connection closed, run the same `npx` command in a terminal
+to see the server error. Look for `Could not locate the bindings file` and paths ending
+in `better_sqlite3.node`. If you see both, check that the existing MCP entry includes
+`--allow-scripts=better-sqlite3` before the package name. Add it if missing. Keep any
+version pin.
+
+If the paths include `_npx/<key>`, changing the flag alone leaves the broken copy
+in the cache. With npm 12, find that key with `npm cache npx ls`. Run
+`npm cache npx info <key>` to confirm it belongs to Gatekeeper. Remove only that
+entry with `npm cache npx rm <key>`. Then restart the client to download a fresh copy.
 
 ## If the plugin never shows up
 
