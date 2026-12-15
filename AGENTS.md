@@ -121,6 +121,9 @@ nor the script, yourself.
 ## Conventions
 
 - English for code, comments, docs and commits. Comments explain why, not what.
+- Keep messages in the Beekeeper plugin, standalone app, notifications and pairing page
+  version-neutral. Never tell people to upgrade to use a feature. If Gatekeeper components
+  do not match, show one generic message and let the update and restart flow fix it.
 - Conventional Commits: release-please derives versions and changelogs from them
   (`docs/RELEASING.md`).
 - `packages/plugin/src/sql/classify.ts` is the execution gate. A change there comes with a
