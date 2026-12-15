@@ -14,6 +14,14 @@ command line tools; it is skipped with a printed reason when they are absent or 
 on another platform, and rebuilt only when its sources change. If the helper is missing the
 server says so at startup rather than staying quiet.
 
+The Beekeeper plugin uses the npm server built from `packages/server/src`. Each agent
+starts its own server over stdio. One of those processes runs the plugin's HTTP broker.
+
+The server suite also tests the standalone app's unpublished
+[shared service transports](ARCHITECTURE.md#shared-service-transports-standalone-app-only)
+in `transports.test.ts`. The HTTPS and socket listeners, `relay.swift`, `AccessRegistry`
+and `ServiceSessions` stay outside the npm build.
+
 The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificates.
 Without it, local runs skip those tests and CI fails. The native relay tests run
 on macOS with the Xcode command line tools.

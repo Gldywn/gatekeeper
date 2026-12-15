@@ -12,11 +12,14 @@ skills are versioned together under a single version and tag, not per package. T
   to each other. Versioning them independently creates a compatibility matrix, and there
   is no case where you would want half of a Gatekeeper.
 - **Beekeeper reads exactly one release.** The plugin manager calls
-  `GET /repos/Gldywn/gatekeeper/releases/latest`, and GitHub defines "latest" as the most
-  recent non-draft, non-prerelease release in the *whole repository*, sorted by
-  `created_at`. With per-package releases, a server-only release would become "latest",
-  find no `manifest.json` asset, and break plugin installs and updates for everyone until
-  the next plugin release. One release per version removes the failure mode entirely.
+  `GET /repos/Gldywn/gatekeeper/releases/latest` for installs and updates. It needs both
+  `manifest.json` and the matching `gatekeeper-<version>.zip` on that release.
+  GitHub returns one release for the whole repository. If a server-only release becomes
+  the latest, Beekeeper loses access to both files.
+
+Never let a standalone app release become the latest GitHub release unless it includes
+both plugin assets. After publishing the app, check that `releases/latest` still lists
+the plugin manifest and matching zip.
 
 `release-please` owns every version number. Do not hand-edit versions: the config bumps
 the root `package.json`, all three package manifests, `packages/plugin/manifest.json`,

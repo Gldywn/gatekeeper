@@ -25,26 +25,28 @@ separate pipes, and the plugin glues them:
   The plugin is the **client** and **pulls** work by polling the broker. Nothing is ever
   pushed into the iframe, which is what makes the design sandbox-compatible.
 
-## Shared service transports (development only)
+Each agent starts its own MCP server from npm and talks to it over stdio. The processes
+share a SQLite queue. One holds the loopback HTTP broker port and another can take over
+when it exits. The Beekeeper plugin pairs by code.
 
-The npm entry still serves one MCP client over stdio. The separate listeners and native
-relay in `packages/server/transports` run only in tests. They are outside the server build
-and the published package. Keep them there until the signed service package can provision
-access and service identity through a trusted channel.
+## Shared service transports (standalone app only)
 
-Each Streamable HTTP session and each private Unix stream gets a fresh MCP server from
-the same runtime. Only the launching stdio client inherits a project from the working
-directory. Open sessions share one heartbeat timer. A private stream ends on disconnect.
+The shared MCP service, its HTTPS listener, native relay and per-client registrations
+are for the standalone app only. They run only in tests and stay out of the npm package.
+The signed app must provision credentials and the service identity through a trusted channel.
+
+In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
+server from the same runtime. Neither inherits a project from the working directory.
+Open sessions share one heartbeat timer. A private stream ends on disconnect.
 HTTP sessions end on DELETE or after 30 minutes without a tool call. Heartbeats and open
 event streams never extend this deadline. Closing a session stops its waits and presence.
 The history and retention rules still apply.
 
-ServiceSessions keeps the registration for each open session in memory. A trusted
-launcher can open a session without a registration. The HTTPS and private socket
-listeners still require authentication. Each registration can have up to 32 open
-sessions, including incomplete handshakes. All unregistered sessions share a
-separate limit of 32. Each session owns its label, proposals, results and
-idempotency keys. A new session starts empty even when the registration stays the same.
+Both listeners require authentication. `ServiceSessions` keeps each registration ID
+in memory and allows up to 32 open sessions per registration, including incomplete
+handshakes. Only tests call `ServiceSessions.open` directly without a registration.
+Those sessions share a separate limit of 32. Each session owns its label, proposals,
+results and idempotency keys. A new session starts empty even with the same registration.
 
 One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
 a random `registrationId` and a separate random secret for HTTPS or the relay. The
@@ -403,18 +405,22 @@ sends no field, it says nothing.
 
 ## Compatibility
 
-The private relay and service are intended to ship together. A running relay can outlive
-a service update. Keep the previous minor's relay protocol working on the next service.
-A service must support a new protocol before any relay requires it. On rollback, restart
-incompatible relays with the matching bundle. Never fall back to the standalone server.
+**Standalone app only.** Bundle the native relay and the shared service together.
+A running relay can outlive a service update. Keep the previous minor's relay protocol
+working on the next service. The service must support a new protocol before any relay
+requires it. On rollback, restart incompatible relays with the matching bundle.
+Never fall back to the npm server.
 
-The plugin and the server update on their own schedules. Beekeeper updates the plugin when it
-starts, the server reaches npm after the plugin release, and `pnpm dlx` can take up to two more
-days to start it, while a long agent session keeps the server it started with. A plugin and a
-server of the same major version, at most one minor version apart, keep working, in both
-directions. A patch counts as its minor and never changes what one side says to the other in a
-way the previous minor cannot read. The rule holds from 1.2 on (1.2 with 1.3, and so on); 1.1
-and 1.2 do not work together (see [`INSTALL.md`](INSTALL.md), The host lease). A pair outside
+**The Beekeeper plugin and the npm server** update on their own schedules. Beekeeper
+updates the plugin when it starts. The server reaches npm after the plugin release.
+`pnpm dlx` can take up to two more days to start it. A running agent session keeps the
+server it started with.
+
+A plugin and a server of the same major version, at most one minor version apart, keep
+working in both directions. A patch counts as its minor and never changes what one side
+says to the other in a way the previous minor cannot read. The rule holds from 1.2 on
+(1.2 with 1.3, and so on). Versions 1.1 and 1.2 do not work together
+(see [The host lease](INSTALL.md#updating) under Updating). A pair outside
 the window is not supported, and the version display only advises on it.
 
 **Server first.** A change the older side cannot read ships over three successive minor
