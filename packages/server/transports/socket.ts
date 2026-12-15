@@ -1,30 +1,14 @@
 import { type KeyObject, sign } from "node:crypto";
-import { once } from "node:events";
-import { chmodSync, lstatSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
-import { dirname, isAbsolute } from "node:path";
+import type { Socket } from "node:net";
 import { deserializeMessage, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializedNotification, isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { startRuntime } from "../src/runtime.js";
 import type { AccessRegistry } from "./access.js";
-import { MAX_INPUT, supported } from "./protocol.js";
+import { lines, listenPrivate } from "./private.js";
+import { supported } from "./protocol.js";
 
 type Runtime = Awaited<ReturnType<typeof startRuntime>>;
-
-async function* lines(socket: Socket) {
-  let partial = "";
-  socket.setEncoding("utf8");
-  for await (const chunk of socket) {
-    const parts = (partial + chunk).split("\n");
-    partial = parts.pop()!;
-    for (const line of parts) {
-      if (Buffer.byteLength(line) > MAX_INPUT) throw new Error();
-      yield line;
-    }
-    if (Buffer.byteLength(partial) > MAX_INPUT) throw new Error();
-  }
-}
 
 export function serviceProof(hello: string, key: KeyObject) {
   // The relay compares the signed PID with the kernel's peer PID on this connection.
@@ -103,39 +87,5 @@ export async function listenSocket(
   accesses: AccessRegistry,
   key: KeyObject,
 ) {
-  const dir = lstatSync(dirname(path));
-  if (
-    !isAbsolute(path) ||
-    Buffer.byteLength(path) >= 104 ||
-    !dir.isDirectory() ||
-    dir.uid !== process.getuid?.() ||
-    (dir.mode & 0o077) !== 0
-  )
-    throw new Error("Private socket directory required.");
-
-  const streams = new Map<Socket, Promise<void>>();
-  const listener = createServer((socket) => {
-    const finished = serve(runtime, socket, accesses, key).catch(() => {
-      socket.destroy();
-    });
-    streams.set(socket, finished);
-    socket.once("close", () => streams.delete(socket));
-  });
-  listener.maxConnections = 128;
-  listener.listen(path);
-  await once(listener, "listening");
-  try {
-    chmodSync(path, 0o600);
-  } catch (error) {
-    listener.close();
-    throw error;
-  }
-  return {
-    async close() {
-      const closed = once(listener, "close");
-      listener.close();
-      for (const stream of streams.keys()) stream.destroy();
-      await Promise.all([closed, ...streams.values()]);
-    },
-  };
+  return listenPrivate(path, (socket) => serve(runtime, socket, accesses, key));
 }

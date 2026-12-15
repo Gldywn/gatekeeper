@@ -18,9 +18,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The native relay and its end-to-end tests need Swift and Darwin.
   relay:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
     steps:
@@ -32,9 +35,28 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: xcode-select -p
+      - name: Check out the v1.2.0 plugin client
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: cdfadc0f17c6e936cc49ac7d076685569462e7b0
+          path: .scratch/plugin-v1.2.0
+          sparse-checkout: |
+            packages/plugin/src/net/broker.ts
+            packages/plugin/src/sql/auto.ts
+            packages/plugin/src/version.ts
+          sparse-checkout-cone-mode: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @gldywn/gatekeeper-mcp-server test transports/transports.test.ts
+      - if: runner.os == 'Windows'
+        working-directory: packages/server/transports
+        run: '& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo pipe.cs'
+      - run: pnpm --filter "@gldywn/gatekeeper-mcp-server" test transports/beekeeper.test.ts
+        env:
+          GATEKEEPER_TEST_PLUGIN_1_2: "1"
+      - if: runner.os == 'macOS'
+        run: |
+          xcode-select -p
+          pnpm --filter @gldywn/gatekeeper-mcp-server test transports/transports.test.ts
 
   ci:
     runs-on: ubuntu-latest

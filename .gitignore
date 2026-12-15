@@ -43,3 +43,4 @@ design/
 
 # Built macOS notification helper (produced by packages/server/notifier/build.sh)
 packages/server/notifier.noindex/
+packages/server/transports/pipe.exe
