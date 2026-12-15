@@ -1,19 +1,11 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-} from "node:fs";
+import * as fs from "node:fs";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { duplexPair } from "node:stream";
+import { Duplex, duplexPair } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -37,8 +29,8 @@ type App = Awaited<ReturnType<typeof startAppService>>;
 const cleanup: (() => unknown)[] = [];
 
 function root() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "gk-")));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "gk-")));
+  cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
@@ -82,6 +74,12 @@ function canaries(db: Database.Database) {
   };
 }
 
+function settings(db: Database.Database) {
+  return ["foreign_keys", "secure_delete", "journal_mode", "busy_timeout"].map((name) =>
+    db.pragma(name, { simple: true }),
+  );
+}
+
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
   vi.useRealTimers();
@@ -122,7 +120,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("registers presence once and checks the session binding on each call", async () => {
     const app = await start(root());
-    const { client, sessionId } = await connect(app, app.accesses.register("relay").secret);
+    const access = app.accesses.register("relay");
+    const { client, sessionId } = await connect(app, access.secret);
     const before = getSession(app.ctx, sessionId)!;
     vi.spyOn(app.ctx, "now").mockReturnValue(before.lastSeen + 1);
     await client.notification({ method: "notifications/initialized" });
@@ -133,6 +132,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(getSession(app.ctx, sessionId)).toEqual(before);
     binding.mockRestore();
     expect((await client.callTool(label)).isError).toBeFalsy();
+    const renewed = app.accesses.renew(access.registrationId)!;
+    expect(app.sessions.registrationFor(sessionId)).toBeUndefined();
+    expect(app.accesses.authenticate("relay", access.secret)).toBeUndefined();
+    const fresh = await connect(app, renewed);
+    expect(getSession(app.ctx, fresh.sessionId)?.sessionLabel).toBeNull();
+    app.accesses.revoke(access.registrationId);
+    expect(app.sessions.registrationFor(fresh.sessionId)).toBeUndefined();
+    await expect(fresh.client.callTool(label)).rejects.toThrow();
+    expect(getSession(app.ctx, fresh.sessionId)?.leftAt).toEqual(expect.any(Number));
   });
 
   it("isolates both queues, results, alert stamps and credentials across relaunch", async () => {
@@ -152,9 +160,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     migrate(plugin.db);
     seed(plugin, "plugin");
     const expected = canaries(plugin.db);
+    const shared = settings(plugin.db);
     plugin.db.close();
 
     const first = await start(dir);
+    expect(settings(first.ctx.db)).toEqual(shared);
     const access = first.accesses.register("relay");
     const id = seed(first.ctx, "app");
     const own = canaries(first.ctx.db);
@@ -200,7 +210,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("checks proof on a real relay stream and drains the connection before closing twice", async () => {
     const app = await start(root());
     const open = vi.spyOn(app.sessions, "open");
-    expect(statSync(app.socketPath).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(app.socketPath).mode & 0o777).toBe(0o600);
     async function relay(secret: string, expected: string) {
       const socket = createConnection(app.socketPath);
       cleanup.push(() => socket.destroy());
@@ -216,7 +226,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     await relay(randomBytes(32).toString("base64url"), "Denied");
     expect(open).not.toHaveBeenCalled();
-    const socket = await relay(app.accesses.register("relay").secret, "Gatekeeper/1");
+    const access = app.accesses.register("relay");
+    const old = await relay(access.secret, "Gatekeeper/1");
+    const disconnected = once(old, "close");
+    const secret = app.accesses.renew(access.registrationId)!;
+    await disconnected;
+    await relay(access.secret, "Denied");
+    const socket = await relay(secret, "Gatekeeper/1");
     const client = new Client(info);
     await client.connect(new StdioServerTransport(socket, socket));
     cleanup.push(() => client.close());
@@ -227,7 +243,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await Promise.all([app.close(), app.close(), closed]);
     expect(wake).toHaveBeenCalledOnce();
     expect(app.ctx.db.open).toBe(false);
-    expect(existsSync(app.socketPath)).toBe(false);
     await expect(once(createConnection(app.socketPath), "connect")).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -236,18 +251,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("rejects unsafe paths, an invalid key and a closed channel", async () => {
     const dir = root();
     await expect(startAppService(options("."))).rejects.toThrow();
-    chmodSync(dir, 0o755);
+    fs.chmodSync(dir, 0o755);
     await expect(startAppService(options(dir))).rejects.toThrow();
-    chmodSync(dir, 0o700);
-    symlinkSync(dir, join(dir, "alias"));
+    fs.chmodSync(dir, 0o700);
+    fs.symlinkSync(dir, join(dir, "alias"));
     await expect(startAppService(options(dir, join(dir, "alias")))).rejects.toThrow();
     await expect(startAppService({ ...options(dir), key: publicKey })).rejects.toThrow();
     const closed = options(dir);
     closed.control.destroy();
     await expect(startAppService(closed)).rejects.toThrow();
-    symlinkSync(join(dir, "unrelated"), join(dir, "app.sqlite"));
+    fs.symlinkSync(join(dir, "unrelated"), join(dir, "app.sqlite"));
     await expect(startAppService(options(dir))).rejects.toThrow("Private database");
-    expect(existsSync(join(dir, "unrelated"))).toBe(false);
+    expect(fs.existsSync(join(dir, "unrelated"))).toBe(false);
   });
 
   it("releases the store and socket if the channel dies during startup", async () => {
@@ -256,17 +271,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const ready = startAppService(config);
     config.control.destroy();
     await expect(ready).rejects.toThrow("Channel closed");
-    expect(existsSync(join(dir, "relay.sock"))).toBe(false);
+    expect(fs.existsSync(join(dir, "relay.sock"))).toBe(false);
     await start(dir);
   });
 
-  // Opening the same database waits for SQLite's five-second busy timeout.
-  it("rejects a second owner and stops on control EOF", { timeout: 15000 }, async () => {
+  it("closes a failed SQLite handle and waits for control teardown before rejecting", async () => {
+    const dir = root();
+    const control = new Duplex({
+      read() {},
+      destroy(_error, done) {
+        setImmediate(() => done(new Error("Channel lost")));
+      },
+    });
+    const failed = vi.spyOn(Database.prototype, "pragma").mockImplementationOnce(() => {
+      throw new Error("SQLite unavailable");
+    });
+    await expect(startAppService({ ...options(dir), control })).rejects.toThrow(
+      "SQLite unavailable",
+    );
+    expect(control.closed).toBe(true);
+    expect(failed.mock.contexts[0]).toMatchObject({ open: false });
+    await start(dir);
+  });
+
+  it("rejects a second owner and stops on control EOF", async () => {
     const dir = root();
     const app = await start(dir);
     const other = root();
     await expect(startAppService({ ...options(other), control: app.control })).rejects.toThrow();
-    await expect(startAppService(options(dir, other))).rejects.toThrow();
+    await expect(startAppService(options(dir, other))).rejects.toMatchObject({
+      code: "SQLITE_BUSY",
+    });
     await expect(startAppService(options(other, dir))).rejects.toMatchObject({
       code: "EADDRINUSE",
     });
@@ -275,7 +310,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await connect(app, access.secret);
     app.peer.end();
     await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
-    expect(existsSync(app.socketPath)).toBe(false);
+    expect(fs.existsSync(app.socketPath)).toBe(false);
   });
 
   it("sweeps at startup, every five seconds and on resume with one shared heartbeat", async () => {

@@ -50,6 +50,8 @@ export async function listenPrivate(path: string, handle: (socket: Socket) => Pr
   listener.maxConnections = MAX_SESSIONS_PER_TRANSPORT;
   listener.listen(path);
   await once(listener, "listening");
+  // A transient accept error must not take down existing sessions.
+  listener.on("error", () => console.error("[gatekeeper] relay accept failed"));
   try {
     chmodSync(path, 0o600);
   } catch (error) {

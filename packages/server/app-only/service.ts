@@ -2,10 +2,12 @@ import { KeyObject, randomUUID } from "node:crypto";
 import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Duplex } from "node:stream";
+import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import Database from "better-sqlite3";
 import { z } from "zod";
-import { SESSION_HEARTBEAT_MS, SWEEP_INTERVAL_MS } from "../src/config.js";
-import { createContext, migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
+import * as config from "../src/config.js";
+import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { sweep } from "../src/store/requests.js";
 import {
   heartbeatSession,
@@ -86,7 +88,7 @@ function appSessions(ctx: StoreContext, version: string) {
     );
     return { server, sessionId };
   });
-  let nextHeartbeat = ctx.now() + SESSION_HEARTBEAT_MS;
+  let nextHeartbeat = ctx.now() + config.SESSION_HEARTBEAT_MS;
   function resume() {
     const now = ctx.now();
     try {
@@ -97,7 +99,7 @@ function appSessions(ctx: StoreContext, version: string) {
         }
         sweep(ctx);
       });
-      if (now >= nextHeartbeat) nextHeartbeat = now + SESSION_HEARTBEAT_MS;
+      if (now >= nextHeartbeat) nextHeartbeat = now + config.SESSION_HEARTBEAT_MS;
     } catch {
       console.error("[gatekeeper] sweep failed");
     }
@@ -105,19 +107,14 @@ function appSessions(ctx: StoreContext, version: string) {
   return { sessions, resume };
 }
 
-export async function startAppService({
-  stateDir,
-  socketDir,
-  key,
-  version,
-  control,
-}: {
+export async function startAppService(options: {
   stateDir: string;
   socketDir: string;
   key: KeyObject;
   version: string;
   control: Duplex;
 }) {
+  const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
     throw new Error("Private channel required.");
   controls.add(control);
@@ -137,9 +134,14 @@ export async function startAppService({
     control.off("end", disconnected);
     control.off("finish", disconnected);
     control.off("close", disconnected);
+    const closed = finished(control, { cleanup: true }).catch(() => {});
     control.destroy();
     try {
-      const results = await Promise.allSettled([listener?.close(), app?.sessions.disconnect()]);
+      const results = await Promise.allSettled([
+        closed,
+        listener?.close(),
+        app?.sessions.disconnect(),
+      ]);
       if (ctx) for (const wake of ctx.waiters) wake();
       for (const result of results) if (result.status === "rejected") throw result.reason;
     } finally {
@@ -173,12 +175,28 @@ export async function startAppService({
       requirePrivateDir(dir);
     }
 
-    const store = createContext({ path: databasePath(stateDir) });
+    // createContext can throw during a pragma before returning the handle we must close.
+    const store: StoreContext = {
+      db: new Database(databasePath(stateDir)),
+      now: Date.now,
+      waiters: new Set(),
+      decisionPending: false,
+      ttl: config.PROPOSAL_TTL_MS,
+      resultTtl: config.RESULT_TTL_MS,
+      retention: config.RETENTION_MS,
+      rosterIdleTtl: config.ROSTER_IDLE_TTL_MS,
+      maxPending: config.MAX_PENDING_PER_SESSION,
+    };
     ctx = store;
     // Keep ownership even when a second launch uses a different socket directory.
+    const timeout = store.db.pragma("busy_timeout", { simple: true });
     store.db.pragma("busy_timeout = 0");
     store.db.pragma("locking_mode = EXCLUSIVE");
+    store.db.pragma("foreign_keys = ON");
+    store.db.pragma("secure_delete = ON");
+    store.db.pragma("journal_mode = WAL");
     const accesses = queueTransaction(store, () => {
+      store.db.pragma(`busy_timeout = ${timeout}`);
       migrate(store.db);
       const registry = new AccessRegistry(store.db);
       // Only history needs attribution after a restart.
@@ -192,12 +210,15 @@ export async function startAppService({
 
     app = appSessions(store, version);
     const { sessions, resume } = app;
-    unsubscribe = accesses.onChange((id) => void sessions.disconnect(id));
+    // HTTPS authenticates each request and can refresh its proof without reconnecting.
+    unsubscribe = accesses.onChange(
+      (id, revoked) => void sessions.disconnect(id, revoked ? undefined : "relay"),
+    );
     const socketPath = join(socketDir, "relay.sock");
     listener = await listenSocket(sessions, socketPath, accesses, key);
     if (lost || !control.readable || !control.writable) throw new Error("Channel closed.");
     process.on("SIGCONT", resume);
-    timer = setInterval(resume, SWEEP_INTERVAL_MS).unref();
+    timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();
     return { ctx: store, accesses, sessions, socketPath, close };
   } catch (error) {
     await close();

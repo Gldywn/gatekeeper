@@ -25,11 +25,12 @@ export class ServiceSessions {
 
   constructor(private readonly createSession: CreateSession) {}
 
-  async disconnect(registrationId?: string) {
+  async disconnect(registrationId?: string, kind?: Kind) {
     if (registrationId === undefined) this.stopped = true;
     const closing = [];
     for (const [id, session] of this.live) {
       if (registrationId !== undefined && session.registrationId !== registrationId) continue;
+      if (kind && session.kind !== kind) continue;
       this.live.delete(id);
       closing.push(session.close());
     }
