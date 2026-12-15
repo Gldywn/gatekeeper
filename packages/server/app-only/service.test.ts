@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import { type AddressInfo, createConnection, createServer } from "node:net";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Duplex, duplexPair } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
@@ -16,16 +17,21 @@ import { startRuntime } from "../src/runtime.js";
 import { stampAuto } from "../src/store/alerts.js";
 import { createContext, migrate, type StoreContext } from "../src/store/db.js";
 import { pairedAt } from "../src/store/pairing.js";
+import * as requests from "../src/store/requests.js";
 import { claimNext, get, markExecuting, resolve, submit } from "../src/store/requests.js";
 import { getSession } from "../src/store/sessions.js";
 import { SERVER_IDENTITY } from "../src/version.js";
+import { listenHttp } from "./http.js";
+import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
+import { lines } from "./private.js";
 import { startAppService } from "./service.js";
+import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const info = { name: "test", version: "1" };
 const label = { name: "set_session_label", arguments: { label: "Find invoices" } };
-type App = Awaited<ReturnType<typeof startAppService>>;
+type App = Awaited<ReturnType<typeof start>>;
 const cleanup: (() => unknown)[] = [];
 
 function root() {
@@ -40,11 +46,33 @@ function options(stateDir: string, socketDir = stateDir) {
   return { stateDir, socketDir, control, peer, key: privateKey, version: "1.0.0" };
 }
 
-async function start(dir: string) {
+async function start(dir: string, testHttps?: typeof listenHttp) {
   const config = options(dir);
-  const app = await startAppService(config);
+  // Observe the existing store and transport checks without exposing them to the host.
+  const sweep = vi.spyOn(requests, "sweep");
+  const listen = vi.spyOn(sockets, "listenSocket");
+  const app = await startAppService({ ...config, testHttps });
   cleanup.push(app.close);
-  return { ...app, ...config };
+  const [ctx] = sweep.mock.calls[0];
+  const [sessions, , accesses] = listen.mock.calls[0];
+  sweep.mockRestore();
+  listen.mockRestore();
+  const replies = lines(config.peer);
+  async function send(input: unknown) {
+    config.peer.write(`${JSON.stringify(input)}\n`);
+    return JSON.parse((await replies.next()).value!);
+  }
+  return { ...app, ...config, ctx, sessions, accesses, send };
+}
+
+async function checkTools(client: Client) {
+  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([label.name]);
+  for (const name of ["register", "list", "renew", "revoke", "setIdentity"]) {
+    const result = await client.callTool({ name, arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("not found") }]);
+  }
+  expect((await client.callTool(label)).isError).toBeFalsy();
 }
 
 async function connect(app: App, secret: string) {
@@ -88,10 +116,102 @@ afterEach(async () => {
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
+  it("accepts only strict commands and isolates registrations with identical client names", async () => {
+    const app = await start(root());
+    const { send } = app;
+    for (const invalid of [
+      { command: "register", channel: "stdio" },
+      { command: "list", extra: true },
+      { command: "revoke", registrationId: "unknown" },
+      { command: "openPairing" },
+    ])
+      expect(await send(invalid)).toBeNull();
+    const register = { command: "register", channel: "relay" };
+    const a = await send(register);
+    const b = await send(register);
+    const registrationId = a.registrationId;
+    expect(b.registrationId).not.toBe(registrationId);
+    const first = await connect(app, a.secret);
+    const other = await connect(app, b.secret);
+    const list = { command: "list" };
+    const both = {
+      accesses: [registrationId, b.registrationId].map((id) => ({
+        registrationId: id,
+        channel: "relay",
+      })),
+    };
+    expect(await send(list)).toEqual(both);
+    const digest = app.ctx.db.prepare("SELECT digest FROM registrations WHERE id = ?").pluck();
+    expect(digest.get(registrationId)).toEqual(createHash("sha256").update(a.secret).digest());
+    const renewed = await send({ command: "renew", registrationId });
+    expect(renewed).toEqual({ secret: expect.any(String) });
+    expect(digest.get(registrationId)).toEqual(
+      createHash("sha256").update(renewed.secret).digest(),
+    );
+    expect(await send(list)).toEqual(both);
+    expect(app.sessions.registrationFor(first.sessionId)).toBeUndefined();
+    const fresh = await connect(app, renewed.secret);
+    expect(app.sessions.registrationFor(fresh.sessionId)).toBe(registrationId);
+    expect(await send({ command: "revoke", registrationId })).toEqual({});
+    expect(app.sessions.registrationFor(fresh.sessionId)).toBeUndefined();
+    expect(await send({ command: "renew", registrationId })).toBeNull();
+    expect(await send(list)).toEqual({ accesses: [both.accesses[1]] });
+    expect((await send(register)).registrationId).not.toBe(registrationId);
+    expect((await other.client.callTool(label)).isError).toBeFalsy();
+  });
+
+  it.runIf(hasOpenSSL)(
+    "validates identity, retries a failed bind and keeps admin off HTTPS",
+    async () => {
+      const dir = root();
+      const { key, cert, ca } = await issueIdentity(dir);
+      const input = { command: "setIdentity", key, cert: cert.toString() };
+      const disabled = await start(dir);
+      expect(await disabled.send(input)).toBeNull();
+      await disabled.close();
+      const bind = vi.fn(listenHttp).mockRejectedValueOnce(new Error());
+      const app = await start(dir, bind);
+      const { send } = app;
+      const wrong = await issueIdentity(dir, "127.0.0.2");
+      expect(await send({ ...input, key: wrong.key, cert: wrong.cert.toString() })).toBeNull();
+      expect(await send({ ...input, key: wrong.key })).toBeNull();
+      expect(bind).not.toHaveBeenCalled();
+      expect(await send(input)).toBeNull();
+      const { url } = await send(input);
+      expect(await send(input)).toEqual({ url });
+      expect(await send({ ...input, key: wrong.key })).toBeNull();
+      const replacement = await issueIdentity(dir);
+      expect(
+        await send({ ...input, key: replacement.key, cert: replacement.cert.toString() }),
+      ).toBeNull();
+      expect(bind).toHaveBeenCalledTimes(2);
+      const { secret, registrationId } = await send({ command: "register", channel: "https" });
+      const fetch = trustLocal(ca);
+      const client = new Client(info);
+      cleanup.push(() => client.close());
+      const transport = new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { authorization: `Bearer ${secret}` } },
+        fetch,
+      });
+      await client.connect(transport);
+      await checkTools(client);
+      await send({ command: "revoke", registrationId });
+      expect((await fetch(url, { headers: { authorization: `Bearer ${secret}` } })).status).toBe(
+        401,
+      );
+      const pending = createConnection(Number(new URL(url).port), BROKER_HOST);
+      cleanup.push(() => pending.destroy());
+      await once(pending, "connect");
+      app.peer.end();
+      await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
+      await expect(fetch(url)).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    },
+  );
+
   it("keeps the registration across restart without pairing or carrying over a session", async () => {
     const dir = root();
     const app = await start(dir);
-    const access = app.accesses.register("relay");
+    const access = await app.send({ command: "register", channel: "relay" });
     const { client, sessionId } = await connect(app, access.secret);
     expect(client.getServerVersion()).toEqual({ name: "gatekeeper-app", version: app.version });
     expect(client.getInstructions()).not.toContain("Beekeeper");
@@ -226,17 +346,24 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     await relay(randomBytes(32).toString("base64url"), "Denied");
     expect(open).not.toHaveBeenCalled();
-    const access = app.accesses.register("relay");
+    const access = await app.send({ command: "register", channel: "relay" });
     const old = await relay(access.secret, "Gatekeeper/1");
     const disconnected = once(old, "close");
-    const secret = app.accesses.renew(access.registrationId)!;
+    const { registrationId } = access;
+    const { secret } = await app.send({ command: "renew", registrationId });
     await disconnected;
     await relay(access.secret, "Denied");
-    const socket = await relay(secret, "Gatekeeper/1");
+    const renewed = await relay(secret, "Gatekeeper/1");
+    const revoked = once(renewed, "close");
+    await app.send({ command: "revoke", registrationId });
+    await revoked;
+    await relay(secret, "Denied");
+    const next = await app.send({ command: "register", channel: "relay" });
+    const socket = await relay(next.secret, "Gatekeeper/1");
     const client = new Client(info);
     await client.connect(new StdioServerTransport(socket, socket));
     cleanup.push(() => client.close());
-    expect((await client.callTool(label)).isError).toBeFalsy();
+    await checkTools(client);
     const closed = once(socket, "close");
     const wake = vi.fn(() => app.ctx.waiters.delete(wake));
     app.ctx.waiters.add(wake);

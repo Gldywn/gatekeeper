@@ -21,7 +21,6 @@ import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -35,7 +34,7 @@ import { startRuntime } from "../src/runtime.js";
 import type { RequestStore } from "../src/store.js";
 import { AccessRegistry } from "./access.js";
 import { listenHttp } from "./http.js";
-import { issueIdentity } from "./identity.js";
+import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { MAX_INPUT } from "./protocol.js";
 import { MAX_SESSIONS_PER_ACCESS, ServiceSessions } from "./sessions.js";
 import { listenSocket, serviceProof } from "./socket.js";
@@ -55,31 +54,7 @@ function headers(secret: string): Record<string, string> {
   return JSON.parse(result.stdout.toString());
 }
 
-// Scope the root to this client. Neither the system nor the test runner trusts it.
-const fetchLocal: FetchLike = (url, init) =>
-  new Promise((resolve, reject) => {
-    const req = request(
-      url,
-      {
-        ca: identity.ca,
-        servername: "",
-        method: init?.method,
-        headers: Object.fromEntries(new Headers(init?.headers)),
-        signal: init?.signal ?? undefined,
-        agent: false,
-      },
-      (res) => {
-        resolve(
-          new Response(Readable.toWeb(res) as ReadableStream, {
-            status: res.statusCode,
-            headers: res.headers as Record<string, string>,
-          }),
-        );
-      },
-    );
-    req.on("error", reject);
-    req.end(init?.body);
-  });
+const fetchLocal: FetchLike = (url, init) => trustLocal(identity.ca)(url, init);
 vi.mock("../src/broker.js", () => ({
   createBroker(queue: RequestStore) {
     store = queue;
@@ -125,8 +100,6 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-const version = spawnSync("openssl", ["version"], { encoding: "utf8" });
-const hasOpenSSL = Number(/^OpenSSL (\d+)\./.exec(version.stdout ?? "")?.[1]) >= 3;
 const httpsTest = it.runIf(hasOpenSSL);
 if (!hasOpenSSL) {
   const reason = "HTTPS tests require OpenSSL 3 or newer on PATH.";

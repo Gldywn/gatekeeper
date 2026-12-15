@@ -1,12 +1,46 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+
+const version = spawnSync("openssl", ["version"], { encoding: "utf8" });
+export const hasOpenSSL = Number(/^OpenSSL (\d+)\./.exec(version.stdout ?? "")?.[1]) >= 3;
+
+// Scope the root to this client. Neither the system nor the test runner trusts it.
+export function trustLocal(ca: Buffer): FetchLike {
+  return (url, init) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        url,
+        {
+          ca,
+          servername: "",
+          method: init?.method,
+          headers: Object.fromEntries(new Headers(init?.headers)),
+          signal: init?.signal ?? undefined,
+          agent: false,
+        },
+        (res) => {
+          resolve(
+            new Response(Readable.toWeb(res) as ReadableStream, {
+              status: res.statusCode,
+              headers: res.headers as Record<string, string>,
+            }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end(init?.body);
+    });
+}
 
 // Only the public root, leaf and service key survive issuance. Renewal replaces all three.
-export async function issueIdentity(parent = tmpdir()) {
+export async function issueIdentity(parent = tmpdir(), ip = "127.0.0.1") {
   const dir = mkdtempSync(join(parent, "gk-ca-"));
   const password = randomBytes(49);
   for (let i = 0; i < 48; i++) password[i] = 33 + (password[i] & 63);
@@ -42,7 +76,7 @@ subjectKeyIdentifier=hash
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature
 extendedKeyUsage=serverAuth
-subjectAltName=IP:127.0.0.1
+subjectAltName=IP:${ip}
 authorityKeyIdentifier=keyid
 `,
     );
