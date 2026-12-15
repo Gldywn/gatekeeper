@@ -14,6 +14,13 @@ component that executes SQL. `packages/shared` holds the wire types and the desi
 connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
 
+The Beekeeper plugin route is frozen. The plugin and the npm MCP server keep their current
+behaviour on every platform they run on today, including one server per agent and the
+current pairing, update and process model. Fix what breaks. Build no new infrastructure
+for this route. Features that need the standalone app belong only in the app and stay
+unavailable in the plugin. Any change to the plugin route beyond a fix needs the owner's
+approval.
+
 Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
