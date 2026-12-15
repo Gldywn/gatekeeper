@@ -1,4 +1,4 @@
-import { createPrivateKey, X509Certificate } from "node:crypto";
+import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
@@ -26,7 +26,7 @@ const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("attach"), profiles, operations: z.array(z.string()) }).strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
-  z.object({ command: z.literal("grants") }).strict(),
+  z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
   z
     .object({
       command: z.literal("decide"),
@@ -51,7 +51,8 @@ export function operations(https = false) {
 export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, https: boolean) {
   const identity = owner.parse(launch);
   const supported = operations(https);
-  const message = z.object({ input: command, owner }).strict();
+  const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
+  let ownerLease: string | undefined;
   let deadline = 0;
   let monotonic = 0;
   function heartbeat() {
@@ -66,6 +67,7 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, h
   function parse(line: string) {
     const packet = message.parse(JSON.parse(line));
     if (
+      packet.ownerLease !== ownerLease ||
       packet.owner.installationId !== identity.installationId ||
       packet.owner.launchNonce !== identity.launchNonce ||
       packet.owner.childGeneration !== identity.childGeneration
@@ -74,14 +76,22 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, h
     return packet.input;
   }
   function attach(input: Extract<z.infer<typeof command>, { command: "attach" }>) {
-    if (deadline || JSON.stringify(input.operations) !== JSON.stringify(supported)) return null;
+    if (
+      !control.readable ||
+      !control.writable ||
+      ready() ||
+      JSON.stringify(input.operations) !== JSON.stringify(supported)
+    )
+      return null;
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
     });
-    return { owner: identity, operations: supported, ...heartbeat() };
+    // Even on the same stream a buffered command from before sleep must stay fenced.
+    ownerLease = randomUUID();
+    return { owner: identity, ownerLease, operations: supported, ...heartbeat() };
   }
   function update(action: () => unknown) {
     return queueTransaction(ctx, () => {
@@ -115,7 +125,7 @@ export async function serveAdmin(
           return {};
         });
       case "grants":
-        return host.update(() => ({ grants: listGrants(ctx) }));
+        return host.update(() => listGrants(ctx, input.after));
       case "decide":
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":

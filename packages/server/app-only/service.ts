@@ -188,7 +188,7 @@ export async function startAppService(options: {
       const registry = new AccessRegistry(store.db, (remove) =>
         queueTransaction(store, () => {
           remove();
-          invalidate(store);
+          invalidate(store, "revoke");
         }),
       );
       migrateTargets(store);

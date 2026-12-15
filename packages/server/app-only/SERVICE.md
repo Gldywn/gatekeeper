@@ -4,7 +4,8 @@
 existing owner-only directories, an Ed25519 private key, the app version and a
 dedicated duplex stream from the native host. Pass the expected native identity
 as `launch` with three UUIDs. Keep `installationId` for the installation, change
-`launchNonce` on each app launch and `childGeneration` on each service start. The directories may be the same.
+`launchNonce` on each app launch and `childGeneration` on each service start.
+The directories may be the same.
 The host owns the lifetime of the service. Closing the stream stops it.
 The host must also exclude ACLs granting other users access to either directory
 or its contents. The service checks ownership and mode bits only.
@@ -25,12 +26,12 @@ referenced by history keep their attribution and cannot reconnect.
 
 `submit_targeted_query` takes the exact saved name in `target` (up to 200 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
-Each new request returns a pending
-ticket. Missing, ambiguous and declined destinations get the same rejection on
+Each new request returns a pending ticket. Missing, ambiguous and declined destinations get the same rejection on
 follow-up. No tool lists profiles or uses the currently displayed database.
 
 The reservation and its `request_targets` row commit together. The row records
-the registration, original name, profile ID and destination revision. A retry in
+the installation, registration, original name, profile ID, destination revision
+and generation for a match. A retry in
 the same session must match the SQL, name and stored binding. It never looks up
 the name again. Never resubmit automatically after losing a reply.
 
@@ -40,54 +41,69 @@ The 32 open requests per session and 15-minute lifetime include permission waits
 already waiting in the session, further calls return immediately. Disconnecting
 stops the wait. A poll returns every open ticket and the latest 200 decisions
 from the last ten minutes. If `truncated` is true, use `get_query_result` for
-older tickets. Only `cancel_query` withdraws a pending or leased request.
-Approved rows are available for ten minutes, including on retries.
+older tickets. Agents can use `cancel_query` for pending or leased requests.
+Approved rows are available for up to ten minutes, including on retries.
 
 ## Native control
 
 Only the inherited stream accepts commands. The native peer is in-process in
-tests. Send one JSON object `{ owner, input }` per line (up to 1 MiB). Each
+tests. Send one JSON object per line (up to 1 MiB) with `owner`, `input` and
+`ownerLease` (omit the lease only for the initial `attach`). Each
 `owner` must match `launch` exactly. Read one reply per line, in order. A
 rejected command returns `null`. An oversized line closes the channel.
 
-Send `attach` once with the complete directory and the exact list from
+Send `attach` only after loading the complete directory. Include the exact list from
 `operations()` in order. Check the echoed owner and operations. No session or
 other command is admitted until reconciliation commits. One native owner
-covers all profiles. Renew before the 30-second deadline. Expiry fences
-the owner permanently. Close the channel and start a fresh child to recover.
-A new owner can reclaim a review lease after revalidation. Executing attempts
-stay reserved until settlement or expiry.
+covers all profiles. Echo the returned `ownerLease` on every command.
+Renew before the 30-second deadline. If the lease expires during sleep, the
+same owner can repeat `attach` with its last lease and the full directory.
+This preserves live sessions and issues a new lease. Discard commands from
+the previous lease. On loss of the stream, start a new child with fresh sessions.
+After revalidation only review leases can be reclaimed. Executing attempts stay
+reserved until settlement or expiry.
 
 Each profile supplies only `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units). IDs must be unique. The native
-host owns the opaque revision. Change it on every destination change, including
+host must preserve both ID and revision across launches and child restarts.
+An omitted profile loses its grants. Change the revision on every destination change, including
 host, port, user, database, role, TLS, CA and future before-connect commands.
 Keep it on rename and reorder. Serialize directory changes on the stream.
 
 | `input.command` | Other input fields | Reply |
 | --- | --- | --- |
-| `attach` | `profiles`, `operations` | `owner`, `operations`, `deadline` (epoch ms) |
+| `attach` | `profiles`, `operations` | `owner`, `ownerLease`, `operations`, `deadline` (epoch ms) |
 | `heartbeat` | None | `deadline` |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
-| `grants` | None | `grants` with registration, profile, revision, generation and flags |
+| `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `claim` | `profileId`, `destinationRevision` | `requestId`, `leaseId`, `leaseExpiresAt`, `generation` or `null` |
 
+Poll `grants` for permission prompts and profiles to open. Read up to 256 grants at a time. Pass `next` as `after` until omitted.
+Start each refresh from the first page to pick up concurrent changes.
 A generation groups one registration's requests for the same installation,
 profile and revision. Ask once when `allowed` is 0. Only that prompt accepts
-an answer. When `allowed` and `pending` are both 1 the native host can open the
+an answer. Declining rejects this group. A new proposal may ask again.
+When `allowed` and `pending` are both 1 the native host can open the
 profile on demand, even after relaunch. No foreground selection is required.
 Roster inactivity, disconnect and registration renewal preserve grants.
 
 Withdrawal, deletion or a changed revision rejects unsent work and invalidates
-the cached schema. A sent attempt can still settle for history. Agent reads,
+the cached schema. `policy_json.targetRejection` keeps the cause of an access
+refusal for local history. Agents get the same refusal for all targets.
+A sent attempt can still settle for history. Agent reads,
 polls and retries check the original generation at transport handoff. A new
 grant never restores access to old results. Revoking a registration withdraws
-all its grants in the same transaction before closing its streams.
+all its grants in the same transaction before closing its streams. The
+transport-only fixture in `transports.test.ts` uses `AccessRegistry` without
+this queue transaction. Its revocation rules do not apply to `startAppService`.
 
 ## Access administration
 
-These commands use the same envelope and owner.
+These commands use the same envelope and owner. Keep a pending revocation
+or withdrawal until acknowledged. A `null` reply never confirms removal.
+After a lapse, reattach and retry the revocation by registration ID or check
+`grants` and retry withdrawal only for the original generation.
 
 | `command` | Other fields | Reply |
 | --- | --- | --- |

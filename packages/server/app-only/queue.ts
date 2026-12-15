@@ -59,25 +59,28 @@ export function migrateTargets({ db }: StoreContext) {
 
 const unavailable = { reason: "Database unavailable." };
 
-function reject(ctx: StoreContext, id: string, fromState: string) {
+type Retirement = "withdraw" | "decline" | "revoke" | "reconcile";
+
+function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirement | "unmatched") {
   const change = ctx.db
     .prepare(`UPDATE requests SET state = 'rejected', decided_at = ?,
-    result_json = ?, lease_id = NULL, lease_expires_at = NULL
+    result_json = ?, lease_id = NULL, lease_expires_at = NULL,
+    policy_json = json_set(coalesce(policy_json,'{}'), '$.targetRejection', ?)
     WHERE id = ? AND state IN ('pending','leased')`)
-    .run(ctx.now(), JSON.stringify(unavailable), id);
+    .run(ctx.now(), JSON.stringify(unavailable), cause, id);
   if (!change.changes) throw new Error();
   logAudit(ctx, { requestId: id, event: "rejected", fromState, toState: "rejected" });
   notifyDecision(ctx);
 }
 
 // Always in the transaction removing authority. Executing work may still settle for history.
-export function invalidate(ctx: StoreContext) {
+export function invalidate(ctx: StoreContext, cause: Retirement) {
   ctx.db.exec("DELETE FROM db_schema");
   const stale = ctx.db
     .prepare(`SELECT id, state FROM requests r WHERE state IN ('pending','leased')
     AND NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id)`)
     .all() as { id: string; state: string }[];
-  for (const row of stale) reject(ctx, row.id, row.state);
+  for (const row of stale) reject(ctx, row.id, row.state, cause);
   notifyDecision(ctx);
 }
 
@@ -87,7 +90,7 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
   for (const p of profiles)
     add.run(installationId, p.profileId, p.destinationRevision, p.name, profileScope(p));
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
-  invalidate(ctx);
+  invalidate(ctx, "reconcile");
 }
 
 // Do not let a future submission revive a prompt after its last ticket goes away.
@@ -99,14 +102,21 @@ function discardEmptyPrompts(ctx: StoreContext) {
     .run(ctx.now());
 }
 
-export function listGrants(ctx: StoreContext) {
+export function listGrants(ctx: StoreContext, after = "") {
   discardEmptyPrompts(ctx);
-  return ctx.db
+  // Two fully escaped 200-unit strings per row still fit the 1 MiB control frame.
+  const limit = 256;
+  const grants = ctx.db
     .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
     destination_revision AS destinationRevision, generation, allowed,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state = 'pending') AS pending FROM current_grants`)
-    .all();
+    WHERE state = 'pending') AS pending FROM current_grants
+    WHERE generation > ? ORDER BY generation LIMIT ?`)
+    .all(after, limit + 1) as { generation: string }[];
+  return {
+    grants: grants.slice(0, limit),
+    next: grants.length > limit ? grants[limit - 1].generation : undefined,
+  };
 }
 
 export function decide(
@@ -120,7 +130,7 @@ export function decide(
       .prepare("DELETE FROM grants WHERE generation = ? AND allowed = ?")
       .run(generation, Number(decision === "withdraw"));
     if (!deleted.changes) return null;
-    invalidate(ctx);
+    invalidate(ctx, decision);
     return {};
   }
   const released = ctx.db
@@ -284,7 +294,7 @@ export function submitTargeted(
         generation,
       );
     if (!stamped.changes || !bound.changes || !ready()) throw new Error();
-    if (!match) reject(ctx, request.id, "pending");
+    if (!match) reject(ctx, request.id, "pending", "unmatched");
     // Every new submission returns the reservation, even when already declined.
     return { request: { ...request, connection: scope }, created };
   });

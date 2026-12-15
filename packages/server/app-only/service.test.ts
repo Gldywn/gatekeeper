@@ -68,9 +68,12 @@ async function start(
   sweep.mockRestore();
   listen.mockRestore();
   const replies = lines(config.peer);
-  async function send(input: unknown, owner = config.launch) {
-    config.peer.write(`${JSON.stringify({ input, owner })}\n`);
-    return JSON.parse((await replies.next()).value!);
+  let lease: string | undefined;
+  async function send(input: unknown, owner = config.launch, ownerLease = lease) {
+    config.peer.write(`${JSON.stringify({ input, owner, ownerLease })}\n`);
+    const reply = JSON.parse((await replies.next()).value!);
+    if (reply?.ownerLease) lease = reply.ownerLease;
+    return reply;
   }
   const operations = supported(!!testHttps);
   if (profiles)
@@ -217,6 +220,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         terminal: { status: "rejected", reason: "Database unavailable." },
       });
       expect(await call(client, propose, input)).toEqual(rejected);
+      expect(get(app.ctx, ticket.requestId)?.policy).toMatchObject({
+        targetRejection: target === billing.name ? "decline" : "unmatched",
+      });
     }
     expect(app.ctx.db.prepare("SELECT id FROM requests WHERE connection IS NULL").all()).toEqual(
       [],
@@ -295,6 +301,39 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  it("pages a grant inventory larger than the native line limit", async () => {
+    const profiles = Array.from({ length: 225 }, (_, i) => ({
+      name: String(i),
+      profileId: String(i).padStart(200, "\u0001"),
+      destinationRevision: "\u0002".repeat(200),
+    }));
+    const app = await start(root(), undefined, profiles);
+    const add = app.ctx.db.prepare("INSERT INTO grants VALUES (?, ?, ?, ?, ?, 1)");
+    const expected = [];
+    for (let i = 0; i < 2; i++) {
+      const { registrationId } = app.accesses.register("relay");
+      for (const profile of profiles) {
+        const generation = randomUUID();
+        expected.push(generation);
+        add.run(
+          installationId,
+          registrationId,
+          profile.profileId,
+          profile.destinationRevision,
+          generation,
+        );
+      }
+    }
+    const seen = [];
+    let after: string | undefined;
+    do {
+      const page = await app.send({ command: "grants", after });
+      for (const grant of page.grants) seen.push(grant.generation);
+      after = page.next;
+    } while (after && seen.length <= expected.length);
+    expect(seen).toEqual(expected.sort());
+  });
+
   it("requires the live native owner and a complete directory before admission", async () => {
     const app = await start(root(), undefined, null);
     const { send, launch, sessions, ctx } = app;
@@ -314,11 +353,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await send({ ...attach, profiles: [{ ...billing, ...bad }] })).toBeNull();
     for (const key of Object.keys(launch))
       expect(await send(attach, { ...launch, [key]: randomUUID() })).toBeNull();
-    const { deadline } = await send(attach);
+    const { deadline, ownerLease } = await send(attach);
     expect(await send(attach)).toBeNull();
     const { client } = await connect(app, access.secret);
     await client.callTool(label);
-    await call(client, propose, proposal);
+    const original = await call(client, propose, proposal);
     const [{ generation }] = await app.grants();
     const allow = { command: "decide", decision: "allow", generation };
     for (const key of Object.keys(launch))
@@ -329,11 +368,25 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(extended.deadline).toBeGreaterThan(deadline);
     clock.mockReturnValue(extended.deadline);
     expect(await send(heartbeat)).toBeNull();
+    const revoke = { command: "revoke", registrationId: access.registrationId };
+    expect(await send(revoke)).toBeNull();
     clock.mockReturnValue(deadline);
     expect(await send(allow)).toBeNull();
-    expect(await send(attach)).toBeNull();
     expect(open()).toBeUndefined();
     expect((await client.callTool({ name: propose, arguments: proposal })).isError).toBe(true);
+    clock.mockReturnValue(extended.deadline + 120_000);
+    const resumed = await send(attach);
+    expect(resumed.ownerLease).not.toBe(ownerLease);
+    expect(await send(allow, launch, ownerLease)).toBeNull();
+    expect(await send(allow)).toEqual({});
+    expect(await call(client, propose, proposal)).toEqual(original);
+    expect((await app.claim(billing)).requestId).toBe(original.requestId);
+    expect(await send(revoke, launch, ownerLease)).toBeNull();
+    expect(await send(revoke)).toEqual({});
+    expect(await app.grants()).toEqual([]);
+    await app.close();
+    const next = await start(app.stateDir, undefined, [billing]);
+    expect(get(next.ctx, original.requestId)?.policy).toMatchObject({ targetRejection: "revoke" });
   });
 
   it("shares one prompt across sessions, isolates grants and revokes an entire access after EOF", async () => {
