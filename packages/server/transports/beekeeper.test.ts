@@ -5,13 +5,13 @@ import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { request, Server } from "node:http";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { BROKER_HOST, SWEEP_INTERVAL_MS } from "../src/config.js";
 import { RequestStore } from "../src/store.js";
 import { SERVER_IDENTITY } from "../src/version.js";
 import { startBeekeeper } from "./beekeeper.js";
-import { listenPrivate } from "./private.js";
+import * as channel from "./private.js";
 import { MAX_INPUT } from "./protocol.js";
 
 const windows = process.platform === "win32";
@@ -20,6 +20,7 @@ let path: string;
 let url: string;
 let token: string;
 let service: Awaited<ReturnType<typeof startBeekeeper>> | undefined;
+let inspect: string;
 
 beforeAll(() => {
   if (!windows) return;
@@ -31,6 +32,13 @@ beforeAll(() => {
     "csc.exe",
   );
   execFileSync(csc, ["/nologo", "pipe.cs"], { cwd: import.meta.dirname, windowsHide: true });
+  const build = mkdtempSync(join(tmpdir(), "gk-pipe-"));
+  inspect = join(build, "inspect.exe");
+  execFileSync(csc, ["/nologo", `/out:${inspect}`, "pipe.test.cs"], {
+    cwd: import.meta.dirname,
+    windowsHide: true,
+  });
+  return () => rmSync(build, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
@@ -75,8 +83,9 @@ it("keeps the broker and cleanup running with no relay or plugin and reports the
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const sweep = vi.spyOn(RequestStore.prototype, "sweep");
   service = await startBeekeeper(path);
-  await expect(listenPrivate(path, async () => {})).rejects.toThrow();
-  if (!windows) expect(statSync(path).mode & 0o777).toBe(0o600);
+  await expect(channel.listenPrivate(path, async () => {})).rejects.toThrow();
+  if (windows) execFileSync(inspect, [basename(path)], { windowsHide: true });
+  else expect(statSync(path).mode & 0o777).toBe(0o600);
   const cancelled = createConnection(path);
   await once(cancelled, "connect");
   cancelled.destroy();
@@ -95,11 +104,21 @@ it("keeps the broker and cleanup running with no relay or plugin and reports the
     idle.on("error", () => {}).on("close", () => resolve()),
   );
   await service.close();
+  expect(await service.closed).toEqual({ listenerLost: false });
   await closed;
   await expect(fetch(`${url}/pair/status`)).rejects.toThrow();
   await expect(probe("\n")).rejects.toThrow();
   vi.advanceTimersByTime(SWEEP_INTERVAL_MS);
   expect(sweep).toHaveBeenCalledTimes(2);
+});
+
+it("reports a lost listener after releasing the broker", async () => {
+  const close = vi.fn(async () => {});
+  vi.spyOn(channel, "listenPrivate").mockResolvedValueOnce({ close, closed: Promise.resolve() });
+  service = await startBeekeeper(path);
+  expect(await service.closed).toEqual({ listenerLost: true });
+  expect(close).toHaveBeenCalledOnce();
+  await expect(fetch(`${url}/pair/status`)).rejects.toThrow();
 });
 
 it("never opens a relay channel without the broker or takes a development socket", async () => {

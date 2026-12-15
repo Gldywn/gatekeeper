@@ -36,8 +36,12 @@ export async function startBeekeeper(path: string) {
       return closing;
     }
     // A lost pipe helper leaves no way for a relay to reach this broker.
-    void listener.closed.then(close);
-    return { close };
+    const closed = listener.closed.then(async () => {
+      const listenerLost = !closing;
+      await close();
+      return { listenerLost };
+    });
+    return { close, closed };
   } catch (error) {
     await shutdown();
     throw error;

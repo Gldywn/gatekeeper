@@ -68,7 +68,11 @@ async function namedPipe(path: string, accept: (socket: Socket) => void) {
   // libuv uses the default pipe descriptor. Windows grants read access to Everyone
   // under that descriptor, so the helper sets the ACL when it creates both ends.
   const exe = fileURLToPath(new URL("./pipe.exe", import.meta.url));
-  const child = spawn(exe, [id], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(exe, [id], {
+    env: { SystemRoot: process.env.SystemRoot },
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const stop = () => child.kill();
   const input = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
