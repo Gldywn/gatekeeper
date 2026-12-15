@@ -1,0 +1,222 @@
+import { toUSVString } from "node:util";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { MAX_WAIT_MS, POLL_MS } from "../src/config.js";
+import { responseSignal } from "../src/mcp.js";
+import { classifyRisk } from "../src/policy.js";
+import { toTicket } from "../src/service.js";
+import { OPEN_STATES, queueTransaction, type StoreContext } from "../src/store/db.js";
+import { cancel, getForSession, settleQueue } from "../src/store/requests.js";
+import { getSession, setSessionLabel, upsertSession } from "../src/store/sessions.js";
+import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
+import { type Profile, pollSession, submitTargeted } from "./queue.js";
+
+export const instructions =
+  "Call set_session_label to describe your task in a few words. " +
+  "Use submit_targeted_query with the exact saved database name. If the name is missing or the database is unavailable, ask the user. Never guess. " +
+  "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
+  "If a reply is lost, ask the user to check the Audit Trail before proposing the query again.";
+
+// SQLite text must round-trip exactly, including on an idempotent retry.
+function exact(value: string) {
+  return !value.includes("\0") && toUSVString(value) === value;
+}
+
+const request_id = z.string().min(1).refine(exact);
+const wait_ms = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_WAIT_MS)
+  .optional()
+  .describe(`Milliseconds to wait, up to ${MAX_WAIT_MS}. Omit for an immediate answer.`);
+
+function fail(text: string) {
+  return { isError: true, content: [{ type: "text" as const, text }] };
+}
+
+function waitForDecision(ctx: StoreContext, ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    signal.throwIfAborted();
+    const wake = () => {
+      clearTimeout(timer);
+      ctx.waiters.delete(wake);
+      signal.removeEventListener("abort", wake);
+      resolve();
+    };
+    const timer = setTimeout(wake, ms);
+    ctx.waiters.add(wake);
+    signal.addEventListener("abort", wake);
+  });
+}
+
+async function wait(
+  ctx: StoreContext,
+  sessionId: string,
+  signal: AbortSignal,
+  ms: number,
+  id?: string,
+) {
+  const deadline = performance.now() + ms;
+  const wallDeadline = Date.now() + ms;
+  const response = responseSignal.getStore();
+  if (response) signal = AbortSignal.any([signal, response]);
+  // Recheck only the open tickets, never their payloads or the session history.
+  const statement = ctx.db
+    .prepare(`SELECT id FROM requests WHERE session_id = ? AND state IN ${OPEN_STATES}
+      AND (state != 'pending' OR expires_at >= ?)`)
+    .pluck();
+  const open = () => new Set(statement.all(sessionId, ctx.now()));
+  let current = open();
+  const initial = id ? [id] : [...current];
+  while (initial.length) {
+    const remaining = Math.min(deadline - performance.now(), wallDeadline - Date.now());
+    if (remaining <= 0 || initial.some((key) => !current.has(key))) return;
+    await waitForDecision(ctx, Math.min(remaining, POLL_MS), signal);
+    signal.throwIfAborted();
+    current = open();
+  }
+}
+
+export function registerTools(
+  server: McpServer,
+  ctx: StoreContext,
+  profiles: readonly Profile[],
+  sessionId: string,
+  registrationId: string,
+  authorized: () => boolean,
+) {
+  let waits = 0;
+  async function call(
+    action: () => object | string,
+    signal?: AbortSignal,
+    ms?: number,
+    id?: string,
+  ) {
+    try {
+      if (!authorized()) return fail("Session unavailable.");
+      upsertSession(ctx, { sessionId });
+      if (signal) {
+        // A session only needs one outstanding wait per open slot. Extra
+        // calls still get a checkpoint without adding recurring reads.
+        if (ms && waits < ctx.maxPending) {
+          waits++;
+          try {
+            await wait(ctx, sessionId, signal, ms, id);
+          } finally {
+            waits--;
+          }
+        }
+        signal.throwIfAborted();
+        if (!authorized()) return fail("Session unavailable.");
+        // A read or cancellation can arrive before the first sweep after sleep.
+        queueTransaction(ctx, () => settleQueue(ctx));
+      }
+      const result = action();
+      if (typeof result === "string") return fail(result);
+      // Dense rows must fit in the relay's frame even after JSON-RPC escaping.
+      return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
+    } catch (error) {
+      if (error instanceof StoreError) {
+        if (error.code === "QUEUE_FULL") return fail("This session already has 32 open queries.");
+        if (error.code === "IDEMPOTENCY_MISMATCH")
+          return fail("This idempotency_key was already used for a different query.");
+        if (error.code === "INVALID_STATE") return fail("This query cannot be cancelled.");
+      } else if (!signal?.aborted && !responseSignal.getStore()?.aborted) {
+        console.error("[gatekeeper] tool call failed");
+      }
+      return fail("Request unavailable.");
+    }
+  }
+  // toTicket includes the cutoff millisecond. Access ends at ten minutes.
+  const ticket = (request: GatekeeperRequest) => toTicket(request, ctx.now() - ctx.resultTtl + 1);
+  server.registerTool(
+    "set_session_label",
+    {
+      description: "Label this session. Leave out personal data, secrets and connection details.",
+      inputSchema: { label: z.string().trim().min(1).max(200).refine(exact) },
+    },
+    ({ label }) =>
+      call(() => {
+        setSessionLabel(ctx, sessionId, label);
+        return { ok: true };
+      }),
+  );
+  server.registerTool(
+    "submit_targeted_query",
+    {
+      description:
+        "Propose one SQL statement for approval. Returns a requestId immediately. Pass it as request_id to get_query_result or cancel_query.",
+      inputSchema: z
+        .object({
+          target: z
+            .string()
+            .min(1)
+            .max(200)
+            .refine((value) => exact(value) && !!value.trim())
+            .describe("The exact saved database name. Leave out connection details and secrets."),
+          sql: z.string().max(100_000).refine(exact),
+          intent: z
+            .string()
+            .max(2000)
+            .refine(exact)
+            .optional()
+            .describe("State the goal in one short sentence. Leave out personal data and secrets."),
+          idempotency_key: z
+            .string()
+            .min(1)
+            .max(200)
+            .refine(exact)
+            .optional()
+            .describe(
+              "Reuse this key to retrieve the same request within this session. After a reconnect, ask the user to check the Audit Trail before submitting again.",
+            ),
+        })
+        .strict(),
+    },
+    ({ target, sql, intent, idempotency_key }) =>
+      call(() => {
+        if (!getSession(ctx, sessionId)?.sessionLabel)
+          return "Set a session label with set_session_label before proposing a query.";
+        const risk = classifyRisk(sql);
+        if (!risk.ok) return "Provide one SQL statement.";
+        return ticket(
+          submitTargeted(ctx, registrationId, profiles, {
+            sessionId,
+            target,
+            sql,
+            intent,
+            idempotencyKey: idempotency_key,
+            policy: risk,
+          }),
+        );
+      }),
+  );
+  server.registerTool(
+    "poll_results",
+    {
+      description:
+        "Check all open queries and up to 200 recent decisions in this session. If truncated, use get_query_result for older requests.",
+      inputSchema: { wait_ms },
+    },
+    ({ wait_ms }, { signal }) => call(() => pollSession(ctx, sessionId), signal, wait_ms),
+  );
+  server.registerTool(
+    "get_query_result",
+    {
+      description:
+        "Read a submitted query by request_id. Approved rows are available for 10 minutes.",
+      inputSchema: { request_id, wait_ms },
+    },
+    ({ request_id, wait_ms }, { signal }) =>
+      call(() => ticket(getForSession(ctx, request_id, sessionId)), signal, wait_ms, request_id),
+  );
+  server.registerTool(
+    "cancel_query",
+    {
+      description: "Withdraw a pending or leased query you submitted.",
+      inputSchema: { request_id },
+    },
+    ({ request_id }, { signal }) => call(() => ticket(cancel(ctx, request_id, sessionId)), signal),
+  );
+}

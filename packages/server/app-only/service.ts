@@ -5,22 +5,18 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
-import { z } from "zod";
 import * as config from "../src/config.js";
 import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { sweep } from "../src/store/requests.js";
-import {
-  heartbeatSession,
-  markSessionLeft,
-  setSessionLabel,
-  upsertSession,
-} from "../src/store/sessions.js";
+import { heartbeatSession, markSessionLeft, upsertSession } from "../src/store/sessions.js";
 import { AccessRegistry } from "./access.js";
 import { serveAdmin } from "./admin.js";
 import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
+import { migrateTargets, type Profile } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
+import { instructions, registerTools } from "./tools.js";
 
 const controls = new WeakSet<Duplex>();
 
@@ -43,14 +39,11 @@ function databasePath(dir: string) {
   return path;
 }
 
-function appSessions(ctx: StoreContext, version: string) {
+function appSessions(ctx: StoreContext, version: string, profiles: readonly Profile[]) {
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((active, registrationId) => {
     const sessionId = `sess_${randomUUID()}`;
-    const server = new McpServer(
-      { name: "gatekeeper-app", version },
-      { instructions: "Call set_session_label to describe your task in a few words." },
-    );
+    const server = new McpServer({ name: "gatekeeper-app", version }, { instructions });
     const authorized = () => sessions.registrationFor(sessionId) === registrationId && active();
     server.server.oninitialized = () => {
       const client = server.server.getClientVersion();
@@ -70,23 +63,13 @@ function appSessions(ctx: StoreContext, version: string) {
         console.error("[gatekeeper] session heartbeat failed");
       }
     };
-    server.registerTool(
-      "set_session_label",
-      {
-        description: "Label this session. Leave out personal data, secrets and connection details.",
-        inputSchema: { label: z.string().trim().min(1).max(200) },
-      },
-      async ({ label }) => {
-        if (present.has(sessionId) && authorized()) {
-          try {
-            setSessionLabel(ctx, sessionId, label);
-            return { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] };
-          } catch {
-            console.error("[gatekeeper] session label failed");
-          }
-        }
-        return { isError: true, content: [{ type: "text", text: "Session unavailable." }] };
-      },
+    registerTools(
+      server,
+      ctx,
+      profiles,
+      sessionId,
+      registrationId,
+      () => present.has(sessionId) && authorized(),
     );
     return { server, sessionId };
   });
@@ -116,6 +99,7 @@ export async function startAppService(options: {
   version: string;
   control: Duplex;
   testHttps?: typeof listenHttp;
+  testProfiles?: readonly Profile[];
 }) {
   const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
@@ -202,6 +186,7 @@ export async function startAppService(options: {
     const accesses = queueTransaction(store, () => {
       store.db.pragma(`busy_timeout = ${timeout}`);
       migrate(store.db);
+      migrateTargets(store);
       const registry = new AccessRegistry(store.db);
       // Only history needs attribution after a restart.
       store.db.exec(
@@ -212,7 +197,7 @@ export async function startAppService(options: {
       return registry;
     });
 
-    app = appSessions(store, version);
+    app = appSessions(store, version, options.testProfiles ?? []);
     const { sessions, resume } = app;
     // HTTPS authenticates each request and can refresh its proof without reconnecting.
     unsubscribe = accesses.onChange(
