@@ -47,7 +47,7 @@ Elsewhere, or if that finds nothing, ask the human (Help > About in the app). If
 
 There is no service to install and nothing to start by hand. `npx` fetches and caches the server on first launch, and the agent's MCP client starts it when a session opens and stops it when the session ends.
 
-Look for an existing entry first, in every scope the client reads (for a JSON file, the human looks). If there is one, do not change it: it may pin a version on purpose. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. Otherwise go to step 3.
+Look for an existing entry first, in every scope the client reads (for a JSON file, the human looks). If there is one, do not change it. Note its scope and its command for the handoff (the executable and the package with its pin, never its environment or credentials). If it does not run `@gldywn/gatekeeper-mcp-server`, is disabled, or sits only in this project while the human wants Gatekeeper everywhere, ask them what to do. Do the same if you cannot tell where it is defined. If the existing `npx` entry lacks `--allow-scripts=better-sqlite3`, ask the human in the handoff to add it before the package name and keep any version pin. Then go to step 3.
 
 For new `npx` entries, keep `--allow-scripts=better-sqlite3` before the package name. npm 12 needs it to build the SQLite driver. Older npm versions may warn that they don't recognize the flag. You can ignore that warning.
 
