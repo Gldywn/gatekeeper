@@ -2,10 +2,11 @@ import { once } from "node:events";
 import { chmodSync, lstatSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, isAbsolute } from "node:path";
+import type { Readable } from "node:stream";
 import { MAX_INPUT } from "./protocol.js";
 import { MAX_SESSIONS_PER_TRANSPORT } from "./sessions.js";
 
-export async function* lines(socket: Socket) {
+export async function* lines(socket: Readable) {
   let buffer: Buffer | undefined;
   let length = 0;
   for await (const chunk of socket) {

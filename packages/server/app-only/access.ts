@@ -26,6 +26,12 @@ export class AccessRegistry {
     return { registrationId, secret };
   }
 
+  list() {
+    return this.db
+      .prepare("SELECT id AS registrationId, channel FROM registrations ORDER BY rowid")
+      .all();
+  }
+
   renew(registrationId: string) {
     const secret = randomBytes(32).toString("base64url");
     if (

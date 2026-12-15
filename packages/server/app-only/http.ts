@@ -3,12 +3,12 @@ import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializedNotification, isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
 import { BROKER_HOST } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
 import type { AccessRegistry } from "./access.js";
-import type { issueIdentity } from "./identity.js";
 import { MAX_INPUT, supported } from "./protocol.js";
 import type { ServiceSessions } from "./sessions.js";
 
@@ -26,7 +26,7 @@ async function message(req: IncomingMessage): Promise<unknown> {
 export async function listenHttp(
   service: ServiceSessions,
   accesses: AccessRegistry,
-  { cert, key }: Awaited<ReturnType<typeof issueIdentity>>,
+  { cert, key }: { cert: string | Buffer; key: string | Buffer },
 ) {
   function open(registrationId: string) {
     const id = randomUUID();
@@ -51,6 +51,12 @@ export async function listenHttp(
       if (!res.headersSent) res.writeHead(500);
       res.end();
     });
+  });
+  // closeAllConnections misses sockets still negotiating TLS.
+  const sockets = new Set<Duplex>();
+  listener.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
   });
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const reject = (status: number) => res.writeHead(status).end();
@@ -142,7 +148,7 @@ export async function listenHttp(
       const closed = once(listener, "close");
       listener.close();
       for (const session of sessions.values()) session.close();
-      listener.closeAllConnections();
+      for (const socket of sockets) socket.destroy();
       await closed;
     },
   };

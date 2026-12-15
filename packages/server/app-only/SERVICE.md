@@ -19,7 +19,23 @@ Each stream gets a new MCP session. The only tool is `set_session_label`.
 A restart preserves registrations and drops unreferenced sessions. Sessions
 referenced by history keep their attribution and cannot reconnect.
 
-`service.test.ts` supplies the native peer in process. The returned context,
-registry and sessions are internal to the service. No control commands are
-exposed yet. The separate `transports.test.ts` harness still exercises HTTP and
-relay behavior with the original test runtime.
+Only the inherited stream accepts administration commands. Send one JSON object
+per line (up to 1 MiB) and read one reply per line, in order. A rejected command
+returns `null`. An oversized line closes the channel. The host gets no database
+handle or registry.
+
+| `command` | Other fields | Reply |
+| --- | --- | --- |
+| `register` | `channel` (`relay` or `https`) | `registrationId`, `secret` |
+| `list` | None | `accesses` with each `registrationId` and `channel` |
+| `renew` | `registrationId` | `secret` |
+| `revoke` | `registrationId` | `{}` even if already absent |
+| `setIdentity` | `cert`, `key` (PEM) | `url` |
+
+Only a digest survives issuance or renewal. Renewal keeps the ID and disconnects
+relay streams. HTTPS sessions require the new secret on the next request.
+Revocation closes every session for that ID. A new registration gets a new ID.
+
+Only tests supply `testHttps` to enable `setIdentity`. The certificate must
+match the loopback IP and private key. A repeat returns the same URL. A different
+certificate requires a restart. No trust store changes are needed.

@@ -16,6 +16,8 @@ import {
   upsertSession,
 } from "../src/store/sessions.js";
 import { AccessRegistry } from "./access.js";
+import { serveAdmin } from "./admin.js";
+import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
@@ -113,6 +115,7 @@ export async function startAppService(options: {
   key: KeyObject;
   version: string;
   control: Duplex;
+  testHttps?: typeof listenHttp;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
@@ -120,6 +123,7 @@ export async function startAppService(options: {
   controls.add(control);
   let ctx: StoreContext | undefined;
   let listener: Awaited<ReturnType<typeof listenSocket>> | undefined;
+  let admin: Promise<void> | undefined;
   let app: ReturnType<typeof appSessions> | undefined;
   let timer: NodeJS.Timeout | undefined;
   let unsubscribe: (() => void) | undefined;
@@ -139,6 +143,7 @@ export async function startAppService(options: {
     try {
       const results = await Promise.allSettled([
         closed,
+        admin,
         listener?.close(),
         app?.sessions.disconnect(),
       ]);
@@ -161,7 +166,6 @@ export async function startAppService(options: {
   control.once("end", disconnected);
   control.once("finish", disconnected);
   control.once("close", disconnected);
-  control.resume();
   try {
     if (!control.readable || !control.writable) throw new Error("Channel closed.");
     if (
@@ -217,9 +221,11 @@ export async function startAppService(options: {
     const socketPath = join(socketDir, "relay.sock");
     listener = await listenSocket(sessions, socketPath, accesses, key);
     if (lost || !control.readable || !control.writable) throw new Error("Channel closed.");
+    admin = serveAdmin(control, sessions, accesses, options.testHttps);
+    void admin.catch(disconnected);
     process.on("SIGCONT", resume);
     timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();
-    return { ctx: store, accesses, sessions, socketPath, close };
+    return { socketPath, close };
   } catch (error) {
     await close();
     throw error;
