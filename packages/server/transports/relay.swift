@@ -1,24 +1,28 @@
+import CryptoKit
 import Darwin
 import Foundation
 
 private typealias Message = [String: Any]
 private let unavailable = "Gatekeeper is unavailable."
+private let denied = "Gatekeeper denied access. Ask the user to connect this agent again."
 private let interrupted = "The connection was lost. The query may have run. Ask the user to check the Audit Trail before submitting it again."
 private let incompatible = "This Gatekeeper version is not compatible. Update Gatekeeper, then reconnect."
 
-private func connectPrivate(_ path: String) -> Int32 {
+private func connectPrivate(_ path: String) -> (Int32, pid_t)? {
     var address = sockaddr_un()
     let bytes = Array(path.utf8) + [0]
     var dir = stat()
+    var file = stat()
     guard path.hasPrefix("/"), lstat((path as NSString).deletingLastPathComponent, &dir) == 0,
           dir.st_uid == getuid(), dir.st_mode & S_IFMT == S_IFDIR,
-          dir.st_mode & 0o077 == 0 else { return -1 }
-    guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return -1 }
+          dir.st_mode & 0o077 == 0, lstat(path, &file) == 0, file.st_uid == getuid(),
+          file.st_mode & S_IFMT == S_IFSOCK, file.st_mode & 0o077 == 0 else { return nil }
+    guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return nil }
     address.sun_family = sa_family_t(AF_UNIX)
     address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
     withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { return -1 }
+    guard fd >= 0 else { return nil }
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
     let size = socklen_t(MemoryLayout<timeval>.size)
     let connected = withUnsafePointer(to: &address) { ptr in
@@ -26,11 +30,17 @@ private func connectPrivate(_ path: String) -> Int32 {
             connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
         }
     }
-    guard connected == 0, setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, size) == 0 else {
+    var uid = uid_t()
+    var gid = gid_t()
+    var pid = pid_t()
+    var length = socklen_t(MemoryLayout<pid_t>.size)
+    guard connected == 0, getpeereid(fd, &uid, &gid) == 0, uid == getuid(),
+          getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0, pid > 0,
+          setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, size) == 0 else {
         close(fd)
-        return -1
+        return nil
     }
-    return fd
+    return (fd, pid)
 }
 
 private func sendLine(_ fd: Int32, _ line: Data) -> Bool {
@@ -91,7 +101,15 @@ private func preserves(_ original: NSDictionary, in current: NSDictionary) -> Bo
 // Only the handshake survives a connection. After a lost reply we cannot tell
 // whether a proposal was recorded, even if the new session has an empty queue.
 private final class Relay {
-    enum Phase { case offline, hello, starting, ready }
+    enum Phase: Equatable { case offline, verifying(Data), hello, starting, ready }
+    let serviceKey: Curve25519.Signing.PublicKey
+    let secret: Data
+
+    init(serviceKey: Curve25519.Signing.PublicKey, secret: Data) {
+        self.serviceKey = serviceKey
+        self.secret = secret
+    }
+
     var phase = Phase.offline
     var fd: Int32 = -1
     var input = Lines()
@@ -115,9 +133,9 @@ private final class Relay {
         pending.removeAll()
     }
 
-    func reject() -> Never {
-        if capabilities == nil, let id = initialize?.id { fail(id, incompatible) }
-        fputs(incompatible + "\n", stderr)
+    func reject(_ message: String = incompatible) -> Never {
+        if capabilities == nil, let id = initialize?.id { fail(id, message) }
+        fputs(message + "\n", stderr)
         exit(1)
     }
 
@@ -169,7 +187,17 @@ private final class Relay {
     func service(_ line: Data) {
         switch phase {
         case .offline: return
+        case .verifying(let challenge):
+            if line == Data("Unsupported".utf8) { reject() }
+            guard let signature = Data(base64Encoded: line),
+                  serviceKey.isValidSignature(signature, for: challenge) else {
+                disconnect()
+                return
+            }
+            phase = .hello
+            if !sendLine(fd, secret) { disconnect() }
         case .hello:
+            if line == Data("Denied".utf8) { reject(denied) }
             guard line == Data("Gatekeeper/1".utf8), var call = initialize?.message,
                   var params = call["params"] as? Message else { reject() }
             // A newer service could otherwise select a revision the client never accepted.
@@ -213,13 +241,15 @@ private final class Relay {
                 deadline = .infinity
             }
             if phase == .offline && initialize != nil && now >= retryAt {
-                fd = connectPrivate(path)
-                if fd < 0 {
-                    retryAt = now + 0.5
-                } else {
-                    phase = .hello
+                if let (socket, pid) = connectPrivate(path) {
+                    fd = socket
+                    let nonce = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+                    let hello = "Gatekeeper/1 \(version) \(nonce.base64EncodedString())"
+                    phase = .verifying(Data("\(hello) \(pid)".utf8))
                     deadline = min(deadline, now + 5)
-                    if !sendLine(fd, Data("Gatekeeper/1 \(version)".utf8)) { disconnect() }
+                    if !sendLine(fd, Data(hello.utf8)) { disconnect() }
+                } else {
+                    retryAt = now + 0.5
                 }
             }
             var sources = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
@@ -246,8 +276,14 @@ private final class Relay {
 @main
 struct GatekeeperRelay {
     static func main() {
-        guard CommandLine.arguments.count == 2 else { exit(64) }
+        // The test launcher provisions a private pipe. No lookup by path or public ID.
+        let pipe = FileHandle(fileDescriptor: 3)
+        guard CommandLine.arguments.count == 2, let data = try? pipe.readToEnd(),
+              data.count == 75,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: data.prefix(32))
+        else { exit(64) }
+        pipe.closeFile()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        Relay().run(CommandLine.arguments[1], version: version ?? "Unknown")
+        Relay(serviceKey: key, secret: data.suffix(43)).run(CommandLine.arguments[1], version: version ?? "Unknown")
     }
 }

@@ -1,11 +1,13 @@
+import { type KeyObject, sign } from "node:crypto";
 import { once } from "node:events";
-import { lstatSync } from "node:fs";
+import { chmodSync, lstatSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, isAbsolute } from "node:path";
 import { deserializeMessage, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializedNotification, isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { startRuntime } from "../src/runtime.js";
+import type { AccessRegistry } from "./access.js";
 import { MAX_INPUT, supported } from "./protocol.js";
 
 type Runtime = Awaited<ReturnType<typeof startRuntime>>;
@@ -24,14 +26,36 @@ async function* lines(socket: Socket) {
   }
 }
 
-async function serve(runtime: Pick<Runtime, "createSession">, socket: Socket) {
+export function serviceProof(hello: string, key: KeyObject) {
+  // The relay compares the signed PID with the kernel's peer PID on this connection.
+  return sign(null, Buffer.from(`${hello} ${process.pid}`), key).toString("base64");
+}
+
+async function serve(
+  runtime: Pick<Runtime, "createSession">,
+  socket: Socket,
+  accesses: AccessRegistry,
+  key: KeyObject,
+) {
   socket.setTimeout(5000, () => socket.destroy());
   const input = lines(socket);
   const hello = (await input.next()).value;
-  if (!hello || !/^Gatekeeper\/1 [\w.+-]{1,64}$/.test(hello)) {
+  if (!hello || !/^Gatekeeper\/1 [\w.+-]{1,64} [\w+/]{43}=$/.test(hello)) {
     socket.end("Unsupported\n");
     return;
   }
+  socket.write(`${serviceProof(hello, key)}\n`);
+  const secret = (await input.next()).value || undefined;
+  const registrationId = accesses.authenticate("relay", secret);
+  if (socket.destroyed) return;
+  if (!registrationId) {
+    socket.end("Denied\n");
+    return;
+  }
+  const unsubscribe = accesses.onChange((id) => {
+    if (registrationId === id) socket.destroy();
+  });
+  socket.once("close", unsubscribe);
 
   const transport: Transport = {
     async start() {},
@@ -51,6 +75,7 @@ async function serve(runtime: Pick<Runtime, "createSession">, socket: Socket) {
     socket.write("Gatekeeper/1\n");
     let phase: "initialize" | "initialized" | "ready" = "initialize";
     for await (const line of input) {
+      if (socket.destroyed || accesses.authenticate("relay", secret) !== registrationId) return;
       const msg = deserializeMessage(line);
       if (phase === "initialize") {
         if (!supported(msg)) {
@@ -72,7 +97,12 @@ async function serve(runtime: Pick<Runtime, "createSession">, socket: Socket) {
   }
 }
 
-export async function listenSocket(runtime: Pick<Runtime, "createSession">, path: string) {
+export async function listenSocket(
+  runtime: Pick<Runtime, "createSession">,
+  path: string,
+  accesses: AccessRegistry,
+  key: KeyObject,
+) {
   const dir = lstatSync(dirname(path));
   if (
     !isAbsolute(path) ||
@@ -85,7 +115,7 @@ export async function listenSocket(runtime: Pick<Runtime, "createSession">, path
 
   const streams = new Map<Socket, Promise<void>>();
   const listener = createServer((socket) => {
-    const finished = serve(runtime, socket).catch(() => {
+    const finished = serve(runtime, socket, accesses, key).catch(() => {
       socket.destroy();
     });
     streams.set(socket, finished);
@@ -94,6 +124,12 @@ export async function listenSocket(runtime: Pick<Runtime, "createSession">, path
   listener.maxConnections = 128;
   listener.listen(path);
   await once(listener, "listening");
+  try {
+    chmodSync(path, 0o600);
+  } catch (error) {
+    listener.close();
+    throw error;
+  }
   return {
     async close() {
       const closed = once(listener, "close");
