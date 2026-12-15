@@ -15,7 +15,7 @@ export const instructions =
   "Call set_session_label to describe your task in a few words. " +
   "Use submit_targeted_query with the exact saved database name. If the name is missing or the database is unavailable, ask the user. Never guess. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
-  "After a lost reply, check the original session. Never resubmit automatically.";
+  "If a reply is lost, ask the user to check the Audit Trail before proposing the query again.";
 
 // SQLite text must round-trip exactly, including on an idempotent retry.
 function exact(value: string) {
