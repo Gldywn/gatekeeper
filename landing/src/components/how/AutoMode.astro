@@ -7,8 +7,8 @@ import PluginView from "../plugin/PluginView.astro";
 import Row from "./QueueRow.astro";
 
 // One 12 s loop. Positions are the card's left edge; --cw is the card's width.
-const g1 = "calc(34% - var(--cw) / 2)";
-const g2 = "calc(66% - var(--cw) / 2)";
+const g1 = "max(0px, var(--station) - var(--cw) / 2)";
+const g2 = "min(100% - var(--cw), 100% - var(--station) - var(--cw) / 2)";
 const end = "calc(100% - var(--cw))";
 const show = (name: string, from: number, to: number) =>
   `@keyframes ${name}{0%,${from}%{opacity:0}${from + 1.5}%,${to}%{opacity:1}${to + 1.5}%,100%{opacity:0}}`;
@@ -131,15 +131,15 @@ const bolt =
 <style>
   .section-head.c .part-title { max-width: 22ch; }
   .section-head.c .part-title em { display: block; }
-  /* The plugin's armed Auto mode chip, as in the hero's pill. */
-  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--auto-ink); background: var(--auto); }
+  .chip { color: var(--auto); }
   .chip :global(svg) { width: 14px; height: 14px; }
   .chip > span { display: inline-flex; }
 
   .bench { position: relative; }
-  .stage { --cw: 264px; --ya: 96px; --yb: 178px; position: relative; height: 516px; isolation: isolate; }
+  .bench::before { content: ""; position: absolute; inset: -24px -32px 0; background: var(--g-dots); mask-image: radial-gradient(ellipse 54% 40% at 50% 33%, #0009, transparent); }
+  .stage { --cw: 264px; --station: 34%; --ya: 96px; --yb: 178px; position: relative; height: 516px; isolation: isolate; }
   /* The two checks are bands the rows travel across. Each lights up while it works. */
-  .gate { position: absolute; top: 0; bottom: 0; width: 256px; margin-left: -128px; padding: 16px 14px; display: grid; gap: 3px; align-content: start; justify-items: center; text-align: center; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 13%, transparent), transparent); }
+  .gate { position: absolute; top: 0; bottom: 0; width: 256px; margin-left: -128px; padding: 16px 14px; display: grid; gap: 3px; align-content: start; justify-items: center; text-align: center; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 13%, transparent), transparent), var(--g-card); box-shadow: inset 0 0 0 1px var(--g-line), inset 0 1px 0 color-mix(in oklch, var(--auto) 52%, transparent); }
   .gate::after { content: ""; position: absolute; inset: 0; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 26%, transparent), color-mix(in oklch, var(--auto) 6%, transparent)); opacity: 0; animation-play-state: var(--gk-play, running); }
   /* The lanes stop at the Evaluator card and carry on after it, so its contents sit on a clear field. */
   .stage::before, .stage::after { --gap: 128px; content: ""; position: absolute; z-index: -1; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, var(--g-line) calc(66% - var(--gap)), transparent 0 calc(66% + var(--gap)), var(--g-line) 0); }
@@ -147,11 +147,11 @@ const bolt =
   /* The held read's line runs on to the end, like the approved one: it is the same path. */
   .stage::after { top: calc(var(--yb) + 26px); }
   /* Local analysis takes the green of its checks; cyan stays the evaluator's. */
-  .gate.one { left: 34%; background: linear-gradient(180deg, color-mix(in oklch, var(--ok) 10%, transparent), transparent); }
+  .gate.one { left: var(--station); --auto: var(--ok); }
   .gate.one::after { background: linear-gradient(180deg, color-mix(in oklch, var(--ok) 19%, transparent), color-mix(in oklch, var(--ok) 4%, transparent)); }
   .gate.one strong { color: var(--ok); }
   .gate.one::after { animation: lit1 12s linear infinite; }
-  .gate.two { left: 66%; }
+  .gate.two { left: calc(100% - var(--station)); }
   .gate.two::after { animation: lit2 12s linear infinite; }
   .gate strong, .gate span { position: relative; z-index: 1; }
   .gate strong { font-size: 15.5px; font-weight: 600; letter-spacing: -0.015em; color: var(--auto); }
@@ -181,7 +181,7 @@ const bolt =
   .tag { position: absolute; top: 54px; display: grid; font-size: 14px; font-weight: 500; letter-spacing: -0.01em; color: var(--text); white-space: nowrap; }
   .who, .tag.to { display: inline-flex; align-items: center; gap: 9px; }
   /* Six agents, 4 s each, in the amber of Works with: whichever agent proposes, the path is the same. */
-  .who { grid-area: 1 / 1; opacity: 0; animation: who 24s linear infinite; animation-delay: calc(var(--n) * 4s); animation-play-state: var(--gk-play, running); }
+  .who { grid-area: 1 / 1; opacity: 0; animation: who 24s linear infinite; animation-delay: calc(var(--n) * 4s - 2s); animation-play-state: var(--gk-play, running); }
   @keyframes who {
     0% { opacity: 0; translate: 0 4px; }
     1.5%, 15% { opacity: 1; translate: 0 0; }
@@ -274,22 +274,30 @@ const bolt =
   .sw { position: relative; width: 28px; height: 16px; border-radius: 999px; background: color-mix(in oklch, var(--text) 16%, transparent); }
   .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
 
-  @media (max-width: 760px) {
-    .stage { --cw: 196px; height: 268px; }
-    .gate { width: 104px; margin-left: -52px; padding: 12px 6px; }
-    .gate.two { width: 104px; margin-left: -52px; }
-    .stage::before, .stage::after { --gap: 52px; }
-    .gate strong { font-size: 13px; }
-    .gate span { font-size: 11px; }
+  @media (max-width: 990px) {
+    .bench { max-width: 580px; margin-inline: auto; }
+    .bench::before { display: none; }
+    .stage { --cw: clamp(190px, 56%, 254px); --station: 25%; height: 272px; }
+    .gate { width: 46%; margin-left: -23%; padding: 12px 6px; }
+    .held { left: var(--station); }
+    .stage::before, .stage::after { display: none; }
+    .gate strong { font-size: 14px; }
+    .gate span { font-size: 12px; }
     .gate .trust { display: none; }
     .providers { position: static; width: auto; margin: 12px 0 0; padding: 18px 16px; border-radius: 14px; box-shadow: none; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 10%, transparent), transparent); }
     .sc-p { display: block; margin: -6px 0 14px; font-size: 13px; line-height: 1.4; color: var(--muted); }
-    .tag, .tag.to { display: none; }
+    .tag { top: -38px; }
     .scores, .checks { position: static; width: auto; margin: 12px 0 0; padding: 18px 16px; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 10%, transparent), transparent); }
     .checks { margin-top: 24px; background: linear-gradient(180deg, color-mix(in oklch, var(--ok) 9%, transparent), transparent); }
     .checks .sc-h { color: var(--ok); }
     .sc-h { display: block; margin-bottom: 14px; font-size: 14px; font-weight: 600; color: var(--auto); }
     .only { font-size: 1.1rem; }
+  }
+  @media (761px <= width <= 990px) {
+    .bench { margin-top: 84px; }
+  }
+  @media (max-width: 760px) {
+    .tag, .tag.to { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     .gate::after, .held, .num, .ok, .who, .track i { animation: none; }

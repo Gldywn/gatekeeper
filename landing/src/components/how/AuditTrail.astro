@@ -38,7 +38,7 @@ const formats = [
         <li>A period exports as Markdown, CSV or JSON, without result rows.</li>
       </ul>
     </div>
-    <div class="shot">
+    <div class="shot g-frame">
       <AuditView>
         <style is:inline set:html={exportCss}></style>
         <div class="detail export-overlay">
@@ -78,13 +78,13 @@ const formats = [
 <style>
   .part-title { max-width: 18ch; }
   /* Built like the Auto mode chip, in amber: a label for this part, not a section eyebrow. */
-  .chip { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--amber); background: color-mix(in oklch, var(--amber) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--amber) 35%, transparent); }
+  .chip { justify-self: start; color: var(--g-gold); }
   .chip svg { width: 14px; height: 14px; }
   .trail { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 32px clamp(32px, 6vw, 80px); align-items: center; }
   .trail .section-head { margin: 0; }
   .trail ul { margin: 10px 0 0; padding: 0; list-style: none; display: grid; }
   .trail li { padding-block: 14px; border-top: 1px solid var(--g-line); font-size: 16.5px; color: var(--muted); }
-  .shot { min-width: 0; border-radius: 16px; padding: 14px; background: radial-gradient(90% 90% at 100% 0%, color-mix(in oklch, var(--amber) 16%, transparent), transparent 60%), var(--g-canvas); box-shadow: 0 30px 80px oklch(0% 0 0 / 0.35); }
+  .shot { min-width: 0; }
   @media (max-width: 900px) {
     .trail { grid-template-columns: minmax(0, 1fr); }
   }

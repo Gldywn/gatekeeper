@@ -7,9 +7,10 @@ import PluginView from "./plugin/PluginView.astro";
 type Row = Parameters<typeof QueueRow>[0];
 type Case = { kind: string; t: string; row: Row };
 
-const cases: Case[] = [
+const cases: (Case & { icon: string })[] = [
   {
     kind: "An import failed",
+    icon: "M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
     t: "Find the failed jobs before a retry.",
     row: {
       state: "approved",
@@ -22,6 +23,7 @@ const cases: Case[] = [
   },
   {
     kind: "An order question",
+    icon: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
     t: "Check one order's status and contact.",
     row: {
       state: "approved",
@@ -35,6 +37,7 @@ const cases: Case[] = [
   },
   {
     kind: "A product review",
+    icon: "M4 20V10m8 10V4m8 16v-7",
     t: "See how often the new export is used.",
     row: {
       state: "auto",
@@ -47,6 +50,7 @@ const cases: Case[] = [
   },
   {
     kind: "A migration check",
+    icon: "M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4",
     t: "Find orphan rows before the foreign key.",
     row: {
       state: "approved",
@@ -59,6 +63,7 @@ const cases: Case[] = [
   },
   {
     kind: "A payout to reconcile",
+    icon: "M2 9h20L12 3 2 9zm3 3v5m5-5v5m4-5v5m5-5v5M3 20h18",
     t: "Match a bank payout to its transactions.",
     row: {
       state: "auto",
@@ -71,6 +76,7 @@ const cases: Case[] = [
   },
   {
     kind: "A stock recount",
+    icon: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
     t: "Read the correction before it runs.",
     row: {
       state: "pend",
@@ -258,7 +264,7 @@ const moreCss = `${rowCss}
   <div class="cases">
     {cases.map((c) => (
       <article>
-        <span class="kind">{c.kind}</span>
+        <span class="kind"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={c.icon}/></svg>{c.kind}</span>
         <h3>{c.t}</h3>
         <PluginView>
           <style is:inline set:html={rowCss}></style>
@@ -289,27 +295,20 @@ const moreCss = `${rowCss}
 
 <style>
   .headline { max-width: 22ch; }
-  .cases, .more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .cases { border-top: 1px solid var(--g-line); }
-  article, .cell { padding: 28px 28px 30px; }
-  article { display: grid; grid-template-rows: auto 1fr auto; gap: 12px; border-bottom: 1px solid var(--g-line); }
-  :is(article, .cell):nth-child(3n + 1) { padding-left: 0; }
-  :is(article, .cell):nth-child(3n) { padding-right: 0; }
-  :is(article, .cell):not(:nth-child(3n + 1)) { border-left: 1px solid var(--g-line); }
+  .cases, .more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  article, .cell { padding: clamp(18px, 1.8vw, 26px); border-radius: 16px; background: linear-gradient(140deg, #15161a, #0d0e12); border: 1px solid var(--g-line); }
+  article { display: grid; grid-template-rows: auto 1fr auto; gap: 16px; transition: border-color var(--dur); }
+  article:hover { border-color: #ffce7459; }
   /* The list carries on below the six and fades out, column lines included. */
-  .more { mask-image: linear-gradient(180deg, #000 35%, transparent 92%); }
-  .kind { font: 500 11.5px / 1 var(--g-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--amber); }
-  h3 { margin: 0 0 8px; font-size: clamp(1.15rem, 1.7vw, 1.4rem); line-height: 1.18; font-weight: 600; letter-spacing: -0.03em; text-wrap: balance; }
+  .more { margin-top: 14px; mask-image: linear-gradient(180deg, #000c 35%, transparent 94%); }
+  .kind { display: flex; align-items: center; gap: 10px; font: 500 12px / 1 var(--g-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--g-gold); }
+  h3 { margin: 0 0 8px; font-size: clamp(1.15rem, 1.7vw, 1.4rem); line-height: 1.2; font-weight: 550; letter-spacing: -0.03em; text-wrap: balance; }
   @media (max-width: 1000px) {
     .cases, .more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    article, .cell, :is(article, .cell):nth-child(n) { padding: 26px 24px 28px; border-left: 0; }
-    :is(article, .cell):nth-child(odd) { padding-left: 0; }
-    :is(article, .cell):nth-child(even) { padding-right: 0; border-left: 1px solid var(--g-line); }
     .cell:nth-child(3) { display: none; }
   }
   @media (max-width: 640px) {
     .cases, .more { grid-template-columns: minmax(0, 1fr); }
-    article, .cell, :is(article, .cell):nth-child(n) { padding: 22px 0 24px; border-left: 0; }
     .cell:nth-child(n + 2) { display: none; }
   }
 </style>

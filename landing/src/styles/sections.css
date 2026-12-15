@@ -1,11 +1,11 @@
 /* The pattern every section below the demo shares: eyebrow, large headline, one line under it. */
 .section {
-  padding-top: clamp(88px, 11vw, 144px);
+  padding-top: clamp(80px, 10vw, 136px);
   scroll-margin-top: 40px;
 }
 /* A part inside a section (How it works holds three): a smaller title, a shorter gap above. */
 .part {
-  padding-top: clamp(72px, 9vw, 120px);
+  padding-top: clamp(76px, 10vw, 136px);
   scroll-margin-top: 72px;
 }
 .part-title {
@@ -14,47 +14,79 @@
   font-size: clamp(1.6rem, 3vw, 2.4rem);
   line-height: 1.08;
   font-weight: 600;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.045em;
   text-wrap: balance;
-}
-.part-title em {
-  font-style: normal;
-  color: var(--amber);
 }
 .section-head {
   display: grid;
-  gap: 16px;
-  margin-bottom: clamp(36px, 4.5vw, 60px);
+  gap: 20px;
+  margin-bottom: clamp(32px, 4vw, 52px);
 }
 .section-head.c {
   justify-items: center;
   text-align: center;
 }
 .eyebrow {
-  font: 500 12px / 1 var(--g-mono);
-  letter-spacing: 0.1em;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 550 12px / 1 var(--g-mono);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--amber);
+  color: var(--g-gold);
+}
+.eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 16px;
+  background: var(--g-light);
+  clip-path: polygon(
+    50% 0,
+    100% 25%,
+    100% 75%,
+    50% 100%,
+    0 75%,
+    0 25%,
+    50% 0,
+    50% 20%,
+    18% 36%,
+    18% 64%,
+    50% 80%,
+    82% 64%,
+    82% 36%,
+    50% 20%
+  );
 }
 .headline {
   margin: 0;
   max-width: 21ch;
-  font-size: clamp(2rem, 4.4vw, 3.5rem);
-  line-height: 1.04;
-  font-weight: 600;
-  letter-spacing: -0.04em;
+  font-size: clamp(2.1rem, 4.3vw, 3.5rem);
+  line-height: 1.06;
+  font-weight: 570;
+  letter-spacing: -0.052em;
   text-wrap: balance;
 }
-.headline em {
-  font-style: normal;
-  color: var(--amber);
-}
 .lede {
-  max-width: 54ch;
-  font-size: clamp(1.05rem, 1.6vw, 1.25rem);
-  line-height: 1.45;
+  max-width: 58ch;
+  font-size: clamp(1rem, 1.5vw, 1.15rem);
+  line-height: 1.55;
+  letter-spacing: -0.012em;
   color: var(--muted);
   text-wrap: pretty;
+}
+.section-head.c .lede {
+  text-wrap: balance;
+}
+.section-head .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 24px;
+  font-size: 14px;
+  font-weight: 560;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
 }
 
 /* The agent command, with its copy button. */
@@ -138,7 +170,7 @@
   font-weight: 400;
 }
 .menu-path li:last-child {
-  background: var(--amber);
+  background: var(--g-gold);
   color: var(--amber-ink);
   font-weight: 600;
   box-shadow: none;
@@ -147,13 +179,17 @@
 @media (max-width: 520px) {
   .cmd {
     font-size: 12.5px;
-    padding-right: 18px;
+    padding-inline: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .cmd .c {
     display: none;
   }
   .cmd-copy {
-    display: none;
+    top: auto;
+    bottom: 6px;
+    right: 6px;
   }
   .menu-path {
     font-size: 13.5px;
