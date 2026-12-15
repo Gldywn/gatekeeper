@@ -1,19 +1,31 @@
+import { once } from "node:events";
 import * as blob from "@vercel/blob";
+import { checkBotId } from "botid/server";
+
+// Ten retries by default can outlive the function and suppress the failure log.
+process.env.VERCEL_BLOB_RETRIES = "1";
 
 function validEmail(email: string) {
   const at = email.lastIndexOf("@");
   if (email.length > 254 || at < 1 || at > 64) return false;
   const local = email.slice(0, at);
   const domain = email.slice(at + 1).split(".");
-  // The address must also fit in a single, unescaped Blob path segment.
+  // Keep the address in one Blob path segment and reject spreadsheet formula prefixes.
   return (
-    local.split(".").every((part) => /^[a-z0-9!$&'*+=^_`{|}~-]+$/.test(part)) &&
+    /^(?![+-])[a-z0-9_'+-]+(?:\.[a-z0-9_'+-]+)*$/.test(local) &&
     domain.length > 1 &&
     domain.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
   );
 }
 
-export async function signup(request: Request, store: Pick<typeof blob, "put" | "head">) {
+export async function signup(
+  request: Request,
+  store: Pick<typeof blob, "put" | "head">,
+  verify = checkBotId,
+) {
+  // BotID and Blob share the deadline. Blob can still wait up to 2s before a retry.
+  const abortSignal = AbortSignal.timeout(8000);
+  const timeout = once(abortSignal, "abort").then(() => null);
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return new Response(null, { status: 415 });
   }
@@ -22,9 +34,21 @@ export async function signup(request: Request, store: Pick<typeof blob, "put" | 
   const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
   if (!validEmail(email)) return new Response(null, { status: 400 });
 
+  const verification = verify({
+    advancedOptions: { checkLevel: "basic" },
+    developmentOptions: { isDevelopment: process.env.NODE_ENV === "development" },
+  }).catch(() => null);
+  const verdict = await Promise.race([verification, timeout]);
+  if (typeof verdict?.isBot !== "boolean") {
+    console.error("Waitlist BotID check failed.");
+    return new Response(null, { status: 503 });
+  }
+  if (verdict.isBot) return new Response(null, { status: 403 });
+
   const path = `waitlist/${email}`;
   try {
     await store.put(path, new Date().toISOString(), {
+      abortSignal,
       access: "private",
       addRandomSuffix: false,
       allowOverwrite: false,
@@ -34,7 +58,8 @@ export async function signup(request: Request, store: Pick<typeof blob, "put" | 
     if (error instanceof blob.BlobServiceRateLimited) return new Response(null, { status: 429 });
     // The SDK has no distinct duplicate error. Check only after a failed write.
     try {
-      const existing = await store.head(path);
+      abortSignal.throwIfAborted();
+      const existing = await store.head(path, { abortSignal });
       if (existing.pathname === path) return new Response(null, { status: 204 });
     } catch (lookupError) {
       if (lookupError instanceof blob.BlobServiceRateLimited) {

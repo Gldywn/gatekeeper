@@ -41,6 +41,9 @@ importers:
       astro:
         specifier: 5.18.2
         version: 5.18.2(@types/node@22.20.1)(@vercel/blob@2.9.0)(rollup@4.62.2)(tsx@4.23.1)(typescript@5.8.3)
+      botid:
+        specifier: 1.5.14
+        version: 1.5.14
     devDependencies:
       '@gatekeeper/shared':
         specifier: workspace:*
@@ -1313,6 +1316,17 @@ packages:
 
   boolbase@1.0.0:
     resolution: {integrity: sha512-JZOSA7Mo9sNGB8+UjSgzdLtokWAky1zbztM3WRLCbZ70/3cTANmQmOdR7y2g+J0e2WXywy1yS468tY+IruqEww==}
+
+  botid@1.5.14:
+    resolution: {integrity: sha512-pnT8xJ8U6mRV2EIrQGI7hxxA8P7J4xqa9Z1EdT7hDKKtWeZXYVKvDg/mg8A9uK8K9b/DtOFtAsHm52kXpe/lqA==}
+    peerDependencies:
+      next: '*'
+      react: ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      next:
+        optional: true
+      react:
+        optional: true
 
   boxen@8.0.1:
     resolution: {integrity: sha512-F3PH5k5juxom4xktynS7MoFY+NUWH5LC4CnH11YB8NPew+HLpmBLCybSAEyb2F+4pRXhuhWqFesoQd6DAyc2hw==}
@@ -3855,6 +3869,8 @@ snapshots:
       - supports-color
 
   boolbase@1.0.0: {}
+
+  botid@1.5.14: {}
 
   boxen@8.0.1:
     dependencies:
