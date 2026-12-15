@@ -44,9 +44,8 @@ The history and retention rules still apply.
 
 Both listeners require authentication. `ServiceSessions` keeps each registration ID
 in memory and allows up to 32 open sessions per registration, including incomplete
-handshakes. Only tests call `ServiceSessions.open` directly without a registration.
-Those sessions share a separate limit of 32. Each session owns its label, proposals,
-results and idempotency keys. A new session starts empty even with the same registration.
+handshakes. Each session owns its label, proposals, results and idempotency keys.
+A new session starts empty even with the same registration.
 
 One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
 a random `registrationId` and a separate random secret for HTTPS or the relay. The

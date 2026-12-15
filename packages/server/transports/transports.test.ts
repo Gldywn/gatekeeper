@@ -7,7 +7,15 @@ import {
   X509Certificate,
 } from "node:crypto";
 import { EventEmitter, getEventListeners, once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer as createHttpsServer, request } from "node:https";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,6 +36,7 @@ import type { RequestStore } from "../src/store.js";
 import { AccessRegistry } from "./access.js";
 import { listenHttp } from "./http.js";
 import { issueIdentity } from "./identity.js";
+import { MAX_INPUT } from "./protocol.js";
 import { MAX_SESSIONS_PER_ACCESS, ServiceSessions } from "./sessions.js";
 import { listenSocket, serviceProof } from "./socket.js";
 
@@ -381,7 +390,7 @@ async function call(client: Client, tool: Parameters<Client["callTool"]>[0]) {
   return JSON.parse(item.text);
 }
 
-async function checkOwners(clients: Client[], registrations: (string | null)[]) {
+async function checkOwners(clients: Client[], registrations: string[]) {
   const ids = await Promise.all(
     clients.map(async (client) => (await call(client, submit)).requestId),
   );
@@ -578,21 +587,24 @@ httpsTest("skips stale presence after sleep and lets the pending call finish", a
   await vi.waitFor(() => expect(service.registrationFor(sessionId)).toBeUndefined());
 });
 
-it("keeps unregistered streams independent and drops presence with the last stream", async () => {
+it("keeps streams on one registration independent and drops presence with the last stream", async () => {
   vi.useFakeTimers();
   const heartbeat = vi.spyOn(store, "heartbeatSession");
   async function connect() {
     const client = new Client(clientInfo);
     cleanup.push(() => client.close());
     const [remote, local] = InMemoryTransport.createLinkedPair();
-    const session = service.open(local, "relay", null)!;
+    const session = service.open(local, "relay", relayAccess.registrationId)!;
     await Promise.all([session.connected, client.connect(remote)]);
     await client.callTool(label);
     return { client, sessionId: session.sessionId };
   }
   const a = await connect();
   const b = await connect();
-  const ids = await checkOwners([a.client, b.client], [null, null]);
+  const ids = await checkOwners(
+    [a.client, b.client],
+    [relayAccess.registrationId, relayAccess.registrationId],
+  );
   expect(vi.getTimerCount()).toBe(1);
   await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
   expect(heartbeat.mock.calls).toEqual([[a.sessionId], [b.sessionId]]);
@@ -608,11 +620,11 @@ it("keeps unregistered streams independent and drops presence with the last stre
 });
 
 it.each([false, true])(
-  "does not revive an unregistered HTTP session after sleep (waiting %s)",
+  "does not revive an HTTP session after sleep (waiting %s)",
   async (waitingOnQuery) => {
     vi.useFakeTimers();
     const [remote, local] = InMemoryTransport.createLinkedPair();
-    const session = service.open(local, "http", null)!;
+    const session = service.open(local, "http", accesses.register("https").registrationId)!;
     const client = new Client(clientInfo);
     cleanup.push(() => client.close());
     await Promise.all([session.connected, client.connect(remote)]);
@@ -638,22 +650,20 @@ it.each([false, true])(
   },
 );
 
-it("caps unregistered sessions without assigning a registration and expires idle HTTP sessions", async () => {
+it("caps sessions per registration and expires idle HTTP sessions", async () => {
   vi.useFakeTimers();
-  const open = () => service.open(InMemoryTransport.createLinkedPair()[1], "http", null);
+  const { registrationId } = accesses.register("https");
+  const open = (id: string = registrationId) =>
+    service.open(InMemoryTransport.createLinkedPair()[1], "http", id);
+  expect(open("")).toBeUndefined();
   for (let i = 0; i < MAX_SESSIONS_PER_ACCESS; i++) await open()!.connected;
   expect(open()).toBeUndefined();
-  const registered = service.open(
-    InMemoryTransport.createLinkedPair()[1],
-    "http",
-    accesses.register("https").registrationId,
-  )!;
-  await registered.connected;
+  await open(accesses.register("https").registrationId)!.connected;
   await vi.advanceTimersByTimeAsync(30 * 60_000);
   expect(vi.getTimerCount()).toBe(0);
   const next = open()!;
   await next.connected;
-  expect(service.registrationFor(next.sessionId)).toBeNull();
+  expect(service.registrationFor(next.sessionId)).toBe(registrationId);
   await next.close();
 });
 
@@ -718,6 +728,32 @@ function stream(
   );
   return { socket, read: async () => (await reader.next()).value };
 }
+
+it.skipIf(process.platform === "win32")(
+  "keeps the relay socket private and bounds the first line before authentication",
+  async () => {
+    const { path } = socketPath();
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    await expect(startSocket(path)).rejects.toMatchObject({ code: "EADDRINUSE" });
+    const sessions = vi.spyOn(runtime, "createSession");
+    async function send(line: string) {
+      const socket = createConnection(path);
+      cleanup.push(() => socket.destroy());
+      socket.write(line);
+      let reply = "";
+      for await (const chunk of socket) reply += chunk;
+      return reply;
+    }
+    const limit = " ".repeat(MAX_INPUT);
+    expect(await send(`${limit}\n`)).toBe("Unsupported\n");
+    expect(await send(`${limit} `)).toBe("");
+    expect(sessions).not.toHaveBeenCalled();
+  },
+  // The five-second handshake timeout would also close an unterminated line.
+  3000,
+);
 
 it.skipIf(process.platform === "win32")(
   "refuses a full relay registration until a stream ends",

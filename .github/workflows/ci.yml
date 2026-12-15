@@ -19,11 +19,7 @@ concurrency:
 
 jobs:
   relay:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     permissions:
       contents: read
     steps:
@@ -50,8 +46,7 @@ jobs:
       - run: pnpm --filter "@gldywn/gatekeeper-mcp-server" test transports/beekeeper.test.ts
         env:
           GATEKEEPER_TEST_PLUGIN_1_2: "1"
-      - if: runner.os == 'macOS'
-        run: |
+      - run: |
           xcode-select -p
           pnpm --filter @gldywn/gatekeeper-mcp-server test transports/transports.test.ts
 

@@ -16,7 +16,7 @@ type Kind = "http" | "relay";
 export class ServiceSessions {
   private readonly live = new Map<
     string,
-    { kind: Kind; registrationId: string | null; expired(): boolean }
+    { kind: Kind; registrationId: string; expired(): boolean }
   >();
 
   constructor(private readonly runtime: Runtime) {}
@@ -25,9 +25,8 @@ export class ServiceSessions {
     return this.live.get(sessionId)?.registrationId;
   }
 
-  // A trusted launcher can supply null for an unregistered stream. All such
-  // streams share one limit. A failed authentication must never reach here.
-  open(transport: Transport, kind: Kind, registrationId: string | null) {
+  open(transport: Transport, kind: Kind, registrationId: string) {
+    if (!registrationId) return;
     let count = 0;
     let total = 0;
     for (const [id, session] of this.live) {
