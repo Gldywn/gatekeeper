@@ -607,11 +607,48 @@ it("keeps unregistered streams independent and drops presence with the last stre
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each([false, true])(
+  "does not revive an unregistered HTTP session after sleep (waiting %s)",
+  async (waitingOnQuery) => {
+    vi.useFakeTimers();
+    const [remote, local] = InMemoryTransport.createLinkedPair();
+    const session = service.open(local, "http", null)!;
+    const client = new Client(clientInfo);
+    cleanup.push(() => client.close());
+    await Promise.all([session.connected, client.connect(remote)]);
+    await client.callTool(label);
+    const write = vi.spyOn(store, "submitNew");
+    if (waitingOnQuery) {
+      const waits = vi.spyOn(store, "waitForDecision");
+      const pending = call(client, { name: "run_query", arguments: { sql: "SELECT 1" } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(waits).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 30 * 60_000);
+      expect(session.expired()).toBe(true);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(await pending).toMatchObject({ state: "pending" });
+      expect(write).toHaveBeenCalledOnce();
+      expect(service.registrationFor(session.sessionId)).toBeUndefined();
+      return;
+    }
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    await expect(client.callTool(submit)).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+    expect(store.listSessionRequests(session.sessionId)).toEqual([]);
+  },
+);
+
 it("caps unregistered sessions without assigning a registration and expires idle HTTP sessions", async () => {
   vi.useFakeTimers();
   const open = () => service.open(InMemoryTransport.createLinkedPair()[1], "http", null);
   for (let i = 0; i < MAX_SESSIONS_PER_ACCESS; i++) await open()!.connected;
   expect(open()).toBeUndefined();
+  const registered = service.open(
+    InMemoryTransport.createLinkedPair()[1],
+    "http",
+    accesses.register("https").registrationId,
+  )!;
+  await registered.connected;
   await vi.advanceTimersByTimeAsync(30 * 60_000);
   expect(vi.getTimerCount()).toBe(0);
   const next = open()!;
@@ -666,6 +703,51 @@ function startSocket(path: string) {
   return listenSocket(service, path, accesses, signing.privateKey);
 }
 
+function stream(
+  path: string,
+  version: number,
+  protocolVersion = "2025-06-18",
+  secret = relayAccess.secret,
+) {
+  const socket = createConnection(path);
+  cleanup.push(() => socket.destroy());
+  const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
+  const request = { ...initialize, params: { ...initialize.params, protocolVersion } };
+  socket.write(
+    `Gatekeeper/${version} 1.1.0 ${randomBytes(32).toString("base64")}\n${secret}\n${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`,
+  );
+  return { socket, read: async () => (await reader.next()).value };
+}
+
+it.skipIf(process.platform === "win32")(
+  "refuses a full relay registration until a stream ends",
+  async () => {
+    const { path } = socketPath();
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    const create = vi.spyOn(runtime, "createSession");
+    async function connect(access = relayAccess) {
+      const connection = stream(path, 1, undefined, access.secret);
+      await connection.read();
+      expect(await connection.read()).toBe("Gatekeeper/1");
+      await connection.read();
+      return connection.socket;
+    }
+    const first = await connect();
+    for (let i = 1; i < MAX_SESSIONS_PER_ACCESS; i++) await connect();
+    const writes = vi.spyOn(store, "upsertSession");
+    const full = stream(path, 1);
+    expect(await full.read()).toBeTruthy();
+    expect(await full.read()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(MAX_SESSIONS_PER_ACCESS);
+    expect(writes).not.toHaveBeenCalled();
+    await connect(accesses.register("relay"));
+    first.end();
+    await once(first, "close");
+    await connect();
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "accepts the previous minor over protocol 1 and refuses an unknown protocol before initialization",
   async () => {
@@ -676,27 +758,13 @@ it.skipIf(process.platform === "win32")(
     const listener = await startSocket(path);
     cleanup.push(listener.close);
     const sessions = vi.spyOn(runtime, "createSession");
-    const stream = (
-      version: number,
-      protocolVersion = "2025-06-18",
-      secret = relayAccess.secret,
-    ) => {
-      const socket = createConnection(path);
-      cleanup.push(() => socket.destroy());
-      const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
-      const request = { ...initialize, params: { ...initialize.params, protocolVersion } };
-      socket.write(
-        `Gatekeeper/${version} 1.1.0 ${randomBytes(32).toString("base64")}\n${secret}\n${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`,
-      );
-      return { socket, read: async () => (await reader.next()).value };
-    };
-    expect(await stream(2).read()).toBe("Unsupported");
-    const wrong = stream(1, undefined, accesses.register("https").secret);
+    expect(await stream(path, 2).read()).toBe("Unsupported");
+    const wrong = stream(path, 1, undefined, accesses.register("https").secret);
     await wrong.read();
     expect(await wrong.read()).toBe("Denied");
     expect(sessions).not.toHaveBeenCalled();
-    const a = stream(1);
-    const b = stream(1, "2099-01-01");
+    const a = stream(path, 1);
+    const b = stream(path, 1, "2099-01-01");
     for (const [connection, expected] of [
       [a, "2025-06-18"],
       [b, "2025-11-25"],

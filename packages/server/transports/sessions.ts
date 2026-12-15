@@ -1,6 +1,9 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
-import { responseSignal } from "../src/mcp.js";
+import {
+  CancelledNotificationSchema,
+  isJSONRPCRequest,
+  type RequestId,
+} from "@modelcontextprotocol/sdk/types.js";
 import type { startRuntime } from "../src/runtime.js";
 
 export const MAX_SESSIONS_PER_ACCESS = 32;
@@ -35,41 +38,22 @@ export class ServiceSessions {
     if (count >= MAX_SESSIONS_PER_ACCESS || total >= MAX_SESSIONS_PER_TRANSPORT) return;
 
     let deadline = kind === "http" ? Date.now() + HTTP_IDLE_MS : Infinity;
-    let calls = 0;
+    const calls = new Set<RequestId>();
     const { server, sessionId } = this.runtime.createSession(null, () => !expired());
     const close = () => server.close();
     // Wall time can jump past the deadline during sleep, before the idle
     // timer fires. Refuse new calls but let an existing wait reach its deadline.
+    function expire() {
+      deadline = -Infinity;
+      if (!calls.size) void close();
+    }
     function expired() {
       if (Date.now() < deadline) return false;
-      deadline = -Infinity;
-      if (!calls) void close();
+      expire();
       return true;
     }
 
-    const idle = kind === "http" ? setTimeout(close, HTTP_IDLE_MS).unref() : undefined;
-    if (idle) {
-      const receive = transport.onmessage;
-      transport.onmessage = (msg, extra) => {
-        if (isJSONRPCRequest(msg) && msg.method === "tools/call") {
-          deadline = Date.now() + HTTP_IDLE_MS;
-          idle.refresh();
-          const response = responseSignal.getStore();
-          if (response && !response.aborted) {
-            calls++;
-            response.addEventListener(
-              "abort",
-              () => {
-                calls--;
-                expired();
-              },
-              { once: true },
-            );
-          }
-        }
-        receive?.(msg, extra);
-      };
-    }
+    const idle = kind === "http" ? setTimeout(expire, HTTP_IDLE_MS).unref() : undefined;
     this.live.set(sessionId, { kind, registrationId, expired });
     const leave = transport.onclose;
     transport.onclose = () => {
@@ -77,6 +61,67 @@ export class ServiceSessions {
       this.live.delete(sessionId);
       leave?.();
     };
-    return { sessionId, expired, close, connected: server.connect(transport) };
+    const channel = idle
+      ? httpChannel(transport, calls, expired, () => {
+          deadline = Date.now() + HTTP_IDLE_MS;
+          idle.refresh();
+        })
+      : transport;
+    return { sessionId, expired, close, connected: server.connect(channel) };
   }
+}
+
+function httpChannel(
+  transport: Transport,
+  calls: Set<RequestId>,
+  expired: () => boolean,
+  touch: () => void,
+): Transport {
+  // The SDK dispatches even after a pre-existing onmessage callback returns.
+  // Admit the message before forwarding it, and track calls through their reply.
+  const channel: Transport = {
+    get sessionId() {
+      return transport.sessionId;
+    },
+    start: () => transport.start(),
+    close: () => transport.close(),
+    async send(msg, options) {
+      try {
+        await transport.send(msg, options);
+      } finally {
+        if ("id" in msg && msg.id !== undefined && calls.delete(msg.id)) expired();
+      }
+    },
+  };
+  const receive = transport.onmessage;
+  const release = transport.onclose;
+  transport.onclose = () => {
+    release?.();
+    channel.onclose?.();
+  };
+  transport.onerror = (error) => channel.onerror?.(error);
+  transport.onmessage = (msg, extra) => {
+    if ("method" in msg && msg.method === "notifications/cancelled" && !("id" in msg)) {
+      // Only a reply releases both the SDK's request ID and its POST stream.
+      const id = CancelledNotificationSchema.safeParse(msg).data?.params.requestId;
+      if (id !== undefined) {
+        void channel
+          .send({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32800, message: "The wait was cancelled." },
+          })
+          .catch(() => {});
+      }
+    } else {
+      if (expired()) return;
+      if (isJSONRPCRequest(msg) && msg.method === "tools/call") {
+        touch();
+        calls.add(msg.id);
+      }
+    }
+    receive?.(msg, extra);
+    channel.onmessage?.(msg, extra);
+  };
+  return channel;
 }

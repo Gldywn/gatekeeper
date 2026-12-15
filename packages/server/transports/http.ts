@@ -4,11 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
-  CancelledNotificationSchema,
-  isInitializedNotification,
-  isJSONRPCRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import { isInitializedNotification, isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
 import { BROKER_HOST } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
 import type { AccessRegistry } from "./access.js";
@@ -40,21 +36,6 @@ export async function listenHttp(
       sessions.delete(id);
     };
     transport.onmessage = (msg) => {
-      // MCP recommends silence after cancellation, but only a reply releases both
-      // the SDK's request ID and its POST stream. The client should ignore it.
-      if ("method" in msg && msg.method === "notifications/cancelled" && !("id" in msg)) {
-        const cancelled = CancelledNotificationSchema.safeParse(msg);
-        const id = cancelled.data?.params.requestId;
-        if (id !== undefined) {
-          void transport
-            .send({
-              jsonrpc: "2.0",
-              id,
-              error: { code: -32800, message: "The wait was cancelled." },
-            })
-            .catch(() => {});
-        }
-      }
       if (isInitializedNotification(msg) && !("id" in msg)) ready = true;
     };
     const binding = service.open(transport, "http", registrationId);
