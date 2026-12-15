@@ -29,7 +29,6 @@
 <script>
   import { subscribe } from "./waitlist";
 
-  const LOOPS_FORM_ID = "<YOUR_FORM_ID>";
   const form = document.querySelector<HTMLFormElement>("#mac-waitlist")!;
   const email = form.querySelector<HTMLInputElement>("input[type=email]")!;
   const button = form.querySelector("button")!;
@@ -45,7 +44,7 @@
       if (state === "limited") return "limited";
       return state === "success" || state === "sending" ? "success" : "error";
     }
-    return subscribe(LOOPS_FORM_ID, new FormData(form));
+    return subscribe(new FormData(form));
   }
 
   function invalidEmail() {
@@ -73,7 +72,7 @@
     if (result === "success") {
       form.reset();
       form.classList.add("joined");
-      status.textContent = "Check your inbox to confirm.";
+      status.textContent = "You're on the list.";
       return;
     }
     email.readOnly = false;

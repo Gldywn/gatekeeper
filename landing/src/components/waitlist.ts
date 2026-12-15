@@ -1,24 +1,18 @@
-export async function subscribe(formId: string, data: FormData) {
-  if (!formId || formId.startsWith("<")) return "error";
-  if (data.get("website")) return "success";
-  const email = data.get("email");
-  if (typeof email !== "string" || !email.trim()) return "invalid";
-
+export async function subscribe(data: FormData) {
   try {
-    const response = await fetch(`https://app.loops.so/api/newsletter-form/${formId}`, {
+    const response = await fetch("/api/waitlist", {
       method: "POST",
       credentials: "omit",
       referrerPolicy: "no-referrer",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ email: email.trim() }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: data.get("email"), website: data.get("website") }),
       signal: AbortSignal.timeout(15000),
     });
+    if (response.status === 204) return "success";
+    if (response.status === 400) return "invalid";
     if (response.status === 429) return "limited";
-    const result = await response.json();
-    if (response.ok && result?.success === true) return "success";
-    if (response.status === 400 && /email/i.test(result?.message)) return "invalid";
   } catch {
-    // Network failures and unreadable responses both leave the address available for retry.
+    // A timeout or connection failure leaves the address available for retry.
   }
   return "error";
 }
