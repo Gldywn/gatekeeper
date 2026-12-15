@@ -198,15 +198,15 @@ function waitSignal(signal: AbortSignal): AbortSignal {
 }
 
 export function createPresence(store: RequestStore) {
-  const sessions = new Set<string>();
+  const sessions = new Map<string, (() => boolean) | undefined>();
   let timer: NodeJS.Timeout | undefined;
   return {
-    join(id: string) {
-      sessions.add(id);
+    join(id: string, isPresent?: () => boolean) {
+      sessions.set(id, isPresent);
       timer ??= setInterval(() => {
-        for (const session of sessions) {
+        for (const [session, present] of sessions) {
           try {
-            store.heartbeatSession(session);
+            if (!present || present()) store.heartbeatSession(session);
           } catch {
             // A busy store can miss a heartbeat without taking down every client.
             console.error("[gatekeeper] session heartbeat failed");
@@ -237,6 +237,7 @@ export function createMcpServer(
   notifier?: Notifier,
   project: string | null = basename(process.cwd()),
   presence = createPresence(store),
+  isPresent?: () => boolean,
 ): { server: McpServer; sessionId: string } {
   // Request ownership belongs to the session, even when clients share a process.
   const sessionId = `sess_${randomBytes(9).toString("hex")}`;
@@ -258,7 +259,7 @@ export function createMcpServer(
     if (initialized || !server.isConnected()) return;
     store.upsertSession({ sessionId, ...identity() });
     initialized = true;
-    presence.join(sessionId);
+    presence.join(sessionId, isPresent);
   };
   server.server.onclose = () => presence.leave(sessionId);
 

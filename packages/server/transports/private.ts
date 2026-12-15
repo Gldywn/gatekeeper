@@ -6,6 +6,7 @@ import { dirname, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { MAX_INPUT } from "./protocol.js";
+import { MAX_SESSIONS_PER_TRANSPORT } from "./sessions.js";
 
 export async function* lines(socket: Socket) {
   let buffer: Buffer | undefined;
@@ -43,7 +44,7 @@ async function unixSocket(path: string, accept: (socket: Socket) => void) {
     throw new Error("Private socket directory required.");
 
   const listener = createServer(accept);
-  listener.maxConnections = 128;
+  listener.maxConnections = MAX_SESSIONS_PER_TRANSPORT;
   listener.listen(path);
   await once(listener, "listening");
   try {

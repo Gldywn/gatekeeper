@@ -3,12 +3,10 @@ import type { Socket } from "node:net";
 import { deserializeMessage, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializedNotification, isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
-import type { startRuntime } from "../src/runtime.js";
 import type { AccessRegistry } from "./access.js";
 import { lines, listenPrivate } from "./private.js";
 import { supported } from "./protocol.js";
-
-type Runtime = Awaited<ReturnType<typeof startRuntime>>;
+import type { ServiceSessions } from "./sessions.js";
 
 export function serviceProof(hello: string, key: KeyObject) {
   // The relay compares the signed PID with the kernel's peer PID on this connection.
@@ -16,7 +14,7 @@ export function serviceProof(hello: string, key: KeyObject) {
 }
 
 async function serve(
-  runtime: Pick<Runtime, "createSession">,
+  service: ServiceSessions,
   socket: Socket,
   accesses: AccessRegistry,
   key: KeyObject,
@@ -53,13 +51,20 @@ async function serve(
       transport.onclose?.();
     },
   };
-  const { server } = runtime.createSession(null);
+  const session = service.open(transport, "relay", registrationId);
+  if (!session) {
+    // Capacity is temporary. EOF lets the relay retry initialization.
+    socket.destroy();
+    return;
+  }
   try {
-    await server.connect(transport);
+    await session.connected;
     socket.write("Gatekeeper/1\n");
     let phase: "initialize" | "initialized" | "ready" = "initialize";
     for await (const line of input) {
-      if (socket.destroyed || accesses.authenticate("relay", secret) !== registrationId) return;
+      const current = accesses.authenticate("relay", secret);
+      if (socket.destroyed || !current || current !== service.registrationFor(session.sessionId))
+        return;
       const msg = deserializeMessage(line);
       if (phase === "initialize") {
         if (!supported(msg)) {
@@ -77,15 +82,15 @@ async function serve(
       transport.onmessage?.(msg);
     }
   } finally {
-    await server.close();
+    await session.close();
   }
 }
 
 export async function listenSocket(
-  runtime: Pick<Runtime, "createSession">,
+  service: ServiceSessions,
   path: string,
   accesses: AccessRegistry,
   key: KeyObject,
 ) {
-  return listenPrivate(path, (socket) => serve(runtime, socket, accesses, key));
+  return listenPrivate(path, (socket) => serve(service, socket, accesses, key));
 }

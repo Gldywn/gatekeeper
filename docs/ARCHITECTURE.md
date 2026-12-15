@@ -39,6 +39,13 @@ HTTP sessions end on DELETE or after 30 minutes without a tool call. Heartbeats 
 event streams never extend this deadline. Closing a session stops its waits and presence.
 The history and retention rules still apply.
 
+ServiceSessions keeps the registration for each open session in memory. A trusted
+launcher can open a session without a registration. The HTTPS and private socket
+listeners still require authentication. Each registration can have up to 32 open
+sessions, including incomplete handshakes. All unregistered sessions share a
+separate limit of 32. Each session owns its label, proposals, results and
+idempotency keys. A new session starts empty even when the registration stays the same.
+
 One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
 a random `registrationId` and a separate random secret for HTTPS or the relay. The
 registry stores only the digest of the secret. The plugin's broker token has no role

@@ -181,7 +181,8 @@ export async function startRuntime() {
       return brokerOwner && !shuttingDown;
     },
     notifyMode: deps.mode,
-    createSession: (project?: string | null) => createMcpServer(store, notifier, project, presence),
+    createSession: (project?: string | null, isPresent?: () => boolean) =>
+      createMcpServer(store, notifier, project, presence, isPresent),
     close({ drain = false } = {}) {
       if (shuttingDown) return;
       shuttingDown = true;

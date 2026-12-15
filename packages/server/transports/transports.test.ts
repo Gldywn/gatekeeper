@@ -17,19 +17,22 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ROSTER_IDLE_TTL_MS } from "../src/config.js";
+import { SESSION_HEARTBEAT_MS } from "../src/config.js";
 import { startRuntime } from "../src/runtime.js";
 import type { RequestStore } from "../src/store.js";
 import { AccessRegistry } from "./access.js";
 import { listenHttp } from "./http.js";
 import { issueIdentity } from "./identity.js";
+import { MAX_SESSIONS_PER_ACCESS, ServiceSessions } from "./sessions.js";
 import { listenSocket, serviceProof } from "./socket.js";
 
 let runtime: Awaited<ReturnType<typeof startRuntime>>;
+let service: ServiceSessions;
 let store: RequestStore;
 let accesses: AccessRegistry;
 let relayAccess: ReturnType<AccessRegistry["register"]>;
@@ -102,6 +105,7 @@ beforeEach(async () => {
   vi.stubEnv("GATEKEEPER_BROKER_SOCKET", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
   runtime = await startRuntime();
+  service = new ServiceSessions(runtime);
   store.markPaired();
 });
 afterEach(async () => {
@@ -123,16 +127,16 @@ if (!hasOpenSSL) {
 
 async function http() {
   identity ??= await issueIdentity();
-  const listener = await listenHttp(runtime, accesses, identity);
+  const listener = await listenHttp(service, accesses, identity);
   cleanup.push(listener.close);
   const access = accesses.register("https");
   const auth = headers(access.secret);
-  const connect = async (proof = auth) => {
-    const client = new Client(clientInfo);
+  const connect = async (proof = auth, info = clientInfo, fetch = fetchLocal) => {
+    const client = new Client(info);
     cleanup.push(() => client.close());
     const transport = new StreamableHTTPClientTransport(listener.url, {
       requestInit: { headers: proof },
-      fetch: fetchLocal,
+      fetch,
     });
     await client.connect(transport);
     await client.callTool(label);
@@ -194,7 +198,7 @@ httpsTest("discards the issuer and refuses a new CA on the same port", async () 
   expect(root.checkPrivateKey(key)).toBe(false);
   expect(leaf.checkIP("127.0.0.1")).toBe("127.0.0.1");
   expect(leaf.checkHost("localhost")).toBeUndefined();
-  const listener = await listenHttp(runtime, accesses, identity);
+  const listener = await listenHttp(service, accesses, identity);
   const auth = headers(accesses.register("https").secret);
   const { url } = listener;
   expect(url.hostname).toBe("127.0.0.1");
@@ -222,8 +226,8 @@ httpsTest("discards the issuer and refuses a new CA on the same port", async () 
 httpsTest("keeps the bearer credential out of SDK tool metadata", async () => {
   const create = runtime.createSession;
   let stripped = false;
-  vi.spyOn(runtime, "createSession").mockImplementationOnce((project) => {
-    const session = create(project);
+  vi.spyOn(runtime, "createSession").mockImplementationOnce((...args) => {
+    const session = create(...args);
     session.server.registerTool("probe", {}, async ({ requestInfo }) => {
       const headers = requestInfo?.headers;
       stripped = !!headers?.["mcp-session-id"] && !("authorization" in headers);
@@ -281,6 +285,27 @@ const proposal = {
   },
 };
 
+httpsTest("dispatches a keyless submit once when the client refreshes headers on 401", async () => {
+  const { connect, access, auth } = await http();
+  let replacement: string | undefined;
+  const write = vi.spyOn(store, "submitNew");
+  const refresh = vi.fn(headers);
+  const { client } = await connect(auth, clientInfo, async (url, init) => {
+    const response = await fetchLocal(url, init);
+    if (response.status !== 401 || !replacement) return response;
+    await response.text();
+    expect(write).not.toHaveBeenCalled();
+    const renewed = new Headers(init?.headers);
+    renewed.set("Authorization", refresh(replacement).Authorization);
+    return fetchLocal(url, { ...init, headers: renewed });
+  });
+  replacement = accesses.renew(access.registrationId);
+  expect((await client.callTool(proposal.params)).isError).toBeFalsy();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledOnce();
+  expect(service.registrationFor(write.mock.calls[0][0].sessionId)).toBe(access.registrationId);
+});
+
 httpsTest("records only the retry after 401 or 404 without a repetition key", async () => {
   const { connect, post, access, auth } = await http();
   const a = await connect();
@@ -292,7 +317,7 @@ httpsTest("records only the retry after 401 or 404 without a repetition key", as
   expect(await post(proposal, { ...id, ...fresh })).toBe(200);
   expect(write).toHaveBeenCalledOnce();
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + ROSTER_IDLE_TTL_MS + 1);
+  vi.setSystemTime(Date.now() + 30 * 60_000 + 1);
   expect(await post(proposal, { ...id, ...fresh })).toBe(404);
   expect(write).toHaveBeenCalledOnce();
   const b = await connect(fresh);
@@ -348,6 +373,77 @@ httpsTest("keeps the proposal on revocation during a wait without prompting retr
   expect(store.listSessionRequests(sessionId).map((row) => row.state)).toEqual(["pending"]);
 });
 
+async function call(client: Client, tool: Parameters<Client["callTool"]>[0]) {
+  const { content } = await client.callTool({ arguments: {}, ...tool });
+  if (!Array.isArray(content)) throw new Error();
+  const item = content[0];
+  if (item.type !== "text") throw new Error();
+  return JSON.parse(item.text);
+}
+
+async function checkOwners(clients: Client[], registrations: (string | null)[]) {
+  const ids = await Promise.all(
+    clients.map(async (client) => (await call(client, submit)).requestId),
+  );
+  expect(new Set(ids).size).toBe(clients.length);
+  const sessions = ids.map((id) => store.get(id)!.sessionId);
+  expect(sessions.map((id) => service.registrationFor(id))).toEqual(registrations);
+  for (const id of sessions) {
+    expect(store.getSession(id)).toMatchObject({ project: null, sessionLabel: "same" });
+  }
+  await call(clients[0], { ...label, arguments: { label: "changed" } });
+  expect(sessions.map((id) => store.getSession(id)?.sessionLabel)).toEqual(
+    clients.map((_, i) => (i ? "same" : "changed")),
+  );
+  for (const [i, client] of clients.entries()) {
+    for (const request_id of ids) {
+      if (request_id === ids[i]) continue;
+      expect(await call(client, { name: "cancel_query", arguments: { request_id } })).toMatchObject(
+        { error: { code: "NOT_OWNER" } },
+      );
+    }
+  }
+  for (const _ of ids) {
+    const { id, leaseId } = store.claimNext("test", 30_000)!;
+    store.resolve(id, leaseId!, {
+      status: "approved",
+      rows: [{ value: ids.indexOf(id) }],
+      fields: [],
+    });
+  }
+  for (const [i, client] of clients.entries()) {
+    expect((await call(client, { name: "poll_results" })).results).toEqual([
+      { requestId: ids[i], state: "approved", intent: null },
+    ]);
+    const own = { requestId: ids[i], terminal: { rows: [{ value: i }] } };
+    expect(await call(client, submit)).toMatchObject(own);
+    for (const request_id of ids) {
+      expect(
+        await call(client, { name: "get_query_result", arguments: { request_id } }),
+      ).toMatchObject(request_id === ids[i] ? own : { error: { code: "NOT_OWNER" } });
+    }
+  }
+  return ids;
+}
+
+httpsTest(
+  "isolates sessions across matching names, registrations and a changed clientInfo",
+  async () => {
+    const { connect, access, auth } = await http();
+    const other = accesses.register("https");
+    const clients = [
+      await connect(),
+      await connect(),
+      await connect(headers(other.secret)),
+      await connect(auth, { name: "renamed", version: "2" }),
+    ];
+    await checkOwners(
+      clients.map(({ client }) => client),
+      [access.registrationId, access.registrationId, other.registrationId, access.registrationId],
+    );
+  },
+);
+
 httpsTest("checks access and session before dispatch, including after DELETE", async () => {
   const { connect, post, auth } = await http();
   const a = await connect();
@@ -377,11 +473,36 @@ httpsTest("checks access and session before dispatch, including after DELETE", a
     expect(JSON.stringify(reply.content)).toContain("NOT_OWNER");
   }
   await a.transport.terminateSession();
+  expect(service.registrationFor(ours.sessionId)).toBeUndefined();
   expect(store.getSession(ours.sessionId)?.leftAt).toEqual(expect.any(Number));
   expect(await post(request, { ...id, ...auth })).toBe(404);
   expect(write).toHaveBeenCalledTimes(2);
   expect((await b.client.callTool(submit)).isError).toBeFalsy();
   expect(store.listSessionRequests(theirs.sessionId)).toHaveLength(1);
+  const fresh = await connect();
+  expect((await call(fresh.client, { name: "poll_results" })).results).toEqual([]);
+  expect(
+    (await call(fresh.client, { name: "get_query_result", arguments: { request_id: ours.id } }))
+      .error.code,
+  ).toBe("NOT_OWNER");
+});
+
+httpsTest("bounds silent handshakes per registration and reclaims them on wake", async () => {
+  const { connect, post, auth } = await http();
+  vi.useFakeTimers({
+    toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+  });
+  const { transport } = await connect();
+  const id = store.listSessions(null)[0].sessionId;
+  for (let i = 1; i < MAX_SESSIONS_PER_ACCESS; i++) expect(await post(initialize, auth)).toBe(200);
+  expect(await post(initialize, auth)).toBe(503);
+  expect(await post(initialize, headers(accesses.register("https").secret))).toBe(200);
+  await transport.terminateSession();
+  expect(service.registrationFor(id)).toBeUndefined();
+  expect(await post(initialize, auth)).toBe(200);
+  expect(await post(initialize, auth)).toBe(503);
+  vi.setSystemTime(Date.now() + 30 * 60_000);
+  expect(await post(initialize, auth)).toBe(200);
 });
 
 httpsTest("expires an idle session despite heartbeats and an open event stream", async () => {
@@ -392,7 +513,11 @@ httpsTest("expires an idle session despite heartbeats and an open event stream",
   const heartbeat = vi.spyOn(store, "heartbeatSession");
   const { client, transport } = await connect();
   const { sessionId } = store.listSessions(null)[0];
-  await vi.advanceTimersByTimeAsync(ROSTER_IDLE_TTL_MS - 1000);
+  const { requestId } = await call(client, submit);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await call(client, { name: "poll_results" });
+  await vi.advanceTimersByTimeAsync(30 * 60_000 - 1000);
+  expect(store.getSession(sessionId)?.leftAt).toBeNull();
   await client.ping();
   await vi.advanceTimersByTimeAsync(1000);
   expect(store.getSession(sessionId)?.leftAt).toEqual(expect.any(Number));
@@ -403,8 +528,17 @@ httpsTest("expires an idle session despite heartbeats and an open event stream",
   expect(await post(initialize, { "mcp-session-id": transport.sessionId!, ...auth })).toBe(404);
   const replacement = await connect();
   expect(replacement.transport.sessionId).not.toEqual(transport.sessionId);
+  expect((await call(replacement.client, { name: "poll_results" })).results).toEqual([]);
+  expect(
+    (
+      await call(replacement.client, {
+        name: "get_query_result",
+        arguments: { request_id: requestId },
+      })
+    ).error.code,
+  ).toBe("NOT_OWNER");
   expect((await replacement.client.callTool(submit)).isError).toBeFalsy();
-  expect(store.listSessionRequests(sessionId)).toEqual([]);
+  expect(store.get(requestId)?.sessionId).toBe(sessionId);
 });
 
 const waiting = (id: number | string) => ({
@@ -417,6 +551,110 @@ const cancel = (requestId: number) => ({
   jsonrpc: "2.0" as const,
   method: "notifications/cancelled",
   params: { requestId },
+});
+
+httpsTest("skips stale presence after sleep and lets the pending call finish", async () => {
+  const { connect, post, auth } = await http();
+  vi.useFakeTimers({
+    toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+  });
+  const heartbeat = vi.spyOn(store, "heartbeatSession");
+  await connect();
+  const idle = store.listSessions(null)[0].sessionId;
+  const { client, transport } = await connect();
+  const { requestId } = await call(client, submit);
+  const sessionId = store.get(requestId)!.sessionId;
+  const waits = vi.spyOn(store, "waitForDecision");
+  const pending = call(client, waiting(10).params);
+  await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+  vi.setSystemTime(Date.now() + 30 * 60_000);
+  expect(await post(proposal, { ...auth, "mcp-session-id": transport.sessionId! })).toBe(404);
+  expect(waits.mock.calls[0][1]!.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
+  expect(await pending).toMatchObject({ results: [{ requestId }] });
+  expect(heartbeat).not.toHaveBeenCalled();
+  expect(service.registrationFor(idle)).toBeUndefined();
+  expect(store.getSession(idle)?.leftAt).toEqual(expect.any(Number));
+  await vi.waitFor(() => expect(service.registrationFor(sessionId)).toBeUndefined());
+});
+
+it("keeps unregistered streams independent and drops presence with the last stream", async () => {
+  vi.useFakeTimers();
+  const heartbeat = vi.spyOn(store, "heartbeatSession");
+  async function connect() {
+    const client = new Client(clientInfo);
+    cleanup.push(() => client.close());
+    const [remote, local] = InMemoryTransport.createLinkedPair();
+    const session = service.open(local, "relay", null)!;
+    await Promise.all([session.connected, client.connect(remote)]);
+    await client.callTool(label);
+    return { client, sessionId: session.sessionId };
+  }
+  const a = await connect();
+  const b = await connect();
+  const ids = await checkOwners([a.client, b.client], [null, null]);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
+  expect(heartbeat.mock.calls).toEqual([[a.sessionId], [b.sessionId]]);
+  await a.client.close();
+  heartbeat.mockClear();
+  await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
+  expect(heartbeat.mock.calls).toEqual([[b.sessionId]]);
+  expect(service.registrationFor(a.sessionId)).toBeUndefined();
+  expect(store.getSession(a.sessionId)?.leftAt).toEqual(expect.any(Number));
+  expect(store.get(ids[0])?.state).toBe("approved");
+  await b.client.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([false, true])(
+  "does not revive an unregistered HTTP session after sleep (waiting %s)",
+  async (waitingOnQuery) => {
+    vi.useFakeTimers();
+    const [remote, local] = InMemoryTransport.createLinkedPair();
+    const session = service.open(local, "http", null)!;
+    const client = new Client(clientInfo);
+    cleanup.push(() => client.close());
+    await Promise.all([session.connected, client.connect(remote)]);
+    await client.callTool(label);
+    const write = vi.spyOn(store, "submitNew");
+    if (waitingOnQuery) {
+      const waits = vi.spyOn(store, "waitForDecision");
+      const pending = call(client, { name: "run_query", arguments: { sql: "SELECT 1" } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(waits).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 30 * 60_000);
+      expect(session.expired()).toBe(true);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(await pending).toMatchObject({ state: "pending" });
+      expect(write).toHaveBeenCalledOnce();
+      expect(service.registrationFor(session.sessionId)).toBeUndefined();
+      return;
+    }
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    await expect(client.callTool(submit)).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+    expect(store.listSessionRequests(session.sessionId)).toEqual([]);
+  },
+);
+
+it("caps unregistered sessions without assigning a registration and expires idle HTTP sessions", async () => {
+  vi.useFakeTimers();
+  const open = () => service.open(InMemoryTransport.createLinkedPair()[1], "http", null);
+  for (let i = 0; i < MAX_SESSIONS_PER_ACCESS; i++) await open()!.connected;
+  expect(open()).toBeUndefined();
+  const registered = service.open(
+    InMemoryTransport.createLinkedPair()[1],
+    "http",
+    accesses.register("https").registrationId,
+  )!;
+  await registered.connected;
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(vi.getTimerCount()).toBe(0);
+  const next = open()!;
+  await next.connected;
+  expect(service.registrationFor(next.sessionId)).toBeNull();
+  await next.close();
 });
 
 httpsTest.each([0, "", 10])(
@@ -462,8 +700,53 @@ function socketPath() {
 }
 
 function startSocket(path: string) {
-  return listenSocket(runtime, path, accesses, signing.privateKey);
+  return listenSocket(service, path, accesses, signing.privateKey);
 }
+
+function stream(
+  path: string,
+  version: number,
+  protocolVersion = "2025-06-18",
+  secret = relayAccess.secret,
+) {
+  const socket = createConnection(path);
+  cleanup.push(() => socket.destroy());
+  const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
+  const request = { ...initialize, params: { ...initialize.params, protocolVersion } };
+  socket.write(
+    `Gatekeeper/${version} 1.1.0 ${randomBytes(32).toString("base64")}\n${secret}\n${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`,
+  );
+  return { socket, read: async () => (await reader.next()).value };
+}
+
+it.skipIf(process.platform === "win32")(
+  "refuses a full relay registration until a stream ends",
+  async () => {
+    const { path } = socketPath();
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    const create = vi.spyOn(runtime, "createSession");
+    async function connect(access = relayAccess) {
+      const connection = stream(path, 1, undefined, access.secret);
+      await connection.read();
+      expect(await connection.read()).toBe("Gatekeeper/1");
+      await connection.read();
+      return connection.socket;
+    }
+    const first = await connect();
+    for (let i = 1; i < MAX_SESSIONS_PER_ACCESS; i++) await connect();
+    const writes = vi.spyOn(store, "upsertSession");
+    const full = stream(path, 1);
+    expect(await full.read()).toBeTruthy();
+    expect(await full.read()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(MAX_SESSIONS_PER_ACCESS);
+    expect(writes).not.toHaveBeenCalled();
+    await connect(accesses.register("relay"));
+    first.end();
+    await once(first, "close");
+    await connect();
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "accepts the previous minor over protocol 1 and refuses an unknown protocol before initialization",
@@ -475,27 +758,13 @@ it.skipIf(process.platform === "win32")(
     const listener = await startSocket(path);
     cleanup.push(listener.close);
     const sessions = vi.spyOn(runtime, "createSession");
-    const stream = (
-      version: number,
-      protocolVersion = "2025-06-18",
-      secret = relayAccess.secret,
-    ) => {
-      const socket = createConnection(path);
-      cleanup.push(() => socket.destroy());
-      const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
-      const request = { ...initialize, params: { ...initialize.params, protocolVersion } };
-      socket.write(
-        `Gatekeeper/${version} 1.1.0 ${randomBytes(32).toString("base64")}\n${secret}\n${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`,
-      );
-      return { socket, read: async () => (await reader.next()).value };
-    };
-    expect(await stream(2).read()).toBe("Unsupported");
-    const wrong = stream(1, undefined, accesses.register("https").secret);
+    expect(await stream(path, 2).read()).toBe("Unsupported");
+    const wrong = stream(path, 1, undefined, accesses.register("https").secret);
     await wrong.read();
     expect(await wrong.read()).toBe("Denied");
     expect(sessions).not.toHaveBeenCalled();
-    const a = stream(1);
-    const b = stream(1, "2099-01-01");
+    const a = stream(path, 1);
+    const b = stream(path, 1, "2099-01-01");
     for (const [connection, expected] of [
       [a, "2025-06-18"],
       [b, "2025-11-25"],
@@ -509,6 +778,8 @@ it.skipIf(process.platform === "win32")(
     a.socket.end();
     await once(a.socket, "close");
     await vi.waitFor(() => expect(store.getSession(first)?.leftAt).toEqual(expect.any(Number)));
+    expect(service.registrationFor(first)).toBeUndefined();
+    expect(service.registrationFor(second)).toBe(relayAccess.registrationId);
     expect(store.getSession(second)?.leftAt).toBeNull();
     accesses.revoke(relayAccess.registrationId);
     await once(b.socket, "close");
@@ -530,7 +801,7 @@ function buildRelay(dir: string) {
   return command;
 }
 
-function relayTransport(command: string, path: string) {
+function relayTransport(command: string, path: string, access = relayAccess) {
   const child = spawn(command, [path], { stdio: ["pipe", "pipe", "pipe", "pipe"] });
   const done = once(child, "close");
   cleanup.push(async () => {
@@ -540,12 +811,38 @@ function relayTransport(command: string, path: string) {
   const key = signing.publicKey.export({ format: "jwk" }).x!;
   const pipe = child.stdio[3];
   if (!pipe || !("end" in pipe)) throw new Error();
-  pipe.end(Buffer.concat([Buffer.from(key, "base64url"), Buffer.from(relayAccess.secret)]));
+  pipe.end(Buffer.concat([Buffer.from(key, "base64url"), Buffer.from(access.secret)]));
   // Use the SDK's newline framing with our own child so fd 3 stays out of argv and MCP.
   const transport = new StdioServerTransport(child.stdout, child.stdin);
   child.once("close", () => transport.onclose?.());
   return transport;
 }
+
+it.runIf(nativeRelay)(
+  "keeps ownership on each native relay stream regardless of clientInfo",
+  async () => {
+    const { path, dir } = socketPath();
+    const command = buildRelay(dir);
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    const other = accesses.register("relay");
+    const registrations = [relayAccess, relayAccess, other, relayAccess];
+    const clients = await Promise.all(
+      registrations.map(async (access, i) => {
+        const client = new Client(i === 3 ? { name: "renamed", version: "2" } : clientInfo);
+        cleanup.push(() => client.close());
+        await client.connect(relayTransport(command, path, access));
+        await client.callTool(label);
+        return client;
+      }),
+    );
+    await checkOwners(
+      clients,
+      registrations.map((access) => access.registrationId),
+    );
+  },
+  30000,
+);
 
 it.runIf(nativeRelay)(
   "withholds access and initialization from a peer with a wrong key, PID or socket mode",
@@ -759,8 +1056,8 @@ it.runIf(nativeRelay)(
     await service.close();
     await lost;
     await expect(client.callTool(submit)).rejects.toThrow("unavailable");
-    sessions.mockImplementationOnce((project) => {
-      const session = createSession(project);
+    sessions.mockImplementationOnce((...args) => {
+      const session = createSession(...args);
       session.server.server.registerCapabilities({ prompts: {} });
       return session;
     });
