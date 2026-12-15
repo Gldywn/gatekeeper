@@ -7,7 +7,15 @@ import {
   X509Certificate,
 } from "node:crypto";
 import { EventEmitter, getEventListeners, once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer as createHttpsServer, request } from "node:https";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,6 +36,7 @@ import type { RequestStore } from "../src/store.js";
 import { AccessRegistry } from "./access.js";
 import { listenHttp } from "./http.js";
 import { issueIdentity } from "./identity.js";
+import { MAX_INPUT } from "./protocol.js";
 import { MAX_SESSIONS_PER_ACCESS, ServiceSessions } from "./sessions.js";
 import { listenSocket, serviceProof } from "./socket.js";
 
@@ -719,6 +728,32 @@ function stream(
   );
   return { socket, read: async () => (await reader.next()).value };
 }
+
+it.skipIf(process.platform === "win32")(
+  "keeps the relay socket private and bounds the first line before authentication",
+  async () => {
+    const { path } = socketPath();
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    await expect(startSocket(path)).rejects.toMatchObject({ code: "EADDRINUSE" });
+    const sessions = vi.spyOn(runtime, "createSession");
+    async function send(line: string) {
+      const socket = createConnection(path);
+      cleanup.push(() => socket.destroy());
+      socket.write(line);
+      let reply = "";
+      for await (const chunk of socket) reply += chunk;
+      return reply;
+    }
+    const limit = " ".repeat(MAX_INPUT);
+    expect(await send(`${limit}\n`)).toBe("Unsupported\n");
+    expect(await send(`${limit} `)).toBe("");
+    expect(sessions).not.toHaveBeenCalled();
+  },
+  // The five-second handshake timeout would also close an unterminated line.
+  3000,
+);
 
 it.skipIf(process.platform === "win32")(
   "refuses a full relay registration until a stream ends",
