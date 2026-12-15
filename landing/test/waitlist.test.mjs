@@ -18,6 +18,7 @@ function request(email) {
 }
 
 test("BotID rejects bots and failed checks before either Blob call", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const store = { put: t.mock.fn(), head: t.mock.fn() };
   const bot = t.mock.fn((options) =>
     checkBotId({
@@ -27,9 +28,30 @@ test("BotID rejects bots and failed checks before either Blob call", async (t) =
   );
   const send = (verify) => signup(request("alex@example.com"), store, verify);
   assert.equal((await send(bot)).status, 403);
+  assert.equal(log.mock.callCount(), 0);
   assert.equal(bot.mock.calls[0].arguments[0].advancedOptions.checkLevel, "basic");
   assert.equal((await send(async () => Promise.reject(new Error("Offline")))).status, 503);
   assert.equal((await send(async () => ({}))).status, 503);
+  assert.equal(log.mock.callCount(), 2);
+  assert.deepEqual(log.mock.calls[0].arguments, ["Waitlist BotID check failed."]);
+  assert.equal(store.put.mock.callCount(), 0);
+  assert.equal(store.head.mock.callCount(), 0);
+});
+
+test("a stalled BotID check logs a verification failure before storage", {
+  timeout: 1000,
+}, async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const store = { put: t.mock.fn(), head: t.mock.fn() };
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  const response = await signup(request("alex@example.com"), store, () => {
+    controller.abort();
+    return new Promise(() => {});
+  });
+  assert.equal(response.status, 503);
+  assert.equal(log.mock.callCount(), 1);
+  assert.deepEqual(log.mock.calls[0].arguments, ["Waitlist BotID check failed."]);
   assert.equal(store.put.mock.callCount(), 0);
   assert.equal(store.head.mock.callCount(), 0);
 });
@@ -75,6 +97,19 @@ test("a stalled write is aborted in time to log without starting a lookup", {
   assert.equal(response.status, 503);
   assert.equal(store.head.mock.callCount(), 0);
   assert.equal(log.mock.callCount(), 1);
+});
+
+test("the form times out even if BotID is still waiting for its script", {
+  timeout: 1000,
+}, async (t) => {
+  const controller = new AbortController();
+  const timeout = t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  const post = t.mock.method(globalThis, "fetch", () => new Promise(() => {}));
+  const result = subscribe(new FormData());
+  controller.abort();
+  assert.equal(await result, "error");
+  assert.equal(timeout.mock.calls[0].arguments[0], 15000);
+  assert.equal(post.mock.calls[0].arguments[1].signal, controller.signal);
 });
 
 test("the waitlist keeps one private file per email and never returns its contents", async (t) => {

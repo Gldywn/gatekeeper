@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import * as blob from "@vercel/blob";
 import { checkBotId } from "botid/server";
 
@@ -22,8 +23,9 @@ export async function signup(
   store: Pick<typeof blob, "put" | "head">,
   verify = checkBotId,
 ) {
-  // Share the deadline across both calls. The SDK can still wait up to 2s before a retry.
+  // BotID and Blob share the deadline. Blob can still wait up to 2s before a retry.
   const abortSignal = AbortSignal.timeout(8000);
+  const timeout = once(abortSignal, "abort").then(() => null);
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return new Response(null, { status: 415 });
   }
@@ -32,16 +34,19 @@ export async function signup(
   const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
   if (!validEmail(email)) return new Response(null, { status: 400 });
 
-  const verdict = await verify({
+  const verification = verify({
     advancedOptions: { checkLevel: "basic" },
     developmentOptions: { isDevelopment: process.env.NODE_ENV === "development" },
   }).catch(() => null);
-  if (typeof verdict?.isBot !== "boolean") return new Response(null, { status: 503 });
+  const verdict = await Promise.race([verification, timeout]);
+  if (typeof verdict?.isBot !== "boolean") {
+    console.error("Waitlist BotID check failed.");
+    return new Response(null, { status: 503 });
+  }
   if (verdict.isBot) return new Response(null, { status: 403 });
 
   const path = `waitlist/${email}`;
   try {
-    abortSignal.throwIfAborted();
     await store.put(path, new Date().toISOString(), {
       abortSignal,
       access: "private",
