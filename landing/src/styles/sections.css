@@ -179,7 +179,7 @@
 @media (max-width: 520px) {
   .cmd {
     font-size: 12.5px;
-    padding-inline: 12px;
+    padding-inline: 12px 44px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -187,8 +187,7 @@
     display: none;
   }
   .cmd-copy {
-    top: auto;
-    bottom: 6px;
+    top: 12px;
     right: 6px;
   }
   .menu-path {

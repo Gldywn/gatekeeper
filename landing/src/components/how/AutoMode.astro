@@ -180,7 +180,7 @@ const bolt =
   }
   .tag { position: absolute; top: 54px; display: grid; font-size: 14px; font-weight: 500; letter-spacing: -0.01em; color: var(--text); white-space: nowrap; }
   .who, .tag.to { display: inline-flex; align-items: center; gap: 9px; }
-  /* Six agents, 4 s each, in the amber of Works with: whichever agent proposes, the path is the same. */
+  /* Each agent gets four seconds on the same path. */
   .who { grid-area: 1 / 1; opacity: 0; animation: who 24s linear infinite; animation-delay: calc(var(--n) * 4s - 2s); animation-play-state: var(--gk-play, running); }
   @keyframes who {
     0% { opacity: 0; translate: 0 4px; }
