@@ -33,8 +33,20 @@ export async function signup(request: Request, store: Pick<typeof blob, "put" | 
   } catch (error) {
     if (error instanceof blob.BlobServiceRateLimited) return new Response(null, { status: 429 });
     // The SDK has no distinct duplicate error. Check only after a failed write.
-    const existing = await store.head(path).catch(() => null);
-    if (existing?.pathname !== path) return new Response(null, { status: 503 });
+    try {
+      const existing = await store.head(path);
+      if (existing.pathname === path) return new Response(null, { status: 204 });
+    } catch (lookupError) {
+      if (lookupError instanceof blob.BlobServiceRateLimited) {
+        return new Response(null, { status: 429 });
+      }
+    }
+    // SDK messages can include the path, which contains the subscriber's address.
+    console.error(
+      "Waitlist write failed. Check the private Blob connection.",
+      error instanceof blob.BlobError ? error.constructor.name : "Unknown error",
+    );
+    return new Response(null, { status: 503 });
   }
   return new Response(null, { status: 204 });
 }

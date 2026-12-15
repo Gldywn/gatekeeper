@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BlobServiceRateLimited } from "@vercel/blob";
+import { BlobError, BlobServiceRateLimited } from "@vercel/blob";
 import { signup } from "../api/waitlist.ts";
 import { subscribe } from "../src/components/waitlist.ts";
 
 test("the waitlist keeps one private file per email and never returns its contents", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const files = new Map();
   const store = {
     put: t.mock.fn(async (path, body) => {
@@ -56,9 +57,17 @@ test("the waitlist keeps one private file per email and never returns its conten
   assert.equal(await subscribe(form), "limited");
   assert.equal(store.head.mock.callCount(), 1);
   store.put.mock.mockImplementation(async () => {
-    throw new Error("Unavailable");
+    throw new BlobError("Unavailable for waitlist/other@example.com");
   });
+  store.head.mock.mockImplementationOnce(async () => {
+    throw new BlobServiceRateLimited();
+  });
+  assert.equal(await subscribe(form), "limited");
+  assert.equal(log.mock.callCount(), 0);
   assert.equal(await subscribe(form), "error");
+  assert.equal(log.mock.callCount(), 1);
+  assert.match(log.mock.calls[0].arguments.join(" "), /BlobError/);
+  assert.doesNotMatch(log.mock.calls[0].arguments.join(" "), /other@example/);
   post.mock.mockImplementation(async () => {
     throw new TypeError("Offline");
   });
