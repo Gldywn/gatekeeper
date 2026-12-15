@@ -19,7 +19,7 @@ import {
   tokenPath,
 } from "./config.js";
 import { createMcpServer, createPresence } from "./mcp.js";
-import { createNotifier } from "./notify.js";
+import { createNotifier, defaultDeps } from "./notify.js";
 import { pairingUrl } from "./pairing.js";
 import { ringDue } from "./service.js";
 import { RequestStore } from "./store.js";
@@ -77,7 +77,8 @@ export async function startRuntime() {
     rosterIdleTtlMs: ROSTER_IDLE_TTL_MS,
   });
   const token = loadOrCreateToken();
-  const notifier = createNotifier();
+  const deps = defaultDeps();
+  const notifier = createNotifier(deps);
   // Say at boot whether banners will actually appear, so a grant that was declined once
   // is not discovered as silence weeks later.
   notifier.probe();
@@ -176,14 +177,29 @@ export async function startRuntime() {
   // The launcher closes its sessions before releasing the resources they share.
   const presence = createPresence(store);
   return {
+    get brokerOwner() {
+      return brokerOwner && !shuttingDown;
+    },
+    notifyMode: deps.mode,
     createSession: (project?: string | null, isPresent?: () => boolean) =>
       createMcpServer(store, notifier, project, presence, isPresent),
-    close() {
+    close({ drain = false } = {}) {
       if (shuttingDown) return;
       shuttingDown = true;
       clearTimeout(rebind);
       clearInterval(sweep);
       process.off("SIGCONT", upkeep);
+      if (drain && broker.listening) {
+        // A plugin can still be uploading a decision. Allow the evaluator's
+        // 12-second deadline to pass, but don't wait forever on a stalled body.
+        return new Promise<void>((resolve) => {
+          const force = setTimeout(() => broker.closeAllConnections(), 15_000);
+          broker.close(() => {
+            clearTimeout(force);
+            resolve();
+          });
+        }).finally(() => store.close());
+      }
       broker.close();
       store.close();
     },
