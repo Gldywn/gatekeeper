@@ -114,7 +114,7 @@ beforeEach(async () => {
   vi.stubEnv("GATEKEEPER_BROKER_SOCKET", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
   runtime = await startRuntime();
-  service = new ServiceSessions(runtime);
+  service = new ServiceSessions((present) => runtime.createSession(null, present));
   store.markPaired();
 });
 afterEach(async () => {

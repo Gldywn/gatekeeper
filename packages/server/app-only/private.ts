@@ -29,17 +29,15 @@ export async function* lines(socket: Socket) {
   }
 }
 
-export async function listenPrivate(path: string, handle: (socket: Socket) => Promise<void>) {
-  const dir = lstatSync(dirname(path));
-  if (
-    !isAbsolute(path) ||
-    Buffer.byteLength(path) >= 104 ||
-    !dir.isDirectory() ||
-    dir.uid !== process.getuid?.() ||
-    (dir.mode & 0o077) !== 0
-  )
-    throw new Error("Private socket directory required.");
+export function requirePrivateDir(path: string) {
+  const dir = lstatSync(path);
+  if (!isAbsolute(path) || !dir.isDirectory() || dir.uid !== process.getuid?.() || dir.mode & 0o077)
+    throw new Error("Private directory required.");
+}
 
+export async function listenPrivate(path: string, handle: (socket: Socket) => Promise<void>) {
+  requirePrivateDir(dirname(path));
+  if (Buffer.byteLength(path) >= 104) throw new Error("Socket path too long.");
   const streams = new Map<Socket, Promise<void>>();
   const listener = createServer((socket) => {
     const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
