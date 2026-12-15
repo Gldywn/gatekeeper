@@ -124,7 +124,6 @@ nor the script, yourself.
 - Keep messages in the Beekeeper plugin, standalone app, notifications and pairing page
   version-neutral. Never tell people to upgrade to use a feature. If Gatekeeper components
   do not match, show one generic message and let the update and restart flow fix it.
-  Show version numbers only in About or Settings.
 - Conventional Commits: release-please derives versions and changelogs from them
   (`docs/RELEASING.md`).
 - `packages/plugin/src/sql/classify.ts` is the execution gate. A change there comes with a
