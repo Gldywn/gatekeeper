@@ -6,7 +6,7 @@ import {
   sign,
   X509Certificate,
 } from "node:crypto";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpsServer, request } from "node:https";
 import { createConnection, createServer } from "node:net";
@@ -138,9 +138,10 @@ async function http() {
     await client.callTool(label);
     return { client, transport };
   };
-  const post = async (body: unknown, headers: Record<string, string>) => {
+  const post = async (body: unknown, headers: Record<string, string>, signal?: AbortSignal) => {
     const response = await fetchLocal(listener.url, {
       method: "POST",
+      signal,
       headers: {
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
@@ -336,10 +337,14 @@ httpsTest("keeps the proposal on revocation during a wait without prompting retr
   const { transport } = await connect();
   const { sessionId } = store.listSessions(null)[0];
   const call = { ...proposal, params: { ...proposal.params, name: "run_query" } };
+  const waits = vi.spyOn(store, "waitForDecision");
   const pending = post(call, { ...auth, "mcp-session-id": transport.sessionId! });
-  await vi.waitFor(() => expect(store.listSessionRequests(sessionId)).toHaveLength(1));
+  await vi.waitFor(() => expect(waits).toHaveBeenCalled());
   accesses.revoke(access.registrationId);
   expect(await pending).toBe(200);
+  const signal = waits.mock.calls[0][1]!;
+  expect(signal.aborted).toBe(true);
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
   expect(store.listSessionRequests(sessionId).map((row) => row.state)).toEqual(["pending"]);
 });
 
@@ -412,6 +417,26 @@ const cancel = (requestId: number) => ({
   jsonrpc: "2.0" as const,
   method: "notifications/cancelled",
   params: { requestId },
+});
+
+httpsTest("releases a disconnected POST without closing the session", async () => {
+  const { connect, post, auth } = await http();
+  const { client, transport } = await connect();
+  await client.callTool(submit);
+  const waits = vi.spyOn(store, "waitForDecision");
+  const controller = new AbortController();
+  const pending = post(
+    waiting(10),
+    { "mcp-session-id": transport.sessionId!, ...auth },
+    controller.signal,
+  );
+  await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+  const signal = waits.mock.calls[0][1]!;
+  controller.abort();
+  await expect(pending).rejects.toThrow();
+  await vi.waitFor(() => expect(signal.aborted).toBe(true));
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  await client.ping();
 });
 
 httpsTest("closes a cancelled HTTP wait without cancelling the proposal", async () => {

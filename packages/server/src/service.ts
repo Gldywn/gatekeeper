@@ -201,22 +201,19 @@ export function ringDue(store: RequestStore, notifier: Notifier): void {
   }
 }
 
-const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
 /** Read a ticket, optionally waiting (bounded) for it to reach a terminal state. */
 export async function getQueryResult(
   store: RequestStore,
   sessionId: string,
   requestId: string,
   waitMs = 0,
-  sleep: (ms: number) => Promise<void> = defaultSleep,
-  now: () => number = Date.now,
+  signal?: AbortSignal,
 ): Promise<Ticket> {
   let req = store.getForSession(requestId, sessionId);
-  const deadline = now() + Math.max(0, Math.min(waitMs, MAX_WAIT_MS));
-  while (!isTerminal(req.state) && now() < deadline) {
-    await sleep(POLL_MS);
+  const deadline = Date.now() + Math.min(waitMs, MAX_WAIT_MS);
+  while (!isTerminal(req.state) && Date.now() < deadline) {
+    await store.waitForDecision(Math.min(POLL_MS, deadline - Date.now()), signal);
+    signal?.throwIfAborted();
     req = store.getForSession(requestId, sessionId);
   }
   return toTicket(req, store.resultCutoff);
@@ -235,27 +232,20 @@ export async function pollResults(
   store: RequestStore,
   sessionId: string,
   waitMs = 0,
-  sleep: (ms: number) => Promise<void> = defaultSleep,
-  now: () => number = Date.now,
+  signal?: AbortSignal,
 ): Promise<{ results: SessionResult[]; pending: number }> {
-  const openIds = store
-    .listSessionRequests(sessionId)
-    .filter((r) => !isTerminal(r.state))
-    .map((r) => r.id);
-  const deadline = now() + Math.max(0, Math.min(waitMs, MAX_WAIT_MS));
-  while (openIds.length > 0 && now() < deadline) {
-    const open = new Set(
-      store
-        .listSessionRequests(sessionId)
-        .filter((r) => !isTerminal(r.state))
-        .map((r) => r.id),
-    );
+  let rows = store.listSessionRequests(sessionId);
+  const openIds = rows.filter((r) => !isTerminal(r.state)).map((r) => r.id);
+  const deadline = Date.now() + Math.min(waitMs, MAX_WAIT_MS);
+  while (openIds.length > 0 && Date.now() < deadline) {
+    await store.waitForDecision(Math.min(POLL_MS, deadline - Date.now()), signal);
+    signal?.throwIfAborted();
+    rows = store.listSessionRequests(sessionId);
+    const open = new Set(rows.filter((r) => !isTerminal(r.state)).map((r) => r.id));
     if (openIds.some((id) => !open.has(id))) {
       break;
     }
-    await sleep(POLL_MS);
   }
-  const rows = store.listSessionRequests(sessionId);
   return {
     results: rows.map((r) => ({ requestId: r.id, intent: r.intent, state: r.state })),
     pending: rows.filter((r) => !isTerminal(r.state)).length,

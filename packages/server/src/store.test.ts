@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AUTO_LIVE_MS } from "./config.js";
 import { connectionScopeKey } from "./connection.js";
 import { pollResults } from "./service.js";
@@ -443,7 +443,8 @@ describe("multi-process (two connections, one file)", () => {
     }
   }
 
-  it("shares the queue between two connections", () => {
+  it("picks up a decision from another connection at the 250 ms fallback", async () => {
+    vi.useFakeTimers();
     const path = tmpDbPath();
     const now = () => 1000;
     const a = new RequestStore({ path, now });
@@ -451,7 +452,15 @@ describe("multi-process (two connections, one file)", () => {
     try {
       const req = a.submit({ sessionId: "s1", sql: "SELECT 1" });
       expect(b.get(req.id)?.state).toBe("pending");
+      const result = pollResults(a, "s1", 5000);
+      b.cancel(req.id, "s1");
+      await vi.advanceTimersByTimeAsync(249);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect((await result).results[0].state).toBe("cancelled");
     } finally {
+      vi.useRealTimers();
       a.close();
       b.close();
       cleanup(path);

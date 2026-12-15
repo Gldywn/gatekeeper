@@ -6,7 +6,9 @@ import {
   digest,
   isUniqueViolation,
   LEGACY_SCOPE,
+  notifyDecision,
   OPEN_STATES,
+  queueTransaction,
   type StoreContext,
   token,
 } from "./db.js";
@@ -36,7 +38,7 @@ export function submit(
   // IMMEDIATE so the idempotency check, the backpressure count, and the insert
   // are one atomic unit across processes; a lost idempotency race falls back to
   // the row the other process inserted.
-  const run = ctx.db.transaction((): SubmitOutcome => {
+  return queueTransaction(ctx, (): SubmitOutcome => {
     settleQueue(ctx);
 
     const replay = (): SubmitOutcome | undefined => {
@@ -120,7 +122,6 @@ export function submit(
     });
     return { request: toRequest(row), created: true, deferred };
   });
-  return run.immediate();
 }
 
 /** Claim the oldest pending proposal under a fresh lease (non-destructive). */
@@ -130,7 +131,7 @@ export function claimNext(
   leaseMs: number,
   connection: string | null = null,
 ): GatekeeperRequest | null {
-  const claim = ctx.db.transaction((): GatekeeperRequest | null => {
+  return queueTransaction(ctx, (): GatekeeperRequest | null => {
     settleQueue(ctx);
     // Offer a proposal only if it is unstamped or stamped with the plugin's
     // current connection, so a query submitted for one database never runs on
@@ -174,9 +175,6 @@ export function claimNext(
       plugin_id: pluginId,
     });
   });
-  // BEGIN IMMEDIATE takes the write lock up front, so the read-then-write is
-  // not racy across processes.
-  return claim.immediate();
 }
 
 /** Extend a held lease; the plugin calls this while a card stays open. */
@@ -373,6 +371,7 @@ export function resolve(
             : outcome.error,
     });
   })();
+  notifyDecision(ctx);
   return { ...row, state, result, policy, decidedAt: now, leaseId: null, leaseExpiresAt: null };
 }
 
@@ -400,6 +399,7 @@ export function cancel(ctx: StoreContext, id: string, sessionId: string): Gateke
       toState: "cancelled",
     });
   })();
+  notifyDecision(ctx);
   return { ...row, state: "cancelled", decidedAt: now, leaseId: null, leaseExpiresAt: null };
 }
 
@@ -477,6 +477,7 @@ export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
       "UPDATE requests SET state = 'failed', result_json = ?, decided_at = ?, lease_id = NULL, lease_expires_at = NULL, attempt_id = NULL WHERE state = 'executing' AND lease_expires_at < ? RETURNING id",
     )
     .all(JSON.stringify({ error: "execution_unknown" }), now, now) as { id: string }[];
+  if (unknown.length) notifyDecision(ctx);
   for (const row of unknown) {
     logAudit(ctx, {
       requestId: row.id,
@@ -495,6 +496,7 @@ export function settleQueue(ctx: StoreContext, now = ctx.now()): void {
       "UPDATE requests SET state = 'expired', decided_at = ? WHERE state = 'pending' AND expires_at < ? RETURNING id",
     )
     .all(now, now) as { id: string }[];
+  if (expired.length) notifyDecision(ctx);
   for (const row of expired) {
     logAudit(ctx, {
       requestId: row.id,

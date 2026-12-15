@@ -127,8 +127,21 @@ export async function listenHttp(
         session.close();
         return reject(404);
       }
-      if (!session.ready() && isJSONRPCRequest(body) && body.method === "tools/call")
-        return reject(400);
+      if (isJSONRPCRequest(body) && body.method === "tools/call") {
+        if (!session.ready()) return reject(400);
+        // The SDK aborts tools on session close, but a lost POST leaves the
+        // session open. This transport cannot resume that response.
+        const requestId = body.id;
+        res.once("close", () => {
+          if (!res.writableEnded) {
+            session.transport.onmessage?.({
+              jsonrpc: "2.0",
+              method: "notifications/cancelled",
+              params: { requestId },
+            });
+          }
+        });
+      }
       return session.transport.handleRequest(req, res, body);
     }
     if (!supported(body)) return reject(400);

@@ -12,6 +12,8 @@ export const LEGACY_SCOPE = "typeof(connection) IN ('text', 'null')";
 // threads it through each per-aggregate function.
 export interface StoreContext {
   db: Database.Database;
+  waiters: Set<() => void>;
+  decisionPending: boolean;
   now: () => number;
   /** How long a pending proposal lives before it self-expires. */
   ttl: number;
@@ -40,6 +42,8 @@ export function createContext(options: StoreOptions = {}): StoreContext {
   db.pragma("busy_timeout = 5000");
   return {
     db,
+    waiters: new Set(),
+    decisionPending: false,
     now: options.now ?? Date.now,
     ttl: options.proposalTtlMs ?? 15 * 60_000,
     maxPending: options.maxPendingPerSession ?? 32,
@@ -47,6 +51,27 @@ export function createContext(options: StoreOptions = {}): StoreContext {
     retention: options.retentionMs ?? 24 * 60 * 60_000,
     rosterIdleTtl: options.rosterIdleTtlMs ?? 30 * 60_000,
   };
+}
+
+export function notifyDecision(ctx: StoreContext): void {
+  ctx.decisionPending = ctx.db.inTransaction;
+  if (ctx.decisionPending) return;
+  for (const wake of ctx.waiters) wake();
+}
+
+// A nested transaction releases a savepoint. Only the outer commit makes its
+// decisions visible, and a rollback must discard just that transaction's signal.
+export function queueTransaction<T>(ctx: StoreContext, fn: () => T): T {
+  const pending = ctx.decisionPending;
+  let result: T;
+  try {
+    result = ctx.db.transaction(fn).immediate();
+  } catch (error) {
+    ctx.decisionPending = pending;
+    throw error;
+  }
+  if (ctx.decisionPending) notifyDecision(ctx);
+  return result;
 }
 
 export function migrate(db: Database.Database): void {
