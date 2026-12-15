@@ -18,6 +18,8 @@ export const scenario = {
   history: num("history", 12),
   // Activity entries per page; a large one shows past months without scrolling to load them.
   page: num("page", 40),
+  // A broker without activity paging or the evaluator check route.
+  legacy: num("legacy", 0),
   // How long an approved query runs, to see the running row, Stop and the auto-stop.
   delay: num("delay", 400),
   // 0 empties the Audit Trail, to see its empty state; history=0 alone keeps the older days.
@@ -26,8 +28,7 @@ export const scenario = {
   paired: num("paired", 1),
   // Seconds no server answers after load; with paired=0, the no-server screen and its hint.
   down: num("down", 0),
-  // 1: a synthetic TypeSafe key is saved and the evaluator check passes, so Auto mode can turn
-  // on; no evaluation ever succeeds, so every read Auto mode takes comes back for review.
+  // A synthetic TypeSafe key lets Auto mode turn on unless the broker lacks the check route.
   evaluator: num("evaluator", 0),
   // A real broker on this loopback port instead of the in-memory one, with this token and this
   // host name: each preview page is then a host of its own.

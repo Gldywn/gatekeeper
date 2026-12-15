@@ -85,9 +85,10 @@ describe("render/export", () => {
     expect(failed).toContain('<span class="stop-raw">EACCES: &lt;denied&gt;</span>');
   });
 
-  it("asks for an updated server instead of exporting from one without paging", () => {
+  it("reports a version mismatch instead of exporting without paging", () => {
     const html = exportLegacyHtml();
-    expect(html).toContain("An updated Gatekeeper server is required to export the Audit Trail.");
+    expect(html).toContain("Gatekeeper version mismatch.");
+    expect(html).not.toContain("set-note");
     expect(html).not.toContain("exPeriod");
     expect(html).not.toContain("data-export-go");
   });

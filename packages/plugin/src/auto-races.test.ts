@@ -457,7 +457,8 @@ describe("shared manual/automatic execution authority", () => {
     app.cards = [];
     storageRead.mockResolvedValue("saved-key");
     app.confirmModal = { cancel: vi.fn() };
-    const popover = { ...control(), closest: () => ({ querySelector: () => null }) };
+    const message = { textContent: "", dataset: {} };
+    const popover = { ...control(), closest: () => ({ querySelector: () => message }) };
     app.broker.checkEvaluator.mockResolvedValueOnce("invalid");
     await app.toggleAuto(popover);
     expect(app.broker.checkEvaluator).toHaveBeenCalledWith(
@@ -469,6 +470,7 @@ describe("shared manual/automatic execution authority", () => {
     app.broker.checkEvaluator.mockResolvedValueOnce("outdated");
     await app.toggleAuto(popover);
     expect(app.autoEnabled).toBe(false);
+    expect(message.textContent).toBe("Gatekeeper version mismatch.");
     app.broker.checkEvaluator.mockResolvedValueOnce("unavailable");
     await app.toggleAuto(popover);
     expect(app.settingsView.openEvaluator).toHaveBeenCalledOnce();
