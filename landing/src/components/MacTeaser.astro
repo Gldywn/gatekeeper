@@ -1,4 +1,4 @@
-<section id="mac" class="w" aria-labelledby="mac-title">
+<section id="mac" class="section w" aria-labelledby="mac-title">
   <div class="section-head c">
     <span class="coming">Coming soon</span>
     <h2 class="headline" id="mac-title">Gatekeeper <em>for Mac</em></h2>
@@ -18,7 +18,7 @@
       <p id="mac-notice">One email at launch. Unsubscribe anytime.</p>
     </form>
   </div>
-  <div class="stage">
+  <div class="stage g-frame">
     <picture>
       <source media="(max-width: 700px)" srcset="/mac-compact.png" width="880" height="1360" />
       <img src="/mac-wide.png" width="2048" height="1240" alt="An agent’s request to count invoices by status in Gatekeeper for Mac." loading="lazy" />
@@ -87,41 +87,39 @@
 </script>
 
 <style>
-  #mac { margin-top: clamp(88px, 11vw, 144px); scroll-margin-top: 116px; isolation: isolate; }
-  .section-head { margin-bottom: clamp(32px, 4vw, 50px); }
+  #mac { isolation: isolate; }
   .coming {
     display: flex;
     align-items: center;
     gap: 14px;
-    font-size: 13px;
-    font-weight: 550;
-    color: var(--amber);
-    text-shadow: 0 0 16px #ffb32c55;
+    font: 550 12px / 1 var(--g-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--g-gold);
   }
   .coming::before, .coming::after {
     content: "";
     height: 1px;
     width: 68px;
-    background: linear-gradient(90deg, transparent, #ffcf756e);
+    background: linear-gradient(90deg, transparent, currentColor);
+    opacity: 0.45;
   }
   .coming::after { scale: -1; }
-  .headline { font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -0.045em; }
-  .lede { text-wrap: balance; }
-  .caption { margin-top: -10px; font-size: 14px; color: var(--muted); text-wrap: balance; }
+  .caption { margin-top: -10px; font-size: 14.5px; color: var(--faint); text-wrap: balance; }
   form { width: min(100%, 464px); min-width: 0; margin-top: 10px; }
   .signup, .joined #mac-status {
     display: flex;
     align-items: center;
     gap: 10px;
     padding: 5px 5px 5px 19px;
-    border-radius: 999px;
-    border: 1px solid #ffdfa84a;
-    background: linear-gradient(#ffffff08, transparent), var(--g-card);
+    border-radius: 17px;
+    border: 1px solid transparent;
+    background: linear-gradient(160deg, #191a1f, var(--g-card)) padding-box, var(--g-rim) border-box;
     box-shadow: inset 0 1px #ffffff0d, 0 6px 20px #0005;
     color: var(--muted);
     transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
   }
-  .signup:focus-within { border-color: var(--amber); box-shadow: 0 0 0 3px #ffbf391a; }
+  .signup:focus-within { border-color: var(--g-gold); box-shadow: 0 0 0 3px #ffce741a; }
   .signup:has([aria-invalid]) { border-color: var(--danger); box-shadow: 0 0 0 3px #ff776619; }
   input[type=email] {
     flex: 1;
@@ -131,19 +129,11 @@
     outline: none;
     background: none;
     color: var(--text);
-    caret-color: var(--amber);
-    font: 400 16px / 44px var(--g-sans);
+    caret-color: var(--g-gold);
+    font: 400 16px / 45px var(--g-sans);
   }
   input::placeholder { color: var(--muted); opacity: 1; }
-  button.btn {
-    justify-content: center;
-    height: 44px;
-    min-width: 154px;
-    font-size: 14px;
-    font-weight: 550;
-    box-shadow: inset 0 1px 1px #fff7, 0 2px 6px #0004;
-  }
-  button.btn:hover:enabled { background: color-mix(in oklch, var(--amber), white 14%); }
+  button { min-width: 154px; }
   input:read-only + button.btn { cursor: progress; transform: none; }
   input:read-only + button::before {
     content: "";
@@ -155,13 +145,13 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { rotate: 1turn; } }
-  #mac-notice { margin-top: 10px; color: var(--muted); font-size: 13px; }
+  #mac-notice { margin-top: 10px; color: var(--faint); font-size: 13px; }
   #mac-status { color: var(--danger); font-size: 14px; }
   #mac-status:not(:empty) { margin-top: 8px; }
   .joined .signup { display: none; }
   .joined #mac-status:not(:empty) {
     justify-content: center;
-    min-height: 56px;
+    min-height: 57px;
     padding: 5px;
     margin: 0;
     border-color: color-mix(in oklch, var(--ok) 40%, transparent);
@@ -181,37 +171,24 @@
   @media (max-width: 480px) {
     .signup { gap: 6px; padding-left: 15px; }
     .signup svg { display: none; }
-    button.btn { min-width: 136px; padding-inline: 12px; }
+    .btn { min-width: 136px; padding-inline: 12px; font-size: 14px; }
   }
-  .stage {
-    position: relative;
-    max-width: 1036px;
-    margin-inline: auto;
-    border-radius: 20px;
-    padding: 6px;
-    background: linear-gradient(160deg, #ffe8ae34, #ffffff08 35%, #ffffff12);
-    box-shadow: inset 0 1px #fff6, inset 0 0 0 1px #ffdf9c38, 0 24px 65px #000a, 0 0 90px #ffb32c1c;
-  }
+  .stage { position: relative; }
   .stage::before, .stage::after {
     content: "";
     position: absolute;
     z-index: -1;
-    inset: -15% -26% -10%;
+    inset: -12% -26% 0;
     pointer-events: none;
-    background: radial-gradient(ellipse 49% 49% at 50% 49%, #f6a93378, transparent);
+    background: radial-gradient(ellipse 48% 48%, #ffb13b52, transparent);
   }
   .stage::after {
-    inset-block: -10% auto;
-    aspect-ratio: 3.7;
-    background: url("../../../packages/plugin/src/assets/gatekeeper-deco.svg") center top / 48% auto repeat-x;
-    mix-blend-mode: screen;
-    mask-image: radial-gradient(ellipse 50% 50% at center, #000 40%, transparent);
-    opacity: 0.36;
+    background: var(--g-dots);
+    mask-image: radial-gradient(ellipse 50% 50%, #0009 60%, transparent);
   }
-  img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px #0009, 0 3px 14px #0007; }
+  img { width: 100%; height: auto; border-radius: 11px; box-shadow: 0 0 0 1px #0009; }
   @media (max-width: 700px) {
-    .stage { max-width: 440px; padding: 4px; border-radius: 16px; }
-    .stage::after { top: -5%; }
-    img { border-radius: 12px; }
+    .stage { max-width: 452px; margin-inline: auto; }
+    img { border-radius: 14px; }
   }
 </style>
