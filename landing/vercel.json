@@ -1,4 +1,7 @@
 {
+  "functions": {
+    "api/waitlist.ts": { "maxDuration": 12 }
+  },
   "headers": [
     {
       "source": "/plugin-demo(/|/index\\.html)?",
