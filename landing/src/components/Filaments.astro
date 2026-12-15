@@ -1,0 +1,28 @@
+---
+interface Props {
+  id: string;
+}
+const { id } = Astro.props;
+---
+<svg class="filaments" viewBox="0 0 1440 570" preserveAspectRatio="none" fill="none" aria-hidden="true">
+  <defs>
+    <linearGradient id={id} x2="1" y2="0">
+      <stop stop-color="#f89f3b" stop-opacity=".12"/>
+      <stop offset=".3" stop-color="#ffbf58" stop-opacity=".65"/>
+      <stop offset=".6" stop-color="#ffcb7a" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#ffcf8e" stop-opacity="0"/>
+    </linearGradient>
+    <g id={`${id}-lines`} stroke={`url(#${id})`} stroke-width=".8">
+      {Array.from({ length: 38 }, (_, i) => (
+        <path opacity={i % 12 === 0 ? 1 : 0.45}
+          d={`M-8 ${30 + 10 * i} C180 ${295 + i * 6} 315 ${525 - i * 7} 735 ${470 + i * 2}`} />
+      ))}
+    </g>
+  </defs>
+  <use href={`#${id}-lines`} />
+  <use href={`#${id}-lines`} transform="translate(1440) scale(-1 1)" />
+</svg>
+
+<style>
+  .filaments { position: absolute; width: 100%; inset-inline: 0; bottom: -22%; height: 85%; pointer-events: none; }
+</style>

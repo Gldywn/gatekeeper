@@ -3,22 +3,24 @@
     <nav class="nav" aria-label="Main">
       <a class="brand" href="/"><img src="/gatekeeper-icon.svg" alt="" width="26" height="26" />Gatekeeper</a>
       <div class="links"><a href="/why">Why</a><a href="/how-it-works">How it works</a><a href="/where-it-fits">Where it fits</a></div>
-      <a class="btn amber" href="/install">Install</a>
+      <a class="btn amber" href="/install">Install<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
     </nav>
   </div>
 </div>
 
 <style>
-  .navbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: color-mix(in oklch, var(--g-ground) 82%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid transparent; transition: border-color var(--dur) var(--ease); }
+  .navbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: #090a0dce; backdrop-filter: blur(18px); border-bottom: 1px solid #ffffff0f; transition: border-color var(--dur) var(--ease); }
   .navbar.scrolled { border-bottom-color: var(--g-line); }
-  .nav { display: flex; align-items: center; gap: 24px; padding-block: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; letter-spacing: -0.01em; }
-  .brand img { width: 26px; height: 26px; }
-  .links { display: flex; gap: 22px; margin-left: auto; font-size: 14.5px; color: var(--muted); }
+  .nav { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding-block: 16px; }
+  .brand { justify-self: start; display: flex; align-items: center; gap: 10px; font-weight: 620; font-size: 19px; letter-spacing: -0.035em; }
+  .brand img { width: 30px; height: 30px; }
+  .links { display: flex; gap: 32px; font-size: 14.5px; color: var(--muted); }
+  .links a { padding-block: 6px; transition: color var(--dur); }
   .links a:hover { color: var(--text); }
-  @media (max-width: 900px) {
+  .btn { justify-self: end; padding: 11px 16px; font-size: 14px; border-radius: 9px; }
+  @media (max-width: 760px) {
+    .nav { grid-template-columns: 1fr auto; padding-block: 12px; }
     .links { display: none; }
-    .nav .btn { margin-left: auto; }
   }
 </style>
 

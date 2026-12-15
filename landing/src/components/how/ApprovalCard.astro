@@ -29,7 +29,7 @@ const notes = [
 ---
 <div class="card-part">
   <div class="anatomy">
-    <div class="specimen">
+    <div class="specimen g-frame">
       <PluginView>
         <section class="pane pane-detail"><div class="pane-body"><div class="queue" id="queue">
           <div class="pd-who"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href="#cx"/></svg></span><span class="pd-name">analytics</span><span class="pd-task">Weekly retention report</span></div>
@@ -65,26 +65,31 @@ const notes = [
   /* The card sits in the middle column; each note hangs in a margin at the height of the part
      it names, tied to the card's edge by a hairline. */
   .anatomy { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 540px) minmax(0, 1fr); }
-  .specimen { grid-column: 2; border-radius: 14px; padding: 10px; background: radial-gradient(90% 70% at 50% 0%, color-mix(in oklch, var(--amber) 15%, transparent), transparent 65%), var(--g-canvas); box-shadow: 0 30px 80px oklch(0% 0 0 / 0.4); }
+  .anatomy::before { content: ""; position: absolute; inset: -48px 0; background: var(--g-dots), radial-gradient(ellipse closest-side, #ffc25c55, transparent); mask-image: radial-gradient(ellipse closest-side, black 56%, transparent); }
+  .specimen { grid-column: 2; position: relative; }
   .notes { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
   .notes li { position: absolute; top: var(--y); width: calc(50% - 270px); display: grid; gap: 4px; }
   .notes li.l { left: 0; padding-right: 72px; text-align: right; justify-items: end; }
-  .notes li.r { right: 0; padding-left: 72px; }
-  .notes li::after { content: ""; position: absolute; top: 9px; width: 56px; height: 1px; background: color-mix(in oklch, var(--amber) 55%, transparent); }
-  .notes li.l::after { right: 4px; }
-  .notes li.r::after { left: 4px; }
-  .num { font: 500 12px / 18px var(--g-mono); color: var(--amber); }
+  .notes li.r { right: 0; padding-left: 72px; justify-items: start; }
+  .notes li::after { content: ""; position: absolute; top: 12px; width: 64px; height: 1px; background: linear-gradient(90deg, #ffce7433, #ffce74ad); }
+  .notes li.l::after { right: 0; }
+  .notes li.r::after { left: 0; scale: -1; }
+  .notes li::before { content: ""; position: absolute; top: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--g-gold); box-shadow: 0 0 0 4px #ffbd5b21, 0 0 18px #ffbd5b; }
+  .notes li.l::before { right: -3px; }
+  .notes li.r::before { left: -3px; }
+  .num { font: 500 12px / 25px var(--g-mono); padding-inline: 7px; background: #ffce7412; border-radius: 6px; color: var(--g-gold); }
   .notes h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
   .notes p { max-width: 30ch; font-size: 14.5px; line-height: 1.45; color: var(--muted); }
 
-  @media (max-width: 1080px) {
+  @media (max-width: 1140px) {
     .anatomy { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 28px; }
     .specimen { grid-column: 1; width: 100%; max-width: 540px; }
     .notes { position: static; pointer-events: auto; width: 100%; max-width: 540px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 24px; }
-    .notes li, .notes li.l, .notes li.r { position: static; width: auto; padding: 0; text-align: left; justify-items: start; }
-    .notes li::after { display: none; }
+    .notes li, .notes li.l, .notes li.r { position: static; width: auto; padding: 0; text-align: left; justify-items: start; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: baseline; }
+    .notes p { grid-column: 2; max-width: none; }
+    .notes li::after, .notes li::before, .anatomy::before { display: none; }
   }
-  @media (max-width: 440px) {
+  @media (max-width: 540px) {
     .notes { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

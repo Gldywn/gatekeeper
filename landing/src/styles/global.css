@@ -3,17 +3,27 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-/* Page tokens on top of the shared palette: a warm ground and card tone for the marketing
-   surface, Geist for the page voice. The plugin samples keep the plugin's own system font. */
+/* Keep the marketing palette outside the plugin samples. */
 :root {
   color-scheme: dark;
-  --g-ground: oklch(15.5% 0.01 70);
-  --g-card: oklch(19% 0.012 70);
-  --g-well: oklch(14% 0.008 70 / 0.72);
-  --g-canvas: oklch(23% 0.025 65);
-  --g-line: color-mix(in oklch, var(--text) 9%, transparent);
+  --g-plugin-text: var(--text);
+  --g-plugin-muted: var(--muted);
+  --g-plugin-faint: var(--faint);
+  --g-ground: #090a0d;
+  --g-card: #111216;
+  --g-well: #0a0b0e;
+  --g-line: #ffffff1a;
+  --g-gold: #ffce74;
+  --g-light: linear-gradient(110deg, #ffbd52, #ffe4a4 45%, #ffc25c 90%);
+  --g-rim: linear-gradient(155deg, #ffe4a559, #ffffff1a 36%, #ffffff0f 70%, #ffcf7e36);
+  --g-dots: radial-gradient(circle, #ffdb932e 0.8px, transparent 1px) center / 16px 16px;
   --g-sans: "Geist Variable", var(--font-ui);
   --g-mono: "Geist Mono Variable", var(--font-mono);
+}
+.pv {
+  --text: var(--g-plugin-text);
+  --muted: var(--g-plugin-muted);
+  --faint: var(--g-plugin-faint);
 }
 
 * {
@@ -24,6 +34,9 @@ body {
   overflow-x: clip;
 }
 body {
+  --text: #f7f6f3;
+  --muted: #b0b1b8;
+  --faint: #92939c;
   margin: 0;
   background: var(--g-ground);
   color: var(--text);
@@ -69,7 +82,7 @@ p {
 }
 
 .w {
-  max-width: 1160px;
+  max-width: 1200px;
   margin-inline: auto;
   padding-inline: clamp(20px, 4vw, 40px);
 }
@@ -78,19 +91,27 @@ p {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font: 500 15px / 1 var(--g-sans);
-  padding: 12px 18px;
-  border-radius: 999px;
+  justify-content: center;
+  font: 560 15px / 1 var(--g-sans);
+  letter-spacing: -0.015em;
+  padding: 15px 20px;
+  border-radius: 11px;
   border: 0;
   cursor: pointer;
   background: var(--text);
   color: var(--g-ground);
   transition:
     transform var(--dur) var(--ease),
-    background var(--dur) var(--ease);
+    box-shadow var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
 }
-.btn:hover {
-  transform: translateY(-1px);
+@media (prefers-reduced-motion: no-preference) {
+  .btn:hover {
+    transform: translateY(-2px);
+  }
+  .btn:active {
+    transform: translateY(0);
+  }
 }
 .btn svg {
   width: 16px;
@@ -98,15 +119,57 @@ p {
   flex: none;
 }
 .btn.amber {
-  background: var(--amber);
+  background: linear-gradient(#ffda88, #ffbf50);
   color: var(--amber-ink);
+  box-shadow:
+    inset 0 1px 1px #fff8,
+    inset 0 -1px 1px #a9621380,
+    0 3px 14px #ffa72b1f;
+}
+.btn.amber:hover {
+  box-shadow:
+    inset 0 1px 1px #fff8,
+    0 4px 24px #ffa72b42;
 }
 .btn.ghost {
-  background: color-mix(in oklch, var(--text) 8%, transparent);
+  background: linear-gradient(#ffffff09, transparent) #191a1f;
+  box-shadow:
+    inset 0 0 0 1px #ffffff26,
+    inset 0 2px 1px #ffffff0a;
   color: var(--text);
 }
 .btn.ghost:hover {
-  background: color-mix(in oklch, var(--text) 12%, transparent);
+  background-color: #26272e;
+}
+
+h1 em,
+.headline em,
+.part-title em {
+  color: var(--g-gold);
+  font-style: normal;
+}
+@supports (background-clip: text) {
+  @media (forced-colors: none) {
+    h1 em,
+    .headline em,
+    .part-title em {
+      background: var(--g-light);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+}
+
+.g-frame {
+  border: 1px solid transparent;
+  border-radius: 20px;
+  padding: clamp(5px, 1vw, 10px);
+  background:
+    linear-gradient(160deg, #27262a, #141519 52%) padding-box,
+    var(--g-rim) border-box;
+  box-shadow:
+    0 24px 60px #0007,
+    inset 0 1px 0 #ffffff0d;
 }
 
 /* Without JavaScript every decorative loop stays paused. The custom property inherits into the

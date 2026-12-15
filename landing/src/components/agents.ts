@@ -8,7 +8,7 @@ import { svg as github } from "../../../packages/plugin/node_modules/@thesvg/ico
 import { svg as kimi } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/kimi.js";
 import { svg as opencode } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/opencode.js";
 
-// Brand files carry an XML prolog, comments and their own colours; the page paints them amber.
+// Strip the brand files' embedded styles so each section can color its own marks.
 const mark = (svg: string) =>
   svg.replace(
     /<\?xml[^>]*>|<!--[\s\S]*?-->|<defs>[\s\S]*?<\/defs>|<style>[\s\S]*?<\/style>|<title>[\s\S]*?<\/title>/g,
