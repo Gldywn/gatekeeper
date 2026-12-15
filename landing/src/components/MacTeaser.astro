@@ -27,7 +27,12 @@
 </section>
 
 <script>
+  import { initBotId } from "botid/client/core";
   import { subscribe } from "./waitlist";
+
+  initBotId({
+    protect: [{ path: "/api/waitlist", method: "POST", advancedOptions: { checkLevel: "basic" } }],
+  });
 
   const form = document.querySelector<HTMLFormElement>("#mac-waitlist")!;
   const email = form.querySelector<HTMLInputElement>("input[type=email]")!;
