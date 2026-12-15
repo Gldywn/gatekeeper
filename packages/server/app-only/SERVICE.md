@@ -26,14 +26,15 @@ referenced by history keep their attribution and cannot reconnect.
 
 `submit_targeted_query` takes the exact saved name in `target` (up to 200 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
-Each new request returns a pending ticket. Missing, ambiguous and declined destinations get the same rejection on
-follow-up. No tool lists profiles or uses the currently displayed database.
+Each new request returns a pending ticket. Missing, ambiguous and declined
+destinations get the same rejection on follow-up. No tool lists profiles or
+uses the currently displayed database.
 
 The reservation and its `request_targets` row commit together. The row records
 the installation, registration, original name, profile ID, destination revision
-and generation for a match. A retry in
-the same session must match the SQL, name and stored binding. It never looks up
-the name again. Never resubmit automatically after losing a reply.
+and generation for a match. A retry in the same session must match the SQL,
+name and stored binding. It never looks up the name again.
+Never resubmit automatically after losing a reply.
 
 No command executes SQL. A grant only releases proposals for individual review.
 The 32 open requests per session and 15-minute lifetime include permission waits.
@@ -56,12 +57,18 @@ Send `attach` only after loading the complete directory. Include the exact list 
 `operations()` in order. Check the echoed owner and operations. No session or
 other command is admitted until reconciliation commits. One native owner
 covers all profiles. Echo the returned `ownerLease` on every command.
-Renew before the 30-second deadline. If the lease expires during sleep, the
-same owner can repeat `attach` with its last lease and the full directory.
-This preserves live sessions and issues a new lease. Discard commands from
-the previous lease. On loss of the stream, start a new child with fresh sessions.
-After revalidation only review leases can be reclaimed. Executing attempts stay
-reserved until settlement or expiry.
+Renew before the 30-second deadline. On wake, send `heartbeat` first. The
+service refuses a repeat `attach` while the lease is live. If the lease has
+expired, the same owner can repeat `attach` with its last lease and the full
+directory.
+This preserves live sessions and issues a new `ownerLease`. Discard commands
+from the previous lease. Keep unconfirmed revocations and withdrawals for
+retry as described below. On loss of the stream, start a new child with fresh
+sessions.
+
+Every successful `attach` releases all review leases, even on the same stream.
+Drop open reviews and call `claim` again. Executing attempts stay reserved
+until settlement or expiry.
 
 Each profile supplies only `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units). IDs must be unique. The native
@@ -79,7 +86,8 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `claim` | `profileId`, `destinationRevision` | `requestId`, `leaseId`, `leaseExpiresAt`, `generation` or `null` |
 
-Poll `grants` for permission prompts and profiles to open. Read up to 256 grants at a time. Pass `next` as `after` until omitted.
+Poll `grants` for permission prompts and profiles to open. Read up to 256 grants
+at a time. Pass `next` as `after` until omitted.
 Start each refresh from the first page to pick up concurrent changes.
 A generation groups one registration's requests for the same installation,
 profile and revision. Ask once when `allowed` is 0. Only that prompt accepts
@@ -103,7 +111,9 @@ this queue transaction. Its revocation rules do not apply to `startAppService`.
 These commands use the same envelope and owner. Keep a pending revocation
 or withdrawal until acknowledged. A `null` reply never confirms removal.
 After a lapse, reattach and retry the revocation by registration ID or check
-`grants` and retry withdrawal only for the original generation.
+`grants` and retry withdrawal only for the original generation. Access can
+resume between reattachment and the removal transaction. Confirm removal
+before reporting success.
 
 | `command` | Other fields | Reply |
 | --- | --- | --- |
