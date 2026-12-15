@@ -1,32 +1,48 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   CancelledNotificationSchema,
   isJSONRPCRequest,
   type RequestId,
 } from "@modelcontextprotocol/sdk/types.js";
-import type { startRuntime } from "../src/runtime.js";
 
 export const MAX_SESSIONS_PER_ACCESS = 32;
 export const MAX_SESSIONS_PER_TRANSPORT = 128;
 const HTTP_IDLE_MS = 30 * 60_000;
 
-type Runtime = Pick<Awaited<ReturnType<typeof startRuntime>>, "createSession">;
+type CreateSession = (
+  present: () => boolean,
+  registrationId: string,
+) => { server: McpServer; sessionId: string };
 type Kind = "http" | "relay";
 
 export class ServiceSessions {
   private readonly live = new Map<
     string,
-    { kind: Kind; registrationId: string; expired(): boolean }
+    { kind: Kind; registrationId: string; expired(): boolean; close(): Promise<void> }
   >();
+  private stopped = false;
 
-  constructor(private readonly runtime: Runtime) {}
+  constructor(private readonly createSession: CreateSession) {}
+
+  async disconnect(registrationId?: string, kind?: Kind) {
+    if (registrationId === undefined) this.stopped = true;
+    const closing = [];
+    for (const [id, session] of this.live) {
+      if (registrationId !== undefined && session.registrationId !== registrationId) continue;
+      if (kind && session.kind !== kind) continue;
+      this.live.delete(id);
+      closing.push(session.close());
+    }
+    await Promise.all(closing);
+  }
 
   registrationFor(sessionId: string) {
     return this.live.get(sessionId)?.registrationId;
   }
 
   open(transport: Transport, kind: Kind, registrationId: string) {
-    if (!registrationId) return;
+    if (this.stopped || !registrationId) return;
     let count = 0;
     let total = 0;
     for (const [id, session] of this.live) {
@@ -38,7 +54,7 @@ export class ServiceSessions {
 
     let deadline = kind === "http" ? Date.now() + HTTP_IDLE_MS : Infinity;
     const calls = new Set<RequestId>();
-    const { server, sessionId } = this.runtime.createSession(null, () => !expired());
+    const { server, sessionId } = this.createSession(() => !expired(), registrationId);
     const close = () => server.close();
     // Wall time can jump past the deadline during sleep, before the idle
     // timer fires. Refuse new calls but let an existing wait reach its deadline.
@@ -53,7 +69,7 @@ export class ServiceSessions {
     }
 
     const idle = kind === "http" ? setTimeout(expire, HTTP_IDLE_MS).unref() : undefined;
-    this.live.set(sessionId, { kind, registrationId, expired });
+    this.live.set(sessionId, { kind, registrationId, expired, close });
     const leave = transport.onclose;
     transport.onclose = () => {
       clearTimeout(idle);
