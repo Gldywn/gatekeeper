@@ -7,7 +7,8 @@ know on top of it.
 ## What this is
 
 Gatekeeper lets an AI agent propose SQL that a human approves and runs in Beekeeper Studio.
-`packages/server` is the MCP server plus a loopback broker (published to npm).
+`packages/server/src` is the MCP server plus a loopback broker (published to npm).
+`packages/server/app-only` holds the standalone app's unpublished transports and their tests.
 `packages/plugin` is the Beekeeper Studio plugin: the approval UI and the only shipped
 component that executes SQL. `packages/shared` holds the wire types and the design tokens.
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the

@@ -32,7 +32,8 @@ when it exits. The Beekeeper plugin pairs by code.
 ## Shared service transports (standalone app only)
 
 The shared MCP service, its HTTPS listener, native relay and per-client registrations
-are for the standalone app only. They run only in tests and stay out of the npm package.
+are for the standalone app only. They live in `packages/server/app-only/`, run only
+in tests and stay out of the npm package.
 The signed app must provision credentials and the service identity through a trusted channel.
 
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP

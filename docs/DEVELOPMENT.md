@@ -19,8 +19,8 @@ starts its own server over stdio. One of those processes runs the plugin's HTTP 
 
 The server suite also tests the standalone app's unpublished
 [shared service transports](ARCHITECTURE.md#shared-service-transports-standalone-app-only)
-in `transports.test.ts`. The HTTPS and socket listeners, `relay.swift`, `AccessRegistry`
-and `ServiceSessions` stay outside the npm build.
+in `packages/server/app-only/transports.test.ts`. The HTTPS and socket listeners,
+`relay.swift`, `AccessRegistry` and `ServiceSessions` stay outside the npm build.
 
 The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificates.
 Without it, local runs skip those tests and CI fails. The native relay tests run
@@ -191,6 +191,8 @@ your agents' skills folders for live editing (see Dev wiring above).
 ```
 packages/
   server/
+    app-only/        unpublished standalone app transports and their tests
+    test/beekeeper.test.ts  plugin compatibility with the npm server
     src/
       index.ts       npm entry, stdio and process shutdown
       runtime.ts     shared queue, broker, token, cleanup and MCP session factory
