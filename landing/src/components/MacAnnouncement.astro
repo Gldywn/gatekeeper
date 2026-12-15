@@ -1,0 +1,77 @@
+<a class="launch" href="#mac">
+  <span class="tile"><img src="/gatekeeper-icon.svg" width="26" height="26" alt="" /></span>
+  Gatekeeper for Mac
+  <span class="soon">Coming soon</span>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10l7 7 7-7"/></svg>
+</a>
+
+<style>
+  .launch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: 11px 8px;
+    font-weight: 550;
+    font-size: 15px;
+    letter-spacing: -0.015em;
+    background:
+      radial-gradient(ellipse 440px 110px at 50% 140%, #ffbf3e22, transparent),
+      linear-gradient(90deg, transparent, #ffcc7309 35% 65%, transparent),
+      var(--g-ground);
+    box-shadow: inset 0 -1px var(--g-line);
+    outline-offset: -3px;
+  }
+  .launch::before, .launch::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    width: 350px;
+    right: calc(50% + 128px);
+    background: url("../../../packages/plugin/src/assets/gatekeeper-deco.svg") center 13% / cover;
+    mix-blend-mode: screen;
+    opacity: 0.32;
+    mask-image: linear-gradient(90deg, transparent, #000 65%, transparent);
+    transition: opacity 400ms var(--ease);
+  }
+  .launch::after { left: calc(50% + 128px); scale: -1 1; background-position-y: 19%; }
+  .launch:hover::before, .launch:hover::after { opacity: 0.55; }
+  .tile { position: relative; border-radius: 28%; box-shadow: 0 2px 6px #0008, 0 0 18px #ffb13a3d; transition: transform 320ms var(--ease); }
+  .tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 1px #fff9, inset 0 -2px 2px #8c49004a; }
+  .launch:hover .tile { transform: translateY(-1px) scale(1.08); }
+  .soon {
+    position: relative;
+    overflow: hidden;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 1.15;
+    letter-spacing: 0;
+    color: var(--amber);
+    background: linear-gradient(#ffd07621, #ffb44109);
+    box-shadow: inset 0 1px #ffdd9570, inset 0 0 0 1px #ffbf3930, 0 1px 3px #0004;
+  }
+  .soon::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 26%, #ffedb933 48%, transparent 70%);
+    translate: -100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .soon::before { animation: sheen 7s ease-in-out infinite; }
+  }
+  @keyframes sheen { 25%, 100% { translate: 100%; } }
+  .launch svg { color: var(--amber); transition: transform var(--dur) var(--ease); }
+  .launch:hover svg { transform: translateY(2px); }
+  @media (max-width: 520px) {
+    .launch { gap: 8px; font-size: 14px; }
+    .launch::before { right: calc(50% + 96px); }
+    .launch::after { left: calc(50% + 96px); }
+    .soon { padding-inline: 8px; font-size: 11.5px; }
+  }
+</style>
