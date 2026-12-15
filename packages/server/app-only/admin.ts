@@ -8,11 +8,12 @@ import type { listenHttp } from "./http.js";
 import { lines } from "./private.js";
 import type { ServiceSessions } from "./sessions.js";
 
+const registrationId = z.string().uuid().toLowerCase();
 const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("register"), channel: z.enum(["https", "relay"]) }).strict(),
   z.object({ command: z.literal("list") }).strict(),
-  z.object({ command: z.literal("renew"), registrationId: z.string().uuid() }).strict(),
-  z.object({ command: z.literal("revoke"), registrationId: z.string().uuid() }).strict(),
+  z.object({ command: z.literal("renew"), registrationId }).strict(),
+  z.object({ command: z.literal("revoke"), registrationId }).strict(),
   z.object({ command: z.literal("setIdentity"), cert: z.string(), key: z.string() }).strict(),
 ]);
 

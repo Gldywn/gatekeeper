@@ -29,7 +29,7 @@ handle or registry.
 | `register` | `channel` (`relay` or `https`) | `registrationId`, `secret` |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |
-| `revoke` | `registrationId` | `{}` |
+| `revoke` | `registrationId` | `{}` even if already absent |
 | `setIdentity` | `cert`, `key` (PEM) | `url` |
 
 Only a digest survives issuance or renewal. Renewal keeps the ID and disconnects

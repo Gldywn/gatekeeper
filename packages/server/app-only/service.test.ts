@@ -19,7 +19,7 @@ import { createContext, migrate, type StoreContext } from "../src/store/db.js";
 import { pairedAt } from "../src/store/pairing.js";
 import * as requests from "../src/store/requests.js";
 import { claimNext, get, markExecuting, resolve, submit } from "../src/store/requests.js";
-import { getSession } from "../src/store/sessions.js";
+import { getSession, listSessions } from "../src/store/sessions.js";
 import { SERVER_IDENTITY } from "../src/version.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
@@ -129,33 +129,31 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const register = { command: "register", channel: "relay" };
     const a = await send(register);
     const b = await send(register);
-    const registrationId = a.registrationId;
+    const { registrationId } = a;
     expect(b.registrationId).not.toBe(registrationId);
     const first = await connect(app, a.secret);
     const other = await connect(app, b.secret);
     const list = { command: "list" };
-    const both = {
-      accesses: [registrationId, b.registrationId].map((id) => ({
-        registrationId: id,
-        channel: "relay",
-      })),
-    };
-    expect(await send(list)).toEqual(both);
+    const accesses = [a, b].map(({ registrationId }) => ({ registrationId, channel: "relay" }));
+    expect(await send(list)).toEqual({ accesses });
     const digest = app.ctx.db.prepare("SELECT digest FROM registrations WHERE id = ?").pluck();
     expect(digest.get(registrationId)).toEqual(createHash("sha256").update(a.secret).digest());
-    const renewed = await send({ command: "renew", registrationId });
+    const upper = registrationId.toUpperCase();
+    const renewed = await send({ command: "renew", registrationId: upper });
     expect(renewed).toEqual({ secret: expect.any(String) });
     expect(digest.get(registrationId)).toEqual(
       createHash("sha256").update(renewed.secret).digest(),
     );
-    expect(await send(list)).toEqual(both);
+    expect(await send(list)).toEqual({ accesses });
     expect(app.sessions.registrationFor(first.sessionId)).toBeUndefined();
     const fresh = await connect(app, renewed.secret);
     expect(app.sessions.registrationFor(fresh.sessionId)).toBe(registrationId);
-    expect(await send({ command: "revoke", registrationId })).toEqual({});
+    expect(await send({ command: "revoke", registrationId: upper })).toEqual({});
     expect(app.sessions.registrationFor(fresh.sessionId)).toBeUndefined();
+    expect(app.accesses.authenticate("relay", renewed.secret)).toBeUndefined();
+    expect(await send({ command: "revoke", registrationId })).toEqual({});
     expect(await send({ command: "renew", registrationId })).toBeNull();
-    expect(await send(list)).toEqual({ accesses: [both.accesses[1]] });
+    expect(await send(list)).toEqual({ accesses: [accesses[1]] });
     expect((await send(register)).registrationId).not.toBe(registrationId);
     expect((await other.client.callTool(label)).isError).toBeFalsy();
   });
@@ -170,8 +168,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await disabled.send(input)).toBeNull();
       await disabled.close();
       const bind = vi.fn(listenHttp).mockRejectedValueOnce(new Error());
-      const app = await start(dir, bind);
-      const { send } = app;
+      const { send, ctx, sessions, peer } = await start(dir, bind);
       const wrong = await issueIdentity(dir, "127.0.0.2");
       expect(await send({ ...input, key: wrong.key, cert: wrong.cert.toString() })).toBeNull();
       expect(await send({ ...input, key: wrong.key })).toBeNull();
@@ -189,21 +186,27 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const fetch = trustLocal(ca);
       const client = new Client(info);
       cleanup.push(() => client.close());
+      const headers = { authorization: `Bearer ${secret}` };
       const transport = new StreamableHTTPClientTransport(new URL(url), {
-        requestInit: { headers: { authorization: `Bearer ${secret}` } },
+        requestInit: { headers },
         fetch,
       });
       await client.connect(transport);
       await checkTools(client);
+      const [{ sessionId }] = listSessions(ctx, null);
+      const renewed = await send({ command: "renew", registrationId });
+      expect((await fetch(url, { headers })).status).toBe(401);
+      headers.authorization = `Bearer ${renewed.secret}`;
+      expect((await client.callTool(label)).isError).toBeFalsy();
+      expect(sessions.registrationFor(sessionId)).toBe(registrationId);
       await send({ command: "revoke", registrationId });
-      expect((await fetch(url, { headers: { authorization: `Bearer ${secret}` } })).status).toBe(
-        401,
-      );
+      expect((await fetch(url, { headers })).status).toBe(401);
+      expect(getSession(ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
       const pending = createConnection(Number(new URL(url).port), BROKER_HOST);
       cleanup.push(() => pending.destroy());
       await once(pending, "connect");
-      app.peer.end();
-      await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
+      peer.end();
+      await vi.waitFor(() => expect(ctx.db.open).toBe(false));
       await expect(fetch(url)).rejects.toMatchObject({ code: "ECONNREFUSED" });
     },
   );
