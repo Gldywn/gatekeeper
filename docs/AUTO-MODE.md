@@ -71,9 +71,9 @@ read from approving itself (operator decision, 2026-11-13).
 must list the model.
 
 **Versions.** An older plugin's request still evaluates with TypeSafe and the built-in
-cutoffs. A newer plugin on an older server says "Restart the Gatekeeper server to choose an
-evaluator. It predates this plugin." Records from before this change carry no cutoffs; they
-display as before.
+cutoffs. If the broker lacks `/evaluate/check`, the plugin reports a Gatekeeper version
+mismatch when you test the connection or try to enable Auto mode. You cannot enable Auto
+mode in that case. Records from before this change carry no cutoffs and display as before.
 
 Auto mode and the armed execution mode are independent. Enabling Auto mode leaves the armed
 mode as it is, arming Write or Destructive leaves Auto mode on, and disabling Auto mode
