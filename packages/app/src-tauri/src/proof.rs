@@ -7,8 +7,10 @@ use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::WKWebView;
 use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
 use tauri::{App, Manager, WebviewWindow};
+mod acceptance;
 
 struct Run {
+    tickets: std::sync::Mutex<Vec<String>>,
     root: PathBuf,
     samples: std::sync::Mutex<Vec<std::process::Child>>,
     requested: tauri::LogicalSize<f64>,
@@ -46,11 +48,17 @@ pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
     if port < 10240 || port == 54329 {
         return Err(());
     }
+    if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() && acceptance::reused(host, port)? {
+        return Ok(());
+    }
     for (name, database) in [
         ("Billing", "gatekeeper_test"),
         ("Warehouse", "gatekeeper_warehouse"),
     ] {
-        if name == "Warehouse" && env::var_os("GATEKEEPER_TEST_MULTI").is_none() {
+        if name == "Warehouse"
+            && env::var_os("GATEKEEPER_TEST_MULTI").is_none()
+            && env::var_os("GATEKEEPER_TEST_ACCEPT").is_none()
+        {
             break;
         }
         host.lock().map_err(|_|())?.handle(&serde_json::json!({"action":"save","fields":{
@@ -98,6 +106,7 @@ pub fn setup(
         config.height
     );
     app.manage(Run {
+        tickets: Default::default(),
         root: path.clone(),
         samples: Default::default(),
         requested: tauri::LogicalSize::new(config.width, config.height),
@@ -105,13 +114,29 @@ pub fn setup(
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(75));
+        std::thread::sleep(Duration::from_secs(
+            if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
+                155
+            } else {
+                75
+            },
+        ));
         handle.exit(1);
     });
     Ok(path)
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
+        if body == &serde_json::json!({"action":"captureRead"}) {
+            return Ok("accept".into());
+        }
+        if let Some(stage) = body["stage"].as_str()
+            && body == &serde_json::json!({"action":"captureAcceptance","stage":stage})
+        {
+            return acceptance::exercise(&window, stage);
+        }
+    }
     if body == &serde_json::json!({"action":"captureFocus"}) {
         window.app_handle().show().map_err(|_| ())?;
         window.set_focus().map_err(|_| ())?;
@@ -135,7 +160,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
         | "draft" | "start" | "move" | "reject" | "history" | "export" | "settings"
         | "targets" | "switch" | "sentinels" | "billing" | "lifecycle" | "hide" | "about"
-        | "quit"),
+        | "quit" | "acceptance"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -201,7 +226,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
         | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
         | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
-        | "Reopened" | "Licenses"),
+        | "Reopened" | "Licenses" | "31" | "Three" | "Restored"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -584,7 +609,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             "tools/call",
             json!({"name":"set_session_label","arguments":{"label":if read{"Connection test"}else if warehouse{"Quarterly report"}else{"Invoice check"}}}),
         )?;
-        if client != "opencode" {
+        if client != "opencode" && env::var_os("GATEKEEPER_TEST_ACCEPT").is_none() {
             let desktop = env::var_os("GATEKEEPER_TEST_DESKTOP").is_some();
             for id in 3..if desktop { 7 } else { 4 } {
                 let sql = if env::var_os("GATEKEEPER_TEST_LIFE").is_some() || desktop && id == 3 {

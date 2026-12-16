@@ -43,6 +43,13 @@ impl Drop for Process {
 }
 
 impl Process {
+    #[cfg(feature = "proof")]
+    pub(super) fn lose_child(&mut self) -> Result<(), ()> {
+        self.child.kill().map_err(|_| ())?;
+        self.child.wait().map_err(|_| ())?;
+        Ok(())
+    }
+
     fn stop(&mut self) -> Option<i32> {
         let _ = self.control.get_ref().shutdown(std::net::Shutdown::Both);
         let until = Instant::now() + Duration::from_secs(2);

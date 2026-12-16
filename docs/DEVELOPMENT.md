@@ -79,6 +79,18 @@ second launch, About and quit. Proof builds route simulated menu and banner
 actions to the same window and never register a menu bar item or request
 notification permission. Verify those system surfaces on a test account.
 
+For the full local acceptance run, start a fresh disposable PostgreSQL
+instance with the same login and database. Set `GATEKEEPER_FRESH_PG_PORT`
+only for `pnpm --filter @gatekeeper/executor test src/app-databases.test.ts`.
+This creates a second database and seeds distinct tables and markers.
+Launch the proof bundle with `GATEKEEPER_TEST_PG_PORT`, a new test root,
+width 1000 and `GATEKEEPER_TEST_ACCEPT=fresh`. After exit, repeat with the
+same root, width 440 and `GATEKEEPER_TEST_ACCEPT=reuse`. The app checks
+session isolation, manual approvals, destination changes, loss of the
+service after dispatch, lease expiry and recovery of sealed exports.
+The host pauses heartbeats for 32 seconds to simulate sleep. No system
+power settings change. Destroy both disposable databases after the run.
+
 ## Commands
 
 ```

@@ -71,6 +71,8 @@ pub(super) struct Reviews {
 }
 
 struct Card {
+    #[cfg(feature = "proof")]
+    sent: bool,
     profile: Uuid,
     revision: Uuid,
     owner: Uuid,
@@ -141,6 +143,20 @@ fn capped(mut result: Value) -> Result<Value, ()> {
 }
 
 impl Host {
+    #[cfg(feature = "proof")]
+    pub fn interrupt_sent(&mut self, id: &str) -> Result<bool, ()> {
+        if !self
+            .reviews
+            .cards
+            .values()
+            .any(|c| c.sent && c.bound["requestId"] == id)
+        {
+            return Ok(false);
+        }
+        self.service.as_mut().ok_or(())?.lose_child()?;
+        Ok(true)
+    }
+
     fn review_call(&mut self, mut action: Value, kind: &str) -> Result<Value, ()> {
         action["kind"] = json!(kind);
         self.service()?
@@ -281,7 +297,12 @@ impl Host {
             loop {
                 if let Ok(mut state) = host.try_lock() {
                     state.dispatch(reference, &bound).map_err(|_| refused)?;
-                    return send();
+                    let result = send();
+                    #[cfg(feature = "proof")]
+                    if let Some(card) = state.reviews.cards.get_mut(&reference) {
+                        card.sent = result.is_ok();
+                    }
+                    return result;
                 }
                 if Instant::now() >= until {
                     return Err(refused.into());
@@ -438,6 +459,8 @@ impl Host {
             self.reviews.cards.insert(
                 reference,
                 Card {
+                    #[cfg(feature = "proof")]
+                    sent: false,
                     profile,
                     revision,
                     owner,

@@ -62,7 +62,7 @@ async function proveRead(mode: unknown) {
   };
   let check = "read";
   try {
-    if (mode === "life" || mode === "desktop") {
+    if (mode === "life" || mode === "desktop" || mode === "accept") {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -78,6 +78,97 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
+      if (mode === "accept") {
+        check = "acceptance";
+        const run = async (stage: string) => {
+          const value = (await window.__TAURI__.core.invoke("shell", {
+            action: "captureAcceptance",
+            stage,
+          })) as string;
+          return (value ? JSON.parse(value) : []) as string[];
+        };
+        const row = (id: string) => `[data-row="${CSS.escape(id)}"]`;
+        const approve = async (id: string) => {
+          await click(`#listQueue .pend${row(id)}`);
+          await click(`[data-card="${CSS.escape(id)}"] [data-approve]:enabled`);
+          await wait(`#listQueue .done${row(id)}, [data-run="${CSS.escape(id)}"]`);
+        };
+        const back = async () => {
+          const button = document.querySelector<HTMLElement>(".pane-back");
+          if (button?.offsetWidth) button.click();
+          await sleep(220);
+        };
+        const [one, two, three] = await run("start");
+        await snap("Three", "#listQueue .pend + .pend + .pend");
+        const stock = (await run("warehouse"))[3];
+        await wait(".cell:nth-child(2) .count");
+        await approve(one);
+        await click(".cell:nth-child(2) .select");
+        await wait(".cell:nth-child(2) [aria-current]");
+        await approve(stock);
+        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
+          throw Error();
+        await click(".cell:first-child .select");
+        await wait(".cell:first-child [aria-current]");
+        await approve(two);
+        await approve(three);
+        await wait(`#listQueue .done${row(one)}`);
+        await click(".cell:nth-child(2) .select");
+        await wait(".cell:nth-child(2) [aria-current]");
+        const edit = async (name: string, database: string) => {
+          await click(".cell:nth-child(2) .plain");
+          for (const [key, value] of Object.entries({ name, database })) {
+            const input = (await wait(`.profile [name="${key}"]`)) as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          await click(".profile .btn:enabled");
+          await wait(".cell:nth-child(2) [aria-current]");
+          await sleep(350);
+        };
+        await edit("Stock", "gatekeeper_warehouse");
+        await run("withdraw");
+        await edit("Warehouse", "missing_warehouse");
+        await run("changed");
+        await snap("38", ".context");
+        await edit("Warehouse", "gatekeeper_warehouse");
+        const interrupted = (await run("restore"))[5];
+        await click(".cell:first-child .select");
+        await wait(".cell:first-child [aria-current]");
+        await approve(interrupted);
+        await run("interrupt");
+        await sleep(4200);
+        const last = (await run("reconnect"))[6];
+        await back();
+        await snap("12", `#listQueue .pend${row(last)}`);
+        await run("sleep");
+        await focus();
+        await approve(last);
+        await wait(`#listQueue .done${row(last)}`);
+        await back();
+        await click('[aria-controls="listAudit"]');
+        await click(`#listAudit ${row(interrupted)}`);
+        await snap("31", "#detailBody");
+        if (!document.body.textContent?.includes("Check the database before trying again."))
+          throw Error();
+        await back();
+        await click(`#listAudit ${row(three)}`);
+        await snap("Restored", "[data-result-grid] .tabulator-cell");
+        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
+          throw Error();
+        for (const format of ["csv", "csv", "json"]) {
+          const option = await wait(`[data-flyout-fmt="${format}"]`);
+          option
+            .closest(".flyout-wrap")!
+            .querySelector<HTMLElement>("[data-flyout-trigger]")!
+            .click();
+          await focus();
+          option.click();
+          await wait("#detail-grid:not(:has([aria-busy]))");
+        }
+        await run("export");
+        return await invoke("captureSample", "finish");
+      }
       if (mode === "desktop") {
         check = "hide";
         await invoke("captureSample", "read");
