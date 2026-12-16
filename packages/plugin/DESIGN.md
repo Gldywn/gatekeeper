@@ -186,8 +186,11 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   never move the selection, and nor does a decision landing after the human went back to a
   narrow list, or one the server did not acknowledge (its open outcome is the only place it
   shows until the server's record arrives).
-- **Status line**: the version on the left, star and feedback on the right, docked in the
-  layout.
+- **Status line**: the version on the left, star and feedback on the right. In Beekeeper
+  the 28px Gatekeeper for Mac button comes before the star. The `gk-status` container drops
+  “Coming soon” and then the name as space runs out. On a narrow tab, expanding either
+  neighbouring button leaves only the app icon. Keep the accessible name in every state.
+  Hide the button while Settings is open.
 
 Container queries own the layout tiers, never a resize listener: `gk-inbox` (size, on
 `.inbox`) makes the panes take turns at 640px or less, the list or the item with "Back to the
@@ -393,6 +396,11 @@ Escape removes one layer per press: an open confirm first, then the export, then
 popover, then the enlarged rows, then Settings' evaluator page (back to Settings), then
 Settings, then the Queue's open item.
 
+**Gatekeeper for Mac** (operator decision, 2026-12-16). In Beekeeper, place the card after
+Version and before Danger zone on the main Settings page only. Both the card and the status
+line button use the local app icon and the landing page's “Gatekeeper for Mac” and “Coming
+soon”. Only a person's click or keyboard activation opens the site in their browser.
+
 **The evaluator page** (operator's direction C, 2026-11-12). Settings' Auto mode box keeps its
 switch and one evaluator line instead of a key field: a sunken well, the whole of it a button,
 with the model id in mono, "on" its provider, the header's hairline divider (`.dsep`), the state
@@ -509,6 +517,14 @@ of several right-to-left words then reads word by word.
 
 ## Empty states
 
+The Beekeeper installation that was already paired can show one Gatekeeper for Mac
+invitation after the update. Wait for the active host to recover its leases and find an
+empty Queue. Use the empty right pane, or the list on a narrow panel. Keep resolved rows
+available. Hide the status line shortcut while the invitation is visible. A new request,
+review or Audit Trail takes priority immediately. Never use a notification or take focus.
+Close dismisses it for good. Only a person's activation opens the questions in the browser.
+Keep this invitation out of the landing demo and standalone app.
+
 An empty list draws the honeycomb under a plain title ("Queue is empty", "Audit Trail is
 empty"); an empty Pending approval above resolved rows takes its compact form. The Queue's
 right pane shows three steps while no agent is connected, and the waiting mark with "N agents
@@ -551,8 +567,10 @@ and never waits on an animation.
 - Animate `transform` and `opacity` by default. The Auto ring also animates its fill.
 - Infinite loops are for liveness and waiting: an active agent, a connecting or failing status,
   an evaluation, the waiting mark. The release arrow also nudges periodically.
-  Keep the star still. A green dot holds still; data never
-  pulses.
+  Keep the star still. A green dot holds still. Data never pulses.
+  An exception for the Gatekeeper for Mac
+  status line button (operator decision, 2026-12-16) allows one soft gold reflection over
+  3.2 seconds every 10 seconds, only under `prefers-reduced-motion: no-preference`.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
   leaving. Under reduced motion it is a still badge from the start.

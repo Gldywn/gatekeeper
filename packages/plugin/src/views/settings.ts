@@ -15,6 +15,7 @@ interface SettingsViewDeps {
   keySaved?: () => boolean;
   evaluator?: () => EvaluatorSettings | undefined;
   version?: () => string;
+  macShowcase?: string;
 }
 
 export interface ToggleSpec {
@@ -54,6 +55,7 @@ export class SettingsView {
   private readonly keySaved: () => boolean;
   private readonly evaluator: () => EvaluatorSettings | undefined;
   private readonly version: () => string;
+  private readonly macShowcase: string;
   private release: (() => void) | undefined;
   // The evaluator page replaces Settings in the same dialog rather than opening a second one.
   private page: "main" | "evaluator" = "main";
@@ -66,6 +68,7 @@ export class SettingsView {
     this.keySaved = deps.keySaved ?? (() => false);
     this.evaluator = deps.evaluator ?? (() => undefined);
     this.version = deps.version ?? (() => "");
+    this.macShowcase = deps.macShowcase ?? "";
   }
 
   // Callers that open on one section focus it after this; the rest start on the close control.
@@ -249,6 +252,7 @@ export class SettingsView {
           </div>
         </section>
         <section class="set-group" id="versionSettings" tabindex="-1">${this.version()}</section>
+        ${this.macShowcase}
         <section class="set-group danger-zone">
           <div class="set-group-head"><span class="set-group-name">Danger zone</span></div>
           <div class="set-row">
