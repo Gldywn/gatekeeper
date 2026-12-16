@@ -60,6 +60,9 @@ async function proveRead(mode: unknown) {
     }
     throw Error("missing review state");
   };
+  const checkAgent = async (selector: string, name: string) => {
+    if ((await wait(selector)).textContent !== name) throw Error("access name");
+  };
   let check = "read";
   try {
     if (mode === "life" || mode === "desktop" || mode === "accept") {
@@ -100,6 +103,9 @@ async function proveRead(mode: unknown) {
         };
         const [one, two, three] = await run("start");
         await snap("Three", "#listQueue .pend + .pend + .pend");
+        await checkAgent(`#listQueue ${row(one)} .ix-who`, "Codex CLI");
+        await checkAgent(`#listQueue ${row(two)} .ix-who`, "Codex CLI");
+        await checkAgent(`#listQueue ${row(three)} .ix-who`, "Claude Code");
         const stock = (await run("warehouse"))[3];
         await wait(".cell:nth-child(2) .count");
         await approve(one);
@@ -154,6 +160,7 @@ async function proveRead(mode: unknown) {
         await back();
         await click(`#listAudit ${row(three)}`);
         await snap("Restored", "[data-result-grid] .tabulator-cell");
+        await checkAgent("#detail .pd-name", "Claude Code");
         if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
           throw Error();
         for (const format of ["csv", "csv", "json"]) {
@@ -248,10 +255,12 @@ async function proveRead(mode: unknown) {
     await invoke("captureSample", "read");
     await wait(".ix-row.pend");
     await sleep(600);
+    await checkAgent(".ix-row.pend .ix-who", "Codex CLI");
     if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
     await invoke("capture09");
     (await wait(".ix-row.pend")).click();
     const approve = await wait("[data-approve]:enabled");
+    await checkAgent("#queue .pd-name", "Codex CLI");
     await sleep(600);
     await invoke("capture10");
     await focus();
@@ -259,11 +268,14 @@ async function proveRead(mode: unknown) {
     await wait("[data-result-grid] .tabulator-cell");
     await invoke("captureSample", "verify");
     await sleep(600);
+    await checkAgent(".ix-row.done .ix-who", "Codex CLI");
+    await checkAgent("#detail .pd-name", "Codex CLI");
     await invoke("capture11");
     check = "history";
     if (innerWidth === 440) (await wait(".pane-back")).click();
     (await wait('[aria-controls="listAudit"]')).click();
     const entry = await wait("#listAudit [data-row]");
+    await checkAgent("#listAudit .act-sess-name", "Codex CLI");
     await sleep(450);
     await focus();
     await invoke("captureHistory");

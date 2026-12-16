@@ -1401,17 +1401,54 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     },
   );
 
+  it("keeps the host's numbered access name in history across restart and revocation", async () => {
+    const dir = root();
+    const app = await start(dir, undefined, [billing]);
+    const agent = { harness: "claude-code", project: "Claude Code 2" };
+    const { secret, registrationId } = await app.send({
+      command: "register",
+      channel: "relay",
+      agent,
+    });
+    const { client, sessionId } = await connect(app, secret);
+    await client.callTool(label);
+    const { requestId } = await call(client, propose, proposal);
+    await app.answer("allow");
+    await call(client, cancel, { request_id: requestId });
+    const history = { command: "history", profileId: billing.profileId, destinationRevision: "1" };
+    const entry = { ...agent, id: requestId, sessionLabel: label.arguments.label };
+    expect((await app.send(history)).page).toMatchObject([entry]);
+
+    // Simulate history written before the host supplied access names.
+    app.ctx.db
+      .prepare("UPDATE sessions SET project=NULL, harness=? WHERE session_id=?")
+      .run(info.name, sessionId);
+    await app.close();
+    const next = await start(dir, undefined, null);
+    await next.send({
+      command: "attach",
+      profiles: [billing],
+      operations: supported(),
+      agents: { [registrationId]: agent },
+    });
+    const fresh = await connect(next, secret);
+    await fresh.client.callTool(label);
+    expect(getSession(next.ctx, fresh.sessionId)).toMatchObject(agent);
+    expect(await next.send({ command: "revoke", registrationId })).toEqual({});
+    expect((await next.send(history)).page).toMatchObject([entry]);
+  });
+
   it("keeps the registration across restart without pairing or carrying over a session", async () => {
     const dir = root();
     const app = await start(dir);
-    const access = await app.send({ command: "register", channel: "relay" });
+    const agent = { harness: "opencode", project: "OpenCode" };
+    const access = await app.send({ command: "register", channel: "relay", agent });
     const { client, sessionId } = await connect(app, access.secret);
     expect(client.getServerVersion()).toEqual({ name: "gatekeeper-app", version: app.version });
     expect(client.getInstructions()).not.toContain("Beekeeper");
     await checkTools(client);
     expect(getSession(app.ctx, sessionId)).toMatchObject({
-      harness: info.name,
-      project: null,
+      ...agent,
       sessionLabel: label.arguments.label,
       leftAt: null,
     });

@@ -428,9 +428,10 @@ impl Host {
         let mut registry = self.profiles.registry().clone();
         let number = registry.numbers.entry(client.clone()).or_default();
         *number = number.checked_add(1).ok_or(())?;
-        let reply = self
-            .service()?
-            .call(json!({"command":"register","channel":"relay"}))?;
+        let reply = self.service()?.call(json!({
+            "command":"register","channel":"relay",
+            "agent":{"harness":client,"project":access::agent_name(&client, *number)}
+        }))?;
         let id = serde_json::from_value(reply["registrationId"].clone()).map_err(|_| ())?;
         let secret = reply["secret"]
             .as_str()

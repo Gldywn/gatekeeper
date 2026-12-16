@@ -193,9 +193,14 @@ impl Process {
     }
 
     fn attach(&mut self, profiles: &Profiles) -> Result<(), ()> {
-        let reply = self.call(
-            json!({"command":"attach","profiles":profiles.targets(),"operations":OPERATIONS}),
-        )?;
+        let mut agents = json!({});
+        for access in profiles.registry().registrations.values() {
+            agents[access.id.to_string()] =
+                json!({"harness":access.client,"project":access.name()});
+        }
+        let reply = self.call(json!({
+            "command":"attach","profiles":profiles.targets(),"operations":OPERATIONS,"agents":agents
+        }))?;
         if reply["owner"] != json!(self.owner) || reply["operations"] != json!(OPERATIONS) {
             return Err(());
         }

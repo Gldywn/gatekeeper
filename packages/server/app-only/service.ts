@@ -40,7 +40,11 @@ function databasePath(dir: string) {
   return path;
 }
 
-function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
+function appSessions(
+  ctx: StoreContext,
+  version: string,
+  { ready, agents }: ReturnType<typeof nativeHost>,
+) {
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((active, registrationId) => {
     const sessionId = `sess_${randomUUID()}`;
@@ -50,7 +54,12 @@ function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
       try {
-        upsertSession(ctx, { sessionId, harness: client.name, harnessVersion: client.version });
+        // History outlives the access. Keep the host's display name separate from the task label.
+        upsertSession(ctx, {
+          sessionId,
+          ...agents.get(registrationId),
+          harnessVersion: client.version,
+        });
         present.set(sessionId, authorized);
       } catch {
         void server.close();
@@ -208,7 +217,7 @@ export async function startAppService(options: {
 
     const parser = await loadPgParser(options.grammar);
     const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
-    app = appSessions(store, version, host.ready);
+    app = appSessions(store, version, host);
     const { sessions, resume } = app;
     // HTTPS authenticates each request and can refresh its proof without reconnecting.
     unsubscribe = accesses.onChange(

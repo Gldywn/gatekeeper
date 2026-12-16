@@ -145,17 +145,33 @@ impl Access {
 
 impl Registration {
     pub(super) fn name(&self) -> String {
-        let label = match self.client.as_str() {
-            "codex-cli" => "Codex CLI",
-            "claude-code" => "Claude Code",
-            "opencode" => "OpenCode",
-            other => other,
-        };
-        if self.number == 1 {
-            label.into()
-        } else {
-            format!("{label} {}", self.number)
-        }
+        agent_name(&self.client, self.number)
+    }
+}
+
+pub(super) fn agent_name(client: &str, number: u32) -> String {
+    let label = match client {
+        "codex-cli" => "Codex CLI",
+        "claude-code" => "Claude Code",
+        "opencode" => "OpenCode",
+        other => other,
+    };
+    if number == 1 {
+        label.into()
+    } else {
+        format!("{label} {number}")
+    }
+}
+
+#[test]
+fn access_numbers_qualify_the_client_name() {
+    for (client, name) in [
+        ("codex-cli", "Codex CLI"),
+        ("claude-code", "Claude Code"),
+        ("opencode", "OpenCode"),
+    ] {
+        assert_eq!(agent_name(client, 1), name);
+        assert_eq!(agent_name(client, 2), format!("{name} 2"));
     }
 }
 

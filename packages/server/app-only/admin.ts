@@ -24,11 +24,19 @@ const value = z
   .max(200)
   .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
 const destination = { profileId: value, destinationRevision: value };
+const agent = z.object({ harness: value, project: value }).strict();
 const profiles = z.array(
   z.object({ ...destination, name: value, schemaAccess: z.boolean().optional() }).strict(),
 );
 const command = z.discriminatedUnion("command", [
-  z.object({ command: z.literal("attach"), profiles, operations: z.array(z.string()) }).strict(),
+  z
+    .object({
+      command: z.literal("attach"),
+      profiles,
+      operations: z.array(z.string()),
+      agents: z.record(registrationId, agent).default({}),
+    })
+    .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
   z.object({ command: z.literal("attention") }).strict(),
   z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
@@ -56,7 +64,13 @@ const command = z.discriminatedUnion("command", [
       before: z.object({ decidedAt: z.number().int(), id: z.string() }).strict().optional(),
     })
     .strict(),
-  z.object({ command: z.literal("register"), channel: z.enum(["https", "relay"]) }).strict(),
+  z
+    .object({
+      command: z.literal("register"),
+      channel: z.enum(["https", "relay"]),
+      agent: agent.optional(),
+    })
+    .strict(),
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("renew"), registrationId }).strict(),
@@ -78,6 +92,7 @@ export function nativeHost(
   parser: boolean,
 ) {
   const identity = owner.parse(launch);
+  const agents = new Map<string, z.infer<typeof agent>>();
   const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
@@ -119,7 +134,17 @@ export function nativeHost(
       ctx.db.exec("DELETE FROM metadata");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
+      // Older sessions only kept the MCP client name. Attribute them by access, never by session order.
+      ctx.db
+        .prepare(`UPDATE sessions SET harness=json_extract(a.value,'$.harness'),
+        project=json_extract(a.value,'$.project')
+        FROM requests r JOIN request_targets t ON t.request_id=r.id
+        JOIN json_each(?) a ON a.key=t.registration_id
+        WHERE sessions.project IS NULL AND sessions.session_id=r.session_id`)
+        .run(JSON.stringify(input.agents));
     });
+    agents.clear();
+    for (const [id, name] of Object.entries(input.agents)) agents.set(id, name);
     // Even on the same stream a buffered command from before sleep must stay fenced.
     ownerLease = randomUUID();
     return { owner: identity, ownerLease, operations: supported, ...heartbeat() };
@@ -147,6 +172,7 @@ export function nativeHost(
   }
   return {
     ctx,
+    agents,
     identity,
     parse,
     ready: () => accepting && ready(),
@@ -232,8 +258,11 @@ export async function serveAdmin(
         return host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
       case "review":
         return host.update(() => decideReview(ctx, host.reviewer(), host.parser, input.action));
-      case "register":
-        return accesses.register(input.channel);
+      case "register": {
+        const access = accesses.register(input.channel);
+        if (input.agent) host.agents.set(access.registrationId, input.agent);
+        return access;
+      }
       case "list":
         return { accesses: accesses.list() };
       case "roster": {
@@ -261,6 +290,7 @@ export async function serveAdmin(
       }
       case "revoke":
         accesses.revoke(input.registrationId);
+        host.agents.delete(input.registrationId);
         return {};
       case "setIdentity": {
         if (!testHttps) return null;
