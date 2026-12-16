@@ -50,15 +50,26 @@ pub fn setup(
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(40));
         handle.exit(1);
     });
     Ok(path)
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    // Keep diagnostics finite. Never forward arbitrary web content to the terminal.
+    if let Some(
+        check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
+        | "timing" | "escape" | "focus" | "snapshot"),
+    ) = body["check"].as_str()
+        && body == &serde_json::json!({"action":"proofFailed","check":check})
+    {
+        eprintln!("proof failed: {check}");
+        window.app_handle().exit(1);
+        return Ok(String::new());
+    }
+    let frame_name;
     let name = if body == &serde_json::json!({"action":"capture02"}) {
-        window.set_focus().map_err(|_| ())?;
         let screen = window.current_monitor().map_err(|_| ())?.ok_or(())?;
         let scale = screen.scale_factor();
         let work = screen.work_area();
@@ -87,9 +98,17 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if body == &serde_json::json!({"action":"captureOpen"}) {
         "open"
     } else if body == &serde_json::json!({"action":"captureRail"}) {
+        window.set_focus().map_err(|_| ())?;
         "rail"
     } else if body == &serde_json::json!({"action":"capture41"}) {
         "41"
+    } else if body == &serde_json::json!({"action":"captureContext"}) {
+        "context"
+    } else if let Some(frame) = body["frame"].as_u64().filter(|n| *n < 128)
+        && body == &serde_json::json!({"action":"captureLoader","frame":frame})
+    {
+        frame_name = format!("loader-{frame:03}");
+        &frame_name
     } else {
         return Err(());
     };

@@ -3,6 +3,7 @@ import "./style.css";
 import { botIcon } from "../../plugin/src/icons";
 import { connection } from "./connection";
 import { queue } from "./queue";
+import { revealTogether } from "./readiness";
 
 declare global {
   interface Window {
@@ -10,12 +11,10 @@ declare global {
   }
 }
 
-async function start() {
+function mount(inbox: string) {
+  document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   const title = document.querySelector("header")!;
-  const version = await window.__TAURI__.core.invoke("shell", { action: "version" });
-  if (typeof version !== "string") throw Error("missing build version");
-  const inbox = queue(version);
   function showQueue(focus = true) {
     main.innerHTML = inbox;
     title.insertAdjacentHTML(
@@ -39,6 +38,24 @@ async function start() {
     if (main.querySelector(".sheet")) showQueue();
     else if (main.querySelector("aside:focus-within"))
       main.querySelector<HTMLElement>("#queue")?.focus();
+  });
+}
+
+async function start() {
+  await revealTogether(document.body, async () => {
+    const [version] = await Promise.all([
+      window.__TAURI__.core.invoke("shell", { action: "version" }),
+      Promise.allSettled([
+        document.fonts.load('13px "Gatekeeper Geist"'),
+        document.fonts.load('12px "Gatekeeper Geist Mono"'),
+      ]),
+      import.meta.env.MODE === "proof" && innerWidth === 1200 && innerHeight === 800
+        ? import("./proof").then(({ captureLoader }) => captureLoader())
+        : undefined,
+    ]);
+    if (typeof version !== "string") throw Error("missing build version");
+    const inbox = queue(version);
+    return () => mount(inbox);
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }

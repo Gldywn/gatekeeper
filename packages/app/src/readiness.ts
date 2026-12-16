@@ -1,0 +1,89 @@
+const delay = 160;
+const minimum = 360;
+
+type Pending = {
+  ticket: number;
+  timer: ReturnType<typeof setTimeout>;
+  inert: boolean;
+  busy: string | null;
+  cover?: HTMLElement;
+  visible?: Promise<void>;
+};
+
+const pending = new WeakMap<HTMLElement, Pending>();
+
+// Two regions can be loading at once. SVG fragment references are document-wide.
+let nextSeal = 0;
+
+function seal() {
+  const id = `seal-${++nextSeal}`;
+  const side = `<g fill="none" stroke="#c88739" stroke-width="1.6">
+    <use href="#${id}-side"/><use href="#${id}-side" transform="scale(.86)" stroke-opacity=".46"/>
+    <use class="thread" href="#${id}-side" stroke="#ffe8b7" stroke-width="3" stroke-linecap="round"/>
+  </g>`;
+  return `<svg width="220" height="180" viewBox="-110 -90 220 180">
+    <defs>
+      <linearGradient id="${id}-slate" x1="0" x2=".86" y1="0" y2="1">
+        <stop stop-color="#594127"/><stop offset=".58" stop-color="#271f17"/><stop offset="1" stop-color="#171614"/>
+      </linearGradient>
+      <path id="${id}-side" pathLength="200" d="M0 -63 L47 -45 Q51 -43 51 -39 V21 Q51 36 39 43 L0 65"/>
+    </defs>
+    <g class="shield">
+      <path fill="url(#${id}-slate)" d="M0 -63L51 -43V21Q51 36 39 43L0 65 -39 43Q-51 36 -51 21V-43Z"/>
+      ${side}<g transform="scale(-1 1)">${side}</g>
+      <g transform="translate(0 1)" stroke="#1b140b" stroke-width="1.5" stroke-linejoin="round">
+        <path d="M0 -26 23 -13 0 0 -23 -13Z" fill="#ffe5a0"/>
+        <path d="M0 0 23 -13 23 13 0 26Z" fill="#da8e2d"/>
+        <path d="M0 0 -23 -13 -23 13 0 26Z" fill="#ffc65f"/>
+      </g>
+    </g>
+  </svg>`;
+}
+
+function begin(region: HTMLElement): Pending {
+  const state: Pending = {
+    ticket: 0,
+    inert: region.inert,
+    busy: region.ariaBusy,
+    timer: setTimeout(() => {
+      if (!region.isConnected) return;
+      const cover = document.createElement("div");
+      cover.className = "loading-cover";
+      cover.setAttribute("aria-hidden", "true");
+      cover.innerHTML = seal();
+      region.append(cover);
+      state.cover = cover;
+      state.visible = new Promise((resolve) =>
+        requestAnimationFrame(() => setTimeout(resolve, minimum)),
+      );
+    }, delay),
+  };
+  region.inert = true;
+  region.ariaBusy = "true";
+  pending.set(region, state);
+  return state;
+}
+
+// Prepare offscreen. The newest request owns the single paint and any overlay already visible.
+export async function revealTogether(region: HTMLElement, prepare: () => Promise<() => void>) {
+  const state = pending.get(region) ?? begin(region);
+  const ticket = ++state.ticket;
+  let result: { paint: () => void } | { error: unknown };
+  try {
+    result = { paint: await prepare() };
+  } catch (error) {
+    result = { error };
+  }
+  if (state.ticket !== ticket) return false;
+  clearTimeout(state.timer);
+  if (state.visible) await state.visible;
+  if (state.ticket !== ticket) return false;
+  pending.delete(region);
+  state.cover?.remove();
+  region.inert = state.inert;
+  region.ariaBusy = state.busy;
+  if (!region.isConnected) return false;
+  if ("error" in result) throw result.error;
+  result.paint();
+  return true;
+}
