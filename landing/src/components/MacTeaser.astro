@@ -20,8 +20,8 @@
   </div>
   <div class="stage g-frame">
     <picture>
-      <source media="(max-width: 700px)" srcset="/mac-compact.png" width="880" height="1360" />
-      <img src="/mac-wide.png" width="2048" height="1240" alt="An agent’s request to count invoices by status in Gatekeeper for Mac." loading="lazy" />
+      <source media="(max-width: 700px)" srcset="/mac-compact.png" width="880" height="1520" />
+      <img src="/mac-wide.png" width="2400" height="1600" alt="An agent’s request to count invoices by status in Gatekeeper for Mac." loading="lazy" />
     </picture>
   </div>
 </section>
@@ -179,7 +179,8 @@
     .signup svg { display: none; }
     .btn { min-width: 136px; padding-inline: 12px; font-size: 14px; }
   }
-  .stage { position: relative; }
+  /* The 1200 px window and its frame can extend past the text column. */
+  .stage { position: relative; width: min(1222px, 100vw - 48px); left: 50%; translate: -50% 0; }
   .stage::before, .stage::after {
     content: "";
     position: absolute;
@@ -192,9 +193,8 @@
     background: var(--g-dots);
     mask-image: radial-gradient(ellipse 50% 50%, #0009 60%, transparent);
   }
-  img { width: 100%; height: auto; border-radius: 11px; box-shadow: 0 0 0 1px #0009; }
+  img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px #0009; }
   @media (max-width: 700px) {
-    .stage { max-width: 452px; margin-inline: auto; }
-    img { border-radius: 14px; }
+    .stage { width: min(452px, 100vw - 16px); }
   }
 </style>
