@@ -2,7 +2,7 @@
   <div class="w">
     <nav class="nav" aria-label="Main">
       <a class="brand" href="/"><img src="/gatekeeper-icon.svg" alt="" width="26" height="26" />Gatekeeper</a>
-      <div class="links"><a href="/why">Why</a><a href="/how-it-works">How it works</a><a href="/where-it-fits">Where it fits</a></div>
+      <div class="links"><a href="/why">Why</a><a href="/how-it-works">How it works</a><a href="/where-it-fits">Where it fits</a><a href="/mac">Mac</a></div>
       <a class="btn amber" href="/install">Install<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
     </nav>
   </div>
@@ -19,8 +19,13 @@
   .links a:hover { color: var(--text); }
   .btn { justify-self: end; padding: 11px 16px; font-size: 14px; border-radius: 9px; }
   @media (max-width: 760px) {
-    .nav { grid-template-columns: 1fr auto; padding-block: 12px; }
-    .links { display: none; }
+    .nav { grid-template-columns: 1fr auto auto; gap: 20px; padding-block: 12px; }
+    .links a:not([href="/mac"]) { display: none; }
+  }
+  @media (max-width: 360px) {
+    .nav { gap: 10px; }
+    .brand { gap: 6px; font-size: 16px; }
+    .btn { padding-inline: 10px; }
   }
 </style>
 
