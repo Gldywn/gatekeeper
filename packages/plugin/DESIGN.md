@@ -181,10 +181,13 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   however many tabs or sessions made them, not a list kept by this tab. A
   pending row opens its card, a decided row its detail, the same detail in both tabs. The
   Queue never selects by itself; the Audit Trail opens on its newest decision when nothing is
-  selected there, without taking the focus or leaving a narrow list. A human approval that
-  completes, or a decline, opens the next request still waiting for a human (below it, else
-  from the top), as a click on it would; with none left, the decided request stays open as
-  its outcome. Failures, expiries, Auto mode approvals and the load check's own rejections
+  selected there, without taking the focus or leaving a narrow list. When a human approval
+  starts running or a decline is recorded, open the next request waiting for a human
+  (below it, else from the top). Start at the top of its statement. If the running
+  request is open when it succeeds, check again for waiting requests. Show its
+  outcome when none are waiting.
+  A background result leaves the open request, scroll and draft alone.
+  Failures, expiries, Auto mode approvals and the load check's own rejections
   never move the selection, and nor does a decision landing after the human went back to a
   narrow list, or one the server did not acknowledge (its open outcome is the only place it
   shows until the server's record arrives).

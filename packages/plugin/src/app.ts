@@ -1933,6 +1933,8 @@ export class Gatekeeper {
     const denyOpen = target.closest<HTMLElement>("[data-deny-open]");
     const deny = target.closest<HTMLElement>("[data-deny]");
     const stop = target.closest<HTMLElement>("[data-stop]");
+    // The next request can replace these buttons under the pointer between clicks.
+    if (e.detail > 1 && (a || r || deny)) return;
     if (stop) {
       const card = this.cards.find((c) => c.id === stop.getAttribute("data-stop"));
       if (card) this.requestStop(card, "operator");
@@ -2619,7 +2621,7 @@ export class Gatekeeper {
     this.autoAbort?.abort();
     this.autoBusy = false;
     this.autoCard = undefined;
-    this.renderQueue();
+    if (cut) this.renderQueue(cut.id);
   }
 
   private autoHeld(): boolean {
@@ -3000,7 +3002,7 @@ export class Gatekeeper {
     }
     if (auto) card.autoStatus = `Needs review: ${reason}`;
     else card.executionNotice = reason;
-    this.renderQueue();
+    this.renderQueue(card.id);
   }
 
   // A ready read this activation has not tried yet: Auto mode evaluates it once the evaluator
@@ -3098,7 +3100,7 @@ export class Gatekeeper {
       card.autoStatus = AUTO_EVALUATING;
       card.autoModel = rule.config.model;
       card.autoFailure = undefined;
-      this.renderQueue();
+      this.renderQueue(card.id);
       if (!(await this.checkConnection()) || !valid() || controller.signal.aborted) return;
       // Waited for before anything leaves for the provider, so auto-deny, which reserves a heavy
       // card in the tick its check settles, decides first. A Heavy query alert alone holds
@@ -4184,6 +4186,7 @@ export class Gatekeeper {
     const run = this.startRun(attemptId);
     card.run = run;
     this.setCardState(id, "executing");
+    if (!evaluation) this.advanceQueue(card);
     try {
       // A person's write may change the catalog an evaluation read: Auto mode waits for it.
       if (!evaluation && verdict.class !== "read") {
@@ -4341,7 +4344,6 @@ export class Gatekeeper {
   }
 
   private tickRuns(now: number): void {
-    let rerender = false;
     for (const card of [...this.cards]) {
       const run = card.state === "executing" ? card.run : undefined;
       if (!run || run.ended) continue;
@@ -4356,7 +4358,7 @@ export class Gatekeeper {
       // operator try again rather than leave Stop disabled for the rest of the run.
       if (stop?.state === "sent" && now - (stop.sentAt ?? now) >= STOP_RETRY_MS) {
         stop.state = "idle";
-        rerender = true;
+        this.renderQueue(card.id);
       }
       const rowClock = this.root.querySelector<HTMLElement>(`[data-run="${card.id}"]`);
       if (rowClock) {
@@ -4371,7 +4373,6 @@ export class Gatekeeper {
       const leftEl = el.querySelector<HTMLElement>(".autostop-clock");
       if (leftEl) leftEl.textContent = clock(run.limitMs - elapsed);
     }
-    if (rerender) this.renderQueue();
   }
 
   private async reject(id: string, reason?: string): Promise<void> {
@@ -4569,12 +4570,34 @@ export class Gatekeeper {
     }
   }
 
-  // The first request below this one in the list that waits for a human, else from the top.
-  private nextWaiting(card: Card): Card | undefined {
+  private advanceQueue(card: Card): void {
+    if (
+      this.tab !== "queue" ||
+      this.selection.queue?.kind !== "card" ||
+      this.selection.queue.id !== card.id
+    )
+      return;
+    const inbox = this.root.querySelector<HTMLElement>("#inbox");
+    if (inbox?.getAttribute("data-show") === "list") return;
+
     const i = this.cards.indexOf(card);
-    return [...this.cards.slice(i + 1), ...this.cards.slice(0, i)].find((c) =>
+    const next = [...this.cards.slice(i + 1), ...this.cards.slice(0, i)].find((c) =>
       this.waitsForHuman(c),
     );
+    if (!next) return;
+
+    // Keep focus on an overlay or another row. Never carry the old SQL's scroll into the next review.
+    const focused = inbox ? document.activeElement : null;
+    const detail = inbox?.querySelector<HTMLElement>("#detailBody");
+    const follow =
+      inbox &&
+      (!focused ||
+        focused === document.body ||
+        (focused as HTMLElement).dataset?.row === card.id ||
+        detail?.contains(focused));
+    if (detail) detail.scrollTop = 0;
+    this.select({ kind: "card", id: next.id }, false);
+    if (follow) this.focusSelectedRow();
   }
 
   private finish(
@@ -4636,32 +4659,16 @@ export class Gatekeeper {
           ? card.decisionSensitivity.value
           : this.textSensitivity(card),
       };
-      // An open card stays open as its outcome: same request, now decided. The selection holds
-      // the item itself, rows included, so it outlives the Recently resolved cap.
-      const open = this.selection.queue?.kind === "card" && this.selection.queue.id === id;
-      const inbox = this.root.querySelector<HTMLElement>("#inbox");
-      // A human decision moves on to the next request waiting for one, as a click on it would,
-      // so the queue reads one request after the other; not from a narrow list the human went
-      // back to meanwhile. A failure stays open to be seen, and so does a decision the server never
-      // acknowledged: the open pane is the only place it shows until the server's record arrives.
-      const next =
-        open &&
+      // Another request may have arrived while the last approval was running.
+      if (
         recorded &&
-        this.tab === "queue" &&
-        inbox?.getAttribute("data-show") !== "list" &&
         ((status === "rejected" && !autoDenied) ||
           (status === "approved" && card.approval?.source === "human"))
-          ? this.nextWaiting(card)
-          : undefined;
-      // The focus follows from the decided request (its row, its detail) or from nowhere, as a
-      // click would take it; anywhere else, an overlay or another row, it stays put.
-      const focused = inbox ? document.activeElement : null;
-      const follow =
-        inbox !== null &&
-        (!focused ||
-          focused === document.body ||
-          (focused as HTMLElement).dataset?.row === id ||
-          Boolean(inbox.querySelector("#detailBody")?.contains(focused)));
+      ) {
+        this.advanceQueue(card);
+      }
+      // The selection holds the item itself, rows included, so it outlives the Recently resolved cap.
+      const open = this.selection.queue?.kind === "card" && this.selection.queue.id === id;
       if (open) this.selection.queue = { kind: "hist", id, item };
       // Listed at once when the server acknowledged it, as metadata only: the rows stay with the
       // open pane, and anything else reopens from the kept copy. So is an ending the database
@@ -4688,10 +4695,7 @@ export class Gatekeeper {
       // Dropped once its outcome row exists, so the rebuild hands a focused row to that row.
       this.drop(id);
       void this.refreshRecent();
-      if (next) {
-        this.select({ kind: "card", id: next.id }, follow);
-        if (follow) this.focusSelectedRow();
-      } else if (open && this.tab === "queue") {
+      if (open && this.tab === "queue") {
         // The Audit Trail's open entry, if that tab shows, keeps its grid's sort and page.
         this.renderSelection(true);
       }
