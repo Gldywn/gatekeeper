@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
+use std::ffi::CStr;
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use uuid::Uuid;
@@ -33,14 +34,21 @@ impl Launch {
         private(&directory, 0o700)?;
         // Lock the directory itself. A crash releases it without a stale lockfile to unlink.
         directory.try_lock()?;
-        let path = root.join("installation");
-        let mut options = OpenOptions::new();
-        options
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
-        let installation_id = match options.open(&path) {
+        let dir = directory.as_raw_fd();
+        let open = |name: &CStr, flags| -> io::Result<File> {
+            let flags = flags | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+            // Both names are single components relative to the locked directory.
+            let fd = unsafe { libc::openat(dir, name.as_ptr(), flags, 0o600i32) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let file = unsafe { File::from_raw_fd(fd) };
+            private(&file, 0o600)?;
+            Ok(file)
+        };
+        let name = c"installation";
+        let installation_id = match open(name, libc::O_RDONLY) {
             Ok(file) => {
-                private(&file, 0o600)?;
                 let mut id = String::new();
                 file.take(37).read_to_string(&mut id)?;
                 Uuid::try_parse(&id)
@@ -49,15 +57,20 @@ impl Launch {
                     .ok_or(io::ErrorKind::InvalidData)?
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let mut file = options
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(path)?;
-                private(&file, 0o600)?;
+                // A failed first write can leave a draft, never a partial identity.
+                let draft = c"installation.new";
+                let mut file = open(draft, libc::O_CREAT | libc::O_WRONLY)?;
+                file.set_len(0)?;
                 let id = Uuid::new_v4();
                 file.write_all(id.to_string().as_bytes())?;
                 file.sync_all()?;
+                let result = unsafe {
+                    libc::renameatx_np(dir, draft.as_ptr(), dir, name.as_ptr(), libc::RENAME_EXCL)
+                };
+                if result != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                directory.sync_all()?;
                 id
             }
             Err(e) => return Err(e),
@@ -121,11 +134,7 @@ mod tests {
 
     fn root() -> std::path::PathBuf {
         let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&path)
-            .unwrap();
+        DirBuilder::new().mode(0o700).create(&path).unwrap();
         path.canonicalize().unwrap()
     }
 
@@ -133,19 +142,15 @@ mod tests {
     fn exclusive_per_root_and_fenced_across_restarts() {
         let path = root();
         let mut app = Launch::acquire(&path).unwrap();
-        assert_eq!(
-            Launch::acquire(&path).err().unwrap().kind(),
-            io::ErrorKind::WouldBlock
-        );
+        let error = Launch::acquire(&path).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         let first = app.start_child();
         assert!(app.accepts(first));
         let next = app.start_child();
         assert!(app.accepts(next) && !app.accepts(first));
         assert_eq!(first.launch_nonce, next.launch_nonce);
-        assert_ne!(
-            first.installation_id,
-            Launch::acquire(&root()).unwrap().installation_id
-        );
+        let independent = Launch::acquire(&root()).unwrap();
+        assert_ne!(first.installation_id, independent.installation_id);
         drop(app);
         let mut reopened = Launch::acquire(&path).unwrap();
         let last = reopened.start_child();
@@ -156,13 +161,28 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_first_write_does_not_block_reopening() {
+        let path = root();
+        let draft = path.join("installation.new");
+        fs::write(&draft, "partial").unwrap();
+        fs::set_permissions(&draft, Permissions::from_mode(0o600)).unwrap();
+        let id = Launch::acquire(&path).unwrap().installation_id;
+        assert!(!draft.exists());
+        assert_eq!(Launch::acquire(&path).unwrap().installation_id, id);
+    }
+
+    #[test]
     fn refuses_exposed_linked_or_damaged_identity() {
         let path = root();
         let id = path.join("installation");
         drop(Launch::acquire(&path).unwrap());
-        let other = root();
-        symlink(&id, other.join("installation")).unwrap();
-        assert!(Launch::acquire(&other).is_err());
+        let before = fs::read(&id).unwrap();
+        for name in ["installation", "installation.new"] {
+            let linked = root();
+            symlink(&id, linked.join(name)).unwrap();
+            assert!(Launch::acquire(&linked).is_err());
+            assert_eq!(fs::read(&id).unwrap(), before);
+        }
         fs::write(&id, "invalid").unwrap();
         assert!(Launch::acquire(&path).is_err());
         fs::write(&id, Uuid::new_v4().to_string()).unwrap();
