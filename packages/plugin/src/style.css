@@ -1960,10 +1960,14 @@ label.qs-row {
   font-family: var(--font-mono);
   font-size: 12px;
 }
+.waiting-mark,
+.mac-invitation header::before,
+.mac-showcase::before {
+  background: url("./assets/gatekeeper-logo.svg?no-inline") center / contain no-repeat;
+}
 .waiting-mark {
   width: 76px;
   height: 76px;
-  background: url("./assets/gatekeeper-logo.svg?no-inline") center / contain no-repeat;
   filter: drop-shadow(0 2px 5px oklch(0% 0 0 / 0.4));
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -3859,6 +3863,243 @@ label.qs-row {
 }
 .dbn-go:hover {
   background: color-mix(in oklch, var(--amber) 88%, white);
+}
+
+/* ---- Gatekeeper for Mac ---- */
+.mac-showcase {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font: 550 11.5px / 1 var(--font-ui);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mac-showcase::before {
+  content: "";
+  width: 16px;
+  aspect-ratio: 1;
+  flex: none;
+}
+.mac-invitation {
+  display: grid;
+  justify-items: center;
+  align-content: safe center;
+  padding: 14px;
+  overflow: auto;
+}
+#detailBody > .mac-invitation {
+  min-height: 100%;
+}
+.mac-invitation + #paneEmpty,
+.mac-invitation + #listQueue:has(> .em-hive-wrap:only-child),
+.mac-invitation + #listQueue > .ix-group:first-child,
+.mac-invitation + #listQueue > .em-hive-wrap.compact,
+.gk:has(.mac-invitation) .cta-cluster .mac-showcase {
+  display: none;
+}
+.pane-list > .mac-invitation,
+.mac-invitation + #listQueue {
+  flex: 1;
+  min-height: 0;
+}
+.pane-list:has(#listQueue > .em-hive-wrap:only-child) .mac-invitation::before {
+  content: "Queue is empty";
+  font-size: 16px;
+  font-weight: 580;
+  letter-spacing: -0.018em;
+  margin-bottom: 22px;
+}
+.mac-invitation .detail-card {
+  align-self: start;
+  width: min(440px, 100%);
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: var(--lift);
+}
+.mac-invitation header {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  background: linear-gradient(112deg, #ffce740b, transparent 75%);
+  border-bottom: 1px solid var(--edge);
+  padding: 20px 18px 20px 22px;
+  font: 600 18px / 1.3 var(--font-ui);
+  letter-spacing: -0.035em;
+}
+.mac-invitation header::before {
+  content: "";
+  width: 42px;
+  aspect-ratio: 1;
+  flex: none;
+}
+.mac-invitation .mac-soon {
+  display: block;
+  margin-top: 4px;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+.mac-invitation p {
+  margin: 18px 22px;
+  color: var(--text);
+  font-size: 14.5px;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.mac-invitation .dbn-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 22px 22px;
+  padding: 10px 14px;
+}
+.mac-invitation .dbn-go svg {
+  width: 15px;
+  height: 15px;
+}
+.mac-invitation [role="alert"]:not(:empty) {
+  color: var(--danger);
+  margin: 0 22px 20px;
+}
+@container gk-detail (max-width: 400px) {
+  .mac-invitation header {
+    font-size: 17px;
+    padding: var(--s4);
+  }
+  .mac-invitation p {
+    margin: var(--s4);
+  }
+  .mac-invitation .dbn-go {
+    margin: 0 var(--s4) var(--s4);
+  }
+}
+.mac-soon {
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 480;
+}
+.mac-showcase:is(:hover, :focus-visible) {
+  background-color: var(--surface);
+  color: var(--text);
+}
+.mac-showcase:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
+}
+.settings-card .mac-showcase {
+  isolation: isolate;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  padding: 13px 15px;
+  margin-top: var(--s2);
+  background: linear-gradient(112deg, #ffce740b, transparent 75%), var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 var(--hi);
+  color: var(--text);
+  font: 600 14px / 1.35 var(--font-ui);
+  letter-spacing: -0.018em;
+  white-space: normal;
+  text-align: left;
+}
+.settings-card .mac-showcase::before {
+  width: 28px;
+}
+.settings-card .mac-showcase::after,
+.mac-invitation header::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("./assets/gatekeeper-deco.svg") center 12% / cover no-repeat;
+  mix-blend-mode: screen;
+  opacity: 0.2;
+  mask-image: linear-gradient(110deg, transparent 30%, #000 65%, transparent);
+}
+.settings-card .mac-soon {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.settings-card .mac-showcase svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.settings-card .mac-showcase:hover {
+  background-color: #ffffff09;
+}
+@container gk-detail (max-width: 430px) {
+  .settings-card .mac-showcase {
+    padding: 11px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .settings-card .mac-showcase::before {
+    width: 24px;
+  }
+  .settings-card .mac-soon {
+    font-size: 11.5px;
+  }
+}
+.cta-cluster .mac-showcase svg,
+.gk:has(#settings:not([hidden])) .cta-cluster .mac-showcase {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cta-cluster .mac-showcase::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      112deg,
+      transparent 28%,
+      #ffce740e 40%,
+      #ffce7433 51%,
+      #ffce740c 61%,
+      transparent 73%
+    );
+    animation: mac-sheen 10s ease-in-out infinite;
+  }
+}
+@keyframes mac-sheen {
+  from {
+    transform: translateX(-90%);
+  }
+  32%,
+  to {
+    transform: translateX(90%);
+  }
+}
+/* Leave room for the longest version label and either expanded community button. */
+@container gk-status (max-width: 565px) {
+  .cta-cluster:has(.cta-fab:hover) .mac-showcase span {
+    display: none;
+  }
+}
+@container gk-status (max-width: 420px) {
+  .mac-soon {
+    display: none;
+  }
+}
+@container gk-status (max-width: 348px) {
+  .mac-showcase span {
+    display: none;
+  }
 }
 
 /* ---- GitHub star & feedback ---- */
@@ -6255,9 +6496,8 @@ p.auto-message[data-tone="busy"] {
   outline-offset: 1px;
 }
 
-/* The status line: the version left, the two community buttons right, docked instead of
-   floating over the panes. */
 .status-bar {
+  container: gk-status / inline-size;
   grid-area: status;
   display: flex;
   align-items: center;

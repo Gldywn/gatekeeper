@@ -1,0 +1,191 @@
+---
+import { databases, systems } from "../survey-options.js";
+---
+<aside id="survey" aria-labelledby="survey-title" hidden>
+  <svg class="threads" viewBox="0 0 640 122" preserveAspectRatio="none" fill="none" aria-hidden="true">
+    <defs><linearGradient id="survey-gold">
+      <stop stop-color="#ffcc72" stop-opacity="0"/>
+      <stop offset=".55" stop-color="#ffcc72" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#ffcc72" stop-opacity="0"/>
+    </linearGradient></defs>
+    <g stroke="url(#survey-gold)" stroke-width=".75">
+      {Array.from({length: 19}, (_, i) =>
+        <path d={`M0 ${84+i*1.6} C240 ${62+i*2} 390 ${-46+i*3} 640 ${i*1.4-32}`} />
+      )}
+    </g>
+  </svg>
+  <button type="button" class="summary" aria-controls="survey-form">
+    <svg class="cube" width="56" height="56" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="#ffcd75" stroke-linejoin="round">
+      <path opacity=".5" d="M32 2 58 17v30L32 62 6 47V17zM32 8l21 12v24L32 56 11 44V20z"/>
+      <path opacity=".4" d="M32 0v64M4 16l56 32M4 48l56-32M10 19l43 25M53 19 10 44"/>
+      <path fill="#ffc461" d="m32 14 16 9-16 10-16-10z"/>
+      <path fill="#c38a37" d="m16 23 16 10v18l-16-10z"/>
+      <path fill="#884e1b" d="m48 23-16 10v18l16-10z"/>
+    </svg>
+    <span class="intro">
+      <span id="survey-title">Help shape the future of <strong>Gatekeeper.</strong></span>
+      <span class="time">Promise, it takes <strong>less than 10 seconds.</strong></span>
+    </span>
+    <svg class="chevron" width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+  </button>
+  <button type="button" class="close" aria-label="Close"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+  <form id="survey-form" method="post" autocomplete="off" hidden>
+    <fieldset>
+      <legend>Mac, Windows or Linux?</legend>
+      <div>{systems.map((os) => <label><input type="radio" name="os" value={os}/>{os}</label>)}</div>
+    </fieldset>
+    <fieldset>
+      <legend>Which database do you use? <span>Select all that apply.</span></legend>
+      <div>{databases.map((db) => <label><input type="checkbox" name="databases" value={db}/>{db}</label>)}</div>
+    </fieldset>
+    <button class="btn amber" type="submit" disabled>Send answers</button>
+    <p role="alert"></p>
+  </form>
+  <p class="thanks sr-only" role="status">
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>
+    <span></span>
+  </p>
+</aside>
+<script>
+  import { mountSurvey } from "./survey";
+  import { sendAnswers } from "./waitlist";
+
+  // Local previews never write answers.
+  const preview: typeof sendAnswers = async () => {
+    const state = new URLSearchParams(location.search).get("survey");
+    if (state === "limited" || state === "error") return state;
+    return "success";
+  };
+  mountSurvey(document.getElementById("survey")!, import.meta.env.DEV ? preview : sendAnswers);
+</script>
+<style>
+  :global(html) { scroll-padding-bottom: var(--survey-space, 0px); }
+  :global(body) { padding-bottom: var(--survey-space, 0px); }
+  #survey[hidden], #survey [hidden], form p:empty { display: none; }
+  :global(#mac-waitlist) { scroll-margin-top: 88px; }
+  #survey {
+    position: fixed;
+    z-index: 19;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    left: 50%;
+    translate: -50% 0;
+    width: min(1150px, calc(100% - 32px));
+    max-height: calc(100dvh - 106px - env(safe-area-inset-bottom));
+    overflow: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 14px 22px 22px;
+    border-radius: 22px;
+    border: 1px solid transparent;
+    background:
+      radial-gradient(ellipse 32% 170% at 0% 5%, #ffbc5120, transparent),
+      linear-gradient(117deg, #19191c, #101115 46%, #141519) padding-box,
+      var(--g-rim) border-box;
+    box-shadow: inset 0 1px #fff1, 0 12px 40px #0009, 0 2px 6px #000b;
+    line-height: 1.35;
+    font-size: 14px;
+  }
+  #survey::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--g-dots);
+    mask-image: linear-gradient(110deg, #0008, transparent 30%, transparent 65%, #0006);
+  }
+  .threads { position: absolute; width: 35%; right: 0; top: 0; height: 54px; pointer-events: none; }
+  button:not(.btn) {
+    display: flex;
+    align-items: center;
+    padding: 0;
+    background: none;
+    color: var(--muted);
+    border: none;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+  }
+  .summary { min-width: 0; gap: 12px; }
+  .cube { flex: none; filter: drop-shadow(0 1px 9px #ffa72b55); }
+  .intro { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; letter-spacing: -.015em; }
+  #survey-title { font-size: 25px; line-height: 1.12; color: var(--text); font-weight: 610; letter-spacing: -.045em; text-wrap: balance; }
+  strong { font-weight: inherit; color: var(--g-gold); }
+  .time strong { font-weight: 540; white-space: nowrap; }
+  .chevron, .close { flex: none; width: 40px; height: 42px; justify-content: center; }
+  .chevron { padding: 10px; }
+  [aria-expanded=false] .chevron { rotate: 180deg; }
+  button:not(.btn):hover { color: var(--text); }
+  #survey:has(form[hidden]) { width: min(520px, calc(100% - 32px)); padding: 14px 16px; }
+  #survey:has(form[hidden]) #survey-title { font-size: 20px; }
+  #survey:has(.thanks:not(.sr-only)) { width: min(345px, calc(100% - 32px)); }
+  .thanks { grid-area: 1/1; display: flex; align-items: center; gap: 10px; color: var(--success, #8ce4b5); font-size: 16px; font-weight: 540; }
+  .close { grid-area: 1/2; }
+  form {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 1fr 2fr auto;
+    align-items: end;
+    gap: 12px 22px;
+    margin-top: 15px;
+  }
+  fieldset, legend { margin: 0; padding: 0; border: 0; min-width: 0; }
+  legend { color: var(--text); font-weight: 530; margin-bottom: 10px; }
+  legend span { margin-left: 5px; font-weight: 400; color: var(--muted); font-size: 13px; }
+  fieldset div { display: grid; grid-auto-flow: column; gap: 7px; }
+  fieldset:first-child div { grid-template-columns: repeat(3, 1fr); }
+  label {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+    padding-inline: 8px;
+    border: 1px solid #ffffff20;
+    border-radius: 10px;
+    background: #ffffff04;
+    font-size: 13px;
+    font-weight: 480;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  input { margin: 0; width: 14px; height: 14px; accent-color: var(--g-gold); cursor: inherit; }
+  label:hover { background: #ffffff0c; }
+  label:has(:checked) { color: var(--g-gold); border-color: #ffce7480; background: #ffce7412; }
+  label:has(:focus-visible) { outline: 2px solid var(--g-gold); outline-offset: 2px; }
+  form button { min-height: 44px; font-size: 14px; padding-inline: 17px; }
+  form button:disabled { background: #ffffff0b; color: var(--faint); cursor: default; transform: none; box-shadow: inset 0 0 0 1px var(--g-line); }
+  form p { grid-column: 1/-1; color: var(--danger); text-align: right; }
+  @media (max-width: 1159px) {
+    #survey { width: min(700px, calc(100% - 32px)); }
+    form { grid-template-columns: 1fr; gap: 17px; }
+    fieldset div { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
+    form p { text-align: center; }
+  }
+  @media (max-width: 620px) {
+    #survey, #survey:has(form[hidden]) {
+      width: calc(100% - 24px);
+      padding: 14px 15px 16px;
+      border-radius: 18px;
+      bottom: max(12px, env(safe-area-inset-bottom));
+    }
+    .summary { gap: 7px; }
+    #survey-title, #survey:has(form[hidden]) #survey-title { font-size: 18px; line-height: 1.2; }
+    .time { font-size: 12px; }
+    .cube { width: 38px; }
+    .threads { height: 38px; }
+    .chevron, .close { width: 36px; }
+    .chevron { padding: 9px; }
+    .close { margin-right: -6px; }
+    form { margin-top: 22px; }
+    fieldset:last-of-type div { grid-template-columns: repeat(2, 1fr); }
+    fieldset:last-of-type label { justify-content: flex-start; padding-left: 12px; }
+    legend span { display: block; margin: 2px 0 0; }
+    label { gap: 5px; padding-inline: 4px; }
+  }
+  @media (max-width: 370px) {
+    .cube { display: none; }
+    .summary { gap: 2px; }
+    label { font-size: 12px; }
+  }
+</style>

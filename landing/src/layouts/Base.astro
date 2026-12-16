@@ -1,9 +1,10 @@
 ---
 // Single global stylesheet: imports @gatekeeper/shared/tokens.css first, then all ported CSS.
 import "../styles/global.css";
-// Vercel Web Analytics + Speed Insights: cookieless and anonymous, so no consent banner.
 import Analytics from "@vercel/analytics/astro";
 import SpeedInsights from "@vercel/speed-insights/astro";
+import { sections } from "../components/sections";
+import privacy from "./privacy.js?raw";
 
 // Meta title + description mirror the hero headline and lead so search and social
 // previews say exactly what the page says.
@@ -19,6 +20,7 @@ const ogAlt =
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="referrer" content="origin" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>{title}</title>
@@ -48,6 +50,8 @@ const ogAlt =
     <!-- Decorative loops run only once this flag is set: without JavaScript the page stays still. -->
     <script is:inline>document.documentElement.setAttribute("data-js", "");</script>
 
+    <!-- A failed chunk request must never leave the adapters without their privacy hooks. -->
+    <script is:inline data-paths={Object.keys(sections).join(" ")} set:html={privacy}></script>
     <Analytics />
     <SpeedInsights />
   </head>

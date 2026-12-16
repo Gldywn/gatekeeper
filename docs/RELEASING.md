@@ -108,8 +108,10 @@ These need a human with account access. None of them are in the repo.
 1. Land conventional commits on `main` (`feat:` bumps the minor, `fix:` the patch,
    `feat!:`/`BREAKING CHANGE` the major once past 1.0.0).
 2. release-please opens or updates a Release PR. Its `ci` run waits for a maintainer's
-   approval: approve it. Review the version and CHANGELOG, and merge once `ci` passes. It
-   also fails when `server.json` does not carry the new version. Check that nothing in it
+   approval: approve it. Review the version and CHANGELOG. After 1.3.0, merge only 1.3.x
+   releases that follow the [plugin freeze](../AGENTS.md#what-this-is) unless the owner
+   approves an exception. Wait for `ci` to pass before merging. It also fails when
+   `server.json` does not carry the new version. Check that nothing in it
    breaks the previous minor without staging
    ([`ARCHITECTURE.md`](ARCHITECTURE.md), Compatibility). Only a major version, or a security
    release whose notes say so, may; its notes give the order to update the two sides in, and
@@ -279,3 +281,22 @@ Likely to come up in review, and worth preparing answers for:
   the lever if they push back.
 - **Permissions.** `permissions` is documented as planned. Expect to declare the plugin's
   capability needs once it ships, and to keep the declaration minimal.
+
+## Landing survey
+
+In Vercel Firewall, rate limit `POST /api/survey` separately from the waitlist.
+Match Request Method equals POST and Request Path equals `/api/survey`. Use a fixed
+60-second window, 5 requests per IP, and return 429 above the limit.
+
+Read survey answers only to count choices. Blob stores upload times. Never compare them
+with waitlist signups or request logs. Do not retain individual exports.
+
+The release owner completes these steps when Gatekeeper for Mac launches.
+
+1. Retire the survey panel and stop accepting writes, including from old tabs. Let
+   in-flight writes finish. Keep `/#survey` pointing to the Mac section for older plugins.
+2. In the private Blob store, list only `survey/v1/` through the last page. Keep only
+   aggregate counts. Check the prefix and UUID filename of every object before deleting
+   those exact paths in batches. Leave `waitlist/` untouched.
+3. Allow a minute for cache propagation, list the prefix again and verify it is empty.
+   Record completion and remove the survey notice and firewall rule.

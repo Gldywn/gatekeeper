@@ -5,4 +5,5 @@ export const sections = {
   "how-it-works": "how-it-works",
   "where-it-fits": "where-it-fits",
   install: "install",
+  mac: "mac",
 } as const;

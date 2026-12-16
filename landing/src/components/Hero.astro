@@ -214,14 +214,14 @@ const cards: Card[] = [
 const GLYPH = { auto: "#bolt", approved: "#check", rejected: "#xc" };
 
 // Half the first line in Geist plus clearance for the card's float.
-const BESIDE_H1 = "var(--h1) * 4.8 + 24px";
+const BESIDE_H1 = "var(--h1) * 4.74 + 18px";
 const spot = (k: string, side: Card["side"], s?: Spot) => {
   if (!s) return "";
   const left =
     s.x !== "beside"
       ? `calc(50% + ${s.x}px)`
       : side === "l"
-        ? `calc(50% - (${BESIDE_H1}) - 288px)`
+        ? `calc(50% - (${BESIDE_H1}) - var(--row-width))`
         : `calc(50% + ${BESIDE_H1})`;
   const top =
     "y" in s
@@ -229,7 +229,7 @@ const spot = (k: string, side: Card["side"], s?: Spot) => {
       : `auto;--${k}b:${s.yb}px`;
   return `--${k}l:${left};--${k}t:${top};${s.o === undefined ? "" : `--${k}o:${s.o};`}`;
 };
-// 312px is a card (288px) plus the room its float and a scrollbar need at the screen edge, so a
+// Leave 24px beyond the card for its float and a scrollbar at the screen edge, so a
 // narrow screen pulls the arc in. The middle rows sit beside the copy: they stop at 355px from the
 // centre (half the 655px lead, the float and a gap) or beside the headline when larger text
 // widens it, and slide out past the screen edge instead. The end rows keep 208px, clear of the
@@ -237,8 +237,8 @@ const spot = (k: string, side: Card["side"], s?: Spot) => {
 // shorter hero. Each card floats on its own path, never in lockstep.
 const place = (c: Card, i: number) => {
   const floor = c.e > 320 ? `355px, ${BESIDE_H1}` : "208px";
-  const inner = `max(${floor}, min(${c.e}px, 50% - 312px))`;
-  const left = c.side === "l" ? `calc(50% - ${inner} - 288px)` : `calc(50% + ${inner})`;
+  const inner = `max(${floor}, min(${c.e}px, 50% - var(--row-width) - 24px))`;
+  const left = c.side === "l" ? `calc(50% - ${inner} - var(--row-width))` : `calc(50% + ${inner})`;
   return (
     `--l:${left};--t:${+((c.y / 656) * 100).toFixed(2)}%;${spot("t", c.side, c.t)}${spot("p", c.side, c.p)}` +
     `--dx:${10 + ((i * 5) % 6)}px;--dy:${6 + ((i * 3) % 5)}px;` +
@@ -249,12 +249,12 @@ const place = (c: Card, i: number) => {
 // The page's reduced-motion rule cannot cross the shadow boundary, so the root carries its own.
 // Apply opacity immediately when a card moves behind the copy on a smaller screen.
 const float = `:host{position:absolute;inset:0;container-type:size}
-.fc{--o:.65;position:absolute;width:288px;left:var(--l);top:var(--t);opacity:var(--o);animation:fx var(--tx) var(--ease-in-out) var(--px) infinite alternate,fy var(--ty) var(--ease-in-out) var(--py) infinite alternate}
-.pane.fc{border-radius:11px;background:linear-gradient(115deg,#24242a,#14151a);border-color:#ffffff21;box-shadow:inset 0 1px #ffffff08,0 8px 26px #0006}
-.fc svg{width:13px;height:13px}
-.fc.far{--o:.49;scale:.92}
-.fc.deep{--o:.33;scale:.85}
-.fc.lit{--o:1;border-color:#ffc86969;box-shadow:inset 0 1px #fff1,0 8px 24px #0006,0 0 22px #ffae3824}
+.fc{--row-width:304px;--o:.72;position:absolute;width:var(--row-width);left:var(--l);top:var(--t);opacity:var(--o);animation:fx var(--tx) var(--ease-in-out) var(--px) infinite alternate,fy var(--ty) var(--ease-in-out) var(--py) infinite alternate}
+.pane.fc{border-color:var(--edge-strong);box-shadow:inset 0 1px var(--hi),var(--elev-2)}
+.fc.far{--o:.55;scale:.92}
+.fc.deep{--o:.38;scale:.85}
+.fc.lit{--o:1;border-color:#ffc86969;box-shadow:var(--elev-2),0 0 22px #ffae3824}
+@media (width < 1024px){.fc{--row-width:288px}}
 @media (680px <= width < 1024px){.fc{left:var(--tl);top:var(--tt);bottom:var(--tb)}.fc:not(.t){display:none}}
 @media (width < 680px){.fc{left:var(--pl);top:var(--pt);bottom:var(--pb);opacity:var(--po,var(--o))}.fc:not(.p){display:none}@container (height < 708px){.fc.tall{display:none}}}
 @keyframes fx{from{translate:calc(var(--dx) * -1) 0}to{translate:var(--dx) 0}}
@@ -269,7 +269,7 @@ const float = `:host{position:absolute;inset:0;container-type:size}
       {cards.map((c, i) => (
         <div class:list={["pane", "fc", c.depth, { t: c.t, p: c.p, tall: c.p?.tall }]} style={place(c, i)}>
           {c.kind === "pend" ? (
-            <div class="ix-row pend">
+            <div class="ix-row pend" aria-current={c.depth === "lit" ? "true" : undefined}>
               <span class="ix-mark"><span class:list={["ix-dot", { eval: c.evaluating }]}></span></span>
               <span class="ix-main"><span class="ix-title">{c.title}</span><span class="ix-meta"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href={`#${c.agent}`} /></svg></span><span class="ix-who">{c.who}</span></span></span>
               <span class="ix-end">{c.write && <span class="ix-risk write"><svg viewBox="0 0 24 24"><use href="#pen" /></svg></span>}<span class:list={["ix-side", { low: c.low }]}>{c.left}</span></span>
