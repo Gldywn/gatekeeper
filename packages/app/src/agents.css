@@ -306,6 +306,75 @@ button.lined:enabled:hover {
   grid-template-areas: "context" "top" "inbox" "status";
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
+.gk > .opening {
+  --inset: clamp(7px, 1.3vw, 16px);
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset);
+}
+@media (max-width: 540px) {
+  .gk > .opening {
+    --inset: 6px;
+  }
+}
+.opening.context {
+  display: block;
+  padding: 0 12px;
+  overflow-wrap: anywhere;
+}
+.opening [role="status"] {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+}
+.opening [role="status"] svg {
+  width: 15px;
+  height: 15px;
+  color: var(--danger);
+  flex: none;
+}
+.opening [role="status"] .plain {
+  color: var(--muted);
+  white-space: nowrap;
+  margin: 0;
+  padding: 5px;
+}
+.opening [role="status"] .plain:first-of-type {
+  margin-left: auto;
+}
+.opening [role="status"] .plain:last-child {
+  color: var(--amber);
+}
+.opening pre {
+  background: #090a0b;
+  color: var(--text);
+  font: 13px / 1.4 var(--font-mono);
+  overflow: auto;
+  white-space: pre-wrap;
+  height: 77px;
+  border: 1px solid var(--edge-strong);
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  border-radius: 6px;
+  user-select: text;
+}
+.gk .ix-row.pend:disabled {
+  opacity: 1;
+}
+.awaiting .pe-sub {
+  display: none;
+}
+@media (max-width: 500px) {
+  .opening [role="status"] {
+    gap: 5px;
+    flex-wrap: wrap;
+    padding-block: 6px;
+    font-size: 11px;
+  }
+  .opening [role="status"] .plain {
+    padding-inline: 1px;
+    font-size: 11px;
+  }
+}
 .agent-group {
   display: flex;
   gap: 6px;

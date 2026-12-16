@@ -454,6 +454,41 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  it("keeps an opening unleased and settles only its live unsent waiters", async () => {
+    const app = await labeled();
+    const { client, send } = app;
+    const opening = { command: "opening", profileId: "a", destinationRevision: "1" };
+    const first = await call(client, propose, proposal);
+    expect(await send(opening)).toEqual({ pending: [], metadata: false });
+    await app.answer("allow");
+    const second = await call(client, propose, { ...proposal, idempotency_key: "second" });
+    const info = client.callTool({
+      name: "get_targeted_connection_info",
+      arguments: { target: billing.name },
+    });
+    await vi.waitFor(async () => expect((await send(opening)).metadata).toBe(true));
+    const { pending } = await send(opening);
+    expect(pending).toHaveLength(2);
+    expect(JSON.stringify(pending)).not.toContain(proposal.sql);
+    expect(get(app.ctx, first.requestId)?.leaseId).toBeNull();
+    await call(client, cancel, { request_id: first.requestId });
+    await send({ ...opening, destinationRevision: "2", end: "failed" });
+    expect((await send(opening)).pending).toHaveLength(1);
+    await send({ ...opening, end: "failed" });
+    expect((await info).isError).toBe(true);
+    expect(get(app.ctx, first.requestId)?.state).toBe("cancelled");
+    expect((await call(client, read, { request_id: second.requestId })).terminal).toEqual({
+      status: "failed",
+      error: "The connection failed. The request was not sent.",
+    });
+    expect((await call(client, propose, proposal)).state).toBe("cancelled");
+    expect(await send(opening)).toEqual({ pending: [], metadata: false });
+    const fresh = await call(client, propose, { ...proposal, idempotency_key: "fresh" });
+    await send({ ...opening, end: "cancelled" });
+    expect(get(app.ctx, fresh.requestId)?.state).toBe("cancelled");
+    expect(await app.claim(billing)).toBeNull();
+  });
+
   it("closes admission before committing refusals and only then disconnects live sessions", async () => {
     const dir = root();
     const app = await labeled(dir);

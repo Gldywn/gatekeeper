@@ -11,7 +11,16 @@ import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
 import { lines } from "./private.js";
-import { attention, claim, decide, drain, listGrants, profileScope, setProfiles } from "./queue.js";
+import {
+  attention,
+  claim,
+  decide,
+  drain,
+  listGrants,
+  opening,
+  profileScope,
+  setProfiles,
+} from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 
@@ -50,7 +59,15 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("claim"), ...destination }).strict(),
-  z.object({ command: z.literal("collect"), checking: z.array(value).max(4).optional() }).strict(),
+  z
+    .object({
+      command: z.literal("opening"),
+      ...destination,
+      after: z.string().optional(),
+      end: z.enum(["failed", "cancelled"]).optional(),
+    })
+    .strict(),
+  z.object({ command: z.literal("collect"), checking: z.array(value).optional() }).strict(),
   collected,
   maintain,
   review,
@@ -218,6 +235,8 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
         return host.update(() => claim(ctx, host.reviewer(), input));
+      case "opening":
+        return host.update(() => opening(ctx, input, input.end));
       case "collect":
         return host.update(() => collect(ctx, input.checking));
       case "collected":

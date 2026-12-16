@@ -8,6 +8,7 @@ use objc2_web_kit::WKWebView;
 use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
 use tauri::{App, Manager, WebviewWindow};
 mod acceptance;
+pub mod commands;
 
 struct Run {
     tickets: std::sync::Mutex<Vec<String>>,
@@ -47,6 +48,9 @@ pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
     let port = value.parse::<u16>().map_err(|_| ())?;
     if port < 10240 || port == 54329 {
         return Err(());
+    }
+    if env::var_os("GATEKEEPER_TEST_COMMANDS").is_some() {
+        commands::setup(port)?;
     }
     if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() && acceptance::reused(host, port)? {
         return Ok(());
@@ -119,7 +123,9 @@ pub fn setup(
     let handle = app.handle().clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(
-            if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
+            if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some()
+                || env::var_os("GATEKEEPER_TEST_COMMANDS").is_some()
+            {
                 155
             } else {
                 75
@@ -131,6 +137,16 @@ pub fn setup(
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    if env::var_os("GATEKEEPER_TEST_COMMANDS").is_some() {
+        if body == &serde_json::json!({"action":"captureRead"}) {
+            return Ok("commands".into());
+        }
+        if let Some(key) = body["key"].as_str()
+            && body == &serde_json::json!({"action":"captureControl","key":key})
+        {
+            return commands::exercise(&window, key);
+        }
+    }
     if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
         if body == &serde_json::json!({"action":"captureRead"}) {
             return Ok("accept".into());
@@ -226,11 +242,13 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if body == &serde_json::json!({"action":"captureContext"}) {
         "context"
     } else if let Some(
-        id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
-        | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
-        | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
-        | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
-        | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login"),
+        id @ ("03" | "04" | "08" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36"
+        | "37" | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19"
+        | "38" | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23"
+        | "25" | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55"
+        | "57" | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
+        | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"
+        | "Cancelled"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -253,6 +271,14 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         .with_webview(move |view| {
             // Tauri supplies a WKWebView on the main thread. Copy the bitmap before the callback returns.
             let done = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+                if !image.is_null() && env::var_os("GATEKEEPER_TEST_COMMANDS").is_some() {
+                    unsafe extern "C" {
+                        fn capture_controls(image: *mut std::ffi::c_void);
+                    }
+                    unsafe {
+                        capture_controls(image.cast());
+                    }
+                }
                 let bytes = unsafe { image.as_ref() }
                     .and_then(|i| i.TIFFRepresentation())
                     .map(|data| data.to_vec());

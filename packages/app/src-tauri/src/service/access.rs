@@ -1,3 +1,5 @@
+mod routes;
+
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -10,6 +12,7 @@ struct Grant {
     generation: Uuid,
     allowed: u8,
     pending: u8,
+    metadata: u8,
 }
 
 struct Prompt {
@@ -28,6 +31,7 @@ impl Prompt {
 type Probe = std::thread::JoinHandle<Result<Option<String>, ()>>;
 struct Collection {
     lease: Uuid,
+    route: Option<Uuid>,
     key: (Uuid, Uuid),
     delay: u64,
     input: Value,
@@ -69,6 +73,8 @@ pub(super) struct Access {
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
     collections: Vec<Collection>,
+    routes: BTreeMap<(Uuid, Uuid), routes::Route>,
+    pub(super) draft: Option<crate::opening::Attempt>,
 }
 
 impl Access {
@@ -76,8 +82,24 @@ impl Access {
         self.openings
             .iter()
             .filter_map(|(&(id, _), state)| matches!(state, Opening::Ready).then_some(id))
+            .chain(
+                self.routes
+                    .iter()
+                    .filter_map(|(&(id, _), route)| route.ready().then_some(id)),
+            )
     }
     pub fn reset(&mut self) {
+        self.routes.clear();
+        self.invalidate();
+    }
+
+    pub fn edited(&mut self, profiles: &Profiles) {
+        self.routes
+            .retain(|&(id, revision), _| profiles.revision(id) == Some(revision));
+        self.invalidate();
+    }
+
+    fn invalidate(&mut self) {
         if let Some(prompt) = &mut self.prompt {
             prompt.stale = true;
         }
@@ -88,6 +110,8 @@ impl Access {
     }
 
     pub fn shutdown(&mut self) {
+        self.routes.clear();
+        self.draft.take();
         for job in self.collections.drain(..) {
             let _ = job.worker.join();
         }
@@ -252,16 +276,22 @@ impl Host {
         {
             let Collection {
                 lease: owner,
+                route,
                 key,
                 delay,
                 mut input,
                 worker,
             } = self.access.collections.swap_remove(i);
             let (state, data) = Opening::metadata(now, delay, worker.join().unwrap_or(Err(())));
-            let current = self.profiles.edit_id(key.0) == Some(key.1);
+            let current = self.profiles.edit_id(key.0) == Some(key.1)
+                && self
+                    .profiles
+                    .revision(key.0)
+                    .is_some_and(|revision| self.access.route_id(key.0, revision) == route);
             // A rejected login stays rejected across a service restart. An old answer
             // cannot establish readiness for the new owner or a different edit.
-            if current && (owner == lease || matches!(state, Opening::Rejected)) {
+            if current && route.is_none() && (owner == lease || matches!(state, Opening::Rejected))
+            {
                 self.access.openings.insert(key, state);
             }
             if owner != lease {
@@ -275,12 +305,17 @@ impl Host {
         if self.access.collections.len() >= 4 {
             return Ok(());
         }
-        let checking: Vec<_> = self
+        let mut checking: Vec<_> = self
             .access
             .openings
             .iter()
             .filter_map(|(&(id, _), state)| matches!(state, Opening::Checking(..)).then_some(id))
             .collect();
+        checking.extend(
+            self.profiles
+                .configured()
+                .filter_map(|(id, rev)| self.access.route_id(id, rev).is_none().then_some(id)),
+        );
         let job = self
             .service()?
             .call(json!({"command":"collect","checking":checking}))?;
@@ -293,8 +328,9 @@ impl Host {
         let batch: Uuid = serde_json::from_value(job["batch"].clone()).map_err(|_| ())?;
         let input = json!({"command":"collected","profileId":profile,"destinationRevision":revision,"batch":batch,"result":null});
         let structure = job["structure"].as_bool().ok_or(())?;
-        let Some(conn) = self.profiles.current(profile, revision).cloned() else {
-            return Err(());
+        let Some(conn) = self.access.connection(&self.profiles, profile, revision) else {
+            self.service()?.call(input)?;
+            return Ok(());
         };
         let key = (profile, self.profiles.edit_id(profile).ok_or(())?);
         let Some(delay) = self.access.probe_delay(key, now) else {
@@ -312,6 +348,7 @@ impl Host {
         }
         let probes = self.probes.clone();
         self.access.collections.push(Collection {
+            route: self.access.route_id(profile, revision),
             lease,
             key,
             delay,
@@ -328,7 +365,6 @@ impl Host {
         }
         self.access.next = Some(now + Duration::from_millis(400));
         self.access.collect(now);
-        self.collect_metadata(now)?;
         let grants: Vec<Grant> = self
             .grants()?
             .into_iter()
@@ -353,6 +389,8 @@ impl Host {
                 _ => (),
             }
         }
+        self.refresh_routes(&grants)?;
+        self.collect_metadata(now)?;
         for grant in grants {
             if grant.pending != 1 {
                 continue;
@@ -361,6 +399,9 @@ impl Host {
                 if self.access.prompt.is_none() {
                     self.ask(grant)?;
                 }
+                continue;
+            }
+            if self.profiles.setup(grant.profile_id).is_some() {
                 continue;
             }
             // One disposable readiness probe per destination, even when multiple
@@ -425,8 +466,10 @@ impl Host {
                 Some(json!({"id":id,"seconds":seconds}))
             })
             .collect();
+        let mut reviews = self.reviews.snapshot();
+        let routes = self.access.snapshot(&mut reviews);
         Ok(
-            json!({"agents":agents,"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":self.reviews.snapshot()}),
+            json!({"agents":agents,"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes}),
         )
     }
 
@@ -543,6 +586,7 @@ fn no_answer_survives_rename_withdrawal_or_replacement() {
         generation: Uuid::new_v4(),
         allowed: 0,
         pending: 1,
+        metadata: 0,
     };
     let mut prompt = Prompt {
         grant: grant.clone(),

@@ -18,7 +18,8 @@ it("keeps the password out of the editor and escapes imported names and ignored 
   expect(html).toContain("Another app on this Mac could receive your password and queries.");
   expect(html).toContain("&lt;option&gt;");
   expect(html).toContain("user&quot; autofocus");
-  expect(html).not.toMatch(/private-import-id|<script>|Before connecting|New password/);
+  expect(html).not.toMatch(/private-import-id|<script>|New password/);
+  expect(html).toContain("Before connecting");
   expect(html).toContain("Prevents you from enabling Write or Destructive mode.");
 });
 it("only shows a verified read role", () => {

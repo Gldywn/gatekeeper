@@ -1,4 +1,5 @@
 mod access;
+mod editor;
 mod lifecycle;
 mod process;
 mod review;
@@ -230,7 +231,13 @@ impl Host {
 
     fn service(&mut self) -> Result<&mut Process, ()> {
         let process = self.service.as_mut().ok_or(())?;
+        let owner = process.authority().map(|a| a.0);
         process.tick(&self.profiles)?;
+        if owner != process.authority().map(|a| a.0) {
+            self.reviews.reset();
+            self.access.reset();
+            return Err(());
+        }
         Ok(process)
     }
 
@@ -554,9 +561,13 @@ impl Host {
             return result.map(Response::Done);
         }
         let reply = self.profiles.prepare(body)?;
+        self.publish(body, reply)
+    }
+
+    fn publish(&mut self, body: &Value, reply: Response) -> Result<Response, ()> {
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
             if body["action"] != "settings" {
-                self.access.reset();
+                self.access.edited(&self.profiles);
             }
             let targets = self.profiles.targets();
             if self.service.is_some()

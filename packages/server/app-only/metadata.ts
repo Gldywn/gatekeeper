@@ -176,6 +176,7 @@ export function finishMetadata(
   forget(ctx, id);
   if (!row || (row.filter && !row.schema_access) || !row.answer) return null;
   const result = JSON.parse(row.answer);
+  if (result?.end) return result;
   return result && result.capturedAt <= ctx.now() && ctx.now() - result.capturedAt <= MAX_WAIT_MS
     ? result
     : null;

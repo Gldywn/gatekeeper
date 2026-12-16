@@ -13,7 +13,6 @@ use crate::connection::{Certificate, Connection, Fields, Tls};
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Setup {
-    pub shell: std::path::PathBuf,
     pub steps: Vec<Step>,
 }
 
@@ -26,15 +25,13 @@ pub(crate) struct Step {
 
 impl Setup {
     pub(crate) fn valid(&self) -> bool {
-        self.shell.is_absolute()
-            && !self.steps.is_empty()
+        !self.steps.is_empty()
             && self.steps.iter().all(|step| {
                 !step.line.trim().is_empty()
                     && step.line.len() <= 65536
-                    && !step.line.chars().any(|c| {
-                        c.is_control()
-                            || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                    })
+                    && !step
+                        .line
+                        .contains(['\0', '\r', '\n', '\u{2028}', '\u{2029}'])
             })
     }
 }
@@ -358,6 +355,7 @@ impl Profiles {
             (
                 Uuid::new_v4(),
                 Connection {
+                    pinned: false,
                     fields: fields.clone(),
                     password,
                     ca: None,
@@ -374,12 +372,27 @@ impl Profiles {
         self.directory
             .profiles
             .get(&id)
-            .filter(|p| p.destination_revision == revision && p.setup.is_none())
+            .filter(|p| p.destination_revision == revision)
             .map(|p| &p.connection)
+    }
+
+    pub(crate) fn lookup(&self, edit: Uuid) -> Result<Uuid, ()> {
+        self.directory.lookup(edit)
     }
 
     pub(crate) fn edit_id(&self, id: Uuid) -> Option<Uuid> {
         self.directory.profiles.get(&id).map(|p| p.edit_id)
+    }
+
+    pub(crate) fn setup(&self, id: Uuid) -> Option<&Setup> {
+        self.directory.profiles.get(&id)?.setup.as_ref()
+    }
+
+    pub(crate) fn configured(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+        self.directory
+            .profiles
+            .iter()
+            .filter_map(|(&id, p)| p.setup.as_ref().map(|_| (id, p.destination_revision)))
     }
 
     pub(crate) fn revision(&self, id: Uuid) -> Option<Uuid> {
@@ -502,6 +515,18 @@ impl Profiles {
         .map(Response::Done)
     }
 
+    pub(crate) fn prepare_editor(
+        &mut self,
+        body: &Value,
+        setup: Option<Setup>,
+    ) -> Result<Response, ()> {
+        match Command::deserialize(body).map_err(|_| ())? {
+            Command::Test(draft) => self.apply(draft, true, Some(setup)),
+            Command::Save(draft) => self.apply(draft, false, Some(setup)),
+            _ => Err(()),
+        }
+    }
+
     fn apply(
         &mut self,
         draft: Draft,
@@ -543,6 +568,7 @@ impl Profiles {
         }
         let old = previous.map(|p| &p.connection);
         let mut conn = Connection {
+            pinned: false,
             fields,
             password: String::new(),
             ca: ca.or_else(|| old.and_then(|c| c.ca.clone())),
@@ -575,9 +601,6 @@ impl Profiles {
             return Ok(Response::Done(json!({"weak":true})));
         }
         if test {
-            if setup.is_some() {
-                return Err(());
-            }
             return Ok(Response::Probe(conn));
         }
         if conn.fields.name.trim().is_empty()

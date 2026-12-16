@@ -28,6 +28,7 @@ fn fixture() -> (PathBuf, Connection) {
         .port();
     fs::write(home.join("port"), port.to_string()).unwrap();
     let conn = Connection {
+        pinned: false,
         fields: Fields {
             name: "Billing".into(),
             host: "127.0.0.1".into(),
@@ -80,9 +81,8 @@ fn helper() {
     }
 }
 
-fn setup(root: &Path, steps: &[(&str, bool)]) -> Setup {
+fn setup(steps: &[(&str, bool)]) -> Setup {
     Setup {
-        shell: root.join("fixture home/zsh"),
         steps: steps
             .iter()
             .map(|(line, keep)| Step {
@@ -132,13 +132,10 @@ fn shell_contract_preserves_a_leading_sign_and_does_not_inherit_startup_state() 
 #[test]
 fn an_exited_leader_does_not_leave_its_listener_behind() {
     let (root, conn) = fixture();
-    let list = setup(
-        &root,
-        &[(
-            r#"FIXTURE_KIND=route fixture & while [[ ! -s "$HOME/route" ]]; do sleep 0.02; done; exit 0"#,
-            true,
-        )],
-    );
+    let list = setup(&[(
+        r#"FIXTURE_KIND=route fixture & while [[ ! -s "$HOME/route" ]]; do sleep 0.02; done; exit 0"#,
+        true,
+    )]);
     let attempt = Attempt::start(root.clone(), list, conn, |_| Ok("fixture".into()));
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
@@ -150,7 +147,7 @@ fn an_exited_leader_does_not_leave_its_listener_behind() {
 #[test]
 fn verification_failure_and_listener_loss_never_relaunch() {
     let (root, conn) = fixture();
-    let list = setup(&root, &[("FIXTURE_KIND=route fixture", true)]);
+    let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
     let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |_| {
         Err(Failure::Verification)
     });
@@ -167,7 +164,7 @@ fn verification_failure_and_listener_loss_never_relaunch() {
 #[test]
 fn startup_failure_hang_and_unanswered_address_have_terminal_outcomes() {
     let (root, conn) = fixture();
-    let list = setup(&root, &[("true", false)]);
+    let list = setup(&[("true", false)]);
     for (startup, failure) in [
         ("exit 4", Failure::Command(1)),
         ("", Failure::Timeout),
@@ -184,18 +181,15 @@ fn startup_failure_hang_and_unanswered_address_have_terminal_outcomes() {
 fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
     let (root, conn) = fixture();
     let home = root.join("fixture home");
-    let list = setup(
-        &root,
-        &[
-            (
-                r#"  printf '%s' 'a b $&"c' > "$HOME/quoted" && export TEMPORARY=1  "#,
-                false,
-            ),
-            ("FIXTURE_KIND=first fixture", true),
-            (r#"[[ -z "$TEMPORARY" && "$FIXTURE_LOGIN" = yes ]]"#, false),
-            ("FIXTURE_KIND=route fixture", true),
-        ],
-    );
+    let list = setup(&[
+        (
+            r#"  printf '%s' 'a b $&"c' > "$HOME/quoted" && export TEMPORARY=1  "#,
+            false,
+        ),
+        ("FIXTURE_KIND=first fixture", true),
+        (r#"[[ -z "$TEMPORARY" && "$FIXTURE_LOGIN" = yes ]]"#, false),
+        ("FIXTURE_KIND=route fixture", true),
+    ]);
     let addr = format!("127.0.0.1:{}", conn.fields.port);
     let attempt = Attempt::start(root, list, conn, |route| {
         assert_eq!(route.fields.host, "127.0.0.1");
@@ -221,13 +215,10 @@ fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
 #[test]
 fn failure_stops_the_list_and_only_retains_inert_bounded_output() {
     let (root, conn) = fixture();
-    let list = setup(
-        &root,
-        &[
-            ("FIXTURE_KIND=loud fixture", false),
-            ("FIXTURE_KIND=route fixture", true),
-        ],
-    );
+    let list = setup(&[
+        ("FIXTURE_KIND=loud fixture", false),
+        ("FIXTURE_KIND=route fixture", true),
+    ]);
     let attempt = Attempt::start(root.clone(), list, conn, |_| panic!());
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
@@ -243,13 +234,10 @@ fn failure_stops_the_list_and_only_retains_inert_bounded_output() {
 #[test]
 fn a_clean_exit_while_another_row_waits_fails_the_whole_opening() {
     let (root, conn) = fixture();
-    let list = setup(
-        &root,
-        &[
-            ("FIXTURE_KIND=route fixture", true),
-            ("FIXTURE_KIND=later fixture", false),
-        ],
-    );
+    let list = setup(&[
+        ("FIXTURE_KIND=route fixture", true),
+        ("FIXTURE_KIND=later fixture", false),
+    ]);
     let attempt = Attempt::start(root.clone(), list, conn, |_| panic!());
     let home = root.join("fixture home");
     wait(|| home.join("route").exists() && home.join("later").exists());
@@ -259,11 +247,11 @@ fn a_clean_exit_while_another_row_waits_fails_the_whole_opening() {
 }
 
 #[test]
-fn conflict_shell_change_and_cancel_never_reach_the_driver() {
+fn conflict_unsupported_shell_and_cancel_never_reach_the_driver() {
     let (root, mut conn) = fixture();
     let port = TcpListener::bind("127.0.0.1:0").unwrap();
     conn.fields.port = port.local_addr().unwrap().port();
-    let mut list = setup(&root, &[("FIXTURE_KIND=first fixture", true)]);
+    let mut list = setup(&[("FIXTURE_KIND=first fixture", true)]);
     let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |_| panic!());
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Taken));
@@ -271,11 +259,12 @@ fn conflict_shell_change_and_cancel_never_reach_the_driver() {
     assert!(TcpStream::connect(port.local_addr().unwrap()).is_ok());
     drop(port);
     list.steps[0].keep = false;
-    let mut changed = list.clone();
-    changed.shell = "/different/zsh".into();
-    let attempt = Attempt::start(root.clone(), changed, conn.clone(), |_| panic!());
+    let unsupported = root.join("fixture home/unsupported");
+    fs::write(&unsupported, "").unwrap();
+    let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |_| panic!());
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
-    assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
+    assert_eq!(stage(&attempt), Stage::Failed(Failure::Unsupported));
+    fs::remove_file(unsupported).unwrap();
     let attempt = Attempt::start(root.clone(), list, conn, |_| panic!());
     let file = root.join("fixture home/first");
     wait(|| file.exists());

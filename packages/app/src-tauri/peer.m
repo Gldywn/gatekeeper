@@ -126,6 +126,7 @@ bool relay_peer(int fd, const char *path) {
 
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "editor.h"
 
 int save_result(const char *format, const void *bytes, size_t count) {
     __block int result = -1;

@@ -45,6 +45,10 @@ async function proveRead(mode: unknown) {
     window.__TAURI__.core.invoke("shell", { action, sample });
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const focus = async () => {
+    if (mode === "commands") {
+      await invoke("captureFocus");
+      return;
+    }
     for (let i = 0; i < 5 && !document.hasFocus(); i++) {
       await invoke("captureFocus");
       await sleep(300);
@@ -65,6 +69,124 @@ async function proveRead(mode: unknown) {
   };
   let check = "read";
   try {
+    if (mode === "commands") {
+      check = "acceptance";
+      const press = async (key: string) => {
+        await focus();
+        await sleep(220);
+        return window.__TAURI__.core.invoke("shell", { action: "captureControl", key });
+      };
+      const snap = async (name: string, selector: string) => {
+        await wait(selector);
+        await focus();
+        await sleep(400);
+        await invoke(`capture${name}`);
+      };
+      const click = async (selector: string) => (await wait(selector)).click();
+      const state = (key: string) => `.opening[data-state="${key}"]`;
+      await click(".cell .plain");
+      await snap("01", ".before");
+      await press("add-0");
+      await wait(".command");
+      await press("paste");
+      await press("keep");
+      await press("pair");
+      await snap("02", ".command + .command");
+      await press("add-0");
+      await snap("03", ".command + .command + .command");
+      await press("check");
+      await press("menu-2");
+      await press("up-2");
+      await press("menu-1");
+      await snap("04", "[data-control=remove]");
+      await press("remove-1");
+      await press("pair");
+      await snap("Removed", ".command");
+      await press("test-0");
+      await wait(state("command"));
+      await click(".stop-setup");
+      await press("pair");
+      await press("save-0");
+      await wait(".cell");
+      if ((await press("launches")) !== "1") throw Error();
+      await invoke("captureSample", "read");
+      await snap("09", state("command"));
+      await press("output-0");
+      await snap("Shown", ".opening pre:not([hidden])");
+      if (document.body.textContent?.includes("Sign-in expired")) throw Error();
+      await press("inert");
+      await press("unsupported");
+      await press("retry-0");
+      await snap("Unsupported", state("unsupported"));
+      await press("support");
+      if ((await press("launches")) !== "2") throw Error();
+      await press("sign");
+      await invoke("captureSample", "read");
+      await snap("06", state("running"));
+      await wait(".pend:disabled");
+      await invoke("captureSample", "read");
+      await wait(".pend:disabled + .pend:disabled");
+      if ((await press("launches")) !== "3") throw Error();
+      await press("slow");
+      await sleep(950);
+      await snap("07", state("running"));
+      await press("wait");
+      await wait(state("waiting"));
+      await press("output-0");
+      await snap("08", ".opening pre:not([hidden])");
+      await press("checkServer");
+      await snap("Check", state("checking"));
+      await press("pass");
+      await snap("Connect", state("connecting"));
+      await press("ready");
+      await wait(".bar-right [data-control=disconnect]");
+      if (document.querySelectorAll(".pend").length !== 2) throw Error();
+      await snap("Header", ".pend:enabled + .pend:enabled");
+      if (document.querySelectorAll(".agent-chip").length !== 1) throw Error();
+      const second = await wait(".pend:enabled + .pend:enabled");
+      second.click();
+      await focus();
+      await click("[data-approve]:enabled");
+      await wait(`.ix-row:not(.pend)[data-row="${second.dataset.row}"]`);
+      await invoke("captureSample", "verify");
+      await press("disconnect-0");
+      await press("closed");
+      await sleep(900);
+      if (document.querySelector(".pend,.opening,[data-control=disconnect]")) throw Error();
+      await click(".cell .plain");
+      await wait(".command");
+      await press("test-0");
+      await snap("Tested", ".testresult");
+      await press("closed");
+      await click(".profile .cancel");
+      await press("sign");
+      await invoke("captureSample", "read");
+      await wait(state("running"));
+      await click(".cell .plain");
+      await wait(".command");
+      await press("add-0");
+      await press("check");
+      await press("save-0");
+      await sleep(1100);
+      await snap("05", ".command + .command + .command");
+      await press("save-0");
+      await wait(".cell");
+      await sleep(900);
+      const snapshot = (await invoke("accesses")) as {
+        reviews: unknown[];
+        agents: { allowed: unknown[] }[];
+        routes: unknown[];
+      };
+      if (
+        snapshot.routes.length ||
+        snapshot.reviews.length ||
+        snapshot.agents.some((a) => a.allowed.length)
+      )
+        throw Error();
+      await press("closed");
+      if ((await press("launches")) !== "5") throw Error();
+      return await invoke("captureSample", "finish");
+    }
     if (mode === "life" || mode === "desktop" || mode === "accept") {
       check = "lifecycle";
       const click = async (selector: string) => {

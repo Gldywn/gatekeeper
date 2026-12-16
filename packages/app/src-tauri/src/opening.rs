@@ -1,8 +1,8 @@
 //! Only the native host owns an opening. A driver gets the prepared route alone.
-#![allow(dead_code)]
 
 use crate::{
     connection::{Connection, Tls},
+    executor::Probes,
     profiles::Setup,
 };
 use std::ffi::CString;
@@ -73,7 +73,11 @@ impl Account {
             return Err(());
         }
         Ok(Self {
-            shell: home.join("zsh"),
+            shell: home.join(if home.join("unsupported").exists() {
+                "unsupported"
+            } else {
+                "zsh"
+            }),
             home,
             user: "fixture".into(),
         })
@@ -90,6 +94,7 @@ impl Account {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Failure {
+    Unsupported,
     Command(usize),
     Taken,
     Timeout,
@@ -307,15 +312,43 @@ impl Drop for Group {
 }
 
 pub(crate) struct Attempt {
+    pub id: Uuid,
+    pub total: usize,
+    probes: Arc<Probes>,
     pub state: Arc<Mutex<Progress>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Attempt {
+    pub fn launch(root: PathBuf, setup: Setup, conn: Connection, disposable: bool) -> Self {
+        let probes = Arc::new(Probes::default());
+        let driver = probes.clone();
+        let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
+            match driver.probe(route, serde_json::json!("opening")) {
+                Ok(serde_json::Value::String(role)) => Ok(role),
+                Ok(serde_json::Value::Bool(false)) => Err(Failure::Verification),
+                _ => Err(Failure::Connection),
+            }
+        });
+        attempt.probes = probes;
+        attempt
+    }
+
+    #[cfg(test)]
     pub fn start(
         root: PathBuf,
         setup: Setup,
         conn: Connection,
+        probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
+    ) -> Self {
+        Self::spawn(root, setup, conn, false, probe)
+    }
+
+    fn spawn(
+        root: PathBuf,
+        setup: Setup,
+        conn: Connection,
+        disposable: bool,
         probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
     ) -> Self {
         let state = Arc::new(Mutex::new(Progress {
@@ -325,9 +358,11 @@ impl Attempt {
             address: None,
             role: None,
         }));
+        let total = setup.steps.len();
         let mut run = Run {
             state: state.clone(),
             retained: vec![],
+            disposable,
         };
         let worker = thread::spawn(move || {
             let result = run.open(&root, setup, conn, probe);
@@ -340,6 +375,9 @@ impl Attempt {
             while run.retained.pop().is_some() {}
         });
         Self {
+            id: Uuid::new_v4(),
+            total,
+            probes: Arc::default(),
             state,
             worker: Some(worker),
         }
@@ -349,6 +387,8 @@ impl Attempt {
         let mut progress = self.state.lock().unwrap();
         progress.stage = Stage::Cancelled;
         progress.clear();
+        drop(progress);
+        self.probes.close();
     }
 }
 
@@ -364,6 +404,7 @@ impl Drop for Attempt {
 struct Run {
     state: Arc<Mutex<Progress>>,
     retained: Vec<Group>,
+    disposable: bool,
 }
 
 impl Run {
@@ -402,6 +443,8 @@ impl Run {
             return Err(Failure::Connection);
         }
         let f = &conn.fields;
+        let account = Account::resolve(root).map_err(|_| Failure::Command(1))?;
+        account.args().map_err(|_| Failure::Unsupported)?;
         // A sign-in can make a previously unresolvable private name reachable.
         let retained = setup.steps.iter().any(|s| s.keep);
         let mut addr = f.host.parse().ok().map(|ip| SocketAddr::new(ip, f.port));
@@ -418,9 +461,16 @@ impl Run {
             let number = i + 1;
             let failure = Failure::Command(number);
             self.stage(Stage::Running(number))?;
-            let account = Account::resolve(root).map_err(|_| failure)?;
-            if account.shell != setup.shell {
-                return Err(failure);
+            #[cfg(feature = "proof")]
+            if number == 2 {
+                while std::fs::read_to_string(account.home.join("mode"))
+                    .as_deref()
+                    .ok()
+                    == Some("slow")
+                {
+                    self.poll()?;
+                    thread::sleep(TICK);
+                }
             }
             if step.keep
                 && let Some(local) = collision_check.take()
@@ -492,11 +542,16 @@ impl Run {
             if state.stage == Stage::Cancelled {
                 return Err(Failure::Connection);
             }
-            state.pids = self.retained.iter().map(|g| g.pid).collect();
+            if !self.disposable {
+                state.pids = self.retained.iter().map(|g| g.pid).collect();
+            }
             state.address = Some(addr);
             state.role = Some(role);
             state.clear();
             state.stage = Stage::Ready;
+        }
+        if self.disposable {
+            return Ok(());
         }
         loop {
             self.poll()?;
@@ -524,6 +579,7 @@ impl Run {
 }
 
 fn pin(conn: &mut Connection, addr: SocketAddr) {
+    conn.pinned = true;
     let f = &mut conn.fields;
     if f.tls == Tls::VerifyFull {
         f.server_name = f.verified_name().to_owned();

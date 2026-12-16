@@ -157,7 +157,8 @@ export function listGrants(ctx: StoreContext, after = "") {
     .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
     destination_revision AS destinationRevision, generation, allowed,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending FROM current_grants
+    WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending,
+    generation IN (SELECT generation FROM current_metadata WHERE allowed AND answer IS NULL AND (filter IS NULL OR schema_access)) AS metadata FROM current_grants
     WHERE generation > ? ORDER BY generation LIMIT ?`)
     .all(after, limit + 1) as { generation: string }[];
   return {
@@ -199,6 +200,54 @@ export function decide(
       .run(generation).changes
   )
     throw new Error();
+  return {};
+}
+
+// A waiting preview has no SQL, lease or review authority. The host can only
+// settle unsent work for the same revision, after expiry and grant checks.
+export function opening(
+  ctx: StoreContext,
+  target: Destination & { after?: string },
+  end?: "failed" | "cancelled",
+) {
+  const scope = profileScope(target);
+  const now = ctx.now();
+  const pending = ctx.db
+    .prepare(`SELECT r.id,r.state,r.intent,r.created_at AS createdAt,r.expires_at AS expiresAt,
+    t.registration_id AS registrationId, r.session_id AS sessionId,s.session_label AS sessionLabel
+    FROM requests r JOIN current_targets t ON t.request_id=r.id
+    LEFT JOIN sessions s ON s.session_id=r.session_id
+    WHERE t.scope=? AND t.allowed AND r.state IN ('pending','leased') AND r.expires_at>?
+    AND r.id>? ORDER BY r.id LIMIT ?`)
+    .all(scope, now, end ? "" : (target.after ?? ""), end ? -1 : 33) as {
+    id: string;
+    state: "pending" | "leased";
+  }[];
+  const metadata =
+    ctx.db.prepare(`SELECT id FROM current_metadata WHERE profile_id=? AND destination_revision=?
+    AND allowed AND expires>? AND answer IS NULL AND (filter IS NULL OR schema_access)`);
+  const args = [target.profileId, target.destinationRevision, now];
+  if (!end)
+    return {
+      pending: pending.slice(0, 32),
+      metadata: !!metadata.get(...args),
+      next: pending.length > 32 ? pending[31].id : undefined,
+    };
+  const result =
+    end === "failed"
+      ? JSON.stringify({ error: "The connection failed. The request was not sent." })
+      : null;
+  const settle =
+    ctx.db.prepare(`UPDATE requests SET state=?,decided_at=?,result_json=?,lease_id=NULL,lease_expires_at=NULL
+    WHERE id=? AND state=?`);
+  for (const { id, state } of pending) {
+    if (!settle.run(end, now, result, id, state).changes) throw Error();
+    logAudit(ctx, { requestId: id, event: end, fromState: state, toState: end });
+  }
+  const finish = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
+  for (const { id } of metadata.all(...args) as { id: string }[])
+    finish.run(JSON.stringify({ end }), id);
+  notifyDecision(ctx);
   return {};
 }
 

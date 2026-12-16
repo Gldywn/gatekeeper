@@ -1,0 +1,212 @@
+import { escapeName } from "../../plugin/src/html";
+import { chevronDown, xCircleIcon } from "../../plugin/src/icons";
+import type { Directory, Profile } from "./profile";
+
+export type Route = {
+  id: string;
+  revision: string;
+  attempt: string;
+  phase: { state: string; number: number; total: number };
+  hasOutput: boolean;
+};
+type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
+export type Reply = Route | Directory | { connected: true; role: string | null } | { error: true };
+type Editor = {
+  form: HTMLElement;
+  editId?: string;
+  read: () => Promise<object>;
+  rows: (value: Rows) => void;
+  finish: (action: string, value: Reply) => void;
+};
+let editor: Editor | undefined;
+let previous = "";
+let running = false;
+let dirty = false;
+let initialized = false;
+const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
+
+function area(node: HTMLElement, kind: string) {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  return {
+    kind,
+    index: Number(node.dataset.index ?? 0),
+    disabled: node.matches(":disabled") || !!node.closest("[inert]"),
+    rect: [x, y, width, height],
+  };
+}
+
+// Only geometry and ordinary connection settings travel to AppKit. A WebView
+// button cannot submit a command draft or press any of its native controls.
+export async function layout() {
+  dirty = true;
+  if (running) return;
+  running = true;
+  try {
+    while (dirty) {
+      dirty = false;
+      if (editor && !editor.form.isConnected) {
+        editor = undefined;
+        await invoke({ action: "editor", areas: [] });
+      }
+      const current = editor;
+      const form = current?.form;
+      // A failed file read must invalidate the previous native draft. Passing
+      // only the edit ID lets the usual validation error reach this form.
+      const draft = form?.querySelector("[data-control=save]")
+        ? await current?.read().catch(() => ({ editId: current.editId }))
+        : undefined;
+      if (dirty || current !== editor) continue;
+      const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-control]"));
+      const areas: ReturnType<typeof area>[] = [];
+      if (!document.querySelector("dialog[open]")) {
+        const body = form?.querySelector<HTMLElement>(".formbody");
+        if (body) areas.push(area(body, "mask"));
+        let clipped = !!body;
+        for (const node of nodes) {
+          if (clipped && !body?.contains(node)) {
+            areas.push({
+              kind: "mask",
+              rect: [0, 0, innerWidth, innerHeight],
+              index: 0,
+              disabled: false,
+            });
+            clipped = false;
+          }
+          if (node.getClientRects().length && getComputedStyle(node).visibility === "visible")
+            areas.push(area(node, node.dataset.control!));
+        }
+      }
+      const attempt = document.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      const args = { action: "layout", areas, editId: current?.editId, draft, attempt };
+      const next = JSON.stringify(args);
+      if (next !== previous) {
+        await invoke(args);
+        previous = next;
+      }
+    }
+  } finally {
+    running = false;
+  }
+}
+
+function clear() {
+  for (const node of document.querySelectorAll<HTMLElement>(".opening pre")) {
+    node.textContent = "";
+    node.hidden = true;
+    const show = node.parentElement?.querySelector<HTMLButtonElement>(".show");
+    if (show) show.textContent = "Show output";
+  }
+}
+
+export async function controls() {
+  if (initialized) return;
+  initialized = true;
+  await window.__TAURI__.event.listen("controls", ({ payload }) => {
+    const value = JSON.parse(payload);
+    if (value.clear) return clear();
+    if (value.choices) {
+      if (editor?.form.isConnected && (editor.editId ?? null) === value.editId) editor.rows(value);
+      return;
+    }
+    const { action, result, attempt } = value;
+    if (action === "output") {
+      const bar = document.querySelector<HTMLElement>(".opening");
+      if (!bar || bar.dataset.attempt !== attempt || document.hidden) return;
+      if (result !== true) return clear();
+      const output = bar.querySelector("pre")!;
+      const show = bar.querySelector<HTMLButtonElement>(".show");
+      if (!show) return;
+      output.hidden = false;
+      show.textContent = "Hide output";
+    }
+    if (result && editor?.form.isConnected && (action === "save" || action === "test"))
+      editor.finish(action, result);
+  });
+  const schedule = () => void layout().catch(() => {});
+  window.addEventListener("resize", schedule);
+  window.addEventListener("blur", clear);
+  document.addEventListener("scroll", schedule, true);
+  new MutationObserver(schedule).observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["inert", "open", "hidden", "disabled", "data-control"],
+  });
+  schedule();
+}
+
+export async function startEditor(value: Editor) {
+  editor = value;
+  previous = "";
+  await invoke({ action: "editor", editId: editor.editId, areas: [] });
+  await layout();
+}
+
+export function commandRows({ choices, menu }: Rows) {
+  const button = (kind: string, i: number, label: string, icon: string) =>
+    `<button type="button" class="plain" data-control="${kind}" data-index="${i}"><span aria-hidden="true">${icon}</span>${label}</button>`;
+  return choices
+    .map(
+      (keep, i) => `<div class="command">
+    <span>${i + 1}</span><div class="terminal"><span>$</span><div data-control="line" data-index="${i}"></div></div>
+    <button type="button" class="choice" data-control="choice" data-index="${i}" aria-label="Command behavior">${keep ? "Keep running" : "Wait until it finishes"}${chevronDown}</button>
+    <button type="button" class="plain more" data-control="menu" data-index="${i}" aria-label="Command actions" aria-expanded="${menu === i}">•••</button>
+    ${menu === i ? `<div class="command-menu">${i ? button("up", i, "Move up", "↑") : ""}${i + 1 < choices.length ? button("down", i, "Move down", "↓") : ""}${button("remove", i, "Remove", "−")}</div>` : ""}
+  </div>`,
+    )
+    .join("");
+}
+
+type Address = Pick<Profile, "host" | "port" | "serverName">;
+export function statusText(
+  { state, number, total }: Route["phase"],
+  { host, port, serverName }: Address,
+) {
+  switch (state) {
+    case "running":
+      return `Running command ${number} of ${total}…`;
+    case "waiting":
+      return `Waiting for host ${host} on port ${port}…`;
+    case "checking":
+      return "Checking server…";
+    case "connecting":
+      return "Connecting…";
+    case "command":
+      return `Command ${number} failed.`;
+    case "taken":
+      return `${host}:${port} is already in use.`;
+    case "timeout":
+      return `${host}:${port} didn’t respond in time.`;
+    case "verification":
+      return `The server certificate doesn’t match ${serverName || host}.`;
+    case "unsupported":
+      return "This login shell isn't supported.";
+    default:
+      return "Connection failed";
+  }
+}
+
+export function opening(parent: HTMLElement, route: Route, address: Address, edit?: () => void) {
+  const { phase, attempt, hasOutput } = route;
+  const { state } = phase;
+  const failed = !["running", "waiting", "checking", "connecting"].includes(state);
+  let bar = parent.querySelector<HTMLElement>(".opening");
+  const key = JSON.stringify([attempt, phase, hasOutput]);
+  if (bar?.dataset.key === key) return;
+  if (!bar) {
+    bar = document.createElement("section");
+    bar.className = "context opening";
+    parent.prepend(bar);
+  }
+  bar.dataset.attempt = attempt;
+  bar.dataset.state = state;
+  bar.dataset.key = key;
+  bar.innerHTML = `<div role="status">${failed ? xCircleIcon : '<span class="spin"></span>'}<span>${escapeName(statusText(phase, address))}</span>
+    ${hasOutput ? '<button type="button" class="plain show" data-control="output" title="Output may contain secrets.">Show output</button>' : ""}
+    ${failed && edit && state !== "unsupported" ? '<button type="button" class="plain edit">Edit connection</button>' : ""}
+    ${failed && edit ? '<button type="button" class="plain" data-control="retry">Try again</button>' : '<button type="button" class="plain stop-setup">Cancel</button>'}
+  </div><pre data-control="tail" hidden></pre>`;
+  const link = bar.querySelector<HTMLButtonElement>(".edit");
+  if (link && edit) link.onclick = edit;
+  return bar;
+}

@@ -96,7 +96,6 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
     let saved = store.handle(&request, no_test).unwrap();
     let mut prior = saved["profiles"][0].clone();
     let mut setup = Setup {
-        shell: "/fixture/login shell".into(),
         steps: vec![Step {
             line: "  sample  ".into(),
             keep: false,
@@ -110,7 +109,7 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
         Command::Save(d) => d,
         _ => unreachable!(),
     };
-    for edit in 0..7 {
+    for edit in 0..6 {
         match edit {
             0 => (),
             1 => request["fields"]["name"] = json!("Invoices"),
@@ -120,8 +119,7 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
                 line: "other".into(),
                 keep: false,
             }),
-            5 => setup.steps.reverse(),
-            _ => setup.shell = "/fixture/other".into(),
+            _ => setup.steps.reverse(),
         }
         let next = store
             .apply(parsed(&request), false, Some(Some(setup.clone())))
@@ -140,7 +138,7 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
         let dir: Directory = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
         assert!(dir.profiles.values().next().unwrap().setup.as_ref() == Some(&setup));
     }
-    for line in ["", " ", "a\0b", "a\nb", "a\rb", "a\u{202e}b"] {
+    for line in ["", " ", "a\0b", "a\nb", "a\rb", "a\u{2028}b"] {
         setup.steps[0].line = line.into();
         assert!(
             store

@@ -75,6 +75,7 @@ struct Card {
     sent: bool,
     profile: Uuid,
     revision: Uuid,
+    route: Option<Uuid>,
     owner: Uuid,
     deadline: u64,
     bound: Value,
@@ -90,6 +91,17 @@ impl Reviews {
             .values()
             .find(|c| c.result.is_some())
             .map(|c| c.profile)
+    }
+
+    pub(super) fn running_on(&self, id: Uuid) -> bool {
+        self.cards
+            .values()
+            .any(|c| c.profile == id && c.result.is_some())
+    }
+
+    pub(super) fn retire(&mut self, id: Uuid) {
+        self.cards
+            .retain(|_, card| card.profile != id || card.result.is_some());
     }
 
     pub fn reset(&mut self) {
@@ -179,6 +191,9 @@ impl Host {
         let registry = self.profiles.registry();
         let valid = lease == card.owner
             && self.profiles.current(card.profile, card.revision).is_some()
+            && (self.profiles.setup(card.profile).is_none()
+                || card.route.is_some()
+                    && card.route == self.access.route_id(card.profile, card.revision))
             && registry.revoking.is_empty()
             && registry.withdrawing.is_empty()
             && registry
@@ -284,10 +299,9 @@ impl Host {
                 .ok_or(());
         }
         let conn = self
-            .profiles
-            .current(card.profile, card.revision)
-            .ok_or(())?
-            .clone();
+            .access
+            .connection(&self.profiles, card.profile, card.revision)
+            .ok_or(())?;
         #[cfg(feature = "proof")]
         if !crate::executor::isolated_database(&conn) {
             return Err(());
@@ -480,6 +494,7 @@ impl Host {
                     sent: false,
                     profile,
                     revision,
+                    route: self.access.route_id(profile, revision),
                     owner,
                     deadline,
                     bound,
@@ -501,7 +516,10 @@ impl Host {
                 continue;
             }
             if let Some(relations) = card.relations.take() {
-                let Some(conn) = self.profiles.current(card.profile, card.revision).cloned() else {
+                let Some(conn) =
+                    self.access
+                        .connection(&self.profiles, card.profile, card.revision)
+                else {
                     continue;
                 };
                 let probes = self.probes.clone();

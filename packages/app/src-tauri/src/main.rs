@@ -1,5 +1,6 @@
 use gatekeeper_app::{postgres, profiles};
 mod desktop;
+mod editor;
 #[cfg(feature = "proof")]
 mod proof;
 
@@ -52,6 +53,12 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());
+    }
+    if matches!(
+        body["action"].as_str(),
+        Some("editor" | "layout" | "testProgress" | "cancelOpening")
+    ) {
+        return editor::layout(&window, body);
     }
     if body == &serde_json::json!({"action":"quit","confirmed":true}) {
         host.lock().map_err(|_| ())?.shutdown();
@@ -149,6 +156,14 @@ fn launch_fits_the_work_area_in_points() {
 }
 
 fn main() {
+    #[cfg(feature = "proof")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--fixture")) {
+        std::process::exit(if proof::commands::helper().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read")) {
         std::process::exit(if postgres::read::from_host().is_ok() {
             0

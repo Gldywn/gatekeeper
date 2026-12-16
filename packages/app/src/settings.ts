@@ -34,7 +34,7 @@ export function settingsHtml(profile: Profile) {
 
 export function preferences(panel: HTMLElement, profile: Profile, changed: () => void) {
   const hint = panel.querySelector<HTMLElement>(".sa-hint-wrap")!;
-  const gear = panel.querySelector<HTMLButtonElement>(".gear")!;
+  const gear = panel.querySelector<HTMLButtonElement>(".gear:not([data-control])")!;
   const schema = panel.querySelector<HTMLButtonElement>(".sa-hint")!;
   const sync = () => {
     hint.dataset.on = String(profile.settings.schemaAccess);

@@ -30,6 +30,8 @@ pub struct Certificate {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Connection {
+    #[serde(default)]
+    pub(crate) pinned: bool,
     pub fields: Fields,
     pub password: String,
     pub ca: Option<Certificate>,

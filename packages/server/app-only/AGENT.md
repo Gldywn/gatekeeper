@@ -2,6 +2,8 @@
 
 Use these instructions only when the connected server offers `submit_targeted_query`, `get_targeted_connection_info` and `get_targeted_schema` together. If the set is incomplete, stop and ask the user to check the connection. Keep using the same server and session throughout the task.
 
+A request can stay pending while Gatekeeper opens its connection. Keep waiting. When the connection fails, the request was not sent. Tell the person and do not propose it again until they ask.
+
 1. Call `set_session_label` with a short description of the task. Leave out personal data, secrets and connection details.
 2. Use the exact saved database name as `target`. If you don't know it, ask. Any targeted call may ask the user for access. You can start with the query. Use `get_targeted_connection_info` to check the engine, database and default schema. Use `get_targeted_schema` for structure when Schema access is on.
 3. Propose one PostgreSQL read with `submit_targeted_query`. Give the user a short reason in `intent`. The user reviews each statement. Never use your own database credentials.
