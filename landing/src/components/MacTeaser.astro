@@ -31,7 +31,10 @@
   import { subscribe } from "./waitlist";
 
   initBotId({
-    protect: [{ path: "/api/waitlist", method: "POST", advancedOptions: { checkLevel: "basic" } }],
+    protect: [
+      { path: "/api/waitlist", method: "POST", advancedOptions: { checkLevel: "basic" } },
+      { path: "/api/survey", method: "POST", advancedOptions: { checkLevel: "basic" } },
+    ],
   });
 
   const form = document.querySelector<HTMLFormElement>("#mac-waitlist")!;
@@ -78,6 +81,7 @@
       form.reset();
       form.classList.add("joined");
       status.textContent = "You're on the list.";
+      document.dispatchEvent(new Event("waitlist-joined"));
       return;
     }
     email.readOnly = false;
