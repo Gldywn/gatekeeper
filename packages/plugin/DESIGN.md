@@ -23,6 +23,8 @@ The palette is pinned and dark-committed (`tokens.css`, `color-scheme: dark`): i
 follow Beekeeper's theme, so the plugin reads the same on any of them.
 Keep the plugin palette and typography on the plugin surface. The standalone app imports
 this stylesheet for the embedded panel and uses the shared defaults for its own controls.
+The landing demo uses the same panel palette. Keep SQL identifiers in the primary text
+tone and Settings notes in the metadata tone.
 
 | Token | Role |
 | --- | --- |
@@ -186,7 +188,9 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
   never move the selection, and nor does a decision landing after the human went back to a
   narrow list, or one the server did not acknowledge (its open outcome is the only place it
   shows until the server's record arrives).
-- **Status line**: the version on the left, star and feedback on the right. In Beekeeper
+- **Status line**: the version on the left, star and feedback on the right. Keep the
+  version borderless. A green check marks the installed version and a green up arrow
+  marks an available update. Both numbers use `--muted`. In Beekeeper
   the 28px Gatekeeper for Mac button comes before the star. The `gk-status` container drops
   “Coming soon” and then the name as space runs out. On a narrow tab, expanding either
   neighbouring button leaves only the app icon. Keep the accessible name in every state.
@@ -228,6 +232,7 @@ Layering and scrolling hold a few invariants a change can break:
   pending row keeps its icon. Auto mode shows as one bolt, never twice; a decline by the load
   check takes its gauge as the row's glyph.
 - The open row is marked by tone, never by a coloured bar. Rows span the pane's full width.
+- Under a request title, the agent icon and project share `--faint`, even on the open row.
 - Keep 10px above and below pending requests. Only Recently resolved and Audit Trail entries
   use 7px. Day and session headers retain their own spacing.
 - Pending approval carries the count awaiting a decision; Recently resolved has no count.
@@ -566,8 +571,8 @@ and never waits on an animation.
   background colour on hover over 120ms. Both require `prefers-reduced-motion: no-preference`.
 - Animate `transform` and `opacity` by default. The Auto ring also animates its fill.
 - Infinite loops are for liveness and waiting: an active agent, a connecting or failing status,
-  an evaluation, the waiting mark. The release arrow also nudges periodically.
-  Keep the star still. A green dot holds still. Data never pulses.
+  an evaluation, the waiting mark. Keep the release arrow and star still.
+  A green dot holds still. Data never pulses.
   An exception for the Gatekeeper for Mac
   status line button (operator decision, 2026-12-16) allows one soft gold reflection over
   3.2 seconds every 10 seconds, only under `prefers-reduced-motion: no-preference`.
