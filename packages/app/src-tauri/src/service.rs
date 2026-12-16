@@ -76,6 +76,7 @@ pub struct Host {
     root: PathBuf,
     sockets: PathBuf,
     listener: Option<UnixListener>,
+    reopen: Option<UnixListener>,
     relay: PathBuf,
     entry: PathBuf,
     pending: Option<Pending>,
@@ -127,6 +128,11 @@ impl Host {
             return Err(());
         }
         private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
+        let show = sockets.join("show.sock");
+        stale(&show)?;
+        let reopen = UnixListener::bind(&show).map_err(|_| ())?;
+        fs::set_permissions(&show, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
+        reopen.set_nonblocking(true).map_err(|_| ())?;
         let mut host = Self {
             probes: Arc::default(),
             service: None,
@@ -135,6 +141,7 @@ impl Host {
             root,
             sockets,
             listener: None,
+            reopen: Some(reopen),
             entry,
             relay,
             pending: None,
@@ -212,10 +219,42 @@ impl Host {
         Ok(process)
     }
 
-    pub fn supervise(host: &Arc<Mutex<Self>>) {
+    // A second launch may ask for the window and nothing else.
+    pub fn show_existing(root: &Path) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        let Ok(file) = File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+            .open(root.join("installation"))
+        else {
+            return false;
+        };
+        let mut value = String::new();
+        if private(&file, 0o600).is_err() || file.take(37).read_to_string(&mut value).is_err() {
+            return false;
+        }
+        let Ok(id) = Uuid::parse_str(&value) else {
+            return false;
+        };
+        let path = format!("/private/tmp/gk-{}/show.sock", id.simple());
+        for _ in 0..20 {
+            if UnixStream::connect(&path).is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    pub fn supervise(
+        host: &Arc<Mutex<Self>>,
+        mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
+    ) {
         let weak = Arc::downgrade(host);
         host.lock().unwrap().reviews.host = weak.clone();
         std::thread::spawn(move || {
+            let mut last = None;
+            let mut next = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(100));
                 let Some(host) = weak.upgrade() else {
@@ -234,17 +273,34 @@ impl Host {
                 {
                     state.pending = None;
                 }
-                if state.profiles.registry().disabled
-                    || state.failed
-                    || state.retry > Instant::now()
+                let reopen = state
+                    .reopen
+                    .as_ref()
+                    .is_some_and(|listener| listener.accept().is_ok());
+                if !state.profiles.registry().disabled
+                    && !state.failed
+                    && state.retry <= Instant::now()
+                    && state.tick().is_err()
                 {
-                    continue;
-                }
-                if state.tick().is_err() {
                     state.reviews.reset();
                     state.access.reset();
                     state.service.take();
                     state.retry = Instant::now() + Duration::from_secs(2);
+                }
+                if !reopen && next > Instant::now() {
+                    continue;
+                }
+                next = Instant::now() + Duration::from_millis(500);
+                let attention = state
+                    .service()
+                    .and_then(|p| p.call(json!({"command":"attention"})))
+                    .unwrap_or_default();
+                let count = attention["count"].as_u64().unwrap_or_default();
+                let alert = attention["alert"] == true;
+                drop(state);
+                if reopen || last != Some(count) || alert {
+                    last = Some(count);
+                    deliver(reopen, count, alert);
                 }
             }
         });
@@ -275,6 +331,8 @@ impl Host {
         self.stopped = true;
         self.reviews.reset();
         self.listener.take();
+        self.reopen.take();
+        let _ = stale(&self.sockets.join("show.sock"));
         self.probes.close();
         self.service.take();
         self.access.shutdown();

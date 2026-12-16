@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { analyzePg } from "../../plugin/src/sql/pg/inspect.js";
-import { LEASE_MS } from "../src/config.js";
+import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "../src/config.js";
+import { releaseAlerts, remindAlerts } from "../src/store/alerts.js";
 import { logAudit } from "../src/store/audit.js";
 import {
   notifyDecision,
@@ -180,7 +181,7 @@ export function decide(
     return {};
   }
   const released = ctx.db
-    .prepare(`UPDATE requests SET connection =
+    .prepare(`UPDATE requests SET alert_stage = 0, connection =
     (SELECT scope FROM current_grants WHERE generation = ?)
     WHERE state = 'pending' AND expires_at > ? AND id IN
       (SELECT request_id FROM current_targets WHERE generation = ? AND NOT allowed)`)
@@ -356,8 +357,8 @@ export function submitTargeted(
     const generation = match?.generation ?? null;
     const scope = match?.allowed ? match.scope : waiting(match?.scope ?? null);
     const stamped = ctx.db
-      .prepare("UPDATE requests SET connection = ? WHERE id = ?")
-      .run(scope, request.id);
+      .prepare("UPDATE requests SET connection = ?, alert_stage = ? WHERE id = ?")
+      .run(scope, match?.allowed ? 0 : 2, request.id);
     const bound = ctx.db
       .prepare(`INSERT INTO request_targets
       (request_id, registration_id, target, profile_id, destination_revision, installation_id, generation)
@@ -376,4 +377,18 @@ export function submitTargeted(
     // Every new submission returns the reservation, even when already declined.
     return { request: { ...request, connection: scope }, created };
   });
+}
+
+// Only the app's native owner consumes these stages. Grant prompts become
+// eligible for the first alert when released to the human queue.
+export function attention(ctx: StoreContext) {
+  const count = ctx.db
+    .prepare(`SELECT count(*) FROM requests r JOIN current_targets t
+    ON t.request_id=r.id WHERE t.allowed AND r.state IN ('pending','leased') AND r.expires_at>?`)
+    .pluck()
+    .get(ctx.now());
+  const alert =
+    !!count &&
+    (releaseAlerts(ctx, NOTIFY_COOLDOWN_MS) !== null || remindAlerts(ctx, NOTIFY_COOLDOWN_MS));
+  return { count, alert };
 }

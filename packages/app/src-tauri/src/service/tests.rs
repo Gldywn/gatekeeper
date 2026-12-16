@@ -151,6 +151,9 @@ fn service_lifecycle() {
     drop(host);
     let mut host = start(&root);
     assert!(host.service.is_none() && host.listener.is_none());
+    assert!(Launch::acquire(&root).is_err());
+    assert!(Host::show_existing(&root));
+    host.reopen.as_ref().unwrap().accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
     host.exercise_login(-1);
     assert!(host.change_service("restart").is_err());

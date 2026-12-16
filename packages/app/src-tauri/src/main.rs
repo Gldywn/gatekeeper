@@ -1,4 +1,5 @@
 use gatekeeper_app::{postgres, profiles};
+mod desktop;
 #[cfg(feature = "proof")]
 mod proof;
 
@@ -47,10 +48,15 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     let host = window.state::<Arc<Mutex<Host>>>();
     if matches!(
         body["action"].as_str(),
-        Some("review" | "export" | "copy" | "settings" | "serviceAction")
+        Some("review" | "export" | "copy" | "settings" | "serviceAction" | "quit")
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());
+    }
+    if body == &serde_json::json!({"action":"quit","confirmed":true}) {
+        host.lock().map_err(|_| ())?.shutdown();
+        window.app_handle().exit(0);
+        return Ok(true.into());
     }
     if matches!(body["action"].as_str(), Some("export" | "copy")) {
         let data = body["data"]
@@ -179,10 +185,11 @@ fn main() {
                     #[cfg(feature = "proof")]
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
-                    Host::supervise(&host);
                     app.manage(host)
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::process::exit(0),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::process::exit(if Host::show_existing(&root) { 0 } else { 1 })
+                }
                 Err(e) => return Err(e.into()),
             };
             WebviewWindowBuilder::from_config(app, &config)?
@@ -200,10 +207,6 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("app failed")
         .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                if let Ok(mut state) = app.state::<Arc<Mutex<Host>>>().lock() {
-                    state.shutdown();
-                }
-            }
+            desktop::event(app, event);
         });
 }

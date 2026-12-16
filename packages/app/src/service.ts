@@ -31,7 +31,13 @@ export function serviceSheet(state: Service["state"], version: string, failed = 
   <footer>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}<button type="button" class="plain done">Done</button></footer></section>`;
 }
 
-export function service(main: HTMLElement, version: string, agents: () => void, close: () => void) {
+export function service(
+  main: HTMLElement,
+  version: string,
+  agents: () => void,
+  close: () => void,
+  restart = false,
+) {
   let last = "",
     live = true,
     busy = false,
@@ -109,6 +115,8 @@ export function service(main: HTMLElement, version: string, agents: () => void, 
       find(".control").onclick = () => act(state);
       if (find(".danger")) find(".danger").onclick = () => act(state, true);
       (focus ? find(".control") : main.querySelectorAll("button")[index])?.focus();
+      if (restart && state === "running") find(".control").click();
+      restart = false;
     } finally {
       reading = false;
     }

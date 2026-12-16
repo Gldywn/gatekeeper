@@ -95,6 +95,14 @@ change. Otherwise the child commits pending refusals, retains existing grants
 and closes sessions before the host replaces it. Retrying a failed startup
 cannot drain a recovered service. Only a SQLite lock reports a busy queue.
 
+Closing the only window hides it. A second launch connects to a private
+socket that accepts no data and asks the original app to show the window.
+The host continues to renew leases and count human reviews while hidden.
+The service stamps alert stages and the halfway reminder in its own queue.
+The native app receives only a count and a flag for notifications. A click
+opens the queue. Quitting ends the app and service, with confirmation if a
+read is in progress.
+
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
 server from the same runtime. Neither inherits a project from the working directory.
 Open sessions share one heartbeat timer. A private stream ends on disconnect.

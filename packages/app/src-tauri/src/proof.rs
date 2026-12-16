@@ -118,7 +118,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         return Ok(String::new());
     }
     if body == &serde_json::json!({"action":"captureRead"}) {
-        return Ok(if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
+        return Ok(if env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
+            "desktop"
+        } else if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
             "life"
         } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
             "review"
@@ -132,7 +134,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
         | "draft" | "start" | "move" | "reject" | "history" | "export" | "settings"
-        | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"),
+        | "targets" | "switch" | "sentinels" | "billing" | "lifecycle" | "hide" | "about"
+        | "quit"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -144,7 +147,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
         | "verify" | "queue" | "decisions" | "exports" | "finish" | "targets"
-        | "sentinels" | "permission" | "enabled" | "busy"),
+        | "sentinels" | "permission" | "enabled" | "busy" | "about" | "quit" | "hide"
+        | "reopen" | "settings"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -196,7 +200,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
         | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
-        | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49"),
+        | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
+        | "Reopened" | "Licenses"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -265,7 +270,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         }).map_err(|_| ())?;
     } else if name == "41" {
         let _ = sample(&window, "close");
-        window.close().map_err(|_| ())?;
+        window.app_handle().exit(0);
     }
     Ok(String::new())
 }
@@ -276,6 +281,64 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     use std::os::fd::AsRawFd;
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
+    if matches!(client, "about" | "quit" | "settings") {
+        super::desktop::select(match client {
+            "about" => 1,
+            "settings" => 2,
+            _ => 6,
+        });
+        return Ok(());
+    }
+    if matches!(client, "hide" | "reopen") {
+        window.close().map_err(|_| ())?;
+        for _ in 0..50 {
+            if !window.is_visible().map_err(|_| ())? {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        if window.is_visible().map_err(|_| ())?
+            || super::desktop::COUNT.load(std::sync::atomic::Ordering::Acquire) != 4
+        {
+            return Err(());
+        }
+        println!("verified hidden window and four pending reads");
+        if client == "reopen" {
+            let mut child = std::process::Command::new(env::current_exe().map_err(|_| ())?)
+                .env_clear()
+                .env("HOME", &run.root)
+                .env("GATEKEEPER_TEST_ROOT", &run.root)
+                .env(
+                    "GATEKEEPER_TEST_WIDTH",
+                    env::var("GATEKEEPER_TEST_WIDTH").map_err(|_| ())?,
+                )
+                .spawn()
+                .map_err(|_| ())?;
+            println!("sample pid={} second launch", child.id());
+            for _ in 0..100 {
+                if child.try_wait().map_err(|_| ())?.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if child.try_wait().map_err(|_| ())?.is_none() {
+                let _ = child.kill();
+            }
+            if !child.wait().map_err(|_| ())?.success() {
+                return Err(());
+            }
+        } else {
+            super::desktop::select(7);
+        }
+        for _ in 0..50 {
+            if window.is_visible().map_err(|_| ())? {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        return Err(());
+    }
     if matches!(client, "permission" | "enabled" | "busy") {
         let state = window.state::<super::Arc<super::Mutex<super::Host>>>();
         let mut host = state.lock().map_err(|_| ())?;
@@ -308,7 +371,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             println!("sample pid={} closed={status}", child.id());
         }
         if client == "finish" {
-            window.close().map_err(|_| ())?;
+            window.app_handle().exit(0);
         }
         return Ok(());
     }
@@ -522,11 +585,20 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             json!({"name":"set_session_label","arguments":{"label":if read{"Connection test"}else if warehouse{"Quarterly report"}else{"Invoice check"}}}),
         )?;
         if client != "opencode" {
-            call(
-                3,
-                "tools/call",
-                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":if env::var_os("GATEKEEPER_TEST_LIFE").is_some(){"SELECT 1, pg_sleep(6)"}else{"SELECT 1"},"intent":"Test the connection"}}),
-            )?;
+            let desktop = env::var_os("GATEKEEPER_TEST_DESKTOP").is_some();
+            for id in 3..if desktop { 7 } else { 4 } {
+                let sql = if env::var_os("GATEKEEPER_TEST_LIFE").is_some() || desktop && id == 3 {
+                    "SELECT 1, pg_sleep(6)"
+                } else {
+                    "SELECT 1"
+                };
+                call(
+                    id,
+                    "tools/call",
+                    json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":sql,"intent":"Test the connection"}}),
+                )?;
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         Ok(())
     })();

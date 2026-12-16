@@ -472,6 +472,56 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
+  it("counts human decisions, coalesces bursts and remembers the halfway alert through restarts", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const now = Date.now();
+    app.ctx.now = () => now;
+    const status = { command: "attention" };
+    const silent = { count: 0, alert: false };
+    await call(app.client, propose, proposal);
+    expect(await app.send(status)).toEqual(silent);
+    await app.answer("allow");
+    const first = await app.claim(billing);
+    expect(await app.send(status)).toEqual({ count: 1, alert: true });
+    for (let i = 0; i < 3; i++)
+      await call(app.client, propose, { ...proposal, idempotency_key: `more${i}` });
+    expect(await app.send(status)).toEqual({ count: 4, alert: false });
+    expect(
+      await app.send({
+        command: "review",
+        action: {
+          kind: "approve",
+          source: "human",
+          sql: proposal.sql,
+          leaseId: first.leaseId,
+          registrationId: first.registrationId,
+          generation: first.generation,
+          profileId: "a",
+          destinationRevision: "1",
+          requestId: first.requestId,
+        },
+      }),
+    ).toHaveProperty("bound");
+    expect(await app.send(status)).toEqual({ count: 3, alert: false });
+    await app.close();
+    const next = await start(dir, undefined, [billing]);
+    expect(await next.send(status)).toEqual({ count: 3, alert: false });
+    const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
+    next.ctx.db
+      .prepare("UPDATE requests SET created_at=created_at-?,expires_at=expires_at-?")
+      .run(pastHalf - now, pastHalf - now);
+    expect(await next.send(status)).toEqual({ count: 3, alert: false });
+    next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
+    expect(await next.send(status)).toEqual({ count: 3, alert: true });
+    await next.close();
+    const relaunch = await start(dir, undefined, [billing]);
+    relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
+    expect(await relaunch.send(status)).toEqual({ count: 3, alert: false });
+    await relaunch.answer("withdraw");
+    expect(await relaunch.send(status)).toEqual(silent);
+  });
+
   it("keeps admission closed if disconnection fails after commit", async () => {
     const app = await labeled();
     vi.spyOn(app.sessions, "disconnect").mockRejectedValueOnce(Error());

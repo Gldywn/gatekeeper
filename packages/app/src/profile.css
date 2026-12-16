@@ -295,6 +295,49 @@
   border-radius: 8px;
   padding: 7px 10px;
 }
+.about {
+  width: min(300px, 100% - 32px);
+  padding: 32px 16px 18px;
+}
+.about img {
+  width: 100px;
+  height: 100px;
+}
+.about h2 {
+  font-size: 21px;
+}
+.about .licenses {
+  color: var(--muted);
+  background: none;
+}
+.about .licenses:hover {
+  color: var(--text);
+  background: var(--hi);
+}
+.about .dismiss {
+  position: absolute;
+  left: 15px;
+  top: 13px;
+  padding: 1px;
+  background: var(--danger);
+  color: var(--ground);
+  display: flex;
+  border-radius: 50%;
+}
+.about .dismiss svg {
+  width: 12px;
+  height: 12px;
+}
+.about pre {
+  text-align: left;
+  white-space: pre-wrap;
+  max-height: 45vh;
+  overflow: auto;
+  line-height: 1.5;
+}
+.about:has(pre:not([hidden])) {
+  width: min(720px, 100% - 32px);
+}
 @media (max-width: 720px) {
   .formbody {
     padding: 12px 3px;

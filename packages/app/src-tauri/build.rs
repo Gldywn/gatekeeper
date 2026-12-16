@@ -20,6 +20,7 @@ fn main() {
             "../../plugin/src/sql",
             "../../server/package.json",
             "peer.m",
+            "desktop.h",
             "archive.swift",
         ] {
             println!("cargo:rerun-if-changed={path}");
@@ -110,6 +111,7 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
         let manifest = tauri_build::AppManifest::new().commands(&["shell"]);
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).unwrap();

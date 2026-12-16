@@ -62,7 +62,7 @@ async function proveRead(mode: unknown) {
   };
   let check = "read";
   try {
-    if (mode === "life") {
+    if (mode === "life" || mode === "desktop") {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -78,6 +78,34 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
+      if (mode === "desktop") {
+        check = "hide";
+        await invoke("captureSample", "read");
+        const four = ".ix-row.pend + .ix-row.pend + .ix-row.pend + .ix-row.pend";
+        await wait(four);
+        await invoke("captureSample", "settings");
+        await wait(".servicebox");
+        await invoke("captureSample", "hide");
+        await wait(four);
+        await invoke("captureSample", "reopen");
+        await snap("Reopened", four);
+        check = "about";
+        await invoke("captureSample", "about");
+        await snap("57", "dialog.about");
+        await click(".licenses");
+        await snap("Licenses", "dialog pre:not([hidden])");
+        await click(".dismiss");
+        check = "quit";
+        await click(".ix-row.pend");
+        await click("[data-approve]:enabled");
+        await wait(".ix-row [data-run]");
+        await invoke("captureSample", "quit");
+        await snap("55", agree);
+        await click("dialog button[autofocus]");
+        await wait(".ix-row.done");
+        await invoke("captureSample", "close");
+        return await invoke("captureSample", "quit");
+      }
       await invoke("captureSample", "read");
       await click(".ix-row.pend");
       await click("[data-approve]:enabled");

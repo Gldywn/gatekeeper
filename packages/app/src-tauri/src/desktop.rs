@@ -1,0 +1,115 @@
+use super::*;
+use std::sync::OnceLock;
+use tauri::{AppHandle, Emitter, RunEvent, WindowEvent};
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+#[cfg(feature = "proof")]
+pub static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn reveal(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = app.show();
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+pub(super) extern "C" fn select(command: i32) {
+    let Some(app) = APP.get() else { return };
+    if command == 6 {
+        app.exit(0);
+        return;
+    }
+    reveal(app);
+    let name = match command {
+        1 => "about",
+        2 => "settings",
+        3 => "connect",
+        4 => "agents",
+        5 => "restart",
+        7 => "queue",
+        _ => return,
+    };
+    let _ = app.emit_to("main", "desktop", name);
+}
+
+fn deliver(reopen: bool, count: u64, alert: bool) {
+    if reopen && let Some(app) = APP.get() {
+        let _ = app.run_on_main_thread(move || reveal(app));
+    }
+    #[cfg(not(feature = "proof"))]
+    unsafe {
+        unsafe extern "C" {
+            fn review_count(count: u64, alert: bool);
+        }
+        review_count(count, alert);
+    }
+    #[cfg(feature = "proof")]
+    {
+        COUNT.store(count, std::sync::atomic::Ordering::Release);
+        if std::env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
+            println!("desktop count={count} alert={alert} reopen={reopen}");
+        }
+    }
+}
+
+pub(super) fn event(app: &AppHandle, event: RunEvent) {
+    match event {
+        RunEvent::Ready => {
+            if APP.set(app.clone()).is_err() {
+                return;
+            }
+            #[cfg(not(feature = "proof"))]
+            unsafe {
+                unsafe extern "C" {
+                    fn start_desktop(invoke: extern "C" fn(i32));
+                }
+                start_desktop(select);
+            }
+            Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver);
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            api.prevent_close();
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.hide();
+            }
+        }
+        RunEvent::Reopen { .. } => reveal(app),
+        RunEvent::ExitRequested { api, code, .. } => {
+            let host = app.state::<Arc<Mutex<Host>>>();
+            let Ok(mut host) = host.lock() else { return };
+            if host.executing() && code.unwrap_or_default() == 0 {
+                api.prevent_exit();
+                drop(host);
+                reveal(app);
+                let _ = app.emit_to("main", "desktop", "quit");
+            } else {
+                host.shutdown();
+            }
+        }
+        RunEvent::Exit => {
+            if let Ok(mut host) = app.state::<Arc<Mutex<Host>>>().lock() {
+                host.shutdown();
+            }
+        }
+        _ => (),
+    }
+}
+
+#[test]
+fn silent_when_denied_focused_or_no_longer_waiting() {
+    unsafe extern "C" {
+        fn should_notify(count: u64, granted: bool, focused: bool) -> bool;
+    }
+    unsafe {
+        assert!(!should_notify(0, true, false));
+        assert!(!should_notify(1, false, false));
+        assert!(!should_notify(2, true, true));
+        assert!(should_notify(4, true, false));
+    }
+}

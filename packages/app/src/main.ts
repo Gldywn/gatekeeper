@@ -6,9 +6,10 @@ import "./agents.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
+import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
-import { type Directory, editProfile, type Profile } from "./profile";
+import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
@@ -19,7 +20,12 @@ import { setup } from "./setup";
 
 declare global {
   interface Window {
-    __TAURI__: { core: { invoke(command: string, args: object): Promise<unknown> } };
+    __TAURI__: {
+      core: { invoke(command: string, args: object): Promise<unknown> };
+      event: {
+        listen(name: string, handler: (event: { payload: string }) => void): Promise<unknown>;
+      };
+    };
   }
 }
 
@@ -111,14 +117,17 @@ function mount(version: string, profiles: Profile[]) {
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
       const { state } = await serviceStatus();
-      if (opener.isConnected) showSettings(state !== "running");
+      if (opener.isConnected)
+        showSettings(
+          state !== "running" ? "settings" : roster.agents.length ? "agents" : "connect",
+        );
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
-  function showSettings(first = true) {
+  function showSettings(tab = "settings") {
     if (document.querySelector("dialog[open], [inert], .flow, .profile")) return;
     const current = profiles.find((p) => p.profileId === selected);
     title.querySelector(".setup-link")?.remove();
@@ -129,12 +138,12 @@ function mount(version: string, profiles: Profile[]) {
       showQueue(false);
       title.querySelector<HTMLElement>(".setup-link")?.focus();
     };
-    const connect = () => current && setup(main, current, back);
+    const connect = () => (current ? setup(main, current, back) : showConnection(true));
     const agents = () => accesses(main, profiles, connect, back, settings);
     const settings = () => service(main, version, agents, back);
-    if (first) settings();
-    else if (roster.agents.length) agents();
-    else connect();
+    if (tab === "connect") connect();
+    else if (tab === "agents") agents();
+    else service(main, version, agents, back, tab === "restart");
   }
   function edit(profile?: Profile) {
     active?.destroy();
@@ -160,6 +169,58 @@ function mount(version: string, profiles: Profile[]) {
   }
   if (profiles.length) showQueue(false);
   else showConnection();
+  async function desktop({ payload }: { payload: string }) {
+    if (payload === "quit") {
+      if (document.querySelector("dialog.quit")) return;
+      const answer = confirmChange(
+        "Quit while a query runs?",
+        "The query may keep running. Your agent may never receive the result.",
+        "Quit",
+        "Keep open",
+      );
+      document.querySelector("dialog:last-child")?.classList.add("quit");
+      if (await answer)
+        await window.__TAURI__.core.invoke("shell", { action: "quit", confirmed: true });
+      return;
+    }
+    if (document.querySelector("dialog[open], [inert]")) return;
+    if (payload === "about") return about(version);
+    if (main.querySelector(".profile, [data-deny-input]")) return;
+    if (payload === "queue") {
+      const state = (await window.__TAURI__.core.invoke("shell", {
+        action: "accesses",
+      })) as Snapshot;
+      if (
+        main.querySelector(".profile, [data-deny-input]") ||
+        document.querySelector("dialog[open],[inert]")
+      )
+        return;
+      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
+        main.querySelector<HTMLButtonElement>(".close")?.click();
+      if (main.querySelector(".flow")) return;
+      selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
+      title.querySelector(".setup-link")?.remove();
+      active?.destroy();
+      showQueue(false);
+      main.querySelector<HTMLElement>("#listQueue")?.focus();
+      return;
+    }
+    if (
+      payload === "settings" ||
+      payload === "restart" ||
+      payload === "connect" ||
+      payload === "agents"
+    ) {
+      const { state } = await serviceStatus();
+      if (document.querySelector(".servicebox") && payload === "restart" && state === "running") {
+        main.querySelector<HTMLButtonElement>(".control")?.click();
+        return;
+      }
+      if (main.querySelector(".flow")) main.querySelector<HTMLButtonElement>(".close")?.click();
+      showSettings(state === "running" ? payload : "settings");
+    }
+  }
+  void window.__TAURI__.event.listen("desktop", desktop);
   void serviceStatus().then(({ state }) => {
     if (state !== "running" && state !== "stopped") showSettings();
   });

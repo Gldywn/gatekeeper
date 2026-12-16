@@ -76,7 +76,11 @@ impl Host {
         json!({"state":state})
     }
 
-    pub fn running(&self) -> Option<String> {
+    pub fn executing(&self) -> bool {
+        self.reviews.running().is_some()
+    }
+
+    fn running(&self) -> Option<String> {
         let profile = self.reviews.running()?;
         let targets = self.profiles.targets();
         let name = targets

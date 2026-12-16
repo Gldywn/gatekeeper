@@ -1,6 +1,10 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+bool should_notify(uint64_t count, bool granted, bool focused) {
+    return count && granted && !focused;
+}
 #ifndef PROOF
+#import "desktop.h"
 #import <ServiceManagement/ServiceManagement.h>
 
 int login_item(int action) {

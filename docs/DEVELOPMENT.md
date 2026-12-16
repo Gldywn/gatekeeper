@@ -74,6 +74,11 @@ deferral, queue contention and disable. Tests and proof builds simulate
 login item status. The regular app registers itself with macOS at startup
 when the service is enabled. Use a disposable account for that check.
 
+Use `GATEKEEPER_TEST_DESKTOP=1` instead for close, notification click,
+second launch, About and quit. Proof builds route simulated menu and banner
+actions to the same window and never register a menu bar item or request
+notification permission. Verify those system surfaces on a test account.
+
 ## Commands
 
 ```

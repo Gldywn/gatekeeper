@@ -11,7 +11,7 @@ import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
 import { lines } from "./private.js";
-import { claim, decide, drain, listGrants, profileScope, setProfiles } from "./queue.js";
+import { attention, claim, decide, drain, listGrants, profileScope, setProfiles } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 
@@ -30,6 +30,7 @@ const profiles = z.array(
 const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("attach"), profiles, operations: z.array(z.string()) }).strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
+  z.object({ command: z.literal("attention") }).strict(),
   z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
   z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
@@ -171,6 +172,8 @@ export async function serveAdmin(
     if (!host.ready()) return null;
     const { ctx, identity } = host;
     switch (input.command) {
+      case "attention":
+        return host.update(() => attention(ctx));
       case "drain": {
         const status = host.stopAdmission(input.preparing);
         if ("drained" in status) await sessions.disconnect();
