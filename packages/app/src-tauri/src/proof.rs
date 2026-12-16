@@ -84,6 +84,10 @@ pub fn setup(
     }
     match env::var("GATEKEEPER_TEST_WIDTH")?.as_str() {
         "default" => (),
+        "1900" => {
+            config.width = 1900.;
+            config.height = 960.;
+        }
         "short" => super::fit_window(config, tauri::LogicalSize::new(1200., 700.)),
         width @ ("440" | "1000") => {
             config.width = width.parse()?;
