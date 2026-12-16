@@ -6,7 +6,7 @@
   <a href="https://github.com/Gldywn/gatekeeper/releases"><img src="https://img.shields.io/github/v/release/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=Release" alt="Latest release"></a>
   <a href="https://github.com/Gldywn/gatekeeper/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Gldywn/gatekeeper/ci.yml?branch=main&event=push&style=flat-square&labelColor=1c1e22&label=CI" alt="CI status on main"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=License" alt="MIT license"></a>
-  <a href="https://www.npmjs.com/package/@gldywn/gatekeeper-mcp-server"><img src="https://img.shields.io/badge/MCP_server-npm-e8b94a?style=flat-square&labelColor=1c1e22" alt="MCP server on npm"></a>
+  <a href="https://www.npmjs.com/package/@gldywn/gatekeeper-mcp-server"><img src="https://img.shields.io/badge/MCP_Server-npm-e8b94a?style=flat-square&labelColor=1c1e22" alt="MCP Server on npm"></a>
   <a href="https://glama.ai/mcp/servers/Gldywn/gatekeeper"><img src="https://glama.ai/mcp/servers/Gldywn/gatekeeper/badges/score.svg" alt="Gatekeeper score on Glama"></a>
 </p>
 
