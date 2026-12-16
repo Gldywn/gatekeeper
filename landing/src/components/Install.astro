@@ -54,6 +54,7 @@ const cmd = "npx skills add Gldywn/gatekeeper";
         .then(() => {
           b.dataset.done = "";
           setTimeout(() => delete b.dataset.done, 1600);
+          document.dispatchEvent(new Event("install-copied"));
         })
         .catch(() => {});
     });
