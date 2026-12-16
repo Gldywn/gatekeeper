@@ -1,0 +1,99 @@
+name: macOS
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ci-macos.yml
+      - .npmrc
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - packages/app/**
+      - packages/shared/**
+      # The app imports the plugin's styles, assets and rendering code.
+      - packages/plugin/package.json
+      - packages/plugin/tsconfig.json
+      - packages/plugin/src/**
+      # Tauri reads icons from outside the app and bundles the app-only service.
+      - landing/public/apple-touch-icon-256.png
+      - packages/server/notifier/Gatekeeper.icns
+      - packages/server/package.json
+      - packages/server/tsconfig.json
+      - packages/server/src/**
+      - packages/server/app-only/**
+      - packages/executor/package.json
+      - packages/executor/tsconfig.json
+      - packages/executor/src/contract.ts
+      - packages/executor/src/fake-peer.ts
+      - "!packages/**/*.md"
+      # Only these Vitest suites run on macOS, along with the native adapter.
+      - "!packages/**/*.test.ts"
+      - packages/executor/src/native*.ts
+      - packages/server/test/beekeeper.test.ts
+      - packages/server/app-only/transports.test.ts
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @gatekeeper/app exec tauri build --bundles app -- --locked
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+      - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
+      - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib relay_setup_and_relaunch -- --ignored
+      - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
+      - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts
+        env:
+          GATEKEEPER_TEST_NATIVE: "1"
+      - run: codesign --verify --strict --verbose=2 packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app
+
+  relay:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check out the v1.2.0 plugin client
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: cdfadc0f17c6e936cc49ac7d076685569462e7b0
+          path: .scratch/plugin-v1.2.0
+          sparse-checkout: |
+            packages/plugin/src/net/broker.ts
+            packages/plugin/src/sql/auto.ts
+            packages/plugin/src/version.ts
+          sparse-checkout-cone-mode: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@gldywn/gatekeeper-mcp-server" test test/beekeeper.test.ts
+        env:
+          GATEKEEPER_TEST_PLUGIN_1_2: "1"
+      - run: |
+          xcode-select -p
+          pnpm --filter @gldywn/gatekeeper-mcp-server test app-only/transports.test.ts
