@@ -15,11 +15,14 @@ component that executes SQL. `packages/shared` holds the wire types and the desi
 connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
 
-The Beekeeper plugin route is frozen. The plugin and the npm MCP server keep their current
-behaviour on every platform they run on today, including one server per agent and the
-current pairing, update and process model. Fix what breaks. Build no new infrastructure
-for this route. Features that need the standalone app belong only in the app and stay
-unavailable in the plugin. Any change to the plugin route beyond a fix needs the owner's
+The Beekeeper plugin route is frozen. 1.3.0 is the last feature release for the Beekeeper
+Studio plugin and the npm MCP server. After that, ship only fixes in 1.3.x. Fix security
+issues and anything a Beekeeper Studio change breaks. Keep the current behaviour on every
+platform they run on today, including one server per agent and the current pairing, update
+and process model. Build no new infrastructure for this route. Features that need the
+standalone app belong only in the app and stay unavailable in the plugin. Improvements to
+code the app shares with the plugin may reach the plugin if they need no plugin-only work
+and add no constraints to the app. Any other change to the plugin route needs the owner's
 approval.
 
 Read before changing:
