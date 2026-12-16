@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.3.1](https://github.com/Gldywn/gatekeeper/compare/v1.3.0...v1.3.1) (2026-12-16)
+
+
+### Features
+
+* **app:** connect PostgreSQL and agents in the unpublished Mac app ([#170](https://github.com/Gldywn/gatekeeper/issues/170)) ([1f17a55](https://github.com/Gldywn/gatekeeper/commit/1f17a5540de9934fed103341beef7bf6a58d8c8a))
+
+
+### Bug Fixes
+
+* **plugin:** open the next waiting request when execution starts ([#174](https://github.com/Gldywn/gatekeeper/issues/174)) ([59e767d](https://github.com/Gldywn/gatekeeper/commit/59e767d9c103adfba41ecd831bfbf48325e47cb4))
+* **plugin:** soften panel text and quiet the version indicator ([#172](https://github.com/Gldywn/gatekeeper/issues/172)) ([2595e91](https://github.com/Gldywn/gatekeeper/commit/2595e9173097bbbf9440422044854b26b9aaebed))
+
+
+### Miscellaneous Chores
+
+* release 1.3.1 ([#175](https://github.com/Gldywn/gatekeeper/issues/175)) ([fb5181f](https://github.com/Gldywn/gatekeeper/commit/fb5181f2ae9c0f66eab5b9c2d4b09a49a49d92f1))
+
 ## [1.3.0](https://github.com/Gldywn/gatekeeper/compare/v1.2.0...v1.3.0) (2026-12-16)
 
 
