@@ -1,4 +1,4 @@
-<svg version="1.1" xmlns="http://www.w3.org/2000/svg" style="display: block;" viewBox="0 0 2048 1170" width="1344" height="768" preserveAspectRatio="none">
+<svg role="presentation" version="1.1" xmlns="http://www.w3.org/2000/svg" style="display: block;" viewBox="0 0 2048 1170" width="1344" height="768" preserveAspectRatio="none">
 <defs>
 	<linearGradient id="Gradient1" gradientUnits="userSpaceOnUse" x1="1765.7" y1="206.547" x2="1634.23" y2="215.458">
 		<stop class="stop0" offset="0" stop-opacity="1" stop-color="rgb(167,153,119)"/>
