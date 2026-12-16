@@ -34,7 +34,7 @@ You review every query by default, or just the ones Auto mode leaves for you. Ga
 
 Here, the query would return email addresses and contract values. You can approve it, reject it or ask the agent to return just a count.
 
-**Writes always need your approval.** To void two duplicate invoices, you first enable **Write** mode and then approve that specific `UPDATE`. Even a `SELECT` can call a function that changes data, so [limit the database role’s permissions](SECURITY.md#read-mode-is-not-a-zero-side-effect-guarantee).
+**Writes always need your approval.** On Beekeeper Studio 6.2 and later, first clear **Read-Only** for Gatekeeper in **Tools > Manage Plugins**. To void two duplicate invoices, you enable **Write** mode and then approve that specific `UPDATE`. Even a `SELECT` can call a function that changes data, so [limit the database role’s permissions](SECURITY.md#read-mode-is-not-a-zero-side-effect-guarantee).
 
 ## Getting started
 
