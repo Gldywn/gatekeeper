@@ -42,7 +42,11 @@ export async function captureLoader(region = document.body) {
 
 export async function prove() {
   const { invoke } = window.__TAURI__.core;
-  if ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
+  const wide = innerWidth === 1900 && innerHeight === 960;
+  if (
+    !wide &&
+    ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
+  )
     throw Error("geometry");
   if (
     document.body.inert ||

@@ -115,8 +115,8 @@ Inside prose, things are named in their own style:
 
 ## Shell and context
 
-The shell (`.gk`) fills the tab's height, capped at 1440px wide, in three rows: the top (the
-header, then the agents strip), the Inbox, the status line. Only the Inbox panes scroll.
+The shell (`.gk`) fills the available width and height. Its three rows hold the header and
+agents strip, the Inbox and the status line. Only the Inbox panes scroll.
 
 - **Header**: the connection chip (database glyph, connection name, dialect, database; the
   database spelled out whenever it is known, never invented; no schema, since a proposal can
@@ -175,7 +175,8 @@ header, then the agents strip), the Inbox, the status line. Only the Inbox panes
 - **Agents strip**: one line of chips (presence dot, tool icon, project, active or idle). No
   count of what waits: the Queue owns that. Chips that do not fit fold into "+N more", whose
   popover shows the same facts; the session task shows on hover in both.
-- **Inbox**: the list pane and the open item side by side. The list has two tabs, Queue
+- **Inbox**: the list pane and the open item side by side. The list grows to 380px and the
+  detail takes the remaining width. The list has two tabs, Queue
   (Pending approval, then Recently resolved) and Audit Trail, each with its own selection.
   Recently resolved is the newest end of the Audit Trail's own history, the same decisions
   however many tabs or sessions made them, not a list kept by this tab. A
@@ -424,7 +425,7 @@ Back or Escape returns to Settings with the focus on the evaluator line. A redra
 waits for the focus to land, and a later key update touches only the key's own controls.
 
 **Enlarged rows.** Enlarge moves the decided request's own result bar and grid into a dialog
-over the whole tab, past the shell's width cap: the grid keeps its sort, page, page size and
+over the whole tab. The grid keeps its sort, page, page size and
 column order both ways, uses the height left under its bar up to its last row, and refits its
 column widths to the room; its scroll may start again at the top. The head names the request
 as its fold does, then the Queue's own label and amber count while something waits (the tab is
