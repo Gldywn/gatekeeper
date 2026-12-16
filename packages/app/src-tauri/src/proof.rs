@@ -50,7 +50,7 @@ pub fn setup(
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(40));
+        std::thread::sleep(Duration::from_secs(75));
         handle.exit(1);
     });
     Ok(path)
@@ -104,6 +104,15 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "41"
     } else if body == &serde_json::json!({"action":"captureContext"}) {
         "context"
+    } else if let Some(
+        id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
+        | "39" | "TLS"),
+    ) = body["action"]
+        .as_str()
+        .and_then(|action| action.strip_prefix("capture"))
+        && body == &serde_json::json!({"action":format!("capture{id}")})
+    {
+        id
     } else if let Some(frame) = body["frame"].as_u64().filter(|n| *n < 128)
         && body == &serde_json::json!({"action":"captureLoader","frame":frame})
     {

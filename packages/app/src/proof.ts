@@ -1,11 +1,8 @@
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
-import { botIcon, checkIcon, dbCylinderIcon, terminalIcon } from "../../plugin/src/icons";
 import { mountResultGrid } from "../../plugin/src/render/grid";
-import { connTag, stepsHtml } from "../../plugin/src/render/inbox";
 import { capResult } from "../../plugin/src/result";
 import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
-import { cells } from "./rail";
 import { revealTogether } from "./readiness";
 
 export async function captureLoader(region = document.body) {
@@ -41,39 +38,6 @@ export async function captureLoader(region = document.body) {
       launch ? { action: "captureLoader", frame } : { action: "captureContext" },
     );
   }
-}
-
-function sampleConnection() {
-  document.querySelector(".bar-right")!.insertAdjacentHTML(
-    "beforebegin",
-    `<span class="conn-chip">
-      <span class="chip-db">${dbCylinderIcon}</span><span class="chip-name">Billing</span>
-      <span class="chip-path">ledger</span></span>
-      <span class="agent-link" data-state="connected"><span class="ag-ico">${botIcon}</span></span>`,
-  );
-  const help = stepsHtml(
-    "Nothing to review yet",
-    [
-      [
-        botIcon,
-        "An agent proposes SQL",
-        "through the Gatekeeper MCP server it is configured with.",
-      ],
-      [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
-      [
-        terminalIcon,
-        "It runs once approved",
-        `on ${connTag("Billing")} and the result goes back to the agent.`,
-      ],
-    ],
-    '<span class="em-agents"><span class="em-dot"></span>No agent connected</span>',
-  );
-  document
-    .querySelector(".inbox-panes")!
-    .insertAdjacentHTML(
-      "beforeend",
-      `<section class="pane pane-detail"><div class="pane-body"><div class="pane-empty-host">${help}</div></div></section>`,
-    );
 }
 
 export async function prove() {
@@ -150,14 +114,112 @@ export async function prove() {
   await snapshot("captureEmpty");
   document.querySelector<HTMLButtonElement>(".add button")!.click();
   if (
-    !document.querySelector(".sheet .btn:disabled") ||
+    !document.querySelector(".sheet .btn:enabled") ||
     document.activeElement !== document.querySelector(".sheet .plain")
   )
     throw Error("reopen");
-  document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
-  const add = document.querySelector<HTMLButtonElement>(".add button")!;
+  const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
+    document.querySelector<T>(selector)!;
+  const set = (key: string, value: string) => {
+    const input = get<HTMLInputElement>(`[name="${key}"]`);
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  async function click(selector: string, ready: string) {
+    get(selector).click();
+    for (let i = 0; i < 200; ++i) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (document.querySelector(ready) && !document.querySelector("[inert]")) return;
+    }
+    await fail("snapshot");
+  }
+  get(".sheet .btn").click();
+  await snapshot("capture03");
+  const canary = crypto.randomUUID();
+  set(
+    "url",
+    `postgres://analyst:${canary}@db.example.com/ledger?options=${canary}&sslcert=${canary}`,
+  );
+  await click(".import", ".saved");
+  if (document.body.innerHTML.includes(canary)) return fail("snapshot");
+  await snapshot("capture36");
+  get(".cancel").click();
+  get(".add button").click();
+  get(".sheet .btn").click();
+  set("url", `postgres://analyst:${canary}@db.example.com/ledger`);
+  await click(".import", ".saved");
+  await snapshot("capture04");
+  set("name", "Billing");
+  const mode = get<HTMLSelectElement>("select");
+  mode.value = "disable";
+  mode.dispatchEvent(new Event("input", { bubbles: true }));
+  await snapshot("captureTLS");
+  mode.value = "verify-full";
+  mode.dispatchEvent(new Event("input", { bubbles: true }));
+  const ca = get<HTMLInputElement>('[type="file"]');
+  const data = new DataTransfer();
+  data.items.add(new File([canary], "root.pem"));
+  ca.files = data.files;
+  ca.dispatchEvent(new Event("change"));
+  for (const [id, role, readOnly] of [
+    ["05", true, true],
+    ["05a", false, true],
+    ["05b", true, false],
+    ["05c", false, false],
+  ] as const) {
+    set("role", role ? "report_reader" : "");
+    if (get<HTMLInputElement>(".switch").checked !== readOnly) get(".switch").click();
+    await click(".test", ".testresult");
+    if (!!get(".testresult dd") !== role) return fail("snapshot");
+    await snapshot(`capture${id}`);
+  }
+  set("name", "Accounts");
+  set("role", "report_reader");
+  get(".switch").click();
+  await click(".btn", ".cell");
+  const id = get(".cell").dataset.profile;
+  get(".cell .plain").click();
+  set("name", "Billing");
+  await snapshot("capture32");
+  await click(".btn", ".cell");
+  if (get(".cell").dataset.profile !== id || get(".chip-name").textContent !== "Billing")
+    return fail("snapshot");
+  get(".cell .plain").click();
+  for (const [selector, screen] of [
+    [".forget", "34"],
+    [".remove", "35"],
+  ]) {
+    await click(selector, "dialog");
+    await snapshot(`capture${screen}`);
+    get("dialog button").click();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  get(".replace").click();
+  await snapshot("capture33");
+  set("password", canary.slice(0, 4));
+  await click(".btn", "dialog");
+  await snapshot("capture39");
+  get("dialog button").click();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  set("password", canary);
+  set("user", "unavailable");
+  await click(".test", ".failure");
+  await snapshot("capture37");
+  get(".cancel").click();
+  for (const name of ["Billing EU", "Billing US", "Orders EU", "Orders US"]) {
+    get(".add button").click();
+    get(".sheet .btn").click();
+    set("name", name);
+    set("host", "db.example.com");
+    set("user", "analyst");
+    set("database", "ledger");
+    await click(".btn", ".cell");
+  }
+  const marks = [...document.querySelectorAll(".mark")].map((el) => el.textContent);
+  if (marks.join() !== "B,BE,BU,OE,OU") return fail("snapshot");
+  await click(".select", ".select[aria-current]");
+  if (get(".chip-name").textContent !== "Billing") return fail("snapshot");
   const rail = document.querySelector("aside")!;
-  const list = rail.querySelector(".cells")!;
   const panel = document.querySelector<HTMLElement>(".gk")!;
   async function check(width: number) {
     const rect = panel.getBoundingClientRect();
@@ -167,23 +229,16 @@ export async function prove() {
     if (width === 76 && rail.matches(":hover")) return fail("pointer over rail");
     return fail(width === 76 ? "collapse" : "expand");
   }
-  add.blur();
-  list.innerHTML = cells([
-    { name: "Billing", selected: true, connected: true, pending: 1 },
-    { name: "Warehouse", connected: true, pending: 2 },
-    { name: "Sandbox", connected: true, pending: 1, write: true, auto: true },
-    { name: "Local" },
-  ]);
   await revealTogether(panel, async () => {
     if (innerWidth === 1200 && innerHeight === 800) await captureLoader(panel);
-    return sampleConnection;
+    return () => {};
   });
   await snapshot("captureRail");
   await check(76);
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 0.19;
   if (Number.parseFloat(getComputedStyle(rail).transitionDuration) !== duration)
     return fail("timing");
-  add.focus();
+  get(".select").focus();
   const escaped = new Promise<boolean>((resolve) => {
     setTimeout(() => resolve(false), 5000);
     document.addEventListener(
@@ -199,6 +254,5 @@ export async function prove() {
   const queue = document.querySelector<HTMLElement>("#queue")!;
   if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
     return fail("focus");
-  list.innerHTML = cells([{ name: "Billing", selected: true }]);
   await snapshot("capture41");
 }

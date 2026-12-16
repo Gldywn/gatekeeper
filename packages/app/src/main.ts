@@ -1,8 +1,11 @@
 import "../../plugin/src/style.css";
 import "./style.css";
+import "./profile.css";
 import { botIcon } from "../../plugin/src/icons";
 import { connection } from "./connection";
-import { queue } from "./queue";
+import { type Directory, editProfile, type Profile } from "./profile";
+import { queue, sidebar } from "./queue";
+import { cells } from "./rail";
 import { revealTogether } from "./readiness";
 
 declare global {
@@ -11,30 +14,68 @@ declare global {
   }
 }
 
-function mount(inbox: string) {
+function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   const title = document.querySelector("header")!;
+  let selected = profiles[0]?.profileId;
   function showQueue(focus = true) {
-    main.innerHTML = inbox;
+    main.innerHTML = `${sidebar}<div class="gk"></div>`;
+    const list = main.querySelector<HTMLElement>(".cells")!;
+    const panel = main.querySelector<HTMLElement>(".gk")!;
+    const current = profiles.find((p) => p.profileId === selected) ?? profiles[0];
+    selected = current?.profileId;
+    list.innerHTML = cells(profiles, selected);
+    panel.innerHTML = queue(version, current);
+    list.onclick = (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest("button");
+      const id = button?.closest<HTMLElement>(".cell")?.dataset.profile;
+      const profile = profiles.find((p) => p.profileId === id);
+      if (!button || !profile) return;
+      if (button.matches(".plain")) return edit(profile);
+      void revealTogether(panel, async () => {
+        const content = queue(version, profile);
+        return () => {
+          panel.innerHTML = content;
+          selected = profile.profileId;
+          list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+          button.setAttribute("aria-current", "true");
+        };
+      });
+    };
     title.insertAdjacentHTML(
       "beforeend",
       `<button class="plain" type="button" disabled>${botIcon}Agent setup</button>`,
     );
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
-    if (focus) add.focus();
+    if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
+  }
+  function edit(profile?: Profile) {
+    title.querySelector("button")?.remove();
+    editProfile(main, profile, (saved?: Directory) => {
+      if (saved) {
+        profiles = saved.profiles;
+        selected = saved.profileId ?? selected;
+      }
+      showQueue(!saved);
+    });
   }
   function showConnection(focus = false) {
     title.querySelector("button")?.remove();
     main.innerHTML = connection;
     const close = main.querySelector("button")!;
     close.onclick = (event) => showQueue(event.detail === 0);
+    main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
     if (focus) close.focus();
   }
-  showConnection();
+  if (profiles.length) showQueue(false);
+  else showConnection();
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
+    if (main.querySelector(".profile"))
+      return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();
     else if (main.querySelector("aside:focus-within"))
       main.querySelector<HTMLElement>("#queue")?.focus();
@@ -43,8 +84,9 @@ function mount(inbox: string) {
 
 async function start() {
   await revealTogether(document.body, async () => {
-    const [version] = await Promise.all([
+    const [version, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }),
+      window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
       Promise.allSettled([
         document.fonts.load('13px "Gatekeeper Geist"'),
         document.fonts.load('12px "Gatekeeper Geist Mono"'),
@@ -54,8 +96,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
-    const inbox = queue(version);
-    return () => mount(inbox);
+    return () => mount(version, profiles);
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }

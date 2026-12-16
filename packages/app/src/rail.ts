@@ -2,9 +2,9 @@ import { escapeName } from "../../plugin/src/html";
 import { pencilIcon } from "../../plugin/src/icons";
 import { autoIcon } from "../../plugin/src/render/auto";
 
-type Connection = {
+export type Connection = {
+  profileId: string;
   name: string;
-  selected?: boolean;
   connected?: boolean;
   pending?: number;
   write?: boolean;
@@ -16,31 +16,48 @@ function mark(name: string, names: string[]) {
   const peers = names.filter((other) => other !== name && other.startsWith(initial));
   if (peers.every((other) => other.startsWith(name))) return initial;
   const suffix = name.split(/[\s_-]+/).at(-1);
-  if (suffix && suffix.length <= 3 && !peers.some((peer) => peer.endsWith(suffix))) {
+  if (
+    suffix &&
+    suffix.length <= 3 &&
+    !names.some((peer) => peer !== name && peer.endsWith(suffix))
+  ) {
     return suffix.length === 1 ? initial + suffix : suffix;
   }
   const letters = Array.from(name);
-  const different = letters.find((letter, i) =>
-    peers.every((peer) => Array.from(peer)[i] !== letter),
+  const different = letters.find(
+    (letter, i) => letter.trim() && peers.every((peer) => Array.from(peer)[i] !== letter),
   );
   return initial + (different ?? letters.slice(-2).join(""));
 }
 
-export function cells(rows: Connection[]) {
-  const names = rows.map((row) => row.name.trim().toUpperCase());
+export function cells(rows: Connection[], selected?: string) {
+  const names = rows.map((row) => row.name.trim().toUpperCase().normalize());
+  const labels = names.map((name) => mark(name, names));
+  const reserved = new Set(labels);
+  const used = new Set<string>();
   return rows
-    .map(({ name, selected, connected, pending, write, auto }, i) => {
-      const label = mark(names[i], names);
+    .map(({ profileId, name, connected, pending, write, auto }, i) => {
+      let label = labels[i];
+      if (used.has(label)) {
+        const [initial] = names[i];
+        let n = 1;
+        do {
+          label = initial + (n++).toString(36).toUpperCase();
+        } while (reserved.has(label) || used.has(label));
+      }
+      used.add(label);
       const mode = write
         ? `<span class="write">${pencilIcon}<span>Write</span></span>`
         : "<span>Read-only</span>";
-      return `<div class="cell"${selected ? ' aria-current="true"' : ""}>
+      return `<div class="cell" data-profile="${escapeName(profileId)}">
+      <button class="select" type="button"${selected === profileId ? ' aria-current="true"' : ""}>
       <span class="mark" aria-hidden="true">${escapeName(label)}</span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
       <b id="name-${i}">${escapeName(name)}</b>
-      <div class="modes">${mode}${auto ? `<span class="auto">${autoIcon}<span>Auto mode</span></span>` : ""}</div>
-      <button class="plain" type="button" disabled aria-label="Edit connection" aria-describedby="name-${i}">${pencilIcon}</button>
+      <span class="modes">${mode}${auto ? `<span class="auto">${autoIcon}<span>Auto mode</span></span>` : ""}</span>
+      </button>
+      <button class="plain" type="button" aria-label="Edit connection" aria-describedby="name-${i}">${pencilIcon}</button>
     </div>`;
     })
     .join("");

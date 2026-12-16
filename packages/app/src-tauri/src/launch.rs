@@ -17,7 +17,7 @@ pub struct Owner {
 
 pub struct Launch {
     _directory: File,
-    installation_id: Uuid,
+    pub(crate) installation_id: Uuid,
     nonce: Uuid,
     current: Option<Owner>,
 }

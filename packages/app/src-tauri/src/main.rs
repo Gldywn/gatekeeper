@@ -1,4 +1,6 @@
 pub mod launch;
+mod postgres;
+mod profiles;
 #[cfg(feature = "proof")]
 mod proof;
 
@@ -24,7 +26,7 @@ fn local_request<'a>(
 }
 
 #[tauri::command(async)]
-fn shell(window: WebviewWindow, request: Request<'_>) -> Result<String, ()> {
+fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Value, ()> {
     let body = local_request(
         window.label(),
         window.url().map_err(|_| ())?.as_str(),
@@ -34,12 +36,20 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<String, ()> {
         // An occluded snapshot window may stop receiving animation frames.
         #[cfg(feature = "proof")]
         window.set_focus().map_err(|_| ())?;
-        return Ok(window.package_info().version.to_string());
+        return Ok(window.package_info().version.to_string().into());
     }
     #[cfg(feature = "proof")]
-    return proof::capture(window, body);
-    #[cfg(not(feature = "proof"))]
-    Err(())
+    if body["action"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("capture") || s == "proofFailed")
+    {
+        return proof::capture(window, body).map(Into::into);
+    }
+    let profiles = window.state::<std::sync::Mutex<profiles::Profiles>>();
+    profiles
+        .lock()
+        .map_err(|_| ())?
+        .handle(body, postgres::test)
 }
 
 #[test]
@@ -93,6 +103,9 @@ fn launch_fits_the_work_area_in_points() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-connection")) {
+        std::process::exit(if postgres::probe().is_ok() { 0 } else { 1 });
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![shell])
         .setup(|app| {
@@ -107,7 +120,12 @@ fn main() {
             }
             let root = setup(app, &mut config)?;
             match Launch::acquire(&root) {
-                Ok(launch) => app.manage(launch),
+                Ok(launch) => {
+                    let profiles = profiles::Profiles::open(&root, launch.installation_id)
+                        .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
+                    app.manage(std::sync::Mutex::new(profiles));
+                    app.manage(launch)
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::process::exit(0),
                 Err(e) => return Err(e.into()),
             };
