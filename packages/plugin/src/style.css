@@ -108,8 +108,6 @@ body {
    trap the fixed pop-ups it wraps (Settings, confirm, notice). */
 .gk {
   height: 100vh;
-  max-width: min(100%, 1440px);
-  margin-inline: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -5751,8 +5749,6 @@ p.auto-message[data-tone="busy"] {
   padding: 0;
   justify-content: center;
 }
-/* The rows enlarged over the whole tab, past the shell's width cap: the result bar, then the
-   grid in the rest of the height. */
 .results-overlay:not([hidden]) {
   display: flex;
 }
