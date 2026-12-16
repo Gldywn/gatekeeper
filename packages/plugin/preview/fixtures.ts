@@ -440,6 +440,10 @@ export function proposals(): Proposal[] {
     session: session(1),
   };
   const need = scenario.need;
+  if (need === "reads") {
+    list[2].sql = SQL.active;
+    list[2].intent = "active customers per week since August";
+  }
   if (need === "upsert") {
     list[0] = {
       ...list[0],

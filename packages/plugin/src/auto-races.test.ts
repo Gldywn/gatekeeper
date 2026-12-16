@@ -850,6 +850,7 @@ describe("shared manual/automatic execution authority", () => {
   });
   it("reserves synchronously so manual and automatic approval run only once", async () => {
     const { app, card } = harness();
+    const advance = vi.spyOn(app, "advanceQueue");
     const gate = deferred<Reserved>();
     app.broker.executing.mockReturnValue(gate.promise);
     const first = app.approve(card.id, false, evaluation());
@@ -858,6 +859,7 @@ describe("shared manual/automatic execution authority", () => {
     gate.resolve(reserved());
     await Promise.all([first, second]);
     expect(query).toHaveBeenCalledTimes(1);
+    expect(advance).not.toHaveBeenCalled();
   });
   it.each(["disable", "takeover", "schema", "lease", "sql", "policy", "model"])(
     "stops automatic execution if %s changes during the lease transition",
@@ -1293,6 +1295,7 @@ describe("Auto mode beside an armed mode", () => {
     expect(app.broker.evaluate).toHaveBeenCalledTimes(2);
     expect(app.broker.executing).toHaveBeenCalledTimes(2);
     expect(app.broker.executing.mock.calls[1][5]).toBe("read");
+    expect(app.renderQueue).not.toHaveBeenCalledWith();
   });
   // A person's UPDATE beside the harness read, with Write armed and no run confirm in the way.
   function personWrite(app: ReturnType<typeof harness>["app"], card: Card): Card {
@@ -1952,6 +1955,7 @@ describe("stopping a running query", () => {
     expect(card.run.stop.state).toBe("sent");
     app.tickRuns(card.run.stop.sentAt + 10_000);
     expect(card.run.stop.state).toBe("idle");
+    expect(app.renderQueue).toHaveBeenLastCalledWith(card.id);
     app.requestStop(card, "operator");
     await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
   });
