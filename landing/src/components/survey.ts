@@ -135,7 +135,7 @@ export function mountSurvey(panel: HTMLElement, send: typeof sendAnswers) {
     if (button.disabled || form.hidden || panel.hidden) return;
     if (finished()) return hide();
     const data = new FormData(form);
-    const keyboard = button.matches(":focus-visible");
+    const keyboard = form.querySelector(":focus-visible");
     error.textContent = "";
     button.disabled = true;
     button.textContent = "Sending…";

@@ -110,20 +110,31 @@ test("only choices travel from the form into separate private answer files", asy
 
 function visit(t, storage, hash = "") {
   const element = (props = {}) => Object.assign(new EventTarget(), props);
-  const button = element({ disabled: true, matches: () => true });
-  const close = element({ focus: t.mock.fn() });
+  const button = element({ disabled: true });
+  const choice = element();
+  const close = element({
+    focus: t.mock.fn(() => {
+      document.activeElement = close;
+    }),
+  });
   const thanks = element({ classList: { remove: t.mock.fn() }, querySelector: () => thanks });
   const error = element();
   const toggle = element({ setAttribute() {}, focus() {} });
   const form = element({
-    querySelector: (selector) => ({ button, p: error, ":checked": true })[selector],
+    querySelector: (selector) =>
+      ({
+        button,
+        p: error,
+        ":checked": choice,
+        ":focus-visible": document.activeElement === choice ? choice : null,
+      })[selector],
     querySelectorAll: () => [],
     reset() {},
-    contains: () => false,
+    contains: (target) => target === choice || target === button,
   });
   const panel = element({
     hidden: true,
-    contains: () => false,
+    contains: (target) => target === close || form.contains(target),
     querySelector: (selector) =>
       ({ ".summary": toggle, ".close": close, form, ".thanks": thanks })[selector],
     getBoundingClientRect: () => ({ top: 500 }),
@@ -136,6 +147,8 @@ function visit(t, storage, hash = "") {
   globalThis.window = element({ setTimeout: t.mock.fn() });
   globalThis.location = { hash };
   globalThis.document = element({
+    body: element(),
+    activeElement: choice,
     documentElement: { style: { removeProperty() {} } },
     getElementById: (id) => (id === "mac-waitlist" ? control : null),
     querySelector: () => control,
@@ -220,6 +233,7 @@ test("a failed answer can be retried and only success persists", async (t) => {
   assert.equal(send.mock.callCount(), 2);
   assert.equal(thanks.textContent, "Thanks for your answers.");
   assert.equal(close.focus.mock.callCount(), 1);
+  assert.equal(document.activeElement, close);
   assert.deepEqual([...storage.values()], ["1"]);
   assert.equal(visit(t, storage, "#survey").panel.hidden, true);
   assert.equal(visit(t, storage).panel.hidden, true);
