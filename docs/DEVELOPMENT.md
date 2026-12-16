@@ -53,7 +53,7 @@ available work area and actual window bounds.
 It verifies IPC, script blocking, the PostgreSQL parser, a result grid and
 the sidebar overlay. It saves WKWebView snapshots in the test directory
 and exits. The profile forms use private test storage and simulated connection
-outcomes. They never access Keychain or a database. Synthetic clients exercise
+outcomes by default. They never access Keychain. Synthetic clients exercise
 the bundled relay and local service. Only the debug proof build captures and
 answers its own AppKit alerts. At 1200 × 800 the test
 also holds startup open, samples the loading animation every 50 ms for a
@@ -61,6 +61,14 @@ full cycle and captures the indicator over the panel. Reduced motion gives
 one still per indicator. Keep the pointer outside the sidebar and the window
 active during the focus check. A failed rail check prints its name before
 the app exits. The capture feature refuses release builds.
+
+For the read proof, run a disposable loopback PostgreSQL instance with a
+synthetic `gatekeeper_test` login and database. Set `GATEKEEPER_TEST_PG_PORT`
+only for the proof process. It saves a test profile in isolated storage,
+approves one proposal and checks the relay result. Use the same port as
+`GATEKEEPER_DISPOSABLE_PG_PORT` for the executor's `native-read.test.ts`
+to verify the explicit role and server-side rejection of a misclassified
+write and a second statement. Build the `conformance` example first.
 
 ## Commands
 

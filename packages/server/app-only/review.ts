@@ -1,0 +1,200 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { classifyPg } from "../../plugin/src/sql/pg/classify.js";
+import { LEASE_MS } from "../src/config.js";
+import type { StoreContext } from "../src/store/db.js";
+import { markExecuting, requireLease, resolve, withdrawExecution } from "../src/store/requests.js";
+import { invalidate, profileScope } from "./queue.js";
+
+const lease = z
+  .object({
+    requestId: z.string(),
+    leaseId: z.string(),
+    attemptId: z.string().nullable(),
+  })
+  .strict();
+const binding = lease.omit({ attemptId: true }).extend({
+  sql: z.string().max(100_000),
+  profileId: z.string(),
+  destinationRevision: z.string(),
+  registrationId: z.string().uuid(),
+  generation: z.string().uuid(),
+  source: z.literal("human"),
+});
+const attempt = binding.extend({ attemptId: z.string(), access: z.literal("read") });
+const result = z
+  .object({
+    status: z.literal("approved"),
+    rows: z.array(z.array(z.string().nullable())).max(10000),
+    fields: z
+      .array(z.object({ name: z.string(), typeOid: z.number().int().nonnegative() }).strict())
+      .max(1664),
+    truncated: z.boolean(),
+    rowCount: z.number().int().nonnegative().nullable(),
+  })
+  .strict();
+export const maintain = z
+  .object({ command: z.literal("maintain"), leases: z.array(lease).max(256) })
+  .strict();
+export const review = z
+  .object({
+    command: z.literal("review"),
+    action: z.discriminatedUnion("kind", [
+      binding.extend({ kind: z.literal("approve") }),
+      binding.extend({ kind: z.literal("reject"), reason: z.string().max(2000).optional() }),
+      attempt.extend({ kind: z.literal("dispatch") }),
+      attempt.extend({ kind: z.literal("withdraw") }),
+      attempt.extend({
+        kind: z.literal("resolve"),
+        outcome: z.union([
+          result,
+          z.object({ status: z.literal("failed"), error: z.string().max(200) }).strict(),
+        ]),
+      }),
+    ]),
+  })
+  .strict();
+
+// Only an acknowledged handoff may outlive proposal expiry. A stale host must
+// never extend another attempt, even under a lease returned by withdrawal.
+export function maintainLeases(
+  ctx: StoreContext,
+  child: string,
+  leases: z.infer<typeof maintain>["leases"],
+) {
+  const now = ctx.now();
+  const renew = ctx.db.prepare(`UPDATE requests SET lease_expires_at =
+    MAX(lease_expires_at, CASE WHEN state='executing' AND json_extract(policy_json,'$.handedOff') = 1
+    THEN @until ELSE MIN(expires_at,@until) END)
+    WHERE id=@requestId AND plugin_id=@child AND lease_id=@leaseId AND lease_expires_at>@now
+    AND attempt_id IS @attemptId AND state IN ('leased','executing')
+    RETURNING lease_expires_at AS deadline`);
+  return leases.map(
+    (entry) =>
+      (
+        renew.get({ ...entry, child, now, until: now + LEASE_MS }) as
+          | { deadline: number }
+          | undefined
+      )?.deadline ?? null,
+  );
+}
+
+export function decideReview(
+  ctx: StoreContext,
+  child: string,
+  parser: boolean,
+  action: z.infer<typeof review>["action"],
+) {
+  const {
+    requestId: id,
+    leaseId,
+    sql,
+    registrationId,
+    generation,
+    profileId,
+    destinationRevision,
+    source,
+  } = action;
+  const row = requireLease(ctx, id, leaseId);
+  const fingerprint = (attemptId: string) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify([
+          child,
+          id,
+          leaseId,
+          attemptId,
+          registrationId,
+          generation,
+          profileId,
+          destinationRevision,
+          sql,
+          source,
+          "read",
+        ]),
+      )
+      .digest("hex");
+  const handedOff = (row.policy as { handedOff?: boolean } | null)?.handedOff === true;
+  const live = ctx.db
+    .prepare(`SELECT 1 FROM current_targets WHERE request_id=? AND allowed`)
+    .get(id);
+  if (
+    row.pluginId !== child ||
+    row.sql !== sql ||
+    row.connection !== profileScope(action) ||
+    !ctx.db
+      .prepare(
+        `SELECT 1 FROM request_targets WHERE request_id=? AND registration_id=? AND generation=? AND profile_id=? AND destination_revision=?`,
+      )
+      .get(id, registrationId, generation, profileId, destinationRevision) ||
+    !row.leaseExpiresAt ||
+    row.leaseExpiresAt <= ctx.now()
+  )
+    throw Error();
+  if (action.kind === "approve" || action.kind === "reject") {
+    if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
+    if (action.kind === "reject") {
+      resolve(ctx, id, leaseId, {
+        status: "rejected",
+        reason: action.reason,
+        reasonTyped: !!action.reason,
+        declinedBy: source,
+      });
+      return {};
+    }
+    const verdict = parser && classifyPg(row.sql);
+    if (
+      !verdict ||
+      verdict.blocked ||
+      verdict.class !== "read" ||
+      row.leaseExpiresAt <= ctx.now() ||
+      row.expiresAt <= ctx.now()
+    )
+      throw Error();
+    const { attemptId } = markExecuting(ctx, id, leaseId, { source });
+    ctx.db
+      .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?) WHERE id=?")
+      .run(fingerprint(attemptId), id);
+    const { kind: _, ...bound } = action;
+    return {
+      bound: { ...bound, attemptId, access: verdict.class },
+      deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
+    };
+  }
+  if (
+    row.state !== "executing" ||
+    row.attemptId !== action.attemptId ||
+    (row.policy as { reservation?: string })?.reservation !== fingerprint(action.attemptId) ||
+    (row.policy as { approval?: { source: string } })?.approval?.source !== source
+  )
+    throw Error();
+  if (action.kind === "dispatch") {
+    if (!live || handedOff || row.expiresAt <= ctx.now()) throw Error();
+    ctx.db
+      .prepare(
+        "UPDATE requests SET policy_json=json_set(policy_json,'$.handedOff',json('true')) WHERE id=?",
+      )
+      .run(id);
+    return { attemptId: action.attemptId, deadline: Math.min(row.leaseExpiresAt, row.expiresAt) };
+  }
+  if (action.kind === "withdraw") {
+    if (handedOff) throw Error();
+    withdrawExecution(ctx, id, leaseId);
+    if (!live) invalidate(ctx, "withdraw");
+    return {};
+  }
+  const { outcome } = action;
+  if (outcome.status === "approved") {
+    if (
+      !handedOff ||
+      Buffer.byteLength(JSON.stringify(outcome)) > 8 * 1024 * 1024 ||
+      outcome.rows.some((r) => r.length !== outcome.fields.length) ||
+      (outcome.truncated
+        ? outcome.rowCount !== null && outcome.rowCount <= outcome.rows.length
+        : outcome.rowCount !== outcome.rows.length)
+    )
+      throw Error();
+  }
+  resolve(ctx, id, leaseId, outcome);
+  return {};
+}

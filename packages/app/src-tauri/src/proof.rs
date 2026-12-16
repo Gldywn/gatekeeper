@@ -14,6 +14,20 @@ struct Run {
     requested: tauri::LogicalSize<f64>,
 }
 
+pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
+    let Ok(value) = env::var("GATEKEEPER_TEST_PG_PORT") else {
+        return Ok(());
+    };
+    let port = value.parse::<u16>().map_err(|_| ())?;
+    if port < 10240 || port == 54329 {
+        return Err(());
+    }
+    host.lock().map_err(|_|())?.handle(&serde_json::json!({"action":"save","fields":{
+      "name":"Billing","host":"127.0.0.1","port":port,"database":"gatekeeper_test","user":"gatekeeper_test","role":"pg_read_all_data","tls":"disable"
+    },"password":uuid::Uuid::new_v4().to_string(),"confirmed":true,"readOnly":true}))?;
+    Ok(())
+}
+
 pub fn setup(
     app: &App,
     config: &mut tauri::utils::config::WindowConfig,
@@ -34,6 +48,12 @@ pub fn setup(
         width @ ("440" | "1000") => {
             config.width = width.parse()?;
             config.height = 760.;
+            config.resizable = false;
+            if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+                config.center = false;
+                config.x = Some(24.);
+                config.y = Some(48.);
+            }
         }
         _ => return Err("invalid width".into()),
     };
@@ -59,10 +79,23 @@ pub fn setup(
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    if body == &serde_json::json!({"action":"captureFocus"}) {
+        window.set_focus().map_err(|_| ())?;
+        return Ok(String::new());
+    }
+    if body == &serde_json::json!({"action":"captureRead"}) {
+        return Ok(if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+            "review"
+        } else {
+            ""
+        }
+        .into());
+    }
     // Keep diagnostics finite. Never forward arbitrary web content to the terminal.
     if let Some(
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
-        | "timing" | "escape" | "focus" | "snapshot"),
+        | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
+        | "draft" | "start" | "move" | "reject"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -71,8 +104,10 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         window.app_handle().exit(1);
         return Ok(String::new());
     }
-    if let Some(client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close")) =
-        body["sample"].as_str()
+    if let Some(
+        client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
+        | "verify" | "queue" | "decisions" | "finish"),
+    ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
         if sample(&window, client).is_err() {
@@ -122,7 +157,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if let Some(
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
-        | "43"),
+        | "43" | "09" | "10" | "11"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -138,6 +173,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         return Err(());
     };
     let (tx, rx) = mpsc::channel();
+    if matches!(name, "09" | "10" | "11") {
+        window.set_focus().map_err(|_| ())?;
+    }
     window
         .with_webview(move |view| {
             // Tauri supplies a WKWebView on the main thread. Copy the bitmap before the callback returns.
@@ -187,6 +225,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
             }
         }).map_err(|_| ())?;
     } else if name == "41" {
+        let _ = sample(&window, "close");
         window.close().map_err(|_| ())?;
     }
     Ok(String::new())
@@ -198,14 +237,104 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     use std::os::fd::AsRawFd;
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
-    if client == "close" {
+    if matches!(client, "close" | "finish") {
         for mut child in samples.drain(..) {
             child.stdin.take();
             let status = child.wait().map_err(|_| ())?;
             println!("sample pid={} closed={status}", child.id());
         }
+        if client == "finish" {
+            window.close().map_err(|_| ())?;
+        }
         return Ok(());
     }
+    if matches!(client, "verify" | "queue" | "decisions") {
+        let child = samples.last_mut().ok_or(())?;
+        let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
+        let input = child.stdin.as_mut().ok_or(())?;
+        let mut call = |id: i32, params: serde_json::Value| -> Result<serde_json::Value, ()> {
+            writeln!(
+                input,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params})
+            )
+            .map_err(|_| ())?;
+            let mut fd = libc::pollfd {
+                fd: out.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut fd, 1, 6500) } <= 0 {
+                return Err(());
+            }
+            let mut frame = String::new();
+            out.read_line(&mut frame).map_err(|_| ())?;
+            let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
+            serde_json::from_str(
+                response["result"]["content"][0]["text"]
+                    .as_str()
+                    .ok_or(())?,
+            )
+            .map_err(|_| ())
+        };
+        if client == "queue" {
+            let columns = (1..=90)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",\n");
+            for (id, sql) in [
+                (6, "SELECT CURRENT_USER, pg_sleep(2)".into()),
+                (7, format!("SELECT {columns}")),
+            ] {
+                let ticket = call(
+                    id,
+                    json!({"name":"submit_targeted_query","arguments":{
+                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                )?;
+                if ticket["requestId"].as_str().is_none() {
+                    return Err(());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            return Ok(());
+        }
+        if client == "decisions" {
+            let poll = call(8, json!({"name":"poll_results","arguments":{}}))?;
+            let tickets = poll["results"].as_array().ok_or(())?;
+            if tickets.len() != 3
+                || tickets.iter().filter(|t| t["state"] == "rejected").count() != 1
+            {
+                return Err(());
+            }
+            for (id, ticket) in tickets
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t["state"] == "approved")
+            {
+                let data = call(
+                    9 + id as i32,
+                    json!({"name":"get_query_result","arguments":{"request_id":ticket["requestId"]}}),
+                )?;
+                if data["terminal"]["rows"][0][0] == "pg_read_all_data" {
+                    println!("verified granted role, next selection and change request");
+                    return Ok(());
+                }
+            }
+            return Err(());
+        }
+        let poll = call(4, json!({"name":"poll_results","arguments":{}}))?;
+        let result = call(
+            5,
+            json!({"name":"get_query_result","arguments":{"request_id":poll["results"][0]["requestId"]}}),
+        )?;
+        if result["terminal"]["rows"] != json!([["1"]]) || result["terminal"]["rowCount"] != 1 {
+            return Err(());
+        }
+        println!("verified one approved read through relay");
+        return Ok(());
+    }
+    let read = client == "read";
+    let client = if read { "codex-cli" } else { client };
     let warehouse = client == "warehouse";
     let client = if warehouse { "codex-cli" } else { client };
     let mut child = window
@@ -258,13 +387,13 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         call(
             2,
             "tools/call",
-            json!({"name":"set_session_label","arguments":{"label":if warehouse{"Quarterly report"}else{"Invoice check"}}}),
+            json!({"name":"set_session_label","arguments":{"label":if read{"Connection test"}else if warehouse{"Quarterly report"}else{"Invoice check"}}}),
         )?;
         if client != "opencode" {
             call(
                 3,
                 "tools/call",
-                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":"SELECT 1"}}),
+                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":"SELECT 1","intent":"Test the connection"}}),
             )?;
         }
         Ok(())

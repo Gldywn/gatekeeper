@@ -45,6 +45,11 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
+    if body["action"] == "review"
+        && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
+    {
+        return Err(());
+    }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
         let mut host = host.lock().map_err(|_| ())?;
@@ -104,6 +109,13 @@ fn launch_fits_the_work_area_in_points() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read")) {
+        std::process::exit(if postgres::read::from_host().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-connection")) {
         std::process::exit(if postgres::probe().is_ok() { 0 } else { 1 });
     }
@@ -130,6 +142,9 @@ fn main() {
                         Host::start(root, launch, profiles, relay, entry)
                             .map_err(|_| std::io::Error::other("service unavailable"))?,
                     ));
+                    #[cfg(feature = "proof")]
+                    proof::seed(&host)
+                        .map_err(|_| std::io::Error::other("invalid proof settings"))?;
                     Host::supervise(&host);
                     app.manage(host)
                 }

@@ -4,12 +4,14 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import { BROKER_HOST, LEASE_MS } from "../src/config.js";
-import { queueTransaction, type StoreContext } from "../src/store/db.js";
+import { listActivity } from "../src/store/audit.js";
+import { digest, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { settleQueue } from "../src/store/requests.js";
 import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { lines } from "./private.js";
-import { claim, decide, listGrants, setProfiles } from "./queue.js";
+import { claim, decide, listGrants, profileScope, setProfiles } from "./queue.js";
+import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 
 const registrationId = z.string().uuid().toLowerCase();
@@ -35,6 +37,15 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("claim"), ...destination }).strict(),
+  maintain,
+  review,
+  z
+    .object({
+      command: z.literal("history"),
+      ...destination,
+      before: z.object({ decidedAt: z.number().int(), id: z.string() }).strict().optional(),
+    })
+    .strict(),
   z.object({ command: z.literal("register"), channel: z.enum(["https", "relay"]) }).strict(),
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("roster") }).strict(),
@@ -49,7 +60,13 @@ export function operations(https = false) {
     .filter((name) => https || name !== "setIdentity");
 }
 
-export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, https: boolean) {
+export function nativeHost(
+  ctx: StoreContext,
+  control: Duplex,
+  launch: Launch,
+  https: boolean,
+  parser: boolean,
+) {
   const identity = owner.parse(launch);
   const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
@@ -102,7 +119,9 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, h
       return result;
     });
   }
-  return { ctx, identity, parse, ready, attach, heartbeat, update };
+  // A reattach on the same stream must not adopt a reservation from before sleep.
+  const reviewer = () => digest(JSON.stringify([identity, ownerLease]));
+  return { ctx, identity, parse, ready, attach, heartbeat, update, parser, reviewer };
 }
 
 export async function serveAdmin(
@@ -130,7 +149,30 @@ export async function serveAdmin(
       case "decide":
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
-        return host.update(() => claim(ctx, identity.childGeneration, input));
+        return host.update(() => claim(ctx, host.reviewer(), input));
+      case "history": {
+        const scope = profileScope(input);
+        if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+        const entries = listActivity(ctx, scope, 21, input.before);
+        let remaining = 1024 * 1024 - 256;
+        const page = [];
+        for (const entry of entries.slice(0, 20)) {
+          if (
+            !ctx.db
+              .prepare("SELECT 1 FROM requests WHERE id=? AND connection=?")
+              .get(entry.id, scope)
+          )
+            throw Error();
+          remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1;
+          if (remaining < 0) break;
+          page.push(entry);
+        }
+        return { page, more: entries.length > page.length };
+      }
+      case "maintain":
+        return host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
+      case "review":
+        return host.update(() => decideReview(ctx, host.reviewer(), host.parser, input.action));
       case "register":
         return accesses.register(input.channel);
       case "list":
@@ -172,7 +214,7 @@ export async function serveAdmin(
   const closed = new AbortController();
   control.once("close", () => closed.abort());
   try {
-    for await (const line of lines(control)) {
+    for await (const line of lines(control, 10 * 1024 * 1024)) {
       if (!control.writable) break;
       let reply: unknown;
       try {

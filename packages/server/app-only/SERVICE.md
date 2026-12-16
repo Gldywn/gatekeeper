@@ -63,7 +63,7 @@ Approved rows are available for up to ten minutes, including on retries.
 ## Native control
 
 Only the inherited stream accepts commands. The native peer is in-process in
-tests. Send one JSON object per line (up to 1 MiB) with `owner`, `input` and
+tests. Send one JSON object per line (up to 10 MiB) with `owner`, `input` and
 `ownerLease` (omit the lease only for the initial `attach`). Each
 `owner` must match `launch` exactly. Read one reply per line, in order. A
 rejected command returns `null`. An oversized line closes the channel.
@@ -100,7 +100,15 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
-| `claim` | `profileId`, `destinationRevision` | `requestId`, `leaseId`, `leaseExpiresAt`, `generation` or `null` |
+| `claim` | `profileId`, `destinationRevision` | Proposal, registration, generation, lease and deadline or `null` |
+| `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |
+| `review` | Bound `action` | Reservation, dispatch deadline, acknowledgment or `null` |
+| `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
+
+The service checks the original SQL, live grant and explicit human decision
+inside the reservation transaction. Keep the returned binding intact through
+dispatch and resolution. A withdrawal is possible only before dispatch.
+An interrupted dispatched attempt expires as `execution_unknown`. Never replay it.
 
 Roster entries come from a live session's authenticated registration. Version
 and label are display data. A closed or idle session disappears without

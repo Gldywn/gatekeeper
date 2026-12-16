@@ -5,6 +5,7 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
+import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import * as config from "../src/config.js";
 import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { sweep } from "../src/store/requests.js";
@@ -99,6 +100,7 @@ export async function startAppService(options: {
   control: Duplex;
   testHttps?: typeof listenHttp;
   launch: Launch;
+  grammar?: Uint8Array;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
@@ -201,7 +203,8 @@ export async function startAppService(options: {
       return registry;
     });
 
-    const host = nativeHost(store, control, options.launch, !!options.testHttps);
+    const parser = await loadPgParser(options.grammar);
+    const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
     app = appSessions(store, version, host.ready);
     const { sessions, resume } = app;
     // HTTPS authenticates each request and can refresh its proof without reconnecting.

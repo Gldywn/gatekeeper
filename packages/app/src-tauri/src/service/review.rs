@@ -1,0 +1,376 @@
+use super::*;
+use crate::executor::{Executor, Handoff, now};
+use std::io;
+use std::sync::{
+    Weak,
+    mpsc::{self, Receiver},
+};
+
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct Reviews {
+    pub host: Weak<Mutex<Host>>,
+    executor: Executor,
+    cards: BTreeMap<Uuid, Card>,
+    next: Option<Instant>,
+    last: Option<(Uuid, Uuid, String, Value)>,
+}
+
+struct Card {
+    profile: Uuid,
+    revision: Uuid,
+    owner: Uuid,
+    deadline: u64,
+    bound: Value,
+    view: Value,
+    result: Option<Receiver<Value>>,
+    stop: Option<Receiver<Value>>,
+}
+
+impl Reviews {
+    pub fn reset(&mut self) {
+        self.cards.clear();
+        self.executor = Executor::default();
+    }
+
+    pub fn snapshot(&self) -> Vec<&Value> {
+        self.cards.values().map(|card| &card.view).collect()
+    }
+}
+
+fn capped(mut result: Value) -> Result<Value, ()> {
+    if result["ok"] != true {
+        let uncertain = result["dispatched"] == true
+            && (result["kind"] == "connection" || result["code"].is_null());
+        let error = if uncertain {
+            "execution_unknown"
+        } else {
+            match result["kind"].as_str() {
+                Some("cancelled") => "Stop requested",
+                Some("connection") => "Connection failed",
+                _ => "The query failed at execution.",
+            }
+        };
+        return Ok(json!({"status":"failed","error":error}));
+    }
+    let rows = std::mem::take(&mut result["rows"]);
+    let rows = rows.as_array().ok_or(())?;
+    let total = (result["truncated"] != true).then_some(rows.len());
+    let mut outcome = json!({
+        "status": "approved", "fields": result["fields"], "rows": [],
+        "truncated": result["truncated"], "rowCount": total,
+    });
+    let mut size = serde_json::to_vec(&outcome).map_err(|_| ())?.len();
+    if size > MAX_BYTES {
+        return Err(());
+    }
+    let mut keep = 0;
+    for row in rows.iter().take(10000) {
+        size += serde_json::to_vec(row).map_err(|_| ())?.len() + usize::from(keep > 0);
+        if size > MAX_BYTES {
+            break;
+        }
+        keep += 1;
+    }
+    if keep < rows.len() {
+        outcome["truncated"] = json!(true);
+    }
+    outcome["rows"] = Value::Array(rows[..keep].to_vec());
+    Ok(outcome)
+}
+
+impl Host {
+    fn review_call(&mut self, mut action: Value, kind: &str) -> Result<Value, ()> {
+        action["kind"] = json!(kind);
+        self.service()?
+            .call(json!({"command":"review","action":action}))
+    }
+
+    fn check(&self, card: &Card) -> Result<u64, ()> {
+        let (lease, until) = self
+            .service
+            .as_ref()
+            .and_then(Process::authority)
+            .ok_or(())?;
+        let registry = self.profiles.registry();
+        let valid = lease == card.owner
+            && self.profiles.current(card.profile, card.revision).is_some()
+            && registry.revoking.is_empty()
+            && registry.withdrawing.is_empty()
+            && registry
+                .registrations
+                .values()
+                .any(|r| card.bound["registrationId"] == json!(r.id));
+        let end = until
+            .min(card.deadline)
+            .min(card.view["expiresAt"].as_u64().ok_or(())?);
+        (valid && now() < end).then_some(end).ok_or(())
+    }
+
+    fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
+        let card = self.reviews.cards.get(&reference).ok_or(())?;
+        if card.bound != *bound || card.stop.is_some() {
+            return Err(());
+        }
+        self.check(card)?;
+        let result = self.review_call(bound.clone(), "dispatch")?;
+        self.check(self.reviews.cards.get(&reference).ok_or(())?)?;
+        if result["attemptId"] != bound["attemptId"]
+            || result["deadline"].as_u64().ok_or(())? <= now()
+        {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    pub(super) fn review_command(&mut self, body: &Value) -> Result<Value, ()> {
+        if let Some(action @ ("history" | "rows")) = body["action"].as_str() {
+            let id: Uuid = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
+            let revision = self.profiles.revision(id).ok_or(())?;
+            if action == "rows" {
+                return Ok(self
+                    .reviews
+                    .last
+                    .as_ref()
+                    .filter(|(p, r, req, _)| {
+                        *p == id && *r == revision && body["requestId"] == *req
+                    })
+                    .map_or(Value::Null, |(_, _, _, v)| v.clone()));
+            }
+            let mut query =
+                json!({"command":"history","profileId":id,"destinationRevision":revision});
+            if let Some(cursor) = body.get("before") {
+                query["before"] = cursor.clone();
+            }
+            return self.service()?.call(query);
+        }
+        let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;
+        let decision = body["decision"].as_str().ok_or(())?;
+        let mut expected = json!({"action":"review","reference":reference,"decision":decision});
+        if decision == "reject"
+            && let Some(reason) = body["reason"].as_str()
+        {
+            if reason.trim().is_empty()
+                || reason.contains('\0')
+                || reason.encode_utf16().count() > 140
+            {
+                return Err(());
+            }
+            expected["reason"] = json!(reason);
+        }
+        if *body != expected {
+            return Err(());
+        }
+        let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        if decision == "stop" {
+            if card.stop.is_none() && card.result.is_some() {
+                card.stop = Some(
+                    self.reviews
+                        .executor
+                        .cancel(card.bound["attemptId"].as_str().ok_or(())?),
+                );
+                card.view["stop"] = json!("pending");
+            }
+            return Ok(Value::Null);
+        }
+        if !matches!(decision, "reject" | "approve") || card.result.is_some() {
+            return Err(());
+        }
+        let mut card = self.reviews.cards.remove(&reference).unwrap();
+        self.check(&card)?;
+        if decision == "reject" {
+            if let Some(reason) = body.get("reason") {
+                card.bound["reason"] = reason.clone();
+            }
+            return (self.review_call(card.bound, "reject")? == json!({}))
+                .then_some(Value::Null)
+                .ok_or(());
+        }
+        let conn = self
+            .profiles
+            .current(card.profile, card.revision)
+            .ok_or(())?
+            .clone();
+        #[cfg(feature = "proof")]
+        if !crate::executor::isolated_database(&conn) {
+            return Err(());
+        }
+        let reply = self.review_call(card.bound.clone(), "approve")?;
+        let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
+        card.bound["attemptId"] = json!(attempt);
+        card.bound["access"] = json!("read");
+        if reply["bound"] != card.bound {
+            return Err(());
+        }
+        let deadline = self
+            .check(&card)?
+            .min(reply["deadline"].as_u64().ok_or(())?);
+        let job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let weak = self.reviews.host.clone();
+        let bound = card.bound.clone();
+        let handoff: Handoff = Box::new(move |send| {
+            let refused = io::ErrorKind::PermissionDenied;
+            let host = weak.upgrade().ok_or(refused)?;
+            // Shutdown joins the executor under this mutex. Bound lock acquisition
+            // so that a worker in setup cannot hold shutdown indefinitely.
+            let until = Instant::now() + Duration::from_secs(1);
+            loop {
+                if let Ok(mut state) = host.try_lock() {
+                    state.dispatch(reference, &bound).map_err(|_| refused)?;
+                    return send();
+                }
+                if Instant::now() >= until {
+                    return Err(refused.into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        card.result = Some(rx);
+        card.view["startedAt"] = json!(now());
+        self.reviews.cards.insert(reference, card);
+        self.reviews
+            .executor
+            .run(conn, &job, deadline, Some(handoff), move |value| {
+                let _ = tx.send(value);
+            });
+        Ok(Value::Null)
+    }
+
+    pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
+        let mut finished = vec![];
+        for (reference, card) in &mut self.reviews.cards {
+            if let Some(Ok(stop)) = card.stop.as_ref().map(Receiver::try_recv) {
+                card.view["stop"] = stop["kind"].clone();
+                if stop["kind"] == "error" {
+                    card.stop = None;
+                }
+            }
+            if let Some(Ok(value)) = card.result.as_ref().map(Receiver::try_recv) {
+                finished.push((*reference, value));
+            }
+        }
+        for (reference, value) in finished {
+            let card = self.reviews.cards.remove(&reference).unwrap();
+            let outcome = capped(value)?;
+            let mut action = card.bound;
+            action["outcome"] = outcome.clone();
+            if self.review_call(action, "resolve")? == json!({}) && outcome["status"] == "approved"
+            {
+                self.reviews.last = Some((
+                    card.profile,
+                    card.revision,
+                    card.view["id"].as_str().ok_or(())?.to_owned(),
+                    outcome,
+                ));
+            }
+        }
+        let at = Instant::now();
+        if self.reviews.next.is_some_and(|next| next > at) {
+            return Ok(());
+        }
+        self.reviews.next = Some(at + Duration::from_millis(450));
+        let leases: Vec<_> = self
+            .reviews
+            .cards
+            .values()
+            .map(|c| {
+                json!({
+                    "requestId": c.bound["requestId"],
+                    "leaseId": c.bound["leaseId"],
+                    "attemptId": c.bound["attemptId"],
+                })
+            })
+            .collect();
+        if !leases.is_empty() {
+            let renewal = self
+                .service()?
+                .call(json!({"command":"maintain","leases":leases}))?;
+            let deadlines = renewal
+                .as_array()
+                .filter(|r| r.len() == self.reviews.cards.len())
+                .ok_or(())?;
+            let mut deadlines = deadlines.iter();
+            self.reviews.cards.retain(|_, card| {
+                card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
+                card.deadline > now()
+            });
+        }
+        let ready: Vec<_> = self.access.ready().collect();
+        for profile in ready {
+            if self.reviews.cards.len() >= 256 {
+                break;
+            }
+            let revision = self.profiles.revision(profile).ok_or(())?;
+            let reply = self.service()?.call(
+                json!({"command":"claim","profileId":profile,"destinationRevision":revision}),
+            )?;
+            if reply.is_null() {
+                continue;
+            }
+            if reply["profileId"] != json!(profile)
+                || reply["destinationRevision"] != json!(revision)
+            {
+                return Err(());
+            }
+            let owner = self
+                .service
+                .as_ref()
+                .and_then(Process::authority)
+                .ok_or(())?
+                .0;
+            let reference = Uuid::new_v4();
+            let deadline = reply["leaseExpiresAt"].as_u64().ok_or(())?;
+            let bound = json!({
+                "source": "human", "requestId": reply["requestId"], "sql": reply["sql"],
+                "leaseId": reply["leaseId"], "registrationId": reply["registrationId"],
+                "generation": reply["generation"], "profileId": profile, "destinationRevision": revision,
+            });
+            let agent = self
+                .profiles
+                .registry()
+                .registrations
+                .values()
+                .find(|r| json!(r.id) == reply["registrationId"])
+                .ok_or(())?;
+            let view = json!({
+                "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
+                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
+                "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
+                "sessionId":reply["sessionId"], "session":{
+                    "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
+                    "project":agent.name(), "harness":agent.client, "harnessVersion":null,
+                }
+            });
+            self.reviews.cards.insert(
+                reference,
+                Card {
+                    profile,
+                    revision,
+                    owner,
+                    deadline,
+                    bound,
+                    view,
+                    result: None,
+                    stop: None,
+                },
+            );
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn distinguishes_driver_and_wire_cuts() {
+    let result = |cut: bool| json!({"ok":true,"fields":[{"name":"a","typeOid":25}],"rows":[["\n".repeat(MAX_BYTES/2)]],"truncated":cut});
+    for cut in [false, true] {
+        let outcome = capped(result(cut)).unwrap();
+        assert_eq!(outcome["rows"], json!([]));
+        assert_eq!(outcome["truncated"], true);
+        assert_eq!(
+            outcome["rowCount"],
+            if cut { Value::Null } else { json!(1) }
+        );
+    }
+}

@@ -1,4 +1,3 @@
-import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import { mountResultGrid } from "../../plugin/src/render/grid";
 import { capResult } from "../../plugin/src/result";
 import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
@@ -40,8 +39,82 @@ export async function captureLoader(region = document.body) {
   }
 }
 
+async function proveRead() {
+  const invoke = (action: string, sample?: string) =>
+    window.__TAURI__.core.invoke("shell", { action, sample });
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const focus = async () => {
+    if (!document.hasFocus()) {
+      await invoke("captureFocus");
+      await sleep(100);
+    }
+    if (!document.hasFocus()) throw Error();
+  };
+  const wait = async (selector: string) => {
+    for (let i = 0; i < 120; i++) {
+      const node = document.querySelector<HTMLElement>(selector);
+      if (node) return node;
+      await sleep(100);
+    }
+    throw Error("missing review state");
+  };
+  let check = "read";
+  try {
+    await invoke("captureSample", "read");
+    await wait(".ix-row.pend");
+    await sleep(600);
+    if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
+    await invoke("capture09");
+    (await wait(".ix-row.pend")).click();
+    const approve = await wait("[data-approve]:enabled");
+    await sleep(600);
+    await invoke("capture10");
+    await focus();
+    approve.click();
+    await wait("[data-result-grid] .tabulator-cell");
+    await invoke("captureSample", "verify");
+    await sleep(600);
+    await invoke("capture11");
+    check = "next";
+    if (innerWidth === 440) (await wait(".pane-back")).click();
+    await invoke("captureSample", "queue");
+    await wait(".ix-row.pend + .ix-row.pend");
+    const pending = document.querySelectorAll<HTMLButtonElement>(".ix-row.pend");
+    pending[0]!.click();
+    check = "start";
+    await focus();
+    (await wait("[data-approve]:enabled")).click();
+    check = "move";
+    await wait(`[data-card="${pending[1]!.dataset.row}"] [data-approve]:disabled`);
+    check = "scroll";
+    const sql = await wait(".card .sql");
+    const pane = await wait("#detailBody");
+    if (sql.scrollHeight <= sql.clientHeight && pane.scrollHeight <= pane.clientHeight)
+      throw Error();
+    sql.scrollTop = sql.scrollHeight;
+    pane.scrollTop = pane.scrollHeight;
+    await wait("[data-approve]:enabled");
+    check = "draft";
+    await focus();
+    (await wait("[data-deny-open]")).click();
+    const input = (await wait("[data-deny-input]")) as HTMLInputElement;
+    input.value = "Test the connection";
+    await wait(`.ix-row:not(.pend)[data-row="${pending[0]!.dataset.row}"]`);
+    if (document.activeElement !== input || !input.value) throw Error();
+    check = "reject";
+    await focus();
+    (await wait("[data-deny]")).click();
+    await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
+    await invoke("captureSample", "decisions");
+    await invoke("captureSample", "finish");
+  } catch {
+    await window.__TAURI__.core.invoke("shell", { action: "proofFailed", check });
+  }
+}
+
 export async function prove() {
   const { invoke } = window.__TAURI__.core;
+  if (await invoke("shell", { action: "captureRead" })) return proveRead();
   if ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
     throw Error("geometry");
   if (
@@ -106,7 +179,7 @@ export async function prove() {
   await snapshot("capture02");
   document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
   if (
-    !document.querySelector("#queue") ||
+    !document.querySelector("#listQueue") ||
     document.querySelector(".agent-link, .cell") ||
     document.activeElement !== document.querySelector(".add button")
   )
@@ -254,7 +327,7 @@ export async function prove() {
   });
   await snapshot("captureOpen");
   if (!(await escaped)) return fail("escape");
-  const queue = document.querySelector<HTMLElement>("#queue")!;
+  const queue = document.querySelector<HTMLElement>("#listQueue")!;
   if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
     return fail("focus");
   await click(".setup-link", ".setup");

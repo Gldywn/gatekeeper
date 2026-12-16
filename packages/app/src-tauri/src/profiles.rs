@@ -300,6 +300,13 @@ impl Profiles {
         self.directory.profiles.get(&id).map(|p| p.edit_id)
     }
 
+    pub(crate) fn revision(&self, id: Uuid) -> Option<Uuid> {
+        self.directory
+            .profiles
+            .get(&id)
+            .map(|p| p.destination_revision)
+    }
+
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
             "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name

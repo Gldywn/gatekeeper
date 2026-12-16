@@ -2,6 +2,41 @@
 #import <Security/Security.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <unistd.h>
+
+// The executor inherits both ends of its stdio from a socketpair created
+// before spawn. Authenticate its actual parent, not a connecting relay.
+bool executor_parent(void) {
+    @autoreleasepool {
+        pid_t parent = getppid();
+        if (parent <= 1) return false;
+        NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(parent)};
+        SecCodeRef host = NULL, driver = NULL;
+        CFDictionaryRef hostInfo = NULL, driverInfo = NULL;
+        CFURLRef hostPath = NULL, driverPath = NULL;
+        bool valid =
+            SecCodeCopySelf(0, &driver) == errSecSuccess &&
+            SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, 0, &host) == errSecSuccess &&
+            SecCodeCheckValidity(host, 0, NULL) == errSecSuccess &&
+            SecCodeCheckValidity(driver, 0, NULL) == errSecSuccess &&
+            SecCodeCopyPath(host, 0, &hostPath) == errSecSuccess &&
+            SecCodeCopyPath(driver, 0, &driverPath) == errSecSuccess &&
+            CFEqual(hostPath, driverPath) &&
+            SecCodeCopySigningInformation(host, kSecCSDynamicInformation, &hostInfo) == errSecSuccess &&
+            SecCodeCopySigningInformation(driver, kSecCSDynamicInformation, &driverInfo) == errSecSuccess;
+        if (valid) {
+            NSString *key = (__bridge NSString *)kSecCodeInfoUnique;
+            valid = [((__bridge NSDictionary *)hostInfo)[key] isEqual:((__bridge NSDictionary *)driverInfo)[key]];
+        }
+        if (host) CFRelease(host);
+        if (driver) CFRelease(driver);
+        if (hostPath) CFRelease(hostPath);
+        if (driverPath) CFRelease(driverPath);
+        if (hostInfo) CFRelease(hostInfo);
+        if (driverInfo) CFRelease(driverInfo);
+        return valid && getppid() == parent;
+    }
+}
 
 // Check the process that connected, including its PID generation. A path or
 // identifier alone cannot authenticate an ad hoc build.

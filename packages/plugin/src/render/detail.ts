@@ -44,11 +44,12 @@ export function detailHtml(
   databaseType: string,
   requestOpen = false,
   loadingRows = false,
+  messages?: { unknown: string; missing: string },
 ): string {
   const cls = classifyQuery(item.sql, databaseType).class;
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
-        ${statusHtml(item, source)}${resultHtml(item, databaseType, cls, loadingRows)}
+        ${statusHtml(item, source, messages?.unknown)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing)}
         ${requestFoldHtml(item, requestOpen, databaseType)}
         <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls)}</div>
       </div>`;
@@ -73,7 +74,7 @@ interface Outcome {
   message?: { text: string; tone?: "err" | "reason" };
 }
 
-function outcome(item: HistItem): Outcome {
+function outcome(item: HistItem, unknown?: string): Outcome {
   const approver =
     item.approval?.source === "automatic"
       ? "Approved automatically"
@@ -127,7 +128,9 @@ function outcome(item: HistItem): Outcome {
     const note = item.note?.trim() || "The query failed at execution.";
     if (item.note === EXECUTION_UNKNOWN) {
       return failed("Execution outcome unknown", approver, {
-        text: "The execution lease expired before the outcome was recorded. The query may have changed data.",
+        text:
+          unknown ??
+          "The execution lease expired before the outcome was recorded. The query may have changed data.",
       });
     }
     if (item.outcome === NOT_DELIVERED_NOTE) {
@@ -173,8 +176,8 @@ function failed(label: string, attr: string, message: Outcome["message"]): Outco
   return { cls: "fail", icon: xCircleIcon, label, attr, message };
 }
 
-function statusHtml(item: HistItem, source: DetailSource): string {
-  const o = outcome(item);
+function statusHtml(item: HistItem, source: DetailSource, unknown?: string): string {
+  const o = outcome(item, unknown);
   const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(
     new Date(item.resolvedAt).toLocaleString(undefined, {
       month: "short",
@@ -209,6 +212,7 @@ function resultHtml(
   databaseType: string,
   cls: RiskClass,
   loading: boolean,
+  missing?: string,
 ): string {
   if (item.status !== "approved") {
     return "";
@@ -240,7 +244,7 @@ function resultHtml(
     : loading
       ? resultGrid(true)
       : owed
-        ? `<p class="dt-fact dt-quiet">${canEncrypt() ? "These rows are not available." : NO_ENCRYPTION}</p>`
+        ? `<p class="dt-fact dt-quiet">${missing !== undefined ? escapeHtml(missing) : canEncrypt() ? "These rows are not available." : NO_ENCRYPTION}</p>`
         : "";
   // The kept result is what the agent was sent, so a cut says how many rows that was.
   const cap = cutByHost

@@ -1,14 +1,18 @@
+import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../../plugin/src/style.css";
 import "./style.css";
 import "./profile.css";
 import "./agents.css";
 import { botIcon } from "../../plugin/src/icons";
+import { loadPgParser } from "../../plugin/src/sql/pg/parse";
+import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
 import { type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
+import { inbox, localReviews, type Snapshot } from "./review";
 import { setup } from "./setup";
 
 declare global {
@@ -23,6 +27,12 @@ function mount(version: string, profiles: Profile[]) {
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   let roster: Roster = { agents: [], lost: [] };
+  let active: ReturnType<typeof inbox> | undefined;
+  function load(panel: HTMLElement, profile?: Profile) {
+    active?.destroy();
+    active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
+    void refresh().catch(() => {});
+  }
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
     presence(main, roster, p, () => edit(p));
@@ -32,8 +42,31 @@ function mount(version: string, profiles: Profile[]) {
     if (pending || !main.querySelector(".gk")) return;
     pending = true;
     try {
-      roster = (await window.__TAURI__.core.invoke("shell", { action: "accesses" })) as Roster;
+      const state = (await window.__TAURI__.core.invoke("shell", {
+        action: "accesses",
+      })) as Roster & Snapshot;
+      roster = state;
       renderPresence();
+      const list = main.querySelector<HTMLElement>(".cells");
+      if (list) {
+        const links = cells(
+          profiles.map((p) => ({
+            ...p,
+            connected: state.ready.includes(p.profileId),
+            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
+          })),
+          selected,
+        );
+        if (list.dataset.links !== links) {
+          const index = Array.from(list.querySelectorAll("button")).indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          list.dataset.links = links;
+          list.innerHTML = links;
+          list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+        }
+        await active?.update(state);
+      }
     } finally {
       pending = false;
     }
@@ -47,6 +80,7 @@ function mount(version: string, profiles: Profile[]) {
     selected = current?.profileId;
     list.innerHTML = cells(profiles, selected);
     panel.innerHTML = queue(version, current);
+    load(panel, current);
     list.onclick = (event) => {
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest("button");
@@ -59,6 +93,7 @@ function mount(version: string, profiles: Profile[]) {
         return () => {
           panel.innerHTML = content;
           selected = profile.profileId;
+          load(panel, profile);
           renderPresence();
           list.querySelector("[aria-current]")?.removeAttribute("aria-current");
           button.setAttribute("aria-current", "true");
@@ -71,14 +106,16 @@ function mount(version: string, profiles: Profile[]) {
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = () => {
-      const active = profiles.find((p) => p.profileId === selected);
-      if (!active && !roster.agents.length) return;
+      const current = profiles.find((p) => p.profileId === selected);
+      if (!current && !roster.agents.length) return;
       opener.remove();
+      active?.destroy();
+      active = undefined;
       const back = () => {
         showQueue(false);
         title.querySelector<HTMLElement>(".setup-link")?.focus();
       };
-      const connect = () => active && setup(main, active, back);
+      const connect = () => current && setup(main, current, back);
       if (roster.agents.length) accesses(main, profiles, connect, back);
       else connect();
     };
@@ -88,6 +125,8 @@ function mount(version: string, profiles: Profile[]) {
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
   function edit(profile?: Profile) {
+    active?.destroy();
+    active = undefined;
     title.querySelector("button")?.remove();
     editProfile(main, profile, (saved?: Directory) => {
       if (saved) {
@@ -98,6 +137,8 @@ function mount(version: string, profiles: Profile[]) {
     });
   }
   function showConnection(focus = false) {
+    active?.destroy();
+    active = undefined;
     title.querySelector("button")?.remove();
     main.innerHTML = connection;
     const close = main.querySelector("button")!;
@@ -115,7 +156,8 @@ function mount(version: string, profiles: Profile[]) {
       return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();
     else if (main.querySelector("aside:focus-within"))
-      main.querySelector<HTMLElement>("#queue")?.focus();
+      main.querySelector<HTMLElement>("#listQueue")?.focus();
+    else active?.escape();
   });
 }
 
@@ -124,6 +166,7 @@ async function start() {
     const [version, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }),
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
+      loadPgParser(wasmBytes),
       Promise.allSettled([
         document.fonts.load('13px "Gatekeeper Geist"'),
         document.fonts.load('12px "Gatekeeper Geist Mono"'),

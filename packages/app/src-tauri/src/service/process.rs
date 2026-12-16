@@ -4,13 +4,16 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 11] = [
+const OPERATIONS: [&str; 14] = [
     "attach",
     "heartbeat",
     "setProfiles",
     "grants",
     "decide",
     "claim",
+    "maintain",
+    "review",
+    "history",
     "register",
     "list",
     "roster",
@@ -43,6 +46,10 @@ impl Drop for Process {
 }
 
 impl Process {
+    pub(super) fn authority(&self) -> Option<(Uuid, u64)> {
+        Some((self.lease?, self.deadline))
+    }
+
     pub fn spawn(
         entry: &Path,
         root: &Path,
@@ -117,7 +124,7 @@ impl Process {
             return Err(());
         }
         let mut data = serde_json::to_vec(&value).map_err(|_| ())?;
-        if data.len() > 1024 * 1024 {
+        if data.len() > 10 * 1024 * 1024 {
             return Err(());
         }
         data.push(b'\n');

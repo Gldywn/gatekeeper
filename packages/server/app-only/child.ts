@@ -2,6 +2,8 @@ import { createPrivateKey, createPublicKey } from "node:crypto";
 import { Socket } from "node:net";
 import { startAppService } from "./service.js";
 
+declare const __PG_WASM__: string;
+
 async function start() {
   process.umask(0o077);
   if (process.argv.length !== 2 || process.versions.node.split(".")[0] !== "24") throw Error();
@@ -27,7 +29,15 @@ async function start() {
   const publicKey = Array.from(
     createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32),
   );
-  await startAppService({ stateDir, socketDir, key, version, control, launch });
+  await startAppService({
+    stateDir,
+    socketDir,
+    key,
+    version,
+    control,
+    launch,
+    grammar: Buffer.from(__PG_WASM__, "base64"),
+  });
   control.write(`${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey })}\n`);
 }
 void start().catch(() => process.exit(1));

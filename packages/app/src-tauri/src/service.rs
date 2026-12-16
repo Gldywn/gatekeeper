@@ -1,5 +1,6 @@
 mod access;
 mod process;
+mod review;
 
 use crate::launch::{Launch, Owner, private};
 use crate::{
@@ -77,6 +78,7 @@ pub struct Host {
     retry: Instant,
     stopped: bool,
     access: access::Access,
+    reviews: review::Reviews,
 }
 
 fn stale(path: &Path) -> Result<(), ()> {
@@ -137,12 +139,14 @@ impl Host {
             retry: Instant::now(),
             stopped: false,
             access: access::Access::default(),
+            reviews: Default::default(),
         };
         host.restart()?;
         Ok(host)
     }
 
     fn restart(&mut self) -> Result<(), ()> {
+        self.reviews.reset();
         self.service.take();
         self.access.reset();
         stale(&self.sockets.join("relay.sock"))?;
@@ -183,6 +187,7 @@ impl Host {
 
     pub fn supervise(host: &Arc<Mutex<Self>>) {
         let weak = Arc::downgrade(host);
+        host.lock().unwrap().reviews.host = weak.clone();
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(100));
@@ -206,6 +211,7 @@ impl Host {
                     continue;
                 }
                 if state.tick().is_err() {
+                    state.reviews.reset();
                     state.service.take();
                     state.retry = Instant::now() + Duration::from_secs(2);
                 }
@@ -227,7 +233,8 @@ impl Host {
         if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.accept() {
             let _ = self.provision(stream);
         }
-        self.refresh()
+        self.refresh()?;
+        self.update_reviews()
     }
 
     pub fn shutdown(&mut self) {
@@ -235,6 +242,7 @@ impl Host {
             return;
         }
         self.stopped = true;
+        self.reviews.reset();
         self.listener.take();
         self.probes.close();
         self.service.take();
@@ -411,6 +419,9 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if matches!(body["action"].as_str(), Some("review" | "history" | "rows")) {
+            return self.review_command(body).map(Response::Done);
+        }
         if let Some(client) = body["client"].as_str()
             && body == &json!({"action":"setup","client":client})
         {

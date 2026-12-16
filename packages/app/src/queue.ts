@@ -2,12 +2,14 @@ import { escapeName } from "../../plugin/src/html";
 import {
   botIcon,
   checkIcon,
+  chevronLeft,
   dbCylinderIcon,
   gearIcon,
   harnessIcon,
   historyIcon,
   schemaIcon,
   terminalIcon,
+  xIcon,
 } from "../../plugin/src/icons";
 import { connTag, emptyListHtml, stepsHtml } from "../../plugin/src/render/inbox";
 import { versionDockHtml } from "../../plugin/src/render/version";
@@ -42,7 +44,10 @@ function instructions(name: string) {
     ],
     '<span class="em-agents"><span class="em-dot"></span>No agent connected</span>',
   );
-  return `<section class="pane pane-detail"><div class="pane-body"><div class="pane-empty-host">${help}</div></div></section>`;
+  return `<section class="pane pane-detail" aria-label="Selected"><div class="pane-body" id="detailBody">
+    <button class="detail-close pane-close" type="button" aria-label="Close details" title="Close details" hidden>${xIcon}</button>
+    <button class="pane-back" type="button">${chevronLeft}Back to the list</button>
+    <div class="pane-empty-host">${help}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
 }
 
 export function queue(version: string, profile?: { name: string; database: string }) {
@@ -62,13 +67,13 @@ export function queue(version: string, profile?: { name: string; database: strin
       </div>
       <section class="agents-strip"><span class="strip-label">Agents</span><div class="agents-empty"><span class="ae-marks" aria-hidden="true">${marks}</span><span class="ae-title">No agent connected</span></div></section>
     </div>
-    <div class="inbox" data-show="list"><div class="inbox-panes">
+    <div class="inbox" id="inbox" data-show="list"><div class="inbox-panes">
       <section class="pane pane-list">
         <div class="pane-head"><div class="pane-tabs" role="tablist">
-          <span class="pane-tab" role="tab" aria-selected="true" aria-controls="queue">Queue</span>
+          <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">Queue<span class="n" id="queueCount"></span></button>
           <button type="button" class="pane-tab" role="tab" aria-selected="false" disabled>${historyIcon}Audit Trail</button>
         </div></div>
-        <div class="pane-body" id="queue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "")}</div>
+        <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "")}</div>
       </section>
       ${profile ? instructions(profile.name) : ""}
     </div></div>

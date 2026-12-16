@@ -462,7 +462,7 @@ main .gk span.ver-dock {
   pointer-events: none;
 }
 /* Escape moves focus off the drawer to this non-interactive pane. */
-#queue:focus {
+#listQueue:focus {
   outline: none;
 }
 .inbox-panes:has(.pane-list:only-child) {

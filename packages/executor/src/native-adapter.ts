@@ -17,6 +17,7 @@ const refused: RunOutcome = {
 export function native(
   config: ExecutorConfig,
   lease?: number,
+  role = "",
 ): Executor & { probe(): Promise<boolean> } {
   const child = spawn(binary, [], {
     env: {
@@ -55,7 +56,7 @@ export function native(
   }
   const { host, port, user, database, tls, password } = config;
   const connection = {
-    fields: { name: "", host, port, user, database, tls: tls.mode, role: "" },
+    fields: { name: "", host, port, user, database, tls: tls.mode, role },
     password,
     ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
   };

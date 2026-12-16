@@ -522,6 +522,21 @@ configuration override. TLS verifies the host and certificate by default.
 Disabling TLS exposes traffic to interception. Use a least-privileged login.
 The Read-only connection switch stores a preference. It cannot authorize writes.
 
+The local view is trusted to display the original SQL and report the human
+gesture. IPC checks the focused window and document but cannot prove intent
+if the renderer is compromised. The view supplies no SQL or access class
+for execution. The private service must classify the stored text as a single,
+unblocked PostgreSQL read. It refuses approval when parsing is unavailable.
+There is no override. The reservation binds the statement, lease, owner,
+human approval, attempt, registration, grant generation, profile and revision.
+
+The driver checks its signed parent and uses a fresh connection. It begins
+a read-only transaction, sets a statement timeout and assumes the configured
+role when present. PostgreSQL enforces read-only semantics and the single
+statement limit through the extended query protocol. The driver rolls back
+and closes. Role privileges still govern what data and functions the login
+can access. An unconfirmed execution is never dispatched again automatically.
+
 ## Supply-chain policy
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed

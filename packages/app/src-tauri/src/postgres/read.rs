@@ -74,6 +74,17 @@ impl ResultSet {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn from_host() -> Result<(), ()> {
+    unsafe extern "C" {
+        fn executor_parent() -> bool;
+    }
+    if !unsafe { executor_parent() } {
+        return Err(());
+    }
+    child()
+}
+
 pub fn child() -> Result<(), ()> {
     use std::io::BufRead;
     let mut line = String::new();
@@ -83,6 +94,10 @@ pub fn child() -> Result<(), ()> {
         .read_line(&mut line)
         .map_err(|_| ())?;
     let job: Job = serde_json::from_str(&line).map_err(|_| ())?;
+    crate::executor::Run::parse(
+        &serde_json::to_value(&job.request).map_err(|_| ())?,
+        u64::MAX,
+    )?;
     let mut cleanup = None;
     let result = match Client::connect(&job.connection, job.request.timeout_ms) {
         Ok((mut client, _)) => {
@@ -91,6 +106,7 @@ pub fn child() -> Result<(), ()> {
             let mut action = [0];
             io::stdin().read_exact(&mut action).map_err(|_| ())?;
             if action != [b'R'] || now() >= job.request.deadline {
+                io::stdout().write_all(b"D").map_err(|_| ())?;
                 failure("refused", false, None)
             } else {
                 let (result, complete) = client
@@ -206,6 +222,8 @@ impl Client {
                 return Err(());
             }
         }
+        io::stdout().write_all(b"D").map_err(|_| ())?;
+        io::stdout().flush().map_err(|_| ())?;
         let mut data = ResultSet::default();
         let mut finished = false;
         let mut error = None;

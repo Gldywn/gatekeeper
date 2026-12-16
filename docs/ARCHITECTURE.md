@@ -41,8 +41,13 @@ Test uses a disposable libpq process and returns the verified role when requeste
 The native host runs the local child service over a private socket pair. It
 provides connection names, IDs and revisions. It checks grants across all
 profiles and prompts once per new generation in a native alert. A granted
-profile with pending work gets a disposable readiness check. The shell
-accepts no agent SQL. The service can queue proposals but cannot execute them.
+profile with pending work gets a disposable readiness check. Rust claims work
+and maintains leases for every ready profile, even outside the selected view.
+The focused local view sends a review reference and a decision. The service
+classifies its stored SQL with the PostgreSQL grammar and reserves a read
+only on a live grant. Rust checks the returned statement and attempt against
+the claim. It authorizes dispatch under the same lock as profile changes,
+withdrawal and Stop. A child process runs one statement on a fresh connection.
 See [service control](../packages/server/app-only/SERVICE.md).
 The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
@@ -64,14 +69,14 @@ The native host locks the `dev.trygatekeeper.desktop` application data directory
 It requires owner-only permissions and no extended ACL on that directory and the
 installation UUID. A second launch exits. Invalid state stops startup without
 replacing the identity. Each launch has its own nonce. `Launch::start_child`
-rotates the child generation, invalidating earlier owners. The app does not yet
-start the service or connect to a running broker.
+rotates the child generation, invalidating earlier owners. The service and the
+Beekeeper broker have separate state, credentials and transports.
 
 ## Shared service transports (standalone app only)
 
 The shared MCP service, its HTTPS listener, native relay and per-client registrations
-are for the standalone app only. They live in `packages/server/app-only/`, run only
-in tests and stay out of the npm package.
+are for the standalone app only. They live in `packages/server/app-only/` and
+stay out of the npm package. Only the test harness enables HTTPS.
 The signed app must provision credentials and the service identity through a trusted channel.
 
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP

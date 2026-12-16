@@ -42,6 +42,11 @@ pub(super) struct Access {
 }
 
 impl Access {
+    pub(super) fn ready(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.openings
+            .iter()
+            .filter_map(|(&(id, _), state)| matches!(state, Opening::Ready).then_some(id))
+    }
     pub fn reset(&mut self) {
         if let Some(prompt) = &mut self.prompt {
             prompt.stale = true;
@@ -103,7 +108,7 @@ impl Access {
 }
 
 impl Registration {
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         let label = match self.client.as_str() {
             "codex-cli" => "Codex CLI",
             "claude-code" => "Claude Code",
@@ -288,7 +293,9 @@ impl Host {
                 Some(json!({"id":id,"seconds":seconds}))
             })
             .collect();
-        Ok(json!({"agents":agents,"lost":lost}))
+        Ok(
+            json!({"agents":agents,"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":self.reviews.snapshot()}),
+        )
     }
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {

@@ -17,6 +17,7 @@ fn main() {
             "bundle.mjs",
             "../../server/app-only",
             "../../server/src",
+            "../../plugin/src/sql",
             "../../server/package.json",
             "peer.m",
         ] {

@@ -110,7 +110,7 @@ export function listGrants(ctx: StoreContext, after = "") {
     .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
     destination_revision AS destinationRevision, generation, allowed,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state = 'pending') AS pending FROM current_grants
+    WHERE state IN ('pending','leased','executing')) AS pending FROM current_grants
     WHERE generation > ? ORDER BY generation LIMIT ?`)
     .all(after, limit + 1) as { generation: string }[];
   return {
@@ -153,12 +153,11 @@ export function claim(ctx: StoreContext, child: string, target: Destination) {
   const scope = profileScope(target);
   const request = claimNext(ctx, child, LEASE_MS, scope);
   if (!request) return null;
-  const generation = ctx.db
-    .prepare(`SELECT generation FROM current_targets
+  const binding = ctx.db
+    .prepare(`SELECT generation, registration_id AS registrationId FROM current_targets
     WHERE request_id = ? AND scope = ? AND allowed`)
-    .pluck()
-    .get(request.id, scope);
-  if (!generation || request.expiresAt <= ctx.now()) throw new Error();
+    .get(request.id, scope) as { generation: string; registrationId: string } | undefined;
+  if (!binding || request.expiresAt <= ctx.now()) throw new Error();
   if (request.leaseExpiresAt! > request.expiresAt) {
     ctx.db
       .prepare("UPDATE requests SET lease_expires_at = expires_at WHERE id = ?")
@@ -169,7 +168,18 @@ export function claim(ctx: StoreContext, child: string, target: Destination) {
     requestId: request.id,
     leaseId: request.leaseId,
     leaseExpiresAt: request.leaseExpiresAt,
-    generation,
+    ...binding,
+    profileId: target.profileId,
+    destinationRevision: target.destinationRevision,
+    sql: request.sql,
+    intent: request.intent,
+    sessionId: request.sessionId,
+    sessionLabel: ctx.db
+      .prepare("SELECT session_label FROM sessions WHERE session_id = ?")
+      .pluck()
+      .get(request.sessionId),
+    createdAt: request.createdAt,
+    expiresAt: request.expiresAt,
   };
 }
 

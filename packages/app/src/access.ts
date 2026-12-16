@@ -184,7 +184,7 @@ export function presence(
   const active = roster.agents.flatMap((a) =>
     a.sessions.map(
       (s) =>
-        `<span class="agent-chip">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(s.active)}</span></span>`,
+        `<span class="agent-chip${minutes(s.active) ? "" : " active"}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(s.active)}</span></span>`,
     ),
   );
   const label = roster.agents.length ? "Sessions" : "Agent setup";
@@ -200,11 +200,9 @@ export function presence(
       strip.append(group);
     }
     if (group.innerHTML !== active.join("")) group.innerHTML = active.join("");
-    main.querySelector(".pane-empty-host")?.setAttribute("hidden", "");
   } else {
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
-    main.querySelector(".pane-empty-host")?.removeAttribute("hidden");
   }
   const lost = roster.lost.find((p) => p.id === profile?.profileId);
   if (!lost) {
