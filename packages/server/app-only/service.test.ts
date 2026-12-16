@@ -24,6 +24,7 @@ import { SERVER_IDENTITY } from "../src/version.js";
 import { operations as supported } from "./admin.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
+import { forget, requestMetadata } from "./metadata.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
@@ -480,6 +481,29 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       second.requestId,
     ]);
   });
+
+  it.each(["cancel", "timeout", "sweep"])(
+    "distinguishes metadata %s across the last refresh before the deadline",
+    async (reason) => {
+      const app = await start(root(), undefined, [billing]);
+      const { registrationId, secret } = app.accesses.register("relay");
+      const { sessionId } = await connect(app, secret);
+      const { ctx } = app;
+      const clock = vi.spyOn(ctx, "now").mockReturnValue(ctx.now());
+      const id = requestMetadata(ctx, sessionId, registrationId, billing.name);
+      await app.answer("allow");
+      const grant = async () => (await app.send({ command: "grants" })).grants[0];
+      const { metadataUntil } = await grant();
+      expect(metadataUntil).toBe(ctx.now() + 25_000);
+      clock.mockReturnValue(metadataUntil + (reason === "cancel" ? -100 : 100));
+      if (reason !== "sweep") forget(ctx, id);
+      clock.mockReturnValue(metadataUntil + 200);
+      expect(await grant()).toMatchObject({
+        metadataUntil: null,
+        metadataExpired: reason === "cancel" ? null : metadataUntil,
+      });
+    },
+  );
 
   it("keeps an opening unleased and settles only its live unsent waiters", async () => {
     const app = await labeled();

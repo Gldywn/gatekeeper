@@ -16,10 +16,17 @@ pub struct Owner {
 }
 
 pub struct Launch {
-    _directory: File,
+    directory: File,
     pub installation_id: Uuid,
     nonce: Uuid,
     current: Option<Owner>,
+}
+
+impl Drop for Launch {
+    fn drop(&mut self) {
+        // A concurrent spawn may hold a duplicate until exec closes it.
+        let _ = self.directory.unlock();
+    }
 }
 
 impl Launch {
@@ -76,7 +83,7 @@ impl Launch {
             Err(e) => return Err(e),
         };
         Ok(Self {
-            _directory: directory,
+            directory,
             installation_id,
             nonce: Uuid::new_v4(),
             current: None,
@@ -151,6 +158,7 @@ mod tests {
         assert_eq!(first.launch_nonce, next.launch_nonce);
         let independent = Launch::acquire(&root()).unwrap();
         assert_ne!(first.installation_id, independent.installation_id);
+        let _inherited = app.directory.try_clone().unwrap();
         drop(app);
         let mut reopened = Launch::acquire(&path).unwrap();
         let last = reopened.start_child();

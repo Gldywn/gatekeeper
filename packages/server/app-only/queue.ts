@@ -57,6 +57,7 @@ export function migrateTargets({ db }: StoreContext) {
     batch TEXT, answer TEXT
   );
   CREATE INDEX temp.metadata_grant ON metadata(generation);
+  CREATE TEMP TABLE metadata_timeouts (generation TEXT PRIMARY KEY, expires INTEGER NOT NULL);
   CREATE TEMP VIEW current_grants AS
     SELECT g.*, p.scope,p.name,p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
     JOIN profiles p USING (installation_id, profile_id, destination_revision);
@@ -109,6 +110,9 @@ function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirem
 // Always in the transaction removing authority. Executing work may still settle for history.
 export function invalidate(ctx: StoreContext, cause: Retirement) {
   ctx.db.exec("DELETE FROM db_schema");
+  ctx.db.exec(
+    "DELETE FROM metadata_timeouts WHERE generation NOT IN (SELECT generation FROM current_grants)",
+  );
   const stale = ctx.db
     .prepare(`SELECT id, state FROM requests r WHERE state IN ('pending','leased')
     AND NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id)`)
@@ -135,9 +139,21 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
   invalidate(ctx, "reconcile");
 }
 
+// An owner may poll after the deadline even when the caller left before it.
+// Only the service can witness the actual timeout. Keep one per live grant.
+export function expireMetadata(ctx: StoreContext) {
+  const now = ctx.now();
+  ctx.db
+    .prepare(`INSERT OR REPLACE INTO metadata_timeouts
+      SELECT generation,max(expires) FROM current_metadata WHERE expires<=?
+      AND allowed AND answer IS NULL AND (filter IS NULL OR schema_access) GROUP BY generation`)
+    .run(now);
+  ctx.db.prepare("DELETE FROM metadata WHERE expires <= ?").run(now);
+}
+
 // Do not let a future submission revive a prompt after its last ticket goes away.
 function discardEmptyPrompts(ctx: StoreContext) {
-  ctx.db.prepare("DELETE FROM metadata WHERE expires <= ?").run(ctx.now());
+  expireMetadata(ctx);
   ctx.db
     .prepare(`DELETE FROM grants WHERE NOT allowed AND generation NOT IN
     (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
@@ -161,7 +177,9 @@ export function listGrants(ctx: StoreContext, after = "") {
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
     WHERE state IN ('pending','leased') UNION SELECT generation FROM current_metadata WHERE answer IS NULL) AS unsent,
     (SELECT min(expires) FROM current_metadata m WHERE m.generation=current_grants.generation
-      AND m.allowed AND m.answer IS NULL AND (m.filter IS NULL OR m.schema_access)) AS metadataUntil FROM current_grants
+      AND m.allowed AND m.answer IS NULL AND (m.filter IS NULL OR m.schema_access)) AS metadataUntil,
+    (SELECT expires FROM metadata_timeouts WHERE generation=current_grants.generation) AS metadataExpired
+    FROM current_grants
     WHERE generation > ? ORDER BY generation LIMIT ?`)
     .all(after, limit + 1) as { generation: string }[];
   return {

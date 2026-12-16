@@ -13,6 +13,7 @@ struct Grant {
     allowed: u8,
     pending: u8,
     metadata_until: Option<u64>,
+    metadata_expired: Option<u64>,
 }
 
 struct Prompt {
@@ -602,6 +603,7 @@ fn no_answer_survives_rename_withdrawal_or_replacement() {
         allowed: 0,
         pending: 1,
         metadata_until: None,
+        metadata_expired: None,
     };
     let mut prompt = Prompt {
         grant: grant.clone(),

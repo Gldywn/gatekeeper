@@ -24,14 +24,14 @@ pub(super) struct Route {
 impl Route {
     // Metadata calls end after one wait. Only the same live grant can
     // keep the opening alive after that timeout, never a departed SQL ticket.
-    fn keep_after_timeout(&self, grants: &[Grant], now: u64) -> bool {
+    fn keep_after_timeout(&self, grants: &[Grant]) -> bool {
         self.waiting.is_empty()
             && grants.iter().any(|g| {
                 g.allowed == 1
                     && self
                         .metadata
                         .get(&g.generation)
-                        .is_some_and(|deadline| *deadline <= now)
+                        .is_some_and(|deadline| g.metadata_expired >= Some(*deadline))
             })
     }
 
@@ -105,19 +105,24 @@ fn routes_require_admission_and_close_before_reaping() {
         allowed: 1,
         pending: 0,
         metadata_until: None,
+        metadata_expired: Some(25000),
     };
     let route = access.routes.get_mut(&key).unwrap();
     route.metadata.insert(grant.generation, 25000);
-    let grants = std::slice::from_ref(&grant);
-    assert!(!route.keep_after_timeout(grants, 26000));
+    let keep = |route: &Route, grant: &Grant| route.keep_after_timeout(std::slice::from_ref(grant));
+    assert!(!keep(route, &grant));
     route.waiting.clear();
-    assert!(!route.keep_after_timeout(grants, 24000));
-    assert!(route.keep_after_timeout(grants, 26000));
+    grant.metadata_expired = None;
+    assert!(!keep(route, &grant));
+    grant.metadata_expired = Some(24000);
+    assert!(!keep(route, &grant));
+    grant.metadata_expired = Some(25000);
+    assert!(keep(route, &grant));
     grant.allowed = 0;
-    assert!(!route.keep_after_timeout(std::slice::from_ref(&grant), 26000));
+    assert!(!keep(route, &grant));
     grant.allowed = 1;
     grant.generation = Uuid::new_v4();
-    assert!(!route.keep_after_timeout(&[grant], 26000));
+    assert!(!keep(route, &grant));
     route.admission = Admission::Open;
     assert_eq!(access.route_id(key.0, key.1), Some(id));
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
@@ -421,8 +426,12 @@ impl Host {
                 Some(route)
                     if route.admission == Admission::Waiting
                         && !needed
-                        && !route.keep_after_timeout(grants, crate::executor::now()) =>
+                        && !route.keep_after_timeout(grants) =>
                 {
+                    // A call ended between snapshots. Confirm the outcome before admitting work.
+                    if eligible().any(|g| g.metadata_until.is_some()) {
+                        continue;
+                    }
                     route.close();
                     route.attempt.cancel();
                 }
