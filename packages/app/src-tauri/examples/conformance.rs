@@ -1,19 +1,50 @@
 // The application has no entry point that accepts raw SQL.
-use gatekeeper_app::{
-    executor::{self, Run},
-    postgres,
-};
-use serde_json::Value;
+use gatekeeper_app::{executor::Executor, postgres};
+use serde_json::{Value, json};
+use std::io::{self, BufRead};
+
+fn respond(id: Value, reply: Value) {
+    println!("{}", json!({"id":id,"reply":reply}));
+}
 
 fn main() -> Result<(), ()> {
     if std::env::args().nth(1).as_deref() == Some("--read") {
         return postgres::read::child();
     }
-    let body: Value = serde_json::from_reader(std::io::stdin()).map_err(|_| ())?;
-    let connection = serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;
-    let reply = match Run::parse(&body["request"], body["lease"].as_u64().unwrap_or(u64::MAX)) {
-        Ok(request) => executor::execute(connection, request),
-        Err(()) => executor::failure("refused", false, None),
-    };
-    serde_json::to_writer(std::io::stdout(), &reply).map_err(|_| ())
+    let mut executor = Executor::default();
+    let mut calls = Vec::new();
+    for line in io::stdin().lock().lines() {
+        let body: Value = serde_json::from_str(&line.map_err(|_| ())?).map_err(|_| ())?;
+        let id = body["id"].clone();
+        match body["method"].as_str() {
+            Some("run") => {
+                let connection =
+                    serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;
+                executor.run(
+                    connection,
+                    &body["request"],
+                    body["lease"].as_u64().unwrap_or(u64::MAX),
+                    move |reply| respond(id, reply),
+                );
+            }
+            Some("cancel") => {
+                let answer = executor.cancel(body["attemptId"].as_str().ok_or(())?);
+                calls.push(std::thread::spawn(move || {
+                    if let Ok(value) = answer.recv() {
+                        respond(id, value);
+                    }
+                }));
+            }
+            Some("close") => {
+                executor.close();
+                for call in calls.drain(..) {
+                    call.join().map_err(|_| ())?;
+                }
+                respond(id, Value::Null);
+                break;
+            }
+            _ => return Err(()),
+        }
+    }
+    Ok(())
 }

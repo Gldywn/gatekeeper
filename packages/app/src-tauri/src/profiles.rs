@@ -2,44 +2,12 @@ use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Tls {
-    VerifyFull,
-    Disable,
-}
-
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Fields {
-    pub name: String,
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub database: String,
-    pub role: String,
-    pub tls: Tls,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Certificate {
-    name: String,
-    pub pem: String,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-pub struct Connection {
-    pub fields: Fields,
-    pub password: String,
-    pub ca: Option<Certificate>,
-}
+use crate::connection::{Certificate, Connection, Fields, Tls};
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Profile {
@@ -144,22 +112,6 @@ enum Command {
     Forget { edit_id: Uuid },
 }
 
-fn tcp_host(host: &str) -> bool {
-    if host.parse::<IpAddr>().is_ok() {
-        return true;
-    }
-    let name = host.strip_suffix('.').unwrap_or(host);
-    name.len() <= 253
-        && name.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-}
-
 fn decode(value: &str) -> Result<String, ()> {
     if value
         .split('%')
@@ -172,19 +124,6 @@ fn decode(value: &str) -> Result<String, ()> {
         .decode_utf8()
         .map(|s| s.into_owned())
         .map_err(|_| ())
-}
-
-impl Fields {
-    pub fn valid(&self) -> bool {
-        tcp_host(&self.host)
-            && self.port > 0
-            && !self.database.trim().is_empty()
-            && !self.user.trim().is_empty()
-            && self.name.encode_utf16().count() <= 200
-            && [&self.name, &self.user, &self.database, &self.role]
-                .iter()
-                .all(|s| s.len() <= 1024 && !s.contains(char::is_control))
-    }
 }
 
 impl Connection {

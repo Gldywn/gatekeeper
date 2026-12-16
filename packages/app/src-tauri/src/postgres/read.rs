@@ -103,6 +103,73 @@ pub fn child() -> Result<(), ()> {
 }
 
 impl Client {
+    fn cancel(&self) -> bool {
+        use pq::PostgresPollingStatusType::*;
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(2);
+        // Keep the cancel handle tied to this one live session. It uses the
+        // connection's own key and negotiated transport.
+        unsafe {
+            let handle = pq::PQcancelCreate(self.0);
+            if handle.is_null() {
+                return false;
+            }
+            let sent = pq::PQcancelStart(handle) == 1
+                && loop {
+                    let events = match pq::PQcancelPoll(handle) {
+                        PGRES_POLLING_OK => break true,
+                        PGRES_POLLING_READING => libc::POLLIN,
+                        PGRES_POLLING_WRITING => libc::POLLOUT,
+                        _ => break false,
+                    };
+                    if wait(pq::PQcancelSocket(handle), events, deadline).is_err() {
+                        break false;
+                    }
+                };
+            pq::PQcancelFinish(handle);
+            sent
+        }
+    }
+
+    fn next(&mut self, cancelled: &mut Option<bool>) -> Result<Rows, ()> {
+        loop {
+            let busy = unsafe { pq::PQisBusy(self.0) } != 0;
+            let mut fds = [
+                libc::pollfd {
+                    fd: 0,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: unsafe { pq::PQsocket(self.0) },
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            if unsafe { libc::poll(fds.as_mut_ptr(), 2, if busy { 100 } else { 0 }) } < 0 {
+                return Err(());
+            }
+            if fds[0].revents != 0 {
+                let mut action = [0];
+                io::stdin().read_exact(&mut action).map_err(|_| ())?;
+                if action != [b'S'] || cancelled.is_some() {
+                    return Err(());
+                }
+                let sent = self.cancel();
+                *cancelled = Some(sent);
+                io::stdout()
+                    .write_all(if sent { b"sent\n" } else { b"error\n" })
+                    .map_err(|_| ())?;
+            }
+            if !busy {
+                return Ok(Rows(unsafe { pq::PQgetResult(self.0) }));
+            }
+            if fds[1].revents != 0 && unsafe { pq::PQconsumeInput(self.0) } != 1 {
+                return Err(());
+            }
+        }
+    }
+
     fn execute(&mut self, sql: &CStr, limit: usize, mut remaining: usize) -> Result<Value, ()> {
         // The extended protocol rejects multiple statements. Never retry a handoff.
         unsafe {
@@ -124,8 +191,9 @@ impl Client {
         let mut data = ResultSet::default();
         let mut finished = false;
         let mut error = None;
+        let mut cancelled = None;
         loop {
-            let rows = Rows(unsafe { pq::PQgetResult(self.0) });
+            let rows = self.next(&mut cancelled)?;
             if !self.utf8() {
                 return Err(());
             }
@@ -133,7 +201,7 @@ impl Client {
                 if !finished {
                     return Err(());
                 }
-                self.command("ROLLBACK")?;
+                let _ = self.command("ROLLBACK");
                 break;
             }
             if finished {
@@ -163,7 +231,9 @@ impl Client {
                         .and_then(sqlstate)
                         .ok_or(())?;
                     error = Some(failure(
-                        if code == "57014" {
+                        if code == "57014" && cancelled == Some(true) {
+                            "cancelled"
+                        } else if code == "57014" {
                             "timeout"
                         } else {
                             "database"

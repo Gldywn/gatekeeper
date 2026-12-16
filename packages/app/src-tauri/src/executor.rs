@@ -1,6 +1,7 @@
-use crate::profiles::Connection;
+use crate::connection::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::{
@@ -8,6 +9,8 @@ use std::os::{
     unix::{fs::DirBuilderExt, net::UnixStream},
 };
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) fn now() -> u64 {
@@ -18,7 +21,7 @@ pub(crate) fn now() -> u64 {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Run {
+pub(crate) struct Run {
     pub attempt_id: String,
     pub sql: String,
     access: String,
@@ -75,11 +78,99 @@ pub fn failure(kind: &str, dispatched: bool, code: Option<String>) -> Value {
 pub fn probe(connection: Connection) -> Result<String, ()> {
     let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
     let mut dispatched = false;
-    let value = supervise(payload, None, &mut dispatched).map_err(|_| ())?;
+    let value =
+        supervise(payload, None, &mut dispatched, &Mutex::new(Stop::default())).map_err(|_| ())?;
     value.as_str().map(str::to_owned).ok_or(())
 }
 
-pub fn execute(connection: Connection, request: Run) -> Value {
+#[derive(Default)]
+struct Stop {
+    closing: bool,
+    done: bool,
+    outcome: Option<Value>,
+    waiting: Vec<mpsc::Sender<Value>>,
+}
+
+impl Stop {
+    fn answer(&mut self, result: Value) {
+        for waiter in self.waiting.drain(..) {
+            let _ = waiter.send(result.clone());
+        }
+        self.outcome = Some(result);
+    }
+}
+
+#[derive(Default)]
+pub struct Executor {
+    closed: bool,
+    used: HashMap<String, Arc<Mutex<Stop>>>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl Executor {
+    pub fn run(
+        &mut self,
+        connection: Connection,
+        body: &Value,
+        lease: u64,
+        reply: impl FnOnce(Value) + Send + 'static,
+    ) {
+        let Ok(run) = Run::parse(body, lease) else {
+            return reply(failure("refused", false, None));
+        };
+        self.workers.retain(|w| !w.is_finished());
+        if self.closed || self.used.contains_key(&run.attempt_id) || self.workers.len() >= 16 {
+            return reply(failure("refused", false, None));
+        }
+        let stop = Arc::new(Mutex::new(Stop::default()));
+        self.used.insert(run.attempt_id.clone(), stop.clone());
+        self.workers.push(std::thread::spawn(move || {
+            let value = execute(connection, run, &stop);
+            {
+                let mut state = stop.lock().unwrap();
+                state.done = true;
+                state.answer(json!({"kind":"notFound"}));
+            }
+            reply(value);
+        }));
+    }
+
+    pub fn cancel(&self, id: &str) -> mpsc::Receiver<Value> {
+        let (tx, rx) = mpsc::channel();
+        if let Some(stop) = self.used.get(id) {
+            let mut state = stop.lock().unwrap();
+            if !state.done && !state.closing {
+                if let Some(result) = &state.outcome {
+                    let _ = tx.send(result.clone());
+                } else {
+                    state.waiting.push(tx);
+                }
+                return rx;
+            }
+        }
+        let _ = tx.send(json!({"kind":"notFound"}));
+        rx
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+        for stop in self.used.values() {
+            stop.lock().unwrap().closing = true;
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+        self.used.clear();
+    }
+}
+
+impl Drop for Executor {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn execute(connection: Connection, request: Run, stop: &Mutex<Stop>) -> Value {
     let job = Job {
         connection,
         request,
@@ -88,9 +179,17 @@ pub fn execute(connection: Connection, request: Run) -> Value {
         return failure("refused", false, None);
     };
     let mut dispatched = false;
-    supervise(payload, Some(&job.request), &mut dispatched).unwrap_or_else(|e| {
+    supervise(payload, Some(&job.request), &mut dispatched, stop).unwrap_or_else(|e| {
+        let state = stop.lock().unwrap();
+        let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent");
         failure(
-            if e.kind() == io::ErrorKind::TimedOut {
+            if state.closing {
+                "connection"
+            } else if sent && (!dispatched || e.kind() == io::ErrorKind::TimedOut) {
+                "cancelled"
+            } else if !dispatched && now() >= job.request.deadline {
+                "refused"
+            } else if e.kind() == io::ErrorKind::TimedOut {
                 "timeout"
             } else {
                 "connection"
@@ -101,10 +200,51 @@ pub fn execute(connection: Connection, request: Run) -> Value {
     })
 }
 
+// A single DataRow can be much larger than the retention cap. Bound the libpq
+// process as well as the decoded response in the parent.
+#[cfg(target_os = "linux")]
+fn check_memory(pid: u32) -> io::Result<()> {
+    let path = format!("/proc/{pid}/status");
+    let status = match fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let rss = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|line| line.split_whitespace().next())
+        .and_then(|v| v.parse::<u64>().ok());
+    if rss.is_some_and(|kb| kb > 256 * 1024) {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn check_memory(pid: u32) -> io::Result<()> {
+    let mut task = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = size_of::<libc::proc_taskinfo>() as i32;
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDTASKINFO,
+            0,
+            task.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if n == size && unsafe { task.assume_init() }.pti_resident_size > 256 * 1024 * 1024 {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
+    Ok(())
+}
+
 fn supervise(
     mut payload: Vec<u8>,
     request: Option<&Run>,
     dispatched: &mut bool,
+    stop: &Mutex<Stop>,
 ) -> io::Result<Value> {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let (mut pipe, peer) = UnixStream::pair()?;
@@ -135,9 +275,26 @@ fn supervise(
             }
             let mut out = Vec::new();
             let mut buf = [0; 65536];
+            let mut stopping = false;
             loop {
                 if Instant::now() >= until || request.is_some_and(|run| now() >= run.deadline) {
                     return Err(io::ErrorKind::TimedOut.into());
+                }
+                check_memory(child.id())?;
+                {
+                    let mut state = stop.lock().unwrap();
+                    if state.closing {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    if !state.waiting.is_empty() && !stopping {
+                        if !*dispatched {
+                            state.answer(json!({"kind":"sent"}));
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        pipe.write_all(b"S")?;
+                        stopping = true;
+                        until = until.min(Instant::now() + Duration::from_secs(3));
+                    }
                 }
                 match pipe.read(&mut buf) {
                     Ok(0) => break,
@@ -155,10 +312,28 @@ fn supervise(
                 if out.len() > 64 * 1024 * 1024 {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
+                if stopping && (out.starts_with(b"sent\n") || out.starts_with(b"error\n")) {
+                    let result = if out[0] == b's' {
+                        out.drain(..5);
+                        json!({"kind":"sent"})
+                    } else {
+                        out.drain(..6);
+                        json!({"kind":"error","message":"The stop request could not be sent."})
+                    };
+                    stop.lock().unwrap().answer(result);
+                }
                 if out == b"ready\n" {
                     let run = request
                         .filter(|_| !*dispatched)
                         .ok_or(io::ErrorKind::InvalidData)?;
+                    let mut state = stop.lock().unwrap();
+                    if state.closing {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    if !state.waiting.is_empty() {
+                        state.answer(json!({"kind":"sent"}));
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
                     if now() >= run.deadline {
                         return Err(io::ErrorKind::TimedOut.into());
                     }
@@ -172,7 +347,13 @@ fn supervise(
             serde_json::from_slice(&out).map_err(io::Error::other)
         })();
         drop(pipe);
-        if value.is_err() {
+        if value.is_ok() {
+            let grace = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < grace && child.try_wait()?.is_none() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if child.try_wait()?.is_none() {
             let _ = child.kill();
         }
         let status = child.wait()?;

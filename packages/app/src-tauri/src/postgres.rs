@@ -1,4 +1,4 @@
-use crate::profiles::{Connection, Tls};
+use crate::connection::{Connection, Tls};
 use pq_sys::{self as pq, ExecStatusType::*};
 use std::ffi::{CStr, CString};
 use std::io::{self, Read, Write};

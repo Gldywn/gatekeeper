@@ -1,14 +1,18 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
 import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
+import { native } from "./native-adapter.ts";
 
-const binary = fileURLToPath(
-  new URL("../../app/src-tauri/target/debug/examples/conformance", import.meta.url),
-);
+const target = (port: number) => ({
+  host: "127.0.0.1",
+  port,
+  user: "reader",
+  database: "ledger",
+  tls: { mode: "disable" as const },
+  password: randomUUID(),
+  connectTimeoutMs: 5000,
+});
 const request = (changes: Partial<RunRequest> = {}): RunRequest => ({
   attemptId: randomUUID(),
   sql: "  select 'é'  -- comment\n",
@@ -20,38 +24,12 @@ const request = (changes: Partial<RunRequest> = {}): RunRequest => ({
   ...changes,
 });
 async function run(port: number, req: RunRequest, lease?: number): Promise<RunOutcome> {
-  const process = spawn(binary, [], {
-    env: { PGHOST: "ignored.invalid", PGOPTIONS: "-c application_name=ignored" },
-  });
-  const done = once(process, "close");
-  let output = "";
-  process.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  process.stderr.resume();
-  const secret = randomUUID();
-  process.stdin.end(
-    JSON.stringify({
-      connection: {
-        fields: {
-          name: "",
-          host: "127.0.0.1",
-          port,
-          user: "reader",
-          database: "ledger",
-          tls: "disable",
-          role: "",
-        },
-        password: secret,
-      },
-      request: req,
-      lease,
-    }),
-  );
-  const [code] = await done;
-  expect(code).toBe(0);
-  expect(output.includes(secret)).toBe(false);
-  return JSON.parse(output);
+  const executor = native(target(port), lease);
+  try {
+    return await executor.run(req);
+  } finally {
+    await executor.close();
+  }
 }
 function peer(options: FakeOptions) {
   return startFake({
@@ -152,6 +130,100 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
         kind: "connection",
         dispatched: true,
       });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("coalesces Stop on the same backend and waits for a statement outcome", async () => {
+    const started = Promise.withResolvers<void>();
+    let answer: () => void = () => {};
+    let stops = 0;
+    const server = await peer({
+      finishCancel: true,
+      onStatement(_sql, reply) {
+        answer = () => reply.send(backend.error("57014", "stopped"), backend.ready("E"));
+        started.resolve();
+      },
+      onCancel() {
+        stops++;
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const req = request({ timeoutMs: 10000 });
+      const result = exec.run(req);
+      await started.promise;
+      expect(await exec.run(req)).toMatchObject({ kind: "refused", dispatched: false });
+      expect(await Promise.all([exec.cancel(req), exec.cancel(req)])).toEqual([
+        { kind: "sent" },
+        { kind: "sent" },
+      ]);
+      expect(stops).toBe(1);
+      expect(server.connections[1].cancel).toEqual({ processID: 4242, secretKey: 1234 });
+      answer();
+      expect(await result).toMatchObject({ kind: "cancelled", dispatched: true, code: "57014" });
+      expect(await exec.cancel(req)).toEqual({ kind: "notFound" });
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+  it("refuses malformed Unicode without consuming the attempt and never reuses a completed attempt", async () => {
+    const server = await peer({});
+    const exec = native(target(server.port));
+    const req = request();
+    try {
+      expect(await exec.run({ ...req, sql: "\ud800" })).toMatchObject({
+        kind: "refused",
+        dispatched: false,
+      });
+      expect(await exec.run({ ...req, sql: "a\0b" })).toMatchObject({
+        kind: "refused",
+        dispatched: false,
+      });
+      expect(await exec.run(req)).toMatchObject({ ok: true });
+      expect(await exec.run(req)).toMatchObject({ kind: "refused", dispatched: false });
+      expect(server.connections.length).toBe(1);
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+  it("bounds stalls, setup cancellation and an expired lease before handoff", async () => {
+    const server = await peer({
+      beforeAuth() {
+        return new Promise(() => {});
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const req = request();
+      const result = exec.run(req);
+      expect(await exec.cancel(req)).toEqual({ kind: "sent" });
+      expect(await result).toMatchObject({ kind: "cancelled", dispatched: false });
+      expect(await run(server.port, request(), Date.now() + 250)).toMatchObject({
+        kind: "refused",
+        dispatched: false,
+      });
+      expect(server.connections.every((s) => s.parsed.length === 0)).toBe(true);
+      const next = exec.run(request());
+      await Promise.all([exec.close(), exec.close()]);
+      expect(await next).toMatchObject({ kind: "connection", dispatched: false });
+      expect(await exec.run(request())).toMatchObject({ kind: "refused" });
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+  it("reports a hang after dispatch as uncertain and reaps the process", async () => {
+    const server = await peer({ onStatement() {} });
+    try {
+      expect(await run(server.port, request({ timeoutMs: 100 }))).toMatchObject({
+        kind: "timeout",
+        dispatched: true,
+      });
+      await server.connections[0].closed;
     } finally {
       await server.close();
     }

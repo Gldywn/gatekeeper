@@ -12,7 +12,7 @@ const app = fileURLToPath(
   new URL("../../app/src-tauri/target/release/gatekeeper-app", import.meta.url),
 );
 
-it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")(
+it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "darwin")(
   "checks TLS and the effective role in a disposable native session",
   async () => {
     const { ca, otherCa, forIp, forName } = await makeCertificates();

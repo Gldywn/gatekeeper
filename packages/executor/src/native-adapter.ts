@@ -1,0 +1,84 @@
+// Test only. The binary and its command protocol are absent from the app bundle.
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import type { Executor, ExecutorConfig, RunOutcome } from "./contract.ts";
+
+const binary = fileURLToPath(
+  new URL("../../app/src-tauri/target/debug/examples/conformance", import.meta.url),
+);
+const refused: RunOutcome = {
+  ok: false,
+  kind: "refused",
+  message: "The run request is invalid.",
+  dispatched: false,
+};
+
+export function native(config: ExecutorConfig, lease?: number): Executor {
+  const child = spawn(binary, [], {
+    env: {
+      TMPDIR: process.env.TMPDIR,
+      PGHOST: "ignored.invalid",
+      PGOPTIONS: "-c application_name=ignored",
+    },
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const pending = new Map<number, (reply: unknown) => void>();
+  let serial = 0;
+  let closing: Promise<void> | undefined;
+  let ended = false;
+  const exited = new Promise<void>((resolve) => {
+    child.once("close", () => {
+      ended = true;
+      for (const finish of pending.values()) finish(undefined);
+      pending.clear();
+      resolve();
+    });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+  });
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const { id, reply } = JSON.parse(line);
+    pending.get(id)?.(reply);
+    pending.delete(id);
+  });
+  function send<T>(body: object, missing: T): Promise<T> {
+    if (ended) return Promise.resolve(missing);
+    const id = ++serial;
+    return new Promise((resolve) => {
+      pending.set(id, (value) => resolve(value === undefined ? missing : (value as T)));
+      child.stdin.write(`${JSON.stringify({ ...body, id })}\n`);
+    });
+  }
+  const { host, port, user, database, tls, password } = config;
+  const connection = {
+    fields: { name: "", host, port, user, database, tls: tls.mode, role: "" },
+    password,
+    ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
+  };
+  return {
+    async run(request) {
+      if (
+        closing ||
+        !request ||
+        typeof request.attemptId !== "string" ||
+        !request.attemptId.isWellFormed() ||
+        typeof request.sql !== "string" ||
+        !request.sql.isWellFormed()
+      )
+        return refused;
+      return send<RunOutcome>(
+        { method: "run", request, lease, connection },
+        { ok: false, kind: "connection", message: "The connection was lost.", dispatched: true },
+      );
+    },
+    async cancel({ attemptId }) {
+      if (closing) return { kind: "notFound" };
+      return send({ method: "cancel", attemptId }, { kind: "notFound" });
+    },
+    close() {
+      closing ??= send({ method: "close" }, null).then(() => exited);
+      return closing;
+    },
+  };
+}

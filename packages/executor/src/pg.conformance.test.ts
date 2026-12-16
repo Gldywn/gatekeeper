@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
+import { native } from "./native-adapter.ts";
 import { createPgExecutor } from "./pg.ts";
 
 // The synthetic database of test-db/compose.yaml; without a port the suite reports as skipped.
@@ -18,6 +19,10 @@ const target: ExecutorConfig | undefined = port
   : undefined;
 
 conformance({ name: "pg", create: createPgExecutor, target });
+if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
+  if (!target) throw new Error("Missing conformance target");
+  conformance({ name: "libpq", create: native, target });
+}
 
 // Settings of this executor's sessions, beyond the contract: the server applies the startup ones.
 describe.skipIf(!target)("pg: session settings", () => {
