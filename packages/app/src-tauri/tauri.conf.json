@@ -39,6 +39,8 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "externalBin": ["target/native/gatekeeper-relay"],
+    "resources": { "target/native/service.mjs": "service.mjs" },
     "icon": [
       "../../server/notifier/Gatekeeper.icns",
       "../../../landing/public/apple-touch-icon-256.png"

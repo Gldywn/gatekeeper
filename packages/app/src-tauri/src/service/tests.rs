@@ -1,0 +1,118 @@
+use super::*;
+use std::process::{Command, Stdio};
+
+fn start(root: &Path) -> Host {
+    let launch = Launch::acquire(root).unwrap();
+    let profiles = Profiles::open(root, launch.installation_id).unwrap();
+    let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/native");
+    let relay = native.join(format!(
+        "gatekeeper-relay-{}-apple-darwin",
+        std::env::consts::ARCH
+    ));
+    Host::start(
+        root.to_path_buf(),
+        launch,
+        profiles,
+        relay,
+        native.join("service.mjs"),
+    )
+    .expect("service startup")
+}
+
+fn attach(host: &mut Host, reference: &str, accept: bool) {
+    let mut relay = Command::new(&host.relay)
+        .env_clear()
+        .current_dir(&host.root)
+        .arg("--access")
+        .arg(reference)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = relay.stdin.take().unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        if let Ok((stream, _)) = host.listener.as_ref().unwrap().accept() {
+            let allowed = host.provision(stream).is_ok();
+            if allowed != accept {
+                let _ = relay.kill();
+                let _ = relay.wait();
+                panic!("peer validation");
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if accept {
+        writeln!(input,"{}",json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}})).unwrap();
+    }
+    while relay.try_wait().unwrap().is_none() && Instant::now() < until {
+        if accept {
+            let mut fd = libc::pollfd {
+                fd: relay.stdout.as_ref().unwrap().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut fd, 1, 100) } > 0 {
+                break;
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    drop(input);
+    if Instant::now() >= until {
+        let _ = relay.kill();
+    }
+    let output = relay.wait_with_output().unwrap();
+    if accept {
+        let frame: Value = serde_json::from_slice(&output.stdout).expect("initialize reply");
+        assert_eq!(frame["result"]["protocolVersion"], "2025-11-25");
+    } else {
+        assert!(!output.status.success());
+    }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn relay_setup_and_relaunch() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let stale = host.setup("claude-code").unwrap();
+    let settings = host.setup("codex-cli").unwrap();
+    assert!(host.profiles.registry().registrations.is_empty());
+    let reference = settings["reference"].as_str().unwrap();
+    let mut wrong = UnixStream::connect(host.sockets.join("access.sock")).unwrap();
+    writeln!(wrong, "{reference}").unwrap();
+    let (stream, _) = host.listener.as_ref().unwrap().accept().unwrap();
+    assert!(host.provision(stream).is_err());
+    attach(&mut host, stale["reference"].as_str().unwrap(), false);
+    attach(&mut host, reference, true);
+    let registry = host.profiles.registry().clone();
+    assert_eq!(registry.registrations.len(), 1);
+    let id = registry.registrations[reference].id;
+    let sockets = host.sockets.clone();
+    drop(host);
+    assert!(!sockets.exists());
+    let mut host = start(&root);
+    attach(&mut host, reference, true);
+    assert_eq!(host.profiles.registry().registrations[reference].id, id);
+    assert!(host.profiles.registry().public == registry.public);
+    let next = host.setup("codex-cli").unwrap();
+    attach(&mut host, next["reference"].as_str().unwrap(), true);
+    let mut registry = host.profiles.registry().clone();
+    assert_eq!(registry.numbers["codex-cli"], 2);
+    registry.revoking.insert(id);
+    host.profiles.save_registry(registry.clone()).unwrap();
+    host.restart().unwrap();
+    attach(&mut host, reference, false);
+    registry.public = Some([0; 32]);
+    host.profiles.save_registry(registry).unwrap();
+    assert!(host.restart().is_err());
+    drop(host);
+    assert!(!sockets.exists());
+    fs::remove_dir_all(root).unwrap();
+}

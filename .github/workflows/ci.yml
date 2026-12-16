@@ -34,6 +34,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: "-"
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
+      - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib relay_setup_and_relaunch -- --ignored
       - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
       - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts
         env:

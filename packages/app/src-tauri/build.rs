@@ -12,6 +12,63 @@ fn main() {
     .unwrap();
     #[cfg(target_os = "macos")]
     {
+        use std::{path::PathBuf, process::Command};
+        for path in [
+            "bundle.mjs",
+            "../../server/app-only",
+            "../../server/src",
+            "../../server/package.json",
+            "peer.m",
+        ] {
+            println!("cargo:rerun-if-changed={path}");
+        }
+        let node = Command::new("node").arg("bundle.mjs").output().unwrap();
+        assert!(node.status.success());
+        println!(
+            "cargo:rustc-env=APP_NODE={}",
+            String::from_utf8(node.stdout).unwrap().trim()
+        );
+        let target = std::env::var("TARGET").unwrap();
+        let relay = format!("target/native/gatekeeper-relay-{target}");
+        assert!(
+            Command::new("xcrun")
+                .args([
+                    "swiftc",
+                    "-parse-as-library",
+                    "-O",
+                    "-D",
+                    "BUNDLED",
+                    "../../server/app-only/relay.swift",
+                    "-o",
+                    &relay
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let object = out.join("peer.o");
+        assert!(
+            Command::new("xcrun")
+                .args(["clang", "-fobjc-arc", "-c", "peer.m", "-o"])
+                .arg(&object)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("ar")
+                .arg("rcs")
+                .arg(out.join("libpeer.a"))
+                .arg(object)
+                .status()
+                .unwrap()
+                .success()
+        );
+        println!("cargo:rustc-link-search=native={}", out.display());
+        println!("cargo:rustc-link-lib=static=peer");
+        println!("cargo:rustc-link-lib=framework=Security");
+        println!("cargo:rustc-link-lib=framework=AppKit");
         let manifest = tauri_build::AppManifest::new().commands(&["shell"]);
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).unwrap();
     }

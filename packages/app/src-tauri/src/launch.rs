@@ -17,7 +17,7 @@ pub struct Owner {
 
 pub struct Launch {
     _directory: File,
-    pub(crate) installation_id: Uuid,
+    pub installation_id: Uuid,
     nonce: Uuid,
     current: Option<Owner>,
 }
@@ -98,7 +98,7 @@ impl Launch {
     }
 }
 
-fn private(file: &File, mode: u32) -> io::Result<()> {
+pub(crate) fn private(file: &File, mode: u32) -> io::Result<()> {
     use libc::{c_int, c_void, geteuid};
     unsafe extern "C" {
         fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;

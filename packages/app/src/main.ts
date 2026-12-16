@@ -1,12 +1,14 @@
 import "../../plugin/src/style.css";
 import "./style.css";
 import "./profile.css";
+import "./agents.css";
 import { botIcon } from "../../plugin/src/icons";
 import { connection } from "./connection";
 import { type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
+import { setup } from "./setup";
 
 declare global {
   interface Window {
@@ -46,8 +48,18 @@ function mount(version: string, profiles: Profile[]) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      `<button class="plain" type="button" disabled>${botIcon}Agent setup</button>`,
+      `<button class="plain setup-link" type="button" ${selected ? "" : "disabled"}>${botIcon}Agent setup</button>`,
     );
+    const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
+    opener.onclick = () => {
+      const active = profiles.find((p) => p.profileId === selected);
+      if (!active) return;
+      opener.remove();
+      setup(main, active, () => {
+        showQueue(false);
+        title.querySelector<HTMLElement>(".setup-link")?.focus();
+      });
+    };
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
@@ -74,6 +86,8 @@ function mount(version: string, profiles: Profile[]) {
   else showConnection();
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
+    if (main.querySelector(".flow"))
+      return main.querySelector<HTMLButtonElement>(".close")!.click();
     if (main.querySelector(".profile"))
       return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();

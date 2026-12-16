@@ -27,6 +27,8 @@ struct Preference {
 struct Directory {
     profiles: BTreeMap<Uuid, Profile>,
     preferences: Vec<Preference>,
+    #[serde(default)]
+    pub(crate) relay: crate::service::Registry,
 }
 
 pub struct Profiles {
@@ -253,6 +255,25 @@ impl Profiles {
         view["token"] = json!(self.imported.as_ref().map(|(id, _)| id));
         view["ignored"] = json!(ignored);
         Ok(view)
+    }
+
+    pub(crate) fn targets(&self) -> Value {
+        Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
+            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name
+        })).collect())
+    }
+
+    pub(crate) fn registry(&self) -> &crate::service::Registry {
+        &self.directory.relay
+    }
+
+    pub(crate) fn save_registry(&mut self, relay: crate::service::Registry) -> Result<(), ()> {
+        let mut next = self.directory.clone();
+        next.relay = relay;
+        self.vault
+            .write(&serde_json::to_vec(&next).map_err(|_| ())?)?;
+        self.directory = next;
+        Ok(())
     }
 
     fn commit(&mut self, next: Directory, selected: Option<Uuid>) -> Result<Value, ()> {

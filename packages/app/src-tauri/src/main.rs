@@ -1,9 +1,9 @@
-pub mod launch;
 use gatekeeper_app::{postgres, profiles};
 #[cfg(feature = "proof")]
 mod proof;
 
-use launch::Launch;
+use gatekeeper_app::{launch::Launch, service::Host};
+use std::sync::{Arc, Mutex};
 use tauri::{
     Manager, TitleBarStyle, WebviewWindow, WebviewWindowBuilder,
     ipc::{InvokeBody, Request},
@@ -44,11 +44,8 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     {
         return proof::capture(window, body).map(Into::into);
     }
-    let profiles = window.state::<std::sync::Mutex<profiles::Profiles>>();
-    profiles
-        .lock()
-        .map_err(|_| ())?
-        .handle(body, postgres::test)
+    let host = window.state::<Arc<Mutex<Host>>>();
+    host.lock().map_err(|_| ())?.handle(body)
 }
 
 #[test]
@@ -122,8 +119,14 @@ fn main() {
                 Ok(launch) => {
                     let profiles = profiles::Profiles::open(&root, launch.installation_id)
                         .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
-                    app.manage(std::sync::Mutex::new(profiles));
-                    app.manage(launch)
+                    let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
+                    let entry = app.path().resource_dir()?.join("service.mjs");
+                    let host = Arc::new(Mutex::new(
+                        Host::start(root, launch, profiles, relay, entry)
+                            .map_err(|_| std::io::Error::other("service unavailable"))?,
+                    ));
+                    Host::supervise(&host);
+                    app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::process::exit(0),
                 Err(e) => return Err(e.into()),
@@ -140,6 +143,13 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("app failed");
+        .build(tauri::generate_context!())
+        .expect("app failed")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Ok(mut state) = app.state::<Arc<Mutex<Host>>>().lock() {
+                    state.shutdown();
+                }
+            }
+        });
 }

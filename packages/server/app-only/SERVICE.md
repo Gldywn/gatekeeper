@@ -1,5 +1,20 @@
 # Standalone service
 
+The local Mac build starts `child.ts` from the app resources with a private
+duplex socket on descriptor 3. The first frame supplies the launch identity,
+private directories, app version and Ed25519 seed. The host checks the
+child PID, protocol, owner and pinned public key before attaching. The child
+has no profile passwords. Its working directory is the private app root.
+
+The bundled relay takes `--access` and a public local reference. A new
+setup replaces any unused reference. It expires after 15 minutes. Only an
+attachment from the verified bundled executable can turn the current choice
+into a registration. Registration credentials and the signing seed stay in
+the native credential store across launches. A revoked reference never
+registers again. Client names and versions on the MCP connection are display
+data. Anyone under the same account who can start this relay with the same
+reference can use that access. This does not isolate applications or projects.
+
 `startAppService` runs only when called. Give it canonical absolute paths to two
 existing owner-only directories, an Ed25519 private key, the app version and a
 dedicated duplex stream from the native host. Pass the expected native identity

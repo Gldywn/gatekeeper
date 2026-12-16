@@ -99,7 +99,8 @@ export async function prove() {
     await document.fonts.ready;
     await new Promise((resolve) => setTimeout(resolve, 750));
     if (action === "captureOpen") await check(286);
-    if (action === "capture41") await check(76);
+    if (action === "capture41" && document.querySelector("aside")!.offsetWidth !== 76)
+      return fail("collapse");
     await invoke("shell", { action }).catch(() => fail("snapshot"));
   }
   await snapshot("capture02");
@@ -254,5 +255,12 @@ export async function prove() {
   const queue = document.querySelector<HTMLElement>("#queue")!;
   if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
     return fail("focus");
+  await click(".setup-link", ".setup");
+  await snapshot("capture07");
+  await click('[data-client="claude-code"]', '[data-client="claude-code"][aria-pressed="true"]');
+  await snapshot("capture50");
+  await click('[data-client="opencode"]', '[data-client="opencode"][aria-pressed="true"]');
+  await snapshot("capture51");
+  await click(".close", "#queue");
   await snapshot("capture41");
 }

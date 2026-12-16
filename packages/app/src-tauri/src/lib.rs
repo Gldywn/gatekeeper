@@ -1,5 +1,9 @@
 pub mod connection;
 pub mod executor;
+#[cfg(target_os = "macos")]
+pub mod launch;
 pub mod postgres;
 #[cfg(target_os = "macos")]
 pub mod profiles;
+#[cfg(target_os = "macos")]
+pub mod service;

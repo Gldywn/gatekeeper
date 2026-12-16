@@ -33,7 +33,12 @@ On macOS with Rust 1.92 or newer, run `pnpm exec tauri build --bundles app -- --
 from `packages/app`, then `cargo test --locked --offline` from its `src-tauri` directory.
 Review changes to the lockfile before building (see the [supply-chain policy](../SECURITY.md#supply-chain-policy)).
 The native build exports Node's bundled roots and compiles libpq and OpenSSL
-from source. After a release build, run
+from source. It also builds the Swift relay, the service entry and its JavaScript
+dependencies. This local build needs the same Node 24 executable and installed
+`better-sqlite3` binding at runtime. Both paths are resolved at build time.
+Run `cargo test --locked --offline --lib relay_setup_and_relaunch -- --ignored`
+from `src-tauri` to exercise the service and built relay on private Unix sockets.
+After a release build, run
 `GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
 from the workspace root to check the native connection probe against a temporary
 loopback peer with generated certificates.

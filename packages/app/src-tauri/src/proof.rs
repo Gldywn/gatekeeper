@@ -106,7 +106,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "context"
     } else if let Some(
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
-        | "39" | "TLS"),
+        | "39" | "TLS" | "07" | "50" | "51"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))

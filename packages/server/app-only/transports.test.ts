@@ -947,7 +947,7 @@ it.runIf(nativeRelay)(
       client.connect(relayTransport(command, path), {
         timeout: 6500,
       }),
-    ).rejects.toThrow("Update Gatekeeper");
+    ).rejects.toThrow("Gatekeeper version mismatch.");
     expect(frames.join("")).toMatch(/^Gatekeeper\/1 1\.1\.0 [\w+/]{43}=\n$/);
   },
   30000,
