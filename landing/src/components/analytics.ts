@@ -58,23 +58,25 @@ export function observeActions() {
 
 export function observeSections() {
   const bar = document.querySelector("[data-navbar]");
-  const sections = [...document.querySelectorAll("main > section, main > .works")];
+  const pending = new Map<Element, string>();
+  for (const target of document.querySelectorAll("main > section, main > .works")) {
+    const section = target.classList.contains("works")
+      ? "works"
+      : blocks.find((id) => id === target.id);
+    if (section) pending.set(target, section);
+  }
+  const sections = [...pending.keys()];
   let next = location.pathname === "/" && !location.hash ? 0 : -1;
-  const pending = new Set(sections);
   let timer: number;
 
   function measure() {
     if (document.hidden) return;
     const header = bar?.getBoundingClientRect().bottom ?? 0;
-    for (const target of pending) {
+    for (const [target, section] of pending) {
       const { top, bottom, height } = target.getBoundingClientRect();
       const visible = Math.min(innerHeight, bottom) - Math.max(header, top);
       if (visible <= 0 || visible < Math.min(height, 100)) continue;
       pending.delete(target);
-      const section = target.classList.contains("works")
-        ? "works"
-        : blocks.find((id) => id === target.id);
-      if (!section) continue;
       const ordered = sections[next] === target;
       next = ordered ? next + 1 : -1;
       send("section_seen", { section, flow: ordered ? "ordered" : "other" });

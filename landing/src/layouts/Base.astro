@@ -4,6 +4,7 @@ import "../styles/global.css";
 import Analytics from "@vercel/analytics/astro";
 import SpeedInsights from "@vercel/speed-insights/astro";
 import { sections } from "../components/sections";
+import privacy from "./privacy.js?raw";
 
 // Meta title + description mirror the hero headline and lead so search and social
 // previews say exactly what the page says.
@@ -49,23 +50,8 @@ const ogAlt =
     <!-- Decorative loops run only once this flag is set: without JavaScript the page stays still. -->
     <script is:inline>document.documentElement.setAttribute("data-js", "");</script>
 
-    <!-- Both Astro adapters read these hooks when they initialize. -->
-    <script is:inline define:vars={{ paths: Object.keys(sections) }}>
-      const beforeSend = (event) => {
-        try {
-          if (document.getElementById("analytics-off")?.checked || localStorage.getItem("analytics-off")) return null;
-          // The SDK exposes the page URL for redaction, but not the incoming referrer.
-          if (document.referrer && document.referrer !== new URL(document.referrer).origin + "/") return null;
-          const url = new URL(event.url, location.origin);
-          if (url.origin !== location.origin) return null;
-          if (url.pathname !== "/" && !paths.includes(url.pathname.replace(/^\/|\/$/g, ""))) return null;
-          return { ...event, url: location.origin + url.pathname };
-        } catch {
-          return null;
-        }
-      };
-      window.webAnalyticsBeforeSend = window.speedInsightsBeforeSend = beforeSend;
-    </script>
+    <!-- A failed chunk request must never leave the adapters without their privacy hooks. -->
+    <script is:inline data-paths={Object.keys(sections).join(" ")} set:html={privacy}></script>
     <Analytics />
     <SpeedInsights />
   </head>

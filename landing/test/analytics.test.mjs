@@ -2,12 +2,41 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { observeActions } from "../src/components/analytics.ts";
 
+const storage = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  value: { getItem: (key) => storage.get(key) },
+});
+
+test("both Vercel hooks keep only known local paths and honor the opt-out", async () => {
+  globalThis.window = {};
+  globalThis.location = { origin: "https://example.com" };
+  const checkbox = { checked: false };
+  globalThis.document = {
+    currentScript: { dataset: { paths: "why install" } },
+    getElementById: () => checkbox,
+  };
+  await import("../src/layouts/privacy.js");
+  for (const hook of [window.webAnalyticsBeforeSend, window.speedInsightsBeforeSend]) {
+    const event = { url: "/why/?utm_source=test#install" };
+    document.referrer = "https://example.org/";
+    assert.equal(hook(event).url, "https://example.com/why/");
+    assert.equal(hook({ url: "/?ref=test" }).url, "https://example.com/");
+    assert.equal(hook({ url: "/unknown" }), null);
+    assert.equal(hook({ url: "https://example.org/" }), null);
+    document.referrer = "https://example.org/private";
+    assert.equal(hook(event), null);
+    document.referrer = "";
+    storage.set("analytics-off", "1");
+    assert.equal(hook(event), null);
+    storage.clear();
+    checkbox.checked = true;
+    assert.equal(hook(event), null);
+    checkbox.checked = false;
+  }
+});
+
 test("copy and form health carry no data and respect a change of preference", () => {
   const events = [];
-  const storage = new Map();
-  Object.defineProperty(globalThis, "localStorage", {
-    value: { getItem: (key) => storage.get(key) },
-  });
   globalThis.window = { va: (_, { name, data }) => events.push([name, data]) };
   globalThis.document = Object.assign(new EventTarget(), { querySelector: () => null });
   observeActions();
