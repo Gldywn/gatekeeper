@@ -63,7 +63,9 @@ fn setup(app: &tauri::App, _: &mut WindowConfig) -> tauri::Result<std::path::Pat
 fn fit_window(config: &mut WindowConfig, work: tauri::LogicalSize<f64>) {
     config.width = config.width.min(work.width);
     if work.height < config.height {
-        config.height = config.min_height.unwrap_or(work.height).min(work.height);
+        // AppKit would grow the window back under the Dock if the minimum were taller.
+        config.min_height = config.min_height.map(|min| min.min(work.height));
+        config.height = config.min_height.unwrap_or(work.height);
     }
 }
 
@@ -79,11 +81,12 @@ fn launch_fits_the_work_area_in_points() {
         );
         assert!(!config.create);
         fit_window(&mut config, tauri::LogicalSize::new(w, h));
-        (config.width, config.height)
+        (config.width, config.height, config.min_height.unwrap())
     };
-    assert_eq!(size(1400., 800.), (1200., 800.));
-    assert_eq!(size(1280., 780.), (1200., 760.));
-    assert_eq!(size(1000., 760.), (1000., 760.));
+    assert_eq!(size(1400., 800.), (1200., 800., 760.));
+    assert_eq!(size(1280., 780.), (1200., 760., 760.));
+    assert_eq!(size(1000., 760.), (1000., 760., 760.));
+    assert_eq!(size(1280., 700.), (1200., 700., 700.));
 }
 
 fn main() {

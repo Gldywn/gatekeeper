@@ -42,7 +42,7 @@ function sampleConnection() {
 
 export async function prove() {
   const { invoke } = window.__TAURI__.core;
-  if (![760, 800].includes(innerHeight) || innerWidth < 440 || innerWidth > 1200)
+  if ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
     throw Error("geometry");
   for (const payload of [{}, { action: "version", extra: true }, { action: "unknown" }]) {
     if (
