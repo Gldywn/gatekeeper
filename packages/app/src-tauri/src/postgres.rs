@@ -13,7 +13,7 @@ pub fn probe() -> Result<(), ()> {
     let (mut client, role) = match Client::connect(&conn, 5000) {
         Ok(session) => session,
         // A rejected login or role requires a profile change, not automatic retries.
-        Err(ConnectError::Role) => return rejection(),
+        Err(ConnectError::Role(_)) => return rejection(),
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
         Err(_) => return Err(()),
     };
@@ -70,7 +70,7 @@ fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
 
 enum ConnectError {
     Failure(Option<String>),
-    Role,
+    Role(Option<String>),
 }
 impl From<()> for ConnectError {
     fn from(_: ()) -> Self {
@@ -186,9 +186,11 @@ impl Client {
                     fields.role.replace('"', "\"\"")
                 ))
                 .map_err(|error| match error {
-                    // Class 42 on this fixed statement includes undefined or forbidden roles.
-                    ConnectError::Failure(Some(code)) if code.starts_with("42") => {
-                        ConnectError::Role
+                    // The role is the only input. Data and access-rule errors require an edit.
+                    ConnectError::Failure(Some(code))
+                        if matches!(code.get(..2), Some("22" | "42")) =>
+                    {
+                        ConnectError::Role(Some(code))
                     }
                     other => other,
                 })?;
@@ -208,7 +210,7 @@ impl Client {
         };
         // A pooler may map the startup user to a different PostgreSQL identity.
         if actual.is_empty() || (!fields.role.is_empty() && actual != fields.role) {
-            return Err(ConnectError::Role);
+            return Err(ConnectError::Role(None));
         }
         Ok((client, actual))
     }

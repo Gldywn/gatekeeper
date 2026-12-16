@@ -33,6 +33,8 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
             return reply.send(backend.error("42501", secret), backend.ready("E"));
           if (seen.index === 11)
             return reply.send(backend.error("57014", secret), backend.ready("E"));
+          if (seen.index === 12)
+            return reply.send(backend.error("22023", secret), backend.ready("E"));
         }
         if (sql === "SELECT CURRENT_USER") {
           if (seen.index === 4) return reply.destroy();
@@ -107,7 +109,8 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca)).toBe(1);
       expect(await check(ca)).toBe("rejected");
       expect(await check(ca)).toBe(1);
-      expect(server.connections).toHaveLength(12);
+      expect(await check(ca)).toBe("rejected");
+      expect(server.connections).toHaveLength(13);
     } finally {
       await server.close();
     }

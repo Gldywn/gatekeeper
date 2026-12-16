@@ -102,8 +102,9 @@ pub fn child() -> Result<(), ()> {
                 result
             }
         }
-        Err(ConnectError::Failure(code)) => failure("connection", false, code),
-        Err(ConnectError::Role) => failure("connection", false, None),
+        Err(ConnectError::Failure(code) | ConnectError::Role(code)) => {
+            failure("connection", false, code)
+        }
     };
     // The parent can reap a stalled rollback without losing the settled outcome.
     serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())?;
