@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="#getting-started"><strong>Get started</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Gldywn/gatekeeper#getting-started"><strong>Get started</strong></a> &nbsp;·&nbsp;
   <a href="docs/AUTO-MODE.md">Auto mode</a> &nbsp;·&nbsp;
   <a href="SECURITY.md">Security</a> &nbsp;·&nbsp;
   <a href="https://github.com/Gldywn/gatekeeper/releases">Releases</a> &nbsp;·&nbsp;
