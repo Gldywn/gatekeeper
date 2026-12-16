@@ -253,6 +253,10 @@ const RELEASES_URL = `${REPO_URL}/releases`;
 const TROUBLESHOOTING_URL = `${REPO_URL}/blob/main/skills/install-gatekeeper/TROUBLESHOOTING.md`;
 const STARRED_KEY = "gatekeeper.starred";
 
+export function openMacShowcase(): Promise<void> {
+  return host.openExternal({ url: "https://www.trygatekeeper.dev" });
+}
+
 // Recently resolved follows the server at the sweep's own cadence, so expiries, cancellations
 // and decisions made elsewhere show without a local guess.
 const RECENT_REFRESH_MS = 5_000;
@@ -454,11 +458,18 @@ export class Gatekeeper {
   private readonly detailView: DetailView;
   private readonly activityView: ActivityView;
   private readonly settingsView: SettingsView;
+  private readonly macShowcase: string;
   private readonly exportDialog: ExportDialog;
   private readonly confirmModal: ConfirmModal;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, openMacShowcase?: () => Promise<void>) {
     this.root = root;
+    // The landing demo runs the same controller without this capability.
+    this.macShowcase = openMacShowcase
+      ? `<button class="mac-showcase" type="button" aria-label="Gatekeeper for Mac, Coming soon">
+          <span>Gatekeeper for Mac</span><span class="mac-soon">Coming soon</span>${externalLinkIcon}
+        </button>`
+      : "";
     this.confirmModal = new ConfirmModal(root);
     this.detailView = new DetailView({
       root,
@@ -495,6 +506,7 @@ export class Gatekeeper {
       keySaved: () => this.keySaved,
       evaluator: () => this.evaluator,
       version: () => versionGroupHtml(this.versionStatus()),
+      macShowcase: this.macShowcase,
     });
     root.addEventListener("click", (e) => {
       // The confirm overlay is rebuilt on every open, so its copy button delegates off
@@ -511,6 +523,13 @@ export class Gatekeeper {
         return;
       }
       const target = e.target as HTMLElement;
+      // Only a person's activation may leave the host. Native buttons also send a click for Enter and Space.
+      if (openMacShowcase && e.isTrusted && target.closest(".mac-showcase")) {
+        void openMacShowcase().catch((err: unknown) =>
+          host.log.error(err instanceof Error ? err : String(err)),
+        );
+        return;
+      }
       if (target.closest("[data-evaluator-open]")) {
         this.settingsView.openEvaluator();
         return;
@@ -1659,6 +1678,7 @@ export class Gatekeeper {
         <footer class="status-bar">
           <button class="ver-dock" id="verDock" type="button" hidden></button>
           <div class="cta-cluster" id="ctaCluster">
+            ${this.macShowcase}
             <button class="cta-fab star${this.starred ? "" : " twinkle"}" type="button" data-gh-star aria-label="Star Gatekeeper on GitHub">${starGlyph}<span class="cta-lbl">Star on GitHub</span></button>
             <button class="cta-fab fb" type="button" data-gh-feedback aria-label="Request a feature">${feedbackGlyph}<span class="cta-lbl">Request a feature</span></button>
           </div>
