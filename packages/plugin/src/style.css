@@ -27,9 +27,9 @@ body:has(.gk, .gk-gallery) > .tabulator-tooltip {
   --sunken: #0a0b0e;
   --sql-fill: #0c0d11;
   --sql-radius: 6px;
-  --text: #f7f6f3;
-  --muted: #bcbdc6;
-  --faint: #989aa6;
+  --text: #d3d4da;
+  --muted: #a5a8b4;
+  --faint: #9094a1;
   --amber: #ffce74;
   --danger: #ff827c;
   --client: #c3a2ff;
@@ -1403,7 +1403,7 @@ label.qs-row {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.62;
-  color: #e3e3ed;
+  color: var(--text);
   background: var(--sql-fill);
   border-radius: var(--sql-radius);
   padding: var(--s3);
@@ -1471,7 +1471,7 @@ label.qs-row {
   background: color-mix(in oklch, var(--surface) 65%, transparent);
   color: var(--faint);
   cursor: pointer;
-  opacity: 0.4;
+  opacity: 0.72;
   transition:
     opacity var(--dur) var(--ease),
     color var(--dur) var(--ease);
@@ -2287,7 +2287,7 @@ label.qs-row {
   border-bottom-color: var(--faint);
 }
 .gk-grid.tabulator .tabulator-header .tabulator-col[aria-sort="none"] .tabulator-arrow {
-  opacity: 0.46;
+  opacity: 0.72;
 }
 .gk-grid.tabulator
   .tabulator-header
@@ -2991,7 +2991,6 @@ label.qs-row {
 }
 :where(.gk, .gk-gallery) .set-note {
   font-size: 12px;
-  color: #a7a9b5;
 }
 .set-select {
   font: inherit;
@@ -3816,7 +3815,7 @@ label.qs-row {
   font: inherit;
   font-size: 11.5px;
   font-weight: 600;
-  color: oklch(96% 0.003 250);
+  color: var(--text);
   background: oklch(24% 0.006 250);
   border: 1px solid var(--edge-strong);
   border-radius: 8px;
@@ -4841,31 +4840,31 @@ p.auto-message[data-tone="busy"] {
   padding-left: 18px;
   margin-top: 2px;
 }
-/* The version, docked at the start of the status line in the FABs' quieter material. */
 .ver-dock {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px 0 8px;
+  height: 28px;
+  padding: 0 7px;
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 500;
   line-height: 1;
   color: var(--muted);
   background: none;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  border: none;
+  border-radius: 7px;
   transition:
-    color 0.18s,
-    border-color 0.18s;
+    color var(--dur),
+    background-color var(--dur);
 }
 .ver-dock[hidden] {
   display: none;
 }
 .ver-dock:hover {
   color: var(--text);
-  border-color: var(--edge-strong);
+  background-color: var(--surface);
 }
 .ver-dock:focus-visible {
   outline: 2px solid var(--amber);
@@ -4875,8 +4874,8 @@ p.auto-message[data-tone="busy"] {
    5x); "dev" has no capital, so its glyph goes down to the x-height centre instead. */
 .ver-dock svg {
   flex: none;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   transform: translateY(0.75px);
 }
 .ver-dock.dev svg {
@@ -4885,33 +4884,12 @@ p.auto-message[data-tone="busy"] {
 .ver-dock .num {
   font-family: var(--font-mono);
 }
-.ver-dock.ok svg {
+.ver-dock.ok svg,
+.ver-dock.info svg {
   color: var(--ok);
 }
 .ver-dock.warn {
   color: var(--amber);
-  border-color: color-mix(in oklch, var(--amber) 28%, transparent);
-}
-.ver-dock.info {
-  color: var(--ok);
-  border-color: color-mix(in oklch, var(--ok) 28%, transparent);
-}
-/* A newer release is an invitation, not an alarm: the arrow nudges up and rests most of
-   the cycle and stays still under reduced motion. */
-@media (prefers-reduced-motion: no-preference) {
-  .ver-dock.info .up {
-    animation: ver-up 2.6s var(--ease-in-out) infinite;
-  }
-}
-@keyframes ver-up {
-  0%,
-  50%,
-  100% {
-    transform: translateY(0);
-  }
-  22% {
-    transform: translateY(-3px);
-  }
 }
 .ver-dock.unknown {
   color: var(--faint);
@@ -5378,13 +5356,12 @@ p.auto-message[data-tone="busy"] {
 .ix-row[aria-current="true"] .ix-title {
   color: #ffe0a6;
 }
-.ix-row[aria-current="true"] .ix-meta,
 .ix-row[aria-current="true"] .ix-side:not(.low, .run) {
   color: var(--muted);
 }
 .ix-row.done .ix-title {
   font-weight: 470;
-  color: #dedee4;
+  color: color-mix(in srgb, var(--text) 66%, var(--muted));
 }
 .ix-row.done[aria-current="true"] .ix-title {
   color: var(--text);
@@ -5402,7 +5379,7 @@ p.auto-message[data-tone="busy"] {
 .ix-meta .harness-badge {
   width: 12px;
   height: 12px;
-  color: var(--muted);
+  color: inherit;
 }
 .ix-who {
   flex: none;
