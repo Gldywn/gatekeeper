@@ -123,4 +123,9 @@ import WorksWith from "./WorksWith.astro";
       });
     }
   </script>
+  <script>
+    import { observeActions, observeSections } from "./analytics";
+    observeActions();
+    observeSections();
+  </script>
 </Base>
