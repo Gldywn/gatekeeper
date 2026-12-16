@@ -14,7 +14,10 @@ on:
       # The app imports the plugin's styles, assets and rendering code.
       - packages/plugin/package.json
       - packages/plugin/tsconfig.json
-      - packages/plugin/src/**
+      - packages/plugin/src/*
+      - packages/plugin/src/assets/**
+      - packages/plugin/src/render/**
+      - packages/plugin/src/sql/**
       # Tauri reads icons from outside the app and bundles the app-only service.
       - landing/public/apple-touch-icon-256.png
       - packages/server/notifier/Gatekeeper.icns
