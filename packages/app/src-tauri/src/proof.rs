@@ -50,15 +50,15 @@ pub fn setup(
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(40));
         handle.exit(1);
     });
     Ok(path)
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    let frame_name;
     let name = if body == &serde_json::json!({"action":"capture02"}) {
-        window.set_focus().map_err(|_| ())?;
         let screen = window.current_monitor().map_err(|_| ())?.ok_or(())?;
         let scale = screen.scale_factor();
         let work = screen.work_area();
@@ -90,6 +90,13 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "rail"
     } else if body == &serde_json::json!({"action":"capture41"}) {
         "41"
+    } else if body == &serde_json::json!({"action":"captureContext"}) {
+        "context"
+    } else if let Some(frame) = body["frame"].as_u64().filter(|n| *n < 128)
+        && body == &serde_json::json!({"action":"captureLoader","frame":frame})
+    {
+        frame_name = format!("loader-{frame:03}");
+        &frame_name
     } else {
         return Err(());
     };

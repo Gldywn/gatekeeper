@@ -16,6 +16,52 @@ header,
   display: flex;
   align-items: center;
 }
+body:has(> template) {
+  background: #090a0d;
+}
+:where(:has(> .loading-cover)) {
+  position: relative;
+}
+.loading-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse 260px 205px at center, #f8ae380b, transparent), #090a0d;
+}
+.loading-cover svg {
+  display: block;
+  overflow: visible;
+}
+.loading-cover .shield {
+  filter: drop-shadow(0 5px 15px #f4ac3c1a);
+}
+.loading-cover .thread {
+  stroke-dasharray: 63 137;
+  stroke-dashoffset: -40;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-cover .thread {
+    animation: trace-shield 3.2s ease-in-out infinite alternate;
+  }
+}
+@keyframes trace-shield {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: -120;
+  }
+}
+:not(body) > .loading-cover {
+  inset: 1px;
+  background: radial-gradient(ellipse 174px 144px at center, #f8ae3809, transparent), #090a0d;
+}
+:not(body) > .loading-cover svg {
+  transform: scale(0.74);
+}
 header {
   position: relative;
   justify-content: center;

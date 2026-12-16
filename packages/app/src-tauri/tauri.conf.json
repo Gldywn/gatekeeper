@@ -12,6 +12,7 @@
         "label": "main",
         "create": false,
         "title": "Gatekeeper",
+        "backgroundColor": "#090a0d",
         "width": 1200,
         "height": 800,
         "minWidth": 440,

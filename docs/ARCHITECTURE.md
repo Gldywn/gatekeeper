@@ -39,6 +39,15 @@ remains disabled. The only application command returns the build version. The sc
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
 stylesheets and keeps Tauri's nonce protection.
 
+The app prepares the window before inserting its title bar and content.
+For changes that need several reads, call `revealTogether` on their common
+container in `packages/app/src/readiness.ts`. Prepare the data together and
+return a synchronous function that updates the whole region. A later request
+for the same region supersedes an earlier one. The indicator appears after
+160 ms and stays for at least 360 ms once shown. A failed read leaves the
+previous view intact and returns the error to the caller. During a database
+switch, use the panel as the region so the title and Connections stay available.
+
 The native host locks the `dev.trygatekeeper.desktop` application data directory.
 It requires owner-only permissions and no extended ACL on that directory and the
 installation UUID. A second launch exits. Invalid state stops startup without

@@ -6,6 +6,42 @@ import { capResult } from "../../plugin/src/result";
 import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { cells } from "./rail";
+import { revealTogether } from "./readiness";
+
+export async function captureLoader(region = document.body) {
+  const tick = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+  while (!region.querySelector(".loading-cover")) await tick();
+  const cover = region.querySelector<HTMLElement>(".loading-cover")!;
+  const launch = region === document.body;
+  if (!region.inert || cover.textContent?.trim()) throw Error("loader scope");
+  if (
+    launch
+      ? document.querySelector("header, main")
+      : document.body.inert || document.querySelector("aside")!.closest("[inert]")
+  )
+    throw Error("incomplete reveal");
+  const bounds = cover.getBoundingClientRect();
+  const scale = cover.querySelector("svg")!.getBoundingClientRect().width / 220;
+  if (
+    bounds.left !== (launch ? 0 : 77) ||
+    bounds.top !== (launch ? 0 : 47) ||
+    Math.abs(scale - (launch ? 1 : 0.74)) > 0.001
+  )
+    throw Error("loader geometry");
+  const motion = cover.getAnimations({ subtree: true });
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (motion.length !== (reduced ? 0 : 2)) throw Error("loader motion");
+  for (const animation of motion) animation.pause();
+  for (let frame = 0; frame < (launch && !reduced ? 128 : 1); ++frame) {
+    for (const animation of motion) animation.currentTime = launch ? frame * 50 : 1900;
+    await tick();
+    await tick();
+    await window.__TAURI__.core.invoke(
+      "shell",
+      launch ? { action: "captureLoader", frame } : { action: "captureContext" },
+    );
+  }
+}
 
 function sampleConnection() {
   document.querySelector(".bar-right")!.insertAdjacentHTML(
@@ -44,7 +80,20 @@ export async function prove() {
   const { invoke } = window.__TAURI__.core;
   if ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
     throw Error("geometry");
-  for (const payload of [{}, { action: "version", extra: true }, { action: "unknown" }]) {
+  if (
+    document.body.inert ||
+    document.querySelector(".loading-cover") ||
+    !document.querySelector("header + main .sheet")
+  )
+    throw Error("launch reveal");
+  for (const payload of [
+    {},
+    { action: "version", extra: true },
+    { action: "unknown" },
+    { action: "captureLoader", frame: 128 },
+    { action: "captureLoader", frame: 0, extra: true },
+    { action: "captureContext", extra: true },
+  ]) {
     if (
       await invoke("shell", payload).then(
         () => true,
@@ -103,20 +152,23 @@ export async function prove() {
   const add = document.querySelector<HTMLButtonElement>(".add button")!;
   const rail = document.querySelector("aside")!;
   const list = rail.querySelector(".cells")!;
-  const panel = document.querySelector(".gk")!;
+  const panel = document.querySelector<HTMLElement>(".gk")!;
   function check(width: number) {
     const rect = panel.getBoundingClientRect();
     if (rail.offsetWidth !== width || rect.left !== 76 || rect.width !== innerWidth - 76)
       throw Error("rail geometry");
   }
   add.blur();
-  sampleConnection();
   list.innerHTML = cells([
     { name: "Billing", selected: true, connected: true, pending: 1 },
     { name: "Warehouse", connected: true, pending: 2 },
     { name: "Sandbox", connected: true, pending: 1, write: true, auto: true },
     { name: "Local" },
   ]);
+  await revealTogether(panel, async () => {
+    if (innerWidth === 1200 && innerHeight === 800) await captureLoader(panel);
+    return sampleConnection;
+  });
   await snapshot("captureRail");
   check(76);
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 0.19;

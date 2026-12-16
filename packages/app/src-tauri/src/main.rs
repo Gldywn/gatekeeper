@@ -31,6 +31,9 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<String, ()> {
         request.body(),
     )?;
     if body == &serde_json::json!({"action": "version"}) {
+        // An occluded snapshot window may stop receiving animation frames.
+        #[cfg(feature = "proof")]
+        window.set_focus().map_err(|_| ())?;
         return Ok(window.package_info().version.to_string());
     }
     #[cfg(feature = "proof")]
