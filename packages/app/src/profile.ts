@@ -350,6 +350,7 @@ export function editProfile(
   }
   const session = {
     form,
+    session: crypto.randomUUID(),
     editId: profile?.editId,
     read,
     finish,

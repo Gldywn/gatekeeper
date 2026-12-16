@@ -5,9 +5,16 @@ use crate::{
 };
 
 impl Host {
-    pub fn editor_steps(&mut self, edit: Option<Uuid>) -> Result<Value, ()> {
-        self.access.draft.take();
+    pub fn editor_steps(&mut self, session: Option<Uuid>, edit: Option<Uuid>) -> Result<Value, ()> {
         let id = edit.map(|e| self.profiles.lookup(e)).transpose()?;
+        let editor = session.map(|key| (key, id));
+        if session.is_some() && self.access.editor == editor {
+            // Forget rotates the edit ID, but the unsaved native rows still
+            // belong to this editor and profile.
+            return Ok(Value::Null);
+        }
+        self.access.editor = editor;
+        self.access.stop_test();
         if let Some(id) = id {
             self.access.dismiss_failure(id);
         }
@@ -21,6 +28,7 @@ impl Host {
     // fields. Steps come separately from the native field editors.
     pub fn local_edit(
         &mut self,
+        session: Uuid,
         body: &Value,
         lines: &Value,
         consent: Option<&Value>,
@@ -28,20 +36,35 @@ impl Host {
         if self.stopped || self.access.draft.is_some() {
             return Err(());
         }
+        let edit: Option<Uuid> = serde_json::from_value(body["editId"].clone()).map_err(|_| ())?;
+        let profile = edit.map(|e| self.profiles.lookup(e)).transpose()?;
+        if self.access.editor != Some((session, profile)) {
+            return Err(());
+        }
         let steps: Vec<Step> = serde_json::from_value(lines.clone()).map_err(|_| ())?;
         let setup = (!steps.is_empty()).then_some(Setup { steps });
-        if body["action"] == "save" && !body["editId"].is_null() {
-            let edit = serde_json::from_value(body["editId"].clone()).map_err(|_| ())?;
-            let id = self.profiles.lookup(edit)?;
+        if body["action"] == "save"
+            && let Some(id) = profile
+        {
             if self.profiles.setup(id) != setup.as_ref() {
-                let grants = self.grants()?;
-                let affected = |field: &str| {
-                    grants
-                        .iter()
-                        .any(|g| g["profileId"] == json!(id) && g[field] == 1)
+                let registry = self.profiles.registry();
+                let (access, pending) = if registry.disabled {
+                    let affected = !registry.registrations.is_empty()
+                        && registry
+                            .offline_grants
+                            .as_ref()
+                            .ok_or(())?
+                            .contains(&self.profiles.revision(id).ok_or(())?);
+                    (affected, false)
+                } else {
+                    let grants = self.grants()?;
+                    let affected = |field: &str| {
+                        grants
+                            .iter()
+                            .any(|g| g["profileId"] == json!(id) && g[field] == 1)
+                    };
+                    (affected("allowed"), affected("unsent"))
                 };
-                let access = affected("allowed");
-                let pending = affected("pending") || affected("metadata");
                 let name = &self
                     .profiles
                     .current(id, self.profiles.revision(id).ok_or(())?)
@@ -61,7 +84,7 @@ impl Host {
                     return Ok(Response::Probe(conn));
                 };
                 let test = Attempt::launch(self.root.clone(), setup, conn, true);
-                let view = test.view(false);
+                let view = test.view(false, true);
                 self.access.draft = Some(test);
                 Ok(Response::Done(view))
             }
@@ -77,14 +100,14 @@ impl Host {
             .filter(|a| a.id == id)
             .ok_or(())?;
         let state = attempt.state.lock().unwrap();
-        if state.stage == Stage::Ready && state.ready() {
+        if attempt.finished() && state.stage == Stage::Ready && state.ready() {
             let result = json!({"connected":true,"role":state.role});
             drop(state);
             self.access.draft.take();
             return Ok(result);
         }
         drop(state);
-        Ok(attempt.view(false))
+        Ok(attempt.view(false, true))
     }
 
     pub fn local_action(&mut self, action: &str, attempt: Uuid) -> Result<Value, ()> {

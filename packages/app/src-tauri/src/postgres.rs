@@ -140,20 +140,25 @@ impl Client {
         };
         let port = fields.port.to_string();
         // A certificate name must never select the route, even when DNS fails.
-        let address = if fields.server_name.is_empty() {
-            String::new()
+        let (host, address) = if fields.server_name.is_empty() {
+            (fields.host.clone(), String::new())
         } else {
-            (fields.host.as_str(), fields.port)
+            let addresses: Vec<_> = (fields.host.as_str(), fields.port)
                 .to_socket_addrs()
                 .map_err(|_| ())?
-                .next()
-                .ok_or(())?
-                .ip()
-                .to_string()
+                .map(|addr| addr.ip().to_string())
+                .collect();
+            if addresses.is_empty() {
+                return Err(().into());
+            }
+            (
+                vec![fields.verified_name(); addresses.len()].join(","),
+                addresses.join(","),
+            )
         };
         // Empty libpq parameters can consult per-user files even with an empty environment.
         let params: [(&CStr, &str); 19] = [
-            (c"host", fields.verified_name()),
+            (c"host", &host),
             (c"hostaddr", &address),
             (c"port", &port),
             (c"dbname", &fields.database),

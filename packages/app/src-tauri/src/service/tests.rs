@@ -145,6 +145,11 @@ fn service_lifecycle() {
     assert_eq!(host.status()["state"], "unavailable");
     host.entry = entry;
     assert_eq!(host.change_service("restart").unwrap()["state"], "running");
+    let mut body = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":5432,"database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let saved = host.handle(&body).unwrap().finish(|_| panic!());
+    body["editId"] = saved["profiles"][0]["editId"].clone();
     host.exercise_login(-1);
     assert!(host.change_service("disable").is_err());
     assert!(host.service.is_none() && host.profiles.registry().disabled);
@@ -155,6 +160,23 @@ fn service_lifecycle() {
     assert!(Host::show_existing(&root));
     host.reopen.as_ref().unwrap().accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
+    let edit = serde_json::from_value(body["editId"].clone()).unwrap();
+    let session = Uuid::new_v4();
+    assert_eq!(
+        host.editor_steps(Some(session), Some(edit)).unwrap(),
+        json!([])
+    );
+    let rows = json!([{"line":"fixture","keep":false}]);
+    assert!(host.local_edit(Uuid::new_v4(), &body, &rows, None).is_err());
+    let changed = host
+        .local_edit(session, &body, &rows, None)
+        .unwrap()
+        .finish(|_| panic!());
+    assert_ne!(
+        saved["profiles"][0]["destinationRevision"],
+        changed["profiles"][0]["destinationRevision"]
+    );
+    assert!(host.service.is_none() && host.access.draft.is_none());
     host.exercise_login(-1);
     assert_eq!(host.change_service("restart").unwrap()["state"], "login");
     assert!(host.service.is_some());

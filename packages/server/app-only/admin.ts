@@ -16,6 +16,7 @@ import {
   claim,
   decide,
   drain,
+  interruptOpenings,
   listGrants,
   opening,
   profileScope,
@@ -151,6 +152,7 @@ export function nativeHost(
       ctx.db.exec("DELETE FROM metadata");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
+      if (!ownerLease) interruptOpenings(ctx);
       // Older sessions only kept the MCP client name. Attribute them by access, never by session order.
       ctx.db
         .prepare(`UPDATE sessions SET harness=json_extract(a.value,'$.harness'),

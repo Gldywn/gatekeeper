@@ -110,8 +110,12 @@ impl Probes {
         supervise(payload, None, &mut dispatched, &self.stop, None).map_err(|_| ())
     }
 
-    pub fn close(&self) {
+    pub(crate) fn interrupt(&self) {
         self.stop.lock().unwrap().closing = true;
+    }
+
+    pub fn close(&self) {
+        self.interrupt();
         // Both explicit tests and background probes must reap their children before exit.
         drop(self.active.write().unwrap());
     }

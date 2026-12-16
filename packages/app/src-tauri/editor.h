@@ -1,4 +1,5 @@
 #import <CoreText/CoreText.h>
+#import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 
 // The WebView supplies layout and ordinary connection fields. Each line and
@@ -52,6 +53,34 @@
 }
 @end
 
+// The renderer positions these controls, so it must not be able to put a
+// transparent Test, Save or Retry over a different visible action.
+@interface GKAction : NSButton
+@end
+
+@implementation GKAction
+- (void)drawRect:(NSRect)dirty {
+    if (!self.enabled) return;
+    BOOL save = [self.identifier isEqual:@"save"];
+    BOOL test = [self.identifier isEqual:@"test"];
+    BOOL retry = [self.identifier isEqual:@"retry"];
+    BOOL narrow = self.window.contentView.bounds.size.width <= 500;
+    NSColor *(^color)(int) = ^NSColor *(int rgb) {
+        return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
+    };
+    [color(save ? 0xf0c040 : test ? 0x121415 : 0x17181c) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:save?5:0 yRadius:save?5:0] fill];
+    NSString *label = self.accessibilityLabel;
+    NSDictionary *style = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:narrow && !test && !save ? 11 : 12 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName: color(save ? 0x241900 : test ? 0xe7eaee : retry ? 0xfcc748 : 0xa2a6b0)
+    };
+    NSSize size = [label sizeWithAttributes:style];
+    [label drawAtPoint:NSMakePoint(round(NSMidX(self.bounds)-size.width/2),
+                                  round(NSMidY(self.bounds)-size.height/2)) withAttributes:style];
+}
+@end
+
 @interface GKControls : NSView <NSTextViewDelegate>
 @property void (*invoke)(const void *,size_t);
 @property NSMutableArray<GKLine *> *lines;
@@ -61,7 +90,8 @@
 @property NSScrollView *output;
 @property id edit;
 @property id attempt;
-@property NSDictionary *draft;
+@property id session;
+@property(weak) WKWebView *web;
 @property NSInteger menuIndex;
 @property NSInteger focus;
 @end
@@ -86,7 +116,7 @@ static GKControls *controls;
         if (![line.raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length ||
             [line.raw lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 65536) valid = NO;
     }
-    [self send:@{@"choices":self.choices,@"menu":@(self.menuIndex),@"valid":@(valid),@"editId":self.edit}];
+    [self send:@{@"choices":self.choices,@"menu":@(self.menuIndex),@"valid":@(valid),@"editId":self.edit,@"session":self.session}];
 }
 
 - (GKLine *)insert:(NSString *)raw keep:(BOOL)keep at:(NSUInteger)index {
@@ -128,7 +158,7 @@ static GKControls *controls;
 - (BOOL)textView:(NSTextView *)view shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)string {
     GKLine *line = (GKLine *)view;
     NSUInteger index = [self.lines indexOfObjectIdenticalTo:line];
-    if (!string || index == NSNotFound) return NO;
+    if (!string || index == NSNotFound || !line.editable) return NO;
     NSUInteger start = [line position:range.location display:NO];
     NSUInteger end = [line position:NSMaxRange(range) display:NO];
     if (start == NSNotFound || end == NSNotFound) return NO;
@@ -170,16 +200,31 @@ static GKControls *controls;
     NSString *kind = button.identifier;
     NSInteger i = button.tag;
     if (button.hidden || !button.enabled || !self.window.isKeyWindow) return;
+    if ([button isKindOfClass:GKAction.class]) {
+        for (NSView *other in self.subviews)
+            if (other != button && !other.hidden && NSIntersectsRect(button.frame,other.frame)) return;
+    }
     if ([kind isEqual:@"retry"] || [kind isEqual:@"output"] || [kind isEqual:@"disconnect"]) {
         [self send:@{@"action":kind,@"attempt":self.attempt}];
         return;
     }
     if ([kind isEqual:@"save"] || [kind isEqual:@"test"]) {
-        if (!self.draft || ![self.edit isEqual:self.draft[@"editId"] ?: NSNull.null]) return;
+        if (![self.session isKindOfClass:NSString.class]) return;
+        id session = self.session, edit = self.edit;
         NSMutableArray *steps = [NSMutableArray new];
         for (NSUInteger j=0;j<self.lines.count;j++)
             [steps addObject:@{@"line":self.lines[j].raw,@"keep":self.choices[j]}];
-        [self send:@{@"action":kind,@"editId":self.edit,@"draft":self.draft,@"rows":steps}];
+        [self.web callAsyncJavaScript:@"return await window.connectionDraft(session, action)"
+            arguments:@{@"session":session,@"action":kind}
+            inFrame:nil inContentWorld:WKContentWorld.pageWorld
+            completionHandler:^(id reply, NSError *error) {
+                if (![self.session isEqual:session] || ![self.edit isEqual:edit]) return;
+                if (!error && ![reply isKindOfClass:NSString.class]) return;
+                NSData *data = error ? nil : [reply dataUsingEncoding:NSUTF8StringEncoding];
+                id draft = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+                [self send:@{@"action":kind,@"editId":edit,@"session":session,
+                    @"draft":[draft isKindOfClass:NSDictionary.class] ? draft : @{},@"rows":steps}];
+            }];
         return;
     }
     NSInteger previous = self.menuIndex;
@@ -219,22 +264,25 @@ static GKControls *controls;
 
 - (void)layoutForm:(NSDictionary *)form {
     if (form[@"rows"]) {
+        self.session = form[@"session"];
+        self.edit = form[@"editId"];
+    }
+    if ([form[@"rows"] isKindOfClass:NSArray.class]) {
         for (GKLine *line in self.lines) [line.enclosingScrollView removeFromSuperview];
         self.lines = [NSMutableArray new];
         self.choices = [NSMutableArray new];
-        self.edit = form[@"editId"];
         self.menuIndex = self.focus = -1;
         for (NSDictionary *row in form[@"rows"])
             [self insert:row[@"line"] keep:[row[@"keep"] boolValue] at:self.lines.count];
-        [self publish];
     }
+    if (form[@"rows"]) [self publish];
     if (![self.attempt isEqual:form[@"attempt"]]) {
         [self.output removeFromSuperview];
         self.output = nil;
     }
     self.attempt = form[@"attempt"];
     BOOL revealed = NO;
-    self.draft = [form[@"draft"] isKindOfClass:NSDictionary.class] ? form[@"draft"] : nil;
+    if (![form[@"session"] isEqual:self.session] && form[@"session"] != NSNull.null) return;
     NSMutableSet *unused = [NSMutableSet setWithArray:self.buttons.allKeys];
     NSMutableSet *shown = [NSMutableSet new];
     NSRect clip = self.bounds;
@@ -281,8 +329,9 @@ static GKControls *controls;
         if (rect.size.width > 240 || rect.size.height > 64) continue;
         NSButton *btn = self.buttons[key];
         if (!btn) {
-            btn = [NSButton buttonWithTitle:@"" target:self action:@selector(press:)];
-            btn.transparent = YES;
+            BOOL native = [@[@"test",@"save",@"retry",@"output"] containsObject:kind];
+            btn = [(native ? GKAction.class : NSButton.class) buttonWithTitle:@"" target:self action:@selector(press:)];
+            btn.transparent = !native;
             btn.identifier = kind;
             btn.tag = i;
             NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"retry":@"Try again",
@@ -294,8 +343,13 @@ static GKControls *controls;
             self.buttons[key] = btn;
             [self addSubview:btn];
         }
+        if ([kind isEqual:@"output"]) btn.accessibilityLabel = self.output ? @"Hide output" : @"Show output";
         [unused removeObject:key];
         btn.enabled = ![item[@"disabled"] boolValue];
+        if ([btn isKindOfClass:GKAction.class]) {
+            if (rect.size.height < 16 || rect.size.width < btn.accessibilityLabel.length * 5) btn.enabled = NO;
+            btn.needsDisplay = YES;
+        }
         btn.frame = rect;
     }
     if (!revealed && !self.output.hidden) {
@@ -313,9 +367,10 @@ static GKControls *controls;
 void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,size_t len,void (*invoke)(const void *,size_t)) {
     @autoreleasepool {
         NSDictionary *form = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:size] options:0 error:NULL];
-        dispatch_sync(dispatch_get_main_queue(), ^{
-            NSWindow *window = (__bridge NSWindow *)ptr;
-            NSView *root = window.contentView;
+        WKWebView *web = (__bridge WKWebView *)ptr;
+        NSView *root = web.window.contentView;
+        if (!root) return;
+        {
             if (!controls) {
                 controls = [[GKControls alloc] initWithFrame:root.bounds];
                 controls.invoke = invoke;
@@ -340,8 +395,9 @@ void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,si
                     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:clear];
                 [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:clear];
             }
+            controls.web = web;
             [controls layoutForm:form];
-        });
+        }
     }
 }
 
@@ -428,7 +484,7 @@ bool confirm_setup(const void *bytes,size_t len) {
 
 #ifdef PROOF
 void capture_controls(void *ptr) {
-    if (!controls || (!controls.lines.count && !controls.output)) return;
+    if (!controls || (!controls.lines.count && !controls.output && !controls.buttons.count)) return;
     NSImage *base = (__bridge NSImage *)ptr;
     NSImageRep *src = base.representations.firstObject;
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL

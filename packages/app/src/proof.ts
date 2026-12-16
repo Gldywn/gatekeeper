@@ -110,6 +110,9 @@ async function proveRead(mode: unknown) {
       await wait(".cell");
       if ((await press("launches")) !== "1") throw Error();
       await invoke("captureSample", "read");
+      await wait(state("command"));
+      await wait(".ix-row:not(.pend)");
+      if (document.querySelector(".pend")) throw Error();
       await snap("09", state("command"));
       await press("output-0");
       await snap("Shown", ".opening pre:not([hidden])");

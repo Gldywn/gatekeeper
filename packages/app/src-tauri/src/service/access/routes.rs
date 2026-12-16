@@ -14,25 +14,70 @@ enum Admission {
 }
 
 pub(super) struct Route {
-    attempt: Attempt,
+    pub(super) attempt: Attempt,
     admission: Admission,
     waiting: Vec<Value>,
 }
 
 impl Route {
+    pub(super) fn close(&mut self) {
+        self.waiting.clear();
+        self.admission = Admission::Closing;
+        self.attempt.state.lock().unwrap().clear();
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.admission == Admission::Open && self.attempt.state.lock().unwrap().ready()
     }
 }
 
+#[test]
+fn routes_require_admission_and_close_before_reaping() {
+    use crate::opening::tests::{fixture, setup, wait};
+    let (root, conn) = fixture();
+    let commands = setup(&[("FIXTURE_KIND=route fixture", true)]);
+    let attempt = Attempt::start(root, commands, conn, |_| Ok("analyst".into()));
+    let key = (Uuid::new_v4(), Uuid::new_v4());
+    let id = attempt.id;
+    let mut access = Access::default();
+    access.routes.insert(
+        key,
+        Route {
+            attempt,
+            admission: Admission::Waiting,
+            waiting: vec![json!({"id":"ticket"})],
+        },
+    );
+    wait(|| access.routes[&key].attempt.state.lock().unwrap().ready());
+    assert_eq!(access.ready().count(), 0);
+    let mut waiting = vec![];
+    assert_eq!(
+        access.snapshot(&mut waiting)[0]["phase"]["state"],
+        "connecting"
+    );
+    assert_eq!(waiting.len(), 1);
+    access.routes.get_mut(&key).unwrap().admission = Admission::Open;
+    assert_eq!(access.route_id(key.0, key.1), Some(id));
+    assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
+    access.routes.get_mut(&key).unwrap().close();
+    assert_eq!(access.ready().count(), 0);
+    assert!(access.snapshot(&mut vec![]).is_empty());
+    assert!(!access.routes[&key].attempt.finished());
+    wait(|| {
+        access.reap(&review::Reviews::default());
+        access.routes.is_empty()
+    });
+}
+
 impl Attempt {
-    pub(in crate::service) fn view(&self, accepted: bool) -> Value {
+    pub(in crate::service) fn view(&self, accepted: bool, settled: bool) -> Value {
         let state = self.state.lock().unwrap();
         let phase = match state.stage {
             Stage::Running(number) => json!({"state":"running","number":number,"total":self.total}),
             Stage::Waiting => json!({"state":"waiting"}),
             Stage::Checking => json!({"state":"checking"}),
             Stage::Ready => json!({"state":if accepted {"ready"}else{"connecting"}}),
+            Stage::Failed(_) if !settled => return Value::Null,
             Stage::Failed(failure) => match failure {
                 Failure::Unsupported => json!({"state":"unsupported"}),
                 Failure::Command(number) => json!({"state":"command","number":number}),
@@ -48,6 +93,24 @@ impl Attempt {
 }
 
 impl Access {
+    pub(in crate::service) fn stop_test(&mut self) {
+        if let Some(test) = self.draft.take() {
+            test.cancel();
+            self.stopping.push(test);
+        }
+    }
+
+    pub(in crate::service) fn reap(&mut self, reviews: &review::Reviews) {
+        self.stopping.retain(|test| !test.finished());
+        self.routes.retain(|&(id, _), route| {
+            if route.admission != Admission::Closing || reviews.running_on(id) {
+                return true;
+            }
+            route.attempt.cancel();
+            !route.attempt.finished()
+        });
+    }
+
     pub(in crate::service) fn connection(
         &self,
         profiles: &Profiles,
@@ -76,8 +139,11 @@ impl Access {
     }
 
     pub(in crate::service) fn dismiss_failure(&mut self, profile: Uuid) {
-        self.routes
-            .retain(|&(id, _), route| id != profile || route.admission != Admission::Failed);
+        for (&(id, _), route) in &mut self.routes {
+            if id == profile && route.admission == Admission::Failed {
+                route.close();
+            }
+        }
     }
 
     pub(in crate::service) fn clear_output(&self) {
@@ -103,7 +169,15 @@ impl Access {
                         reviews.push(item);
                     }
                 }
-                let mut view = route.attempt.view(route.admission == Admission::Open);
+                // The worker can fail between grant refreshes. Do not offer
+                // Retry until the service has settled unsent requests.
+                let mut view = route.attempt.view(
+                    route.admission == Admission::Open,
+                    route.admission == Admission::Failed,
+                );
+                if view.is_null() {
+                    return None;
+                }
                 view["id"] = json!(id);
                 view["revision"] = json!(revision);
                 Some(view)
@@ -177,15 +251,18 @@ impl Host {
     pub(super) fn refresh_routes(&mut self, grants: &[Grant]) -> Result<(), ()> {
         let configured: Vec<_> = self.profiles.configured().collect();
         for key @ (id, revision) in configured {
+            // A replacement may need a port held by the previous revision.
+            if self.access.routes.iter().any(|(&(profile, _), route)| {
+                id == profile && route.admission == Admission::Closing
+            }) {
+                continue;
+            }
             if let Some(route) = self.access.routes.get(&key) {
-                if route.admission == Admission::Closing {
-                    if !self.reviews.running_on(id) {
-                        self.access.routes.remove(&key);
-                    }
-                    continue;
-                }
                 let stage = route.attempt.state.lock().unwrap().stage;
                 if route.admission != Admission::Failed && matches!(stage, Stage::Failed(_)) {
+                    if !route.attempt.finished() {
+                        continue;
+                    }
                     self.end_waiters(key, "failed")?;
                     if let Some(route) = self.access.routes.get_mut(&key) {
                         route.waiting.clear();
@@ -211,7 +288,8 @@ impl Host {
             let needed = metadata || !waiting.is_empty();
             match self.access.routes.get_mut(&key) {
                 Some(route) if route.admission == Admission::Waiting && !needed => {
-                    self.access.routes.remove(&key);
+                    route.close();
+                    route.attempt.cancel();
                 }
                 Some(route) if route.admission != Admission::Failed => {
                     #[cfg(feature = "proof")]
@@ -245,7 +323,7 @@ impl Host {
             match action {
                 "output" => return Ok(json!(test.state.lock().unwrap().output())),
                 "cancel" => {
-                    self.access.draft.take();
+                    self.access.stop_test();
                     return Ok(Value::Null);
                 }
                 _ => return Err(()),
@@ -270,14 +348,8 @@ impl Host {
                     && (action == "disconnect") == (route.admission == Admission::Open) =>
             {
                 self.end_waiters(key, "cancelled")?;
-                if self.reviews.running_on(key.0) {
-                    if let Some(route) = self.access.routes.get_mut(&key) {
-                        route.admission = Admission::Closing;
-                        route.attempt.state.lock().unwrap().clear();
-                    }
-                } else {
-                    self.access.routes.remove(&key);
-                }
+                self.access.routes.get_mut(&key).ok_or(())?.close();
+                self.access.reap(&self.reviews);
             }
             _ => return Err(()),
         }

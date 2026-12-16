@@ -75,6 +75,8 @@ pub(super) struct Access {
     collections: Vec<Collection>,
     routes: BTreeMap<(Uuid, Uuid), routes::Route>,
     pub(super) draft: Option<crate::opening::Attempt>,
+    stopping: Vec<crate::opening::Attempt>,
+    pub(super) editor: Option<(Uuid, Option<Uuid>)>,
 }
 
 impl Access {
@@ -89,13 +91,19 @@ impl Access {
             )
     }
     pub fn reset(&mut self) {
-        self.routes.clear();
+        for route in self.routes.values_mut() {
+            route.close();
+            route.attempt.cancel();
+        }
         self.invalidate();
     }
 
     pub fn edited(&mut self, profiles: &Profiles) {
-        self.routes
-            .retain(|&(id, revision), _| profiles.revision(id) == Some(revision));
+        for (&(id, revision), route) in &mut self.routes {
+            if profiles.revision(id) != Some(revision) {
+                route.close();
+            }
+        }
         self.invalidate();
     }
 
@@ -110,8 +118,10 @@ impl Access {
     }
 
     pub fn shutdown(&mut self) {
+        self.stop_test();
+        self.reset();
         self.routes.clear();
-        self.draft.take();
+        self.stopping.clear();
         for job in self.collections.drain(..) {
             let _ = job.worker.join();
         }

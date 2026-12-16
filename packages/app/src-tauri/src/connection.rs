@@ -12,7 +12,11 @@ pub enum Tls {
 pub struct Fields {
     pub name: String,
     pub host: String,
-    #[serde(default, rename = "serverName")]
+    #[serde(
+        default,
+        rename = "serverName",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub server_name: String,
     pub port: u16,
     pub user: String,

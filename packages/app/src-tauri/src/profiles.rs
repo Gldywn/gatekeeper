@@ -36,12 +36,32 @@ impl Setup {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize)]
 struct Profile {
     destination_revision: Uuid,
     edit_id: Uuid,
+    #[serde(alias = "prepared")]
     connection: Connection,
     setup: Option<Setup>,
+}
+
+impl Serialize for Profile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        // An older reader requires "connection" and ignores unknown profile
+        // fields. It must not bypass setup on a protected destination.
+        let mut record =
+            serializer.serialize_struct("Profile", if self.setup.is_some() { 4 } else { 3 })?;
+        record.serialize_field("destination_revision", &self.destination_revision)?;
+        record.serialize_field("edit_id", &self.edit_id)?;
+        if let Some(setup) = &self.setup {
+            record.serialize_field("prepared", &self.connection)?;
+            record.serialize_field("setup", setup)?;
+        } else {
+            record.serialize_field("connection", &self.connection)?;
+        }
+        record.end()
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]

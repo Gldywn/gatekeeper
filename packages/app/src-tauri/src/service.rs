@@ -39,6 +39,8 @@ struct Registration {
 pub(crate) struct Registry {
     #[serde(default)]
     disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_grants: Option<BTreeSet<Uuid>>,
     #[serde(default)]
     login_requested: bool,
     seed: [u8; 32],
@@ -57,6 +59,7 @@ impl Default for Registry {
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
             disabled: false,
+            offline_grants: None,
             login_requested: false,
             seed,
             public: None,
@@ -231,13 +234,9 @@ impl Host {
 
     fn service(&mut self) -> Result<&mut Process, ()> {
         let process = self.service.as_mut().ok_or(())?;
-        let owner = process.authority().map(|a| a.0);
+        // A lease renewal on the same stream preserves sessions and live
+        // routes. Review authority is fenced by check() and maintain.
         process.tick(&self.profiles)?;
-        if owner != process.authority().map(|a| a.0) {
-            self.reviews.reset();
-            self.access.reset();
-            return Err(());
-        }
         Ok(process)
     }
 
@@ -288,6 +287,10 @@ impl Host {
                 if state.stopped {
                     break;
                 }
+                let Host {
+                    access, reviews, ..
+                } = &mut *state;
+                access.reap(reviews);
                 if state
                     .pending
                     .as_ref()

@@ -3,7 +3,7 @@ use crate::{connection::Fields, profiles::Step};
 use std::fs;
 use std::os::unix::fs::symlink;
 
-fn fixture() -> (PathBuf, Connection) {
+pub(crate) fn fixture() -> (PathBuf, Connection) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.orch/state")
         .join(Uuid::new_v4().to_string());
@@ -46,6 +46,26 @@ fn fixture() -> (PathBuf, Connection) {
 }
 
 #[test]
+#[ignore = "group leader launched with a private lifetime socket"]
+fn watch() {
+    watch_group();
+}
+
+#[test]
+fn losing_the_owner_socket_kills_even_a_silent_listener() {
+    let (root, _) = fixture();
+    let account = Account::resolve(&root).unwrap();
+    let group = Group::spawn(&account, 1, "FIXTURE_KIND=route fixture", &root).unwrap();
+    let file = root.join("fixture home/route");
+    wait(|| file.exists());
+    let addr = fs::read_to_string(file).unwrap();
+    assert!(TcpStream::connect(&addr).is_ok());
+    group._lifetime.shutdown(std::net::Shutdown::Both).unwrap();
+    wait(|| exited(group.leader) != Ok(None) && exited(group.pid) != Ok(None));
+    wait(|| TcpStream::connect(&addr).is_err());
+}
+
+#[test]
 #[ignore = "synthetic child of the opening tests"]
 fn helper() {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
@@ -81,7 +101,7 @@ fn helper() {
     }
 }
 
-fn setup(steps: &[(&str, bool)]) -> Setup {
+pub(crate) fn setup(steps: &[(&str, bool)]) -> Setup {
     Setup {
         steps: steps
             .iter()
@@ -93,7 +113,7 @@ fn setup(steps: &[(&str, bool)]) -> Setup {
     }
 }
 
-fn wait(mut check: impl FnMut() -> bool) {
+pub(crate) fn wait(mut check: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(8);
     while !check() {
         assert!(Instant::now() < until);
@@ -183,7 +203,7 @@ fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
     let home = root.join("fixture home");
     let list = setup(&[
         (
-            r#"  printf '%s' 'a b $&"c' > "$HOME/quoted" && export TEMPORARY=1  "#,
+            r#"  printf '%s' 'a b $&"c' > "$HOME/quoted" && export TEMPORARY=1 && touch "$TMPDIR/temporary"  "#,
             false,
         ),
         ("FIXTURE_KIND=first fixture", true),
@@ -208,6 +228,7 @@ fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
     let first = fs::read_to_string(home.join("first")).unwrap();
     assert!(TcpStream::connect(&first).is_ok());
     drop(attempt);
+    assert_eq!(home.parent().unwrap().read_dir().unwrap().count(), 1);
     assert!(TcpStream::connect(first).is_err());
     assert!(TcpStream::connect(addr).is_err());
 }
@@ -244,6 +265,23 @@ fn a_clean_exit_while_another_row_waits_fails_the_whole_opening() {
     fs::write(home.join("finish"), "").unwrap();
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
+}
+
+#[test]
+fn localhost_pins_the_answering_family_and_checks_every_loopback_address() {
+    let (root, mut conn) = fixture();
+    conn.fields.host = "localhost".into();
+    let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
+    let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |driver| {
+        assert_eq!(driver.fields.host, "127.0.0.1");
+        assert_eq!(driver.fields.verified_name(), "db.example.com");
+        Ok("analyst".into())
+    });
+    wait(|| stage(&attempt) == Stage::Ready);
+    let collision = Attempt::start(root, list, conn, |_| panic!());
+    wait(|| collision.finished());
+    assert_eq!(stage(&collision), Stage::Failed(Failure::Taken));
+    assert!(attempt.state.lock().unwrap().ready());
 }
 
 #[test]

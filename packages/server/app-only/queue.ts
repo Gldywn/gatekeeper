@@ -158,6 +158,8 @@ export function listGrants(ctx: StoreContext, after = "") {
     destination_revision AS destinationRevision, generation, allowed,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
     WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending,
+    generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
+    WHERE state IN ('pending','leased') UNION SELECT generation FROM current_metadata WHERE answer IS NULL) AS unsent,
     generation IN (SELECT generation FROM current_metadata WHERE allowed AND answer IS NULL AND (filter IS NULL OR schema_access)) AS metadata FROM current_grants
     WHERE generation > ? ORDER BY generation LIMIT ?`)
     .all(after, limit + 1) as { generation: string }[];
@@ -203,6 +205,33 @@ export function decide(
   return {};
 }
 
+type Unsent = { id: string; state: "pending" | "leased" };
+
+function finishUnsent(ctx: StoreContext, rows: Unsent[], end: "failed" | "cancelled") {
+  const result =
+    end === "failed"
+      ? JSON.stringify({ error: "The connection failed. The request was not sent." })
+      : null;
+  const settle =
+    ctx.db.prepare(`UPDATE requests SET state=?,decided_at=?,result_json=?,lease_id=NULL,lease_expires_at=NULL
+    WHERE id=? AND state=?`);
+  for (const { id, state } of rows) {
+    if (!settle.run(end, ctx.now(), result, id, state).changes) throw Error();
+    logAudit(ctx, { requestId: id, event: end, fromState: state, toState: end });
+  }
+}
+
+// An opening can have external effects even before a query has a review
+// lease. A new owner cannot resume it or know which rows already ran.
+export function interruptOpenings(ctx: StoreContext) {
+  const rows = ctx.db
+    .prepare(`SELECT id,state FROM requests
+    WHERE state='pending' AND json_extract(policy_json,'$.opening')=1`)
+    .all() as Unsent[];
+  finishUnsent(ctx, rows, "failed");
+  if (rows.length) notifyDecision(ctx);
+}
+
 // A waiting preview has no SQL, lease or review authority. The host can only
 // settle unsent work for the same revision, after expiry and grant checks.
 export function opening(
@@ -219,31 +248,24 @@ export function opening(
     LEFT JOIN sessions s ON s.session_id=r.session_id
     WHERE t.scope=? AND t.allowed AND r.state IN ('pending','leased') AND r.expires_at>?
     AND r.id>? ORDER BY r.id LIMIT ?`)
-    .all(scope, now, end ? "" : (target.after ?? ""), end ? -1 : 33) as {
-    id: string;
-    state: "pending" | "leased";
-  }[];
+    .all(scope, now, end ? "" : (target.after ?? ""), end ? -1 : 33) as Unsent[];
   const metadata =
     ctx.db.prepare(`SELECT id FROM current_metadata WHERE profile_id=? AND destination_revision=?
     AND allowed AND expires>? AND answer IS NULL AND (filter IS NULL OR schema_access)`);
   const args = [target.profileId, target.destinationRevision, now];
-  if (!end)
+  if (!end) {
+    const page = pending.slice(0, 32);
+    const mark = ctx.db.prepare(`UPDATE requests
+      SET policy_json=json_set(coalesce(policy_json,'{}'),'$.opening',1)
+      WHERE id=? AND state='pending' AND json_extract(policy_json,'$.opening') IS NULL`);
+    for (const { id } of page) mark.run(id);
     return {
-      pending: pending.slice(0, 32),
+      pending: page,
       metadata: !!metadata.get(...args),
       next: pending.length > 32 ? pending[31].id : undefined,
     };
-  const result =
-    end === "failed"
-      ? JSON.stringify({ error: "The connection failed. The request was not sent." })
-      : null;
-  const settle =
-    ctx.db.prepare(`UPDATE requests SET state=?,decided_at=?,result_json=?,lease_id=NULL,lease_expires_at=NULL
-    WHERE id=? AND state=?`);
-  for (const { id, state } of pending) {
-    if (!settle.run(end, now, result, id, state).changes) throw Error();
-    logAudit(ctx, { requestId: id, event: end, fromState: state, toState: end });
   }
+  finishUnsent(ctx, pending, end);
   const finish = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
   for (const { id } of metadata.all(...args) as { id: string }[])
     finish.run(JSON.stringify({ end }), id);

@@ -13,6 +13,8 @@ type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string |
 export type Reply = Route | Directory | { connected: true; role: string | null } | { error: true };
 type Editor = {
   form: HTMLElement;
+  session: string;
+  busy?: boolean;
   editId?: string;
   read: () => Promise<object>;
   rows: (value: Rows) => void;
@@ -35,7 +37,7 @@ function area(node: HTMLElement, kind: string) {
   };
 }
 
-// Only geometry and ordinary connection settings travel to AppKit. A WebView
+// Only geometry travels during layout. A WebView
 // button cannot submit a command draft or press any of its native controls.
 export async function layout() {
   dirty = true;
@@ -50,12 +52,6 @@ export async function layout() {
       }
       const current = editor;
       const form = current?.form;
-      // A failed file read must invalidate the previous native draft. Passing
-      // only the edit ID lets the usual validation error reach this form.
-      const draft = form?.querySelector("[data-control=save]")
-        ? await current?.read().catch(() => ({ editId: current.editId }))
-        : undefined;
-      if (dirty || current !== editor) continue;
       const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-control]"));
       const areas: ReturnType<typeof area>[] = [];
       if (!document.querySelector("dialog[open]")) {
@@ -77,7 +73,13 @@ export async function layout() {
         }
       }
       const attempt = document.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
-      const args = { action: "layout", areas, editId: current?.editId, draft, attempt };
+      const args = {
+        action: "layout",
+        areas,
+        editId: current?.editId,
+        session: current?.session,
+        attempt,
+      };
       const next = JSON.stringify(args);
       if (next !== previous) {
         await invoke(args);
@@ -101,11 +103,35 @@ function clear() {
 export async function controls() {
   if (initialized) return;
   initialized = true;
+  // AppKit reads a single ordinary field snapshot on a native press. This
+  // function cannot submit it or observe any command text.
+  Object.assign(window, {
+    async connectionDraft(session: string, action: string) {
+      const current = editor;
+      if (
+        !current?.form.isConnected ||
+        current.session !== session ||
+        current.busy ||
+        !current.form.querySelector(`[data-control="${action}"]:enabled`)
+      )
+        return null;
+      current.busy = true;
+      current.form.inert = true;
+      const snapshot = await current.read().catch(() => ({ editId: current.editId }));
+      if (current !== editor || !current.form.isConnected) return null;
+      return JSON.stringify(snapshot);
+    },
+  });
   await window.__TAURI__.event.listen("controls", ({ payload }) => {
     const value = JSON.parse(payload);
     if (value.clear) return clear();
     if (value.choices) {
-      if (editor?.form.isConnected && (editor.editId ?? null) === value.editId) editor.rows(value);
+      if (
+        editor?.form.isConnected &&
+        editor.session === value.session &&
+        (editor.editId ?? null) === value.editId
+      )
+        editor.rows(value);
       return;
     }
     const { action, result, attempt } = value;
@@ -119,8 +145,15 @@ export async function controls() {
       output.hidden = false;
       show.textContent = "Hide output";
     }
-    if (result && editor?.form.isConnected && (action === "save" || action === "test"))
-      editor.finish(action, result);
+    if (
+      editor?.form.isConnected &&
+      editor.session === value.session &&
+      (action === "save" || action === "test")
+    ) {
+      editor.busy = false;
+      editor.form.inert = false;
+      if (result) editor.finish(action, result);
+    }
   });
   const schedule = () => void layout().catch(() => {});
   window.addEventListener("resize", schedule);
@@ -138,7 +171,7 @@ export async function controls() {
 export async function startEditor(value: Editor) {
   editor = value;
   previous = "";
-  await invoke({ action: "editor", editId: editor.editId, areas: [] });
+  await invoke({ action: "editor", editId: editor.editId, session: editor.session, areas: [] });
   await layout();
 }
 

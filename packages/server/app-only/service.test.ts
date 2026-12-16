@@ -454,6 +454,28 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  it("does not restart an interrupted setup for an old ticket after reattach", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const opening = { command: "opening", profileId: "a", destinationRevision: "1" };
+    const first = await call(app.client, propose, proposal);
+    await app.answer("allow");
+    expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
+    vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).not.toBeNull();
+    expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
+    const second = await call(app.client, propose, { ...proposal, idempotency_key: "fresh" });
+    app.peer.end();
+    await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
+    const next = await start(dir, undefined, [billing]);
+    expect(get(next.ctx, first.requestId)?.state).toBe("failed");
+    expect((await next.send(opening)).pending.map((r: { id: string }) => r.id)).toEqual([
+      second.requestId,
+    ]);
+  });
+
   it("keeps an opening unleased and settles only its live unsent waiters", async () => {
     const app = await labeled();
     const { client, send } = app;

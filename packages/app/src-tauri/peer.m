@@ -28,7 +28,7 @@ int login_item(int action) {
 #include <fcntl.h>
 
 // Keep even non-CLOEXEC descriptors from libraries and concurrent launches private.
-pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], int out, int err) {
+pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], pid_t group, int input, int out, int err) {
     posix_spawnattr_t attr;
     posix_spawn_file_actions_t actions;
     if (posix_spawnattr_init(&attr)) return -1;
@@ -38,13 +38,16 @@ pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], int ou
         sigaddset(&defaults, SIGPIPE);
         if (!posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP |
                                       POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) &&
-            !posix_spawnattr_setpgroup(&attr, 0) &&
+            !posix_spawnattr_setpgroup(&attr, group) &&
             !posix_spawnattr_setsigmask(&attr, &empty) &&
             !posix_spawnattr_setsigdefault(&attr, &defaults) &&
             !posix_spawn_file_actions_addchdir_np(&actions, dir) &&
-            !posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) &&
-            !posix_spawn_file_actions_adddup2(&actions, out, 1) &&
-            !posix_spawn_file_actions_adddup2(&actions, err, 2)) {
+            !(input < 0 ? posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+                        : posix_spawn_file_actions_adddup2(&actions, input, 0)) &&
+            !(out < 0 ? posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+                      : posix_spawn_file_actions_adddup2(&actions, out, 1)) &&
+            !(err < 0 ? posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+                      : posix_spawn_file_actions_adddup2(&actions, err, 2))) {
             if (posix_spawn(&pid, argv[0], &actions, &attr, argv, env)) pid = -1;
         }
         posix_spawn_file_actions_destroy(&actions);

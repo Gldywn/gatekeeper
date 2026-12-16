@@ -95,6 +95,21 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
     let mut request = draft();
     let saved = store.handle(&request, no_test).unwrap();
     let mut prior = saved["profiles"][0].clone();
+    let record = |store: &Profiles| {
+        let data: Value = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+        data["profiles"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .clone()
+    };
+    assert!(
+        record(&store)["connection"]["fields"]
+            .get("serverName")
+            .is_none()
+    );
     let mut setup = Setup {
         steps: vec![Step {
             line: "  sample  ".into(),
@@ -137,6 +152,7 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
         assert!(store.prepare(&request).is_err());
         let dir: Directory = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
         assert!(dir.profiles.values().next().unwrap().setup.as_ref() == Some(&setup));
+        assert!(record(&store).get("connection").is_none());
     }
     for line in ["", " ", "a\0b", "a\nb", "a\rb", "a\u{2028}b"] {
         setup.steps[0].line = line.into();

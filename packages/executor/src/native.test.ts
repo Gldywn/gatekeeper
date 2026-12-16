@@ -54,6 +54,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       password: string = secret,
       requested = role,
       serverName = "",
+      opening = false,
     ) {
       const cwd = await mkdtemp(join(tmpdir(), "native-probe-"));
       try {
@@ -69,6 +70,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         const done = once(process, "close");
         process.stdin.end(
           JSON.stringify({
+            ...(opening ? { structure: "opening", pinned: true } : {}),
             fields: {
               name: "Billing",
               host: "127.0.0.1",
@@ -118,7 +120,10 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca)).toBe("rejected");
       expect(await check(ca, secret, role, "localhost")).toBe(role);
       expect(await check(ca, secret, role, "localhost")).toBe(1);
-      expect(server.connections).toHaveLength(15);
+      expect(await check(ca, secret, role, "localhost", true)).toBe(false);
+      expect(server.connections).toHaveLength(16);
+      expect(server.connections[15].password).toBeUndefined();
+      expect(server.connections[15].simple).toEqual([]);
       expect(server.connections[14].password).toBeUndefined();
       expect(server.connections[14].simple).toEqual([]);
     } finally {

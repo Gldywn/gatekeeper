@@ -10,7 +10,7 @@ struct Layout {
     action: String,
     edit_id: Option<Uuid>,
     attempt: Option<Uuid>,
-    draft: Option<Value>,
+    session: Option<Uuid>,
     areas: Vec<Area>,
 }
 
@@ -79,22 +79,26 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
     }
     let mut native = json!(layout);
     if layout.action == "editor" {
-        native["rows"] = host.lock().map_err(|_| ())?.editor_steps(layout.edit_id)?;
+        native["rows"] = host
+            .lock()
+            .map_err(|_| ())?
+            .editor_steps(layout.session, layout.edit_id)?;
     }
     let data = serde_json::to_vec(&native).map_err(|_| ())?;
     let font =
         include_bytes!("../../../plugin/src/assets/fonts/geist-mono-latin-wght-normal.woff2");
-    let handle = window.ns_window().map_err(|_| ())?;
-    unsafe {
-        layout_controls(
-            handle,
-            data.as_ptr(),
-            data.len(),
-            font.as_ptr(),
-            font.len(),
-            receive,
-        );
-    }
+    window
+        .with_webview(move |web| unsafe {
+            layout_controls(
+                web.inner().cast(),
+                data.as_ptr(),
+                data.len(),
+                font.as_ptr(),
+                font.len(),
+                receive,
+            );
+        })
+        .map_err(|_| ())?;
     Ok(Value::Null)
 }
 
@@ -140,7 +144,7 @@ extern "C" fn receive(data: *const u8, len: usize) {
             emit(json!({"action":"output","attempt":id,"result":visible}));
             return;
         }
-        emit(json!({"action":input["action"],"attempt":input["attempt"],"result":result}));
+        emit(json!({"action":input["action"],"session":input["session"],"result":result}));
     });
 }
 
@@ -153,6 +157,7 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
     if !matches!(action, "test" | "save") || input["draft"]["editId"] != input["editId"] {
         return Err(());
     }
+    let session = serde_json::from_value(input["session"].clone()).map_err(|_| ())?;
     let mut draft = input["draft"].clone();
     draft["action"] = json!(action);
     draft["confirmed"] = json!(false);
@@ -161,7 +166,7 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
         let (reply, probes) = {
             let mut host = host.lock().map_err(|_| ())?;
             (
-                host.local_edit(&draft, &input["rows"], consent.as_ref())?,
+                host.local_edit(session, &draft, &input["rows"], consent.as_ref())?,
                 host.probes.clone(),
             )
         };
