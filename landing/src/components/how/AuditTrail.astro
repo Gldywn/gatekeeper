@@ -4,10 +4,12 @@ import AuditView from "../plugin/AuditView.astro";
 
 // One 9 s loop: the export button is pressed, the plugin's export dialog opens and stays about
 // five seconds, then closes, and the next press comes two seconds later.
-const exportCss = `:host{position:relative}
+// Both layers size the frame, even when the dialog is hidden between exports.
+const exportCss = `:host{display:grid}
+.pane,.detail.export-overlay{grid-area:1/1}
 .ex-trigger{animation:press 9s linear infinite}
-.detail.export-overlay{position:absolute;inset:0;z-index:5;overflow:hidden;display:grid;place-items:start center;padding:14px;animation:dlg 9s var(--ease-out) infinite}
-.export-card{width:100%;max-width:420px;animation:card 9s var(--ease-out) infinite}
+.detail.export-overlay{position:static;overflow:hidden;display:grid;place-items:center;padding:14px;animation:dlg 9s var(--ease-out) infinite}
+.export-card{width:100%;max-width:420px;margin:0;animation:card 9s var(--ease-out) infinite}
 @keyframes press{0%,9%,15%,100%{background:transparent;scale:1}11%,13%{background:var(--hi);scale:.88}}
 @keyframes dlg{0%,14%{opacity:0;visibility:hidden}17%,72%{opacity:1;visibility:visible}76%,100%{opacity:0;visibility:hidden}}
 @keyframes card{0%,14%{translate:0 10px}19%,100%{translate:0 0}}
