@@ -1,5 +1,59 @@
 # Changelog
 
+## [1.3.0](https://github.com/Gldywn/gatekeeper/compare/v1.2.0...v1.3.0) (2026-12-16)
+
+
+### Features
+
+* **app:** fit the unpublished Mac window and fold Connections ([#166](https://github.com/Gldywn/gatekeeper/issues/166)) ([6dc195a](https://github.com/Gldywn/gatekeeper/commit/6dc195a4fbd661ae1d1d966f254e852d5e4d4cdf))
+* **app:** launch the unpublished Mac app in one local window ([#157](https://github.com/Gldywn/gatekeeper/issues/157)) ([c66eb8c](https://github.com/Gldywn/gatekeeper/commit/c66eb8c6dc513e303aba47f4c160cf93a6b61ae0))
+* **app:** reveal the unpublished Mac app when its views are ready ([#167](https://github.com/Gldywn/gatekeeper/issues/167)) ([e872ba4](https://github.com/Gldywn/gatekeeper/commit/e872ba4268edc08b2d28e1961ee0bd6f9f561057))
+* **app:** show the empty queue and verify the unpublished Mac app ([#158](https://github.com/Gldywn/gatekeeper/issues/158)) ([cb70c02](https://github.com/Gldywn/gatekeeper/commit/cb70c0216de0127a2d2637ab7ea8e67ce6399fd8))
+* close three host contract gaps for hosts other than Beekeeper ([#119](https://github.com/Gldywn/gatekeeper/issues/119)) ([7324c74](https://github.com/Gldywn/gatekeeper/commit/7324c7479f986196b2eac5e7854f60caaacc1ead))
+* keep a plugin and a server one minor apart compatible ([#120](https://github.com/Gldywn/gatekeeper/issues/120)) ([eca49d5](https://github.com/Gldywn/gatekeeper/commit/eca49d509cca188efbda6d08248abd9da82118a6))
+* **landing:** announce Gatekeeper for Mac and add a waitlist ([#143](https://github.com/Gldywn/gatekeeper/issues/143)) ([cc10fbb](https://github.com/Gldywn/gatekeeper/commit/cc10fbbe63476982b78f5a02d348a3065f2369f7))
+* **landing:** ask which systems and databases to support next ([#164](https://github.com/Gldywn/gatekeeper/issues/164)) ([3a00d2f](https://github.com/Gldywn/gatekeeper/commit/3a00d2fcd7f21ed5cee45401b76683431b521d38))
+* **landing:** measure section views and usability events ([#156](https://github.com/Gldywn/gatekeeper/issues/156)) ([2a33563](https://github.com/Gldywn/gatekeeper/commit/2a335635dd720102d52b469608435efa781b1f6f))
+* **landing:** move Mac below Install and link it in the menu ([#154](https://github.com/Gldywn/gatekeeper/issues/154)) ([bec65e9](https://github.com/Gldywn/gatekeeper/commit/bec65e95a64044278a918c0b207323bec75364b1))
+* **landing:** refresh Studio visuals and widen the Mac preview ([#161](https://github.com/Gldywn/gatekeeper/issues/161)) ([c28d7a9](https://github.com/Gldywn/gatekeeper/commit/c28d7a94a30dabfeb57f6d20c5a78d580f457f8f))
+* **plugin:** announce Gatekeeper for Mac in Beekeeper Studio ([#155](https://github.com/Gldywn/gatekeeper/issues/155)) ([256afba](https://github.com/Gldywn/gatekeeper/commit/256afba7ffa2f3bf1dcb49eb858a0277f029623e))
+* **plugin:** badge the access button when a request needs a mode ([#122](https://github.com/Gldywn/gatekeeper/issues/122)) ([6589f5e](https://github.com/Gldywn/gatekeeper/commit/6589f5e6852def5b14b078fea64848cc67adfe52))
+* **plugin:** hold Run until an overflowing statement's end is read ([#121](https://github.com/Gldywn/gatekeeper/issues/121)) ([919f440](https://github.com/Gldywn/gatekeeper/commit/919f440212f6f311e9ab587aa66314605331db96))
+* **plugin:** invite paired users to shape Gatekeeper for Mac ([#165](https://github.com/Gldywn/gatekeeper/issues/165)) ([fd4d096](https://github.com/Gldywn/gatekeeper/commit/fd4d096434e93bd61c4fd68f956de7b8e3315022))
+* **plugin:** refine approvals and tighten history rows ([#152](https://github.com/Gldywn/gatekeeper/issues/152)) ([db45ff8](https://github.com/Gldywn/gatekeeper/commit/db45ff8dff235454b8b0ef4530b93d762a50c8c7))
+* **server:** add an unpublished shared Beekeeper service ([#136](https://github.com/Gldywn/gatekeeper/issues/136)) ([a86dc0d](https://github.com/Gldywn/gatekeeper/commit/a86dc0da2532272ef7f294741116105711f24179))
+* **server:** add unpublished HTTP and native relay transports ([#130](https://github.com/Gldywn/gatekeeper/issues/130)) ([2ec84ba](https://github.com/Gldywn/gatekeeper/commit/2ec84ba7750796741978dcc3227087c91ee87acc))
+* **server:** authenticate unpublished HTTPS and relay transports ([#132](https://github.com/Gldywn/gatekeeper/issues/132)) ([fc02de9](https://github.com/Gldywn/gatekeeper/commit/fc02de93b2377b7ef0f564f97eeb5731672d91f6))
+* **server:** bind unpublished service sessions to their access ([#134](https://github.com/Gldywn/gatekeeper/issues/134)) ([5b8009d](https://github.com/Gldywn/gatekeeper/commit/5b8009d23d8a7ada5e0cad2292ca838766376cb5))
+* **server:** isolate the unpublished standalone app service ([#144](https://github.com/Gldywn/gatekeeper/issues/144)) ([6bde309](https://github.com/Gldywn/gatekeeper/commit/6bde3094776895a0a8efda5a5cb10d67245530dd))
+* **server:** manage access to the unpublished app service ([#147](https://github.com/Gldywn/gatekeeper/issues/147)) ([83929ac](https://github.com/Gldywn/gatekeeper/commit/83929ac50a55f9e89331732aad540ac3d749095a))
+* **server:** manage database grants in the unpublished app ([#153](https://github.com/Gldywn/gatekeeper/issues/153)) ([4327428](https://github.com/Gldywn/gatekeeper/commit/43274286345f14a4936d0fb88528117975ff51a5))
+* **server:** queue targeted queries in the unpublished app ([#150](https://github.com/Gldywn/gatekeeper/issues/150)) ([aac14f9](https://github.com/Gldywn/gatekeeper/commit/aac14f953d9a922b9e8d1c8f3bfea77fce7361d1))
+* **server:** share the queue and broker across MCP sessions ([#128](https://github.com/Gldywn/gatekeeper/issues/128)) ([be0d202](https://github.com/Gldywn/gatekeeper/commit/be0d202dd80f13e7c572fdb158a348c278fd2744))
+* tell the agent when its gatekeeper skill is out of date ([#115](https://github.com/Gldywn/gatekeeper/issues/115)) ([2730de3](https://github.com/Gldywn/gatekeeper/commit/2730de39276e7f19f643b3e692ae80a47bc0a6f4))
+
+
+### Bug Fixes
+
+* **docs:** allow the better-sqlite3 install script in npx launches ([#148](https://github.com/Gldywn/gatekeeper/issues/148)) ([c06ec6f](https://github.com/Gldywn/gatekeeper/commit/c06ec6fa235e1e29ce48c3c195da0b6b2ef3b567))
+* **landing:** keep the Audit Trail export dialog inside its frame ([#163](https://github.com/Gldywn/gatekeeper/issues/163)) ([639f3a0](https://github.com/Gldywn/gatekeeper/commit/639f3a0c9087a1a360f4965fc6e609e5b4c9a86e))
+* **landing:** let the waitlist load on Vercel ([#145](https://github.com/Gldywn/gatekeeper/issues/145)) ([8fe2476](https://github.com/Gldywn/gatekeeper/commit/8fe2476d69c6898bb31dd05c664b9d08cdeabe48))
+* **landing:** verify waitlist signups before writing to Blob ([#149](https://github.com/Gldywn/gatekeeper/issues/149)) ([323f51d](https://github.com/Gldywn/gatekeeper/commit/323f51ddd497f5a59f8e7f05d6e51d423039e54e))
+* **plugin:** describe both possible outcomes of an upsert ([#126](https://github.com/Gldywn/gatekeeper/issues/126)) ([5549d66](https://github.com/Gldywn/gatekeeper/commit/5549d66d1fc864939785b9b22f16f40c9057d55d))
+* **plugin:** describe upserts from the parsed statement ([#125](https://github.com/Gldywn/gatekeeper/issues/125)) ([5863033](https://github.com/Gldywn/gatekeeper/commit/5863033335041b7af48305255afebc903a77488e))
+* **plugin:** escape agent text in the Markdown exports ([#118](https://github.com/Gldywn/gatekeeper/issues/118)) ([8d0bd12](https://github.com/Gldywn/gatekeeper/commit/8d0bd12e23c90ef3f82d2d95bdd971a2fd196012))
+* **plugin:** hold approval until the end of the SQL is visible ([#127](https://github.com/Gldywn/gatekeeper/issues/127)) ([73fd145](https://github.com/Gldywn/gatekeeper/commit/73fd145337f9fdaa4794caeb2eb18f26219140cc))
+* **plugin:** keep SQL comment tails on one line in audit exports ([#124](https://github.com/Gldywn/gatekeeper/issues/124)) ([39c6e96](https://github.com/Gldywn/gatekeeper/commit/39c6e9688291ba075f658053de679c249b79f0ec))
+* **plugin:** share one message for Gatekeeper version mismatches ([#137](https://github.com/Gldywn/gatekeeper/issues/137)) ([666e205](https://github.com/Gldywn/gatekeeper/commit/666e205ab7d35060aa0eeaeb2fa4aa76605cfdc8))
+* **plugin:** show SQL along each engine's lexing, keep RTL in order ([#123](https://github.com/Gldywn/gatekeeper/issues/123)) ([e9e8289](https://github.com/Gldywn/gatekeeper/commit/e9e82896b3fc1697c9427d78683c308e7b721aae))
+* **skills:** keep MCP settings private and verify pairing links ([#151](https://github.com/Gldywn/gatekeeper/issues/151)) ([918a59d](https://github.com/Gldywn/gatekeeper/commit/918a59d1772c9ebf2dc2a7a3db1984de650698a1))
+
+
+### Performance Improvements
+
+* move result and history cleanup off the queue path ([#131](https://github.com/Gldywn/gatekeeper/issues/131)) ([99b12ff](https://github.com/Gldywn/gatekeeper/commit/99b12ff21cc4078512dcf16b90b972a8138f5a4e))
+* wake waiting tools when a queue decision commits ([#133](https://github.com/Gldywn/gatekeeper/issues/133)) ([a26db62](https://github.com/Gldywn/gatekeeper/commit/a26db6207bc9f47c57a97a1bcdbaf23517fbc885))
+
 ## [1.2.0](https://github.com/Gldywn/gatekeeper/compare/v1.1.0...v1.2.0) (2026-12-09)
 
 
