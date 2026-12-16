@@ -376,6 +376,85 @@ describe("after a human decision", () => {
     app.cards.find((c: Card) => c.id === id).approval = { source };
   };
 
+  async function approveFirst(...ids: string[]) {
+    const app = queue("a", ...ids);
+    const back = narrow(app, "detail", undefined);
+    const detail = app.root.querySelector("#inbox").querySelector("#detailBody");
+    detail.scrollTop = 500;
+    app.selection.queue = { kind: "card", id: "a" };
+    app.cards[0].endSeen = true;
+    app.mode = "read";
+    app.checkConnection = vi.fn().mockResolvedValue(true);
+    app.postExecuting = vi.fn().mockResolvedValue("attempt");
+    app.postResult = vi.fn().mockResolvedValue(true);
+    app.archive = { seal: vi.fn().mockResolvedValue("sealed") };
+    const result = Promise.withResolvers<{ rows: never[]; fields: never[] }>();
+    app.execution = { run: vi.fn(() => result.promise) };
+    const approval = app.approve("a");
+    await vi.waitFor(() => expect(app.execution.run).toHaveBeenCalledOnce());
+    return { app, result, approval, back, detail };
+  }
+
+  it("keeps the only approval open through execution and shows its result", async () => {
+    const { app, result, approval } = await approveFirst();
+    expect(app.selection.queue).toEqual({ kind: "card", id: "a" });
+    result.resolve({ rows: [], fields: [] });
+    await approval;
+    expect(app.selection.queue).toMatchObject({
+      kind: "hist",
+      id: "a",
+      item: { status: "approved" },
+    });
+  });
+
+  it("opens the next request during execution without carrying over the SQL review", async () => {
+    const { app, result, approval, back, detail } = await approveFirst("b", "c");
+    expect(app.selection.queue).toEqual({ kind: "card", id: "b" });
+    expect(detail.scrollTop).toBe(0);
+    expect(back.focus).toHaveBeenCalledOnce();
+    await app.approve("b");
+    expect(app.cards[1].state).toBe("ready");
+    expect(app.execution.run).toHaveBeenCalledOnce();
+
+    back.focus.mockClear();
+    vi.stubGlobal("document", { activeElement: { dataset: { denyInput: "b" } }, body: {} });
+    detail.scrollTop = 320;
+    app.denyDrafts.set("b", "Still typing");
+    app.renderSelection.mockClear();
+    result.resolve({ rows: [], fields: [] });
+    await approval;
+    expect(app.decided[0]).toMatchObject({ id: "a", status: "approved" });
+    expect(app.selection.queue).toEqual({ kind: "card", id: "b" });
+    expect(app.renderSelection).not.toHaveBeenCalled();
+    expect(back.focus).not.toHaveBeenCalled();
+    expect(detail.scrollTop).toBe(320);
+    expect(app.denyDrafts.get("b")).toBe("Still typing");
+  });
+
+  it("returns to the waiting request when a reopened run succeeds", async () => {
+    const { app, result, approval } = await approveFirst("b");
+    app.select({ kind: "card", id: "a" });
+    result.resolve({ rows: [], fields: [] });
+    await approval;
+    expect(app.selection.queue).toEqual({ kind: "card", id: "b" });
+  });
+
+  it("does not apply the second click of a double-click to the next request", async () => {
+    const { app, result, approval } = await approveFirst("b");
+    const next = app.cards[1];
+    next.endSeen = true;
+    const button = { getAttribute: () => next.id };
+    const target = { closest: (s: string) => (s === "[data-approve]" ? button : null) };
+    app.approve = vi.fn();
+    app.onInboxClick({ target, detail: 2 });
+    expect(app.approve).not.toHaveBeenCalled();
+    app.onInboxClick({ target, detail: 1 });
+    app.onInboxClick({ target, detail: 0 });
+    expect(app.approve.mock.calls).toEqual([["b"], ["b"]]);
+    result.resolve({ rows: [], fields: [] });
+    await approval;
+  });
+
   it("opens the next request waiting below, as a click on it would", () => {
     const app = queue("a", "b", "c");
     decide(app, "b");
@@ -401,11 +480,25 @@ describe("after a human decision", () => {
     expect(app.selection.queue).toEqual({ kind: "card", id: "a" });
   });
 
-  it("moves on after a decline too", () => {
+  it("moves on after a decline too", async () => {
     const app = queue("a", "b");
     app.selection.queue = { kind: "card", id: "a" };
-    app.finish("a", "rejected", "declined", ack);
+    app.postResult = vi.fn().mockResolvedValue(true);
+    await app.reject("a");
     expect(app.selection.queue).toEqual({ kind: "card", id: "b" });
+  });
+
+  it("advances from the last row only after sending Request changes", async () => {
+    const app = queue("a", "b");
+    app.selection.queue = { kind: "card", id: "b" };
+    app.root.querySelector = (s: string) =>
+      s.endsWith(".deny-reason") ? { value: "Limit rows" } : null;
+    app.postResult = vi.fn().mockResolvedValue(true);
+    app.denyDrafts.set("b", "Limit rows");
+    app.confirmDeny("b");
+    expect(app.selection.queue.id).toBe("b");
+    await vi.waitFor(() => expect(app.selection.queue.id).toBe("a"));
+    expect(app.decided[0]).toMatchObject({ status: "rejected", reason: "Limit rows" });
   });
 
   it("stays on a decline the server never acknowledged, the only place it shows", () => {
@@ -488,6 +581,7 @@ describe("after a human decision", () => {
     };
     const nodes: Record<string, unknown> = {
       "#inbox": inbox,
+      '[data-row="a"]': { classList: { add: vi.fn() } },
       ".pane-list": { offsetParent: null },
       "[data-back]": back,
     };
