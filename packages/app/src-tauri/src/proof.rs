@@ -10,6 +10,7 @@ use tauri::{App, Manager, WebviewWindow};
 
 struct Run {
     root: PathBuf,
+    samples: std::sync::Mutex<Vec<std::process::Child>>,
     requested: tauri::LogicalSize<f64>,
 }
 
@@ -46,11 +47,12 @@ pub fn setup(
     );
     app.manage(Run {
         root: path.clone(),
+        samples: Default::default(),
         requested: tauri::LogicalSize::new(config.width, config.height),
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(40));
+        std::thread::sleep(Duration::from_secs(75));
         handle.exit(1);
     });
     Ok(path)
@@ -65,7 +67,20 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
         eprintln!("proof failed: {check}");
+        let _ = sample(&window, "close");
         window.app_handle().exit(1);
+        return Ok(String::new());
+    }
+    if let Some(client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close")) =
+        body["sample"].as_str()
+        && body == &serde_json::json!({"action":"captureSample","sample":client})
+    {
+        if sample(&window, client).is_err() {
+            eprintln!("synthetic relay check failed");
+            let _ = sample(&window, "close");
+            window.app_handle().exit(1);
+            return Err(());
+        }
         return Ok(String::new());
     }
     let frame_name;
@@ -104,6 +119,16 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "41"
     } else if body == &serde_json::json!({"action":"captureContext"}) {
         "context"
+    } else if let Some(
+        id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
+        | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
+        | "43"),
+    ) = body["action"]
+        .as_str()
+        .and_then(|action| action.strip_prefix("capture"))
+        && body == &serde_json::json!({"action":format!("capture{id}")})
+    {
+        id
     } else if let Some(frame) = body["frame"].as_u64().filter(|n| *n < 128)
         && body == &serde_json::json!({"action":"captureLoader","frame":frame})
     {
@@ -165,4 +190,91 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         window.close().map_err(|_| ())?;
     }
     Ok(String::new())
+}
+
+fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
+    use serde_json::json;
+    use std::io::{BufRead, BufReader};
+    use std::os::fd::AsRawFd;
+    let run = window.state::<Run>();
+    let mut samples = run.samples.lock().map_err(|_| ())?;
+    if client == "close" {
+        for mut child in samples.drain(..) {
+            child.stdin.take();
+            let status = child.wait().map_err(|_| ())?;
+            println!("sample pid={} closed={status}", child.id());
+        }
+        return Ok(());
+    }
+    let warehouse = client == "warehouse";
+    let client = if warehouse { "codex-cli" } else { client };
+    let mut child = window
+        .state::<super::Arc<super::Mutex<super::Host>>>()
+        .lock()
+        .map_err(|_| ())?
+        .sample(client)?;
+    let result: Result<(), ()> = (|| {
+        let input = child.stdin.as_mut().ok_or(())?;
+        let mut output = BufReader::new(child.stdout.as_mut().ok_or(())?);
+        let mut call = |id: i32, method: &str, params: serde_json::Value| -> Result<(), ()> {
+            writeln!(
+                input,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+            )
+            .map_err(|_| ())?;
+            let mut fd = libc::pollfd {
+                fd: output.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut fd, 1, 6500) } <= 0 {
+                return Err(());
+            }
+            let mut frame = String::new();
+            output.read_line(&mut frame).map_err(|_| ())?;
+            let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
+            if response["id"] != id
+                || response["result"].is_null()
+                || response["result"]["isError"] == true
+            {
+                return Err(());
+            }
+            if id == 1 {
+                writeln!(
+                    input,
+                    "{}",
+                    json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+                )
+                .map_err(|_| ())?;
+            }
+            Ok(())
+        };
+        call(
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":client,"version":"0.177.1"}}),
+        )?;
+        call(
+            2,
+            "tools/call",
+            json!({"name":"set_session_label","arguments":{"label":if warehouse{"Quarterly report"}else{"Invoice check"}}}),
+        )?;
+        if client != "opencode" {
+            call(
+                3,
+                "tools/call",
+                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":"SELECT 1"}}),
+            )?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(());
+    }
+    println!("sample pid={} connected", child.id());
+    samples.push(child);
+    Ok(())
 }

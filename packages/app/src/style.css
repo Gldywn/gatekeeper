@@ -244,12 +244,12 @@ aside:is(:hover, :focus-within) {
     width: 100%;
     border-radius: 9px;
   }
-  & .cell[aria-current] {
+  & .select[aria-current] {
     background: #ffce7410;
   }
-  & .cell button:disabled {
+  & .cell .plain {
     visibility: visible;
-    opacity: 0.48;
+    opacity: 1;
   }
   & .write svg {
     display: none;
@@ -299,6 +299,14 @@ aside:is(:hover, :focus-within) {
 }
 .cell {
   position: relative;
+}
+.cell .select {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: none;
   height: 74px;
   padding: 0 40px 0 76px;
   border-radius: 12px;
@@ -306,6 +314,10 @@ aside:is(:hover, :focus-within) {
   flex-direction: column;
   justify-content: center;
   gap: 6px;
+}
+.cell .select:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
 }
 .cell b {
   font-size: 14px;
@@ -350,7 +362,7 @@ aside:is(:hover, :focus-within) {
     background: linear-gradient(145deg, #2c2d35, #1b1c22);
   }
 }
-.cell[aria-current] .mark {
+.select[aria-current] .mark {
   color: #291d0b;
   &::before {
     background: linear-gradient(140deg, #fff1bf, #b57527);
@@ -419,7 +431,7 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
     0 0 0 2px var(--base),
     inset 0 0 0 1px #ffffff38;
 }
-.cell .plain:disabled {
+.cell .plain {
   position: absolute;
   top: 50%;
   right: 12px;
@@ -448,9 +460,6 @@ main .gk :disabled {
 main .gk span.pane-tab,
 main .gk span.ver-dock {
   pointer-events: none;
-}
-main .ae-sub {
-  display: none;
 }
 /* Escape moves focus off the drawer to this non-interactive pane. */
 #queue:focus {

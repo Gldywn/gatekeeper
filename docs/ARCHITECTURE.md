@@ -33,9 +33,18 @@ when it exits. The Beekeeper plugin pairs by code.
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
-are disabled. It has no database, filesystem or service commands. On first launch
-it shows Add connection. Closing the sheet opens the empty queue. Connection setup
-remains disabled. The only application command returns the build version. The script
+are disabled. On first launch it shows Add connection. Closing the sheet opens
+the empty queue. The native shell handles profile changes and connection tests.
+The webview receives profile summaries and opaque edit identifiers. A URL import
+returns a temporary handle for the password. Only Save commits the draft.
+Test uses a disposable libpq process and returns the verified role when requested.
+The native host runs the local child service over a private socket pair. It
+provides connection names, IDs and revisions. It checks grants across all
+profiles and prompts once per new generation in a native alert. A granted
+profile with pending work gets a disposable readiness check. The shell
+accepts no agent SQL. The service can queue proposals but cannot execute them.
+See [service control](../packages/server/app-only/SERVICE.md).
+The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
 stylesheets and keeps Tauri's nonce protection.
 

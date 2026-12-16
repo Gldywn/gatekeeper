@@ -1,0 +1,63 @@
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tls {
+    VerifyFull,
+    Disable,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fields {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+    pub role: String,
+    pub tls: Tls,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Certificate {
+    pub name: String,
+    pub pem: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Connection {
+    pub fields: Fields,
+    pub password: String,
+    pub ca: Option<Certificate>,
+}
+
+fn tcp_host(host: &str) -> bool {
+    if host.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+impl Fields {
+    pub fn valid(&self) -> bool {
+        tcp_host(&self.host)
+            && self.port > 0
+            && !self.database.trim().is_empty()
+            && !self.user.trim().is_empty()
+            && self.name.encode_utf16().count() <= 200
+            && [&self.name, &self.user, &self.database, &self.role]
+                .iter()
+                .all(|s| s.len() <= 1024 && !s.contains(char::is_control))
+    }
+}

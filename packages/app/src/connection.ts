@@ -11,5 +11,5 @@ export const connection = `<section class="sheet" aria-labelledby="add">
   </div>
   <h2>Database type</h2>
   <div class="engines">${engine("PostgreSQL", true)}${engine("MySQL")}${engine("SQLite")}</div>
-  <footer><button type="button" class="btn approve write" disabled>Continue</button></footer>
+  <footer><button type="button" class="btn approve write">Continue</button></footer>
 </section>`;

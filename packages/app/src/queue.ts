@@ -1,5 +1,15 @@
-import { gearIcon, historyIcon, schemaIcon } from "../../plugin/src/icons";
-import { agentsStripHtml, emptyListHtml } from "../../plugin/src/render/inbox";
+import { escapeName } from "../../plugin/src/html";
+import {
+  botIcon,
+  checkIcon,
+  dbCylinderIcon,
+  gearIcon,
+  harnessIcon,
+  historyIcon,
+  schemaIcon,
+  terminalIcon,
+} from "../../plugin/src/icons";
+import { connTag, emptyListHtml, stepsHtml } from "../../plugin/src/render/inbox";
 import { versionDockHtml } from "../../plugin/src/render/version";
 
 const starGlyph =
@@ -7,24 +17,50 @@ const starGlyph =
 const feedbackGlyph =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/><path d="M9.5 9h5M9.5 13h3"/></svg>';
 
-export function queue(version: string) {
-  const chip = versionDockHtml({ kind: "ok", version });
-  return `<aside aria-labelledby="connections"><strong id="connections">Connections</strong>
+export const sidebar = `<aside aria-labelledby="connections"><strong id="connections">Connections</strong>
     <div class="cells"></div>
     <div class="add"><button type="button" class="plain">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Add connection</span>
     </button></div>
-  </aside>
-  <div class="gk">
+  </aside>`;
+
+function instructions(name: string) {
+  const help = stepsHtml(
+    "Nothing to review yet",
+    [
+      [
+        botIcon,
+        "An agent proposes SQL",
+        "through the Gatekeeper MCP server it is configured with.",
+      ],
+      [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
+      [
+        terminalIcon,
+        "It runs once approved",
+        `on ${connTag(name)} and the result goes back to the agent.`,
+      ],
+    ],
+    '<span class="em-agents"><span class="em-dot"></span>No agent connected</span>',
+  );
+  return `<section class="pane pane-detail"><div class="pane-body"><div class="pane-empty-host">${help}</div></div></section>`;
+}
+
+export function queue(version: string, profile?: { name: string; database: string }) {
+  const chip = versionDockHtml({ kind: "ok", version });
+  const marks = ["claude", "codex", "opencode"]
+    .map((client) => `<span class="ae-tile">${harnessIcon(client)}</span>`)
+    .join("");
+  return `
     <div class="app-top">
       <div class="bar"><span class="hive-wrap" aria-hidden="true"><span class="hive"></span></span>
+        ${profile ? `<span class="conn-chip"><span class="chip-db">${dbCylinderIcon}</span><span class="chip-name">${escapeName(profile.name)}</span><span class="chip-path">${escapeName(profile.database)}</span></span>` : ""}
         <span class="bar-right">
           <button type="button" class="sa-hint" aria-label="Schema access" disabled>${schemaIcon}<span class="sa-dot"></span></button>
           <span class="dsep"></span>
           <button type="button" class="gear" aria-label="Settings" disabled>${gearIcon}</button>
         </span>
       </div>
-      <section class="agents-strip">${agentsStripHtml([], 0)}</section>
+      <section class="agents-strip"><span class="strip-label">Agents</span><div class="agents-empty"><span class="ae-marks" aria-hidden="true">${marks}</span><span class="ae-title">No agent connected</span></div></section>
     </div>
     <div class="inbox" data-show="list"><div class="inbox-panes">
       <section class="pane pane-list">
@@ -34,6 +70,7 @@ export function queue(version: string) {
         </div></div>
         <div class="pane-body" id="queue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "")}</div>
       </section>
+      ${profile ? instructions(profile.name) : ""}
     </div></div>
     <footer class="status-bar">
       <span class="ver-dock ${chip.cls}">${chip.html}</span>
@@ -41,6 +78,5 @@ export function queue(version: string) {
         <button type="button" class="cta-fab star twinkle" disabled aria-label="Star Gatekeeper on GitHub">${starGlyph}</button>
         <button type="button" class="cta-fab fb" disabled aria-label="Request a feature">${feedbackGlyph}</button>
       </div>
-    </footer>
-  </div>`;
+    </footer>`;
 }

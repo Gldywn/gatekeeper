@@ -1,0 +1,240 @@
+use crate::connection::{Connection, Tls};
+use pq_sys::{self as pq, ExecStatusType::*};
+use std::ffi::{CStr, CString};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::ptr;
+
+pub mod read;
+
+pub fn probe() -> Result<(), ()> {
+    let conn: Connection =
+        serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
+    let (mut client, role) = match Client::connect(&conn, 5000) {
+        Ok(session) => session,
+        // A rejected login or role requires a profile change, not automatic retries.
+        Err(ConnectError::Role(_)) => return rejection(),
+        Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
+        Err(_) => return Err(()),
+    };
+    client.command("ROLLBACK").map_err(|_| ())?;
+    drop(client);
+    serde_json::to_writer(io::stdout(), &role).map_err(|_| ())
+}
+
+fn rejection() -> Result<(), ()> {
+    io::stdout().write_all(b"null").map_err(|_| ())
+}
+
+struct Client(*mut pq::PGconn);
+struct Rows(*mut pq::PGresult);
+
+impl Rows {
+    fn error_code(&self) -> Option<String> {
+        let ptr = unsafe { pq::PQresultErrorField(self.0, b'C' as i32) };
+        if ptr.is_null() {
+            return None;
+        }
+        unsafe { CStr::from_ptr(ptr) }
+            .to_str()
+            .ok()
+            .and_then(sqlstate)
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        unsafe { pq::PQfinish(self.0) }
+    }
+}
+impl Drop for Rows {
+    fn drop(&mut self) {
+        unsafe { pq::PQclear(self.0) }
+    }
+}
+
+fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
+    let ms = until
+        .saturating_duration_since(std::time::Instant::now())
+        .as_millis();
+    let mut poll = libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    };
+    if fd < 0 || ms == 0 || unsafe { libc::poll(&mut poll, 1, ms as i32) } <= 0 {
+        return Err(());
+    }
+    Ok(())
+}
+
+enum ConnectError {
+    Failure(Option<String>),
+    Role(Option<String>),
+}
+impl From<()> for ConnectError {
+    fn from(_: ()) -> Self {
+        Self::Failure(None)
+    }
+}
+
+fn sqlstate(code: &str) -> Option<String> {
+    (code.len() == 5
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+    .then(|| code.to_string())
+}
+
+impl Client {
+    fn connect(config: &Connection, timeout: u32) -> Result<(Self, String), ConnectError> {
+        let fields = &config.fields;
+        if !fields.valid() {
+            return Err(().into());
+        }
+        let tls = match fields.tls {
+            Tls::Disable => "disable",
+            Tls::VerifyFull => {
+                let roots = config
+                    .ca
+                    .as_ref()
+                    .map(|cert| cert.pem.as_str())
+                    .unwrap_or(include_str!(concat!(env!("OUT_DIR"), "/roots.pem")));
+                std::fs::File::options()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open("roots.pem")
+                    .and_then(|mut file| file.write_all(roots.as_bytes()))
+                    .map_err(|_| ())?;
+                "verify-full"
+            }
+        };
+        let port = fields.port.to_string();
+        // Empty libpq parameters can consult per-user files even with an empty environment.
+        let params: [(&CStr, &str); 18] = [
+            (c"host", &fields.host),
+            (c"port", &port),
+            (c"dbname", &fields.database),
+            (c"user", &fields.user),
+            (c"password", &config.password),
+            (c"passfile", "/dev/null"),
+            (c"client_encoding", "UTF8"),
+            (c"sslmode", tls),
+            (c"sslrootcert", "roots.pem"),
+            (c"sslcertmode", "disable"),
+            (c"sslcert", "/dev/null"),
+            (c"sslkey", "/dev/null"),
+            (c"sslcrl", "/dev/null"),
+            (c"gssencmode", "disable"),
+            (c"application_name", "gatekeeper"),
+            (c"connect_timeout", "5"),
+            (c"replication", "false"),
+            (
+                c"options",
+                "-c default_transaction_read_only=on -c idle_in_transaction_session_timeout=5000",
+            ),
+        ];
+        let strings = params
+            .iter()
+            .map(|(_, val)| CString::new(*val))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| ())?;
+        let mut keys: Vec<_> = params.iter().map(|(key, _)| key.as_ptr()).collect();
+        let mut values: Vec<_> = strings.iter().map(|v| v.as_ptr()).collect();
+        keys.push(ptr::null());
+        values.push(ptr::null());
+        // Both pointer arrays are null-terminated and their backing strings outlive the call.
+        let mut client =
+            unsafe { Self(pq::PQconnectStartParams(keys.as_ptr(), values.as_ptr(), 0)) };
+        if client.0.is_null() {
+            return Err(().into());
+        }
+        // Startup errors have no PGresult. Request severity and SQLSTATE only.
+        unsafe { pq::PQsetErrorVerbosity(client.0, pq::PGVerbosity::PQERRORS_SQLSTATE) };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            use pq::PostgresPollingStatusType::*;
+            let events = match unsafe { pq::PQconnectPoll(client.0) } {
+                PGRES_POLLING_OK => break,
+                PGRES_POLLING_READING => libc::POLLIN,
+                PGRES_POLLING_WRITING => libc::POLLOUT,
+                _ => {
+                    let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
+                    return Err(ConnectError::Failure(
+                        msg.to_str()
+                            .ok()
+                            .and_then(|s| s.trim_end().rsplit_once(":  "))
+                            .and_then(|(_, code)| sqlstate(code)),
+                    ));
+                }
+            };
+            wait(unsafe { pq::PQsocket(client.0) }, events, until)?;
+        }
+        if unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
+            || (unsafe { pq::PQsslInUse(client.0) } != 0) != (fields.tls == Tls::VerifyFull)
+            || !client.utf8()
+        {
+            return Err(().into());
+        }
+        client.command("BEGIN TRANSACTION READ ONLY")?;
+        client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
+        if !fields.role.is_empty() {
+            client
+                .command(&format!(
+                    "SET LOCAL ROLE \"{}\"",
+                    fields.role.replace('"', "\"\"")
+                ))
+                .map_err(|error| match error {
+                    // The role is the only input. Data and access-rule errors require an edit.
+                    ConnectError::Failure(Some(code))
+                        if matches!(code.get(..2), Some("22" | "42")) =>
+                    {
+                        ConnectError::Role(Some(code))
+                    }
+                    other => other,
+                })?;
+        }
+        let rows = client.query("SELECT CURRENT_USER", PGRES_TUPLES_OK)?;
+        let actual = unsafe {
+            if pq::PQntuples(rows.0) != 1
+                || pq::PQnfields(rows.0) != 1
+                || pq::PQgetisnull(rows.0, 0, 0) != 0
+            {
+                return Err(().into());
+            }
+            CStr::from_ptr(pq::PQgetvalue(rows.0, 0, 0))
+                .to_str()
+                .map_err(|_| ())?
+                .to_owned()
+        };
+        // A pooler may map the startup user to a different PostgreSQL identity.
+        if actual.is_empty() || (!fields.role.is_empty() && actual != fields.role) {
+            return Err(ConnectError::Role(None));
+        }
+        Ok((client, actual))
+    }
+
+    fn utf8(&self) -> bool {
+        unsafe {
+            let ptr = pq::PQparameterStatus(self.0, c"client_encoding".as_ptr());
+            !ptr.is_null() && CStr::from_ptr(ptr) == c"UTF8"
+        }
+    }
+
+    fn query(&mut self, sql: &str, status: pq::ExecStatusType) -> Result<Rows, ConnectError> {
+        let sql = CString::new(sql).map_err(|_| ())?;
+        let rows = unsafe { Rows(pq::PQexec(self.0, sql.as_ptr())) };
+        if rows.0.is_null() || !self.utf8() {
+            return Err(().into());
+        }
+        if unsafe { pq::PQresultStatus(rows.0) } != status {
+            return Err(ConnectError::Failure(rows.error_code()));
+        }
+        Ok(rows)
+    }
+
+    fn command(&mut self, sql: &str) -> Result<(), ConnectError> {
+        self.query(sql, PGRES_COMMAND_OK).map(drop)
+    }
+}

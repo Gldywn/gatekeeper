@@ -1,0 +1,424 @@
+use crate::connection::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::{
+    fd::OwnedFd,
+    unix::{fs::DirBuilderExt, net::UnixStream},
+};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(u64::MAX, |t| t.as_millis() as u64)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Run {
+    pub attempt_id: String,
+    pub sql: String,
+    access: String,
+    pub deadline: u64,
+    pub timeout_ms: u32,
+    pub max_rows: usize,
+    pub max_bytes: usize,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Job {
+    pub connection: Connection,
+    pub request: Run,
+}
+
+impl Run {
+    pub fn parse(body: &Value, lease: u64) -> Result<Self, ()> {
+        let mut run = Self::deserialize(body).map_err(|_| ())?;
+        run.deadline = run.deadline.min(lease);
+        if run.access != "read"
+            || run.attempt_id.is_empty()
+            || run.attempt_id.len() > 512
+            || run.attempt_id.contains('\0')
+            || run.sql.is_empty()
+            || run.sql.len() > 1_048_576
+            || run.sql.contains('\0')
+            || run.deadline <= now()
+            || !(1..=i32::MAX as u32).contains(&run.timeout_ms)
+            || !(1..=100_000).contains(&run.max_rows)
+            || !(1..=8_388_608).contains(&run.max_bytes)
+        {
+            return Err(());
+        }
+        Ok(run)
+    }
+}
+
+pub fn failure(kind: &str, dispatched: bool, code: Option<String>) -> Value {
+    // The wire contract uses fixed diagnostics. Never forward a server message.
+    let message = match kind {
+        "refused" => "The run request is invalid.",
+        "timeout" => "The statement timed out.",
+        "cancelled" => "The run was stopped.",
+        "database" => "The statement failed.",
+        _ => "The connection failed.",
+    };
+    let mut reply = json!({"ok":false,"kind":kind,"dispatched":dispatched,"message":message});
+    if let Some(code) = code {
+        reply["code"] = json!(code);
+    }
+    reply
+}
+
+#[derive(Default)]
+pub struct Probes {
+    stop: Mutex<Stop>,
+    active: RwLock<()>,
+}
+
+impl Probes {
+    #[cfg(not(feature = "proof"))]
+    pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
+        let _active = self.active.read().map_err(|_| ())?;
+        if self.stop.lock().map_err(|_| ())?.closing {
+            return Err(());
+        }
+        let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
+        let mut dispatched = false;
+        let value = supervise(payload, None, &mut dispatched, &self.stop).map_err(|_| ())?;
+        serde_json::from_value(value).map_err(|_| ())
+    }
+
+    #[cfg(feature = "proof")]
+    pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
+        // Snapshot builds have no network access to a database.
+        if connection.fields.user != "analyst" {
+            return Err(());
+        }
+        Ok(Some("report_reader".into()))
+    }
+
+    pub fn close(&self) {
+        self.stop.lock().unwrap().closing = true;
+        // Both explicit tests and background probes must reap their children before exit.
+        drop(self.active.write().unwrap());
+    }
+}
+
+#[derive(Default)]
+struct Stop {
+    closing: bool,
+    done: bool,
+    outcome: Option<Value>,
+    waiting: Vec<mpsc::Sender<Value>>,
+}
+
+impl Stop {
+    fn answer(&mut self, result: Value) {
+        for waiter in self.waiting.drain(..) {
+            let _ = waiter.send(result.clone());
+        }
+        self.outcome = (result["kind"] != "error").then_some(result);
+    }
+}
+
+#[derive(Default)]
+pub struct Executor {
+    closed: bool,
+    used: HashMap<String, Arc<Mutex<Stop>>>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl Executor {
+    pub fn run(
+        &mut self,
+        connection: Connection,
+        body: &Value,
+        lease: u64,
+        reply: impl FnOnce(Value) + Send + 'static,
+    ) {
+        let Ok(run) = Run::parse(body, lease) else {
+            return reply(failure("refused", false, None));
+        };
+        self.workers.retain(|w| !w.is_finished());
+        if self.closed || self.used.contains_key(&run.attempt_id) || self.workers.len() >= 16 {
+            return reply(failure("refused", false, None));
+        }
+        let stop = Arc::new(Mutex::new(Stop::default()));
+        self.used.insert(run.attempt_id.clone(), stop.clone());
+        self.workers.push(std::thread::spawn(move || {
+            let value = execute(connection, run, &stop);
+            {
+                let mut state = stop.lock().unwrap();
+                state.done = true;
+                state.answer(json!({"kind":"notFound"}));
+            }
+            reply(value);
+        }));
+    }
+
+    pub fn cancel(&self, id: &str) -> mpsc::Receiver<Value> {
+        let (tx, rx) = mpsc::channel();
+        if let Some(stop) = self.used.get(id) {
+            let mut state = stop.lock().unwrap();
+            if !state.done && !state.closing {
+                if let Some(result) = &state.outcome {
+                    let _ = tx.send(result.clone());
+                } else {
+                    state.waiting.push(tx);
+                }
+                return rx;
+            }
+        }
+        let _ = tx.send(json!({"kind":"notFound"}));
+        rx
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+        for stop in self.used.values() {
+            stop.lock().unwrap().closing = true;
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+        self.used.clear();
+    }
+}
+
+impl Drop for Executor {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn execute(connection: Connection, request: Run, stop: &Mutex<Stop>) -> Value {
+    let job = Job {
+        connection,
+        request,
+    };
+    let Ok(payload) = serde_json::to_vec(&job) else {
+        return failure("refused", false, None);
+    };
+    let mut dispatched = false;
+    supervise(payload, Some(&job.request), &mut dispatched, stop).unwrap_or_else(|e| {
+        let state = stop.lock().unwrap();
+        let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent");
+        failure(
+            if state.closing {
+                "connection"
+            } else if sent && (!dispatched || e.kind() == io::ErrorKind::TimedOut) {
+                "cancelled"
+            } else if !dispatched && now() >= job.request.deadline {
+                "refused"
+            } else if e.kind() == io::ErrorKind::TimedOut {
+                "timeout"
+            } else {
+                "connection"
+            },
+            dispatched,
+            None,
+        )
+    })
+}
+
+// A single DataRow can be much larger than the retention cap. Bound the libpq
+// process as well as the decoded response in the parent.
+#[cfg(target_os = "linux")]
+fn check_memory(pid: u32) -> io::Result<()> {
+    let path = format!("/proc/{pid}/status");
+    let status = match fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let rss = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|line| line.split_whitespace().next())
+        .and_then(|v| v.parse::<u64>().ok());
+    if rss.is_some_and(|kb| kb > 256 * 1024) {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn check_memory(pid: u32) -> io::Result<()> {
+    let mut task = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = size_of::<libc::proc_taskinfo>() as i32;
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDTASKINFO,
+            0,
+            task.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if n == size && unsafe { task.assume_init() }.pti_resident_size > 256 * 1024 * 1024 {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
+    Ok(())
+}
+
+fn supervise(
+    mut payload: Vec<u8>,
+    request: Option<&Run>,
+    dispatched: &mut bool,
+    stop: &Mutex<Stop>,
+) -> io::Result<Value> {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let (mut pipe, peer) = UnixStream::pair()?;
+    pipe.set_write_timeout(Some(Duration::from_secs(2)))?;
+    pipe.set_read_timeout(Some(Duration::from_millis(10)))?;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg(if request.is_some() {
+        "--read"
+    } else {
+        "--test-connection"
+    })
+    .env_clear()
+    .env("OPENSSL_CONF", "/dev/null")
+    .current_dir(&dir)
+    .stdin(Stdio::from(OwnedFd::from(peer.try_clone()?)))
+    .stdout(Stdio::from(OwnedFd::from(peer)))
+    .stderr(Stdio::null());
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let result = (|| {
+        let mut child = cmd.spawn()?;
+        drop(cmd);
+        let mut until = Instant::now() + Duration::from_secs(12);
+        let value = (|| {
+            payload.push(b'\n');
+            pipe.write_all(&payload)?;
+            if request.is_none() {
+                pipe.shutdown(std::net::Shutdown::Write)?;
+            }
+            let mut out = Vec::new();
+            let mut buf = [0; 65536];
+            let mut stopping = false;
+            loop {
+                if Instant::now() >= until
+                    || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
+                {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                check_memory(child.id())?;
+                {
+                    let mut state = stop.lock().unwrap();
+                    if state.closing {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    if !state.waiting.is_empty() && !stopping {
+                        if !*dispatched {
+                            state.answer(json!({"kind":"sent"}));
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        pipe.write_all(b"S")?;
+                        stopping = true;
+                    }
+                }
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => out.extend_from_slice(&buf[..n]),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+                if out.len() > 64 * 1024 * 1024 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                if stopping && (out.starts_with(b"sent\n") || out.starts_with(b"error\n")) {
+                    let result = if out[0] == b's' {
+                        out.drain(..5);
+                        until = until.min(Instant::now() + Duration::from_secs(3));
+                        json!({"kind":"sent"})
+                    } else {
+                        out.drain(..6);
+                        stopping = false;
+                        json!({"kind":"error","message":"The stop request could not be sent."})
+                    };
+                    stop.lock().unwrap().answer(result);
+                }
+                if out == b"ready\n" {
+                    let run = request
+                        .filter(|_| !*dispatched)
+                        .ok_or(io::ErrorKind::InvalidData)?;
+                    let mut state = stop.lock().unwrap();
+                    if state.closing {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    if !state.waiting.is_empty() {
+                        state.answer(json!({"kind":"sent"}));
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    if now() >= run.deadline {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    *dispatched = true;
+                    until =
+                        Instant::now() + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                    pipe.write_all(b"R")?;
+                    out.clear();
+                }
+                if request.is_some() && out.ends_with(b"\n") {
+                    let mut state = stop.lock().unwrap();
+                    state.done = true;
+                    state.answer(json!({"kind":"notFound"}));
+                    break;
+                }
+            }
+            serde_json::from_slice(&out).map_err(io::Error::other)
+        })();
+        drop(pipe);
+        if value.is_ok() {
+            let grace = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < grace && child.try_wait()?.is_none() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if child.try_wait()?.is_none() {
+            let _ = child.kill();
+        }
+        let status = child.wait()?;
+        if request.is_none() && value.is_ok() && !status.success() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        value
+    })();
+    let _ = fs::remove_file(dir.join("roots.pem"));
+    let _ = fs::remove_dir(dir);
+    result
+}
+
+#[test]
+fn rejects_malformed_runs_and_expired_leases() {
+    let run = json!({"attemptId":"a","sql":" select 1 ","access":"read","timeoutMs":3000,"deadline":now()+60_000,"maxRows":1,"maxBytes":1});
+    assert_eq!(Run::parse(&run, u64::MAX).unwrap().sql, " select 1 ");
+    assert!(Run::parse(&run, now()).is_err());
+    for (field, value) in [
+        ("sql", json!("a\0b")),
+        ("access", json!("write")),
+        ("attemptId", json!("")),
+        ("deadline", json!(-1)),
+        ("timeoutMs", json!(0)),
+        ("maxRows", json!(1.1)),
+        ("maxBytes", json!(0)),
+    ] {
+        let mut invalid = run.clone();
+        invalid[field] = value;
+        assert!(Run::parse(&invalid, u64::MAX).is_err());
+    }
+}

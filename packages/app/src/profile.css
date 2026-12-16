@@ -1,0 +1,317 @@
+.sheet.profile {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(544px, 100% - 32px);
+  max-height: calc(100% - 16px);
+  --line: 1px solid var(--edge-strong);
+}
+.profile .panel-head {
+  padding-inline: 18px;
+}
+.profile .panel-head > span:last-child,
+.field > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 520;
+}
+.profile .panel-head > span:last-child {
+  margin-left: auto;
+}
+.formbody,
+.field,
+.formrow {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.formbody {
+  padding: 14px 8px;
+  gap: 11px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.field {
+  gap: 4px;
+}
+.formrow {
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.formrow.port {
+  grid-template-columns: 1fr 90px;
+}
+.profile .plain {
+  margin: 0;
+}
+.profile :is(.field > .confirm-input, .choice, .saved, .paste) {
+  height: 33px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 6px;
+  background: var(--sunken);
+  border: 1px solid var(--edge-strong);
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.profile :is(input:not(.switch), select):focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -1px;
+}
+.profile :is(.saved, .choice, .paste, .toolrow, .testresult, .testresult > div, footer) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.profile :is(.saved, .choice, .paste) .plain {
+  padding: 4px;
+  white-space: nowrap;
+}
+.profile :is(.saved, .choice, .paste) svg {
+  color: var(--muted);
+  width: 14px;
+  height: 16px;
+  flex: none;
+}
+.profile :is(.choice, .saved, .failure) .plain:first-of-type,
+.choice svg:last-child {
+  margin-left: auto;
+}
+.choice {
+  position: relative;
+}
+.choice select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  appearance: none;
+  border: 0;
+  padding-inline: 33px;
+  color: var(--text);
+  background: transparent;
+  font: 12px var(--font-mono);
+}
+.profile code {
+  font: 12px var(--font-mono);
+}
+.ca {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.field input::placeholder {
+  color: var(--faint);
+}
+.profile .paste:focus-within {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--amber) 18%, transparent);
+}
+.profile .paste input {
+  flex: 1;
+  background: none;
+  border: none;
+  min-width: 0;
+  padding: 0;
+  font: 12px var(--font-mono);
+}
+.profile .paste input:focus-visible {
+  outline: none;
+}
+.paste .plain,
+.confirm-change .risk {
+  color: var(--amber);
+}
+.credentials {
+  display: contents;
+}
+.credentials.failed > :not(.failure),
+.result:empty {
+  display: none;
+}
+.formbody .set-note {
+  margin-top: -7px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.rule::before,
+.rule::after {
+  content: "";
+  height: 1px;
+  background: var(--edge);
+  flex: 1;
+}
+.toolrow {
+  justify-content: space-between;
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+  font-size: 13px;
+}
+.toolrow b {
+  font-weight: 590;
+}
+.toolrow .set-desc {
+  margin-top: 1px;
+  font-size: 12px;
+}
+.profile .warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: color-mix(in oklch, var(--amber) 7%, var(--ground));
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+.profile .warning.failure {
+  background: color-mix(in oklch, var(--danger) 8%, var(--ground));
+  color: var(--danger);
+}
+.profile .warning .plain {
+  padding: 4px;
+  color: var(--text);
+}
+.profile :is(.warning, .testresult) svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.profile .tls-off,
+.profile:has(option:last-child:checked) .transport .field:last-child {
+  display: none;
+}
+.profile:has(option:last-child:checked) {
+  & .tls-off {
+    display: flex;
+  }
+  & .transport {
+    grid-template-columns: 1fr;
+  }
+  & .transport svg:first-child {
+    visibility: hidden;
+  }
+  & .formbody {
+    gap: 7px;
+    padding-block: 8px;
+  }
+}
+.testresult {
+  justify-content: space-between;
+  border: var(--line);
+  background: color-mix(in oklch, var(--ok) 8%, var(--sunken));
+  border-radius: 8px;
+  padding: 10px 13px;
+}
+.testresult > div {
+  color: var(--ok);
+  font-size: 13px;
+  font-weight: 600;
+}
+.testresult dl {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+.testresult dt {
+  font: 11.5px var(--font-ui);
+  color: var(--muted);
+}
+.testresult dd {
+  margin: 0;
+  font: 12px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.formbody:has(.testresult, .warning) {
+  gap: 9px;
+  padding-block: 12px;
+}
+.profile footer {
+  gap: 12px;
+}
+.profile footer .test {
+  margin-right: auto;
+  color: var(--text);
+}
+.sheet .danger,
+.confirm-change .danger {
+  color: var(--danger);
+}
+.confirm-change {
+  width: min(348px, 100% - 64px);
+  border: 1px solid var(--edge-strong);
+  box-shadow:
+    inset 0 1px 0 var(--hi),
+    0 1px 1px #0008,
+    0 16px 38px #0006;
+  border-radius: 18px;
+  text-align: center;
+  padding: 18px 20px;
+  background: linear-gradient(#ffffff09, transparent), #28292cf7;
+  backdrop-filter: blur(20px);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.confirm-change::backdrop {
+  background: #08090c8c;
+}
+.confirm-change img {
+  width: 72px;
+  height: 72px;
+  margin: -6px auto 4px;
+}
+.confirm-change h2 {
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: -0.3px;
+  margin: 1px 0 8px;
+}
+.confirm-change p {
+  margin: 0 auto 10px;
+  color: color-mix(in oklch, var(--text) 86%, var(--muted));
+  font-size: 13px;
+  line-height: 1.43;
+}
+.confirm-change form {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
+}
+.confirm-change button {
+  flex: 1;
+  font: 500 12.5px var(--font-ui);
+  border: 0;
+  color: var(--text);
+  background: #ffffff21;
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+@media (max-width: 720px) {
+  .formbody {
+    padding: 12px 3px;
+    gap: 9px;
+  }
+  .profile footer {
+    gap: 4px;
+    padding: 12px 10px;
+  }
+  .profile footer .plain {
+    padding: 5px;
+  }
+  .profile .choice {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .profile :is(.choice, .choice .plain, .choice code) {
+    font-size: 11px;
+  }
+}

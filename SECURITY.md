@@ -511,6 +511,17 @@ reach, and every tool answers `ISOLATED`.
   (`GET /results/:id`, under the same auth and connection scoping, approved requests only) and
   opens it. The broker cannot read what it serves, and no agent-facing tool reaches it.
 
+## Unpublished Mac app
+
+The app stores connection details, profile identities, destination revisions,
+passwords and custom roots in Keychain. Renaming a profile preserves its
+identity. Changing the destination rotates its revision. Saved passwords
+cannot be reused to test a different endpoint. Test starts a fresh process
+with explicit parameters and an empty environment apart from the OpenSSL
+configuration override. TLS verifies the host and certificate by default.
+Disabling TLS exposes traffic to interception. Use a least-privileged login.
+The Read-only connection switch stores a preference. It cannot authorize writes.
+
 ## Supply-chain policy
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed

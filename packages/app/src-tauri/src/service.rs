@@ -1,0 +1,449 @@
+mod access;
+mod process;
+
+use crate::launch::{Launch, Owner, private};
+use crate::{
+    executor::Probes,
+    profiles::{Profiles, Response},
+};
+use process::Process;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::{
+    fd::AsRawFd,
+    unix::{
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Registration {
+    client: String,
+    number: u32,
+    id: Uuid,
+    secret: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Registry {
+    seed: [u8; 32],
+    public: Option<[u8; 32]>,
+    registrations: BTreeMap<String, Registration>,
+    numbers: BTreeMap<String, u32>,
+    revoking: BTreeSet<Uuid>,
+    withdrawing: BTreeSet<Uuid>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        let mut seed = [0; 32];
+        unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
+        Self {
+            seed,
+            public: None,
+            registrations: BTreeMap::new(),
+            numbers: BTreeMap::new(),
+            revoking: BTreeSet::new(),
+            withdrawing: BTreeSet::new(),
+        }
+    }
+}
+
+struct Pending {
+    reference: String,
+    client: String,
+    expires: Instant,
+}
+
+pub struct Host {
+    pub probes: Arc<Probes>,
+    service: Option<Process>,
+    launch: Launch,
+    profiles: Profiles,
+    root: PathBuf,
+    sockets: PathBuf,
+    listener: Option<UnixListener>,
+    relay: PathBuf,
+    entry: PathBuf,
+    pending: Option<Pending>,
+    retry: Instant,
+    stopped: bool,
+    access: access::Access,
+}
+
+fn stale(path: &Path) -> Result<(), ()> {
+    // The installation directory lock excludes another owner during the check.
+    let metadata = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        _ => return Err(()),
+    };
+    if !metadata.file_type().is_socket()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+        || !matches!(UnixStream::connect(path), Err(e) if e.kind()==std::io::ErrorKind::ConnectionRefused)
+        || path.symlink_metadata().map_err(|_| ())?.ino() != metadata.ino()
+    {
+        return Err(());
+    }
+    fs::remove_file(path).map_err(|_| ())
+}
+
+impl Host {
+    pub fn start(
+        root: PathBuf,
+        launch: Launch,
+        profiles: Profiles,
+        relay: PathBuf,
+        entry: PathBuf,
+    ) -> Result<Self, ()> {
+        let sockets = PathBuf::from(format!(
+            "/private/tmp/gk-{}",
+            launch.installation_id.simple()
+        ));
+        match fs::DirBuilder::new().mode(0o700).create(&sockets) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            _ => return Err(()),
+        }
+        if sockets.canonicalize().map_err(|_| ())? != sockets {
+            return Err(());
+        }
+        private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
+        let path = sockets.join("access.sock");
+        stale(&path)?;
+        let listener = UnixListener::bind(&path).map_err(|_| ())?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
+        listener.set_nonblocking(true).map_err(|_| ())?;
+        let mut host = Self {
+            probes: Arc::default(),
+            service: None,
+            launch,
+            profiles,
+            root,
+            sockets,
+            listener: Some(listener),
+            entry,
+            relay,
+            pending: None,
+            retry: Instant::now(),
+            stopped: false,
+            access: access::Access::default(),
+        };
+        host.restart()?;
+        Ok(host)
+    }
+
+    fn restart(&mut self) -> Result<(), ()> {
+        self.service.take();
+        self.access.reset();
+        stale(&self.sockets.join("relay.sock"))?;
+        let owner = self.launch.start_child();
+        let mut process = Process::spawn(
+            &self.entry,
+            &self.root,
+            &self.sockets,
+            owner,
+            &self.profiles,
+        )?;
+        let mut registry = self.profiles.registry().clone();
+        if registry.public.is_none() {
+            registry.public = Some(process.key);
+            self.profiles.save_registry(registry.clone())?;
+        }
+        // A crash between registration and Keychain commit can leave a digest
+        // without any credential. No such registration should retain grants.
+        let list = process.call(json!({"command":"list"}))?;
+        for entry in list["accesses"].as_array().ok_or(())? {
+            let id: Uuid =
+                serde_json::from_value(entry["registrationId"].clone()).map_err(|_| ())?;
+            if !registry.registrations.values().any(|r| r.id == id)
+                && process.call(json!({"command":"revoke","registrationId":id}))? != json!({})
+            {
+                return Err(());
+            }
+        }
+        self.service = Some(process);
+        self.reconcile()
+    }
+
+    fn service(&mut self) -> Result<&mut Process, ()> {
+        let process = self.service.as_mut().ok_or(())?;
+        process.tick(&self.profiles)?;
+        Ok(process)
+    }
+
+    pub fn supervise(host: &Arc<Mutex<Self>>) {
+        let weak = Arc::downgrade(host);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                let Some(host) = weak.upgrade() else {
+                    break;
+                };
+                let Ok(mut state) = host.lock() else {
+                    break;
+                };
+                if state.stopped {
+                    break;
+                }
+                if state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.expires <= Instant::now())
+                {
+                    state.pending = None;
+                }
+                if state.retry > Instant::now() {
+                    continue;
+                }
+                if state.tick().is_err() {
+                    state.service.take();
+                    state.retry = Instant::now() + Duration::from_secs(2);
+                }
+            }
+        });
+    }
+
+    fn tick(&mut self) -> Result<(), ()> {
+        if self.service.is_some() {
+            self.service()?;
+        } else {
+            self.restart()?;
+        }
+        if !self.profiles.registry().revoking.is_empty()
+            || !self.profiles.registry().withdrawing.is_empty()
+        {
+            self.reconcile()?;
+        }
+        if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.accept() {
+            let _ = self.provision(stream);
+        }
+        self.refresh()
+    }
+
+    pub fn shutdown(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        self.listener.take();
+        self.probes.close();
+        self.service.take();
+        self.access.shutdown();
+        let _ = stale(&self.sockets.join("access.sock"));
+        let _ = stale(&self.sockets.join("relay.sock"));
+        let _ = fs::remove_dir(&self.sockets);
+    }
+
+    fn reconcile(&mut self) -> Result<(), ()> {
+        let mut registry = self.profiles.registry().clone();
+        if registry.revoking.is_empty() && registry.withdrawing.is_empty() {
+            return Ok(());
+        }
+        for id in &registry.revoking {
+            if self
+                .service()?
+                .call(json!({"command":"revoke","registrationId":id}))?
+                != json!({})
+            {
+                return Err(());
+            }
+            registry.registrations.retain(|_, r| r.id != *id);
+        }
+        for generation in &registry.withdrawing {
+            if self
+                .grants()?
+                .iter()
+                .any(|g| g["generation"] == json!(generation))
+                && self.service()?.call(
+                    json!({"command":"decide","decision":"withdraw","generation":generation}),
+                )? != json!({})
+            {
+                return Err(());
+            }
+        }
+        registry.revoking.clear();
+        registry.withdrawing.clear();
+        self.profiles.save_registry(registry)
+    }
+
+    fn grants(&mut self) -> Result<Vec<Value>, ()> {
+        let mut input = json!({"command":"grants"});
+        let mut grants = Vec::new();
+        loop {
+            let page = self.service()?.call(input.clone())?;
+            grants.extend_from_slice(page["grants"].as_array().ok_or(())?);
+            let Some(next) = page["next"].as_str() else {
+                return Ok(grants);
+            };
+            input["after"] = json!(next);
+        }
+    }
+
+    fn setup(&mut self, client: &str) -> Result<Value, ()> {
+        if !matches!(client, "codex-cli" | "claude-code" | "opencode") {
+            return Err(());
+        }
+        let reference = format!(
+            "{client}-{}-{}",
+            self.launch.installation_id.simple(),
+            Uuid::new_v4().simple()
+        );
+        self.pending = Some(Pending {
+            reference: reference.clone(),
+            client: client.to_owned(),
+            expires: Instant::now() + Duration::from_secs(900),
+        });
+        Ok(json!({"relay":self.relay.to_str().ok_or(())?,"reference":reference}))
+    }
+
+    fn register(&mut self, reference: &str) -> Result<(), ()> {
+        let pending = self
+            .pending
+            .as_ref()
+            .filter(|p| p.reference == reference && p.expires > Instant::now())
+            .ok_or(())?;
+        let client = pending.client.clone();
+        let mut registry = self.profiles.registry().clone();
+        let number = registry.numbers.entry(client.clone()).or_default();
+        *number = number.checked_add(1).ok_or(())?;
+        let reply = self
+            .service()?
+            .call(json!({"command":"register","channel":"relay"}))?;
+        let id = serde_json::from_value(reply["registrationId"].clone()).map_err(|_| ())?;
+        let secret = reply["secret"]
+            .as_str()
+            .filter(|s| s.len() == 43)
+            .ok_or(())?
+            .to_owned();
+        registry.registrations.insert(
+            reference.to_owned(),
+            Registration {
+                client,
+                number: *number,
+                id,
+                secret,
+            },
+        );
+        if self.profiles.save_registry(registry).is_err() {
+            let _ = self
+                .service()?
+                .call(json!({"command":"revoke","registrationId":id}));
+            self.service.take();
+            return Err(());
+        }
+        self.pending = None;
+        Ok(())
+    }
+
+    fn provision(&mut self, mut stream: UnixStream) -> Result<(), ()> {
+        unsafe extern "C" {
+            fn relay_peer(fd: i32, path: *const libc::c_char) -> bool;
+        }
+        let path =
+            std::ffi::CString::new(self.relay.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
+        if !unsafe { relay_peer(stream.as_raw_fd(), path.as_ptr()) } {
+            return Err(());
+        }
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .map_err(|_| ())?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(1)))
+            .map_err(|_| ())?;
+        let mut line = String::new();
+        BufReader::new((&stream).take(100))
+            .read_line(&mut line)
+            .map_err(|_| ())?;
+        let reference = line.strip_suffix('\n').ok_or(())?;
+        if !self
+            .profiles
+            .registry()
+            .registrations
+            .contains_key(reference)
+        {
+            self.register(reference)?;
+        }
+        let registry = self.profiles.registry();
+        let access = registry.registrations.get(reference).ok_or(())?;
+        if registry.revoking.contains(&access.id) {
+            return Err(());
+        }
+        let mut bytes = registry.public.ok_or(())?.to_vec();
+        bytes.extend_from_slice(access.secret.as_bytes());
+        stream.write_all(&bytes).map_err(|_| ())
+    }
+
+    #[cfg(feature = "proof")]
+    pub fn sample(&mut self, client: &str) -> Result<std::process::Child, ()> {
+        use std::process::{Command, Stdio};
+        let reference = match self
+            .profiles
+            .registry()
+            .registrations
+            .iter()
+            .find(|(_, r)| r.client == client)
+        {
+            Some((reference, _)) => reference.clone(),
+            None => self.setup(client)?["reference"]
+                .as_str()
+                .ok_or(())?
+                .to_owned(),
+        };
+        Command::new(&self.relay)
+            .env_clear()
+            .current_dir(&self.root)
+            .args(["--access", &reference])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| ())
+    }
+
+    pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if let Some(client) = body["client"].as_str()
+            && body == &json!({"action":"setup","client":client})
+        {
+            return self.setup(client).map(Response::Done);
+        }
+        if let Some(result) = self.access_command(body) {
+            return result.map(Response::Done);
+        }
+        let reply = self.profiles.prepare(body)?;
+        if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
+            self.access.reset();
+            let targets = self.profiles.targets();
+            if self.service.is_some()
+                && self
+                    .service()
+                    .and_then(|process| {
+                        process.call(json!({"command":"setProfiles","profiles":targets}))
+                    })
+                    .ok()
+                    != Some(json!({}))
+            {
+                // Fail closed until the complete durable directory has been reattached.
+                self.service.take();
+            }
+        }
+        Ok(reply)
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+#[cfg(test)]
+mod tests;

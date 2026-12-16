@@ -161,6 +161,7 @@ export interface FakeOptions {
   onStatement?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
   onSimple?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
   onCancel?: (seen: Seen) => void;
+  finishCancel?: boolean;
 }
 
 export interface Fake {
@@ -223,6 +224,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     if (packet.readInt32BE(0) === CANCEL_REQUEST) {
       seen.cancel = { processID: packet.readInt32BE(4), secretKey: packet.readInt32BE(8) };
       options.onCancel?.(seen);
+      if (options.finishCancel) return socket.end();
       // Left open until the client ends its side, so the close comes after the client is done.
       return;
     }

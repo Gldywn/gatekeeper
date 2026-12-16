@@ -1,0 +1,259 @@
+.flow {
+  width: min(518px, 100% - 32px);
+  max-height: calc(100% - 16px);
+  font-size: 13px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.flowbody {
+  display: grid;
+  padding: 17px 8px;
+  gap: 13px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.connected,
+.tabs,
+.tabs button,
+.snippet,
+.identity,
+.lined {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.flow code,
+.snippet pre {
+  font: 12px var(--font-mono);
+}
+.connected {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.connected svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex: none;
+}
+.connected code {
+  color: var(--muted);
+}
+.tabs {
+  border-radius: 8px;
+  padding: 3px;
+  background: var(--sunken);
+  gap: 3px;
+}
+.tabs button {
+  flex: 1;
+  justify-content: center;
+  border-radius: 5px;
+  padding: 6px 2px;
+  color: var(--muted);
+  font: 550 12px var(--font-ui);
+  border: 0;
+  background: none;
+  gap: 9px;
+}
+.tabs [aria-pressed="true"] {
+  background: var(--edge-strong);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 var(--hi);
+}
+.flow .harness-badge {
+  display: flex;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+}
+.tabs .harness-badge {
+  width: 14px;
+  height: 14px;
+}
+.setup .sa-enable.ev-copy {
+  justify-self: stretch;
+  justify-content: center;
+  font-size: 13px;
+  padding: 10px;
+}
+.setup .rule {
+  font-size: 12px;
+}
+.setup-step b {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-weight: 580;
+}
+.setup-step b code {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 11px;
+}
+.snippet {
+  gap: 8px;
+  margin-top: 7px;
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--sunken);
+  border: 1px solid var(--edge);
+}
+.snippet pre {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.setup-step:last-child pre {
+  text-wrap: balance;
+}
+.snippet button {
+  padding: 3px;
+  flex: none;
+}
+@media (max-width: 560px) {
+  .flowbody {
+    padding: 13px 2px;
+  }
+  .tabs button {
+    font-size: 11.5px;
+    gap: 5px;
+  }
+}
+
+.flow:has(footer) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.flow footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.flow footer .plain:first-child {
+  margin: 0;
+  color: var(--text);
+}
+.flow .danger,
+.flow footer .plain.danger {
+  color: var(--danger);
+}
+.bunch,
+.grantrow {
+  border-radius: 8px;
+  border: 1px solid var(--edge-strong);
+  background: var(--sunken);
+  overflow: hidden;
+}
+.lined {
+  padding: 9px 13px;
+  gap: 11px;
+  font: 13px / 1.35 var(--font-ui);
+  text-align: left;
+}
+button.lined {
+  width: 100%;
+  background: none;
+  color: inherit;
+  border: 0;
+  padding-block: 12px;
+}
+button.lined:enabled:hover {
+  background: var(--hi);
+}
+.lined + .lined {
+  border-top: 1px solid var(--edge);
+}
+.lined > div,
+.identity b,
+.lined b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lined b {
+  font-weight: 570;
+}
+.lined > svg,
+.lined small,
+.identity small {
+  margin-left: auto;
+  flex: none;
+}
+.lined > svg,
+.context > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.lined code,
+.lined small,
+.identity small,
+.client-version,
+.flowbody p {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.lined code {
+  display: block;
+  margin-top: 3px;
+}
+.flowbody p {
+  margin: 0;
+}
+.identity {
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 12px;
+}
+.access .flowbody {
+  gap: 12px;
+}
+.flow .harness-badge {
+  flex: none;
+}
+.flow .tabs button:focus-visible,
+.lined:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.context .plain {
+  color: var(--amber);
+  margin-left: auto;
+}
+.context > svg {
+  color: var(--amber);
+}
+.gk > .context {
+  grid-area: context;
+}
+.gk:has(> .context) {
+  grid-template-areas: "context" "top" "inbox" "status";
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.agent-group {
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+}
+.gk .agents-empty[hidden],
+.gk .pane-empty-host[hidden] {
+  display: none;
+}

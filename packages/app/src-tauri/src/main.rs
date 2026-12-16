@@ -1,8 +1,9 @@
-pub mod launch;
+use gatekeeper_app::{postgres, profiles};
 #[cfg(feature = "proof")]
 mod proof;
 
-use launch::Launch;
+use gatekeeper_app::{launch::Launch, service::Host};
+use std::sync::{Arc, Mutex};
 use tauri::{
     Manager, TitleBarStyle, WebviewWindow, WebviewWindowBuilder,
     ipc::{InvokeBody, Request},
@@ -24,7 +25,7 @@ fn local_request<'a>(
 }
 
 #[tauri::command(async)]
-fn shell(window: WebviewWindow, request: Request<'_>) -> Result<String, ()> {
+fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Value, ()> {
     let body = local_request(
         window.label(),
         window.url().map_err(|_| ())?.as_str(),
@@ -34,12 +35,22 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<String, ()> {
         // An occluded snapshot window may stop receiving animation frames.
         #[cfg(feature = "proof")]
         window.set_focus().map_err(|_| ())?;
-        return Ok(window.package_info().version.to_string());
+        return Ok(window.package_info().version.to_string().into());
     }
     #[cfg(feature = "proof")]
-    return proof::capture(window, body);
-    #[cfg(not(feature = "proof"))]
-    Err(())
+    if body["action"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("capture") || s == "proofFailed")
+    {
+        return proof::capture(window, body).map(Into::into);
+    }
+    let host = window.state::<Arc<Mutex<Host>>>();
+    // Let the supervisor renew the lease and provision relays during a slow probe.
+    let (response, probes) = {
+        let mut host = host.lock().map_err(|_| ())?;
+        (host.handle(body)?, host.probes.clone())
+    };
+    Ok(response.finish(|connection| probes.test(connection)?.ok_or(())))
 }
 
 #[test]
@@ -93,6 +104,9 @@ fn launch_fits_the_work_area_in_points() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-connection")) {
+        std::process::exit(if postgres::probe().is_ok() { 0 } else { 1 });
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![shell])
         .setup(|app| {
@@ -107,7 +121,18 @@ fn main() {
             }
             let root = setup(app, &mut config)?;
             match Launch::acquire(&root) {
-                Ok(launch) => app.manage(launch),
+                Ok(launch) => {
+                    let profiles = profiles::Profiles::open(&root, launch.installation_id)
+                        .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
+                    let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
+                    let entry = app.path().resource_dir()?.join("service.mjs");
+                    let host = Arc::new(Mutex::new(
+                        Host::start(root, launch, profiles, relay, entry)
+                            .map_err(|_| std::io::Error::other("service unavailable"))?,
+                    ));
+                    Host::supervise(&host);
+                    app.manage(host)
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::process::exit(0),
                 Err(e) => return Err(e.into()),
             };
@@ -123,6 +148,13 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("app failed");
+        .build(tauri::generate_context!())
+        .expect("app failed")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Ok(mut state) = app.state::<Arc<Mutex<Host>>>().lock() {
+                    state.shutdown();
+                }
+            }
+        });
 }

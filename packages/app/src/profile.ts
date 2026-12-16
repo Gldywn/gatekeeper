@@ -1,0 +1,291 @@
+import logo from "../../plugin/src/assets/gatekeeper-logo.svg";
+import { escapeHtml, escapeName } from "../../plugin/src/html";
+import {
+  alertTriangleIcon,
+  checkIcon,
+  chevronDown,
+  copyIcon,
+  dbCylinderIcon,
+  keyIcon,
+  trashIcon,
+  xCircleIcon,
+} from "../../plugin/src/icons";
+import { switchInput } from "../../plugin/src/render/controls";
+import { revealTogether } from "./readiness";
+
+type Fields = {
+  name: string;
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  role: string;
+  tls: "verify-full" | "disable";
+};
+export type Profile = Fields & {
+  profileId: string;
+  destinationRevision: string;
+  editId: string;
+  readOnly: boolean;
+  hasPassword: boolean;
+  caName: string | null;
+};
+export type Directory = { profiles: Profile[]; profileId: string | null };
+type Imported = Fields & { token: string | null; ignored: string[] };
+
+const lock =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>';
+
+function input(key: string, label: string, placeholder: string, value = "") {
+  return `<label class="field"><span>${label}</span>
+    <input class="confirm-input" name="${key}" value="${escapeHtml(value)}" placeholder="${placeholder}"
+      ${key === "password" ? 'type="password" autocomplete="new-password"' : ""}
+      ${key === "port" ? 'inputmode="numeric" maxlength="5"' : ""}
+      ${key === "name" ? 'maxlength="200"' : ""}></label>`;
+}
+
+function credentials(source: "saved" | "url" | "replace" | "empty") {
+  const replacing = source === "replace";
+  const field =
+    source === "saved" || source === "url"
+      ? `<div class="field"><span>Password</span><div class="saved">${keyIcon}${source === "saved" ? "Saved" : "From URL"}
+      <button type="button" class="plain replace">Replace</button>
+      ${source === "saved" ? '<button type="button" class="plain danger forget">Delete</button>' : ""}</div></div>`
+      : replacing
+        ? input("password", "New password", "Enter password")
+        : input("password", "Password", "Optional");
+  return (
+    field +
+    `<span class="set-note">${replacing ? "The saved password changes when you save." : "Passwords are saved in macOS Keychain."}</span>`
+  );
+}
+
+export function sheet(profile?: Profile, imported?: Imported) {
+  const fields = profile ?? imported;
+  const ignored = imported?.ignored;
+  return `<section class="sheet profile" aria-labelledby="heading">
+    <div class="panel-head"><span class="panel-head-ico">${dbCylinderIcon}</span><span class="panel-title" id="heading">${profile ? "Edit connection" : "Add connection"}</span><span>PostgreSQL</span></div>
+    <div class="formbody" spellcheck="false">
+      ${fields ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">or enter the details</div>`}
+      ${ignored?.length ? `<div class="warning">${alertTriangleIcon}<span>These URL options were left out. Check the fields before saving.<br><code>${escapeName(ignored.join(", "))}</code></span></div>` : ""}
+      ${input("name", "Name", "Connection name", fields?.name)}
+      <div class="formrow port">${input("host", "Host", "db.example.com", fields?.host)}${input("port", "Port", "", String(fields?.port ?? 5432))}</div>
+      <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
+      <div class="credentials">${credentials(profile?.hasPassword ? "saved" : imported?.token ? "url" : "empty")}</div>
+      <div class="formrow transport">
+        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode"><option>verify-full</option><option${fields?.tls === "disable" ? " selected" : ""}>disable</option></select>${chevronDown}</div></div>
+        <div class="field"><span>CA certificate</span><div class="choice">
+          <span class="ca">${profile?.caName ? `<code>${escapeName(profile.caName)}</code>` : "Default roots"}</span>
+          <input type="file" hidden><button type="button" class="plain choose">${profile?.caName ? "Change…" : "Choose…"}</button>
+        </div></div>
+      </div>
+      <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption.</span></div>
+      <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", profile?.readOnly ?? true)}</div>
+      ${input("role", "Read role", "Optional", fields?.role)}
+      <div class="result" role="status"></div>
+    </div>
+    <footer><button type="button" class="plain test">Test connection</button>
+      ${profile ? `<button type="button" class="plain danger remove" aria-label="Remove">${trashIcon}</button>` : ""}
+      <button type="button" class="plain cancel">Cancel</button><button type="button" class="btn approve write" disabled>Save</button></footer>
+  </section>`;
+}
+
+export function testResult(role: string | null) {
+  return `<section class="testresult"><div>${checkIcon}Connected</div>
+    ${role ? `<dl><dt>Role</dt><dd>${escapeName(role)}</dd></dl>` : ""}</section>`;
+}
+
+export function confirmChange(heading: string, body: string, action: string, cancel = "Cancel") {
+  const dialog = document.createElement("dialog");
+  dialog.className = "confirm-change";
+  dialog.setAttribute("aria-labelledby", "question");
+  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
+    ${body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog"><button autofocus>${cancel}</button><button value="yes" class="${cancel === "Cancel" ? "danger" : "risk"}">${action}</button></form>`;
+  document.body.append(dialog);
+  return new Promise<boolean>((resolve) => {
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "yes");
+    };
+    dialog.showModal();
+  });
+}
+
+export function editProfile(
+  main: HTMLElement,
+  profile: Profile | undefined,
+  close: (state?: Directory) => void,
+  imported?: Imported,
+) {
+  main.innerHTML = sheet(profile, imported);
+  const form = main.querySelector<HTMLElement>(".profile")!;
+  const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
+    form.querySelector<T>(selector)!;
+  const field = (name: string) => find<HTMLInputElement>(`[name="${name}"]`);
+  const result = find<HTMLElement>(".result");
+  const password = find<HTMLElement>(".credentials");
+  const file = find<HTMLInputElement>('[type="file"]');
+  const save = find(".btn");
+  const test = find(".test");
+  const mode = find<HTMLSelectElement>("select");
+  const { invoke } = window.__TAURI__.core;
+
+  function update() {
+    result.replaceChildren();
+    const source = profile?.hasPassword ? profile : imported?.token ? imported : undefined;
+    if (
+      source &&
+      password.querySelector(".saved") &&
+      (field("host").value.trim() !== source.host ||
+        Number(field("port").value) !== source.port ||
+        field("user").value !== source.user ||
+        mode.value !== source.tls ||
+        file.files?.length)
+    ) {
+      password.innerHTML = credentials(profile ? "replace" : "empty");
+    }
+    const port = field("port").value;
+    const valid =
+      ["host", "user", "database"].every((key) => field(key).value.trim()) &&
+      /^\d+$/.test(port) &&
+      Number(port) > 0 &&
+      Number(port) <= 65535 &&
+      (!profile?.hasPassword || !field("password") || !!field("password").value);
+    password.querySelector(".failure")?.remove();
+    password.classList.remove("failed");
+    test.disabled = !valid;
+    save.disabled = !valid || !field("name").value.trim();
+  }
+
+  function replace() {
+    password.innerHTML = credentials(profile?.hasPassword ? "replace" : "empty");
+    update();
+    field("password").focus();
+  }
+  function failed() {
+    result.replaceChildren();
+    password.classList.add("failed");
+    password.querySelector(".failure")?.remove();
+    password.insertAdjacentHTML(
+      "beforeend",
+      `<div class="warning failure" role="alert">${xCircleIcon}<b>Connection failed</b><button type="button" class="plain replace">Enter password again</button></div>`,
+    );
+    find(".failure .replace").onclick = replace;
+    find(".failure").scrollIntoView({ block: "nearest" });
+  }
+  function run(prepare: () => Promise<() => void>, saving = false) {
+    void revealTogether(form, prepare).catch(() => {
+      result.innerHTML = `<div role="alert" class="warning failure">${xCircleIcon}<b>${saving ? "Changes couldn’t be saved. Try again." : "Try again"}</b></div>`;
+      result.scrollIntoView({ block: "nearest" });
+    });
+  }
+  if (!profile && !imported) {
+    find(".import").onclick = () =>
+      run(async () => {
+        const url = field("url").value;
+        const parsed = (await invoke("shell", { action: "useUrl", url })) as Imported;
+        if (field("name").value.trim()) parsed.name = field("name").value;
+        return () => editProfile(main, undefined, close, parsed);
+      });
+  }
+  find(".cancel").onclick = () => {
+    if (imported?.token) void invoke("shell", { action: "discard", token: imported.token });
+    close();
+  };
+  if (profile?.hasPassword || imported?.token) find(".replace").onclick = replace;
+  if (profile) {
+    const change = (action: "forget" | "remove") =>
+      run(async () => {
+        const state = (await invoke("shell", { action, editId: profile.editId })) as Directory;
+        return () => {
+          if (action === "remove") return close(state);
+          Object.assign(
+            profile,
+            state.profiles.find((row) => row.profileId === profile.profileId),
+          );
+          replace();
+        };
+      }, true);
+    if (profile.hasPassword)
+      find(".forget").onclick = async () => {
+        if (
+          await confirmChange(
+            "Delete the saved password?",
+            `This removes the password for ${profile.name} from Keychain.`,
+            "Delete",
+          )
+        )
+          change("forget");
+      };
+    find(".remove").onclick = async () => {
+      if (
+        await confirmChange(
+          `Remove ${profile.name}?`,
+          "This removes the connection and its saved password from this Mac.",
+          "Remove",
+        )
+      )
+        change("remove");
+    };
+  }
+  find(".choose").onclick = () => file.click();
+  file.onchange = () => {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    find(".ca").innerHTML = `<code>${escapeName(chosen.name)}</code>`;
+    find(".choose").textContent = "Change…";
+    update();
+  };
+  function submit(action: "test" | "save", confirmed = false) {
+    run(async () => {
+      const chosen = file.files?.[0];
+      if (chosen && chosen.size > 262144) throw Error();
+      const request = {
+        action,
+        confirmed,
+        editId: profile?.editId,
+        token: imported?.token,
+        fields: {
+          name: field("name").value.trim(),
+          host: field("host").value.trim(),
+          port: Number(field("port").value),
+          database: field("database").value,
+          user: field("user").value,
+          tls: mode.value,
+          role: field("role").value,
+        },
+        readOnly: find<HTMLInputElement>(".switch").checked,
+        password: field("password")?.value,
+        ca: chosen ? { name: chosen.name, pem: await chosen.text() } : undefined,
+      };
+      const reply = (await invoke("shell", request)) as
+        | { weak: true }
+        | { connected: boolean; role: string | null }
+        | Directory;
+      if ("weak" in reply)
+        return async () => {
+          if (
+            await confirmChange(
+              "Use a weak password?",
+              `Someone who guesses it could connect as ${request.fields.user} and access the same data.`,
+              "Use anyway",
+              "Go back",
+            )
+          )
+            submit(action, true);
+        };
+      if ("profiles" in reply) return () => close(reply);
+      if (!reply.connected) return failed;
+      return () => {
+        update();
+        result.innerHTML = testResult(reply.role);
+        result.scrollIntoView({ block: "nearest" });
+      };
+    }, action === "save");
+  }
+  save.onclick = () => submit("save");
+  test.onclick = () => submit("test");
+  form.oninput = update;
+  update();
+  field(profile || imported ? "name" : "url").focus();
+}

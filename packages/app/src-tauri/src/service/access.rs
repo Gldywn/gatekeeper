@@ -1,0 +1,391 @@
+use super::*;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+#[derive(Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Grant {
+    registration_id: Uuid,
+    profile_id: Uuid,
+    destination_revision: Uuid,
+    generation: Uuid,
+    allowed: u8,
+    pending: u8,
+}
+
+struct Prompt {
+    grant: Grant,
+    name: String,
+    answer: Receiver<bool>,
+    stale: bool,
+}
+
+impl Prompt {
+    fn current(&self, grants: &[Grant], name: Option<&str>) -> bool {
+        !self.stale && name == Some(&self.name) && grants.contains(&self.grant)
+    }
+}
+
+type Probe = std::thread::JoinHandle<Result<Option<String>, ()>>;
+enum Opening {
+    Checking(Probe, u64),
+    Ready,
+    Lost(Instant, u64),
+    Rejected,
+}
+
+#[derive(Default)]
+pub(super) struct Access {
+    prompt: Option<Prompt>,
+    next: Option<Instant>,
+    openings: BTreeMap<(Uuid, Uuid), Opening>,
+    pending: BTreeSet<(Uuid, Uuid)>,
+}
+
+impl Access {
+    pub fn reset(&mut self) {
+        if let Some(prompt) = &mut self.prompt {
+            prompt.stale = true;
+        }
+        self.pending.clear();
+        self.openings
+            .retain(|_, state| !matches!(state, Opening::Ready));
+        self.next = None;
+    }
+
+    pub fn shutdown(&mut self) {
+        for (_, state) in std::mem::take(&mut self.openings) {
+            if let Opening::Checking(worker, _) = state {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    fn collect(&mut self, now: Instant) {
+        self.pending.clear();
+        for state in self.openings.values_mut() {
+            if matches!(state, Opening::Checking(worker, _) if worker.is_finished()) {
+                let Opening::Checking(worker, delay) = std::mem::replace(state, Opening::Ready)
+                else {
+                    unreachable!()
+                };
+                *state = match worker.join() {
+                    Ok(Ok(Some(_))) => Opening::Ready,
+                    Ok(Ok(None)) => Opening::Rejected,
+                    _ => {
+                        let delay = (delay * 2).clamp(3, 60);
+                        Opening::Lost(now + Duration::from_secs(delay), delay)
+                    }
+                };
+            }
+        }
+    }
+
+    fn open(&mut self, key: (Uuid, Uuid), now: Instant, start: impl FnOnce() -> Probe) {
+        if !self.pending.insert(key) {
+            return;
+        }
+        let delay = match self.openings.get(&key) {
+            Some(Opening::Lost(at, delay)) if now >= *at => *delay,
+            Some(_) => return,
+            None => 0,
+        };
+        // A cancelled ticket can come back before its probe exits. Count actual workers.
+        if self
+            .openings
+            .values()
+            .filter(|v| matches!(v, Opening::Checking(..)))
+            .count()
+            < 4
+        {
+            self.openings.insert(key, Opening::Checking(start(), delay));
+        }
+    }
+}
+
+impl Registration {
+    fn name(&self) -> String {
+        let label = match self.client.as_str() {
+            "codex-cli" => "Codex CLI",
+            "claude-code" => "Claude Code",
+            "opencode" => "OpenCode",
+            other => other,
+        };
+        if self.number == 1 {
+            label.into()
+        } else {
+            format!("{label} {}", self.number)
+        }
+    }
+}
+
+impl Host {
+    fn ask(&mut self, grant: Grant) -> Result<(), ()> {
+        let access = self
+            .profiles
+            .registry()
+            .registrations
+            .values()
+            .find(|r| r.id == grant.registration_id)
+            .ok_or(())?;
+        let name = self
+            .profiles
+            .current(grant.profile_id, grant.destination_revision)
+            .ok_or(())?
+            .fields
+            .name
+            .clone();
+        let icon: &[u8] = match access.client.as_str() {
+            "codex-cli" => include_bytes!("../../target/native/codex.svg"),
+            "claude-code" => include_bytes!("../../target/native/claude-code.svg"),
+            "opencode" => include_bytes!("../../target/native/opencode.svg"),
+            _ => &[],
+        };
+        let question = std::ffi::CString::new(format!("Allow {} to use {name}?", access.name()))
+            .map_err(|_| ())?;
+        let (tx, answer) = mpsc::channel();
+        #[cfg(feature = "proof")]
+        let capture = std::ffi::CString::new(
+            self.root
+                .join(format!(
+                    "alert-{}.tiff",
+                    if access.client == "claude-code" {
+                        "14"
+                    } else if name == "Billing" {
+                        "08"
+                    } else {
+                        "13"
+                    }
+                ))
+                .as_os_str()
+                .as_encoded_bytes(),
+        )
+        .map_err(|_| ())?;
+        self.access.prompt = Some(Prompt {
+            grant,
+            name,
+            answer,
+            stale: false,
+        });
+        std::thread::spawn(move || {
+            unsafe extern "C" {
+                fn ask_access(
+                    question: *const libc::c_char,
+                    icon: *const u8,
+                    len: usize,
+                    capture: *const libc::c_char,
+                ) -> bool;
+            }
+            #[cfg(feature = "proof")]
+            let path = capture.as_ptr();
+            #[cfg(not(feature = "proof"))]
+            let path = std::ptr::null();
+            let allowed = unsafe { ask_access(question.as_ptr(), icon.as_ptr(), icon.len(), path) };
+            let _ = tx.send(allowed);
+        });
+        Ok(())
+    }
+
+    pub(super) fn refresh(&mut self) -> Result<(), ()> {
+        let now = Instant::now();
+        if self.access.next.is_some_and(|next| now < next) {
+            return Ok(());
+        }
+        self.access.next = Some(now + Duration::from_millis(400));
+        let grants: Vec<Grant> = self
+            .grants()?
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| ())?;
+        if let Some(prompt) = self.access.prompt.take() {
+            match prompt.answer.try_recv() {
+                Ok(allowed)
+                    if prompt.current(
+                        &grants,
+                        self.profiles
+                            .current(prompt.grant.profile_id, prompt.grant.destination_revision)
+                            .map(|c| c.fields.name.as_str()),
+                    ) =>
+                {
+                    let decision = if allowed { "allow" } else { "decline" };
+                    self.service()?.call(json!({"command":"decide","generation":prompt.grant.generation,"decision":decision}))?;
+                    return Ok(());
+                }
+                Err(TryRecvError::Empty) => self.access.prompt = Some(prompt),
+                _ => (),
+            }
+        }
+        self.access.collect(now);
+        for grant in grants {
+            if grant.pending != 1 {
+                continue;
+            }
+            if grant.allowed != 1 {
+                if self.access.prompt.is_none() {
+                    self.ask(grant)?;
+                }
+                continue;
+            }
+            // One disposable readiness probe per destination, even when multiple
+            // sessions are waiting. This cannot hand an agent statement to libpq.
+            let id = grant.profile_id;
+            let key = (id, self.profiles.edit_id(id).ok_or(())?);
+            let conn = self
+                .profiles
+                .current(id, grant.destination_revision)
+                .ok_or(())?;
+            self.access.open(key, now, || {
+                let conn = conn.clone();
+                let probes = self.probes.clone();
+                std::thread::spawn(move || probes.test(conn))
+            });
+        }
+        self.access.openings.retain(|key, state| match state {
+            Opening::Checking(..) => true,
+            Opening::Ready => self.access.pending.contains(key),
+            _ => self.profiles.edit_id(key.0) == Some(key.1),
+        });
+        Ok(())
+    }
+
+    fn snapshot(&mut self) -> Result<Value, ()> {
+        let roster = self.service()?.call(json!({"command":"roster"}))?;
+        let sessions = roster["sessions"].as_array().ok_or(())?;
+        let grants = self.grants()?;
+        let mut agents = Vec::new();
+        for access in self.profiles.registry().registrations.values() {
+            let id = json!(access.id);
+            let active: Vec<_> = sessions
+                .iter()
+                .filter(|s| s["registrationId"] == id)
+                .collect();
+            let allowed: Vec<_> = grants
+                .iter()
+                .filter(|g| g["allowed"] == 1 && g["registrationId"] == id)
+                .collect();
+            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"sessions":active,"allowed":allowed}));
+        }
+        agents.sort_by_key(|a| match a["client"].as_str() {
+            Some("codex-cli") => 0,
+            Some("claude-code") => 1,
+            _ => 2,
+        });
+        let lost: Vec<_> = self
+            .access
+            .openings
+            .iter()
+            .filter(|(key, _)| self.access.pending.contains(key))
+            .filter_map(|((id, _), state)| {
+                let seconds = match state {
+                    Opening::Lost(at, _) => at
+                        .saturating_duration_since(Instant::now())
+                        .as_secs_f64()
+                        .ceil() as u64,
+                    Opening::Checking(_, delay) if *delay > 0 => 0,
+                    Opening::Rejected => return Some(json!({"id":id,"seconds":null})),
+                    _ => return None,
+                };
+                Some(json!({"id":id,"seconds":seconds}))
+            })
+            .collect();
+        Ok(json!({"agents":agents,"lost":lost}))
+    }
+
+    pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {
+        if body == &json!({"action":"accesses"}) {
+            return Some(self.snapshot());
+        }
+        let action = body["action"].as_str()?;
+        if !matches!(action, "withdraw" | "revoke") {
+            return None;
+        }
+        Some((|| {
+            let id: Uuid = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
+            if body != &json!({"action":action,"id":id}) {
+                return Err(());
+            }
+            let mut registry = self.profiles.registry().clone();
+            if action == "withdraw" {
+                if !self
+                    .grants()?
+                    .iter()
+                    .any(|g| g["generation"] == json!(id) && g["allowed"] == 1)
+                {
+                    return Err(());
+                }
+                registry.withdrawing.insert(id);
+            } else {
+                if !registry.registrations.values().any(|r| r.id == id) {
+                    return Err(());
+                }
+                registry.revoking.insert(id);
+            }
+            self.profiles.save_registry(registry)?;
+            self.reconcile()?;
+            self.snapshot()
+        })())
+    }
+}
+
+#[test]
+fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
+    let mut access = Access::default();
+    let now = Instant::now();
+    let key = (Uuid::new_v4(), Uuid::new_v4());
+    let (release, wait) = mpsc::channel();
+    access.open(key, now, || {
+        std::thread::spawn(move || {
+            wait.recv().unwrap();
+            Ok(None)
+        })
+    });
+    access.reset();
+    access.collect(now);
+    access.open(key, now, || panic!("duplicate probe"));
+    release.send(()).unwrap();
+    while let Some(Opening::Checking(worker, _)) = access.openings.get(&key) {
+        if worker.is_finished() {
+            access.collect(now);
+        } else {
+            std::thread::yield_now();
+        }
+    }
+    assert!(matches!(access.openings.get(&key), Some(Opening::Rejected)));
+    access.reset();
+    access.open(key, now + Duration::from_secs(600), || {
+        panic!("credential retry")
+    });
+    for _ in 0..4 {
+        access.open((key.0, Uuid::new_v4()), now, || {
+            std::thread::spawn(|| Err(()))
+        });
+    }
+    access.open((key.0, Uuid::new_v4()), now, || panic!("fifth worker"));
+    access.shutdown();
+}
+
+#[test]
+fn no_answer_survives_rename_withdrawal_or_replacement() {
+    let mut grant = Grant {
+        profile_id: Uuid::new_v4(),
+        destination_revision: Uuid::new_v4(),
+        registration_id: Uuid::new_v4(),
+        generation: Uuid::new_v4(),
+        allowed: 0,
+        pending: 1,
+    };
+    let mut prompt = Prompt {
+        grant: grant.clone(),
+        name: "Billing".into(),
+        answer: mpsc::channel().1,
+        stale: false,
+    };
+    assert!(prompt.current(&[grant.clone()], Some("Billing")));
+    assert!(!prompt.current(&[], Some("Billing")));
+    assert!(!prompt.current(&[grant.clone()], Some("Other")));
+    assert!(!prompt.current(&[grant.clone()], None));
+    grant.generation = Uuid::new_v4();
+    assert!(!prompt.current(&[grant], Some("Billing")));
+    prompt.stale = true;
+    assert!(!prompt.current(&[prompt.grant.clone()], Some("Billing")));
+}

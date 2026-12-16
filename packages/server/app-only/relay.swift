@@ -6,7 +6,7 @@ private typealias Message = [String: Any]
 private let unavailable = "Gatekeeper is unavailable."
 private let denied = "Gatekeeper denied access. Ask the user to connect this agent again."
 private let interrupted = "The connection was lost. The query may have run. Ask the user to check the Audit Trail before submitting it again."
-private let incompatible = "This Gatekeeper version is not compatible. Update Gatekeeper, then reconnect."
+private let incompatible = "Gatekeeper version mismatch."
 
 private func connectPrivate(_ path: String) -> (Int32, pid_t)? {
     var address = sockaddr_un()
@@ -276,14 +276,36 @@ private final class Relay {
 @main
 struct GatekeeperRelay {
     static func main() {
-        // The test launcher provisions a private pipe. No lookup by path or public ID.
+        #if BUNDLED
+        guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--access" else { exit(64) }
+        let reference = CommandLine.arguments[2]
+        let parts = reference.split(separator: "-")
+        guard parts.count >= 3, reference.utf8.count <= 96 else { exit(64) }
+        let installation = parts[parts.count - 2]
+        guard installation.count == 32, installation.allSatisfy({ $0.isHexDigit }) else { exit(64) }
+        let directory = "/private/tmp/gk-\(installation)"
+        signal(SIGPIPE, SIG_IGN)
+        guard let (channel, _) = connectPrivate(directory + "/access.sock") else { exit(1) }
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        let pipe = FileHandle(fileDescriptor: channel)
+        guard setsockopt(channel, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                         socklen_t(MemoryLayout<timeval>.size)) == 0,
+              sendLine(channel, Data(reference.utf8)) else { exit(1) }
+        let data = pipe.readData(ofLength: 75)
+        guard data.count == 75,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: data.prefix(32))
+        else { exit(1) }
+        let path = directory + "/relay.sock"
+        #else
+        let path = CommandLine.arguments[1]
         let pipe = FileHandle(fileDescriptor: 3)
         guard CommandLine.arguments.count == 2, let data = try? pipe.readToEnd(),
               data.count == 75,
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: data.prefix(32))
         else { exit(64) }
+        #endif
         pipe.closeFile()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        Relay(serviceKey: key, secret: data.suffix(43)).run(CommandLine.arguments[1], version: version ?? "Unknown")
+        Relay(serviceKey: key, secret: data.suffix(43)).run(path, version: version ?? "Unknown")
     }
 }

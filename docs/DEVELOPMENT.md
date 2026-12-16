@@ -32,6 +32,16 @@ The workspace build produces only web assets for the unpublished Mac app.
 On macOS with Rust 1.92 or newer, run `pnpm exec tauri build --bundles app -- --locked`
 from `packages/app`, then `cargo test --locked --offline` from its `src-tauri` directory.
 Review changes to the lockfile before building (see the [supply-chain policy](../SECURITY.md#supply-chain-policy)).
+The native build exports Node's bundled roots and compiles libpq and OpenSSL
+from source. It also builds the Swift relay, the service entry and its JavaScript
+dependencies. This local build needs the same Node 24 executable and installed
+`better-sqlite3` binding at runtime. Both paths are resolved at build time.
+Run `cargo test --locked --offline --lib relay_setup_and_relaunch -- --ignored`
+from `src-tauri` to exercise the service and built relay on private Unix sockets.
+After a release build, run
+`GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
+from the workspace root to check the native connection probe against a temporary
+loopback peer with generated certificates.
 
 For a local snapshot test, add `--debug --config src-tauri/proof.json` before
 `--bundles`. This builds a separate web bundle and a test-only identity. Set
@@ -41,8 +51,11 @@ to 440, 1000, `default` for the native launch size or `short` to simulate
 a 700 pt work area. Run the executable inside the debug app. It reports the
 available work area and actual window bounds.
 It verifies IPC, script blocking, the PostgreSQL parser, a result grid and
-the sidebar overlay. It saves five WKWebView snapshots in the test directory
-and exits. The last three show sample connections. At 1200 × 800 the test
+the sidebar overlay. It saves WKWebView snapshots in the test directory
+and exits. The profile forms use private test storage and simulated connection
+outcomes. They never access Keychain or a database. Synthetic clients exercise
+the bundled relay and local service. Only the debug proof build captures and
+answers its own AppKit alerts. At 1200 × 800 the test
 also holds startup open, samples the loading animation every 50 ms for a
 full cycle and captures the indicator over the panel. Reduced motion gives
 one still per indicator. Keep the pointer outside the sidebar and the window
