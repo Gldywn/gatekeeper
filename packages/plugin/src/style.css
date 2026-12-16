@@ -1961,6 +1961,7 @@ label.qs-row {
   font-size: 12px;
 }
 .waiting-mark,
+.mac-invitation header::before,
 .mac-showcase::before {
   background: url("./assets/gatekeeper-logo.svg?no-inline") center / contain no-repeat;
 }
@@ -3888,6 +3889,101 @@ label.qs-row {
   aspect-ratio: 1;
   flex: none;
 }
+.mac-invitation {
+  display: grid;
+  justify-items: center;
+  align-content: safe center;
+  padding: 14px;
+  overflow: auto;
+}
+#detailBody > .mac-invitation {
+  min-height: 100%;
+}
+.mac-invitation + #paneEmpty,
+.mac-invitation + #listQueue:has(> .em-hive-wrap:only-child),
+.mac-invitation + #listQueue > .ix-group:first-child,
+.mac-invitation + #listQueue > .em-hive-wrap.compact,
+.gk:has(.mac-invitation) .cta-cluster .mac-showcase {
+  display: none;
+}
+.pane-list > .mac-invitation,
+.mac-invitation + #listQueue {
+  flex: 1;
+  min-height: 0;
+}
+.pane-list:has(#listQueue > .em-hive-wrap:only-child) .mac-invitation::before {
+  content: "Queue is empty";
+  font-size: 16px;
+  font-weight: 580;
+  letter-spacing: -0.018em;
+  margin-bottom: 22px;
+}
+.mac-invitation .detail-card {
+  align-self: start;
+  width: min(440px, 100%);
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: var(--lift);
+}
+.mac-invitation header {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  background: linear-gradient(112deg, #ffce740b, transparent 75%);
+  border-bottom: 1px solid var(--edge);
+  padding: 20px 18px 20px 22px;
+  font: 600 18px / 1.3 var(--font-ui);
+  letter-spacing: -0.035em;
+}
+.mac-invitation header::before {
+  content: "";
+  width: 42px;
+  aspect-ratio: 1;
+  flex: none;
+}
+.mac-invitation .mac-soon {
+  display: block;
+  margin-top: 4px;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+.mac-invitation p {
+  margin: 18px 22px;
+  color: var(--text);
+  font-size: 14.5px;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.mac-invitation .dbn-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 22px 22px;
+  padding: 10px 14px;
+}
+.mac-invitation .dbn-go svg {
+  width: 15px;
+  height: 15px;
+}
+.mac-invitation [role="alert"]:not(:empty) {
+  color: var(--danger);
+  margin: 0 22px 20px;
+}
+@container gk-detail (max-width: 400px) {
+  .mac-invitation header {
+    font-size: 17px;
+    padding: var(--s4);
+  }
+  .mac-invitation p {
+    margin: var(--s4);
+  }
+  .mac-invitation .dbn-go {
+    margin: 0 var(--s4) var(--s4);
+  }
+}
 .mac-soon {
   color: var(--amber);
   font-size: 11px;
@@ -3921,7 +4017,8 @@ label.qs-row {
 .settings-card .mac-showcase::before {
   width: 28px;
 }
-.settings-card .mac-showcase::after {
+.settings-card .mac-showcase::after,
+.mac-invitation header::after {
   content: "";
   position: absolute;
   inset: 0;

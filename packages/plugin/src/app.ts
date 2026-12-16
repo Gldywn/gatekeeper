@@ -152,6 +152,7 @@ import {
 import { ActivityView } from "./views/activity";
 import { DetailView } from "./views/detail";
 import { ExportDialog } from "./views/export";
+import { MacInvitation } from "./views/mac-invitation";
 import { SettingsView } from "./views/settings";
 
 const POLL_MS = 1000;
@@ -253,8 +254,13 @@ const RELEASES_URL = `${REPO_URL}/releases`;
 const TROUBLESHOOTING_URL = `${REPO_URL}/blob/main/skills/install-gatekeeper/TROUBLESHOOTING.md`;
 const STARRED_KEY = "gatekeeper.starred";
 
-export function openMacShowcase(): Promise<void> {
-  return host.openExternal({ url: "https://www.trygatekeeper.dev" });
+export function openMacShowcase(destination?: "survey"): Promise<void> {
+  return host.openExternal({
+    url:
+      destination === "survey"
+        ? "https://www.trygatekeeper.dev/#survey"
+        : "https://www.trygatekeeper.dev",
+  });
 }
 
 // Recently resolved follows the server at the sweep's own cadence, so expiries, cancellations
@@ -459,13 +465,16 @@ export class Gatekeeper {
   private readonly activityView: ActivityView;
   private readonly settingsView: SettingsView;
   private readonly macShowcase: string;
+  private readonly invitation?: MacInvitation;
+  private restoredQueue = false;
   private readonly exportDialog: ExportDialog;
   private readonly confirmModal: ConfirmModal;
 
-  constructor(root: HTMLElement, openMacShowcase?: () => Promise<void>) {
+  constructor(root: HTMLElement, showcase?: typeof openMacShowcase) {
     this.root = root;
+    if (showcase) this.invitation = new MacInvitation(root, () => showcase("survey"));
     // The landing demo runs the same controller without this capability.
-    this.macShowcase = openMacShowcase
+    this.macShowcase = showcase
       ? `<button class="mac-showcase" type="button" aria-label="Gatekeeper for Mac, Coming soon">
           <span>Gatekeeper for Mac</span><span class="mac-soon">Coming soon</span>${externalLinkIcon}
         </button>`
@@ -524,8 +533,8 @@ export class Gatekeeper {
       }
       const target = e.target as HTMLElement;
       // Only a person's activation may leave the host. Native buttons also send a click for Enter and Space.
-      if (openMacShowcase && e.isTrusted && target.closest(".mac-showcase")) {
-        void openMacShowcase().catch((err: unknown) =>
+      if (showcase && e.isTrusted && target.closest(".mac-showcase")) {
+        void showcase().catch((err: unknown) =>
           host.log.error(err instanceof Error ? err : String(err)),
         );
         return;
@@ -746,6 +755,8 @@ export class Gatekeeper {
       return;
     }
     if (!this.paired) {
+      if (this.invitation) await this.invitation.skip();
+      if (gen !== this.activeGen) return;
       await this.renderUnpaired();
       return;
     }
@@ -760,6 +771,7 @@ export class Gatekeeper {
     if (!this.wiredNotifications) {
       this.wiredNotifications = true;
       host.on("schema.changed", () => {
+        this.invitation?.dismiss();
         this.resetAuto("Schema changed. Enable Auto mode again after review");
         this.applyMode("read");
         this.connGeneration++;
@@ -1003,6 +1015,7 @@ export class Gatekeeper {
     try {
       const gen = this.connGeneration;
       const active = this.activeGen;
+      const lease = this.attachedGeneration;
       const inflight = await this.broker.inflight(this.connScopeKey());
       if (inflight === null) {
         return;
@@ -1014,6 +1027,7 @@ export class Gatekeeper {
       for (const proposal of inflight) {
         this.claim(proposal);
       }
+      if (lease === this.attachedGeneration) this.restoredQueue = true;
       if (inflight.length) {
         void this.renew();
       }
@@ -1205,6 +1219,7 @@ export class Gatekeeper {
   }
 
   private onConnectionSwitch(): void {
+    this.invitation?.dismiss();
     this.resetAuto("Connection changed");
     // SAFETY-CRITICAL: a card claimed under the old connection must not run against
     // the new database. Bump the generation (aborts an in-flight approve) and drop
@@ -1544,6 +1559,8 @@ export class Gatekeeper {
         input.select();
         return;
       }
+      // Pairing here cannot predate the invitation, even if the first storage write failed.
+      void this.invitation?.skip();
       const gen = ++this.activeGen;
       this.resetAuto("Pairing changed");
       // Re-pairing is a fresh session; the armed mode never survives it.
@@ -1625,6 +1642,7 @@ export class Gatekeeper {
   // its panes, an open confirm, Settings or notice, whose hold would outlive its nodes, and the
   // detail's grid, enlarged or not.
   private releaseShell(): void {
+    this.invitation?.dismiss();
     this.uncueCard?.();
     this.uncueCard = undefined;
     for (const dispose of this.overlayScrolls) dispose();
@@ -1699,7 +1717,10 @@ export class Gatekeeper {
       }
     });
     // Remeasured on width changes, so the chips that fit follow the tab's size.
-    this.stripObserver = new ResizeObserver(() => this.layoutStrip());
+    this.stripObserver = new ResizeObserver(() => {
+      this.layoutStrip();
+      this.invitation?.layout();
+    });
     this.stripObserver.observe(strip);
     this.headObserver = new ResizeObserver(() => this.fitHead());
     this.headObserver.observe(this.root.querySelector<HTMLElement>(".bar")!);
@@ -2108,6 +2129,8 @@ export class Gatekeeper {
   // The right pane shows exactly the current selection. A decided request reopens only when
   // the selection changed (`force`), never on a poll, so its grid keeps its sort and page.
   private paintSelection(force = false): void {
+    if (this.tab !== "queue" || this.selection.queue || this.cards.length)
+      this.invitation?.dismiss();
     this.uncueCard?.();
     this.uncueCard = undefined;
     const sel = this.selection[this.tab];
@@ -3364,6 +3387,7 @@ export class Gatekeeper {
         });
       }
       if (res.status === 200) {
+        this.invitation?.dismiss();
         claimed = true;
         if (!res.proposal) {
           const unreadable = new Error(res.unreadable?.message);
@@ -3371,6 +3395,24 @@ export class Gatekeeper {
           throw unreadable;
         }
         this.claim(res.proposal);
+      } else if (res.status === 204 && this.invitation) {
+        const lease = this.attachedGeneration;
+        void this.invitation.offer(
+          () =>
+            this.polling &&
+            this.paired &&
+            this.restoredQueue &&
+            !this.hostStandby &&
+            lease !== undefined &&
+            lease === this.attachedGeneration &&
+            active === this.activeGen &&
+            connection === this.connGeneration &&
+            this.tab === "queue" &&
+            !this.selection.queue &&
+            !this.cards.length &&
+            !document.hidden &&
+            !this.root.querySelector(".detail:not([hidden])"),
+        );
       }
       this.pollFailures = 0;
       this.setConnectionState("connected");
@@ -3400,6 +3442,8 @@ export class Gatekeeper {
   // generation than the one held before means another host held the lease meanwhile: what was
   // armed then is gone before any proposal of this one is shown.
   private attach(generation: number): void {
+    this.invitation?.dismiss();
+    this.restoredQueue = false;
     if (this.attachedGeneration !== undefined) this.releaseAuthority();
     this.attachedGeneration = generation;
     if (this.hostStandby) {

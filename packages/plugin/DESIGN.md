@@ -517,6 +517,14 @@ of several right-to-left words then reads word by word.
 
 ## Empty states
 
+The Beekeeper installation that was already paired can show one Gatekeeper for Mac
+invitation after the update. Wait for the active host to recover its leases and find an
+empty Queue. Use the empty right pane, or the list on a narrow panel. Keep resolved rows
+available. Hide the status line shortcut while the invitation is visible. A new request,
+review or Audit Trail takes priority immediately. Never use a notification or take focus.
+Close dismisses it for good. Only a person's activation opens the questions in the browser.
+Keep this invitation out of the landing demo and standalone app.
+
 An empty list draws the honeycomb under a plain title ("Queue is empty", "Audit Trail is
 empty"); an empty Pending approval above resolved rows takes its compact form. The Queue's
 right pane shows three steps while no agent is connected, and the waiting mark with "N agents
