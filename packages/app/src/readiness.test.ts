@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { revealTogether } from "./readiness";
 
 function region() {
-  return { inert: false, ariaBusy: null, append: vi.fn() } as unknown as HTMLElement;
+  return {
+    inert: false,
+    ariaBusy: null,
+    isConnected: true,
+    append: vi.fn(),
+  } as unknown as HTMLElement;
 }
 
 const remove = vi.fn();
@@ -51,12 +56,36 @@ it("holds an already visible cover for its minimum and paints only the latest re
   expect(latest).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  await current;
+  expect(await current).toBe(true);
   expect(latest).toHaveBeenCalledTimes(1);
   expect(remove).toHaveBeenCalledTimes(1);
   await vi.runAllTimersAsync();
-  await stale;
+  expect(await stale).toBe(false);
   expect(show).not.toHaveBeenCalled();
+});
+
+it("drops a stale failure, even if it is waiting for the visible indicator", async () => {
+  const panel = region();
+  const failed = revealTogether(panel, async () => {
+    await wait(200);
+    throw Error("previous connection");
+  });
+  await vi.advanceTimersByTimeAsync(250);
+  const current = revealTogether(panel, async () => show);
+  const both = expect(Promise.all([failed, current])).resolves.toEqual([false, true]);
+  await vi.runAllTimersAsync();
+  await both;
+  expect(show).toHaveBeenCalledTimes(1);
+});
+
+it("does not paint over a replacement screen", async () => {
+  const panel = region();
+  const result = revealTogether(panel, () => wait(100));
+  Object.assign(panel, { isConnected: false });
+  await vi.runAllTimersAsync();
+  expect(show).not.toHaveBeenCalled();
+  expect(await result).toBe(false);
+  expect(panel.inert).toBe(false);
 });
 
 it("restores a failed region and leaves a concurrent region alone", async () => {

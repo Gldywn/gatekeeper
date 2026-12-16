@@ -46,6 +46,7 @@ function begin(region: HTMLElement): Pending {
     inert: region.inert,
     busy: region.ariaBusy,
     timer: setTimeout(() => {
+      if (!region.isConnected) return;
       const cover = document.createElement("div");
       cover.className = "loading-cover";
       cover.setAttribute("aria-hidden", "true");
@@ -67,20 +68,22 @@ function begin(region: HTMLElement): Pending {
 export async function revealTogether(region: HTMLElement, prepare: () => Promise<() => void>) {
   const state = pending.get(region) ?? begin(region);
   const ticket = ++state.ticket;
-  let paint: () => void;
+  let result: { paint: () => void } | { error: unknown };
   try {
-    paint = await prepare();
-  } finally {
-    if (state.ticket === ticket) {
-      clearTimeout(state.timer);
-      if (state.visible) await state.visible;
-      if (state.ticket === ticket) {
-        pending.delete(region);
-        state.cover?.remove();
-        region.inert = state.inert;
-        region.ariaBusy = state.busy;
-      }
-    }
+    result = { paint: await prepare() };
+  } catch (error) {
+    result = { error };
   }
-  if (state.ticket === ticket) paint();
+  if (state.ticket !== ticket) return false;
+  clearTimeout(state.timer);
+  if (state.visible) await state.visible;
+  if (state.ticket !== ticket) return false;
+  pending.delete(region);
+  state.cover?.remove();
+  region.inert = state.inert;
+  region.ariaBusy = state.busy;
+  if (!region.isConnected) return false;
+  if ("error" in result) throw result.error;
+  result.paint();
+  return true;
 }

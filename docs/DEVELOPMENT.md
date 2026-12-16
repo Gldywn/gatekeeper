@@ -45,7 +45,9 @@ the sidebar overlay. It saves five WKWebView snapshots in the test directory
 and exits. The last three show sample connections. At 1200 × 800 the test
 also holds startup open, samples the loading animation every 50 ms for a
 full cycle and captures the indicator over the panel. Reduced motion gives
-one still per indicator. The capture feature refuses release builds.
+one still per indicator. Keep the pointer outside the sidebar and the window
+active during the focus check. A failed rail check prints its name before
+the app exits. The capture feature refuses release builds.
 
 ## Commands
 
