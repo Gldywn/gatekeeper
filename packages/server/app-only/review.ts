@@ -46,6 +46,10 @@ export const review = z
       attempt.extend({ kind: z.literal("withdraw") }),
       attempt.extend({
         kind: z.literal("resolve"),
+        archive: z
+          .string()
+          .max(12 * 1024 * 1024)
+          .optional(),
         outcome: z.union([
           result,
           z.object({ status: z.literal("failed"), error: z.string().max(200) }).strict(),
@@ -194,7 +198,24 @@ export function decideReview(
         : outcome.rowCount !== outcome.rows.length)
     )
       throw Error();
+    const archive =
+      action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
+    if (
+      archive &&
+      (archive.length < 28 ||
+        archive.length > 9 * 1024 * 1024 ||
+        archive.toString("base64") !== action.archive)
+    )
+      throw Error();
+    resolve(ctx, id, leaseId, { ...outcome, archive });
+    // The short-lived result is swept independently of history and may have
+    // been cut before the very first row. Keep this fact even if sealing failed.
+    ctx.db
+      .prepare(`UPDATE requests SET policy_json=json_set(policy_json,
+      '$.sentCount', ?, '$.truncated', json(?)) WHERE id=?`)
+      .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
+  } else {
+    resolve(ctx, id, leaseId, outcome);
   }
-  resolve(ctx, id, leaseId, outcome);
   return {};
 }

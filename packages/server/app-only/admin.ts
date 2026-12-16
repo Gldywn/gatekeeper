@@ -4,7 +4,7 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import { BROKER_HOST, LEASE_MS } from "../src/config.js";
-import { listActivity } from "../src/store/audit.js";
+import { listActivity, readArchive } from "../src/store/audit.js";
 import { digest, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { settleQueue } from "../src/store/requests.js";
 import type { AccessRegistry } from "./access.js";
@@ -39,6 +39,9 @@ const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("claim"), ...destination }).strict(),
   maintain,
   review,
+  z
+    .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
+    .strict(),
   z
     .object({
       command: z.literal("history"),
@@ -150,6 +153,17 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
         return host.update(() => claim(ctx, host.reviewer(), input));
+      case "archive": {
+        const scope = profileScope(input);
+        if (
+          !ctx.db
+            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON p.scope=r.connection
+          JOIN results k ON k.request_id=r.id WHERE p.scope=? AND r.id=? AND length(k.payload)<=?`)
+            .get(scope, input.requestId, 9 * 1024 * 1024)
+        )
+          return null;
+        return readArchive(ctx, input.requestId, scope)?.toString("base64") ?? null;
+      }
       case "history": {
         const scope = profileScope(input);
         if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
@@ -157,15 +171,17 @@ export async function serveAdmin(
         let remaining = 1024 * 1024 - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
-          if (
-            !ctx.db
-              .prepare("SELECT 1 FROM requests WHERE id=? AND connection=?")
-              .get(entry.id, scope)
-          )
-            throw Error();
-          remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1;
+          const meta = ctx.db
+            .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+            json_extract(policy_json,'$.truncated') AS truncated FROM requests WHERE id=? AND connection=?`)
+            .get(entry.id, scope) as
+            | { sentCount: number | null; truncated: number | null }
+            | undefined;
+          if (!meta) throw Error();
+          const item = { ...entry, sentCount: meta.sentCount, truncated: meta.truncated === 1 };
+          remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
-          page.push(entry);
+          page.push(item);
         }
         return { page, more: entries.length > page.length };
       }
@@ -214,7 +230,7 @@ export async function serveAdmin(
   const closed = new AbortController();
   control.once("close", () => closed.abort());
   try {
-    for await (const line of lines(control, 10 * 1024 * 1024)) {
+    for await (const line of lines(control, 21 * 1024 * 1024)) {
       if (!control.writable) break;
       let reply: unknown;
       try {

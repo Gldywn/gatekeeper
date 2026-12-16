@@ -25,6 +25,8 @@ struct Preference {
 // Keep the ordered preferences out of the destination. One Keychain update commits both.
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Directory {
+    #[serde(default)]
+    archive_key: Option<[u8; 32]>,
     profiles: BTreeMap<Uuid, Profile>,
     preferences: Vec<Preference>,
     #[serde(default)]
@@ -315,6 +317,18 @@ impl Profiles {
 
     pub(crate) fn registry(&self) -> &crate::service::Registry {
         &self.directory.relay
+    }
+
+    pub(crate) fn archive_key(&mut self, create: bool) -> Option<[u8; 32]> {
+        if self.directory.archive_key.is_none() && create {
+            let mut key = [0; 32];
+            unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+            let mut next = self.directory.clone();
+            next.archive_key = Some(key);
+            self.vault.write(&serde_json::to_vec(&next).ok()?).ok()?;
+            self.directory = next;
+        }
+        self.directory.archive_key
     }
 
     pub(crate) fn save_registry(&mut self, relay: crate::service::Registry) -> Result<(), ()> {

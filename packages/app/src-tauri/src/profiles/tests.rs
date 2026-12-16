@@ -17,6 +17,27 @@ fn store() -> Profiles {
     Profiles::open(&dir, Uuid::new_v4()).unwrap()
 }
 
+#[test]
+fn history_key_survives_reopen_without_silently_replacing_a_lost_key() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let id = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, id).unwrap();
+    assert!(store.archive_key(false).is_none());
+    let key = store.archive_key(true).unwrap();
+    store.handle(&draft(), no_test).unwrap();
+    assert_eq!(
+        Profiles::open(&dir, id).unwrap().archive_key(false),
+        Some(key)
+    );
+    assert!(
+        Profiles::open(&dir, Uuid::new_v4())
+            .unwrap()
+            .archive_key(false)
+            .is_none()
+    );
+}
+
 fn draft() -> Value {
     json!({"action":"save","fields":{"name":"Billing","host":"db.example.com","port":5432,
         "database":"ledger","user":"analyst","role":"","tls":"verify-full"},

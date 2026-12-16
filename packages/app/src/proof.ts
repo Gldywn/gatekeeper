@@ -1,3 +1,4 @@
+import { checkIcon } from "../../plugin/src/icons";
 import { mountResultGrid } from "../../plugin/src/render/grid";
 import { capResult } from "../../plugin/src/result";
 import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
@@ -75,8 +76,44 @@ async function proveRead() {
     await invoke("captureSample", "verify");
     await sleep(600);
     await invoke("capture11");
+    check = "history";
+    if (innerWidth === 440) (await wait(".pane-back")).click();
+    (await wait('[aria-controls="listAudit"]')).click();
+    const entry = await wait("#listAudit [data-row]");
+    await sleep(450);
+    await focus();
+    await invoke("captureHistory");
+    entry.click();
+    await wait("[data-result-grid] .tabulator-cell");
+    check = "export";
+    await focus();
+    for (const format of ["md", "csv", "csv", "json"]) {
+      const option = await wait(`[data-flyout-fmt="${format}"]`);
+      const trigger = option
+        .closest(".flyout-wrap")!
+        .querySelector<HTMLElement>("[data-flyout-trigger]")!;
+      trigger.click();
+      if (format === "json") {
+        await sleep(400);
+        await focus();
+        await invoke("capture29");
+      }
+      await focus();
+      option.click();
+      await wait("#detail-grid:not(:has([aria-busy]))");
+      if (format === "md") {
+        const icon = document.createElement("span");
+        icon.innerHTML = checkIcon;
+        if ((await wait("[data-flyout-ico]")).innerHTML !== icon.innerHTML) throw Error();
+      }
+    }
+    await invoke("captureSample", "exports");
+    (await wait("[data-result-zoom]")).click();
+    await wait("dialog[open] [data-result-grid]");
+    (await wait("[data-results-close]")).click();
     check = "next";
     if (innerWidth === 440) (await wait(".pane-back")).click();
+    (await wait('[aria-controls="listQueue"]')).click();
     await invoke("captureSample", "queue");
     await wait(".ix-row.pend + .ix-row.pend");
     const pending = document.querySelectorAll<HTMLButtonElement>(".ix-row.pend");

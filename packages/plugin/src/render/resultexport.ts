@@ -30,18 +30,18 @@ function csvCell(value: unknown): string {
 
 // Held rows as an RFC-4180 CSV, BOM-led and CRLF-terminated to match the audit export so
 // Excel decodes it as UTF-8. Column order follows resultColumns() (shared with the grid).
-export function resultCsv(result: HistResult): string {
+export function resultCsv(result: HistResult, labels?: string[]): string {
   const cols = resultColumns(result);
-  const header = cols.map((name) => csvQuote(csvFormulaGuard(name))).join(",");
+  const header = (labels ?? cols).map((name) => csvQuote(csvFormulaGuard(name))).join(",");
   const rows = result.rows.map((row) => cols.map((name) => csvCell(row[name])).join(","));
   const body = [header, ...rows].join("\r\n");
   return `\ufeff${body}\r\n`;
 }
 
 // Held rows as a GitHub-flavoured Markdown table, columns in resultColumns() order.
-export function resultMarkdown(result: HistResult): string {
+export function resultMarkdown(result: HistResult, labels?: string[]): string {
   const cols = resultColumns(result);
-  const header = `| ${cols.map(mdText).join(" | ")} |`;
+  const header = `| ${(labels ?? cols).map(mdText).join(" | ")} |`;
   const divider = `| ${cols.map(() => "---").join(" | ")} |`;
   const rows = result.rows.map(
     (row) => `| ${cols.map((name) => mdText(cellText(row[name]))).join(" | ")} |`,

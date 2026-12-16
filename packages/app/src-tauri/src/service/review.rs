@@ -7,6 +7,59 @@ use std::sync::{
 };
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BASE64: usize = 12 * 1024 * 1024;
+
+fn archive(seal: bool, key: &[u8; 32], request: &str, data: &[u8]) -> Option<Vec<u8>> {
+    unsafe extern "C" {
+        fn gatekeeper_archive(
+            seal: bool,
+            key: *const u8,
+            id: *const libc::c_char,
+            input: *const u8,
+            count: usize,
+            output: *mut u8,
+            capacity: usize,
+        ) -> usize;
+    }
+    if data.is_empty() || data.len() > if seal { MAX_BYTES } else { MAX_BASE64 } {
+        return None;
+    }
+    let id = std::ffi::CString::new(request).ok()?;
+    let mut output = vec![0; if seal { MAX_BASE64 } else { MAX_BYTES }];
+    let count = unsafe {
+        gatekeeper_archive(
+            seal,
+            key.as_ptr(),
+            id.as_ptr(),
+            data.as_ptr(),
+            data.len(),
+            output.as_mut_ptr(),
+            output.len(),
+        )
+    };
+    if count == 0 || count > output.len() {
+        return None;
+    }
+    output.truncate(count);
+    Some(output)
+}
+
+#[test]
+fn archive_binds_each_request_and_rejects_tampering() {
+    let key = [42; 32];
+    let data = br#"{"fields":["same","same"],"rows":[[1,2]]}"#;
+    let mut sealed = archive(true, &key, "request", data).unwrap();
+    assert_eq!(archive(false, &key, "request", &sealed).unwrap(), data);
+    assert_ne!(sealed, archive(true, &key, "request", data).unwrap());
+    assert!(archive(false, &[11; 32], "request", &sealed).is_none());
+    assert!(archive(false, &key, "other", &sealed).is_none());
+    sealed[16] = if sealed[16] == b'A' { b'B' } else { b'A' };
+    assert!(archive(false, &key, "request", &sealed).is_none());
+    let cap = vec![b'x'; MAX_BYTES];
+    let full = archive(true, &key, "request", &cap).unwrap();
+    assert_eq!(archive(false, &key, "request", &full).unwrap(), cap);
+    assert!(archive(true, &key, "request", &vec![0; MAX_BYTES + 1]).is_none());
+}
 
 #[derive(Default)]
 pub(super) struct Reviews {
@@ -14,7 +67,6 @@ pub(super) struct Reviews {
     executor: Executor,
     cards: BTreeMap<Uuid, Card>,
     next: Option<Instant>,
-    last: Option<(Uuid, Uuid, String, Value)>,
 }
 
 struct Card {
@@ -129,14 +181,17 @@ impl Host {
             let id: Uuid = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
             let revision = self.profiles.revision(id).ok_or(())?;
             if action == "rows" {
-                return Ok(self
-                    .reviews
-                    .last
-                    .as_ref()
-                    .filter(|(p, r, req, _)| {
-                        *p == id && *r == revision && body["requestId"] == *req
-                    })
-                    .map_or(Value::Null, |(_, _, _, v)| v.clone()));
+                let request = body["requestId"]
+                    .as_str()
+                    .filter(|s| s.len() <= 200)
+                    .ok_or(())?;
+                let key = self.profiles.archive_key(false).ok_or(())?;
+                let encoded = self.service()?.call(json!({
+                    "command":"archive", "profileId":id, "destinationRevision":revision, "requestId":request
+                }))?;
+                let bytes = archive(false, &key, request, encoded.as_str().ok_or(())?.as_bytes())
+                    .ok_or(())?;
+                return serde_json::from_slice(&bytes).map_err(|_| ());
             }
             let mut query =
                 json!({"command":"history","profileId":id,"destinationRevision":revision});
@@ -255,16 +310,19 @@ impl Host {
             let card = self.reviews.cards.remove(&reference).unwrap();
             let outcome = capped(value)?;
             let mut action = card.bound;
-            action["outcome"] = outcome.clone();
-            if self.review_call(action, "resolve")? == json!({}) && outcome["status"] == "approved"
+            if outcome["status"] == "approved"
+                && let Some(key) = self.profiles.archive_key(true)
+                && let Some(payload) = archive(
+                    true,
+                    &key,
+                    action["requestId"].as_str().ok_or(())?,
+                    &serde_json::to_vec(&outcome).map_err(|_| ())?,
+                )
             {
-                self.reviews.last = Some((
-                    card.profile,
-                    card.revision,
-                    card.view["id"].as_str().ok_or(())?.to_owned(),
-                    outcome,
-                ));
+                action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);
             }
+            action["outcome"] = outcome;
+            self.review_call(action, "resolve")?;
         }
         let at = Instant::now();
         if self.reviews.next.is_some_and(|next| next > at) {

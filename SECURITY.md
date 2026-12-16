@@ -537,6 +537,12 @@ statement limit through the extended query protocol. The driver rolls back
 and closes. Role privileges still govern what data and functions the login
 can access. An unconfirmed execution is never dispatched again automatically.
 
+The app seals the capped result with gzip and AES-256-GCM using a random
+Keychain key and authenticates the request ID. The service stores the sealed
+copy with the decision. A missing key or failed seal leaves no readable
+archive. Copy and export send plaintext to the clipboard or the file chosen
+in the system save panel.
+
 ## Supply-chain policy
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed

@@ -45,10 +45,42 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
-    if body["action"] == "review"
+    if matches!(body["action"].as_str(), Some("review" | "export" | "copy"))
         && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());
+    }
+    if matches!(body["action"].as_str(), Some("export" | "copy")) {
+        let data = body["data"]
+            .as_str()
+            .filter(|s| s.len() <= 64 * 1024 * 1024)
+            .ok_or(())?;
+        if body["action"] == "copy" {
+            unsafe extern "C" {
+                fn copy_result(bytes: *const u8, count: usize) -> bool;
+            }
+            return unsafe { copy_result(data.as_ptr(), data.len()) }
+                .then_some(true.into())
+                .ok_or(());
+        }
+        let format = body["format"]
+            .as_str()
+            .filter(|s| matches!(*s, "csv" | "json"))
+            .ok_or(())?;
+        #[cfg(feature = "proof")]
+        return proof::save(&window, format, data).map(Into::into);
+        #[cfg(not(feature = "proof"))]
+        {
+            unsafe extern "C" {
+                fn save_result(format: *const libc::c_char, bytes: *const u8, count: usize) -> i32;
+            }
+            let ext = std::ffi::CString::new(format).map_err(|_| ())?;
+            return match unsafe { save_result(ext.as_ptr(), data.as_ptr(), data.len()) } {
+                0 => Ok(false.into()),
+                1 => Ok(true.into()),
+                _ => Err(()),
+            };
+        }
     }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {

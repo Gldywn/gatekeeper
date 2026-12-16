@@ -486,6 +486,84 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(get(active.ctx, recorded.requestId)?.state).toBe("approved");
   });
 
+  it("preserves sent counts, duplicate columns and unknown totals after purge and restart", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const target = {
+      profileId: billing.profileId,
+      destinationRevision: billing.destinationRevision,
+    };
+    const history = { command: "history", ...target };
+    const archived = randomBytes(96).toString("base64");
+    const fields = [0, 1].map(() => ({ name: "same", typeOid: 25 }));
+    const ids: string[] = [];
+    for (let i = 0; i < 22; i++) {
+      await call(app.client, propose, { ...proposal, idempotency_key: String(i) });
+      if (!i) await app.answer("allow");
+      const { requestId, leaseId, sql, generation, registrationId } = await app.claim(billing);
+      ids.push(requestId);
+      const act = (action: object) => app.send({ command: "review", action });
+      const { bound } = await act({
+        kind: "approve",
+        ...target,
+        requestId,
+        leaseId,
+        sql,
+        generation,
+        registrationId,
+        source: "human",
+      });
+      expect(await act({ ...bound, kind: "dispatch" })).not.toBeNull();
+      const rows = i < 2 ? [] : [["a", "b"]];
+      const outcome = {
+        status: "approved",
+        fields,
+        rows,
+        truncated: i !== 1,
+        rowCount: i === 1 ? 0 : i === 2 ? 7 : null,
+      };
+      const done = { ...bound, kind: "resolve", outcome };
+      expect(await act({ ...done, archive: "invalid" })).toBeNull();
+      expect(await act({ ...done, archive: i === 2 ? archived : undefined })).toEqual({});
+      const { terminal } = await call(app.client, read, { request_id: requestId });
+      expect(terminal).toMatchObject({ fields, rows, truncated: i !== 1 });
+      if (outcome.rowCount === null) expect(terminal).not.toHaveProperty("rowCount");
+      else expect(terminal.rowCount).toBe(outcome.rowCount);
+    }
+    const archive = { command: "archive", ...target, requestId: ids[2] };
+    expect(await app.send({ ...archive, destinationRevision: "2" })).toBeNull();
+    expect(await app.send({ ...archive, requestId: ids[0] })).toBeNull();
+    app.ctx.db
+      .prepare("UPDATE requests SET decided_at = decided_at - ?")
+      .run(app.ctx.resultTtl + 1);
+    requests.sweep(app.ctx);
+    expect((await call(app.client, read, { request_id: ids[0] })).terminal).not.toHaveProperty(
+      "rowCount",
+    );
+    await app.close();
+    const next = await start(dir, undefined, [billing]);
+    expect(await next.send(archive)).toBe(archived);
+    const { page, more } = await next.send(history);
+    expect(more).toBe(true);
+    const { id, decidedAt } = page.at(-1);
+    const older = await next.send({ ...history, before: { id, decidedAt } });
+    expect(older.more).toBe(false);
+    const all = page.concat(older.page);
+    expect(new Set(all.map((e: { id: string }) => e.id))).toEqual(new Set(ids));
+    for (const [index, count, truncated, sentCount] of [
+      [0, null, true, 0],
+      [1, 0, false, 0],
+      [2, 7, true, 1],
+      [3, null, true, 1],
+    ] as const) {
+      expect(all.find((e: { id: string }) => e.id === ids[index])).toMatchObject({
+        rowCount: count,
+        truncated,
+        sentCount,
+      });
+    }
+  });
+
   it("pages a grant inventory larger than the native line limit", async () => {
     const profiles = Array.from({ length: 225 }, (_, i) => ({
       name: String(i),

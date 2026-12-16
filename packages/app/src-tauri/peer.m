@@ -76,6 +76,43 @@ bool relay_peer(int fd, const char *path) {
 }
 
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+int save_result(const char *format, const void *bytes, size_t count) {
+    __block int result = -1;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        NSString *extension = [NSString stringWithUTF8String:format];
+        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:extension]];
+        panel.nameFieldStringValue = [@"gatekeeper-result" stringByAppendingPathExtension:extension];
+        if ([panel runModal] == NSModalResponseCancel) {
+            result = 0;
+        } else if (panel.URL.isFileURL &&
+                   [[NSData dataWithBytes:bytes length:count] writeToURL:panel.URL options:NSDataWritingAtomic error:nil]) {
+            result = 1;
+        }
+    });
+    return result;
+}
+
+bool copy_result(const void *bytes, size_t count) {
+    @autoreleasepool {
+        NSString *text = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
+        if (!text) return false;
+        #ifdef PROOF
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        #else
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        #endif
+        [board clearContents];
+        bool success = [board setString:text forType:NSPasteboardTypeString];
+        #ifdef PROOF
+        success &= [[board stringForType:NSPasteboardTypeString] isEqualToString:text];
+        [board releaseGlobally];
+        #endif
+        return success;
+    }
+}
 
 bool ask_access(const char *question, const void *svg, size_t length, const char *capture) {
     __block bool allowed = false;

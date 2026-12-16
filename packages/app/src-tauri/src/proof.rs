@@ -12,6 +12,30 @@ struct Run {
     root: PathBuf,
     samples: std::sync::Mutex<Vec<std::process::Child>>,
     requested: tauri::LogicalSize<f64>,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let run = window.state::<Run>();
+    // The test chooser cancels once, then supplies a path inside its own root.
+    if !run
+        .cancelled
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return Ok(false);
+    }
+    let path = run
+        .root
+        .join(format!("result-{}.{format}", std::process::id()));
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut f| f.write_all(data.as_bytes()))
+        .map_err(|_| ())?;
+    Ok(true)
 }
 
 pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
@@ -69,6 +93,7 @@ pub fn setup(
         root: path.clone(),
         samples: Default::default(),
         requested: tauri::LogicalSize::new(config.width, config.height),
+        cancelled: Default::default(),
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
@@ -95,7 +120,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
-        | "draft" | "start" | "move" | "reject"),
+        | "draft" | "start" | "move" | "reject" | "history" | "export"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -106,7 +131,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
-        | "verify" | "queue" | "decisions" | "finish"),
+        | "verify" | "queue" | "decisions" | "exports" | "finish"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -157,7 +182,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if let Some(
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
-        | "43" | "09" | "10" | "11"),
+        | "43" | "09" | "10" | "11" | "History" | "29"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -237,6 +262,22 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     use std::os::fd::AsRawFd;
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
+    if client == "exports" {
+        let result = run.root.join(format!("result-{}", std::process::id()));
+        let csv = std::fs::read_to_string(result.with_extension("csv")).map_err(|_| ())?;
+        let bytes = std::fs::read(result.with_extension("json")).map_err(|_| ())?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        if csv != "\u{feff}?column?\r\n1\r\n"
+            || value["fields"][0]["name"] != "?column?"
+            || value["rows"] != json!([["1"]])
+            || value["rowCount"] != 1
+            || value["truncated"] != false
+        {
+            return Err(());
+        }
+        println!("verified cancellation, CSV and JSON");
+        return Ok(());
+    }
     if matches!(client, "close" | "finish") {
         for mut child in samples.drain(..) {
             child.stdin.take();

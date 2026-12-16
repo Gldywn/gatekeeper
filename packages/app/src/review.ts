@@ -2,7 +2,6 @@ import { capitalize, clock, escapeHtml } from "../../plugin/src/html";
 import { agentBadge, checkIcon, xCircleIcon } from "../../plugin/src/icons";
 import { overflowCue } from "../../plugin/src/overflow-cue";
 import { detailHtml } from "../../plugin/src/render/detail";
-import { mountResultGrid } from "../../plugin/src/render/grid";
 import {
   auditItem,
   emptyListHtml,
@@ -14,8 +13,10 @@ import {
 import { cardHtml, denyField } from "../../plugin/src/render/queue";
 import { textSchema } from "../../plugin/src/sql/output";
 import { classifyPg } from "../../plugin/src/sql/pg/classify";
-import type { ActivityEntry, Card, HistItem } from "../../plugin/src/types";
+import type { Card, HistItem } from "../../plugin/src/types";
+import { type Entry, historyList } from "./history";
 import type { Profile } from "./profile";
+import { positional, type Result, showGrid } from "./results";
 
 const engine = "postgresql";
 export type Review = Pick<
@@ -29,20 +30,6 @@ export type Review = Pick<
   stop?: "pending" | "sent" | "error";
 };
 type Snapshot = { reviews: Review[]; ready: string[] };
-type Result = {
-  fields: { name: string; typeOid: number }[];
-  rows: (string | null)[][];
-  truncated: boolean;
-  rowCount: number | null;
-};
-export function positional(data: Result) {
-  return {
-    fields: data.fields.map((_, i) => ({ name: `c${i}` })),
-    rows: data.rows.map((cells) => Object.fromEntries(cells.map((cell, i) => [`c${i}`, cell]))),
-    truncated: data.truncated,
-    rowCount: data.rowCount,
-  };
-}
 export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,
@@ -99,6 +86,9 @@ function proposal(row: Review): Card {
 export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void) {
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
+  const audit = find("#listAudit");
+  const queueTab = find<HTMLButtonElement>('[aria-controls="listQueue"]');
+  const auditTab = find<HTMLButtonElement>('[aria-controls="listAudit"]');
   const frame = find("#inbox");
   const pane = find("#detailBody");
   const queue = find("#queue");
@@ -113,11 +103,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   let rows: Review[] = [],
     history: HistItem[] = [];
   let release: (() => void) | undefined;
+  const trail = historyList(audit, profile, () => selected);
+  let generation = 0;
   let failed: string | undefined;
   let live = true;
   const invoke = (action: string, args: object) =>
     window.__TAURI__.core.invoke("shell", { action, ...args });
   function clear() {
+    generation++;
     release?.();
     release = undefined;
     queue.replaceChildren();
@@ -129,13 +122,42 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     selected = "";
     paint();
     (
-      list.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`) ?? find(".pane-tab")
+      (audit.hidden ? list : audit).querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`) ??
+      find('.pane-tab[aria-selected="true"]')
     ).focus();
   }
   back.onclick = close.onclick = exit;
+  function tab(history: boolean) {
+    audit.hidden = !history;
+    list.hidden = history;
+    for (const [button, active] of [
+      [queueTab, !history],
+      [auditTab, history],
+    ] as const) {
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    selected = "";
+    previous = "";
+    paint();
+    (history ? auditTab : queueTab).focus();
+  }
+  queueTab.onclick = () => tab(false);
+  auditTab.onclick = () => tab(true);
+  find(".pane-tabs").onkeydown = (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      tab(audit.hidden);
+    }
+  };
   function paint() {
     const pending = rows.filter((r) => !r.startedAt).length;
     find("#queueCount").textContent = pending ? String(pending) : "";
+    const badge = find("[data-results-queue]");
+    if (badge) {
+      badge.hidden = !pending;
+      badge.querySelector(".n")!.textContent = String(pending);
+    }
     const key = JSON.stringify([
       rows.map((r) => [r.reference, r.startedAt]),
       history.map((h) => h.id),
@@ -143,6 +165,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     ]);
     if (previous !== key) {
       previous = key;
+      trail.paint();
       const focus = list.contains(document.activeElement)
         ? (document.activeElement as HTMLElement)?.dataset.row
         : null;
@@ -164,18 +187,19 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           ?.focus({ preventScroll: true });
     }
     const row = rows.find((r) => r.id === selected);
-    const item = history.find((h) => h.id === selected);
+    const entry = trail.find(selected);
+    const item = entry && auditItem(entry, profile.name);
     const next = row ? JSON.stringify([row.reference, row.startedAt, row.stop]) : (item?.id ?? "");
     empty.hidden = !!next;
     if (!next) {
       const agents = panel.querySelectorAll(".agent-chip").length;
       const waiting =
-        pending || agents
-          ? paneEmptyHtml(pending, "queue", {
+        !audit.hidden || pending || agents
+          ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
               connection: profile.name,
               agents,
               active: !!panel.querySelector(".agent-chip.active"),
-              auditEmpty: !history.length,
+              auditEmpty: false,
             })
           : initial;
       if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
@@ -188,7 +212,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       detail.hidden = !item;
       queue.hidden = !row;
       if (row) showCard(row);
-      else if (item) void showResult(item);
+      else if (item && entry) void showResult(item, entry);
     }
     for (const r of rows) {
       const left = r.expiresAt - Date.now();
@@ -202,14 +226,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       }
     }
   }
-  list.onclick = (event) => {
+  list.onclick = audit.onclick = (event) => {
     if (!(event.target instanceof Element)) return;
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!id) return;
     selected = id;
     paint();
     if (back.offsetWidth) back.focus();
-    else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)?.focus();
+    else
+      (audit.hidden ? list : audit)
+        .querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
+        ?.focus();
   };
   function showCard(row: Review) {
     const card = proposal(row);
@@ -297,18 +324,23 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       input.focus();
     };
   }
-  async function showResult(item: HistItem) {
+  async function showResult(item: HistItem, entry: Entry) {
+    const opening = generation;
     const data =
-      item.status === "approved"
+      item.status === "approved" && entry.kept
         ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(
             () => null,
           )) as Result | null)
         : null;
-    if (!live || shown !== item.id || !detail.isConnected) return;
-    if (data) item.result = positional(data);
-    detail.innerHTML = detailHtml(item, "hist", engine, false, false, {
+    if (!live || opening !== generation || !detail.isConnected) return;
+    const table = data && positional(data);
+    if (table) item.result = table;
+    else if (entry.truncated && entry.sentCount !== null)
+      item.result = { fields: [], rows: [], rowCount: entry.rowCount ?? null, truncated: true };
+    detail.innerHTML = detailHtml(item, audit.hidden ? "hist" : "audit", engine, false, false, {
       unknown: "Check the database before trying again.",
       missing: "These rows are not available.",
+      sentCount: entry.sentCount,
     });
     const toggle = find("[data-request-toggle]");
     toggle.onclick = () => {
@@ -317,23 +349,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       toggle.setAttribute("aria-expanded", String(!block.hidden));
       find(".rq-label").textContent = block.hidden ? "Show request" : "Hide request";
     };
-    if (!data || !item.result?.rows.length) return;
-    find(".res-tools").remove();
-    const grid = mountResultGrid(
-      find("[data-result-grid]"),
-      item.result,
-      Math.max(150, pane.clientHeight - 225),
-      { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
-      data.fields.map((f) => f.name),
-    );
-    release = () => grid.destroy();
+    if (!data || !table?.rows.length) return;
+    release = showGrid(pane, item, data, table, () => tab(false));
   }
   pane.onclick = async (event) => {
     if (!(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLElement>("[data-copy-sql]");
     if (!button) return;
     try {
-      await navigator.clipboard.writeText(JSON.parse(button.dataset.copySql!));
+      await invoke("copy", { data: JSON.parse(button.dataset.copySql!) });
       button.innerHTML = checkIcon;
     } catch {
       button.innerHTML = xCircleIcon;
@@ -341,12 +365,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   };
   return {
     async update(snapshot: Snapshot) {
-      const result = (await invoke("history", { id: profile.profileId })) as {
-        page: ActivityEntry[];
-      };
+      const recent = await trail.refresh();
       if (!live || !panel.isConnected) return;
       rows = localReviews(snapshot.reviews, profile);
-      history = result.page.map((entry) => auditItem(entry, profile.name));
+      history = recent.map((entry) => auditItem(entry, profile.name));
       paint();
     },
     escape() {

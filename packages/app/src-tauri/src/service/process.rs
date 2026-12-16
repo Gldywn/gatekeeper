@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 14] = [
+const OPERATIONS: [&str; 15] = [
     "attach",
     "heartbeat",
     "setProfiles",
@@ -13,6 +13,7 @@ const OPERATIONS: [&str; 14] = [
     "claim",
     "maintain",
     "review",
+    "archive",
     "history",
     "register",
     "list",
@@ -120,18 +121,30 @@ impl Process {
     }
 
     fn exchange(&mut self, value: Value) -> Result<Value, ()> {
+        let archive = value["input"]["command"] == "archive";
+        let decision = value["input"]["action"]["kind"] == "resolve";
         if self.child.try_wait().map_err(|_| ())?.is_some() {
             return Err(());
         }
         let mut data = serde_json::to_vec(&value).map_err(|_| ())?;
-        if data.len() > 10 * 1024 * 1024 {
+        if data.len()
+            > if decision {
+                21 * 1024 * 1024
+            } else {
+                1024 * 1024
+            }
+        {
             return Err(());
         }
         data.push(b'\n');
         self.control.get_mut().write_all(&data).map_err(|_| ())?;
         data.clear();
         (&mut self.control)
-            .take(1024 * 1024 + 1)
+            .take(if archive {
+                12 * 1024 * 1024 + 3
+            } else {
+                1024 * 1024 + 1
+            })
             .read_until(b'\n', &mut data)
             .map_err(|_| ())?;
         if data.last() != Some(&b'\n') {

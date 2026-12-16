@@ -63,7 +63,7 @@ Approved rows are available for up to ten minutes, including on retries.
 ## Native control
 
 Only the inherited stream accepts commands. The native peer is in-process in
-tests. Send one JSON object per line (up to 10 MiB) with `owner`, `input` and
+tests. Send one JSON object per line (up to 21 MiB) with `owner`, `input` and
 `ownerLease` (omit the lease only for the initial `attach`). Each
 `owner` must match `launch` exactly. Read one reply per line, in order. A
 rejected command returns `null`. An oversized line closes the channel.
@@ -104,6 +104,13 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |
 | `review` | Bound `action` | Reservation, dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
+| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
+
+Resolution carries at most 8 MiB of ordered fields and array rows, plus an
+optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
+12 MiB of base64. Other control replies stay within 1 MiB. The service records
+the number of rows sent and any cut alongside the decision. An unknown total
+stays unknown after the retained rows expire.
 
 The service checks the original SQL, live grant and explicit human decision
 inside the reservation transaction. Keep the returned binding intact through

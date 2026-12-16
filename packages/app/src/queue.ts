@@ -71,9 +71,10 @@ export function queue(version: string, profile?: { name: string; database: strin
       <section class="pane pane-list">
         <div class="pane-head"><div class="pane-tabs" role="tablist">
           <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">Queue<span class="n" id="queueCount"></span></button>
-          <button type="button" class="pane-tab" role="tab" aria-selected="false" disabled>${historyIcon}Audit Trail</button>
+          <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAudit" tabindex="-1" ${profile ? "" : "disabled"}>${historyIcon}Audit Trail</button>
         </div></div>
         <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "")}</div>
+        <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
       ${profile ? instructions(profile.name) : ""}
     </div></div>

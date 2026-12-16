@@ -44,12 +44,12 @@ export function detailHtml(
   databaseType: string,
   requestOpen = false,
   loadingRows = false,
-  messages?: { unknown: string; missing: string },
+  messages?: { unknown: string; missing: string; sentCount?: number | null },
 ): string {
   const cls = classifyQuery(item.sql, databaseType).class;
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
-        ${statusHtml(item, source, messages?.unknown)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing)}
+        ${statusHtml(item, source, messages?.unknown)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing, messages?.sentCount)}
         ${requestFoldHtml(item, requestOpen, databaseType)}
         <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls)}</div>
       </div>`;
@@ -213,6 +213,7 @@ function resultHtml(
   cls: RiskClass,
   loading: boolean,
   missing?: string,
+  sentCount?: number | null,
 ): string {
   if (item.status !== "approved") {
     return "";
@@ -235,7 +236,10 @@ function resultHtml(
   const cutByHost = r?.truncated === true && r.rowCount === null;
   // Rows that should be there: a count above zero, or a read whose count was never recorded. A
   // known zero and a write's empty result have nothing missing.
-  const owed = !cutByHost && (Boolean(r?.rowCount) || (r?.rowCount == null && cls === "read"));
+  const owed =
+    sentCount != null
+      ? sentCount > 0
+      : !cutByHost && (Boolean(r?.rowCount) || (r?.rowCount == null && cls === "read"));
   // Whatever kept them from showing (decided before rows were kept, a key this Beekeeper no
   // longer has, a failed read), one sentence: the reader can do nothing different about any.
   // A Beekeeper without Web Crypto is the exception, which updating it fixes.
@@ -247,11 +251,14 @@ function resultHtml(
         ? `<p class="dt-fact dt-quiet">${missing !== undefined ? escapeHtml(missing) : canEncrypt() ? "These rows are not available." : NO_ENCRYPTION}</p>`
         : "";
   // The kept result is what the agent was sent, so a cut says how many rows that was.
+  const sent = sentCount ?? rows;
   const cap = cutByHost
-    ? `<p class="dt-fact dt-quiet">${rows ? `Only the first ${formatCount(rows)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
-    : rows && r?.truncated
-      ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(rows)} rows were sent to the agent to avoid context pollution.</p>`
-      : "";
+    ? `<p class="dt-fact dt-quiet">${sent ? `Only the first ${formatCount(sent)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
+    : r?.truncated && sentCount === 0
+      ? '<p class="dt-fact dt-quiet">No rows were sent to the agent.</p>'
+      : sent && r?.truncated
+        ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent to avoid context pollution.</p>`
+        : "";
   return `<div class="dt-result">${line}${body}${cap}</div>`;
 }
 

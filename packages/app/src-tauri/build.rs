@@ -20,6 +20,7 @@ fn main() {
             "../../plugin/src/sql",
             "../../server/package.json",
             "peer.m",
+            "archive.swift",
         ] {
             println!("cargo:rerun-if-changed={path}");
         }
@@ -49,6 +50,22 @@ fn main() {
         );
         let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         let object = out.join("peer.o");
+        let archive = out.join("archive.o");
+        assert!(
+            Command::new("xcrun")
+                .args([
+                    "swiftc",
+                    "-parse-as-library",
+                    "-O",
+                    "-emit-object",
+                    "archive.swift",
+                    "-o"
+                ])
+                .arg(&archive)
+                .status()
+                .unwrap()
+                .success()
+        );
         assert!(
             Command::new("xcrun")
                 .args([
@@ -73,14 +90,26 @@ fn main() {
                 .arg("rcs")
                 .arg(out.join("libpeer.a"))
                 .arg(object)
+                .arg(archive)
                 .status()
                 .unwrap()
                 .success()
         );
         println!("cargo:rustc-link-search=native={}", out.display());
+        let sdk = Command::new("xcrun")
+            .arg("--show-sdk-path")
+            .output()
+            .unwrap();
+        assert!(sdk.status.success());
+        println!(
+            "cargo:rustc-link-search=native={}/usr/lib/swift",
+            String::from_utf8(sdk.stdout).unwrap().trim()
+        );
+        println!("cargo:rustc-link-lib=z");
         println!("cargo:rustc-link-lib=static=peer");
         println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
         let manifest = tauri_build::AppManifest::new().commands(&["shell"]);
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).unwrap();
     }

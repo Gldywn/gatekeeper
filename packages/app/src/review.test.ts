@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
-import { localReviews, nextWaiting, positional, type Review, readable } from "./review";
+import { formatted, positional } from "./results";
+import { localReviews, nextWaiting, type Review, readable } from "./review";
 
 const row = (id: string, changes: Partial<Review> = {}): Review => ({
   id,
@@ -53,6 +54,16 @@ it("only offers single unblocked reads", async () => {
 });
 
 it("uses separate grid keys even if both columns have the same title", () => {
+  const title = { name: "tag", typeOid: 25 };
+  const data = {
+    fields: [title, title],
+    rows: [["=SUM()", null]],
+    truncated: true,
+    rowCount: null,
+  };
+  expect(formatted("md", data)).toContain("| tag | tag |");
+  expect(formatted("csv", data)).toContain("tag,tag\r\n'=SUM(),");
+  expect(JSON.parse(formatted("json", data))).toEqual(data);
   const field = { name: "name", typeOid: 25 };
   expect(
     positional({ fields: [field, field], rows: [[null, "ok"]], truncated: false, rowCount: 1 })

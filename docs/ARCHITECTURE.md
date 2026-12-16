@@ -48,6 +48,9 @@ classifies its stored SQL with the PostgreSQL grammar and reserves a read
 only on a live grant. Rust checks the returned statement and attempt against
 the claim. It authorizes dispatch under the same lock as profile changes,
 withdrawal and Stop. A child process runs one statement on a fresh connection.
+Ordered fields and array rows preserve duplicate column names. Rust caps the
+response once for the agent and the sealed archive. The grid uses column
+positions internally and the original labels for display and export.
 See [service control](../packages/server/app-only/SERVICE.md).
 The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
