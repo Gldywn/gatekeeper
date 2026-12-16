@@ -281,3 +281,22 @@ Likely to come up in review, and worth preparing answers for:
   the lever if they push back.
 - **Permissions.** `permissions` is documented as planned. Expect to declare the plugin's
   capability needs once it ships, and to keep the declaration minimal.
+
+## Landing survey
+
+In Vercel Firewall, rate limit `POST /api/survey` separately from the waitlist.
+Match Request Method equals POST and Request Path equals `/api/survey`. Use a fixed
+60-second window, 5 requests per IP, and return 429 above the limit.
+
+Read survey answers only to count choices. Blob stores upload times. Never compare them
+with waitlist signups or request logs. Do not retain individual exports.
+
+The release owner completes these steps when Gatekeeper for Mac launches.
+
+1. Retire the survey panel and stop accepting writes, including from old tabs. Let
+   in-flight writes finish. Keep `/#survey` pointing to the Mac section for older plugins.
+2. In the private Blob store, list only `survey/v1/` through the last page. Keep only
+   aggregate counts. Check the prefix and UUID filename of every object before deleting
+   those exact paths in batches. Leave `waitlist/` untouched.
+3. Allow a minute for cache propagation, list the prefix again and verify it is empty.
+   Record completion and remove the survey notice and firewall rule.
