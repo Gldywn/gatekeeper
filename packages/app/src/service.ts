@@ -20,12 +20,11 @@ export function serviceSheet(state: Service["state"], version: string, failed = 
       : active
         ? "Running"
         : "Stopped";
-  const warning =
-    permission || state === "login"
-      ? "Allow Gatekeeper to run in the background in System Settings."
-      : state === "busy"
-        ? "The queue is busy."
-        : "";
+  const warning = permission
+    ? "Allow Gatekeeper to run in the background in System Settings."
+    : state === "busy"
+      ? "The queue is busy."
+      : "";
   return `<section class="sheet flow servicebox" aria-labelledby="heading" data-state="${state}">${heading("Settings", gearIcon)}
   <div class="flowbody"><div class="tabs"><button type="button" disabled aria-pressed="true">Service</button><button type="button" class="agents" ${active ? "" : "disabled"}>Agents</button></div>
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>

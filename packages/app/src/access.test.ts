@@ -3,8 +3,11 @@ import { type Agent, activeSessions, detail, list } from "./access";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
-  expect(serviceSheet("permission", "1")).toContain("Open System Settings");
-  expect(serviceSheet("permission", "1")).not.toContain("Disable");
+  const permission = serviceSheet("permission", "1");
+  expect(permission).toContain("Needs approval");
+  expect(permission).toContain("Open System Settings");
+  expect(permission).toContain("Allow Gatekeeper to run in the background in System Settings.");
+  expect(permission).not.toContain("Disable");
   expect(serviceSheet("busy", "1")).toContain("The queue is busy.");
   expect(serviceSheet("unavailable", "1")).not.toContain("port");
   expect(serviceSheet("unavailable", "1")).toContain("Try again");
@@ -13,7 +16,8 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(active).not.toContain('class="agents" disabled');
   expect(active).toContain("Running");
   expect(active).toContain("Try again");
-  expect(active).toContain("Allow Gatekeeper to run in the background in System Settings.");
+  expect(active).not.toContain("System Settings");
+  expect(active).not.toContain('role="alert"');
   expect(serviceSheet("stopped", "1")).toContain("Stopped");
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });
