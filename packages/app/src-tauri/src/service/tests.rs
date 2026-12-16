@@ -95,6 +95,7 @@ fn relay_setup_and_relaunch() {
     assert_eq!(registry.registrations.len(), 1);
     let id = registry.registrations[reference].id;
     let sockets = host.sockets.clone();
+    process::check_interruptions(&mut host);
     drop(host);
     assert!(!sockets.exists());
     let mut host = start(&root);

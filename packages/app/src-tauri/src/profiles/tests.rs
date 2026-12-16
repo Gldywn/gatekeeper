@@ -1,6 +1,16 @@
 use super::*;
 use std::os::unix::fs::DirBuilderExt;
 
+impl Profiles {
+    fn handle(
+        &mut self,
+        body: &Value,
+        test: impl FnOnce(Connection) -> Result<String, ()>,
+    ) -> Result<Value, ()> {
+        self.prepare(body).map(|response| response.finish(test))
+    }
+}
+
 fn store() -> Profiles {
     let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
@@ -35,6 +45,11 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     request["token"] = result["token"].clone();
     request["password"] = Value::Null;
     request["action"] = json!("test");
+    assert!(store.handle(&request, no_test).is_err());
+    request["fields"]["user"] = result["user"].clone();
+    request["fields"]["host"] = json!("other.example.com");
+    assert!(store.handle(&request, no_test).is_err());
+    request["fields"]["host"] = result["host"].clone();
     let reply = store
         .handle(&request, |conn| {
             assert!(conn.password == secret);

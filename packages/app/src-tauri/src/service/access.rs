@@ -25,10 +25,12 @@ impl Prompt {
     }
 }
 
+type Probe = std::thread::JoinHandle<Result<Option<String>, ()>>;
 enum Opening {
-    Checking(Receiver<bool>, bool),
+    Checking(Probe, u64),
     Ready,
-    Lost(Instant),
+    Lost(Instant, u64),
+    Rejected,
 }
 
 #[derive(Default)]
@@ -36,6 +38,7 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     next: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
+    pending: BTreeSet<(Uuid, Uuid)>,
 }
 
 impl Access {
@@ -43,8 +46,59 @@ impl Access {
         if let Some(prompt) = &mut self.prompt {
             prompt.stale = true;
         }
-        self.openings.clear();
+        self.pending.clear();
+        self.openings
+            .retain(|_, state| !matches!(state, Opening::Ready));
         self.next = None;
+    }
+
+    pub fn shutdown(&mut self) {
+        for (_, state) in std::mem::take(&mut self.openings) {
+            if let Opening::Checking(worker, _) = state {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    fn collect(&mut self, now: Instant) {
+        self.pending.clear();
+        for state in self.openings.values_mut() {
+            if matches!(state, Opening::Checking(worker, _) if worker.is_finished()) {
+                let Opening::Checking(worker, delay) = std::mem::replace(state, Opening::Ready)
+                else {
+                    unreachable!()
+                };
+                *state = match worker.join() {
+                    Ok(Ok(Some(_))) => Opening::Ready,
+                    Ok(Ok(None)) => Opening::Rejected,
+                    _ => {
+                        let delay = (delay * 2).clamp(3, 60);
+                        Opening::Lost(now + Duration::from_secs(delay), delay)
+                    }
+                };
+            }
+        }
+    }
+
+    fn open(&mut self, key: (Uuid, Uuid), now: Instant, start: impl FnOnce() -> Probe) {
+        if !self.pending.insert(key) {
+            return;
+        }
+        let delay = match self.openings.get(&key) {
+            Some(Opening::Lost(at, delay)) if now >= *at => *delay,
+            Some(_) => return,
+            None => 0,
+        };
+        // A cancelled ticket can come back before its probe exits. Count actual workers.
+        if self
+            .openings
+            .values()
+            .filter(|v| matches!(v, Opening::Checking(..)))
+            .count()
+            < 4
+        {
+            self.openings.insert(key, Opening::Checking(start(), delay));
+        }
     }
 }
 
@@ -161,7 +215,7 @@ impl Host {
                 _ => (),
             }
         }
-        let mut pending = BTreeSet::new();
+        self.access.collect(now);
         for grant in grants {
             if grant.pending != 1 {
                 continue;
@@ -174,36 +228,22 @@ impl Host {
             }
             // One disposable readiness probe per destination, even when multiple
             // sessions are waiting. This cannot hand an agent statement to libpq.
-            let key = (grant.profile_id, grant.destination_revision);
-            if !pending.insert(key) {
-                continue;
-            }
-            let mut retry = false;
-            match self.access.openings.get(&key) {
-                Some(Opening::Ready) => continue,
-                Some(Opening::Checking(rx, _)) => {
-                    let result = match rx.try_recv() {
-                        Ok(true) => Opening::Ready,
-                        Err(TryRecvError::Empty) => continue,
-                        _ => Opening::Lost(now + Duration::from_secs(3)),
-                    };
-                    self.access.openings.insert(key, result);
-                    continue;
-                }
-                Some(Opening::Lost(at)) if now < *at => continue,
-                Some(Opening::Lost(_)) => retry = true,
-                None => (),
-            }
-            let conn = self.profiles.current(key.0, key.1).ok_or(())?.clone();
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(postgres::test(conn).is_ok());
+            let id = grant.profile_id;
+            let key = (id, self.profiles.edit_id(id).ok_or(())?);
+            let conn = self
+                .profiles
+                .current(id, grant.destination_revision)
+                .ok_or(())?;
+            self.access.open(key, now, || {
+                let conn = conn.clone();
+                std::thread::spawn(move || postgres::test(conn))
             });
-            self.access
-                .openings
-                .insert(key, Opening::Checking(rx, retry));
         }
-        self.access.openings.retain(|key, _| pending.contains(key));
+        self.access.openings.retain(|key, state| match state {
+            Opening::Checking(..) => true,
+            Opening::Ready => self.access.pending.contains(key),
+            _ => self.profiles.edit_id(key.0) == Some(key.1),
+        });
         Ok(())
     }
 
@@ -233,13 +273,15 @@ impl Host {
             .access
             .openings
             .iter()
+            .filter(|(key, _)| self.access.pending.contains(key))
             .filter_map(|((id, _), state)| {
                 let seconds = match state {
-                    Opening::Lost(at) => at
+                    Opening::Lost(at, _) => at
                         .saturating_duration_since(Instant::now())
                         .as_secs_f64()
                         .ceil() as u64,
-                    Opening::Checking(_, true) => 0,
+                    Opening::Checking(_, delay) if *delay > 0 => 0,
+                    Opening::Rejected => return Some(json!({"id":id,"seconds":null})),
                     _ => return None,
                 };
                 Some(json!({"id":id,"seconds":seconds}))
@@ -282,6 +324,43 @@ impl Host {
             self.snapshot()
         })())
     }
+}
+
+#[test]
+fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
+    let mut access = Access::default();
+    let now = Instant::now();
+    let key = (Uuid::new_v4(), Uuid::new_v4());
+    let (release, wait) = mpsc::channel();
+    access.open(key, now, || {
+        std::thread::spawn(move || {
+            wait.recv().unwrap();
+            Ok(None)
+        })
+    });
+    access.reset();
+    access.collect(now);
+    access.open(key, now, || panic!("duplicate probe"));
+    release.send(()).unwrap();
+    while let Some(Opening::Checking(worker, _)) = access.openings.get(&key) {
+        if worker.is_finished() {
+            access.collect(now);
+        } else {
+            std::thread::yield_now();
+        }
+    }
+    assert!(matches!(access.openings.get(&key), Some(Opening::Rejected)));
+    access.reset();
+    access.open(key, now + Duration::from_secs(600), || {
+        panic!("credential retry")
+    });
+    for _ in 0..4 {
+        access.open((key.0, Uuid::new_v4()), now, || {
+            std::thread::spawn(|| Err(()))
+        });
+    }
+    access.open((key.0, Uuid::new_v4()), now, || panic!("fifth worker"));
+    access.shutdown();
 }
 
 #[test]

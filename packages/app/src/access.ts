@@ -18,12 +18,12 @@ export type Agent = {
   sessions: Session[];
   allowed: { generation: string; profileId: string; destinationRevision: string }[];
 };
-export type Roster = { agents: Agent[]; lost: { id: string; seconds: number }[] };
+export type Roster = { agents: Agent[]; lost: { id: string; seconds: number | null }[] };
 const minutes = (time: number) => Math.max(0, Math.floor((Date.now() - time) / 60000));
 const status = (active: number) => (minutes(active) ? `Idle · ${minutes(active)} min` : "Active");
 const done = '<button type="button" class="plain done">Done</button>';
 
-export function list(agents: Agent[]) {
+export function list(agents: Agent[], canConnect = true) {
   const rows = agents
     .map(
       (agent, index) =>
@@ -33,7 +33,7 @@ export function list(agents: Agent[]) {
   return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings", gearIcon)}
   <div class="flowbody"><div class="tabs"><button type="button" disabled>Service</button><button type="button" disabled aria-pressed="true">Agents</button></div>
   <div class="bunch">${rows}</div></div>
-  <footer><button type="button" class="plain connect"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button>${done}</footer></section>`;
+  <footer><button type="button" class="plain connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button>${done}</footer></section>`;
 }
 
 function allowed(agent: Agent, profiles: Profile[]) {
@@ -91,7 +91,7 @@ export function accesses(
   function paint(focus?: string) {
     const agent = roster.agents.find((a) => a.id === selected);
     if (!agent) selected = undefined;
-    const content = agent ? detail(agent, profiles) : list(roster.agents);
+    const content = agent ? detail(agent, profiles) : list(roster.agents, !!profiles.length);
     const identity = JSON.stringify([content, roster.agents.map((a) => a.id), agent?.allowed]);
     if (previous === identity && !focus) return;
     previous = identity;
@@ -172,7 +172,12 @@ export function accesses(
   void refresh().catch(() => exit(close));
 }
 
-export function presence(main: HTMLElement, roster: Roster, profile: Profile, edit: () => void) {
+export function presence(
+  main: HTMLElement,
+  roster: Roster,
+  profile: Profile | undefined,
+  edit: () => void,
+) {
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
@@ -183,6 +188,7 @@ export function presence(main: HTMLElement, roster: Roster, profile: Profile, ed
     ),
   );
   const label = roster.agents.length ? "Sessions" : "Agent setup";
+  link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
   if (active.length) {
     const empty = strip.querySelector<HTMLElement>(".agents-empty");
@@ -200,7 +206,7 @@ export function presence(main: HTMLElement, roster: Roster, profile: Profile, ed
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
     main.querySelector(".pane-empty-host")?.removeAttribute("hidden");
   }
-  const lost = roster.lost.find((p) => p.id === profile.profileId);
+  const lost = roster.lost.find((p) => p.id === profile?.profileId);
   if (!lost) {
     main.querySelector(".context")?.remove();
     return;
@@ -214,7 +220,6 @@ export function presence(main: HTMLElement, roster: Roster, profile: Profile, ed
       );
     main.querySelector<HTMLButtonElement>(".context button")!.onclick = edit;
   }
-  main.querySelector('[role="timer"]')!.textContent = lost.seconds
-    ? `Retrying in ${lost.seconds} s`
-    : "Retrying…";
+  main.querySelector('[role="timer"]')!.textContent =
+    lost.seconds === null ? "" : lost.seconds ? `Retrying in ${lost.seconds} s` : "Retrying…";
 }

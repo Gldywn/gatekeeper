@@ -34,7 +34,29 @@ struct Directory {
 pub struct Profiles {
     vault: Vault,
     directory: Directory,
-    imported: Option<(Uuid, String)>,
+    imported: Option<(Uuid, Connection)>,
+}
+
+pub enum Response {
+    Done(Value),
+    Probe(Connection),
+}
+
+impl Response {
+    pub fn finish(self, test: impl FnOnce(Connection) -> Result<String, ()>) -> Value {
+        match self {
+            Self::Done(value) => value,
+            Self::Probe(conn) => {
+                let role = conn.fields.role.clone();
+                match test(conn) {
+                    Ok(actual) if role.is_empty() || actual == role => {
+                        json!({"connected":true,"role":(!role.is_empty()).then_some(actual)})
+                    }
+                    _ => json!({"connected":false,"role":null}),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(not(any(test, feature = "proof")))]
@@ -250,7 +272,16 @@ impl Profiles {
         if !fields.valid() || password.contains('\0') {
             return Err(());
         }
-        self.imported = (!password.is_empty()).then(|| (Uuid::new_v4(), password));
+        self.imported = (!password.is_empty()).then(|| {
+            (
+                Uuid::new_v4(),
+                Connection {
+                    fields: fields.clone(),
+                    password,
+                    ca: None,
+                },
+            )
+        });
         let mut view = json!(fields);
         view["token"] = json!(self.imported.as_ref().map(|(id, _)| id));
         view["ignored"] = json!(ignored);
@@ -263,6 +294,10 @@ impl Profiles {
             .get(&id)
             .filter(|p| p.destination_revision == revision)
             .map(|p| &p.connection)
+    }
+
+    pub(crate) fn edit_id(&self, id: Uuid) -> Option<Uuid> {
+        self.directory.profiles.get(&id).map(|p| p.edit_id)
     }
 
     pub(crate) fn targets(&self) -> Value {
@@ -293,11 +328,7 @@ impl Profiles {
         Ok(json!({"profiles":profiles,"profileId":selected}))
     }
 
-    pub fn handle(
-        &mut self,
-        body: &Value,
-        test: impl FnOnce(Connection) -> Result<String, ()>,
-    ) -> Result<Value, ()> {
+    pub(crate) fn prepare(&mut self, body: &Value) -> Result<Response, ()> {
         let command = Command::deserialize(body).map_err(|_| ())?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
@@ -321,16 +352,13 @@ impl Profiles {
                 }
                 self.commit(next, None)
             }
-            Command::Test(draft) => self.apply(draft, Some(test)),
-            Command::Save(draft) => self.apply(draft, None::<fn(Connection) -> Result<String, ()>>),
+            Command::Test(draft) => return self.apply(draft, true),
+            Command::Save(draft) => return self.apply(draft, false),
         }
+        .map(Response::Done)
     }
 
-    fn apply(
-        &mut self,
-        draft: Draft,
-        test: Option<impl FnOnce(Connection) -> Result<String, ()>>,
-    ) -> Result<Value, ()> {
+    fn apply(&mut self, draft: Draft, test: bool) -> Result<Response, ()> {
         let Draft {
             fields,
             edit_id,
@@ -368,9 +396,10 @@ impl Profiles {
             (None, Some(key), None) => self
                 .imported
                 .as_ref()
-                .filter(|(k, _)| *k == key)
+                .filter(|(k, original)| *k == key && original.same_endpoint(&conn))
                 .ok_or(())?
                 .1
+                .password
                 .clone(),
             (None, None, Some(original)) => {
                 // A renderer cannot redirect a stored password by editing the test destination.
@@ -386,16 +415,10 @@ impl Profiles {
             return Err(());
         }
         if !confirmed && !reused && !conn.password.is_empty() && conn.password.chars().count() < 8 {
-            return Ok(json!({"weak":true}));
+            return Ok(Response::Done(json!({"weak":true})));
         }
-        if let Some(test) = test {
-            let role = conn.fields.role.clone();
-            return Ok(match test(conn) {
-                Ok(actual) if role.is_empty() || actual == role => {
-                    json!({"connected":true,"role":(!role.is_empty()).then_some(actual)})
-                }
-                _ => json!({"connected":false,"role":null}),
-            });
+        if test {
+            return Ok(Response::Probe(conn));
         }
         if conn.fields.name.trim().is_empty()
             || self
@@ -424,6 +447,6 @@ impl Profiles {
         } else {
             next.preferences.push(Preference { id, read_only });
         }
-        self.commit(next, Some(id))
+        self.commit(next, Some(id)).map(Response::Done)
     }
 }

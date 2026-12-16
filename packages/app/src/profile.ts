@@ -132,16 +132,17 @@ export function editProfile(
 
   function update() {
     result.replaceChildren();
+    const source = profile?.hasPassword ? profile : imported?.token ? imported : undefined;
     if (
-      profile?.hasPassword &&
+      source &&
       password.querySelector(".saved") &&
-      (field("host").value.trim() !== profile.host ||
-        Number(field("port").value) !== profile.port ||
-        field("user").value !== profile.user ||
-        mode.value !== profile.tls ||
+      (field("host").value.trim() !== source.host ||
+        Number(field("port").value) !== source.port ||
+        field("user").value !== source.user ||
+        mode.value !== source.tls ||
         file.files?.length)
     ) {
-      password.innerHTML = credentials("replace");
+      password.innerHTML = credentials(profile ? "replace" : "empty");
     }
     const port = field("port").value;
     const valid =

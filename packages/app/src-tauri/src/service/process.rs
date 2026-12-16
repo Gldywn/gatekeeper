@@ -25,6 +25,7 @@ pub(super) struct Process {
     lease: Option<Uuid>,
     pub key: [u8; 32],
     heartbeat: Instant,
+    deadline: u64,
 }
 
 impl Drop for Process {
@@ -83,6 +84,7 @@ impl Process {
             lease: None,
             key: [0; 32],
             heartbeat: Instant::now(),
+            deadline: 0,
         };
         let ready = service.exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
             "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))?;
@@ -136,7 +138,12 @@ impl Process {
         if let Some(lease) = self.lease {
             packet["ownerLease"] = json!(lease);
         }
-        self.exchange(packet)
+        let reply = self.exchange(packet);
+        if reply.is_err() {
+            // Replies are ordered, not numbered. Never attribute a late reply to a later call.
+            let _ = self.control.get_ref().shutdown(std::net::Shutdown::Both);
+        }
+        reply
     }
 
     fn attach(&mut self, profiles: &Profiles) -> Result<(), ()> {
@@ -151,18 +158,22 @@ impl Process {
     }
 
     fn renew(&mut self, reply: Value) -> Result<(), ()> {
-        if reply["deadline"].as_u64().unwrap_or(0) <= crate::executor::now() {
+        self.deadline = reply["deadline"].as_u64().ok_or(())?;
+        if self.deadline <= crate::executor::now() {
             return Err(());
         }
         self.heartbeat = Instant::now();
         Ok(())
     }
 
-    pub fn tick(&mut self, profiles: &Profiles, force: bool) -> Result<(), ()> {
+    pub fn tick(&mut self, profiles: &Profiles) -> Result<(), ()> {
         if self.child.try_wait().map_err(|_| ())?.is_some() {
             return Err(());
         }
-        if !force && self.heartbeat.elapsed() < Duration::from_secs(8) {
+        // The monotonic clock can stop during sleep. The owner lease also expires on wall time.
+        if self.heartbeat.elapsed() < Duration::from_secs(8)
+            && crate::executor::now().saturating_add(1000) < self.deadline
+        {
             return Ok(());
         }
         let reply = self.call(json!({"command":"heartbeat"}))?;
@@ -172,4 +183,29 @@ impl Process {
             self.renew(reply)
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_interruptions(host: &mut Host) {
+    let process = host.service.as_mut().unwrap();
+    let pid = process.child.id();
+    process.deadline = 0;
+    host.grants().unwrap();
+    let process = host.service.as_mut().unwrap();
+    assert_eq!(process.child.id(), pid);
+    assert!(process.deadline > crate::executor::now());
+    let (control, mut peer) = UnixStream::pair().unwrap();
+    control
+        .set_read_timeout(Some(Duration::from_millis(25)))
+        .unwrap();
+    let _live = std::mem::replace(&mut process.control, BufReader::new(control));
+    peer.write_all(b"{").unwrap();
+    assert!(process.call(json!({"command":"list"})).is_err());
+    let _ = peer.write_all(b"}\n{}\n");
+    assert!(process.call(json!({"command":"roster"})).is_err());
+    peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let mut sent = String::new();
+    peer.read_to_string(&mut sent).unwrap();
+    assert_eq!(sent.lines().count(), 1);
+    assert!(sent.contains("\"list\""));
 }

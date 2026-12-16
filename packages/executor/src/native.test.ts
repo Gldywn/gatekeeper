@@ -20,6 +20,12 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
     const secret = randomUUID();
     const server = await startFake({
       tls: (index) => (index === 1 ? forName : forIp),
+      beforeAuth(seen, reply) {
+        if (seen.index === 8) {
+          reply.send(backend.error("28P01", secret, "FATAL"));
+          return false;
+        }
+      },
       onSimple(sql, reply, seen) {
         if (sql === "SELECT CURRENT_USER") {
           if (seen.index === 4) return reply.destroy();
@@ -34,7 +40,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         );
       },
     });
-    async function check(pem: string, password: string = secret) {
+    async function check(pem: string, password: string = secret, requested = role) {
       const cwd = await mkdtemp(join(tmpdir(), "native-probe-"));
       try {
         const process = spawn(app, ["--test-connection"], {
@@ -56,7 +62,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
               user: "analyst",
               database: "ledger",
               tls: "verify-full",
-              role,
+              role: requested,
             },
             ca: { name: "root.pem", pem },
             password,
@@ -64,14 +70,14 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         );
         const [code] = await done;
         expect(output.includes(secret)).toBe(false);
-        if (code === 0) expect(JSON.parse(output)).toBe(role);
+        if (code === 0) return JSON.parse(output) === null ? "rejected" : JSON.parse(output);
         return code;
       } finally {
         await rm(cwd, { recursive: true, force: true });
       }
     }
     try {
-      expect(await check(ca)).toBe(0);
+      expect(await check(ca)).toBe(role);
       const first = server.connections[0];
       expect(first.tls).toBe(true);
       expect(first.password === secret).toBe(true);
@@ -87,9 +93,11 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(otherCa)).toBe(1);
       expect(await check(ca, "")).toBe(1);
       expect(await check(ca)).toBe(1);
-      expect(await check(ca)).toBe(1);
-      expect(await check(ca)).toBe(0);
-      expect(server.connections).toHaveLength(7);
+      expect(await check(ca)).toBe("rejected");
+      expect(await check(ca)).toBe(role);
+      expect(await check(ca, secret, "")).toBe(role);
+      expect(await check(ca)).toBe("rejected");
+      expect(server.connections).toHaveLength(9);
     } finally {
       await server.close();
     }

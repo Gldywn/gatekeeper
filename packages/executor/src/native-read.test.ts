@@ -228,4 +228,52 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await server.close();
     }
   });
+  it("keeps a completed result after the lease expires and rollback stalls", async () => {
+    const lease = Date.now() + 1200;
+    const server = await peer({
+      onSimple(sql, reply) {
+        if (sql === "ROLLBACK") return;
+        if (sql === "SELECT CURRENT_USER")
+          reply.send(backend.rowDescription([["current_user", 19]]), backend.dataRow(["mapped"]));
+        reply.send(backend.commandComplete(sql.split(" ")[0]!), backend.ready("T"));
+      },
+      onStatement(_sql, reply) {
+        setTimeout(() => reply.send(...rowsReply([["n", 23]], [["42"]])), lease - Date.now() + 100);
+      },
+    });
+    try {
+      expect(await run(server.port, request({ timeoutMs: 3000 }), lease)).toMatchObject({
+        ok: true,
+        rows: [["42"]],
+      });
+      await server.connections[0].closed;
+      expect(server.connections[0].simple.at(-1)).toBe("ROLLBACK");
+    } finally {
+      await server.close();
+    }
+  });
+  it("allows another stop and keeps the original timer after a failed cancellation", async () => {
+    const started = Promise.withResolvers<void>();
+    let answer: () => void = () => {};
+    const server = await peer({
+      onStatement(_sql, reply) {
+        answer = () => reply.send(...rowsReply([["n", 23]], [["1"]]));
+        started.resolve();
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const req = request({ timeoutMs: 8000 });
+      const result = exec.run(req);
+      await started.promise;
+      expect(await exec.cancel(req)).toMatchObject({ kind: "error" });
+      expect(await exec.cancel(req)).toMatchObject({ kind: "error" });
+      expect(server.connections.filter((s) => s.cancel)).toHaveLength(2);
+      answer();
+      expect(await result).toMatchObject({ ok: true, rows: [["1"]] });
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  }, 12000);
 });

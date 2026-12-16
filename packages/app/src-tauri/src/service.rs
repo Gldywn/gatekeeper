@@ -2,7 +2,10 @@ mod access;
 mod process;
 
 use crate::launch::{Launch, Owner, private};
-use crate::{postgres, profiles::Profiles};
+use crate::{
+    postgres,
+    profiles::{Profiles, Response},
+};
 use process::Process;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -171,7 +174,9 @@ impl Host {
     }
 
     fn service(&mut self) -> Result<&mut Process, ()> {
-        self.service.as_mut().ok_or(())
+        let process = self.service.as_mut().ok_or(())?;
+        process.tick(&self.profiles)?;
+        Ok(process)
     }
 
     pub fn supervise(host: &Arc<Mutex<Self>>) {
@@ -207,8 +212,8 @@ impl Host {
     }
 
     fn tick(&mut self) -> Result<(), ()> {
-        if let Some(process) = self.service.as_mut() {
-            process.tick(&self.profiles, false)?;
+        if self.service.is_some() {
+            self.service()?;
         } else {
             self.restart()?;
         }
@@ -230,6 +235,7 @@ impl Host {
         self.stopped = true;
         self.listener.take();
         self.service.take();
+        self.access.shutdown();
         let _ = stale(&self.sockets.join("access.sock"));
         let _ = stale(&self.sockets.join("relay.sock"));
         let _ = fs::remove_dir(&self.sockets);
@@ -401,22 +407,25 @@ impl Host {
             .map_err(|_| ())
     }
 
-    pub fn handle(&mut self, body: &Value) -> Result<Value, ()> {
+    pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
         if let Some(client) = body["client"].as_str()
             && body == &json!({"action":"setup","client":client})
         {
-            return self.setup(client);
+            return self.setup(client).map(Response::Done);
         }
         if let Some(result) = self.access_command(body) {
-            return result;
+            return result.map(Response::Done);
         }
-        let reply = self.profiles.handle(body, postgres::test)?;
-        if reply.get("profiles").is_some() {
+        let reply = self.profiles.prepare(body)?;
+        if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
             self.access.reset();
             let targets = self.profiles.targets();
-            if let Some(process) = self.service.as_mut()
-                && process
-                    .call(json!({"command":"setProfiles","profiles":targets}))
+            if self.service.is_some()
+                && self
+                    .service()
+                    .and_then(|process| {
+                        process.call(json!({"command":"setProfiles","profiles":targets}))
+                    })
                     .ok()
                     != Some(json!({}))
             {

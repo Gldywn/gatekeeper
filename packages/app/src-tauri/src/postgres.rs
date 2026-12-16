@@ -6,28 +6,38 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
 
 #[cfg(feature = "proof")]
-pub fn test(conn: Connection) -> Result<String, ()> {
+pub fn test(conn: Connection) -> Result<Option<String>, ()> {
     // Snapshot builds have no network access to a database.
     if conn.fields.user != "analyst" {
         return Err(());
     }
-    Ok("report_reader".into())
+    Ok(Some("report_reader".into()))
 }
 
 pub mod read;
 
 #[cfg(not(feature = "proof"))]
-pub fn test(conn: Connection) -> Result<String, ()> {
+pub fn test(conn: Connection) -> Result<Option<String>, ()> {
     crate::executor::probe(conn)
 }
 
 pub fn probe() -> Result<(), ()> {
     let conn: Connection =
         serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
-    let (mut client, role) = Client::connect(&conn, 5000).map_err(|_| ())?;
+    let (mut client, role) = match Client::connect(&conn, 5000) {
+        Ok(session) => session,
+        // A rejected login or role requires a profile change, not automatic retries.
+        Err(ConnectError::Role) => return rejection(),
+        Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
+        Err(_) => return Err(()),
+    };
     client.command("ROLLBACK")?;
     drop(client);
     serde_json::to_writer(io::stdout(), &role).map_err(|_| ())
+}
+
+fn rejection() -> Result<(), ()> {
+    io::stdout().write_all(b"null").map_err(|_| ())
 }
 
 struct Client(*mut pq::PGconn);
@@ -59,10 +69,13 @@ fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
     Ok(())
 }
 
-struct ConnectError(Option<String>);
+enum ConnectError {
+    Failure(Option<String>),
+    Role,
+}
 impl From<()> for ConnectError {
     fn from(_: ()) -> Self {
-        Self(None)
+        Self::Failure(None)
     }
 }
 
@@ -149,7 +162,7 @@ impl Client {
                 PGRES_POLLING_WRITING => libc::POLLOUT,
                 _ => {
                     let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
-                    return Err(ConnectError(
+                    return Err(ConnectError::Failure(
                         msg.to_str()
                             .ok()
                             .and_then(|s| s.trim_end().rsplit_once(":  "))
@@ -168,10 +181,12 @@ impl Client {
         client.command("BEGIN TRANSACTION READ ONLY")?;
         client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
         if !fields.role.is_empty() {
-            client.command(&format!(
-                "SET LOCAL ROLE \"{}\"",
-                fields.role.replace('"', "\"\"")
-            ))?;
+            client
+                .command(&format!(
+                    "SET LOCAL ROLE \"{}\"",
+                    fields.role.replace('"', "\"\"")
+                ))
+                .map_err(|_| ConnectError::Role)?;
         }
         let rows = client.query("SELECT CURRENT_USER", PGRES_TUPLES_OK)?;
         let actual = unsafe {
@@ -186,13 +201,9 @@ impl Client {
                 .map_err(|_| ())?
                 .to_owned()
         };
-        let expected = if fields.role.is_empty() {
-            &fields.user
-        } else {
-            &fields.role
-        };
-        if &actual != expected {
-            return Err(().into());
+        // A pooler may map the startup user to a different PostgreSQL identity.
+        if actual.is_empty() || (!fields.role.is_empty() && actual != fields.role) {
+            return Err(ConnectError::Role);
         }
         Ok((client, actual))
     }

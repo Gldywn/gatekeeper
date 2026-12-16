@@ -83,6 +83,7 @@ pub fn child() -> Result<(), ()> {
         .read_line(&mut line)
         .map_err(|_| ())?;
     let job: Job = serde_json::from_str(&line).map_err(|_| ())?;
+    let mut cleanup = None;
     let result = match Client::connect(&job.connection, job.request.timeout_ms) {
         Ok((mut client, _)) => {
             let sql = CString::new(job.request.sql.as_str()).map_err(|_| ())?;
@@ -92,14 +93,25 @@ pub fn child() -> Result<(), ()> {
             if action != [b'R'] || now() >= job.request.deadline {
                 failure("refused", false, None)
             } else {
-                client
+                let (result, complete) = client
                     .execute(&sql, job.request.max_rows, job.request.max_bytes)
-                    .unwrap_or_else(|_| failure("connection", true, None))
+                    .unwrap_or_else(|_| (failure("connection", true, None), false));
+                if complete {
+                    cleanup = Some(client);
+                }
+                result
             }
         }
-        Err(ConnectError(code)) => failure("connection", false, code),
+        Err(ConnectError::Failure(code)) => failure("connection", false, code),
+        Err(ConnectError::Role) => failure("connection", false, None),
     };
-    serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())
+    // The parent can reap a stalled rollback without losing the settled outcome.
+    serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())?;
+    io::stdout().write_all(b"\n").map_err(|_| ())?;
+    if let Some(mut client) = cleanup {
+        let _ = client.command("ROLLBACK");
+    }
+    Ok(())
 }
 
 impl Client {
@@ -152,7 +164,7 @@ impl Client {
             if fds[0].revents != 0 {
                 let mut action = [0];
                 io::stdin().read_exact(&mut action).map_err(|_| ())?;
-                if action != [b'S'] || cancelled.is_some() {
+                if action != [b'S'] || *cancelled == Some(true) {
                     return Err(());
                 }
                 let sent = self.cancel();
@@ -170,7 +182,12 @@ impl Client {
         }
     }
 
-    fn execute(&mut self, sql: &CStr, limit: usize, mut remaining: usize) -> Result<Value, ()> {
+    fn execute(
+        &mut self,
+        sql: &CStr,
+        limit: usize,
+        mut remaining: usize,
+    ) -> Result<(Value, bool), ()> {
         // The extended protocol rejects multiple statements. Never retry a handoff.
         unsafe {
             if pq::PQsendQueryParams(
@@ -201,7 +218,6 @@ impl Client {
                 if !finished {
                     return Err(());
                 }
-                let _ = self.command("ROLLBACK");
                 break;
             }
             if finished {
@@ -247,10 +263,10 @@ impl Client {
             }
         }
         if let Some(error) = error {
-            return Ok(error);
+            return Ok((error, true));
         }
         let mut result = serde_json::to_value(data).map_err(|_| ())?;
         result["ok"] = json!(true);
-        Ok(result)
+        Ok((result, finished))
     }
 }

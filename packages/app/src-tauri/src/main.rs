@@ -45,7 +45,9 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
-    host.lock().map_err(|_| ())?.handle(body)
+    // Let the supervisor renew the lease and provision relays during a slow probe.
+    let response = host.lock().map_err(|_| ())?.handle(body)?;
+    Ok(response.finish(|connection| postgres::test(connection)?.ok_or(())))
 }
 
 #[test]

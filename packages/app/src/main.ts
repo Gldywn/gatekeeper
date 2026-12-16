@@ -25,11 +25,11 @@ function mount(version: string, profiles: Profile[]) {
   let roster: Roster = { agents: [], lost: [] };
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
-    if (p) presence(main, roster, p, () => edit(p));
+    presence(main, roster, p, () => edit(p));
   }
   let pending = false;
   async function refresh() {
-    if (pending || !main.querySelector(".gk") || !selected) return;
+    if (pending || !main.querySelector(".gk")) return;
     pending = true;
     try {
       roster = (await window.__TAURI__.core.invoke("shell", { action: "accesses" })) as Roster;
@@ -72,13 +72,13 @@ function mount(version: string, profiles: Profile[]) {
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = () => {
       const active = profiles.find((p) => p.profileId === selected);
-      if (!active) return;
+      if (!active && !roster.agents.length) return;
       opener.remove();
       const back = () => {
         showQueue(false);
         title.querySelector<HTMLElement>(".setup-link")?.focus();
       };
-      const connect = () => setup(main, active, back);
+      const connect = () => active && setup(main, active, back);
       if (roster.agents.length) accesses(main, profiles, connect, back);
       else connect();
     };

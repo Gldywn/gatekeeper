@@ -75,12 +75,12 @@ pub fn failure(kind: &str, dispatched: bool, code: Option<String>) -> Value {
     reply
 }
 
-pub fn probe(connection: Connection) -> Result<String, ()> {
+pub fn probe(connection: Connection) -> Result<Option<String>, ()> {
     let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
     let mut dispatched = false;
     let value =
         supervise(payload, None, &mut dispatched, &Mutex::new(Stop::default())).map_err(|_| ())?;
-    value.as_str().map(str::to_owned).ok_or(())
+    serde_json::from_value(value).map_err(|_| ())
 }
 
 #[derive(Default)]
@@ -96,7 +96,7 @@ impl Stop {
         for waiter in self.waiting.drain(..) {
             let _ = waiter.send(result.clone());
         }
-        self.outcome = Some(result);
+        self.outcome = (result["kind"] != "error").then_some(result);
     }
 }
 
@@ -277,7 +277,9 @@ fn supervise(
             let mut buf = [0; 65536];
             let mut stopping = false;
             loop {
-                if Instant::now() >= until || request.is_some_and(|run| now() >= run.deadline) {
+                if Instant::now() >= until
+                    || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
+                {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
                 check_memory(child.id())?;
@@ -293,7 +295,6 @@ fn supervise(
                         }
                         pipe.write_all(b"S")?;
                         stopping = true;
-                        until = until.min(Instant::now() + Duration::from_secs(3));
                     }
                 }
                 match pipe.read(&mut buf) {
@@ -315,9 +316,11 @@ fn supervise(
                 if stopping && (out.starts_with(b"sent\n") || out.starts_with(b"error\n")) {
                     let result = if out[0] == b's' {
                         out.drain(..5);
+                        until = until.min(Instant::now() + Duration::from_secs(3));
                         json!({"kind":"sent"})
                     } else {
                         out.drain(..6);
+                        stopping = false;
                         json!({"kind":"error","message":"The stop request could not be sent."})
                     };
                     stop.lock().unwrap().answer(result);
@@ -343,6 +346,12 @@ fn supervise(
                     pipe.write_all(b"R")?;
                     out.clear();
                 }
+                if request.is_some() && out.ends_with(b"\n") {
+                    let mut state = stop.lock().unwrap();
+                    state.done = true;
+                    state.answer(json!({"kind":"notFound"}));
+                    break;
+                }
             }
             serde_json::from_slice(&out).map_err(io::Error::other)
         })();
@@ -357,7 +366,7 @@ fn supervise(
             let _ = child.kill();
         }
         let status = child.wait()?;
-        if value.is_ok() && !status.success() {
+        if request.is_none() && value.is_ok() && !status.success() {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         value
