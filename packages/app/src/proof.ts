@@ -220,7 +220,13 @@ async function proveRead(mode: unknown) {
       await invoke("captureSample", "close");
       await invoke("captureSample", "permission");
       await snap("06", '[data-state="permission"]');
-      await invoke("captureSample", "enabled");
+      await invoke("captureSample", "login");
+      await snap("Login", '[data-state="login"] .agents:enabled');
+      await invoke("captureSample", "restart");
+      await wait(agree);
+      await click("dialog button[autofocus]");
+      await wait('body:not(:has(dialog)) [data-state="login"] .control:focus');
+      await click('[data-state="login"] .control');
       await wait('[data-state="running"]');
       await invoke("captureSample", "busy");
       await snap("46", '[data-state="busy"]');
@@ -329,6 +335,29 @@ async function proveRead(mode: unknown) {
     if (retry.value !== input.value || retry.selectionStart !== 2 || retry.selectionEnd !== 5)
       throw Error();
     retry.value = "Test the connection";
+    retry.setSelectionRange(2, 5);
+    for (const checked of [false, true]) {
+      await focus();
+      const gear = await wait(".gear");
+      gear.click();
+      const setting = '[data-setting="piiFlagging"]';
+      (await wait(setting)).click();
+      await wait(`${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`);
+      (await wait(".preferences [data-close]")).click();
+      const restored = (await wait("[data-deny-input]")) as HTMLInputElement;
+      if (
+        document.activeElement !== gear ||
+        restored.value !== retry.value ||
+        restored.selectionStart !== 2 ||
+        restored.selectionEnd !== 5
+      )
+        throw Error();
+      // On narrow windows the open field and notice can wrap below the SQL.
+      const statement = await wait(".card .sql");
+      statement.scrollTop = statement.scrollHeight;
+      pane.scrollTop = pane.scrollHeight;
+      await wait("[data-approve]:enabled");
+    }
     check = "reject";
     await focus();
     (await wait("[data-deny]")).click();

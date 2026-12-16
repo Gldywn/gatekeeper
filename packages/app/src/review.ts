@@ -113,7 +113,6 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const trail = historyList(audit, profile, () => selected);
   let generation = 0;
   let failed: string | undefined;
-  let deferred = false;
   let live = true;
   const invoke = (action: string, args: object) =>
     window.__TAURI__.core.invoke("shell", { action, ...args });
@@ -227,19 +226,23 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       queue.querySelector<HTMLElement>("[data-card]")?.dataset.card === row.id
         ? queue.querySelector<HTMLInputElement>("[data-deny-input]")
         : null;
-    deferred = next !== shown && !!draft && !!shown;
-    if (deferred) {
-      // Defer new findings while typing, but never approve against the old assessment.
-      queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
-    } else if (next !== shown) {
+    if (next !== shown) {
+      // Refresh late findings without taking focus or losing a change request.
+      const focused = draft === document.activeElement;
+      const top = pane.scrollTop;
+      const sqlTop = queue.querySelector(".card .sql")?.scrollTop ?? 0;
       shown = next;
       clear();
       close.hidden = !next;
       frame.dataset.show = next ? "detail" : "list";
       detail.hidden = !item;
       queue.hidden = !row;
-      if (row) showCard(row, draft);
+      if (row) showCard(row, draft, focused);
       else if (item && entry) void showResult(item, entry);
+      if (draft) {
+        find(".card .sql").scrollTop = sqlTop;
+        pane.scrollTop = top;
+      }
     }
     for (const r of rows) {
       const left = r.expiresAt - Date.now();
@@ -281,7 +284,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     return true;
   }
-  function showCard(row: Review, draft: HTMLInputElement | null) {
+  function showCard(row: Review, draft: HTMLInputElement | null, focused: boolean) {
+    const opening = generation;
     const card = proposal(row);
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
     Object.assign(card, assessment(card.sql, row.facts, profile.settings));
@@ -292,10 +296,18 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const stop = button("[data-stop]");
     let busy = false;
     async function decide(decision: string, reason?: string) {
-      if (busy || !live || !queue.isConnected || selected !== row.id || frame.inert) return;
+      if (
+        busy ||
+        opening !== generation ||
+        !live ||
+        !queue.isConnected ||
+        selected !== row.id ||
+        frame.inert
+      )
+        return;
       if (
         decision === "approve" &&
-        (!card.endSeen || deferred || !readable(card.sql) || Date.now() >= row.expiresAt)
+        (!card.endSeen || !readable(card.sql) || Date.now() >= row.expiresAt)
       )
         return;
       busy = true;
@@ -333,7 +345,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         find(".card .sql"),
         () => {
           card.endSeen = true;
-          approve.disabled = busy || deferred || Date.now() >= card.expiresAt;
+          approve.disabled = busy || Date.now() >= card.expiresAt;
           approve.removeAttribute("aria-describedby");
           if (note) note.style.visibility = "hidden";
         },
@@ -363,8 +375,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           button("[data-deny-open]")?.focus();
         }
       };
-      input.focus();
-      if (previous) input.setSelectionRange(previous.selectionStart, previous.selectionEnd);
+      if (!previous || focused) input.focus({ preventScroll: !!previous });
+      if (previous)
+        input.setSelectionRange(
+          previous.selectionStart,
+          previous.selectionEnd,
+          previous.selectionDirection ?? undefined,
+        );
     };
     revise.onclick = () => edit();
     if (draft) edit(draft);

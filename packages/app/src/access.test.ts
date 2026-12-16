@@ -8,6 +8,12 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(serviceSheet("busy", "1")).toContain("The queue is busy.");
   expect(serviceSheet("unavailable", "1")).not.toContain("port");
   expect(serviceSheet("unavailable", "1")).toContain("Try again");
+  expect(serviceSheet("unavailable", "1")).toContain('class="agents" disabled');
+  const active = serviceSheet("login", "1");
+  expect(active).not.toContain('class="agents" disabled');
+  expect(active).toContain("Running");
+  expect(active).toContain("Try again");
+  expect(active).toContain("Allow Gatekeeper to run in the background in System Settings.");
   expect(serviceSheet("stopped", "1")).toContain("Stopped");
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });

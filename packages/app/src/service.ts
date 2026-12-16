@@ -3,29 +3,33 @@ import { alertTriangleIcon, checkIcon, gearIcon, shieldCheckIcon } from "../../p
 import { confirmChange } from "./profile";
 import { heading } from "./setup";
 
-type Service = { state: "running" | "stopped" | "busy" | "permission" | "unavailable" };
+type Service = { state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable" };
+export const canManageAgents = (state: Service["state"]) =>
+  state === "running" || state === "permission" || state === "login";
 export const serviceStatus = () =>
   window.__TAURI__.core.invoke("shell", { action: "service" }) as Promise<Service>;
 
 export function serviceSheet(state: Service["state"], version: string, failed = false) {
   const permission = state === "permission";
+  const active = canManageAgents(state);
   const blocked = state === "busy" || state === "unavailable";
   const status = permission
     ? "Needs approval"
     : blocked
       ? "Unavailable"
-      : state === "running"
+      : active
         ? "Running"
         : "Stopped";
-  const warning = permission
-    ? "Allow Gatekeeper to run in the background in System Settings."
-    : state === "busy"
-      ? "The queue is busy."
-      : "";
+  const warning =
+    permission || state === "login"
+      ? "Allow Gatekeeper to run in the background in System Settings."
+      : state === "busy"
+        ? "The queue is busy."
+        : "";
   return `<section class="sheet flow servicebox" aria-labelledby="heading" data-state="${state}">${heading("Settings", gearIcon)}
-  <div class="flowbody"><div class="tabs"><button type="button" disabled aria-pressed="true">Service</button><button type="button" class="agents" ${state === "running" || permission ? "" : "disabled"}>Agents</button></div>
+  <div class="flowbody"><div class="tabs"><button type="button" disabled aria-pressed="true">Service</button><button type="button" class="agents" ${active ? "" : "disabled"}>Agents</button></div>
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>
-  <button type="button" class="plain control">${permission ? "Open System Settings" : blocked ? "Try again" : "Restart"}</button></div>
+  <button type="button" class="plain control">${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button></div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
   ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}</div>
   <footer>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}<button type="button" class="plain done">Done</button></footer></section>`;
@@ -50,25 +54,18 @@ export function service(
     clearInterval(timer);
     callback();
   }
-  async function act(state: Service["state"], disable = false) {
+  async function act(operation: "disable" | "permission" | "restart" | "retry") {
     if (busy) return;
     busy = true;
-    const operation = disable
-      ? "disable"
-      : state === "permission"
-        ? "permission"
-        : state === "running"
-          ? "restart"
-          : "retry";
     try {
       if (
-        disable
+        operation === "disable"
           ? !(await confirmChange(
               "Disable the service?",
               "Agents won’t be able to send requests to this app. The service won’t start at login.",
               "Disable",
             ))
-          : state === "running" &&
+          : operation === "restart" &&
             !(await confirmChange(
               "Restart the service?",
               "Agent sessions will end. Pending requests will be declined.",
@@ -112,10 +109,11 @@ export function service(
       main.innerHTML = html;
       find(".close").onclick = find(".done").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
-      find(".control").onclick = () => act(state);
-      if (find(".danger")) find(".danger").onclick = () => act(state, true);
+      find(".control").onclick = () =>
+        act(state === "permission" ? "permission" : state === "running" ? "restart" : "retry");
+      if (find(".danger")) find(".danger").onclick = () => act("disable");
       (focus ? find(".control") : main.querySelectorAll("button")[index])?.focus();
-      if (restart && state === "running") find(".control").click();
+      if (restart && canManageAgents(state)) void act("restart");
       restart = false;
     } finally {
       reading = false;

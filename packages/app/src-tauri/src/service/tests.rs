@@ -156,15 +156,19 @@ fn service_lifecycle() {
     host.reopen.as_ref().unwrap().accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
     host.exercise_login(-1);
-    assert_eq!(
-        host.change_service("restart").unwrap()["state"],
-        "unavailable"
-    );
+    assert_eq!(host.change_service("restart").unwrap()["state"], "login");
     assert!(host.service.is_some());
     host.grants().unwrap();
     host.exercise_login(0);
     host.restart().unwrap();
-    assert_eq!(host.status()["state"], "unavailable");
+    assert_eq!(host.status()["state"], "login");
+    let access = host.setup("codex-cli").unwrap();
+    let reference = access["reference"].as_str().unwrap();
+    attach(&mut host, reference, true);
+    let registration = host.profiles.registry().registrations[reference].id;
+    host.handle(&json!({"action":"revoke","id":registration}))
+        .unwrap();
+    attach(&mut host, reference, false);
     assert_eq!(host.change_service("retry").unwrap()["state"], "running");
     let path = root.join(format!("synthetic-{}", host.launch.installation_id));
     fs::rename(&path, root.join("saved")).unwrap();

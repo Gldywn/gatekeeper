@@ -79,7 +79,7 @@ impl Host {
             match self.login.item(0) {
                 1 => "running",
                 2 => "permission",
-                _ => "unavailable",
+                _ => "login",
             }
         };
         json!({"state":state})

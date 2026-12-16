@@ -162,9 +162,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
-        | "draft" | "start" | "move" | "reject" | "history" | "export" | "settings"
-        | "targets" | "switch" | "sentinels" | "billing" | "lifecycle" | "hide" | "about"
-        | "quit" | "acceptance"),
+        | "draft" | "retry draft" | "start" | "move" | "reject" | "history" | "export"
+        | "settings" | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"
+        | "hide" | "about" | "quit" | "acceptance"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -176,8 +176,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
         | "verify" | "queue" | "decisions" | "exports" | "finish" | "targets"
-        | "sentinels" | "permission" | "enabled" | "busy" | "about" | "quit" | "hide"
-        | "reopen" | "settings"),
+        | "sentinels" | "permission" | "busy" | "about" | "quit" | "hide" | "reopen"
+        | "settings" | "login" | "restart"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -230,7 +230,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
         | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
         | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
-        | "Reopened" | "Licenses" | "31" | "Three" | "Restored"),
+        | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -310,10 +310,11 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     use std::os::fd::AsRawFd;
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
-    if matches!(client, "about" | "quit" | "settings") {
+    if matches!(client, "about" | "quit" | "settings" | "restart") {
         super::desktop::select(match client {
             "about" => 1,
             "settings" => 2,
+            "restart" => 5,
             _ => 6,
         });
         return Ok(());
@@ -368,13 +369,13 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         }
         return Err(());
     }
-    if matches!(client, "permission" | "enabled" | "busy") {
+    if matches!(client, "permission" | "busy" | "login") {
         let state = window.state::<super::Arc<super::Mutex<super::Host>>>();
         let mut host = state.lock().map_err(|_| ())?;
         if client == "busy" {
             return host.check_busy();
         }
-        host.exercise_login(if client == "permission" { 2 } else { 1 });
+        host.exercise_login(if client == "permission" { 2 } else { 0 });
         return Ok(());
     }
     if client == "exports" {

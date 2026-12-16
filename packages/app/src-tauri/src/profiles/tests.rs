@@ -39,6 +39,9 @@ fn history_key_survives_reopen_without_silently_replacing_a_lost_key() {
     let mut reopened = Profiles::open(&dir, id).unwrap();
     assert_eq!(reopened.archive_key(true), Some(key));
     std::fs::remove_file(&reopened.archive.0).unwrap();
+    assert_eq!(reopened.archive_key(false), Some(key));
+    assert_eq!(reopened.archive_key(true), Some(key));
+    assert!(!reopened.archive.0.exists());
     assert!(
         Profiles::open(&dir, id)
             .unwrap()

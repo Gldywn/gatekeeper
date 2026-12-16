@@ -28,7 +28,11 @@ pub fn probe() -> Result<(), ()> {
         Err(_) => return Err(()),
     };
     let value = match structure {
-        serde_json::Value::Bool(include) => structure::describe(&mut client, include)?,
+        // A catalog query can time out on a healthy connection. Keep that
+        // distinct from a login rejection (null) and a failed connection (exit).
+        serde_json::Value::Bool(include) => {
+            structure::describe(&mut client, include).unwrap_or(serde_json::Value::Bool(false))
+        }
         serde_json::Value::Null => serde_json::Value::String(role),
         serde_json::Value::Array(ref items) if items.len() <= 16 => {
             structure::inspect(&mut client, structure)?

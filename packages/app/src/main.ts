@@ -14,7 +14,7 @@ import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
-import { service, serviceStatus } from "./service";
+import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { setup } from "./setup";
 
@@ -119,7 +119,7 @@ function mount(version: string, profiles: Profile[]) {
       const { state } = await serviceStatus();
       if (opener.isConnected)
         showSettings(
-          state !== "running" ? "settings" : roster.agents.length ? "agents" : "connect",
+          !canManageAgents(state) ? "settings" : roster.agents.length ? "agents" : "connect",
         );
     };
     renderPresence();
@@ -212,17 +212,13 @@ function mount(version: string, profiles: Profile[]) {
       payload === "agents"
     ) {
       const { state } = await serviceStatus();
-      if (document.querySelector(".servicebox") && payload === "restart" && state === "running") {
-        main.querySelector<HTMLButtonElement>(".control")?.click();
-        return;
-      }
       if (main.querySelector(".flow")) main.querySelector<HTMLButtonElement>(".close")?.click();
-      showSettings(state === "running" ? payload : "settings");
+      showSettings(canManageAgents(state) ? payload : "settings");
     }
   }
   void window.__TAURI__.event.listen("desktop", desktop);
   void serviceStatus().then(({ state }) => {
-    if (state !== "running" && state !== "stopped") showSettings();
+    if (state === "busy" || state === "unavailable" || state === "permission") showSettings();
   });
   document.addEventListener("keydown", (event) => {
     if (event.metaKey && event.key === ",") {

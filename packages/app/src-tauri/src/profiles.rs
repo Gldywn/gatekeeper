@@ -65,6 +65,7 @@ struct Directory {
 pub struct Profiles {
     vault: Vault,
     archive: Vault,
+    history_key: Option<[u8; 32]>,
     directory: Directory,
     imported: Option<(Uuid, Connection)>,
 }
@@ -263,6 +264,7 @@ impl Profiles {
         Ok(Self {
             vault,
             archive,
+            history_key: None,
             directory,
             imported: None,
         })
@@ -371,15 +373,18 @@ impl Profiles {
     pub(crate) fn archive_key(&mut self, create: bool) -> Option<[u8; 32]> {
         // A build that predates history may rewrite the profile directory.
         // Keep the key in an independent item and never replace a missing or malformed one.
-        let key = match self.archive.read().ok()? {
-            Some(data) => data.try_into().ok()?,
-            None if create && !self.directory.archive_created => {
-                let mut key = [0; 32];
-                unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
-                self.archive.write(&key).ok()?;
-                key
-            }
-            None => return None,
+        let key = match self.history_key {
+            Some(key) => key,
+            None => match self.archive.read().ok()? {
+                Some(data) => data.try_into().ok()?,
+                None if create && !self.directory.archive_created => {
+                    let mut key = [0; 32];
+                    unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+                    self.archive.write(&key).ok()?;
+                    key
+                }
+                None => return None,
+            },
         };
         if create && !self.directory.archive_created {
             let mut next = self.directory.clone();
@@ -387,6 +392,8 @@ impl Profiles {
             self.vault.write(&serde_json::to_vec(&next).ok()?).ok()?;
             self.directory = next;
         }
+        // Avoid another Keychain prompt while the service is renewing leases.
+        self.history_key = Some(key);
         Some(key)
     }
 

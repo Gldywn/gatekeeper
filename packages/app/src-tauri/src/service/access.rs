@@ -41,6 +41,15 @@ enum Opening {
 }
 
 impl Opening {
+    fn metadata(now: Instant, delay: u64, data: Result<Value, ()>) -> (Self, Value) {
+        match data {
+            Ok(value @ Value::Object(_)) => (Self::Ready, value),
+            Ok(Value::Bool(false)) => (Self::Ready, Value::Null),
+            Ok(Value::Null) => (Self::Rejected, Value::Null),
+            _ => (Self::after_probe(now, delay, Err(())), Value::Null),
+        }
+    }
+
     fn after_probe(now: Instant, delay: u64, result: Result<bool, ()>) -> Self {
         match result {
             Ok(true) => Self::Ready,
@@ -232,25 +241,18 @@ impl Host {
                 mut input,
                 worker,
             } = self.access.collections.swap_remove(i);
-            let data = worker.join().unwrap_or(Err(()));
+            let (state, data) = Opening::metadata(now, delay, worker.join().unwrap_or(Err(())));
             let current = self.profiles.edit_id(key.0) == Some(key.1);
             // A rejected login stays rejected across a service restart. An old answer
             // cannot establish readiness for the new owner or a different edit.
-            if current && (owner == lease || data == Ok(Value::Null)) {
-                self.access.openings.insert(
-                    key,
-                    Opening::after_probe(
-                        now,
-                        delay,
-                        data.as_ref().map(|v| !v.is_null()).map_err(|_| ()),
-                    ),
-                );
+            if current && (owner == lease || matches!(state, Opening::Rejected)) {
+                self.access.openings.insert(key, state);
             }
             if owner != lease {
                 continue;
             }
             if current {
-                input["result"] = data.unwrap_or(Value::Null);
+                input["result"] = data;
             }
             self.service()?.call(input)?;
         }
@@ -494,9 +496,12 @@ fn metadata_and_readiness_share_rejections_and_backoff_per_edit() {
     let mut access = Access::default();
     let now = Instant::now();
     let key = (Uuid::new_v4(), Uuid::new_v4());
+    let (state, data) = Opening::metadata(now, 0, Ok(Value::Bool(false)));
+    assert!(matches!(state, Opening::Ready));
+    assert_eq!(data, Value::Null);
     access
         .openings
-        .insert(key, Opening::after_probe(now, 0, Err(())));
+        .insert(key, Opening::metadata(now, 0, Err(())).0);
     assert_eq!(access.probe_delay(key, now), None);
     assert_eq!(
         access.probe_delay(key, now + Duration::from_secs(3)),
@@ -504,7 +509,7 @@ fn metadata_and_readiness_share_rejections_and_backoff_per_edit() {
     );
     access
         .openings
-        .insert(key, Opening::after_probe(now, 3, Ok(false)));
+        .insert(key, Opening::metadata(now, 3, Ok(Value::Null)).0);
     access.reset();
     access.open(key, now + Duration::from_secs(600), || {
         panic!("retried rejected login")
