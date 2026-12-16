@@ -115,6 +115,13 @@ html.addEventListener(
     const wrap = e.target.closest(".sa-hint-wrap");
     closeHints(wrap);
     const hint = e.target.closest(HINTS);
+    // Only the same-origin landing can receive this signal. The replay's clicks are untrusted.
+    if (
+      !e.target.closest(LOCKED) &&
+      e.target.closest("button:enabled, a[href], [role=tab]:not([aria-disabled=true])")
+    ) {
+      frame?.dispatchEvent(new Event("demo-used"));
+    }
     if (!hint && !e.target.closest(LOCKED)) return;
     e.preventDefault();
     e.stopPropagation();

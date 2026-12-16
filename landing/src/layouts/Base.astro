@@ -1,9 +1,9 @@
 ---
 // Single global stylesheet: imports @gatekeeper/shared/tokens.css first, then all ported CSS.
 import "../styles/global.css";
-// Vercel Web Analytics + Speed Insights: cookieless and anonymous, so no consent banner.
 import Analytics from "@vercel/analytics/astro";
 import SpeedInsights from "@vercel/speed-insights/astro";
+import { sections } from "../components/sections";
 
 // Meta title + description mirror the hero headline and lead so search and social
 // previews say exactly what the page says.
@@ -19,6 +19,7 @@ const ogAlt =
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="referrer" content="origin" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>{title}</title>
@@ -48,6 +49,23 @@ const ogAlt =
     <!-- Decorative loops run only once this flag is set: without JavaScript the page stays still. -->
     <script is:inline>document.documentElement.setAttribute("data-js", "");</script>
 
+    <!-- Both Astro adapters read these hooks when they initialize. -->
+    <script is:inline define:vars={{ paths: Object.keys(sections) }}>
+      const beforeSend = (event) => {
+        try {
+          if (document.getElementById("analytics-off")?.checked || localStorage.getItem("analytics-off")) return null;
+          // The SDK exposes the page URL for redaction, but not the incoming referrer.
+          if (document.referrer && document.referrer !== new URL(document.referrer).origin + "/") return null;
+          const url = new URL(event.url, location.origin);
+          if (url.origin !== location.origin) return null;
+          if (url.pathname !== "/" && !paths.includes(url.pathname.replace(/^\/|\/$/g, ""))) return null;
+          return { ...event, url: location.origin + url.pathname };
+        } catch {
+          return null;
+        }
+      };
+      window.webAnalyticsBeforeSend = window.speedInsightsBeforeSend = beforeSend;
+    </script>
     <Analytics />
     <SpeedInsights />
   </head>

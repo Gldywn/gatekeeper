@@ -7,8 +7,39 @@
     <nav aria-label="Product"><span class="h">Product</span><a href="/why">Why Gatekeeper</a><a href="/how-it-works">How it works</a><a href="/where-it-fits">Where it fits</a></nav>
     <nav aria-label="Resources"><span class="h">Resources</span><a href="https://github.com/Gldywn/gatekeeper" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Gldywn/gatekeeper#getting-started" target="_blank" rel="noopener">Getting started</a><a href="https://github.com/Gldywn/gatekeeper/blob/main/SECURITY.md" target="_blank" rel="noopener">Security policy</a></nav>
   </div>
-  <p class="legal">Community-built and open source. Gatekeeper is not affiliated with or endorsed by Beekeeper Studio.</p>
+  <div class="legal">
+    <details>
+      <summary>We use cookieless analytics to improve this site. <span>Privacy settings</span></summary>
+      <p>Vercel Web Analytics and Speed Insights show which sections people see, what they click, when the form fails and how fast the page loads. We never send form entries to analytics.</p>
+      <p>Vercel uses browser, device and approximate location data. Sessions expire after 24 hours. We can view traffic reports for 12 months. Vercel may keep data longer.</p>
+      <label><input id="analytics-off" type="checkbox" /> Turn off analytics in this browser</label>
+      <p>Questions? <a href="https://github.com/Gldywn/gatekeeper/issues" target="_blank" rel="noopener">Ask on GitHub</a> without sharing personal details.</p>
+    </details>
+    <p>Community-built and open source. Gatekeeper is not affiliated with or endorsed by Beekeeper Studio.</p>
+  </div>
 </footer>
+
+<script>
+  const optOut = document.querySelector<HTMLInputElement>("#analytics-off")!;
+  function sync() {
+    try {
+      optOut.checked = !!localStorage.getItem(optOut.id);
+    } catch {
+      optOut.checked = optOut.disabled = true;
+    }
+  }
+  optOut.addEventListener("change", () => {
+    try {
+      if (optOut.checked) localStorage.setItem(optOut.id, "1");
+      else localStorage.removeItem(optOut.id);
+    } catch {
+      optOut.checked = optOut.disabled = true;
+    }
+  });
+  addEventListener("storage", sync);
+  addEventListener("pageshow", sync);
+  sync();
+</script>
 
 <style>
   footer { margin-top: clamp(72px, 9vw, 104px); }
@@ -20,6 +51,14 @@
   nav a { display: block; padding: 3px 0; }
   nav a:hover { color: var(--text); }
   .legal { border-top: 1px solid var(--g-line); padding-block: 24px 40px; font-size: 13px; color: var(--faint); }
+  details { max-width: 76ch; margin-bottom: 12px; color: var(--muted); }
+  summary, label, input { cursor: pointer; }
+  summary span { white-space: nowrap; }
+  summary span, details a { text-decoration: underline; text-underline-offset: 3px; }
+  summary:hover, details a:hover { color: var(--text); }
+  details p { margin-top: 12px; }
+  label { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--text); }
+  input { margin: 0; width: 16px; height: 16px; accent-color: var(--g-gold); }
   @media (max-width: 760px) {
     .grid { grid-template-columns: 1fr 1fr; gap: 30px 12px; padding-block: 32px; }
     .grid > div { grid-column: 1 / -1; }
