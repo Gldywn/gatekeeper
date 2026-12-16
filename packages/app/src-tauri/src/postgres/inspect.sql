@@ -21,8 +21,13 @@ SELECT pg_catalog.json_build_object(
     FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisvalid
   )
 )
-FROM pg_catalog.jsonb_to_recordset($1::jsonb) AS q(schema text,name text)
-JOIN pg_catalog.pg_class c ON c.relname=q.name
-JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-WHERE ((q.schema IS NULL AND pg_catalog.pg_table_is_visible(c.oid)) OR n.nspname=q.schema)
-  AND pg_catalog.has_schema_privilege(n.oid,'USAGE') AND pg_catalog.has_table_privilege(c.oid,'SELECT')
+FROM pg_catalog.jsonb_to_recordset($1::jsonb->'relations') AS q(schema text,name text)
+CROSS JOIN LATERAL (
+  SELECT r.* FROM pg_catalog.pg_class r
+  JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace
+  LEFT JOIN pg_catalog.jsonb_array_elements_text($1::jsonb->'path')
+    WITH ORDINALITY AS path(name,pos) ON path.name=n.nspname
+  WHERE r.relname=q.name AND (n.nspname=q.schema OR (q.schema IS NULL AND path.pos IS NOT NULL))
+  ORDER BY path.pos LIMIT 1
+) c
+WHERE pg_catalog.has_schema_privilege(c.relnamespace,'USAGE') AND pg_catalog.has_table_privilege(c.oid,'SELECT')

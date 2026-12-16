@@ -42,7 +42,7 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("claim"), ...destination }).strict(),
-  z.object({ command: z.literal("collect") }).strict(),
+  z.object({ command: z.literal("collect"), checking: z.array(value).max(4).optional() }).strict(),
   collected,
   maintain,
   review,
@@ -193,7 +193,7 @@ export async function serveAdmin(
       case "claim":
         return host.update(() => claim(ctx, host.reviewer(), input));
       case "collect":
-        return host.update(() => collect(ctx));
+        return host.update(() => collect(ctx, input.checking));
       case "collected":
         return host.update(() => complete(ctx, input));
       case "archive": {

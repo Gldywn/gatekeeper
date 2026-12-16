@@ -15,10 +15,21 @@ impl Rows {
 }
 
 pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {
-    // Relation names come exclusively from the parsed claim, as bind values.
-    // Never plan the proposed statement to learn its cost.
+    // Keep unqualified relation lookup in the original order, but resolve every
+    // operator of our pre-approval query in pg_catalog.
+    let path = client
+        .query(
+            "SELECT pg_catalog.to_json(pg_catalog.current_schemas(true))",
+            PGRES_TUPLES_OK,
+        )
+        .map_err(|_| ())?
+        .record(0)?;
+    client
+        .command("SET LOCAL search_path = pg_catalog")
+        .map_err(|_| ())?;
     let sql = CString::new(include_str!("inspect.sql")).map_err(|_| ())?;
-    let value = CString::new(relations.to_string()).map_err(|_| ())?;
+    let value =
+        CString::new(json!({"relations":relations,"path":path}).to_string()).map_err(|_| ())?;
     let rows = unsafe {
         Rows(pq::PQexecParams(
             client.0,

@@ -31,6 +31,15 @@ impl Login {
 }
 
 impl Host {
+    pub(super) fn enable_login(&mut self) -> Result<(), ()> {
+        if !self.profiles.registry().login_requested {
+            let mut registry = self.profiles.registry().clone();
+            registry.login_requested = true;
+            self.profiles.save_registry(registry)?;
+        }
+        self.login.enable()
+    }
+
     #[cfg(any(test, feature = "proof"))]
     pub fn exercise_login(&mut self, state: i32) {
         self.login.state = state;
@@ -103,7 +112,7 @@ impl Host {
             "disable" => true,
             // A retry can race recovery. It never has consent to decline new work.
             "retry" if self.service.is_some() => {
-                self.login.enable()?;
+                self.enable_login()?;
                 return Ok(self.status());
             }
             "restart" | "retry" => false,
@@ -132,6 +141,7 @@ impl Host {
         let mut registry = self.profiles.registry().clone();
         if registry.disabled != disable {
             registry.disabled = disable;
+            registry.login_requested = false;
             self.profiles.save_registry(registry)?;
         }
         if disable {

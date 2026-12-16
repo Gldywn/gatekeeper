@@ -156,10 +156,16 @@ fn service_lifecycle() {
     host.reopen.as_ref().unwrap().accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
     host.exercise_login(-1);
-    assert!(host.change_service("restart").is_err());
-    assert!(host.service.is_none());
+    assert_eq!(
+        host.change_service("restart").unwrap()["state"],
+        "unavailable"
+    );
+    assert!(host.service.is_some());
+    host.grants().unwrap();
     host.exercise_login(0);
-    host.change_service("restart").unwrap();
+    host.restart().unwrap();
+    assert_eq!(host.status()["state"], "unavailable");
+    assert_eq!(host.change_service("retry").unwrap()["state"], "running");
     let path = root.join(format!("synthetic-{}", host.launch.installation_id));
     fs::rename(&path, root.join("saved")).unwrap();
     fs::create_dir(&path).unwrap();

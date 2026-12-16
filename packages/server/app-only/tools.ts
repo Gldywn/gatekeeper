@@ -140,7 +140,13 @@ export function registerTools(
   function encode(result: object) {
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
   }
-  const ticket = (request: GatekeeperRequest) => toTicket(request, ctx.now() - ctx.resultTtl + 1);
+  const ticket = (request: GatekeeperRequest) => {
+    const reply = toTicket(request, ctx.now() - ctx.resultTtl + 1);
+    const sqlstate = (request.policy as { sqlstate?: string } | null)?.sqlstate;
+    return reply.terminal?.status === "failed" && sqlstate
+      ? { ...reply, terminal: { ...reply.terminal, sqlstate } }
+      : reply;
+  };
   server.registerTool(
     "set_session_label",
     {

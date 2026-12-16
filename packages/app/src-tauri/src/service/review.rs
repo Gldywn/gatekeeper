@@ -79,6 +79,7 @@ struct Card {
     deadline: u64,
     bound: Value,
     view: Value,
+    relations: Option<Value>,
     result: Option<Receiver<Value>>,
     stop: Option<Receiver<Value>>,
 }
@@ -107,6 +108,8 @@ fn capped(mut result: Value) -> Result<Value, ()> {
             && (result["kind"] == "connection" || result["code"].is_null());
         let error = if uncertain {
             "execution_unknown"
+        } else if result["dispatched"] == false && result["kind"] != "cancelled" {
+            "The connection check failed or approval authority changed before execution."
         } else {
             match result["kind"].as_str() {
                 Some("cancelled") => "Stop requested",
@@ -114,7 +117,11 @@ fn capped(mut result: Value) -> Result<Value, ()> {
                 _ => "The query failed at execution.",
             }
         };
-        return Ok(json!({"status":"failed","error":error}));
+        let mut outcome = json!({"status":"failed","error":error});
+        if !uncertain && result["dispatched"] == true && result["code"].is_string() {
+            outcome["sqlstate"] = result["code"].clone();
+        }
+        return Ok(outcome);
     }
     let rows = std::mem::take(&mut result["rows"]);
     let rows = rows.as_array().ok_or(())?;
@@ -227,6 +234,16 @@ impl Host {
         let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;
         let decision = body["decision"].as_str().ok_or(())?;
         let mut expected = json!({"action":"review","reference":reference,"decision":decision});
+        if decision == "approve"
+            && let Some(flags) = body.get("flags")
+        {
+            let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
+            if let Some(s) = flags.get("sensitivity") {
+                observed["sensitivity"] = json!({"pii":s["pii"].as_bool().ok_or(())?,
+                    "client":s["client"].as_bool().ok_or(())?, "value":false});
+            }
+            expected["flags"] = observed;
+        }
         if decision == "reject"
             && let Some(reason) = body["reason"].as_str()
         {
@@ -275,7 +292,11 @@ impl Host {
         if !crate::executor::isolated_database(&conn) {
             return Err(());
         }
-        let reply = self.review_call(card.bound.clone(), "approve")?;
+        let mut approval = card.bound.clone();
+        if let Some(flags) = body.get("flags") {
+            approval["flags"] = flags.clone();
+        }
+        let reply = self.review_call(approval, "approve")?;
         let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
         card.bound["attemptId"] = json!(attempt);
         card.bound["access"] = json!("read");
@@ -283,7 +304,8 @@ impl Host {
             return Err(());
         }
         let deadline = self
-            .check(&card)?
+            .check(&card)
+            .unwrap_or_default()
             .min(reply["deadline"].as_u64().ok_or(())?);
         let job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
         let weak = self.reviews.host.clone();
@@ -444,16 +466,11 @@ impl Host {
                     "project":agent.name(), "harness":agent.client, "harnessVersion":null,
                 }
             });
-            let relations = reply["relations"].clone();
-            if relations.as_array().is_some_and(|r| !r.is_empty()) && self.reviews.checks.len() < 4
-            {
-                let probes = self.probes.clone();
-                let conn = self.profiles.current(profile, revision).ok_or(())?.clone();
-                self.reviews.checks.push((
-                    reference,
-                    std::thread::spawn(move || probes.probe(conn, relations)),
-                ));
-            } else {
+            let relations = reply["relations"]
+                .as_array()
+                .filter(|r| !r.is_empty())
+                .map(|r| json!(r));
+            if relations.is_none() {
                 view["facts"] = Value::Null;
             }
             self.reviews.cards.insert(
@@ -467,13 +484,53 @@ impl Host {
                     deadline,
                     bound,
                     view,
+                    relations,
                     result: None,
                     stop: None,
                 },
             );
         }
+        // Keep waiting work on its card. Removal or approval cancels a queued
+        // inspection without dropping the next card's column information.
+        let checks = &mut self.reviews.checks;
+        for (&reference, card) in &mut self.reviews.cards {
+            if checks.len() >= 4 {
+                break;
+            }
+            if card.result.is_some() || !self.access.ready().any(|id| id == card.profile) {
+                continue;
+            }
+            if let Some(relations) = card.relations.take() {
+                let Some(conn) = self.profiles.current(card.profile, card.revision).cloned() else {
+                    continue;
+                };
+                let probes = self.probes.clone();
+                checks.push((
+                    reference,
+                    std::thread::spawn(move || probes.probe(conn, relations)),
+                ));
+            }
+        }
         Ok(())
     }
+}
+
+#[test]
+fn distinguishes_unsent_failures_from_lost_results() {
+    let failed =
+        |kind, dispatched, code| capped(crate::executor::failure(kind, dispatched, code)).unwrap();
+    assert_eq!(
+        failed("refused", false, None)["error"],
+        "The connection check failed or approval authority changed before execution."
+    );
+    assert_eq!(
+        failed("connection", true, None)["error"],
+        "execution_unknown"
+    );
+    assert_eq!(
+        failed("database", true, Some("42703".into()))["sqlstate"],
+        "42703"
+    );
 }
 
 #[test]

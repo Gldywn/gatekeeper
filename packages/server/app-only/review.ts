@@ -22,6 +22,15 @@ const binding = lease.omit({ attemptId: true }).extend({
   source: z.literal("human"),
 });
 const attempt = binding.extend({ attemptId: z.string(), access: z.literal("read") });
+const flags = z
+  .object({
+    sensitivity: z
+      .object({ pii: z.boolean(), value: z.literal(false), client: z.boolean() })
+      .strict()
+      .optional(),
+    heavy: z.boolean(),
+  })
+  .strict();
 const result = z
   .object({
     status: z.literal("approved"),
@@ -40,7 +49,7 @@ export const review = z
   .object({
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
-      binding.extend({ kind: z.literal("approve") }),
+      binding.extend({ kind: z.literal("approve"), flags: flags.optional() }),
       binding.extend({ kind: z.literal("reject"), reason: z.string().max(2000).optional() }),
       attempt.extend({ kind: z.literal("dispatch") }),
       attempt.extend({ kind: z.literal("withdraw") }),
@@ -52,15 +61,24 @@ export const review = z
           .optional(),
         outcome: z.union([
           result,
-          z.object({ status: z.literal("failed"), error: z.string().max(200) }).strict(),
+          z
+            .object({
+              status: z.literal("failed"),
+              error: z.string().max(200),
+              sqlstate: z
+                .string()
+                .regex(/^[A-Z0-9]{5}$/)
+                .optional(),
+            })
+            .strict(),
         ]),
       }),
     ]),
   })
   .strict();
 
-// Only an acknowledged handoff may outlive proposal expiry. A stale host must
-// never extend another attempt, even under a lease returned by withdrawal.
+// Setup may finish after proposal expiry. Keep authority to settle the attempt,
+// never to dispatch it past the original deadline.
 export function maintainLeases(
   ctx: StoreContext,
   child: string,
@@ -68,7 +86,7 @@ export function maintainLeases(
 ) {
   const now = ctx.now();
   const renew = ctx.db.prepare(`UPDATE requests SET lease_expires_at =
-    MAX(lease_expires_at, CASE WHEN state='executing' AND json_extract(policy_json,'$.handedOff') = 1
+    MAX(lease_expires_at, CASE WHEN state='executing'
     THEN @until ELSE MIN(expires_at,@until) END)
     WHERE id=@requestId AND plugin_id=@child AND lease_id=@leaseId AND lease_expires_at>@now
     AND attempt_id IS @attemptId AND state IN ('leased','executing')
@@ -155,11 +173,19 @@ export function decideReview(
       row.expiresAt <= ctx.now()
     )
       throw Error();
-    const { attemptId } = markExecuting(ctx, id, leaseId, { source });
+    const { kind: _, flags, ...bound } = action;
+    const { attemptId } = markExecuting(
+      ctx,
+      id,
+      leaseId,
+      { source },
+      flags?.sensitivity,
+      flags?.heavy,
+    );
     ctx.db
-      .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?) WHERE id=?")
-      .run(fingerprint(attemptId), id);
-    const { kind: _, ...bound } = action;
+      .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
+        lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
+      .run(fingerprint(attemptId), ctx.now() + LEASE_MS, id);
     return {
       bound: { ...bound, attemptId, access: verdict.class },
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
@@ -215,7 +241,12 @@ export function decideReview(
       '$.sentCount', ?, '$.truncated', json(?)) WHERE id=?`)
       .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
   } else {
+    if (!handedOff) withdrawExecution(ctx, id, leaseId);
     resolve(ctx, id, leaseId, outcome);
+    if (outcome.sqlstate && handedOff && outcome.error !== "execution_unknown")
+      ctx.db
+        .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.sqlstate',?) WHERE id=?")
+        .run(outcome.sqlstate, id);
   }
   return {};
 }

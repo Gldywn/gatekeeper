@@ -28,7 +28,8 @@ impl Prompt {
 type Probe = std::thread::JoinHandle<Result<Option<String>, ()>>;
 struct Collection {
     lease: Uuid,
-    edit: Uuid,
+    key: (Uuid, Uuid),
+    delay: u64,
     input: Value,
     worker: std::thread::JoinHandle<Result<Value, ()>>,
 }
@@ -37,6 +38,19 @@ enum Opening {
     Ready,
     Lost(Instant, u64),
     Rejected,
+}
+
+impl Opening {
+    fn after_probe(now: Instant, delay: u64, result: Result<bool, ()>) -> Self {
+        match result {
+            Ok(true) => Self::Ready,
+            Ok(false) => Self::Rejected,
+            Err(()) => {
+                let delay = (delay * 2).clamp(3, 60);
+                Self::Lost(now + Duration::from_secs(delay), delay)
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -83,26 +97,29 @@ impl Access {
                 else {
                     unreachable!()
                 };
-                *state = match worker.join() {
-                    Ok(Ok(Some(_))) => Opening::Ready,
-                    Ok(Ok(None)) => Opening::Rejected,
-                    _ => {
-                        let delay = (delay * 2).clamp(3, 60);
-                        Opening::Lost(now + Duration::from_secs(delay), delay)
-                    }
-                };
+                let result = worker.join().unwrap_or(Err(())).map(|v| v.is_some());
+                *state = Opening::after_probe(now, delay, result);
             }
         }
     }
 
+    fn probe_delay(&self, key: (Uuid, Uuid), now: Instant) -> Option<u64> {
+        if self.collections.iter().any(|job| job.key == key) {
+            return None;
+        }
+        match self.openings.get(&key) {
+            Some(Opening::Lost(at, delay)) if now >= *at => Some(*delay),
+            None | Some(Opening::Ready) => Some(0),
+            _ => None,
+        }
+    }
+
     fn open(&mut self, key: (Uuid, Uuid), now: Instant, start: impl FnOnce() -> Probe) {
-        if !self.pending.insert(key) {
+        if !self.pending.insert(key) || matches!(self.openings.get(&key), Some(Opening::Ready)) {
             return;
         }
-        let delay = match self.openings.get(&key) {
-            Some(Opening::Lost(at, delay)) if now >= *at => *delay,
-            Some(_) => return,
-            None => 0,
+        let Some(delay) = self.probe_delay(key, now) else {
+            return;
         };
         // A cancelled ticket can come back before its probe exits. Count actual workers.
         if self
@@ -200,7 +217,7 @@ impl Host {
         Ok(())
     }
 
-    fn collect_metadata(&mut self) -> Result<(), ()> {
+    fn collect_metadata(&mut self, now: Instant) -> Result<(), ()> {
         let lease = self.service()?.authority().ok_or(())?.0;
         while let Some(i) = self
             .access
@@ -210,17 +227,29 @@ impl Host {
         {
             let Collection {
                 lease: owner,
-                edit,
+                key,
+                delay,
                 mut input,
                 worker,
             } = self.access.collections.swap_remove(i);
-            let data = worker.join().ok().and_then(Result::ok);
+            let data = worker.join().unwrap_or(Err(()));
+            let current = self.profiles.edit_id(key.0) == Some(key.1);
+            // A rejected login stays rejected across a service restart. An old answer
+            // cannot establish readiness for the new owner or a different edit.
+            if current && (owner == lease || data == Ok(Value::Null)) {
+                self.access.openings.insert(
+                    key,
+                    Opening::after_probe(
+                        now,
+                        delay,
+                        data.as_ref().map(|v| !v.is_null()).map_err(|_| ()),
+                    ),
+                );
+            }
             if owner != lease {
                 continue;
             }
-            let profile: Uuid =
-                serde_json::from_value(input["profileId"].clone()).map_err(|_| ())?;
-            if self.profiles.edit_id(profile) == Some(edit) {
+            if current {
                 input["result"] = data.unwrap_or(Value::Null);
             }
             self.service()?.call(input)?;
@@ -228,7 +257,15 @@ impl Host {
         if self.access.collections.len() >= 4 {
             return Ok(());
         }
-        let job = self.service()?.call(json!({"command":"collect"}))?;
+        let checking: Vec<_> = self
+            .access
+            .openings
+            .iter()
+            .filter_map(|(&(id, _), state)| matches!(state, Opening::Checking(..)).then_some(id))
+            .collect();
+        let job = self
+            .service()?
+            .call(json!({"command":"collect","checking":checking}))?;
         if job == json!({}) {
             return Ok(());
         }
@@ -241,6 +278,11 @@ impl Host {
         let Some(conn) = self.profiles.current(profile, revision).cloned() else {
             return Err(());
         };
+        let key = (profile, self.profiles.edit_id(profile).ok_or(())?);
+        let Some(delay) = self.access.probe_delay(key, now) else {
+            self.service()?.call(input)?;
+            return Ok(());
+        };
         if structure && !self.profiles.shares_schema(profile)
             || self.access.collections.iter().any(|c| {
                 c.input["profileId"] == job["profileId"]
@@ -250,11 +292,11 @@ impl Host {
             self.service()?.call(input)?;
             return Ok(());
         }
-        let edit = self.profiles.edit_id(profile).ok_or(())?;
         let probes = self.probes.clone();
         self.access.collections.push(Collection {
             lease,
-            edit,
+            key,
+            delay,
             input,
             worker: std::thread::spawn(move || probes.probe(conn, json!(structure))),
         });
@@ -267,7 +309,8 @@ impl Host {
             return Ok(());
         }
         self.access.next = Some(now + Duration::from_millis(400));
-        self.collect_metadata()?;
+        self.access.collect(now);
+        self.collect_metadata(now)?;
         let grants: Vec<Grant> = self
             .grants()?
             .into_iter()
@@ -292,7 +335,6 @@ impl Host {
                 _ => (),
             }
         }
-        self.access.collect(now);
         for grant in grants {
             if grant.pending != 1 {
                 continue;
@@ -430,6 +472,10 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
         }
     }
     assert!(matches!(access.openings.get(&key), Some(Opening::Rejected)));
+    assert_eq!(
+        access.probe_delay(key, now + Duration::from_secs(600)),
+        None
+    );
     access.reset();
     access.open(key, now + Duration::from_secs(600), || {
         panic!("credential retry")
@@ -441,6 +487,30 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
     }
     access.open((key.0, Uuid::new_v4()), now, || panic!("fifth worker"));
     access.shutdown();
+}
+
+#[test]
+fn metadata_and_readiness_share_rejections_and_backoff_per_edit() {
+    let mut access = Access::default();
+    let now = Instant::now();
+    let key = (Uuid::new_v4(), Uuid::new_v4());
+    access
+        .openings
+        .insert(key, Opening::after_probe(now, 0, Err(())));
+    assert_eq!(access.probe_delay(key, now), None);
+    assert_eq!(
+        access.probe_delay(key, now + Duration::from_secs(3)),
+        Some(3)
+    );
+    access
+        .openings
+        .insert(key, Opening::after_probe(now, 3, Ok(false)));
+    access.reset();
+    access.open(key, now + Duration::from_secs(600), || {
+        panic!("retried rejected login")
+    });
+    assert_eq!(access.probe_delay(key, now), None);
+    assert_eq!(access.probe_delay((key.0, Uuid::new_v4()), now), Some(0));
 }
 
 #[test]

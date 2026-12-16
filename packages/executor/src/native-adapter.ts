@@ -1,5 +1,5 @@
 // Test only. The binary and its command protocol are absent from the app bundle.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Executor, ExecutorConfig, RunOutcome } from "./contract.ts";
@@ -7,6 +7,22 @@ import type { Executor, ExecutorConfig, RunOutcome } from "./contract.ts";
 const binary = fileURLToPath(
   new URL("../../app/src-tauri/target/debug/examples/conformance", import.meta.url),
 );
+export function nativeFacts(config: ExecutorConfig, name: string) {
+  const { host, port, user, database, tls, password } = config;
+  const result = spawnSync(binary, ["--test-connection"], {
+    env: { TMPDIR: process.env.TMPDIR },
+    encoding: "utf8",
+    timeout: 10000,
+    input: JSON.stringify({
+      fields: { name: "test", host, port, user, database, tls: tls.mode, role: "pg_read_all_data" },
+      password,
+      ca: null,
+      structure: [{ schema: null, name }],
+    }),
+  });
+  if (result.status !== 0) throw Error("Native inspection failed");
+  return JSON.parse(result.stdout);
+}
 const refused: RunOutcome = {
   ok: false,
   kind: "refused",

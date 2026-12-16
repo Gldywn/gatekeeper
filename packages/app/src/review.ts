@@ -12,6 +12,7 @@ import {
 } from "../../plugin/src/render/inbox";
 import { cardHtml, denyField } from "../../plugin/src/render/queue";
 import { classifyPg } from "../../plugin/src/sql/pg/classify";
+import { recordedSensitivity } from "../../plugin/src/sql/schema";
 import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { type Entry, historyList } from "./history";
@@ -112,6 +113,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const trail = historyList(audit, profile, () => selected);
   let generation = 0;
   let failed: string | undefined;
+  let deferred = false;
   let live = true;
   const invoke = (action: string, args: object) =>
     window.__TAURI__.core.invoke("shell", { action, ...args });
@@ -167,6 +169,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const key = JSON.stringify([
       rows.map((r) => [r.reference, r.startedAt]),
       history.map((h) => h.id),
+      trail.unavailable(),
       selected,
     ]);
     if (previous !== key) {
@@ -218,19 +221,24 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           : initial;
       if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
     }
-    const drafting =
+    const draft =
       row &&
       !row.startedAt &&
-      queue.querySelector<HTMLElement>("[data-card]")?.dataset.card === row.id &&
-      queue.querySelector("[data-deny-input]");
-    if (next !== shown && !drafting) {
+      queue.querySelector<HTMLElement>("[data-card]")?.dataset.card === row.id
+        ? queue.querySelector<HTMLInputElement>("[data-deny-input]")
+        : null;
+    deferred = next !== shown && !!draft && !!shown;
+    if (deferred) {
+      // Defer new findings while typing, but never approve against the old assessment.
+      queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
+    } else if (next !== shown) {
       shown = next;
       clear();
       close.hidden = !next;
       frame.dataset.show = next ? "detail" : "list";
       detail.hidden = !item;
       queue.hidden = !row;
-      if (row) showCard(row);
+      if (row) showCard(row, draft);
       else if (item && entry) void showResult(item, entry);
     }
     for (const r of rows) {
@@ -273,7 +281,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     return true;
   }
-  function showCard(row: Review) {
+  function showCard(row: Review, draft: HTMLInputElement | null) {
     const card = proposal(row);
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
     Object.assign(card, assessment(card.sql, row.facts, profile.settings));
@@ -287,14 +295,21 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (busy || !live || !queue.isConnected || selected !== row.id || frame.inert) return;
       if (
         decision === "approve" &&
-        (!card.endSeen || !readable(card.sql) || Date.now() >= row.expiresAt)
+        (!card.endSeen || deferred || !readable(card.sql) || Date.now() >= row.expiresAt)
       )
         return;
       busy = true;
       const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
       for (const b of controls) b.disabled = true;
       try {
-        await invoke("review", { decision, reference: row.reference, reason });
+        const flags =
+          decision === "approve"
+            ? {
+                sensitivity: recordedSensitivity(card.schema),
+                heavy: card.loadResult?.heavy === true,
+              }
+            : undefined;
+        await invoke("review", { decision, reference: row.reference, reason, flags });
         if (!live || !queue.isConnected || decision === "stop") return;
         advance(nextWaiting(rows, row, selected));
       } catch {
@@ -318,7 +333,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         find(".card .sql"),
         () => {
           card.endSeen = true;
-          approve.disabled = busy || Date.now() >= card.expiresAt;
+          approve.disabled = busy || deferred || Date.now() >= card.expiresAt;
           approve.removeAttribute("aria-describedby");
           if (note) note.style.visibility = "hidden";
         },
@@ -332,8 +347,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (e.detail <= 1) void decide("reject");
     };
     const revise = button("[data-deny-open]")!;
-    revise.onclick = () => {
-      revise.outerHTML = denyField(card.id, "");
+    const edit = (previous?: HTMLInputElement) => {
+      revise.outerHTML = denyField(card.id, previous?.value);
       const input = find<HTMLInputElement>("[data-deny-input]");
       const send = button("[data-deny]")!;
       send.onclick = (e) => {
@@ -344,11 +359,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         if (e.key === "Escape") {
           e.stopPropagation();
           find(".deny-field").replaceWith(revise);
-          revise.focus();
+          paint();
+          button("[data-deny-open]")?.focus();
         }
       };
       input.focus();
+      if (previous) input.setSelectionRange(previous.selectionStart, previous.selectionEnd);
     };
+    revise.onclick = () => edit();
+    if (draft) edit(draft);
   }
   async function showResult(item: HistItem, entry: Entry) {
     const opening = generation;
@@ -399,7 +418,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
       rows = localReviews(snapshot.reviews, profile);
-      history = recent.map((entry) => auditItem(entry, profile.name));
+      history = recent.map((entry) => ({
+        ...auditItem(entry, profile.name),
+        sensitivity: entry.sensitivity,
+      }));
       if (advance(afterDecision(rows, current, trail.find(selected)?.state))) return;
       paint();
     },

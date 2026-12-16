@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
 import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
-import { native } from "./native-adapter.ts";
+import { native, nativeFacts } from "./native-adapter.ts";
 
 const target = (port: number) => ({
   host: "127.0.0.1",
@@ -71,9 +71,21 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         ok: true,
         rows: [["pg_read_all_data"]],
       });
+      expect(
+        await executor.run(request({ sql: "SELECT SESSION_USER, CURRENT_USER" })),
+      ).toMatchObject({
+        ok: true,
+        rows: [["gatekeeper_test", "pg_read_all_data"]],
+      });
     } finally {
       await executor.close();
     }
+  });
+  it("inspects unqualified names in the original search path", () => {
+    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
+    expect(nativeFacts(config, "pg_class")).toMatchObject([
+      { name: "pg_class", columns: expect.arrayContaining(["relname"]) },
+    ]);
   });
 });
 

@@ -205,6 +205,34 @@ afterEach(async () => {
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
+  it("only scans the catalog for a schema caller and queues late arrivals", async () => {
+    const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }]);
+    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const info = call(client, "get_targeted_connection_info", { target: billing.name });
+    await vi.waitFor(async () => expect(await app.grants()).toHaveLength(1));
+    await app.answer("allow");
+    expect(await app.send({ command: "collect", checking: [billing.profileId] })).toEqual({});
+    const { structure, ...first } = await app.send({ command: "collect" });
+    const schema = call(client, "get_targeted_schema", { target: billing.name });
+    await vi.waitFor(() =>
+      expect(app.ctx.db.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(2),
+    );
+    const concurrent = await app.send({ command: "collect" });
+    const result = { databaseName: "ledger", schema: "public", capturedAt: app.ctx.now() };
+    await app.send({ ...first, command: "collected", result });
+    const { structure: scan, ...second } = await app.send({ command: "collect" });
+    await app.send({ ...second, command: "collected", result: { ...result, tables: [] } });
+    const answers = await Promise.allSettled([info, schema]);
+    expect(structure).toBe(false);
+    expect(concurrent).toEqual({});
+    expect(scan).toBe(true);
+    expect(second.batch).not.toBe(first.batch);
+    expect(answers).toMatchObject([
+      { status: "fulfilled", value: { databaseName: "ledger" } },
+      { status: "fulfilled", value: { tableCount: 0 } },
+    ]);
+  });
+
   it("shares one live collection by revision and filters only at authorized delivery", async () => {
     const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }, warehouse]);
     const { secret } = app.accesses.register("relay");
@@ -580,7 +608,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     };
     expect(await act(result)).toBeNull();
     expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
-    const next = await act(approve);
+    const flags = { sensitivity: { pii: true, client: false, value: false }, heavy: true };
+    expect(await act({ ...approve, flags: { ...flags, access: "read" } })).toBeNull();
+    const next = await act({ ...approve, flags });
+    expect(next.bound).not.toHaveProperty("flags");
     expect(await act(dispatch)).toBeNull();
     expect(await act({ ...next.bound, kind: "dispatch" })).toMatchObject({
       attemptId: next.bound.attemptId,
@@ -593,8 +624,63 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await act({ ...result, ...next.bound })).toEqual({});
     expect(await act({ ...result, ...next.bound })).toBeNull();
     expect(get(ctx, requestId)?.state).toBe("approved");
+    const history = await send({ command: "history", profileId: "a", destinationRevision: "1" });
+    expect(history.page[0]).toMatchObject(flags);
     expect((await call(client, read, { request_id: requestId })).state).toBe("rejected");
   });
+
+  it.each(["expiry", "withdrawal", "database"])(
+    "settles a known failure after %s",
+    async (cause) => {
+      const app = await labeled();
+      const { ctx, client, send } = app;
+      const { requestId } = await call(client, propose, proposal);
+      await app.answer("allow");
+      if (cause === "expiry")
+        ctx.db
+          .prepare("UPDATE requests SET expires_at=? WHERE id=?")
+          .run(ctx.now() + 3000, requestId);
+      const { leaseId, generation, registrationId, sql, profileId, destinationRevision } =
+        await app.claim(billing);
+      const act = (action: object) => send({ command: "review", action });
+      const { bound } = await act({
+        kind: "approve",
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        profileId,
+        destinationRevision,
+        source: "human",
+      });
+      if (cause === "expiry") vi.spyOn(ctx, "now").mockReturnValue(ctx.now() + 4000);
+      if (cause === "withdrawal") await app.answer("withdraw", generation);
+      const sent = await act({ ...bound, kind: "dispatch" });
+      expect(!!sent).toBe(cause === "database");
+      const outcome = {
+        status: "failed",
+        error: "The query failed at execution.",
+        sqlstate: "42703",
+      };
+      expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+      expect(get(ctx, requestId)?.state).toBe("failed");
+      expect(await app.claim(billing)).toBeNull();
+      const ticket = await call(client, read, { request_id: requestId });
+      if (cause === "database") expect(ticket.terminal.sqlstate).toBe("42703");
+      else {
+        expect(ticket.terminal).not.toHaveProperty("sqlstate");
+        expect(
+          ctx.db
+            .prepare(
+              "SELECT count(*) FROM audit WHERE request_id=? AND event='execution_withdrawn'",
+            )
+            .pluck()
+            .get(requestId),
+        ).toBe(1);
+      }
+    },
+  );
 
   it("refuses a stale or unsafe review and never reoffers an uncertain dispatch", async () => {
     const app = await labeled();

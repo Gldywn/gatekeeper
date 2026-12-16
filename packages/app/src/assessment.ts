@@ -22,16 +22,17 @@ export function assessment(
   const facts: Facts = new Map();
   for (const table of tables ?? []) {
     const indexes = table.indexes ?? [];
-    if (indexes.some((i) => i.columns.some((name) => name === null))) continue;
-    const columns = indexes.map((i) => i.columns as string[]);
+    const columns = indexes.some((i) => i.columns.includes(null))
+      ? null
+      : indexes.map((i) => i.columns as string[]);
     facts.set(relKey({ schema: table.schema, table: table.name }), {
       columns: table.columns,
       rows: table.rows,
       rls: table.rls,
       kind: table.kind ?? undefined,
-      indexed: new Set(columns.flat()),
-      leading: new Set(columns.map((names) => names[0])),
-      unique: columns.filter((_, i) => indexes[i].unique),
+      indexed: columns && new Set(columns.flat()),
+      leading: columns && new Set(columns.map((names) => names[0])),
+      unique: columns?.filter((_, i) => indexes[i].unique) ?? null,
     });
   }
   const traced = textSchema(sql, engine);

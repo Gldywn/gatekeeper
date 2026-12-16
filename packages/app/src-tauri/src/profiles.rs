@@ -22,15 +22,19 @@ struct Preference {
     read_only: bool,
     #[serde(default)]
     settings: Settings,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Settings {
     schema_access: bool,
     pii_flagging: bool,
     client_flagging: bool,
     recently_resolved: u8,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 impl Default for Settings {
@@ -40,6 +44,7 @@ impl Default for Settings {
             pii_flagging: true,
             client_flagging: true,
             recently_resolved: 20,
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -48,15 +53,18 @@ impl Default for Settings {
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Directory {
     #[serde(default)]
-    archive_key: Option<[u8; 32]>,
+    archive_created: bool,
     profiles: BTreeMap<Uuid, Profile>,
     preferences: Vec<Preference>,
     #[serde(default)]
     pub(crate) relay: crate::service::Registry,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 pub struct Profiles {
     vault: Vault,
+    archive: Vault,
     directory: Directory,
     imported: Option<(Uuid, Connection)>,
 }
@@ -212,7 +220,10 @@ impl Directory {
                 view["destinationRevision"] = json!(item.destination_revision);
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
-                view["settings"] = json!(pref.settings);
+                view["settings"] = json!(Settings {
+                    extra: BTreeMap::new(),
+                    ..pref.settings.clone()
+                });
                 view["hasPassword"] = json!(!c.password.is_empty());
                 view["caName"] = json!(c.ca.as_ref().map(|ca| &ca.name));
                 Ok(view)
@@ -232,12 +243,18 @@ impl Directory {
 impl Profiles {
     pub fn open(root: &std::path::Path, installation: Uuid) -> Result<Self, ()> {
         #[cfg(not(any(test, feature = "proof")))]
-        let vault = {
+        let (vault, archive) = {
             let _ = root;
-            Vault(installation.to_string())
+            (
+                Vault(installation.to_string()),
+                Vault(format!("{installation}-archive")),
+            )
         };
         #[cfg(any(test, feature = "proof"))]
-        let vault = Vault(root.join(format!("synthetic-{installation}")));
+        let (vault, archive) = (
+            Vault(root.join(format!("synthetic-{installation}"))),
+            Vault(root.join(format!("synthetic-{installation}-archive"))),
+        );
         let directory = match vault.read()? {
             Some(data) => serde_json::from_slice::<Directory>(&data).map_err(|_| ())?,
             None => Directory::default(),
@@ -245,6 +262,7 @@ impl Profiles {
         directory.summaries()?;
         Ok(Self {
             vault,
+            archive,
             directory,
             imported: None,
         })
@@ -351,15 +369,25 @@ impl Profiles {
     }
 
     pub(crate) fn archive_key(&mut self, create: bool) -> Option<[u8; 32]> {
-        if self.directory.archive_key.is_none() && create {
-            let mut key = [0; 32];
-            unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+        // A build that predates history may rewrite the profile directory.
+        // Keep the key in an independent item and never replace a missing or malformed one.
+        let key = match self.archive.read().ok()? {
+            Some(data) => data.try_into().ok()?,
+            None if create && !self.directory.archive_created => {
+                let mut key = [0; 32];
+                unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+                self.archive.write(&key).ok()?;
+                key
+            }
+            None => return None,
+        };
+        if create && !self.directory.archive_created {
             let mut next = self.directory.clone();
-            next.archive_key = Some(key);
+            next.archive_created = true;
             self.vault.write(&serde_json::to_vec(&next).ok()?).ok()?;
             self.directory = next;
         }
-        self.directory.archive_key
+        Some(key)
     }
 
     pub(crate) fn save_registry(&mut self, relay: crate::service::Registry) -> Result<(), ()> {
@@ -384,17 +412,24 @@ impl Profiles {
         let command = Command::deserialize(body).map_err(|_| ())?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
-            Command::Settings { edit_id, settings } => {
-                if !matches!(settings.recently_resolved, 10 | 20 | 50) {
+            Command::Settings {
+                edit_id,
+                mut settings,
+            } => {
+                if !settings.extra.is_empty() || !matches!(settings.recently_resolved, 10 | 20 | 50)
+                {
                     return Err(());
                 }
                 let id = self.directory.lookup(edit_id)?;
                 let mut next = self.directory.clone();
-                next.preferences
+                let prior = &mut next
+                    .preferences
                     .iter_mut()
                     .find(|p| p.id == id)
                     .ok_or(())?
-                    .settings = settings;
+                    .settings;
+                settings.extra = std::mem::take(&mut prior.extra);
+                *prior = settings;
                 next.profiles.get_mut(&id).ok_or(())?.edit_id = Uuid::new_v4();
                 self.commit(next, Some(id))
             }
@@ -518,6 +553,7 @@ impl Profiles {
                 id,
                 read_only,
                 settings: Settings::default(),
+                extra: BTreeMap::new(),
             });
         }
         self.commit(next, Some(id)).map(Response::Done)

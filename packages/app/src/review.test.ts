@@ -63,6 +63,13 @@ it("uses the current profile's columns, estimates and detection options only", a
   const first = assessment(sql, [relation], options);
   expect(first.schema).toMatchObject({ pii: ["email"], client: [] });
   expect(first.loadResult.heavy).toBe(true);
+  const expression = assessment(
+    sql,
+    [{ ...relation, indexes: [{ columns: [null], unique: false }] }],
+    options,
+  );
+  expect(expression.schema?.pii).toEqual(["email"]);
+  expect(expression.loadResult.heavy).toBe(true);
   const second = assessment(sql, [{ ...relation, rows: 2 }], {
     ...options,
     piiFlagging: false,

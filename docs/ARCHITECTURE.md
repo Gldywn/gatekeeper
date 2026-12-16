@@ -87,8 +87,12 @@ are for the standalone app only. They live in `packages/server/app-only/` and
 stay out of the npm package. Only the test harness enables HTTPS.
 The signed app must provision credentials and the service identity through a trusted channel.
 
-The app registers the enabled service at login through `SMAppService.mainAppService`.
-Disabling the service persists across launches and removes that registration.
+The app requests login registration through `SMAppService.mainAppService`.
+Registration failure leaves the local service running. After removal in
+System Settings, registration requires an explicit retry. Disabling the service
+persists across launches and removes that registration. The child owns the
+local history store. While stopped, history and exports are unavailable.
+Restarting the service restores access to the saved entries.
 On a confirmed restart or disable, the child stops admitting work before it
 checks the queue. An active execution or a read preparing to run defers the
 change. Otherwise the child commits pending refusals, retains existing grants

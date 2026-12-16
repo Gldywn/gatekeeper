@@ -16,7 +16,8 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
   let entries: Entry[] = [];
   let more = false,
     loading = false,
-    failed = false;
+    failed = false,
+    unavailable = false;
   const expanded = new Map<string, boolean>();
   const fetchPage = (before?: object) =>
     window.__TAURI__.core.invoke("shell", {
@@ -45,10 +46,18 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     const focus = audit.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.row
       : null;
-    const content = entries.length
-      ? activityDaysHtml(entries, selected(), "postgresql")
-      : emptyListHtml("audit", profile.name);
-    const tail = failed ? activityTailError(false, false) : more ? activityTailMore() : "";
+    const content = unavailable
+      ? '<div class="act-tail-row act-tail-err" role="status">Unavailable</div>'
+      : entries.length
+        ? activityDaysHtml(entries, selected(), "postgresql")
+        : emptyListHtml("audit", profile.name);
+    const tail = unavailable
+      ? ""
+      : failed
+        ? activityTailError(false, false)
+        : more
+          ? activityTailMore()
+          : "";
     audit.innerHTML = `<div class="act-body">${content}</div><div class="act-tail" aria-live="polite">${tail}</div>`;
     for (const button of audit.querySelectorAll<HTMLElement>("[data-day],[data-month]")) {
       const open = expanded.get(button.dataset.day ?? button.dataset.month!);
@@ -88,8 +97,15 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
   return {
     paint,
     find: (id: string) => entries.find((e) => e.id === id),
+    unavailable: () => unavailable,
     async refresh() {
-      const result = await fetchPage();
+      const result = await fetchPage().catch(() => null);
+      unavailable = !result;
+      if (!result) {
+        entries = [];
+        more = failed = false;
+        return [];
+      }
       const count = profile.settings.recentlyResolved;
       while (result.more && result.page.length < count) {
         const cursor = result.page.at(-1);

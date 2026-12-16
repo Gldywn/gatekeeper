@@ -38,12 +38,16 @@ struct Registration {
 pub(crate) struct Registry {
     #[serde(default)]
     disabled: bool,
+    #[serde(default)]
+    login_requested: bool,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     registrations: BTreeMap<String, Registration>,
     numbers: BTreeMap<String, u32>,
     revoking: BTreeSet<Uuid>,
     withdrawing: BTreeSet<Uuid>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 impl Default for Registry {
@@ -52,12 +56,14 @@ impl Default for Registry {
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
             disabled: false,
+            login_requested: false,
             seed,
             public: None,
             registrations: BTreeMap::new(),
             numbers: BTreeMap::new(),
             revoking: BTreeSet::new(),
             withdrawing: BTreeSet::new(),
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -153,6 +159,10 @@ impl Host {
             access: access::Access::default(),
             reviews: Default::default(),
         };
+        #[cfg(any(test, feature = "proof"))]
+        if host.profiles.registry().login_requested {
+            host.exercise_login(1);
+        }
         if !host.profiles.registry().disabled {
             let _ = host.restart();
         }
@@ -210,7 +220,12 @@ impl Host {
         }
         self.service = Some(process);
         self.reconcile()?;
-        self.login.enable()
+        // A registration error does not invalidate a healthy service. Leave
+        // a removed login item alone until the person explicitly tries again.
+        if !self.profiles.registry().login_requested {
+            let _ = self.enable_login();
+        }
+        Ok(())
     }
 
     fn service(&mut self) -> Result<&mut Process, ()> {

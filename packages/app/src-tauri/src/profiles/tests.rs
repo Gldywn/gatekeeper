@@ -30,6 +30,21 @@ fn history_key_survives_reopen_without_silently_replacing_a_lost_key() {
         Profiles::open(&dir, id).unwrap().archive_key(false),
         Some(key)
     );
+    let mut legacy: Value = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("archive_created");
+    store
+        .vault
+        .write(&serde_json::to_vec(&legacy).unwrap())
+        .unwrap();
+    let mut reopened = Profiles::open(&dir, id).unwrap();
+    assert_eq!(reopened.archive_key(true), Some(key));
+    std::fs::remove_file(&reopened.archive.0).unwrap();
+    assert!(
+        Profiles::open(&dir, id)
+            .unwrap()
+            .archive_key(true)
+            .is_none()
+    );
     assert!(
         Profiles::open(&dir, Uuid::new_v4())
             .unwrap()
@@ -95,6 +110,29 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
         .unwrap();
     assert!(store.handle(&request, no_test).is_err());
     assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
+fn future_settings_survive_an_edit_without_reaching_the_view() {
+    let mut store = store();
+    store.handle(&draft(), no_test).unwrap();
+    let mut record = json!(store.directory);
+    record["preferences"][0]["settings"]["extraSetting"] = json!(true);
+    store.directory = serde_json::from_value(record).unwrap();
+    let summary = store.directory.summaries().unwrap();
+    let mut action = json!({"action":"settings","editId":summary[0]["editId"],"settings":summary[0]["settings"]});
+    assert!(action["settings"].get("extraSetting").is_none());
+    action["settings"]["extraSetting"] = json!(false);
+    assert!(store.prepare(&action).is_err());
+    action["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("extraSetting");
+    store.prepare(&action).unwrap();
+    assert_eq!(
+        json!(store.directory)["preferences"][0]["settings"]["extraSetting"],
+        true
+    );
 }
 
 #[test]

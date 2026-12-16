@@ -318,6 +318,17 @@ async function proveRead(mode: unknown) {
     input.value = "Test the connection";
     await wait(`.ix-row:not(.pend)[data-row="${pending[0]!.dataset.row}"]`);
     if (document.activeElement !== input || !input.value) throw Error();
+    check = "retry draft";
+    await focus();
+    // Scripted input can exceed maxlength. The native guard must reject before touching the card.
+    input.value = "x".repeat(141);
+    input.setSelectionRange(2, 5);
+    (await wait("[data-deny]")).click();
+    await wait(".card > .cs-unparsed + .dbar [data-deny]:enabled");
+    const retry = (await wait("[data-deny-input]")) as HTMLInputElement;
+    if (retry.value !== input.value || retry.selectionStart !== 2 || retry.selectionEnd !== 5)
+      throw Error();
+    retry.value = "Test the connection";
     check = "reject";
     await focus();
     (await wait("[data-deny]")).click();

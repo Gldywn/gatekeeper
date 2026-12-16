@@ -73,27 +73,32 @@ export function waitingMetadata(ctx: StoreContext, id: string) {
 
 // Let newly granted callers join an outstanding collection. Losing the last
 // grant invalidates the batch, even when the same access is immediately granted again.
-export function collect(ctx: StoreContext) {
+export function collect(ctx: StoreContext, checking: string[] = []) {
   const now = ctx.now();
   const next = ctx.db
-    .prepare(`SELECT profile_id AS profileId,destination_revision AS destinationRevision,
- schema_access AS structure FROM current_metadata WHERE allowed AND expires>? AND batch IS NULL
- AND (filter IS NULL OR schema_access) ORDER BY expires LIMIT 1`)
-    .get(now) as { profileId: string; destinationRevision: string; structure: number } | undefined;
+    .prepare(`WITH live AS (
+      SELECT * FROM current_metadata WHERE allowed AND expires>? AND answer IS NULL
+      AND (filter IS NULL OR schema_access) AND profile_id NOT IN (SELECT value FROM json_each(?))
+    ), active AS (
+      SELECT profile_id,destination_revision,batch,max(filter IS NOT NULL) AS scanning
+      FROM live WHERE batch IS NOT NULL GROUP BY profile_id,destination_revision,batch
+    )
+    SELECT m.profile_id AS profileId,m.destination_revision AS destinationRevision,a.batch,
+      coalesce(a.scanning,max(m.filter IS NOT NULL)) AS structure
+    FROM live m LEFT JOIN active a USING(profile_id,destination_revision)
+    WHERE m.batch IS NULL AND (a.batch IS NULL OR a.scanning OR m.filter IS NULL)
+    GROUP BY m.profile_id,m.destination_revision,a.batch ORDER BY min(m.expires) LIMIT 1`)
+    .get(now, JSON.stringify(checking)) as
+    | { profileId: string; destinationRevision: string; structure: number; batch: string | null }
+    | undefined;
   if (!next) return {};
-  const scope = [next.profileId, next.destinationRevision, now];
-  const live =
-    "profile_id=? AND destination_revision=? AND expires>? AND allowed AND answer IS NULL";
-  const active = ctx.db
-    .prepare(`SELECT batch FROM current_metadata WHERE ${live} AND batch IS NOT NULL LIMIT 1`)
-    .pluck()
-    .get(...scope);
-  const batch = active ?? randomUUID();
+  const batch = next.batch ?? randomUUID();
   ctx.db
-    .prepare(`UPDATE metadata SET batch=? WHERE id IN (SELECT id FROM current_metadata WHERE ${live}
- AND batch IS NULL AND (filter IS NULL OR schema_access))`)
-    .run(batch, ...scope);
-  return active ? {} : { ...next, batch, structure: !!next.structure };
+    .prepare(`UPDATE metadata SET batch=? WHERE id IN (SELECT id FROM current_metadata
+      WHERE profile_id=? AND destination_revision=? AND expires>? AND allowed AND answer IS NULL
+      AND batch IS NULL AND (filter IS NULL OR (schema_access AND ?)))`)
+    .run(batch, next.profileId, next.destinationRevision, now, next.structure);
+  return next.batch ? {} : { ...next, batch, structure: !!next.structure };
 }
 
 export function complete(ctx: StoreContext, input: z.infer<typeof collected>) {
