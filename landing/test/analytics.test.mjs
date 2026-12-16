@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { installCopied, waitlistFailed } from "../src/components/analytics.ts";
+import { observeActions } from "../src/components/analytics.ts";
 
 test("copy and form health carry no data and respect a change of preference", () => {
   const events = [];
@@ -9,13 +9,15 @@ test("copy and form health carry no data and respect a change of preference", ()
     value: { getItem: (key) => storage.get(key) },
   });
   globalThis.window = { va: (_, { name, data }) => events.push([name, data]) };
+  globalThis.document = Object.assign(new EventTarget(), { querySelector: () => null });
+  observeActions();
 
-  installCopied();
-  installCopied();
+  document.dispatchEvent(new Event("install-copied"));
+  document.dispatchEvent(new Event("install-copied"));
   storage.set("analytics-off", "1");
-  waitlistFailed();
+  document.dispatchEvent(new Event("waitlist-failed"));
   storage.clear();
-  waitlistFailed();
+  document.dispatchEvent(new Event("waitlist-failed"));
   assert.deepEqual(events, [
     ["install_copy", undefined],
     ["waitlist_failed", undefined],
@@ -23,5 +25,5 @@ test("copy and form health carry no data and respect a change of preference", ()
   window.va = () => {
     throw new Error("Blocked");
   };
-  assert.doesNotThrow(waitlistFailed);
+  document.dispatchEvent(new Event("waitlist-failed"));
 });

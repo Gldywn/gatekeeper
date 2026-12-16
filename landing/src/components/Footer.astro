@@ -13,6 +13,7 @@
       <p>Vercel Web Analytics and Speed Insights show which sections people see, what they click, when the form fails and how fast the page loads. We never send form entries to analytics.</p>
       <p>Vercel uses browser, device and approximate location data. Sessions expire after 24 hours. We can view traffic reports for 12 months. Vercel may keep data longer.</p>
       <label><input id="analytics-off" type="checkbox" /> Turn off analytics in this browser</label>
+      <p id="analytics-status" role="status" hidden>Analytics are off for this page. Your browser couldn’t save this setting.</p>
       <p>Questions? <a href="https://github.com/Gldywn/gatekeeper/issues" target="_blank" rel="noopener">Ask on GitHub</a> without sharing personal details.</p>
     </details>
     <p>Community-built and open source. Gatekeeper is not affiliated with or endorsed by Beekeeper Studio.</p>
@@ -21,11 +22,16 @@
 
 <script>
   const optOut = document.querySelector<HTMLInputElement>("#analytics-off")!;
+  function unavailable() {
+    optOut.checked = optOut.disabled = true;
+    document.getElementById("analytics-status")!.hidden = false;
+  }
   function sync() {
+    if (optOut.disabled) return;
     try {
       optOut.checked = !!localStorage.getItem(optOut.id);
     } catch {
-      optOut.checked = optOut.disabled = true;
+      unavailable();
     }
   }
   optOut.addEventListener("change", () => {
@@ -33,7 +39,7 @@
       if (optOut.checked) localStorage.setItem(optOut.id, "1");
       else localStorage.removeItem(optOut.id);
     } catch {
-      optOut.checked = optOut.disabled = true;
+      unavailable();
     }
   });
   addEventListener("storage", sync);

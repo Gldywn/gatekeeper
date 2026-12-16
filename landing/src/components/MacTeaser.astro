@@ -28,7 +28,6 @@
 
 <script>
   import { initBotId } from "botid/client/core";
-  import { waitlistFailed } from "./analytics";
   import { subscribe } from "./waitlist";
 
   initBotId({
@@ -84,7 +83,7 @@
     email.readOnly = false;
     button.disabled = false;
     button.textContent = label;
-    waitlistFailed();
+    document.dispatchEvent(new Event("waitlist-failed"));
     if (result === "invalid") return invalidEmail();
     status.textContent = result === "limited"
       ? "Too many attempts. Try again later."

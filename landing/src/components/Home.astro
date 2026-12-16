@@ -124,7 +124,8 @@ import WorksWith from "./WorksWith.astro";
     }
   </script>
   <script>
-    import { observeLanding } from "./analytics";
-    observeLanding();
+    import { observeActions, observeSections } from "./analytics";
+    observeActions();
+    observeSections();
   </script>
 </Base>

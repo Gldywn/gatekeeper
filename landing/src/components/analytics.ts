@@ -21,16 +21,6 @@ function send(name: string, data?: Record<string, string>) {
   }
 }
 
-let copied = false;
-export function installCopied() {
-  if (!copied) send("install_copy");
-  copied = true;
-}
-
-export function waitlistFailed() {
-  send("waitlist_failed");
-}
-
 function linkClicked(event: MouseEvent) {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
   if (event.button !== (event.type === "auxclick" ? 1 : 0)) return;
@@ -56,12 +46,17 @@ function linkClicked(event: MouseEvent) {
   }
 }
 
-export function observeLanding() {
+export function observeActions() {
+  // Keep the form and clipboard scripts usable if a blocker rejects this module.
+  document.addEventListener("install-copied", () => send("install_copy"), { once: true });
+  document.addEventListener("waitlist-failed", () => send("waitlist_failed"));
   document.addEventListener("click", linkClicked, true);
   document.addEventListener("auxclick", linkClicked, true);
   const demo = document.querySelector<HTMLIFrameElement>("#demo iframe");
   demo?.addEventListener("demo-used", () => send("demo_used"), { once: true });
+}
 
+export function observeSections() {
   const bar = document.querySelector("[data-navbar]");
   const sections = [...document.querySelectorAll("main > section, main > .works")];
   let next = location.pathname === "/" && !location.hash ? 0 : -1;

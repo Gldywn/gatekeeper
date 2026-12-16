@@ -47,8 +47,6 @@ const cmd = "npx skills add Gldywn/gatekeeper";
 </section>
 
 <script>
-  import { installCopied } from "./analytics";
-
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
     b.addEventListener("click", () => {
       navigator.clipboard
@@ -56,7 +54,7 @@ const cmd = "npx skills add Gldywn/gatekeeper";
         .then(() => {
           b.dataset.done = "";
           setTimeout(() => delete b.dataset.done, 1600);
-          installCopied();
+          document.dispatchEvent(new Event("install-copied"));
         })
         .catch(() => {});
     });
