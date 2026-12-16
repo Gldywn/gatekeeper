@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { LEASE_MS } from "../src/config.js";
 import { logAudit } from "../src/store/audit.js";
 import {
   notifyDecision,
@@ -6,7 +7,7 @@ import {
   queueTransaction,
   type StoreContext,
 } from "../src/store/db.js";
-import { submit } from "../src/store/requests.js";
+import { claimNext, submit } from "../src/store/requests.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
 
 type Destination = { profileId: string; destinationRevision: string };
@@ -26,23 +27,181 @@ export function migrateTargets({ db }: StoreContext) {
     WHERE state IN ${OPEN_STATES};
   CREATE INDEX IF NOT EXISTS idx_session_decisions ON requests(session_id, decided_at)
     WHERE decided_at IS NOT NULL`);
+
+  // Earlier fixtures have attribution but no installation or grant. Never adopt them.
+  for (const column of ["installation_id", "generation"]) {
+    if (
+      !db.prepare("SELECT 1 FROM pragma_table_info('request_targets') WHERE name = ?").get(column)
+    )
+      db.exec(`ALTER TABLE request_targets ADD COLUMN ${column} TEXT`);
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS grants (
+    installation_id TEXT NOT NULL, registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL,
+    generation TEXT PRIMARY KEY, allowed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(installation_id, registration_id, profile_id, destination_revision)
+  );
+  CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
+  CREATE TEMP TABLE profiles (
+    installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
+    name TEXT NOT NULL, scope TEXT NOT NULL
+  );
+  CREATE TEMP VIEW current_grants AS
+    SELECT g.*, p.scope FROM grants g JOIN registrations r ON r.id = g.registration_id
+    JOIN profiles p USING (installation_id, profile_id, destination_revision);
+  CREATE TEMP VIEW current_targets AS
+    SELECT t.request_id, g.* FROM request_targets t
+    JOIN current_grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
+    JOIN requests r ON r.id = t.request_id
+    WHERE (g.allowed AND r.connection = g.scope)
+       OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
+}
+
+const unavailable = { reason: "Database unavailable." };
+
+type Retirement = "withdraw" | "decline" | "revoke" | "reconcile";
+
+function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirement | "unmatched") {
+  const change = ctx.db
+    .prepare(`UPDATE requests SET state = 'rejected', decided_at = ?,
+    result_json = ?, lease_id = NULL, lease_expires_at = NULL,
+    policy_json = json_set(coalesce(policy_json,'{}'), '$.targetRejection', ?)
+    WHERE id = ? AND state IN ('pending','leased')`)
+    .run(ctx.now(), JSON.stringify(unavailable), cause, id);
+  if (!change.changes) throw new Error();
+  logAudit(ctx, { requestId: id, event: "rejected", fromState, toState: "rejected" });
+  notifyDecision(ctx);
+}
+
+// Always in the transaction removing authority. Executing work may still settle for history.
+export function invalidate(ctx: StoreContext, cause: Retirement) {
+  ctx.db.exec("DELETE FROM db_schema");
+  const stale = ctx.db
+    .prepare(`SELECT id, state FROM requests r WHERE state IN ('pending','leased')
+    AND NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id)`)
+    .all() as { id: string; state: string }[];
+  for (const row of stale) reject(ctx, row.id, row.state, cause);
+  notifyDecision(ctx);
+}
+
+export function setProfiles(ctx: StoreContext, installationId: string, profiles: Profile[]) {
+  ctx.db.exec("DELETE FROM profiles");
+  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?)");
+  for (const p of profiles)
+    add.run(installationId, p.profileId, p.destinationRevision, p.name, profileScope(p));
+  ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
+  invalidate(ctx, "reconcile");
+}
+
+// Do not let a future submission revive a prompt after its last ticket goes away.
+function discardEmptyPrompts(ctx: StoreContext) {
+  ctx.db
+    .prepare(`DELETE FROM grants WHERE NOT allowed AND generation NOT IN
+    (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
+    WHERE state = 'pending' AND expires_at > ?)`)
+    .run(ctx.now());
+}
+
+export function listGrants(ctx: StoreContext, after = "") {
+  discardEmptyPrompts(ctx);
+  // Two fully escaped 200-unit strings per row still fit the 1 MiB control frame.
+  const limit = 256;
+  const grants = ctx.db
+    .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
+    destination_revision AS destinationRevision, generation, allowed,
+    generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
+    WHERE state = 'pending') AS pending FROM current_grants
+    WHERE generation > ? ORDER BY generation LIMIT ?`)
+    .all(after, limit + 1) as { generation: string }[];
+  return {
+    grants: grants.slice(0, limit),
+    next: grants.length > limit ? grants[limit - 1].generation : undefined,
+  };
+}
+
+export function decide(
+  ctx: StoreContext,
+  generation: string,
+  decision: "allow" | "decline" | "withdraw",
+) {
+  discardEmptyPrompts(ctx);
+  if (decision !== "allow") {
+    const deleted = ctx.db
+      .prepare("DELETE FROM grants WHERE generation = ? AND allowed = ?")
+      .run(generation, Number(decision === "withdraw"));
+    if (!deleted.changes) return null;
+    invalidate(ctx, decision);
+    return {};
+  }
+  const released = ctx.db
+    .prepare(`UPDATE requests SET connection =
+    (SELECT scope FROM current_grants WHERE generation = ?)
+    WHERE state = 'pending' AND expires_at > ? AND id IN
+      (SELECT request_id FROM current_targets WHERE generation = ? AND NOT allowed)`)
+    .run(generation, ctx.now(), generation);
+  if (!released.changes) return null;
+  if (
+    !ctx.db
+      .prepare("UPDATE grants SET allowed = 1 WHERE generation = ? AND NOT allowed")
+      .run(generation).changes
+  )
+    throw new Error();
+  return {};
+}
+
+export function claim(ctx: StoreContext, child: string, target: Destination) {
+  const scope = profileScope(target);
+  const request = claimNext(ctx, child, LEASE_MS, scope);
+  if (!request) return null;
+  const generation = ctx.db
+    .prepare(`SELECT generation FROM current_targets
+    WHERE request_id = ? AND scope = ? AND allowed`)
+    .pluck()
+    .get(request.id, scope);
+  if (!generation || request.expiresAt <= ctx.now()) throw new Error();
+  if (request.leaseExpiresAt! > request.expiresAt) {
+    ctx.db
+      .prepare("UPDATE requests SET lease_expires_at = expires_at WHERE id = ?")
+      .run(request.id);
+    request.leaseExpiresAt = request.expiresAt;
+  }
+  return {
+    requestId: request.id,
+    leaseId: request.leaseId,
+    leaseExpiresAt: request.leaseExpiresAt,
+    generation,
+  };
+}
+
+export function visible(ctx: StoreContext, request: GatekeeperRequest, registrationId: string) {
+  if (
+    request.state === "expired" ||
+    request.state === "cancelled" ||
+    ctx.db
+      .prepare("SELECT 1 FROM current_targets WHERE request_id = ? AND registration_id = ?")
+      .get(request.id, registrationId)
+  )
+    return request;
+  return { ...request, state: "rejected" as const, result: unavailable };
 }
 
 export function pollSession(ctx: StoreContext, sessionId: string) {
   // Only open tickets count toward backpressure. Bound recent decisions separately
   // so even 2,000 fully escaped characters per intent fit the relay's 32 MiB frame.
   const limit = 200;
-  const list = "SELECT id AS requestId, intent, state FROM requests WHERE session_id = ?";
+  const list = `SELECT id AS requestId, intent, CASE WHEN state IN ('expired','cancelled')
+    OR EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id) THEN state ELSE 'rejected' END AS state
+    FROM requests r WHERE session_id = ?`;
   const open = ctx.db
-    .prepare(`${list} AND state IN ${OPEN_STATES} ORDER BY created_at`)
+    .prepare<[string], { state: string }>(`${list} AND state IN ${OPEN_STATES} ORDER BY created_at`)
     .all(sessionId);
   const recent = ctx.db
-    .prepare(`${list} AND decided_at > ?
+    .prepare<[string, number, number], { state: string }>(`${list} AND decided_at > ?
     ORDER BY decided_at DESC, rowid DESC LIMIT ?`)
     .all(sessionId, ctx.now() - ctx.resultTtl, limit + 1);
   return {
     results: open.concat(recent.slice(0, limit)),
-    pending: open.length,
+    pending: open.filter((row) => row.state !== "rejected").length,
     ...(recent.length > limit && { truncated: true }),
   };
 }
@@ -55,52 +214,6 @@ export function profileScope({ profileId, destinationRevision }: Destination) {
 
 function waiting(scope: string | null) {
   return `waiting:${scope ?? ""}`;
-}
-
-// Only the native peer fixture can release a match. No agent or control command
-// can grant access. A late reply cannot move a cancelled or expired ticket.
-export function decideTarget(
-  ctx: StoreContext,
-  id: string,
-  registrationId: string,
-  destination: Destination | null,
-  allow: boolean,
-) {
-  const scope = destination && profileScope(destination);
-  if (allow && !scope) return false;
-  return queueTransaction(ctx, () => {
-    const now = ctx.now();
-    const result = ctx.db
-      .prepare(`UPDATE requests
-      SET connection = @connection, state = @state, decided_at = @decided, result_json = @result
-      WHERE id = @id AND state = 'pending' AND expires_at > @now AND connection = @waiting
-        AND EXISTS (SELECT 1 FROM request_targets WHERE request_id = @id
-          AND registration_id = @registrationId AND profile_id IS @profileId
-          AND destination_revision IS @revision)`)
-      .run({
-        id,
-        now,
-        registrationId,
-        waiting: waiting(scope),
-        profileId: destination?.profileId ?? null,
-        revision: destination?.destinationRevision ?? null,
-        connection: allow ? scope : waiting(scope),
-        state: allow ? "pending" : "rejected",
-        decided: allow ? null : now,
-        result: allow ? null : JSON.stringify({ reason: "Database unavailable." }),
-      });
-    if (!result.changes) return false;
-    if (!allow) {
-      logAudit(ctx, {
-        requestId: id,
-        event: "rejected",
-        fromState: "pending",
-        toState: "rejected",
-      });
-      notifyDecision(ctx);
-    }
-    return true;
-  });
 }
 
 function checkReplay(
@@ -125,35 +238,64 @@ function checkReplay(
 export function submitTargeted(
   ctx: StoreContext,
   registrationId: string,
-  profiles: readonly Profile[],
+  ready: () => boolean,
   input: Parameters<typeof submit>[1] & { target: string },
 ) {
   return queueTransaction(ctx, () => {
     const { request, created } = submit(ctx, input);
     if (!created) {
       checkReplay(ctx, request, registrationId, input.target);
-      return request;
+      return { request, created };
     }
-
-    const matches = profiles.filter((profile) => profile.name === input.target);
+    const matches = ctx.db
+      .prepare("SELECT * FROM profiles WHERE name = ? LIMIT 2")
+      .all(input.target) as {
+      installation_id: string;
+      profile_id: string;
+      destination_revision: string;
+      scope: string;
+    }[];
     const match = matches.length === 1 ? matches[0] : null;
-    const scope = waiting(match && profileScope(match));
+    let generation: string | null = null;
+    let scope = waiting(match?.scope ?? null);
+    if (match) {
+      discardEmptyPrompts(ctx);
+      const key = [
+        match.installation_id,
+        registrationId,
+        match.profile_id,
+        match.destination_revision,
+      ];
+      ctx.db
+        .prepare(`INSERT INTO grants (installation_id, registration_id, profile_id, destination_revision, generation)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+        .run(...key, randomUUID());
+      const grant = ctx.db
+        .prepare(`SELECT generation, allowed FROM current_grants
+        WHERE installation_id = ? AND registration_id = ? AND profile_id = ? AND destination_revision = ?`)
+        .get(...key) as { generation: string; allowed: number };
+      generation = grant.generation;
+      if (grant.allowed) scope = match.scope;
+    }
     const stamped = ctx.db
       .prepare("UPDATE requests SET connection = ? WHERE id = ?")
       .run(scope, request.id);
     const bound = ctx.db
       .prepare(`INSERT INTO request_targets
-      (request_id, registration_id, target, profile_id, destination_revision) VALUES (?, ?, ?, ?, ?)`)
+      (request_id, registration_id, target, profile_id, destination_revision, installation_id, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(
         request.id,
         registrationId,
         input.target,
-        match?.profileId ?? null,
-        match?.destinationRevision ?? null,
+        match?.profile_id ?? null,
+        match?.destination_revision ?? null,
+        match?.installation_id ?? null,
+        generation,
       );
-    if (!stamped.changes || !bound.changes) throw new Error();
-    if (!match && !decideTarget(ctx, request.id, registrationId, null, false)) throw new Error();
+    if (!stamped.changes || !bound.changes || !ready()) throw new Error();
+    if (!match) reject(ctx, request.id, "pending", "unmatched");
     // Every new submission returns the reservation, even when already declined.
-    return { ...request, connection: scope };
+    return { request: { ...request, connection: scope }, created };
   });
 }

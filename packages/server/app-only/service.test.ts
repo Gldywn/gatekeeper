@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import { type AddressInfo, createConnection, createServer } from "node:net";
@@ -21,10 +21,11 @@ import * as requests from "../src/store/requests.js";
 import { claimNext, get, markExecuting, resolve, submit } from "../src/store/requests.js";
 import { getSession, listSessions } from "../src/store/sessions.js";
 import { SERVER_IDENTITY } from "../src/version.js";
+import { operations as supported } from "./admin.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { lines } from "./private.js";
-import { decideTarget, type Profile, profileScope } from "./queue.js";
+import { decide, type Profile, profileScope } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
@@ -41,29 +42,63 @@ function root() {
   return dir;
 }
 
+const installationId = randomUUID();
 function options(stateDir: string, socketDir = stateDir) {
   const [control, peer] = duplexPair();
   cleanup.push(() => peer.destroy());
-  return { stateDir, socketDir, control, peer, key: privateKey, version: "1.0.0" };
+  const launch = { installationId, launchNonce: randomUUID(), childGeneration: randomUUID() };
+  return { launch, stateDir, socketDir, control, peer, key: privateKey, version: "1.0.0" };
 }
 
-async function start(dir: string, testHttps?: typeof listenHttp, testProfiles?: Profile[]) {
+async function start(
+  dir: string,
+  testHttps?: typeof listenHttp,
+  profiles: Profile[] | null = [],
+  installation = installationId,
+) {
   const config = options(dir);
+  config.launch.installationId = installation;
   // Observe the existing store and transport checks without exposing them to the host.
   const sweep = vi.spyOn(requests, "sweep");
   const listen = vi.spyOn(sockets, "listenSocket");
-  const app = await startAppService({ ...config, testHttps, testProfiles });
+  const app = await startAppService({ ...config, testHttps });
   cleanup.push(app.close);
   const [ctx] = sweep.mock.calls[0];
   const [sessions, , accesses] = listen.mock.calls[0];
   sweep.mockRestore();
   listen.mockRestore();
   const replies = lines(config.peer);
-  async function send(input: unknown) {
-    config.peer.write(`${JSON.stringify(input)}\n`);
-    return JSON.parse((await replies.next()).value!);
+  let lease: string | undefined;
+  async function send(input: unknown, owner = config.launch, ownerLease = lease) {
+    config.peer.write(`${JSON.stringify({ input, owner, ownerLease })}\n`);
+    const reply = JSON.parse((await replies.next()).value!);
+    if (reply?.ownerLease) lease = reply.ownerLease;
+    return reply;
   }
-  return { ...app, ...config, ctx, sessions, accesses, send };
+  const operations = supported(!!testHttps);
+  if (profiles)
+    expect(await send({ command: "attach", profiles, operations })).toMatchObject({
+      owner: config.launch,
+      operations,
+    });
+  async function grants() {
+    return (await send({ command: "grants" })).grants as {
+      generation: string;
+      registrationId: string;
+      profileId: string;
+      allowed: number;
+    }[];
+  }
+  async function answer(decision: string, generation?: string) {
+    return send({
+      command: "decide",
+      generation: generation ?? (await grants())[0].generation,
+      decision,
+    });
+  }
+  const claim = ({ profileId, destinationRevision }: Profile) =>
+    send({ command: "claim", profileId, destinationRevision });
+  return { ...app, ...config, ctx, sessions, accesses, send, grants, answer, claim };
 }
 
 const billing = { name: "Billing", profileId: "a", destinationRevision: "1" };
@@ -91,7 +126,7 @@ async function checkTools(client: Client) {
   expect(tools.map((tool) => tool.name)).toEqual([label.name, propose, poll, read, cancel]);
   expect(JSON.stringify(tools)).not.toMatch(/Beekeeper|plugin/i);
   expect(tools[1].inputSchema.required).toEqual(["target", "sql"]);
-  const admin = ["register", "list", "renew", "revoke", "setIdentity"];
+  const admin = supported(true);
   const untargeted = ["submit_query", "run_query", "get_connection_info", "get_schema"];
   for (const name of [...admin, ...untargeted]) {
     const result = await client.callTool({ name, arguments: {} });
@@ -148,7 +183,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       warehouse,
       { ...warehouse, profileId: "c" },
     ]);
-    const { secret, registrationId } = app.accesses.register("relay");
+    const { secret } = app.accesses.register("relay");
     const { client } = await connect(app, secret);
     const invalid = async (args: object) =>
       expect((await client.callTool({ name: propose, arguments: { ...args } })).isError).toBe(true);
@@ -177,8 +212,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         expiresAt: ticket.createdAt + 900_000,
         state: "pending",
       });
-      if (target === billing.name)
-        expect(decideTarget(app.ctx, ticket.requestId, registrationId, billing, false)).toBe(true);
+      if (target === billing.name) expect(await app.answer("decline")).toEqual({});
       const rejected = await call(client, read, { request_id: ticket.requestId });
       expect(rejected).toEqual({
         ...ticket,
@@ -186,6 +220,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         terminal: { status: "rejected", reason: "Database unavailable." },
       });
       expect(await call(client, propose, input)).toEqual(rejected);
+      expect(get(app.ctx, ticket.requestId)?.policy).toMatchObject({
+        targetRejection: target === billing.name ? "decline" : "unmatched",
+      });
     }
     expect(app.ctx.db.prepare("SELECT id FROM requests WHERE connection IS NULL").all()).toEqual(
       [],
@@ -218,6 +255,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(claim(billing)).toBeNull();
     const edited = { ...billing, destinationRevision: "2" };
     profiles[0] = { ...billing, profileId: "replacement" };
+    profiles.push({ ...billing, name: "Invoices" });
+    expect(await app.send({ command: "setProfiles", profiles })).toEqual({});
     expect(await call(a.client, propose, proposal)).toEqual(first);
     const change = ctx.db.prepare(
       "UPDATE request_targets SET destination_revision = ? WHERE request_id = ?",
@@ -225,10 +264,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     change.run("2", id);
     expect((await a.client.callTool({ name: propose, arguments: proposal })).isError).toBe(true);
     change.run("1", id);
-    expect(decideTarget(ctx, id, registrationId, edited, true)).toBe(false);
-    expect(decideTarget(ctx, id, "another", billing, true)).toBe(false);
-    expect(decideTarget(ctx, id, registrationId, billing, true)).toBe(true);
-    expect(decideTarget(ctx, other.requestId, registrationId, warehouse, true)).toBe(true);
+    const prompts = await app.grants();
+    for (const { generation } of prompts) expect(await app.answer("allow", generation)).toEqual({});
     expect(claim(edited)).toBeNull();
     expect(claim(profiles[0])).toBeNull();
     const claims = await Promise.all(
@@ -238,7 +275,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     );
     expect(claims).toEqual([other.requestId, id, undefined]);
     expect((await call(a.client, cancel, { request_id: id })).state).toBe("cancelled");
-    expect(decideTarget(ctx, id, registrationId, billing, true)).toBe(false);
+    expect(await app.answer("allow")).toBeNull();
     await app.close();
     const next = await start(dir, undefined, profiles);
     const fresh = await connect(next, secret);
@@ -248,6 +285,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toEqual({
       request_id: id,
       registration_id: registrationId,
+      installation_id: installationId,
+      generation: prompts.find((p) => p.profileId === "a")!.generation,
       target: "Billing",
       profile_id: "a",
       destination_revision: "1",
@@ -259,11 +298,305 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { secret, registrationId } = app.accesses.register("relay");
     const { client } = await connect(app, secret);
     await client.callTool(label);
-    return { client, registrationId, ctx: app.ctx };
+    return { ...app, client, registrationId };
   }
 
+  it("pages a grant inventory larger than the native line limit", async () => {
+    const profiles = Array.from({ length: 225 }, (_, i) => ({
+      name: String(i),
+      profileId: String(i).padStart(200, "\u0001"),
+      destinationRevision: "\u0002".repeat(200),
+    }));
+    const app = await start(root(), undefined, profiles);
+    const add = app.ctx.db.prepare("INSERT INTO grants VALUES (?, ?, ?, ?, ?, 1)");
+    const expected = [];
+    for (let i = 0; i < 2; i++) {
+      const { registrationId } = app.accesses.register("relay");
+      for (const profile of profiles) {
+        const generation = randomUUID();
+        expected.push(generation);
+        add.run(
+          installationId,
+          registrationId,
+          profile.profileId,
+          profile.destinationRevision,
+          generation,
+        );
+      }
+    }
+    const seen = [];
+    let after: string | undefined;
+    do {
+      const page = await app.send({ command: "grants", after });
+      for (const grant of page.grants) seen.push(grant.generation);
+      after = page.next;
+    } while (after && seen.length <= expected.length);
+    expect(seen).toEqual(expected.sort());
+  });
+
+  it("requires the live native owner and a complete directory before admission", async () => {
+    const app = await start(root(), undefined, null);
+    const { send, launch, sessions, ctx } = app;
+    const access = app.accesses.register("relay");
+    const open = () =>
+      sessions.open(InMemoryTransport.createLinkedPair()[0], "relay", access.registrationId);
+    expect(open()).toBeUndefined();
+    const attach = { command: "attach", profiles: [billing], operations: supported() };
+    expect(await send({ command: "list" })).toBeNull();
+    expect(await send({ ...attach, operations: ["claim"] })).toBeNull();
+    for (const bad of [
+      { name: " " },
+      { profileId: "" },
+      { destinationRevision: "x\0" },
+      { name: "a".repeat(201) },
+    ])
+      expect(await send({ ...attach, profiles: [{ ...billing, ...bad }] })).toBeNull();
+    for (const key of Object.keys(launch))
+      expect(await send(attach, { ...launch, [key]: randomUUID() })).toBeNull();
+    const { deadline, ownerLease } = await send(attach);
+    expect(await send(attach)).toBeNull();
+    const { client } = await connect(app, access.secret);
+    await client.callTool(label);
+    const original = await call(client, propose, proposal);
+    const [{ generation }] = await app.grants();
+    const allow = { command: "decide", decision: "allow", generation };
+    for (const key of Object.keys(launch))
+      expect(await send(allow, { ...launch, [key]: randomUUID() })).toBeNull();
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(deadline - 1);
+    const heartbeat = { command: "heartbeat" };
+    const extended = await send(heartbeat);
+    expect(extended.deadline).toBeGreaterThan(deadline);
+    clock.mockReturnValue(extended.deadline);
+    expect(await send(heartbeat)).toBeNull();
+    const revoke = { command: "revoke", registrationId: access.registrationId };
+    expect(await send(revoke)).toBeNull();
+    clock.mockReturnValue(deadline);
+    expect(await send(allow)).toBeNull();
+    expect(open()).toBeUndefined();
+    expect((await client.callTool({ name: propose, arguments: proposal })).isError).toBe(true);
+    clock.mockReturnValue(extended.deadline + 120_000);
+    const resumed = await send(attach);
+    expect(resumed.ownerLease).not.toBe(ownerLease);
+    expect(await send(allow, launch, ownerLease)).toBeNull();
+    expect(await send(allow)).toEqual({});
+    expect(await call(client, propose, proposal)).toEqual(original);
+    expect((await app.claim(billing)).requestId).toBe(original.requestId);
+    expect(await send(revoke, launch, ownerLease)).toBeNull();
+    expect(await send(revoke)).toEqual({});
+    expect(await app.grants()).toEqual([]);
+    await app.close();
+    const next = await start(app.stateDir, undefined, [billing]);
+    expect(get(next.ctx, original.requestId)?.policy).toMatchObject({ targetRejection: "revoke" });
+  });
+
+  it("shares one prompt across sessions, isolates grants and revokes an entire access after EOF", async () => {
+    const app = await start(root(), undefined, [billing, warehouse]);
+    const a = app.accesses.register("relay");
+    const b = app.accesses.register("relay");
+    const [first, second, other] = await Promise.all(
+      [a, a, b].map((access) => connect(app, access.secret)),
+    );
+    for (const { client } of [first, second, other]) await client.callTool(label);
+    const tickets = await Promise.all(
+      [first, second, other].map(({ client }) => call(client, propose, proposal)),
+    );
+    const separate = await call(first.client, propose, {
+      ...proposal,
+      target: warehouse.name,
+      idempotency_key: "second",
+    });
+    const prompts = await app.grants();
+    expect(prompts).toHaveLength(3);
+    const { generation } = prompts.find(
+      (p) => p.registrationId === a.registrationId && p.profileId === billing.profileId,
+    )!;
+    expect(
+      await Promise.all(
+        ["allow", "decline", "allow"].map((answer) => app.answer(answer, generation)),
+      ),
+    ).toEqual([{}, null, null]);
+    expect(await app.claim(warehouse)).toBeNull();
+    const lease = await app.claim(billing);
+    expect(lease.generation).toBe(generation);
+    expect(tickets.slice(0, 2).map((t) => t.requestId)).toContain(lease.requestId);
+    await first.client.close();
+    expect(await app.answer("withdraw", generation)).toEqual({});
+    for (const { requestId } of tickets.slice(0, 2))
+      expect(get(app.ctx, requestId)?.state).toBe("rejected");
+    expect(() => markExecuting(app.ctx, lease.requestId, lease.leaseId)).toThrow();
+    for (const p of prompts.filter((p) => p.generation !== generation))
+      expect(await app.answer("allow", p.generation)).toEqual({});
+    expect((await app.claim(warehouse)).requestId).toBe(separate.requestId);
+    const waiting = await call(second.client, propose, { ...proposal, idempotency_key: "again" });
+    const extra = await connect(app, a.secret);
+    expect(await app.send({ command: "revoke", registrationId: a.registrationId })).toEqual({});
+    for (const session of [second, extra])
+      expect(app.sessions.registrationFor(session.sessionId)).toBeUndefined();
+    for (const ticket of [separate, waiting])
+      expect(get(app.ctx, ticket.requestId)?.state).toBe("rejected");
+    expect(await app.grants()).toMatchObject([{ registrationId: b.registrationId }]);
+    expect((await app.claim(billing)).requestId).toBe(tickets[2].requestId);
+  });
+
+  it("blocks approved and late outcomes even after regrant and wakes both reads at withdrawal", async () => {
+    const { ctx, client, grants, answer, claim } = await labeled();
+    const first = await call(client, propose, proposal);
+    const [{ generation }] = await grants();
+    await answer("allow", generation);
+    const outcome = { status: "approved" as const, rows: ["canary"], fields: ["field"] };
+    const approved = await claim(billing);
+    resolve(ctx, first.requestId, approved.leaseId, outcome);
+    expect((await call(client, propose, proposal)).terminal.rows).toEqual(outcome.rows);
+    const input = { ...proposal, idempotency_key: "sent" };
+    const sent = await call(client, propose, input);
+    const { leaseId } = await claim(billing);
+    markExecuting(ctx, sent.requestId, leaseId);
+    const result = call(client, read, { request_id: sent.requestId, wait_ms: 25000 });
+    const status = call(client, poll, { wait_ms: 25000 });
+    await vi.waitFor(() => expect(ctx.waiters.size).toBe(2));
+    ctx.db.exec("INSERT INTO db_schema VALUES (1, '{}')");
+    expect(await answer("withdraw", generation)).toEqual({});
+    expect(ctx.db.prepare("SELECT * FROM db_schema").all()).toEqual([]);
+    expect(await result).toMatchObject({ state: "rejected" });
+    expect(await status).toMatchObject({
+      pending: 0,
+      results: [{ state: "rejected" }, { state: "rejected" }],
+    });
+    resolve(ctx, sent.requestId, leaseId, outcome);
+    expect(get(ctx, sent.requestId)?.result).toMatchObject({ rows: outcome.rows });
+    await call(client, propose, { ...proposal, idempotency_key: "new" });
+    expect((await grants())[0].generation).not.toBe(generation);
+    expect(await answer("allow")).toEqual({});
+    expect(await answer("withdraw", generation)).toBeNull();
+    for (const [ticket, args] of [
+      [first, proposal],
+      [sent, input],
+    ]) {
+      const expected = {
+        ...ticket,
+        state: "rejected",
+        terminal: { status: "rejected", reason: "Database unavailable." },
+      };
+      expect(await call(client, read, { request_id: ticket.requestId })).toEqual(expected);
+      expect(await call(client, propose, args)).toEqual(expected);
+    }
+  });
+
+  it("rechecks a replay if withdrawal commits between the tool handler and its reply", async () => {
+    const { ctx, client, claim, answer } = await labeled();
+    await call(client, propose, proposal);
+    await answer("allow");
+    const { requestId, leaseId, generation } = await claim(billing);
+    resolve(ctx, requestId, leaseId, { status: "approved", rows: ["canary"], fields: [] });
+    const original = requests.submit;
+    vi.spyOn(requests, "submit").mockImplementationOnce((store, input) => {
+      const result = original(store, input);
+      queueMicrotask(() => queueTransaction(ctx, () => decide(ctx, generation, "withdraw")));
+      return result;
+    });
+    expect(await call(client, propose, proposal)).toMatchObject({ state: "rejected" });
+  });
+
+  it("keeps a grant across idle roster removal, renewal and relaunch, reclaiming only unsent work", async () => {
+    const dir = root();
+    const app = await start(dir, undefined, [billing, warehouse]);
+    const { ctx } = app;
+    const { secret, registrationId } = app.accesses.register("relay");
+    const { client } = await connect(app, secret);
+    await client.callTool(label);
+    await call(client, propose, proposal);
+    await app.answer("allow");
+    const sent = await app.claim(billing);
+    markExecuting(ctx, sent.requestId, sent.leaseId);
+    await call(client, propose, { ...proposal, idempotency_key: "leased" });
+    const first = await app.claim(billing);
+    ctx.db.prepare("UPDATE requests SET lease_expires_at = 0 WHERE id = ?").run(first.requestId);
+    const second = await app.claim(billing);
+    expect(second.requestId).toBe(first.requestId);
+    expect(second.leaseId).not.toBe(first.leaseId);
+    const waiting = await call(client, propose, {
+      ...proposal,
+      target: warehouse.name,
+      idempotency_key: "other",
+    });
+    ctx.db.exec("UPDATE sessions SET last_active = 0");
+    expect(listSessions(ctx, null)).toEqual([]);
+    const renewed = await app.send({ command: "renew", registrationId });
+    app.peer.end();
+    await vi.waitFor(() => expect(ctx.db.open).toBe(false));
+    const next = await start(dir, undefined, [warehouse, { ...billing, name: "Invoices" }]);
+    expect(await next.send({ command: "grants" }, app.launch)).toBeNull();
+    const fresh = await connect(next, renewed.secret);
+    expect(await call(fresh.client, poll)).toEqual({ pending: 0, results: [] });
+    expect(await next.claim(billing)).toMatchObject({
+      requestId: first.requestId,
+      generation: first.generation,
+    });
+    expect(await next.claim(billing)).toBeNull();
+    expect(get(next.ctx, sent.requestId)?.state).toBe("executing");
+    expect(get(next.ctx, waiting.requestId)?.state).toBe("pending");
+    await fresh.client.callTool(label);
+    const request = await call(fresh.client, propose, { ...proposal, target: "Invoices" });
+    expect(await next.grants()).toContainEqual(
+      expect.objectContaining({ generation: first.generation, allowed: 1, pending: 1 }),
+    );
+    expect(await next.claim(billing)).toMatchObject({
+      requestId: request.requestId,
+      generation: first.generation,
+    });
+    await next.close();
+    const replaced = await start(dir, undefined, [billing, warehouse], randomUUID());
+    expect(await replaced.grants()).toEqual([]);
+    for (const { requestId } of [request, waiting])
+      expect(get(replaced.ctx, requestId)?.state).toBe("rejected");
+  });
+
+  it("drops stale prompts and grants on destination change, but rolls back invalid directories", async () => {
+    const app = await labeled();
+    const { client, ctx, send, answer, grants } = app;
+    const first = await call(client, propose, proposal);
+    const [{ generation }] = await grants();
+    const replace = (profiles: Profile[]) => send({ command: "setProfiles", profiles });
+    expect(await replace([billing, billing])).toBeNull();
+    expect((await grants())[0].generation).toBe(generation);
+    const revision = { ...billing, destinationRevision: "2" };
+    expect(await replace([revision])).toEqual({});
+    expect(await answer("allow", generation)).toBeNull();
+    expect(get(ctx, first.requestId)?.state).toBe("rejected");
+    const second = await call(client, propose, { ...proposal, idempotency_key: "second" });
+    expect(await answer("allow")).toEqual({});
+    expect(await replace([billing])).toEqual({});
+    expect(get(ctx, second.requestId)?.state).toBe("rejected");
+    expect(await grants()).toEqual([]);
+  });
+
+  it("retains attribution without adopting a pre-grant fixture on migration", async () => {
+    const dir = root();
+    const app = await start(dir, undefined, [billing]);
+    const access = app.accesses.register("relay");
+    const { client } = await connect(app, access.secret);
+    await client.callTool(label);
+    const { requestId } = await call(client, propose, proposal);
+    await app.close();
+    const db = new Database(join(dir, "app.sqlite"));
+    try {
+      db.exec(`DROP TABLE grants;
+        DROP INDEX idx_target_generation;
+        ALTER TABLE request_targets DROP COLUMN installation_id;
+        ALTER TABLE request_targets DROP COLUMN generation`);
+    } finally {
+      db.close();
+    }
+    const next = await start(dir, undefined, [billing]);
+    expect(await next.grants()).toEqual([]);
+    expect(get(next.ctx, requestId)?.state).toBe("rejected");
+    expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
+      access.registrationId,
+    );
+  });
+
   it("rolls back the reservation, audit and decision signal together", async () => {
-    const { ctx, client, registrationId } = await labeled();
+    const { ctx, client, grants } = await labeled();
     ctx.db.exec(
       "CREATE TRIGGER broken BEFORE INSERT ON request_targets BEGIN SELECT RAISE(ABORT, 'private'); END",
     );
@@ -279,8 +612,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const status = call(client, poll, { wait_ms: 25_000 });
     const result = call(client, read, { request_id: requestId, wait_ms: 25_000 });
     await vi.waitFor(() => expect(ctx.waiters.size).toBe(2));
+    const [{ generation }] = await grants();
     const decline = () => {
-      expect(decideTarget(ctx, requestId, registrationId, billing, false)).toBe(true);
+      expect(decide(ctx, generation, "decline")).toEqual({});
       expect(ctx.waiters.size).toBe(2);
     };
     expect(() =>
@@ -301,7 +635,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("counts permission waits, bounds polling, and stops waits on abort or disconnect", async () => {
-    const { ctx, client, registrationId } = await labeled();
+    const { ctx, client, grants, answer } = await labeled();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const first = await call(client, propose, proposal);
     const input = { target: billing.name, sql: proposal.sql };
@@ -319,8 +653,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     controller.abort();
     await expect(aborted).rejects.toThrow();
     await vi.waitFor(() => expect(ctx.waiters.size).toBe(0));
-    vi.spyOn(ctx, "now").mockReturnValue(first.expiresAt + 100);
-    expect(decideTarget(ctx, first.requestId, registrationId, billing, true)).toBe(false);
+    const [{ generation }] = await grants();
+    ctx.db.exec("UPDATE requests SET expires_at = 0");
+    expect(await answer("allow", generation)).toBeNull();
     expect(await call(client, propose, proposal)).toMatchObject({ state: "expired" });
     const { requestId } = await call(client, propose, input);
     const lost = Promise.allSettled(Array.from({ length: 32 }, () => client.callTool(waiting)));
@@ -353,9 +688,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("keeps dense frames compact and withholds rows on both read paths before cleanup", async () => {
-    const { ctx, client, registrationId } = await labeled();
+    const { ctx, client, answer } = await labeled();
     const { requestId } = await call(client, propose, proposal);
-    expect(decideTarget(ctx, requestId, registrationId, billing, true)).toBe(true);
+    expect(await answer("allow")).toEqual({});
     const lease = claimNext(ctx, "native", 30_000, profileScope(billing))!.leaseId!;
     const rows = Array(1000).fill({ values: Array(3000).fill(0) });
     const { decidedAt } = resolve(ctx, requestId, lease, {
@@ -368,7 +703,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const size = JSON.stringify(reply.content).length;
     expect(size).toBeGreaterThan(6_000_000);
     expect(size).toBeLessThan(7_000_000);
-    vi.spyOn(ctx, "now").mockReturnValue(decidedAt! + 600_000);
+    ctx.db.prepare("UPDATE requests SET decided_at = ?").run(decidedAt! - 600_000);
+    vi.spyOn(ctx, "now").mockReturnValue(decidedAt!);
     const purged = { status: "approved", rows: [], fields: [], rowCount: 1000, purged: true };
     expect((await call(client, read, args)).terminal).toEqual(purged);
     expect((await call(client, propose, proposal)).terminal).toEqual(purged);

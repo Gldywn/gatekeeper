@@ -11,7 +11,10 @@ function digest(secret: string) {
 export class AccessRegistry {
   private readonly changes = new Set<(id: string, revoked: boolean) => void>();
 
-  constructor(private readonly db: Database.Database) {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly revokeTransaction: (remove: () => void) => void = (remove) => remove(),
+  ) {
     db.exec(`CREATE TABLE IF NOT EXISTS registrations (
       id TEXT PRIMARY KEY, channel TEXT NOT NULL, digest BLOB NOT NULL UNIQUE
     )`);
@@ -45,7 +48,9 @@ export class AccessRegistry {
   }
 
   revoke(registrationId: string) {
-    this.db.prepare("DELETE FROM registrations WHERE id = ?").run(registrationId);
+    this.revokeTransaction(() =>
+      this.db.prepare("DELETE FROM registrations WHERE id = ?").run(registrationId),
+    );
     for (const change of this.changes) change(registrationId, true);
   }
 

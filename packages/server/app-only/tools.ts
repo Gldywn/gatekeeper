@@ -1,5 +1,6 @@
 import { toUSVString } from "node:util";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { Result } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { MAX_WAIT_MS, POLL_MS } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
@@ -9,7 +10,7 @@ import { OPEN_STATES, queueTransaction, type StoreContext } from "../src/store/d
 import { cancel, getForSession, settleQueue } from "../src/store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "../src/store/sessions.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
-import { type Profile, pollSession, submitTargeted } from "./queue.js";
+import { pollSession, submitTargeted, visible } from "./queue.js";
 
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
@@ -55,6 +56,7 @@ async function wait(
   sessionId: string,
   signal: AbortSignal,
   ms: number,
+  ready: () => boolean,
   id?: string,
 ) {
   const deadline = performance.now() + ms;
@@ -64,12 +66,13 @@ async function wait(
   // Recheck only the open tickets, never their payloads or the session history.
   const statement = ctx.db
     .prepare(`SELECT id FROM requests WHERE session_id = ? AND state IN ${OPEN_STATES}
+      AND EXISTS (SELECT 1 FROM current_targets WHERE request_id = requests.id)
       AND (state != 'pending' OR expires_at >= ?)`)
     .pluck();
   const open = () => new Set(statement.all(sessionId, ctx.now()));
   let current = open();
   const initial = id ? [id] : [...current];
-  while (initial.length) {
+  while (initial.length && ready()) {
     const remaining = Math.min(deadline - performance.now(), wallDeadline - Date.now());
     if (remaining <= 0 || initial.some((key) => !current.has(key))) return;
     await waitForDecision(ctx, Math.min(remaining, POLL_MS), signal);
@@ -81,7 +84,6 @@ async function wait(
 export function registerTools(
   server: McpServer,
   ctx: StoreContext,
-  profiles: readonly Profile[],
   sessionId: string,
   registrationId: string,
   authorized: () => boolean,
@@ -102,7 +104,7 @@ export function registerTools(
         if (ms && waits < ctx.maxPending) {
           waits++;
           try {
-            await wait(ctx, sessionId, signal, ms, id);
+            await wait(ctx, sessionId, signal, ms, authorized, id);
           } finally {
             waits--;
           }
@@ -114,8 +116,8 @@ export function registerTools(
       }
       const result = action();
       if (typeof result === "string") return fail(result);
-      // Dense rows must fit in the relay's frame even after JSON-RPC escaping.
-      return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
+      if ("_meta" in result) return { content: [], _meta: result._meta as Result["_meta"] };
+      return encode(result);
     } catch (error) {
       if (error instanceof StoreError) {
         if (error.code === "QUEUE_FULL") return fail("This session already has 32 open queries.");
@@ -128,7 +130,9 @@ export function registerTools(
       return fail("Request unavailable.");
     }
   }
-  // toTicket includes the cutoff millisecond. Access ends at ten minutes.
+  function encode(result: object) {
+    return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
+  }
   const ticket = (request: GatekeeperRequest) => toTicket(request, ctx.now() - ctx.resultTtl + 1);
   server.registerTool(
     "set_session_label",
@@ -180,16 +184,15 @@ export function registerTools(
           return "Set a session label with set_session_label before proposing a query.";
         const risk = classifyRisk(sql);
         if (!risk.ok) return "Provide one SQL statement.";
-        return ticket(
-          submitTargeted(ctx, registrationId, profiles, {
-            sessionId,
-            target,
-            sql,
-            intent,
-            idempotencyKey: idempotency_key,
-            policy: risk,
-          }),
-        );
+        const { request, created } = submitTargeted(ctx, registrationId, authorized, {
+          sessionId,
+          target,
+          sql,
+          intent,
+          idempotencyKey: idempotency_key,
+          policy: risk,
+        });
+        return created ? ticket(request) : { _meta: { ticket: request.id } };
       }),
   );
   server.registerTool(
@@ -199,7 +202,7 @@ export function registerTools(
         "Check all open queries and up to 200 recent decisions in this session. If truncated, use get_query_result for older requests.",
       inputSchema: { wait_ms },
     },
-    ({ wait_ms }, { signal }) => call(() => pollSession(ctx, sessionId), signal, wait_ms),
+    ({ wait_ms }, { signal }) => call(() => ({ _meta: { poll: true } }), signal, wait_ms),
   );
   server.registerTool(
     "get_query_result",
@@ -209,7 +212,7 @@ export function registerTools(
       inputSchema: { request_id, wait_ms },
     },
     ({ request_id, wait_ms }, { signal }) =>
-      call(() => ticket(getForSession(ctx, request_id, sessionId)), signal, wait_ms, request_id),
+      call(() => ({ _meta: { ticket: request_id } }), signal, wait_ms, request_id),
   );
   server.registerTool(
     "cancel_query",
@@ -219,4 +222,20 @@ export function registerTools(
     },
     ({ request_id }, { signal }) => call(() => ticket(cancel(ctx, request_id, sessionId)), signal),
   );
+  // The SDK validates and copies replies asynchronously. Carry just a reference
+  // through validation so a withdrawal before transport.send still takes effect.
+  return function finalize(result: Result) {
+    const meta = result._meta;
+    if (!meta) return result;
+    try {
+      if (!authorized()) return fail("Session unavailable.");
+      if (meta.poll) return encode(pollSession(ctx, sessionId));
+      if (typeof meta.ticket !== "string") return result;
+      const request = getForSession(ctx, meta.ticket, sessionId);
+      const response = encode(ticket(visible(ctx, request, registrationId)));
+      return authorized() ? response : fail("Session unavailable.");
+    } catch {
+      return fail("Request unavailable.");
+    }
+  };
 }

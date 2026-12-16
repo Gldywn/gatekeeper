@@ -10,10 +10,10 @@ import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js
 import { sweep } from "../src/store/requests.js";
 import { heartbeatSession, markSessionLeft, upsertSession } from "../src/store/sessions.js";
 import { AccessRegistry } from "./access.js";
-import { serveAdmin } from "./admin.js";
+import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
-import { migrateTargets, type Profile } from "./queue.js";
+import { invalidate, migrateTargets } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
 import { instructions, registerTools } from "./tools.js";
@@ -39,7 +39,7 @@ function databasePath(dir: string) {
   return path;
 }
 
-function appSessions(ctx: StoreContext, version: string, profiles: readonly Profile[]) {
+function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((active, registrationId) => {
     const sessionId = `sess_${randomUUID()}`;
@@ -63,16 +63,15 @@ function appSessions(ctx: StoreContext, version: string, profiles: readonly Prof
         console.error("[gatekeeper] session heartbeat failed");
       }
     };
-    registerTools(
+    const finalize = registerTools(
       server,
       ctx,
-      profiles,
       sessionId,
       registrationId,
-      () => present.has(sessionId) && authorized(),
+      () => ready() && present.has(sessionId) && authorized(),
     );
-    return { server, sessionId };
-  });
+    return { server, sessionId, finalize };
+  }, ready);
   let nextHeartbeat = ctx.now() + config.SESSION_HEARTBEAT_MS;
   function resume() {
     const now = ctx.now();
@@ -99,7 +98,7 @@ export async function startAppService(options: {
   version: string;
   control: Duplex;
   testHttps?: typeof listenHttp;
-  testProfiles?: readonly Profile[];
+  launch: Launch;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
@@ -186,8 +185,13 @@ export async function startAppService(options: {
     const accesses = queueTransaction(store, () => {
       store.db.pragma(`busy_timeout = ${timeout}`);
       migrate(store.db);
+      const registry = new AccessRegistry(store.db, (remove) =>
+        queueTransaction(store, () => {
+          remove();
+          invalidate(store, "revoke");
+        }),
+      );
       migrateTargets(store);
-      const registry = new AccessRegistry(store.db);
       // Only history needs attribution after a restart.
       store.db.exec(
         "DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM requests WHERE requests.session_id = sessions.session_id)",
@@ -197,7 +201,8 @@ export async function startAppService(options: {
       return registry;
     });
 
-    app = appSessions(store, version, options.testProfiles ?? []);
+    const host = nativeHost(store, control, options.launch, !!options.testHttps);
+    app = appSessions(store, version, host.ready);
     const { sessions, resume } = app;
     // HTTPS authenticates each request and can refresh its proof without reconnecting.
     unsubscribe = accesses.onChange(
@@ -206,7 +211,7 @@ export async function startAppService(options: {
     const socketPath = join(socketDir, "relay.sock");
     listener = await listenSocket(sessions, socketPath, accesses, key);
     if (lost || !control.readable || !control.writable) throw new Error("Channel closed.");
-    admin = serveAdmin(control, sessions, accesses, options.testHttps);
+    admin = serveAdmin(host, control, sessions, accesses, options.testHttps);
     void admin.catch(disconnected);
     process.on("SIGCONT", resume);
     timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();

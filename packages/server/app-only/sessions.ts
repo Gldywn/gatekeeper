@@ -4,6 +4,7 @@ import {
   CancelledNotificationSchema,
   isJSONRPCRequest,
   type RequestId,
+  type Result,
 } from "@modelcontextprotocol/sdk/types.js";
 
 export const MAX_SESSIONS_PER_ACCESS = 32;
@@ -13,7 +14,7 @@ const HTTP_IDLE_MS = 30 * 60_000;
 type CreateSession = (
   present: () => boolean,
   registrationId: string,
-) => { server: McpServer; sessionId: string };
+) => { server: McpServer; sessionId: string; finalize?: (result: Result) => Result };
 type Kind = "http" | "relay";
 
 export class ServiceSessions {
@@ -23,7 +24,10 @@ export class ServiceSessions {
   >();
   private stopped = false;
 
-  constructor(private readonly createSession: CreateSession) {}
+  constructor(
+    private readonly createSession: CreateSession,
+    private readonly ready: () => boolean = () => true,
+  ) {}
 
   async disconnect(registrationId?: string, kind?: Kind) {
     if (registrationId === undefined) this.stopped = true;
@@ -42,7 +46,7 @@ export class ServiceSessions {
   }
 
   open(transport: Transport, kind: Kind, registrationId: string) {
-    if (this.stopped || !registrationId) return;
+    if (this.stopped || !registrationId || !this.ready()) return;
     let count = 0;
     let total = 0;
     for (const [id, session] of this.live) {
@@ -54,7 +58,7 @@ export class ServiceSessions {
 
     let deadline = kind === "http" ? Date.now() + HTTP_IDLE_MS : Infinity;
     const calls = new Set<RequestId>();
-    const { server, sessionId } = this.createSession(() => !expired(), registrationId);
+    const { server, sessionId, finalize } = this.createSession(() => !expired(), registrationId);
     const close = () => server.close();
     // Wall time can jump past the deadline during sleep, before the idle
     // timer fires. Refuse new calls but let an existing wait reach its deadline.
@@ -82,6 +86,13 @@ export class ServiceSessions {
           idle.refresh();
         })
       : transport;
+    if (finalize) {
+      const send = channel.send.bind(channel);
+      channel.send = (msg, options) => {
+        if ("result" in msg) msg.result = finalize(msg.result);
+        return send(msg, options);
+      };
+    }
     return { sessionId, expired, close, connected: server.connect(channel) };
   }
 }
