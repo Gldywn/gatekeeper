@@ -43,6 +43,7 @@ pub fn setup(app: &App) -> Result<(PathBuf, f64), Box<dyn std::error::Error>> {
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
     let name = if body == &serde_json::json!({"action":"capture02"}) {
+        window.set_focus().map_err(|_| ())?;
         "02"
     } else if body == &serde_json::json!({"action":"captureEmpty"}) {
         "empty"
@@ -83,7 +84,10 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         .open(path)
         .and_then(|mut file| file.write_all(&data))
         .map_err(|_| ())?;
-    println!("captured {name}");
+    println!(
+        "captured {name} focused={}",
+        window.is_focused().map_err(|_| ())?
+    );
     if name == "41" {
         window.close().map_err(|_| ())?;
     }
