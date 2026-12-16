@@ -3,15 +3,17 @@ import { cells } from "./rail";
 
 it("distinguishes similar connection names and escapes both the name and the mark", () => {
   const html = cells(
-    ["Billing", "Billing EU", "Billing UK", "Billing US", "<tag>"].map((name) => ({ name })),
+    ["Billing", "billing eu", "Billing UK", "Billing US", "local", "<tag>"].map((name) => ({
+      name,
+    })),
   );
-  for (const mark of ["B", "EU", "UK", "US", "&lt;"])
+  for (const mark of ["B", "EU", "UK", "US", "L", "&lt;"])
     expect(html).toContain(`true">${mark}</span>`);
   expect(html).toContain("&lt;tag&gt;");
   expect(html).not.toContain("<tag>");
 });
 
-it("keeps marks distinct when initials, suffixes and numbers collide", () => {
+it("keeps the initial with numeric suffixes and uses the same mark for case variants", () => {
   const html = cells(
     ["1", "Billing", "billing", "Billing 1", "Billing 2"].map((name) => ({ name })),
   );
@@ -19,7 +21,7 @@ it("keeps marks distinct when initials, suffixes and numbers collide", () => {
     html.matchAll(/class="mark" aria-hidden="true">([^<]+)</g),
     (match) => match[1],
   );
-  expect(marks).toEqual(["1", "B", "b", "B1", "B2"]);
+  expect(marks).toEqual(["1", "B", "B", "B1", "B2"]);
 });
 
 it("shows only the active indicators", () => {

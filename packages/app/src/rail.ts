@@ -27,7 +27,7 @@ function mark(name: string, names: string[]) {
 }
 
 export function cells(rows: Connection[]) {
-  const names = rows.map((row) => row.name.trim());
+  const names = rows.map((row) => row.name.trim().toUpperCase());
   return rows
     .map(({ name, selected, connected, pending, write, auto }, i) => {
       const label = mark(names[i], names);

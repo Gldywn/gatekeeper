@@ -8,7 +8,10 @@ use objc2_web_kit::WKWebView;
 use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
 use tauri::{App, Manager, WebviewWindow};
 
-struct Run(PathBuf);
+struct Run {
+    root: PathBuf,
+    requested: tauri::LogicalSize<f64>,
+}
 
 pub fn setup(
     app: &App,
@@ -41,7 +44,10 @@ pub fn setup(
         config.width,
         config.height
     );
-    app.manage(Run(path.clone()));
+    app.manage(Run {
+        root: path.clone(),
+        requested: tauri::LogicalSize::new(config.width, config.height),
+    });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(20));
@@ -56,6 +62,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         let screen = window.current_monitor().map_err(|_| ())?.ok_or(())?;
         let scale = screen.scale_factor();
         let work = screen.work_area();
+        let content = window.inner_size().map_err(|_| ())?;
         println!(
             "screen={:?} work={:?} at {:?} frame={:?} at {:?} content={:?}",
             screen.size().to_logical::<f64>(scale),
@@ -69,11 +76,11 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
                 .outer_position()
                 .map_err(|_| ())?
                 .to_logical::<f64>(scale),
-            window
-                .inner_size()
-                .map_err(|_| ())?
-                .to_logical::<f64>(scale)
+            content.to_logical::<f64>(scale)
         );
+        if content != window.state::<Run>().requested.to_physical::<u32>(scale) {
+            return Err(());
+        }
         "02"
     } else if body == &serde_json::json!({"action":"captureEmpty"}) {
         "empty"
@@ -108,7 +115,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         .ok_or(())?;
     let path = window
         .state::<Run>()
-        .0
+        .root
         .join(format!("{name}-{}.tiff", std::process::id()));
     use std::os::unix::fs::OpenOptionsExt;
     File::options()
