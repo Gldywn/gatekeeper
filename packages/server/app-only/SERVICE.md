@@ -106,7 +106,9 @@ and reordering profiles. Serialize directory changes on the stream.
 
 For a closed profile with commands, use `opening` to page through authorized
 requests before launch. The reply contains no SQL. Each page marks its pending
-tickets in the same transaction. If the stream is lost, the next child fails
+tickets in the same transaction. Pass `opened: true` on claims for a route
+with commands so later arrivals get the same protection. If the stream is
+lost, the next child fails
 those tickets on attach after expiry and reconciliation. Reattaching the
 same stream after sleep preserves the native opening. Metadata calls are
 ephemeral. The native owner shares one opening per profile and revision.
@@ -125,7 +127,7 @@ again. No command, output or driver credential crosses the service channel.
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision` | Proposal, registration, generation, lease and deadline or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` | Proposal, registration, generation, lease and deadline or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |

@@ -466,11 +466,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       await app.send({ command: "attach", profiles: [billing], operations: supported() }),
     ).not.toBeNull();
     expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
+    const claim = { command: "claim", profileId: "a", destinationRevision: "1", opened: true };
+    expect((await app.send(claim))?.requestId).toBe(first.requestId);
+    const late = await call(app.client, propose, { ...proposal, idempotency_key: "after-ready" });
+    expect((await app.send(claim))?.requestId).toBe(late.requestId);
     const second = await call(app.client, propose, { ...proposal, idempotency_key: "fresh" });
     app.peer.end();
     await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
     const next = await start(dir, undefined, [billing]);
     expect(get(next.ctx, first.requestId)?.state).toBe("failed");
+    expect(get(next.ctx, late.requestId)?.state).toBe("failed");
     expect((await next.send(opening)).pending.map((r: { id: string }) => r.id)).toEqual([
       second.requestId,
     ]);

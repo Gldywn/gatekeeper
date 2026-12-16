@@ -86,6 +86,29 @@ struct Card {
 }
 
 impl Reviews {
+    #[cfg(test)]
+    pub(super) fn with_read(profile: Uuid) -> Self {
+        let mut reviews = Self::default();
+        reviews.cards.insert(
+            Uuid::new_v4(),
+            Card {
+                #[cfg(feature = "proof")]
+                sent: true,
+                profile,
+                revision: Uuid::new_v4(),
+                route: None,
+                owner: Uuid::new_v4(),
+                deadline: u64::MAX,
+                bound: Value::Null,
+                view: Value::Null,
+                relations: None,
+                result: Some(mpsc::channel().1),
+                stop: None,
+            },
+        );
+        reviews
+    }
+
     pub(super) fn running(&self) -> Option<Uuid> {
         self.cards
             .values()
@@ -440,8 +463,12 @@ impl Host {
                 break;
             }
             let revision = self.profiles.revision(profile).ok_or(())?;
+            let opened = self.profiles.setup(profile).is_some();
+            if opened && self.access.route_id(profile, revision).is_none() {
+                continue;
+            }
             let reply = self.service()?.call(
-                json!({"command":"claim","profileId":profile,"destinationRevision":revision}),
+                json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened}),
             )?;
             if reply.is_null() {
                 continue;

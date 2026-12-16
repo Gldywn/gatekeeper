@@ -120,7 +120,7 @@ const ADDRESS: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 pub(crate) struct Progress {
     pub stage: Stage,
     tail: Option<Vec<u8>>,
-    pids: Vec<i32>,
+    pids: Vec<(i32, i32)>,
     address: Option<SocketAddr>,
     pub role: Option<String>,
 }
@@ -135,7 +135,11 @@ impl Progress {
     }
 
     pub fn ready(&self) -> bool {
-        self.stage == Stage::Ready && self.pids.iter().all(|&pid| exited(pid) == Ok(None))
+        self.stage == Stage::Ready
+            && self
+                .pids
+                .iter()
+                .all(|&(pid, leader)| supervised(pid, leader))
     }
 
     pub fn clear(&mut self) {
@@ -218,6 +222,10 @@ pub fn watch_group() {
         // Never accept a process identifier or signal from the caller.
         libc::killpg(libc::getpid(), libc::SIGKILL);
     }
+}
+
+fn supervised(pid: i32, leader: i32) -> bool {
+    exited(leader) == Ok(None) && exited(pid) == Ok(None) && unsafe { libc::getpgid(pid) == leader }
 }
 
 fn reap(pid: i32) {
@@ -351,13 +359,27 @@ impl Group {
         })
     }
 
-    fn stop(&mut self) -> Instant {
-        *self.stopping.get_or_insert_with(|| {
-            unsafe {
-                libc::killpg(self.leader, libc::SIGTERM);
+    // An exec'd program can become a session leader or leave the group.
+    // Both child IDs remain reserved until after the final signal. Never
+    // target an unrelated group the row might have joined.
+    fn signal(&self, signal: i32) {
+        unsafe {
+            libc::killpg(self.leader, signal);
+            libc::killpg(self.pid, signal);
+            if signal == libc::SIGKILL || libc::getpgid(self.pid) != self.leader {
+                libc::kill(self.pid, signal);
             }
-            Instant::now() + Duration::from_secs(2)
-        })
+        }
+    }
+
+    fn stop(&mut self) -> Instant {
+        if let Some(until) = self.stopping {
+            return until;
+        }
+        self.signal(libc::SIGTERM);
+        let until = Instant::now() + Duration::from_secs(2);
+        self.stopping = Some(until);
+        until
     }
 
     fn drain(&mut self, state: &Mutex<Progress>) {
@@ -380,15 +402,13 @@ impl Group {
 
 impl Drop for Group {
     fn drop(&mut self) {
-        unsafe {
-            let until = self.stop();
-            while Instant::now() < until && exited(self.pid) == Ok(None) {
-                thread::sleep(TICK);
-            }
-            libc::killpg(self.leader, libc::SIGKILL);
-            reap(self.pid);
-            reap(self.leader);
+        let until = self.stop();
+        while Instant::now() < until && exited(self.pid) == Ok(None) {
+            thread::sleep(TICK);
         }
+        self.signal(libc::SIGKILL);
+        reap(self.pid);
+        reap(self.leader);
         // A setup tool can leave files in its private TMPDIR.
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -506,7 +526,7 @@ impl Run {
         }
         for group in &mut self.retained {
             group.drain(&self.state);
-            if exited(group.leader) != Ok(None) || exited(group.pid) != Ok(None) {
+            if !supervised(group.pid, group.leader) {
                 group.drain(&self.state);
                 return Err(Failure::Command(group.number));
             }
@@ -642,11 +662,7 @@ impl Run {
                 return Err(Failure::Connection);
             }
             if !self.disposable {
-                state.pids = self
-                    .retained
-                    .iter()
-                    .flat_map(|g| [g.pid, g.leader])
-                    .collect();
+                state.pids = self.retained.iter().map(|g| (g.pid, g.leader)).collect();
             }
             state.address = Some(addr);
             state.role = Some(role);

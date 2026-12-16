@@ -5,6 +5,22 @@ use crate::{
 };
 
 impl Host {
+    // A cancelled test may still own the next test's port. Let the supervisor
+    // service other profiles throughout its termination grace period.
+    pub fn for_form(host: &Mutex<Self>, test: bool) -> Result<std::sync::MutexGuard<'_, Self>, ()> {
+        loop {
+            let state = host.lock().map_err(|_| ())?;
+            if state.stopped {
+                return Err(());
+            }
+            if !test || !state.access.test_stopping() {
+                return Ok(state);
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub fn editor_steps(&mut self, session: Option<Uuid>, edit: Option<Uuid>) -> Result<Value, ()> {
         let id = edit.map(|e| self.profiles.lookup(e)).transpose()?;
         let editor = session.map(|key| (key, id));

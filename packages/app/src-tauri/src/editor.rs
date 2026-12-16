@@ -164,7 +164,7 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
     let mut consent = None;
     loop {
         let (reply, probes) = {
-            let mut host = host.lock().map_err(|_| ())?;
+            let mut host = Host::for_form(host, action == "test")?;
             (
                 host.local_edit(session, &draft, &input["rows"], consent.as_ref())?,
                 host.probes.clone(),

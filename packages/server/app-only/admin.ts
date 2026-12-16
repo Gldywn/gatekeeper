@@ -59,7 +59,9 @@ const command = z.discriminatedUnion("command", [
       decision: z.enum(["allow", "decline", "withdraw"]),
     })
     .strict(),
-  z.object({ command: z.literal("claim"), ...destination }).strict(),
+  z
+    .object({ command: z.literal("claim"), ...destination, opened: z.boolean().optional() })
+    .strict(),
   z
     .object({
       command: z.literal("opening"),

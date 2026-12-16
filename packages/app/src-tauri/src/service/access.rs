@@ -321,6 +321,9 @@ impl Host {
             .iter()
             .filter_map(|(&(id, _), state)| matches!(state, Opening::Checking(..)).then_some(id))
             .collect();
+        // Even a revision with no commands must wait for the previous
+        // revision's listener to close before sending credentials.
+        checking.extend(self.access.closing());
         checking.extend(
             self.profiles
                 .configured()
@@ -411,7 +414,9 @@ impl Host {
                 }
                 continue;
             }
-            if self.profiles.setup(grant.profile_id).is_some() {
+            if self.profiles.setup(grant.profile_id).is_some()
+                || self.access.closing().any(|id| id == grant.profile_id)
+            {
                 continue;
             }
             // One disposable readiness probe per destination, even when multiple

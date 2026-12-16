@@ -568,6 +568,13 @@ impl Host {
     }
 
     fn publish(&mut self, body: &Value, reply: Response) -> Result<Response, ()> {
+        if matches!(&reply, Response::Probe(_)) && !body["editId"].is_null() {
+            let edit = serde_json::from_value(body["editId"].clone()).map_err(|_| ())?;
+            let profile = self.profiles.lookup(edit)?;
+            if self.access.closing().any(|id| id == profile) {
+                return Err(());
+            }
+        }
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
             if body["action"] != "settings" {
                 self.access.edited(&self.profiles);

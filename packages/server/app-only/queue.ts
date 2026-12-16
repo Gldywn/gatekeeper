@@ -232,6 +232,13 @@ export function interruptOpenings(ctx: StoreContext) {
   if (rows.length) notifyDecision(ctx);
 }
 
+function markOpening(ctx: StoreContext, rows: { id: string }[]) {
+  const mark = ctx.db.prepare(`UPDATE requests
+    SET policy_json=json_set(coalesce(policy_json,'{}'),'$.opening',1)
+    WHERE id=? AND state IN ('pending','leased') AND json_extract(policy_json,'$.opening') IS NULL`);
+  for (const { id } of rows) mark.run(id);
+}
+
 // A waiting preview has no SQL, lease or review authority. The host can only
 // settle unsent work for the same revision, after expiry and grant checks.
 export function opening(
@@ -255,10 +262,7 @@ export function opening(
   const args = [target.profileId, target.destinationRevision, now];
   if (!end) {
     const page = pending.slice(0, 32);
-    const mark = ctx.db.prepare(`UPDATE requests
-      SET policy_json=json_set(coalesce(policy_json,'{}'),'$.opening',1)
-      WHERE id=? AND state='pending' AND json_extract(policy_json,'$.opening') IS NULL`);
-    for (const { id } of page) mark.run(id);
+    markOpening(ctx, page);
     return {
       pending: page,
       metadata: !!metadata.get(...args),
@@ -273,7 +277,11 @@ export function opening(
   return {};
 }
 
-export function claim(ctx: StoreContext, child: string, target: Destination) {
+export function claim(
+  ctx: StoreContext,
+  child: string,
+  target: Destination & { opened?: boolean },
+) {
   const scope = profileScope(target);
   const request = claimNext(ctx, child, LEASE_MS, scope);
   if (!request) return null;
@@ -282,6 +290,8 @@ export function claim(ctx: StoreContext, child: string, target: Destination) {
     WHERE request_id = ? AND scope = ? AND allowed`)
     .get(request.id, scope) as { generation: string; registrationId: string } | undefined;
   if (!binding || request.expiresAt <= ctx.now()) throw new Error();
+  // An existing route can claim a later request without a waiting preview.
+  if (target.opened) markOpening(ctx, [request]);
   if (request.leaseExpiresAt! > request.expiresAt) {
     ctx.db
       .prepare("UPDATE requests SET lease_expires_at = expires_at WHERE id = ?")

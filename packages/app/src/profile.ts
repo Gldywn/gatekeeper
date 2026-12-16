@@ -148,8 +148,9 @@ export function editProfile(
   async function stop() {
     if (!testing) return;
     const attempt = testing;
-    reset();
+    testing = undefined;
     await invoke("shell", { action: "cancelOpening", attempt }).catch(() => {});
+    if (form.isConnected) reset();
   }
 
   function update() {

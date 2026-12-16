@@ -9,6 +9,7 @@ enum Admission {
     Waiting,
     Manual,
     Open,
+    Cancelling,
     Closing,
     Failed,
 }
@@ -26,6 +27,23 @@ impl Route {
         self.attempt.state.lock().unwrap().clear();
     }
 
+    fn settled(&mut self, reply: Value, end: &str) -> bool {
+        if reply != json!({}) {
+            return false;
+        }
+        self.waiting.clear();
+        self.admission = if end == "failed" {
+            Admission::Failed
+        } else {
+            Admission::Closing
+        };
+        true
+    }
+
+    fn closing(&self) -> bool {
+        matches!(self.admission, Admission::Closing | Admission::Cancelling)
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.admission == Admission::Open && self.attempt.state.lock().unwrap().ready()
     }
@@ -35,9 +53,17 @@ impl Route {
 fn routes_require_admission_and_close_before_reaping() {
     use crate::opening::tests::{fixture, setup, wait};
     let (root, conn) = fixture();
+    let mut profiles = Profiles::open(&root, Uuid::new_v4()).unwrap();
+    let saved = profiles
+        .prepare(&json!({"action":"save","fields":conn.fields,
+        "password":conn.password,"readOnly":true,"confirmed":false}))
+        .unwrap()
+        .finish(|_| panic!());
+    let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();
+    let plain = profiles.revision(profile).unwrap();
     let commands = setup(&[("FIXTURE_KIND=route fixture", true)]);
     let attempt = Attempt::start(root, commands, conn, |_| Ok("analyst".into()));
-    let key = (Uuid::new_v4(), Uuid::new_v4());
+    let key = (profile, Uuid::new_v4());
     let id = attempt.id;
     let mut access = Access::default();
     access.routes.insert(
@@ -59,7 +85,23 @@ fn routes_require_admission_and_close_before_reaping() {
     access.routes.get_mut(&key).unwrap().admission = Admission::Open;
     assert_eq!(access.route_id(key.0, key.1), Some(id));
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
-    access.routes.get_mut(&key).unwrap().close();
+    let route = access.routes.get_mut(&key).unwrap();
+    route.close();
+    route.admission = Admission::Cancelling;
+    assert!(!route.settled(Value::Null, "cancelled"));
+    access.reap(&review::Reviews::default());
+    assert!(access.routes[&key].admission == Admission::Cancelling);
+    assert!(
+        access
+            .routes
+            .get_mut(&key)
+            .unwrap()
+            .settled(json!({}), "cancelled")
+    );
+    access.reap(&review::Reviews::with_read(profile));
+    assert!(access.routes[&key].attempt.state.lock().unwrap().ready());
+    assert_eq!(access.closing().collect::<Vec<_>>(), vec![profile]);
+    assert!(access.connection(&profiles, profile, plain).is_none());
     assert_eq!(access.ready().count(), 0);
     assert!(access.snapshot(&mut vec![]).is_empty());
     assert!(!access.routes[&key].attempt.finished());
@@ -67,6 +109,27 @@ fn routes_require_admission_and_close_before_reaping() {
         access.reap(&review::Reviews::default());
         access.routes.is_empty()
     });
+    assert!(access.connection(&profiles, profile, plain).is_some());
+}
+
+#[test]
+fn a_new_test_must_wait_for_the_previous_listener_to_stop() {
+    use crate::opening::tests::{fixture, setup, wait};
+    let (root, conn) = fixture();
+    let commands = setup(&[(
+        r#"FIXTURE_KIND=slow exec "$HOME/helper" --ignored --exact opening::tests::helper --nocapture"#,
+        true,
+    )]);
+    let mut access = Access::default();
+    access.draft = Some(Attempt::start(root.clone(), commands, conn, |_| panic!()));
+    let file = root.join("fixture home/slow");
+    wait(|| file.exists());
+    let addr = std::fs::read_to_string(file).unwrap();
+    assert!(std::net::TcpStream::connect(&addr).is_ok());
+    access.stop_test();
+    assert!(access.test_stopping());
+    wait(|| !access.test_stopping());
+    assert!(std::net::TcpStream::connect(&addr).is_err());
 }
 
 impl Attempt {
@@ -93,6 +156,10 @@ impl Attempt {
 }
 
 impl Access {
+    pub(in crate::service) fn test_stopping(&self) -> bool {
+        self.stopping.iter().any(|test| !test.finished())
+    }
+
     pub(in crate::service) fn stop_test(&mut self) {
         if let Some(test) = self.draft.take() {
             test.cancel();
@@ -111,12 +178,21 @@ impl Access {
         });
     }
 
+    pub(in crate::service) fn closing(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.routes
+            .iter()
+            .filter_map(|(&(id, _), route)| route.closing().then_some(id))
+    }
+
     pub(in crate::service) fn connection(
         &self,
         profiles: &Profiles,
         id: Uuid,
         revision: Uuid,
     ) -> Option<Connection> {
+        if self.closing().any(|blocked| blocked == id) {
+            return None;
+        }
         let conn = profiles.current(id, revision)?.clone();
         if profiles.setup(id).is_none() {
             return Some(conn);
@@ -161,7 +237,7 @@ impl Access {
         self.routes
             .iter()
             .filter_map(|(&(id, revision), route)| {
-                if route.admission == Admission::Closing {
+                if route.closing() {
                     return None;
                 }
                 for item in &route.waiting {
@@ -187,11 +263,21 @@ impl Access {
 }
 
 impl Host {
-    fn end_waiters(&mut self, (id, revision): (Uuid, Uuid), end: &str) -> Result<(), ()> {
-        self.service()?.call(
+    fn end_waiters(&mut self, key @ (id, revision): (Uuid, Uuid), end: &str) -> Result<(), ()> {
+        let reply = self.service()?.call(
             json!({"command":"opening","profileId":id,"destinationRevision":revision,"end":end}),
         )?;
-        self.reviews.retire(id);
+        // A lease can expire between heartbeat and settlement. Keep admission
+        // closed and repeat only the settlement after reattachment.
+        if self
+            .access
+            .routes
+            .get_mut(&key)
+            .ok_or(())?
+            .settled(reply, end)
+        {
+            self.reviews.retire(id);
+        }
         Ok(())
     }
 
@@ -251,10 +337,16 @@ impl Host {
     pub(super) fn refresh_routes(&mut self, grants: &[Grant]) -> Result<(), ()> {
         let configured: Vec<_> = self.profiles.configured().collect();
         for key @ (id, revision) in configured {
-            // A replacement may need a port held by the previous revision.
-            if self.access.routes.iter().any(|(&(profile, _), route)| {
-                id == profile && route.admission == Admission::Closing
-            }) {
+            if self
+                .access
+                .routes
+                .get(&key)
+                .is_some_and(|route| route.admission == Admission::Cancelling)
+            {
+                self.end_waiters(key, "cancelled")?;
+                continue;
+            }
+            if self.access.closing().any(|blocked| blocked == id) {
                 continue;
             }
             if let Some(route) = self.access.routes.get(&key) {
@@ -264,10 +356,6 @@ impl Host {
                         continue;
                     }
                     self.end_waiters(key, "failed")?;
-                    if let Some(route) = self.access.routes.get_mut(&key) {
-                        route.waiting.clear();
-                        route.admission = Admission::Failed;
-                    }
                     continue;
                 }
                 if route.admission == Admission::Open && route.waiting.is_empty() {
@@ -344,11 +432,17 @@ impl Host {
                 self.access.routes.remove(&key);
             }
             "cancel" | "disconnect"
-                if route.admission != Admission::Closing
+                if !route.closing()
                     && (action == "disconnect") == (route.admission == Admission::Open) =>
             {
+                let route = self.access.routes.get_mut(&key).ok_or(())?;
+                route.close();
+                route.admission = Admission::Cancelling;
+                self.reviews.retire(key.0);
+                if !self.reviews.running_on(key.0) {
+                    route.attempt.cancel();
+                }
                 self.end_waiters(key, "cancelled")?;
-                self.access.routes.get_mut(&key).ok_or(())?.close();
                 self.access.reap(&self.reviews);
             }
             _ => return Err(()),

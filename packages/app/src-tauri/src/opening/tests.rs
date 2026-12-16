@@ -78,6 +78,14 @@ fn helper() {
         0
     );
     let kind = std::env::var("FIXTURE_KIND").unwrap();
+    if kind == "detached" {
+        assert_eq!(unsafe { libc::setsid() }, std::process::id() as i32);
+    }
+    if kind == "slow" {
+        unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+        }
+    }
     if kind == "loud" {
         for _ in 0..64 {
             println!("{}", "o".repeat(8192));
@@ -93,7 +101,7 @@ fn helper() {
     };
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
     fs::write(home.join(&kind), listener.local_addr().unwrap().to_string()).unwrap();
-    for _ in 0..500 {
+    for _ in 0..if kind == "detached" { 225 } else { 500 } {
         if kind == "route" && home.join("finish").exists() {
             return;
         }
@@ -123,6 +131,22 @@ pub(crate) fn wait(mut check: impl FnMut() -> bool) {
 
 fn stage(attempt: &Attempt) -> Stage {
     attempt.state.lock().unwrap().stage
+}
+
+#[test]
+fn a_row_that_changes_its_session_cannot_block_reaping() {
+    let (root, _) = fixture();
+    let account = Account::resolve(&root).unwrap();
+    let group = Group::spawn(&account, 1, r#"FIXTURE_KIND=detached exec "$HOME/helper" --ignored --exact opening::tests::helper --nocapture"#, &root).unwrap();
+    let file = root.join("fixture home/detached");
+    wait(|| file.exists());
+    let addr = fs::read_to_string(file).unwrap();
+    assert_eq!(unsafe { libc::getpgid(group.pid) }, group.pid);
+    assert!(TcpStream::connect(&addr).is_ok());
+    let started = Instant::now();
+    drop(group);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(TcpStream::connect(&addr).is_err());
 }
 
 #[test]
