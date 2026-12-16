@@ -406,6 +406,10 @@ main .gk span.ver-dock {
 main .ae-sub {
   display: none;
 }
+/* Escape moves focus off the drawer to this non-interactive pane. */
+#queue:focus {
+  outline: none;
+}
 .inbox-panes:has(.pane-list:only-child) {
   grid-template-columns: minmax(0, 1fr);
 }

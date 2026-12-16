@@ -2,8 +2,8 @@
 compile_error!("Capture is only available in a debug build");
 
 use block2::RcBlock;
-use objc2_app_kit::NSImage;
-use objc2_foundation::NSError;
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSWindow};
+use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::WKWebView;
 use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
 use tauri::{App, Manager, WebviewWindow};
@@ -121,7 +121,20 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "captured {name} focused={}",
         window.is_focused().map_err(|_| ())?
     );
-    if name == "41" {
+    if name == "open" {
+        window.with_webview(|view| {
+            // Deliver Escape only to this snapshot window, never to the foreground app.
+            let Some(target) = (unsafe { view.ns_window().cast::<NSWindow>().as_ref() }) else { return };
+            let key = NSString::from_str("\u{1b}");
+            for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                if let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    kind, Default::default(), NSEventModifierFlags::empty(), 0., target.windowNumber(), None, &key, &key, false, 53,
+                ) {
+                    target.sendEvent(&event);
+                }
+            }
+        }).map_err(|_| ())?;
+    } else if name == "41" {
         window.close().map_err(|_| ())?;
     }
     Ok(String::new())

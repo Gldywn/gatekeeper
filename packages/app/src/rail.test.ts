@@ -19,7 +19,7 @@ it("keeps marks distinct when initials, suffixes and numbers collide", () => {
     html.matchAll(/class="mark" aria-hidden="true">([^<]+)</g),
     (match) => match[1],
   );
-  expect(new Set(marks).size).toBe(5);
+  expect(marks).toEqual(["1", "B", "b", "B1", "B2"]);
 });
 
 it("shows only the active indicators", () => {

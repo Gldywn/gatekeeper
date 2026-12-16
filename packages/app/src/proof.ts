@@ -79,6 +79,8 @@ export async function prove() {
   async function snapshot(action: string) {
     await document.fonts.ready;
     await new Promise((resolve) => setTimeout(resolve, 750));
+    if (action === "captureOpen") check(286);
+    if (action === "capture41") check(76);
     await invoke("shell", { action });
   }
   await snapshot("capture02");
@@ -121,9 +123,20 @@ export async function prove() {
   if (Number.parseFloat(getComputedStyle(rail).transitionDuration) !== duration)
     throw Error("rail timing");
   add.focus();
+  const escaped = new Promise<void>((resolve) => {
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.isTrusted && event.key === "Escape") resolve();
+      },
+      { once: true },
+    );
+  });
   await snapshot("captureOpen");
-  check(286);
-  add.blur();
+  await escaped;
+  const queue = document.querySelector<HTMLElement>("#queue")!;
+  if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
+    throw Error("rail focus");
   list.innerHTML = cells([{ name: "Billing", selected: true }]);
   await snapshot("capture41");
 }

@@ -20,6 +20,6 @@ proof = ["dep:block2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-w
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "=0.6.2", optional = true }
-objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSImage"] }
-objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSData", "NSError"] }
+objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSImage", "NSWindow", "NSEvent", "NSGraphicsContext"] }
+objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
 objc2-web-kit = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
