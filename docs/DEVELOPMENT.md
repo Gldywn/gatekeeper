@@ -26,15 +26,27 @@ The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificate
 Without it, local runs skip those tests and CI fails. The native relay tests run
 on macOS with the Xcode command line tools.
 
-## Commands
+## Mac app
 
 The workspace build produces only web assets for the unpublished Mac app.
 On macOS with Rust 1.92 or newer, run `pnpm exec tauri build --bundles app -- --locked`
 from `packages/app`, then `cargo test --locked --offline` from its `src-tauri` directory.
+Review changes to the lockfile before building (see the [supply-chain policy](../SECURITY.md#supply-chain-policy)).
+
+For a local snapshot test, add `--debug --config src-tauri/proof.json` before
+`--bundles`. This builds a separate web bundle and a test-only identity. Set
+`GATEKEEPER_TEST_ROOT` to an existing private directory with an absolute,
+canonical path and a fresh UUID as the directory name. Set `GATEKEEPER_TEST_WIDTH`
+to 440 or 1000. Run the executable inside the debug app. It verifies IPC,
+script blocking, the PostgreSQL parser and a result grid, then saves three
+WKWebView snapshots in the test directory and exits. Only the last snapshot
+has a sample connection. The capture feature refuses release builds.
+
+## Commands
 
 ```
-pnpm build       # build both packages
-pnpm test        # server, plugin and executor test suites (vitest)
+pnpm build       # build the workspace
+pnpm test        # run the workspace test suites
 pnpm lint        # biome check
 pnpm format      # biome format --write
 pnpm ci          # typecheck + build + test
@@ -194,6 +206,9 @@ your agents' skills folders for live editing (see Dev wiring above).
 
 ```
 packages/
+  app/               unpublished Mac app
+    src/             local interface and test snapshots
+    src-tauri/       Mac host, window policy and installation identity
   server/
     app-only/        unpublished standalone app transports and their tests
     test/beekeeper.test.ts  plugin compatibility with the npm server
@@ -240,6 +255,8 @@ SECURITY.md          supply-chain policy + DB boundary
 ```
 
 ## Tech stack
+
+The Mac app uses Rust, Tauri 2 and WKWebView with a static TypeScript and Vite frontend.
 
 - **Plugin:** TypeScript, Vite, `@beekeeperstudio/plugin`, `libpg-query` and `pgsql-deparser`
   (PostgreSQL), `node-sql-parser` (other engines). Requires Beekeeper

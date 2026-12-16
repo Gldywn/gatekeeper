@@ -1,0 +1,45 @@
+import { gearIcon, historyIcon, schemaIcon } from "../../plugin/src/icons";
+import { agentsStripHtml, emptyListHtml } from "../../plugin/src/render/inbox";
+import { versionDockHtml } from "../../plugin/src/render/version";
+
+const starGlyph =
+  '<svg class="star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>';
+const feedbackGlyph =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/><path d="M9.5 9h5M9.5 13h3"/></svg>';
+
+export function queue(version: string) {
+  const chip = versionDockHtml({ kind: "ok", version });
+  return `<aside><strong>Connections</strong>
+    <div class="add"><button type="button" class="plain">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add connection
+    </button></div>
+  </aside>
+  <div class="gk">
+    <div class="app-top">
+      <div class="bar"><span class="hive-wrap" aria-hidden="true"><span class="hive"></span></span>
+        <span class="bar-right">
+          <button type="button" class="sa-hint" aria-label="Schema access" disabled>${schemaIcon}<span class="sa-dot"></span></button>
+          <span class="dsep"></span>
+          <button type="button" class="gear" aria-label="Settings" disabled>${gearIcon}</button>
+        </span>
+      </div>
+      <section class="agents-strip">${agentsStripHtml([], 0)}</section>
+    </div>
+    <div class="inbox" data-show="list"><div class="inbox-panes">
+      <section class="pane pane-list">
+        <div class="pane-head"><div class="pane-tabs" role="tablist">
+          <span class="pane-tab" role="tab" aria-selected="true" aria-controls="queue">Queue</span>
+          <button type="button" class="pane-tab" role="tab" aria-selected="false" disabled>${historyIcon}Audit Trail</button>
+        </div></div>
+        <div class="pane-body" id="queue" role="tabpanel">${emptyListHtml("queue", "")}</div>
+      </section>
+    </div></div>
+    <footer class="status-bar">
+      <span class="ver-dock ${chip.cls}">${chip.html}</span>
+      <div class="cta-cluster">
+        <button type="button" class="cta-fab star twinkle" disabled aria-label="Star Gatekeeper on GitHub">${starGlyph}</button>
+        <button type="button" class="cta-fab fb" disabled aria-label="Request a feature">${feedbackGlyph}</button>
+      </div>
+    </footer>
+  </div>`;
+}
