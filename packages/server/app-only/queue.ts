@@ -160,7 +160,8 @@ export function listGrants(ctx: StoreContext, after = "") {
     WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
     WHERE state IN ('pending','leased') UNION SELECT generation FROM current_metadata WHERE answer IS NULL) AS unsent,
-    generation IN (SELECT generation FROM current_metadata WHERE allowed AND answer IS NULL AND (filter IS NULL OR schema_access)) AS metadata FROM current_grants
+    (SELECT min(expires) FROM current_metadata m WHERE m.generation=current_grants.generation
+      AND m.allowed AND m.answer IS NULL AND (m.filter IS NULL OR m.schema_access)) AS metadataUntil FROM current_grants
     WHERE generation > ? ORDER BY generation LIMIT ?`)
     .all(after, limit + 1) as { generation: string }[];
   return {

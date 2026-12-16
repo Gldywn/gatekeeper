@@ -18,9 +18,23 @@ pub(super) struct Route {
     pub(super) attempt: Attempt,
     admission: Admission,
     waiting: Vec<Value>,
+    metadata: BTreeMap<Uuid, u64>,
 }
 
 impl Route {
+    // Metadata calls end after one wait. Only the same live grant can
+    // keep the opening alive after that timeout, never a departed SQL ticket.
+    fn keep_after_timeout(&self, grants: &[Grant], now: u64) -> bool {
+        self.waiting.is_empty()
+            && grants.iter().any(|g| {
+                g.allowed == 1
+                    && self
+                        .metadata
+                        .get(&g.generation)
+                        .is_some_and(|deadline| *deadline <= now)
+            })
+    }
+
     pub(super) fn close(&mut self) {
         self.waiting.clear();
         self.admission = Admission::Closing;
@@ -72,6 +86,7 @@ fn routes_require_admission_and_close_before_reaping() {
             attempt,
             admission: Admission::Waiting,
             waiting: vec![json!({"id":"ticket"})],
+            metadata: BTreeMap::new(),
         },
     );
     wait(|| access.routes[&key].attempt.state.lock().unwrap().ready());
@@ -82,7 +97,28 @@ fn routes_require_admission_and_close_before_reaping() {
         "connecting"
     );
     assert_eq!(waiting.len(), 1);
-    access.routes.get_mut(&key).unwrap().admission = Admission::Open;
+    let mut grant = Grant {
+        registration_id: Uuid::new_v4(),
+        profile_id: profile,
+        destination_revision: key.1,
+        generation: Uuid::new_v4(),
+        allowed: 1,
+        pending: 0,
+        metadata_until: None,
+    };
+    let route = access.routes.get_mut(&key).unwrap();
+    route.metadata.insert(grant.generation, 25000);
+    let grants = std::slice::from_ref(&grant);
+    assert!(!route.keep_after_timeout(grants, 26000));
+    route.waiting.clear();
+    assert!(!route.keep_after_timeout(grants, 24000));
+    assert!(route.keep_after_timeout(grants, 26000));
+    grant.allowed = 0;
+    assert!(!route.keep_after_timeout(std::slice::from_ref(&grant), 26000));
+    grant.allowed = 1;
+    grant.generation = Uuid::new_v4();
+    assert!(!route.keep_after_timeout(&[grant], 26000));
+    route.admission = Admission::Open;
     assert_eq!(access.route_id(key.0, key.1), Some(id));
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
     let route = access.routes.get_mut(&key).unwrap();
@@ -317,6 +353,7 @@ impl Host {
         key: (Uuid, Uuid),
         admission: Admission,
         waiting: Vec<Value>,
+        metadata: BTreeMap<Uuid, u64>,
     ) -> Result<(), ()> {
         let (id, revision) = key;
         let conn = self.profiles.current(id, revision).ok_or(())?.clone();
@@ -329,6 +366,7 @@ impl Host {
                 attempt,
                 admission,
                 waiting,
+                metadata,
             },
         );
         Ok(())
@@ -362,20 +400,29 @@ impl Host {
                     continue;
                 }
             }
-            let authorized = grants.iter().any(|g| {
-                g.profile_id == id
-                    && g.destination_revision == revision
-                    && g.allowed == 1
-                    && (g.pending == 1 || g.metadata == 1)
-            });
+            let eligible = || {
+                grants.iter().filter(|g| {
+                    g.profile_id == id && g.destination_revision == revision && g.allowed == 1
+                })
+            };
+            let authorized = eligible().any(|g| g.pending == 1 || g.metadata_until.is_some());
             let (waiting, metadata) = if authorized {
                 self.waiters(key)?
             } else {
                 (vec![], false)
             };
             let needed = metadata || !waiting.is_empty();
+            let deadlines = || {
+                eligible()
+                    .filter_map(|g| Some((g.generation, g.metadata_until?)))
+                    .collect()
+            };
             match self.access.routes.get_mut(&key) {
-                Some(route) if route.admission == Admission::Waiting && !needed => {
+                Some(route)
+                    if route.admission == Admission::Waiting
+                        && !needed
+                        && !route.keep_after_timeout(grants, crate::executor::now()) =>
+                {
                     route.close();
                     route.attempt.cancel();
                 }
@@ -393,9 +440,12 @@ impl Host {
                     }
                     // Claim hands one ticket per tick to review. Keep the others
                     // visible and disabled until each has its own live card.
+                    if needed {
+                        route.metadata = deadlines();
+                    }
                     route.waiting = waiting;
                 }
-                _ if needed => self.launch_route(key, Admission::Waiting, waiting)?,
+                _ if needed => self.launch_route(key, Admission::Waiting, waiting, deadlines())?,
                 _ => (),
             }
         }
@@ -426,7 +476,7 @@ impl Host {
         match action {
             "output" => return Ok(json!(route.attempt.state.lock().unwrap().output())),
             "retry" if route.admission == Admission::Failed => {
-                self.launch_route(key, Admission::Manual, vec![])?
+                self.launch_route(key, Admission::Manual, vec![], BTreeMap::new())?
             }
             "cancel" if route.admission == Admission::Failed => {
                 self.access.routes.remove(&key);

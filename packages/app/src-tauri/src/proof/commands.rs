@@ -71,6 +71,9 @@ pub fn helper() -> io::Result<()> {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             println!("Complete sign-in in your browser.");
+            if mode()? == "delayed" {
+                thread::sleep(Duration::from_secs(31));
+            }
             pause("sign")?;
             println!("Signed in.");
         }
@@ -116,7 +119,7 @@ pub fn exercise(window: &WebviewWindow, key: &str) -> Result<String, ()> {
     match key {
         "unsupported" => fs::write(home.join(key), "").map_err(|_| ())?,
         "support" => fs::remove_file(home.join("unsupported")).map_err(|_| ())?,
-        "sign" | "wait" | "checkServer" | "pass" | "slow" | "ready" => {
+        "sign" | "delayed" | "wait" | "checkServer" | "pass" | "slow" | "ready" => {
             let value = if key == "checkServer" { "check" } else { key };
             fs::write(home.join("mode"), value).map_err(|_| ())?;
         }

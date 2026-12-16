@@ -191,9 +191,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
-        | "verify" | "queue" | "decisions" | "exports" | "finish" | "targets"
-        | "sentinels" | "permission" | "busy" | "about" | "quit" | "hide" | "reopen"
-        | "settings" | "login" | "restart"),
+        | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish"
+        | "targets" | "sentinels" | "permission" | "busy" | "about" | "quit" | "hide"
+        | "reopen" | "settings" | "login" | "restart"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -433,7 +433,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     }
     if matches!(
         client,
-        "verify" | "queue" | "decisions" | "targets" | "sentinels"
+        "metadata" | "verify" | "queue" | "decisions" | "targets" | "sentinels"
     ) {
         let child = samples.last_mut().ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
@@ -450,12 +450,20 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 events: libc::POLLIN,
                 revents: 0,
             };
-            if unsafe { libc::poll(&mut fd, 1, 6500) } <= 0 {
+            let wait = if client == "metadata" { 30000 } else { 6500 };
+            if unsafe { libc::poll(&mut fd, 1, wait) } <= 0 {
                 return Err(());
             }
             let mut frame = String::new();
             out.read_line(&mut frame).map_err(|_| ())?;
             let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
+            if client == "metadata"
+                && response["id"] == id
+                && response["result"]["isError"] == true
+                && response["result"]["content"][0]["text"] == "Database unavailable."
+            {
+                return Ok(serde_json::Value::Null);
+            }
             serde_json::from_str(
                 response["result"]["content"][0]["text"]
                     .as_str()
@@ -463,6 +471,24 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             )
             .map_err(|_| ())
         };
+        if client == "metadata" {
+            let request =
+                json!({"name":"get_targeted_connection_info","arguments":{"target":"Billing"}});
+            let start = std::time::Instant::now();
+            if !call(8, request.clone())?.is_null()
+                || start.elapsed() < Duration::from_millis(24900)
+            {
+                return Err(());
+            }
+            // Let at least two owner refreshes observe the empty waiting set.
+            std::thread::sleep(Duration::from_millis(1500));
+            let info = call(9, request)?;
+            if info["databaseName"] != "gatekeeper_test" || info["mode"] != "read" {
+                return Err(());
+            }
+            println!("verified one 25 second metadata timeout and successful retry during sign-in");
+            return Ok(());
+        }
         if client == "targets" {
             let info = call(
                 20,

@@ -66,8 +66,9 @@ Use the exact saved name as `target` with `get_targeted_connection_info`
 or `get_targeted_schema`. Each can request access before the first query.
 The first returns the database, engine, default schema and read mode.
 The second also requires Schema access for this destination. Filter with
-an optional schema and up to 100 unqualified table names. Both waits end
-after 25 seconds. The session, grant generation, name and revision must
+an optional schema and up to 100 unqualified table names. Each call times
+out after 25 seconds without stopping an authorized opening, so another
+request can join it. The session, grant generation, name and revision must
 still match at delivery. No metadata survives a restart.
 
 ## Native control

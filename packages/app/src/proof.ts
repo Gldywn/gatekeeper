@@ -156,6 +156,14 @@ async function proveRead(mode: unknown) {
       await press("closed");
       await sleep(900);
       if (document.querySelector(".pend,.opening,[data-control=disconnect]")) throw Error();
+      await press("delayed");
+      await invoke("captureSample", "metadata");
+      await wait(".bar-right [data-control=disconnect]");
+      if ((await press("launches")) !== "4" || document.querySelector(".pend")) throw Error();
+      await press("disconnect-0");
+      await sleep(900);
+      await press("closed");
+      await press("ready");
       await click(".cell .plain");
       await wait(".command");
       await press("test-0");
@@ -187,7 +195,7 @@ async function proveRead(mode: unknown) {
       )
         throw Error();
       await press("closed");
-      if ((await press("launches")) !== "5") throw Error();
+      if ((await press("launches")) !== "6") throw Error();
       return await invoke("captureSample", "finish");
     }
     if (mode === "life" || mode === "desktop" || mode === "accept") {

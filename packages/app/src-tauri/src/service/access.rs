@@ -12,7 +12,7 @@ struct Grant {
     generation: Uuid,
     allowed: u8,
     pending: u8,
-    metadata: u8,
+    metadata_until: Option<u64>,
 }
 
 struct Prompt {
@@ -601,7 +601,7 @@ fn no_answer_survives_rename_withdrawal_or_replacement() {
         generation: Uuid::new_v4(),
         allowed: 0,
         pending: 1,
-        metadata: 0,
+        metadata_until: None,
     };
     let mut prompt = Prompt {
         grant: grant.clone(),
