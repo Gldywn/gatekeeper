@@ -9,9 +9,10 @@ const feedbackGlyph =
 
 export function queue(version: string) {
   const chip = versionDockHtml({ kind: "ok", version });
-  return `<aside><strong>Connections</strong>
+  return `<aside aria-labelledby="connections"><strong id="connections">Connections</strong>
+    <div class="cells"></div>
     <div class="add"><button type="button" class="plain">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add connection
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Add connection</span>
     </button></div>
   </aside>
   <div class="gk">
@@ -31,7 +32,7 @@ export function queue(version: string) {
           <span class="pane-tab" role="tab" aria-selected="true" aria-controls="queue">Queue</span>
           <button type="button" class="pane-tab" role="tab" aria-selected="false" disabled>${historyIcon}Audit Trail</button>
         </div></div>
-        <div class="pane-body" id="queue" role="tabpanel">${emptyListHtml("queue", "")}</div>
+        <div class="pane-body" id="queue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "")}</div>
       </section>
     </div></div>
     <footer class="status-bar">

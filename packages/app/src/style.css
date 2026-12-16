@@ -130,8 +130,7 @@ main {
   opacity: 0.48;
 }
 .sheet .btn,
-.sheet h2,
-.add .plain {
+.sheet h2 {
   font-weight: 620;
 }
 @media (max-width: 640px) {
@@ -160,55 +159,238 @@ header .plain {
   color: var(--text);
   font-weight: 500;
 }
+main {
+  position: relative;
+}
 aside {
-  width: 286px;
-  flex: none;
-  height: 100%;
+  --base: #111216;
+  --gold: #ffce74;
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
-  padding: 0 6px;
-  border-right: 1px solid var(--edge-strong);
+  width: 76px;
+  overflow: clip;
+  padding-top: 12px;
+  border-right: 1px solid #ffffff1a;
+  background: var(--base);
+  color: #f7f6f3;
+  font:
+    500 13px / 1.3 "Gatekeeper Geist",
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
 }
-aside strong {
+aside strong,
+aside:not(:hover, :focus-within) :is(.add span, b, .modes span:not(.write, .auto)) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+}
+aside:is(:hover, :focus-within) {
+  width: 286px;
+  box-shadow: var(--elev-pop);
+  & .add button {
+    width: 100%;
+    border-radius: 9px;
+  }
+  & .cell[aria-current] {
+    background: #ffce7410;
+  }
+  & .cell button:disabled {
+    visibility: visible;
+    opacity: 0.48;
+  }
+  & .write svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  aside {
+    transition:
+      width var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease);
+  }
+  aside :is(.add span, b, .modes span) {
+    transition: opacity var(--dur) var(--ease);
+  }
+  .cell button {
+    transition: opacity var(--dur-micro) var(--ease) 70ms;
+  }
+}
+.add {
+  margin: auto 8px 8px;
+  padding-top: 8px;
+}
+.add .plain {
+  margin: auto;
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #ffffff1a;
+  border-radius: 50%;
+  background: #ffffff04;
+  color: #bcbdc6;
+  font: inherit;
+}
+.add .plain svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.add .plain:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
+}
+.cells {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.cell {
+  position: relative;
+  height: 74px;
+  padding: 0 40px 0 76px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+.cell b {
+  font-size: 14px;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell .mark {
+  --hex: path(
+    "M23 2 Q27 0 31 2 L47 11 Q51 13 51 18 L51 38 Q51 42 47 45 L31 54 Q27 56 23 54 L7 45 Q3 43 3 38 L3 18 Q3 13 7 11Z"
+  );
+  position: absolute;
+  top: 9px;
+  left: 11px;
+  width: 54px;
+  height: 56px;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  color: #989aa6;
+  font-size: 19px;
+  font-weight: 610;
+  letter-spacing: -0.045em;
+}
+.cell .mark::before,
+.cell .mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  clip-path: var(--hex);
+  background: linear-gradient(150deg, #60616b, #34343b 60%, #494a55);
+}
+.cell .mark::after {
+  transform: scale(0.952);
+  background: var(--base);
+}
+.cell:has(.dot) .mark {
+  color: #e4e3e7;
+  &::after {
+    background: linear-gradient(145deg, #2c2d35, #1b1c22);
+  }
+}
+.cell[aria-current] .mark {
+  color: #291d0b;
+  &::before {
+    background: linear-gradient(140deg, #fff1bf, #b57527);
+  }
+  &::after {
+    background: linear-gradient(125deg, #ffbd52, #ffe4a4 45%, #ffc25c 90%);
+  }
+}
+.cell .dot {
+  position: absolute;
+  top: 47px;
+  left: 12px;
+  width: 8px;
+  height: 8px;
+  background: #74d6a4;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--base);
+}
+.cell .count {
+  position: absolute;
+  left: 67px;
+  transform: translateX(-100%);
+  top: 7px;
+  height: 19px;
+  min-width: 19px;
+  padding: 0 4px;
+  font:
+    600 11px / 1 "Gatekeeper Geist Mono",
+    monospace;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  background: #28231c;
+  box-shadow:
+    0 0 0 2.5px var(--base),
+    inset 0 0 0 1px #ffce7480;
+  border-radius: 12px;
+}
+.cell .modes,
+.cell .modes > span {
   display: flex;
   align-items: center;
-  height: 47px;
-  font-size: 13px;
-  font-weight: 620;
-  padding: 6px 9px 0;
-  border-bottom: 1px solid var(--edge);
-  margin-bottom: 4px;
+  gap: 4px;
 }
-.selected {
-  padding: 9px 10px 12px 29px;
-  border-radius: 8px;
-  background: var(--edge-strong);
-}
-.selected b {
-  font-size: 14px;
-  font-weight: 600;
-}
-.selected div {
-  margin-top: 8px;
-  color: var(--muted);
+.cell .modes {
   font-size: 11.5px;
-  font-weight: 550;
+  gap: 11px;
+  color: #bcbdc6;
 }
-.selected .plain {
-  float: right;
-  padding: 3px 4px;
+.cell .auto {
+  color: var(--auto);
 }
-.selected .plain svg {
+.cell .write {
+  color: var(--gold);
+}
+aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
+  position: absolute;
+  top: 51px;
+  left: 38px;
+  transform: translateX(-50%);
+  padding: 2px 4px;
+  gap: 2px;
+  background: #191a20;
+  border-radius: 7px;
+  box-shadow:
+    0 0 0 2px var(--base),
+    inset 0 0 0 1px #ffffff38;
+}
+.cell .plain:disabled {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  padding: 7px;
+  color: #989aa6;
+  opacity: 0;
+  visibility: hidden;
+}
+.cell svg,
+.cell .plain svg {
   width: 13px;
   height: 13px;
 }
-.add {
-  margin-top: auto;
-  padding: 7px 4px;
-  border-top: 1px solid var(--edge-strong);
-}
 main .gk {
+  isolation: isolate;
+  margin-left: 76px;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -224,6 +406,10 @@ main .gk span.ver-dock {
 main .ae-sub {
   display: none;
 }
+/* Escape moves focus off the drawer to this non-interactive pane. */
+#queue:focus {
+  outline: none;
+}
 .inbox-panes:has(.pane-list:only-child) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -231,20 +417,5 @@ main .ae-sub {
   header:has(button) {
     justify-content: start;
     padding-left: 87px;
-  }
-  aside:has(.selected),
-  aside strong {
-    display: none;
-  }
-  main {
-    flex-direction: column;
-  }
-  aside {
-    width: 100%;
-    height: auto;
-  }
-  main .gk {
-    width: 100%;
-    min-height: 0;
   }
 }
