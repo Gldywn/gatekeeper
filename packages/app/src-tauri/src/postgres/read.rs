@@ -237,15 +237,7 @@ impl Client {
                 }
                 PGRES_EMPTY_QUERY | PGRES_COMMAND_OK => finished = true,
                 PGRES_FATAL_ERROR => {
-                    let ptr = unsafe { pq::PQresultErrorField(rows.0, b'C' as i32) };
-                    if ptr.is_null() {
-                        return Err(());
-                    }
-                    let code = unsafe { CStr::from_ptr(ptr) }
-                        .to_str()
-                        .ok()
-                        .and_then(sqlstate)
-                        .ok_or(())?;
+                    let code = rows.error_code().ok_or(())?;
                     error = Some(failure(
                         if code == "57014" && cancelled == Some(true) {
                             "cancelled"

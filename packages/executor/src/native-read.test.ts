@@ -228,6 +228,27 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await server.close();
     }
   });
+  it("interrupts a stalled readiness probe and reaps the child on exit", async () => {
+    const started = Promise.withResolvers<void>();
+    const server = await peer({
+      onSimple() {
+        started.resolve();
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const result = exec.probe();
+      await started.promise;
+      const closing = performance.now();
+      await exec.close();
+      expect(await result).toBe(false);
+      await server.connections[0].closed;
+      expect(performance.now() - closing).toBeLessThan(2000);
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
   it("keeps a completed result after the lease expires and rollback stalls", async () => {
     const lease = Date.now() + 1200;
     const server = await peer({

@@ -162,6 +162,8 @@ export async function prove() {
   data.items.add(new File([canary], "root.pem"));
   ca.files = data.files;
   ca.dispatchEvent(new Event("change"));
+  if (get(".saved") || !get('[name="password"]')) return fail("snapshot");
+  set("password", canary);
   for (const [id, role, readOnly] of [
     ["05", true, true],
     ["05a", false, true],

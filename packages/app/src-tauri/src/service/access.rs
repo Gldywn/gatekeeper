@@ -236,7 +236,8 @@ impl Host {
                 .ok_or(())?;
             self.access.open(key, now, || {
                 let conn = conn.clone();
-                std::thread::spawn(move || postgres::test(conn))
+                let probes = self.probes.clone();
+                std::thread::spawn(move || probes.test(conn))
             });
         }
         self.access.openings.retain(|key, state| match state {

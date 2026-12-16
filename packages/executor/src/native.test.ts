@@ -27,6 +27,13 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         }
       },
       onSimple(sql, reply, seen) {
+        if (sql.startsWith("SET LOCAL ROLE")) {
+          if (seen.index === 9) return reply.destroy();
+          if (seen.index === 10)
+            return reply.send(backend.error("42501", secret), backend.ready("E"));
+          if (seen.index === 11)
+            return reply.send(backend.error("57014", secret), backend.ready("E"));
+        }
         if (sql === "SELECT CURRENT_USER") {
           if (seen.index === 4) return reply.destroy();
           reply.send(
@@ -70,7 +77,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         );
         const [code] = await done;
         expect(output.includes(secret)).toBe(false);
-        if (code === 0) return JSON.parse(output) === null ? "rejected" : JSON.parse(output);
+        if (code === 0) return JSON.parse(output) ?? "rejected";
         return code;
       } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -97,7 +104,10 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca)).toBe(role);
       expect(await check(ca, secret, "")).toBe(role);
       expect(await check(ca)).toBe("rejected");
-      expect(server.connections).toHaveLength(9);
+      expect(await check(ca)).toBe(1);
+      expect(await check(ca)).toBe("rejected");
+      expect(await check(ca)).toBe(1);
+      expect(server.connections).toHaveLength(12);
     } finally {
       await server.close();
     }

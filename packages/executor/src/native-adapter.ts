@@ -14,7 +14,10 @@ const refused: RunOutcome = {
   dispatched: false,
 };
 
-export function native(config: ExecutorConfig, lease?: number): Executor {
+export function native(
+  config: ExecutorConfig,
+  lease?: number,
+): Executor & { probe(): Promise<boolean> } {
   const child = spawn(binary, [], {
     env: {
       TMPDIR: process.env.TMPDIR,
@@ -57,6 +60,9 @@ export function native(config: ExecutorConfig, lease?: number): Executor {
     ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
   };
   return {
+    probe() {
+      return send({ method: "probe", connection }, false);
+    },
     async run(request) {
       if (
         closing ||

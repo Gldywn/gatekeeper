@@ -46,8 +46,11 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     }
     let host = window.state::<Arc<Mutex<Host>>>();
     // Let the supervisor renew the lease and provision relays during a slow probe.
-    let response = host.lock().map_err(|_| ())?.handle(body)?;
-    Ok(response.finish(|connection| postgres::test(connection)?.ok_or(())))
+    let (response, probes) = {
+        let mut host = host.lock().map_err(|_| ())?;
+        (host.handle(body)?, host.probes.clone())
+    };
+    Ok(response.finish(|connection| probes.test(connection)?.ok_or(())))
 }
 
 #[test]

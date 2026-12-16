@@ -3,7 +3,7 @@ mod process;
 
 use crate::launch::{Launch, Owner, private};
 use crate::{
-    postgres,
+    executor::Probes,
     profiles::{Profiles, Response},
 };
 use process::Process;
@@ -64,6 +64,7 @@ struct Pending {
 }
 
 pub struct Host {
+    pub probes: Arc<Probes>,
     service: Option<Process>,
     launch: Launch,
     profiles: Profiles,
@@ -123,6 +124,7 @@ impl Host {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
         listener.set_nonblocking(true).map_err(|_| ())?;
         let mut host = Self {
+            probes: Arc::default(),
             service: None,
             launch,
             profiles,
@@ -234,6 +236,7 @@ impl Host {
         }
         self.stopped = true;
         self.listener.take();
+        self.probes.close();
         self.service.take();
         self.access.shutdown();
         let _ = stale(&self.sockets.join("access.sock"));

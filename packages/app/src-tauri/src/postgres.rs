@@ -5,21 +5,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
 
-#[cfg(feature = "proof")]
-pub fn test(conn: Connection) -> Result<Option<String>, ()> {
-    // Snapshot builds have no network access to a database.
-    if conn.fields.user != "analyst" {
-        return Err(());
-    }
-    Ok(Some("report_reader".into()))
-}
-
 pub mod read;
-
-#[cfg(not(feature = "proof"))]
-pub fn test(conn: Connection) -> Result<Option<String>, ()> {
-    crate::executor::probe(conn)
-}
 
 pub fn probe() -> Result<(), ()> {
     let conn: Connection =
@@ -31,7 +17,7 @@ pub fn probe() -> Result<(), ()> {
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
         Err(_) => return Err(()),
     };
-    client.command("ROLLBACK")?;
+    client.command("ROLLBACK").map_err(|_| ())?;
     drop(client);
     serde_json::to_writer(io::stdout(), &role).map_err(|_| ())
 }
@@ -42,6 +28,19 @@ fn rejection() -> Result<(), ()> {
 
 struct Client(*mut pq::PGconn);
 struct Rows(*mut pq::PGresult);
+
+impl Rows {
+    fn error_code(&self) -> Option<String> {
+        let ptr = unsafe { pq::PQresultErrorField(self.0, b'C' as i32) };
+        if ptr.is_null() {
+            return None;
+        }
+        unsafe { CStr::from_ptr(ptr) }
+            .to_str()
+            .ok()
+            .and_then(sqlstate)
+    }
+}
 
 impl Drop for Client {
     fn drop(&mut self) {
@@ -186,7 +185,13 @@ impl Client {
                     "SET LOCAL ROLE \"{}\"",
                     fields.role.replace('"', "\"\"")
                 ))
-                .map_err(|_| ConnectError::Role)?;
+                .map_err(|error| match error {
+                    // Class 42 on this fixed statement includes undefined or forbidden roles.
+                    ConnectError::Failure(Some(code)) if code.starts_with("42") => {
+                        ConnectError::Role
+                    }
+                    other => other,
+                })?;
         }
         let rows = client.query("SELECT CURRENT_USER", PGRES_TUPLES_OK)?;
         let actual = unsafe {
@@ -215,16 +220,19 @@ impl Client {
         }
     }
 
-    fn query(&mut self, sql: &str, status: pq::ExecStatusType) -> Result<Rows, ()> {
+    fn query(&mut self, sql: &str, status: pq::ExecStatusType) -> Result<Rows, ConnectError> {
         let sql = CString::new(sql).map_err(|_| ())?;
         let rows = unsafe { Rows(pq::PQexec(self.0, sql.as_ptr())) };
-        if rows.0.is_null() || unsafe { pq::PQresultStatus(rows.0) } != status || !self.utf8() {
-            return Err(());
+        if rows.0.is_null() || !self.utf8() {
+            return Err(().into());
+        }
+        if unsafe { pq::PQresultStatus(rows.0) } != status {
+            return Err(ConnectError::Failure(rows.error_code()));
         }
         Ok(rows)
     }
 
-    fn command(&mut self, sql: &str) -> Result<(), ()> {
+    fn command(&mut self, sql: &str) -> Result<(), ConnectError> {
         self.query(sql, PGRES_COMMAND_OK).map(drop)
     }
 }

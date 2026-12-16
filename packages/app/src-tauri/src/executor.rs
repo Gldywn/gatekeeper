@@ -9,7 +9,7 @@ use std::os::{
     unix::{fs::DirBuilderExt, net::UnixStream},
 };
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -75,12 +75,39 @@ pub fn failure(kind: &str, dispatched: bool, code: Option<String>) -> Value {
     reply
 }
 
-pub fn probe(connection: Connection) -> Result<Option<String>, ()> {
-    let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
-    let mut dispatched = false;
-    let value =
-        supervise(payload, None, &mut dispatched, &Mutex::new(Stop::default())).map_err(|_| ())?;
-    serde_json::from_value(value).map_err(|_| ())
+#[derive(Default)]
+pub struct Probes {
+    stop: Mutex<Stop>,
+    active: RwLock<()>,
+}
+
+impl Probes {
+    #[cfg(not(feature = "proof"))]
+    pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
+        let _active = self.active.read().map_err(|_| ())?;
+        if self.stop.lock().map_err(|_| ())?.closing {
+            return Err(());
+        }
+        let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
+        let mut dispatched = false;
+        let value = supervise(payload, None, &mut dispatched, &self.stop).map_err(|_| ())?;
+        serde_json::from_value(value).map_err(|_| ())
+    }
+
+    #[cfg(feature = "proof")]
+    pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
+        // Snapshot builds have no network access to a database.
+        if connection.fields.user != "analyst" {
+            return Err(());
+        }
+        Ok(Some("report_reader".into()))
+    }
+
+    pub fn close(&self) {
+        self.stop.lock().unwrap().closing = true;
+        // Both explicit tests and background probes must reap their children before exit.
+        drop(self.active.write().unwrap());
+    }
 }
 
 #[derive(Default)]
