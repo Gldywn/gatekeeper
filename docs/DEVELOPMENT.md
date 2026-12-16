@@ -36,7 +36,7 @@ The native build exports Node's bundled roots and compiles libpq and OpenSSL
 from source. It also builds the Swift relay, the service entry and its JavaScript
 dependencies. This local build needs the same Node 24 executable and installed
 `better-sqlite3` binding at runtime. Both paths are resolved at build time.
-Run `cargo test --locked --offline --lib relay_setup_and_relaunch -- --ignored`
+Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
 After a release build, run
 `GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
@@ -69,6 +69,10 @@ approves one proposal and checks the relay result. Use the same port as
 `GATEKEEPER_DISPOSABLE_PG_PORT` for the executor's `native-read.test.ts`
 to verify the explicit role and server-side rejection of a misclassified
 write and a second statement. Build the `conformance` example first.
+Add `GATEKEEPER_TEST_LIFE=1` to the proof environment to exercise restart
+deferral, queue contention and disable. Tests and proof builds simulate
+login item status. The regular app registers itself with macOS at startup
+when the service is enabled. Use a disposable account for that check.
 
 ## Commands
 

@@ -103,6 +103,7 @@ export async function startAppService(options: {
   testHttps?: typeof listenHttp;
   launch: Launch;
   grammar?: Uint8Array;
+  queueBusy?: () => void;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
@@ -222,6 +223,11 @@ export async function startAppService(options: {
     timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();
     return { socketPath, close };
   } catch (error) {
+    if (
+      error instanceof Database.SqliteError &&
+      ["SQLITE_BUSY", "SQLITE_LOCKED"].includes(error.code)
+    )
+      options.queueBusy?.();
     await close();
     throw error;
   }

@@ -11,7 +11,7 @@ import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
 import { lines } from "./private.js";
-import { claim, decide, listGrants, profileScope, setProfiles } from "./queue.js";
+import { claim, decide, drain, listGrants, profileScope, setProfiles } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 
@@ -30,6 +30,7 @@ const profiles = z.array(
 const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("attach"), profiles, operations: z.array(z.string()) }).strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
+  z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
   z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
   z
@@ -79,6 +80,7 @@ export function nativeHost(
   const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
+  let accepting = true;
   let deadline = 0;
   let monotonic = 0;
   function heartbeat() {
@@ -103,6 +105,7 @@ export function nativeHost(
   }
   function attach(input: Extract<z.infer<typeof command>, { command: "attach" }>) {
     if (
+      !accepting ||
       !control.readable ||
       !control.writable ||
       ready() ||
@@ -120,7 +123,7 @@ export function nativeHost(
     ownerLease = randomUUID();
     return { owner: identity, ownerLease, operations: supported, ...heartbeat() };
   }
-  function update(action: () => unknown) {
+  function update<T>(action: () => T) {
     return queueTransaction(ctx, () => {
       settleQueue(ctx);
       const result = action();
@@ -130,7 +133,29 @@ export function nativeHost(
   }
   // A reattach on the same stream must not adopt a reservation from before sleep.
   const reviewer = () => digest(JSON.stringify([identity, ownerLease]));
-  return { ctx, identity, parse, ready, attach, heartbeat, update, parser, reviewer };
+  function stopAdmission(preparing?: string) {
+    accepting = false;
+    try {
+      const status = update(() => (preparing ? { running: preparing } : drain(ctx)));
+      if ("running" in status) accepting = true;
+      return status;
+    } catch (error) {
+      accepting = true;
+      throw error;
+    }
+  }
+  return {
+    ctx,
+    identity,
+    parse,
+    ready: () => accepting && ready(),
+    stopAdmission,
+    attach,
+    heartbeat,
+    update,
+    parser,
+    reviewer,
+  };
 }
 
 export async function serveAdmin(
@@ -146,6 +171,11 @@ export async function serveAdmin(
     if (!host.ready()) return null;
     const { ctx, identity } = host;
     switch (input.command) {
+      case "drain": {
+        const status = host.stopAdmission(input.preparing);
+        if ("drained" in status) await sessions.disconnect();
+        return status;
+      }
       case "heartbeat":
         return host.heartbeat();
       case "setProfiles":

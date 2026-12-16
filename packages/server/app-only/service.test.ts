@@ -426,6 +426,62 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  it("closes admission before committing refusals and only then disconnects live sessions", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const { ctx, client, sessions, registrationId, send } = app;
+    const { requestId } = await call(client, propose, proposal);
+    await app.answer("allow");
+    await app.claim(billing);
+    const { requestId: waiting } = await call(client, propose, {
+      ...proposal,
+      idempotency_key: "next",
+    });
+    let attempts = 0;
+    const arrive = () =>
+      sessions.open(InMemoryTransport.createLinkedPair()[0], "relay", registrationId);
+    ctx.db.function("arrive", () => {
+      expect(arrive()).toBeUndefined();
+      attempts++;
+      return 0;
+    });
+    ctx.db.exec(`CREATE TEMP TRIGGER arrival BEFORE UPDATE OF state ON requests
+      WHEN NEW.state='rejected' BEGIN SELECT arrive(); END;
+      CREATE TEMP TRIGGER rollback AFTER UPDATE OF state ON requests
+      WHEN NEW.state='rejected' BEGIN SELECT RAISE(ABORT,'transaction failed'); END;`);
+    expect(await send({ command: "drain" })).toBeNull();
+    expect(get(ctx, requestId)?.state).toBe("leased");
+    expect(get(ctx, waiting)?.state).toBe("pending");
+    expect((await call(client, propose, proposal)).requestId).toBe(requestId);
+    ctx.db.exec("DROP TRIGGER rollback");
+    const disconnect = sessions.disconnect.bind(sessions);
+    vi.spyOn(sessions, "disconnect").mockImplementationOnce(async () => {
+      expect(ctx.db.inTransaction).toBe(false);
+      expect(get(ctx, requestId)?.state).toBe("rejected");
+      expect(arrive()).toBeUndefined();
+      await disconnect();
+    });
+    expect(await send({ command: "drain" })).toEqual({ drained: true });
+    expect(attempts).toBe(3);
+    expect(await send({ command: "heartbeat" })).toBeNull();
+    expect(arrive()).toBeUndefined();
+    await app.close();
+    const again = await start(dir, undefined, [billing]);
+    expect(get(again.ctx, waiting)?.state).toBe("rejected");
+    expect(get(again.ctx, requestId)?.state).toBe("rejected");
+    expect((await again.grants())[0].allowed).toBe(1);
+  });
+
+  it("keeps admission closed if disconnection fails after commit", async () => {
+    const app = await labeled();
+    vi.spyOn(app.sessions, "disconnect").mockRejectedValueOnce(Error());
+    expect(await app.send({ command: "drain" })).toBeNull();
+    expect(await app.send({ command: "heartbeat" })).toBeNull();
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).toBeNull();
+  });
+
   it("binds the exact reviewed SQL and grant through handoff and settlement", async () => {
     const app = await labeled();
     const { client, send, ctx } = app;
@@ -433,6 +489,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { requestId } = await call(client, propose, { ...proposal, sql });
     await app.answer("allow");
     const { leaseId, generation, registrationId } = await app.claim(billing);
+    expect(await send({ command: "drain", preparing: "Billing" })).toEqual({ running: "Billing" });
     const approve = {
       requestId,
       leaseId,
@@ -481,6 +538,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await act({ ...next.bound, kind: "dispatch" })).toBeNull();
     expect(await act({ ...next.bound, kind: "withdraw" })).toBeNull();
     await app.answer("withdraw", generation);
+    expect(await send({ command: "drain" })).toEqual({ running: "Billing" });
     expect(await act(result)).toBeNull();
     expect(await act({ ...result, ...next.bound })).toEqual({});
     expect(await act({ ...result, ...next.bound })).toBeNull();
@@ -1424,12 +1482,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await start(dir);
     const other = root();
     await expect(startAppService({ ...options(other), control: app.control })).rejects.toThrow();
-    await expect(startAppService(options(dir, other))).rejects.toMatchObject({
+    const queueBusy = vi.fn();
+    await expect(startAppService({ ...options(dir, other), queueBusy })).rejects.toMatchObject({
       code: "SQLITE_BUSY",
     });
-    await expect(startAppService(options(other, dir))).rejects.toMatchObject({
+    await expect(startAppService({ ...options(other, dir), queueBusy })).rejects.toMatchObject({
       code: "EADDRINUSE",
     });
+    expect(queueBusy).toHaveBeenCalledTimes(1);
     await start(other);
     const access = app.accesses.register("relay");
     await connect(app, access.secret);

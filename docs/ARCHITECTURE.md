@@ -87,6 +87,14 @@ are for the standalone app only. They live in `packages/server/app-only/` and
 stay out of the npm package. Only the test harness enables HTTPS.
 The signed app must provision credentials and the service identity through a trusted channel.
 
+The app registers the enabled service at login through `SMAppService.mainAppService`.
+Disabling the service persists across launches and removes that registration.
+On a confirmed restart or disable, the child stops admitting work before it
+checks the queue. An active execution or a read preparing to run defers the
+change. Otherwise the child commits pending refusals, retains existing grants
+and closes sessions before the host replaces it. Retrying a failed startup
+cannot drain a recovered service. Only a SQLite lock reports a busy queue.
+
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
 server from the same runtime. Neither inherits a project from the working directory.
 Open sessions share one heartbeat timer. A private stream ends on disconnect.

@@ -37,7 +37,10 @@ async function start() {
     control,
     launch,
     grammar: Buffer.from(__PG_WASM__, "base64"),
+    queueBusy: () => {
+      process.exitCode = 75;
+    },
   });
   control.write(`${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey })}\n`);
 }
-void start().catch(() => process.exit(1));
+void start().catch(() => process.exit(process.exitCode === 75 ? 75 : 1));

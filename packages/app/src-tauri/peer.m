@@ -1,5 +1,22 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#ifndef PROOF
+#import <ServiceManagement/ServiceManagement.h>
+
+int login_item(int action) {
+    @autoreleasepool {
+        SMAppService *service = SMAppService.mainAppService;
+        if (action == 1 && service.status == SMAppServiceStatusNotRegistered &&
+            ![service registerAndReturnError:nil]) return -1;
+        if (action == 2 && service.status != SMAppServiceStatusNotRegistered &&
+            ![service unregisterAndReturnError:nil]) return -1;
+        if (action == 3) dispatch_async(dispatch_get_main_queue(), ^{
+            [SMAppService openSystemSettingsLoginItems];
+        });
+        return (int)service.status;
+    }
+}
+#endif
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>

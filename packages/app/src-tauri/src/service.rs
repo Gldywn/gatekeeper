@@ -1,4 +1,5 @@
 mod access;
+mod lifecycle;
 mod process;
 mod review;
 
@@ -35,6 +36,8 @@ struct Registration {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Registry {
+    #[serde(default)]
+    disabled: bool,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     registrations: BTreeMap<String, Registration>,
@@ -48,6 +51,7 @@ impl Default for Registry {
         let mut seed = [0; 32];
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
+            disabled: false,
             seed,
             public: None,
             registrations: BTreeMap::new(),
@@ -77,6 +81,9 @@ pub struct Host {
     pending: Option<Pending>,
     retry: Instant,
     stopped: bool,
+    busy: bool,
+    failed: bool,
+    login: lifecycle::Login,
     access: access::Access,
     reviews: review::Reviews,
 }
@@ -120,11 +127,6 @@ impl Host {
             return Err(());
         }
         private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
-        let path = sockets.join("access.sock");
-        stale(&path)?;
-        let listener = UnixListener::bind(&path).map_err(|_| ())?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
-        listener.set_nonblocking(true).map_err(|_| ())?;
         let mut host = Self {
             probes: Arc::default(),
             service: None,
@@ -132,23 +134,46 @@ impl Host {
             profiles,
             root,
             sockets,
-            listener: Some(listener),
+            listener: None,
             entry,
             relay,
             pending: None,
             retry: Instant::now(),
             stopped: false,
+            busy: false,
+            failed: false,
+            login: Default::default(),
             access: access::Access::default(),
             reviews: Default::default(),
         };
-        host.restart()?;
+        if !host.profiles.registry().disabled {
+            let _ = host.restart();
+        }
         Ok(host)
     }
 
     fn restart(&mut self) -> Result<(), ()> {
+        self.busy = false;
+        self.failed = self.start_child().is_err();
+        if self.failed {
+            self.service.take();
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn start_child(&mut self) -> Result<(), ()> {
         self.reviews.reset();
         self.service.take();
         self.access.reset();
+        if self.listener.is_none() {
+            let path = self.sockets.join("access.sock");
+            stale(&path)?;
+            let listener = UnixListener::bind(&path).map_err(|_| ())?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
+            listener.set_nonblocking(true).map_err(|_| ())?;
+            self.listener = Some(listener);
+        }
         stale(&self.sockets.join("relay.sock"))?;
         let owner = self.launch.start_child();
         let mut process = Process::spawn(
@@ -157,6 +182,7 @@ impl Host {
             &self.sockets,
             owner,
             &self.profiles,
+            &mut self.busy,
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
@@ -176,7 +202,8 @@ impl Host {
             }
         }
         self.service = Some(process);
-        self.reconcile()
+        self.reconcile()?;
+        self.login.enable()
     }
 
     fn service(&mut self) -> Result<&mut Process, ()> {
@@ -207,11 +234,15 @@ impl Host {
                 {
                     state.pending = None;
                 }
-                if state.retry > Instant::now() {
+                if state.profiles.registry().disabled
+                    || state.failed
+                    || state.retry > Instant::now()
+                {
                     continue;
                 }
                 if state.tick().is_err() {
                     state.reviews.reset();
+                    state.access.reset();
                     state.service.take();
                     state.retry = Instant::now() + Duration::from_secs(2);
                 }
@@ -419,6 +450,24 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if body == &json!({"action":"service"}) {
+            return Ok(Response::Done(self.status()));
+        }
+        if let Some(action) = body["operation"].as_str()
+            && body == &json!({"action":"serviceAction","operation":action})
+        {
+            return self.change_service(action).map(Response::Done);
+        }
+        if self.service.is_none() {
+            if body == &json!({"action":"accesses"}) {
+                return Ok(Response::Done(
+                    json!({"agents":[],"ready":[],"lost":[],"reviews":[]}),
+                ));
+            }
+            if body["action"] == "setup" {
+                return Err(());
+            }
+        }
         if matches!(body["action"].as_str(), Some("review" | "history" | "rows")) {
             return self.review_command(body).map(Response::Done);
         }

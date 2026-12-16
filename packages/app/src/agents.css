@@ -208,6 +208,64 @@ button.lined:enabled:hover {
 .flowbody p {
   margin: 0;
 }
+.servicebox .flowbody {
+  gap: 11px;
+}
+.servicebox .lined {
+  padding: 10px 12px;
+}
+.servicebox .lined > div {
+  flex: 1;
+}
+.servicebox .lined > svg {
+  width: 21px;
+  height: 21px;
+  margin: 0;
+}
+.servicebox .lined > div small {
+  display: block;
+  margin-top: 3px;
+}
+.servicebox .good {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--ok);
+}
+.servicebox .good svg {
+  width: 13px;
+  height: 13px;
+}
+.servicebox .risk {
+  color: var(--amber);
+}
+.servicebox .lined .control {
+  background: var(--edge);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 12px;
+  text-wrap: wrap;
+}
+.servicebox .warning {
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.servicebox .tabs button {
+  min-height: 33px;
+}
+.servicebox footer .plain.danger:first-child {
+  color: var(--text);
+}
+.servicebox footer .plain.done {
+  margin-left: auto;
+  color: var(--muted);
+}
+@media (max-width: 720px) {
+  .servicebox .lined {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+}
 .identity {
   border-bottom: 1px solid var(--edge);
   padding-bottom: 12px;

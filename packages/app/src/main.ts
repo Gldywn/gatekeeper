@@ -13,6 +13,7 @@ import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
+import { service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { setup } from "./setup";
 
@@ -108,24 +109,32 @@ function mount(version: string, profiles: Profile[]) {
       `<button class="plain setup-link" type="button" ${selected ? "" : "disabled"}>${botIcon}Agent setup</button>`,
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
-    opener.onclick = () => {
-      const current = profiles.find((p) => p.profileId === selected);
-      if (!current && !roster.agents.length) return;
-      opener.remove();
-      active?.destroy();
-      active = undefined;
-      const back = () => {
-        showQueue(false);
-        title.querySelector<HTMLElement>(".setup-link")?.focus();
-      };
-      const connect = () => current && setup(main, current, back);
-      if (roster.agents.length) accesses(main, profiles, connect, back);
-      else connect();
+    opener.onclick = async () => {
+      const { state } = await serviceStatus();
+      if (opener.isConnected) showSettings(state !== "running");
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
+  }
+  function showSettings(first = true) {
+    if (document.querySelector("dialog[open], [inert], .flow, .profile")) return;
+    const current = profiles.find((p) => p.profileId === selected);
+    title.querySelector(".setup-link")?.remove();
+    active?.destroy();
+    active = undefined;
+    const back = () => {
+      if (!profiles.length) return showConnection(true);
+      showQueue(false);
+      title.querySelector<HTMLElement>(".setup-link")?.focus();
+    };
+    const connect = () => current && setup(main, current, back);
+    const agents = () => accesses(main, profiles, connect, back, settings);
+    const settings = () => service(main, version, agents, back);
+    if (first) settings();
+    else if (roster.agents.length) agents();
+    else connect();
   }
   function edit(profile?: Profile) {
     active?.destroy();
@@ -151,7 +160,14 @@ function mount(version: string, profiles: Profile[]) {
   }
   if (profiles.length) showQueue(false);
   else showConnection();
+  void serviceStatus().then(({ state }) => {
+    if (state !== "running" && state !== "stopped") showSettings();
+  });
   document.addEventListener("keydown", (event) => {
+    if (event.metaKey && event.key === ",") {
+      event.preventDefault();
+      return showSettings();
+    }
     if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
     if (prefs) return prefs.click();

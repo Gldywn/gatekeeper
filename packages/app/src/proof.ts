@@ -40,7 +40,7 @@ export async function captureLoader(region = document.body) {
   }
 }
 
-async function proveRead() {
+async function proveRead(mode: unknown) {
   const invoke = (action: string, sample?: string) =>
     window.__TAURI__.core.invoke("shell", { action, sample });
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -62,6 +62,58 @@ async function proveRead() {
   };
   let check = "read";
   try {
+    if (mode === "life") {
+      check = "lifecycle";
+      const click = async (selector: string) => {
+        await focus();
+        (await wait(selector)).click();
+      };
+      const settings = () =>
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true }));
+      const snap = async (name: string, selector: string) => {
+        await wait(selector);
+        await focus();
+        await sleep(350);
+        await focus();
+        await invoke(`capture${name}`);
+      };
+      const agree = 'dialog[open] [value="yes"]';
+      await invoke("captureSample", "read");
+      await click(".ix-row.pend");
+      await click("[data-approve]:enabled");
+      await wait(".run-clock");
+      await sleep(350);
+      settings();
+      await click('[data-state="running"] .control');
+      await click(agree);
+      await snap("48", "dialog[open] button:only-child");
+      if (!document.querySelector("dialog h2")?.textContent?.includes("Billing")) throw Error();
+      await click(agree);
+      await click("main:not([inert]) .done");
+      await wait(".ix-row.done");
+      await invoke("captureSample", "verify");
+      settings();
+      await snap("42", '[data-state="running"]');
+      await click(".control");
+      await snap("47", agree);
+      await click(agree);
+      await wait('main:not([inert]) [data-state="running"]');
+      await invoke("captureSample", "close");
+      await invoke("captureSample", "permission");
+      await snap("06", '[data-state="permission"]');
+      await invoke("captureSample", "enabled");
+      await wait('[data-state="running"]');
+      await invoke("captureSample", "busy");
+      await snap("46", '[data-state="busy"]');
+      await click(".control");
+      await click('[data-state="running"] .danger');
+      await snap("49", agree);
+      await click(agree);
+      await snap("44", '[data-state="stopped"]');
+      await click(".control");
+      await wait('[data-state="running"]');
+      return await invoke("captureSample", "finish");
+    }
     const multi = !!document.querySelector(".cell:nth-child(2)");
     if (multi) {
       await focus();
@@ -217,7 +269,8 @@ async function proveRead() {
 
 export async function prove() {
   const { invoke } = window.__TAURI__.core;
-  if (await invoke("shell", { action: "captureRead" })) return proveRead();
+  const scenario = await invoke("shell", { action: "captureRead" });
+  if (scenario) return proveRead(scenario);
   if ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
     throw Error("geometry");
   if (

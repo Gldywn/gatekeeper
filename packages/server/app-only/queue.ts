@@ -72,7 +72,26 @@ export function migrateTargets({ db }: StoreContext) {
 
 const unavailable = { reason: "Database unavailable." };
 
-type Retirement = "withdraw" | "decline" | "revoke" | "reconcile";
+type Retirement = "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
+
+export function drain(ctx: StoreContext) {
+  // Revocation or a profile edit may already have removed the grant while a read finishes.
+  const active = ctx.db
+    .prepare(`SELECT t.target AS running FROM requests r
+    LEFT JOIN request_targets t ON t.request_id=r.id WHERE r.state='executing' LIMIT 1`)
+    .get() as { running: string | null } | undefined;
+  if (active) {
+    if (!active.running) throw Error();
+    return active;
+  }
+  const waiting = ctx.db
+    .prepare("SELECT id,state FROM requests WHERE state IN ('pending','leased')")
+    .all() as { id: string; state: string }[];
+  for (const row of waiting) reject(ctx, row.id, row.state, "restart");
+  ctx.db.exec("DELETE FROM grants WHERE NOT allowed; DELETE FROM metadata");
+  notifyDecision(ctx);
+  return { drained: true };
+}
 
 function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirement | "unmatched") {
   const change = ctx.db

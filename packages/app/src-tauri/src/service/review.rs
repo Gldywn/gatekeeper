@@ -82,6 +82,13 @@ struct Card {
 }
 
 impl Reviews {
+    pub(super) fn running(&self) -> Option<Uuid> {
+        self.cards
+            .values()
+            .find(|c| c.result.is_some())
+            .map(|c| c.profile)
+    }
+
     pub fn reset(&mut self) {
         self.cards.clear();
         self.executor = Executor::default();

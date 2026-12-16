@@ -1,5 +1,16 @@
 import { expect, it } from "vitest";
 import { type Agent, activeSessions, detail, list } from "./access";
+import { serviceSheet } from "./service";
+
+it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
+  expect(serviceSheet("permission", "1")).toContain("Open System Settings");
+  expect(serviceSheet("permission", "1")).not.toContain("Disable");
+  expect(serviceSheet("busy", "1")).toContain("The queue is busy.");
+  expect(serviceSheet("unavailable", "1")).not.toContain("port");
+  expect(serviceSheet("unavailable", "1")).toContain("Try again");
+  expect(serviceSheet("stopped", "1")).toContain("Stopped");
+  expect(serviceSheet("running", "<script>")).not.toContain("<script>");
+});
 
 const agent: Agent = {
   id: "a",

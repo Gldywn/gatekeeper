@@ -4,9 +4,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 17] = [
+const OPERATIONS: [&str; 18] = [
     "attach",
     "heartbeat",
+    "drain",
     "setProfiles",
     "grants",
     "decide",
@@ -36,6 +37,12 @@ pub(super) struct Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Process {
+    fn stop(&mut self) -> Option<i32> {
         let _ = self.control.get_ref().shutdown(std::net::Shutdown::Both);
         let until = Instant::now() + Duration::from_secs(2);
         while self.child.try_wait().ok() == Some(None) && Instant::now() < until {
@@ -44,7 +51,7 @@ impl Drop for Process {
         if self.child.try_wait().ok() == Some(None) {
             let _ = self.child.kill();
         }
-        let _ = self.child.wait();
+        self.child.wait().ok()?.code()
     }
 }
 
@@ -59,6 +66,7 @@ impl Process {
         sockets: &Path,
         owner: Owner,
         profiles: &Profiles,
+        busy: &mut bool,
     ) -> Result<Self, ()> {
         let (control, side) = UnixStream::pair().map_err(|_| ())?;
         control
@@ -96,8 +104,13 @@ impl Process {
             heartbeat: Instant::now(),
             deadline: 0,
         };
-        let ready = service.exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
-            "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))?;
+        let Ok(ready) = service
+            .exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
+            "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))
+        else {
+            *busy = service.stop() == Some(75);
+            return Err(());
+        };
         if ready["protocol"] != 1
             || ready["pid"] != service.child.id()
             || ready["launch"] != json!(owner)

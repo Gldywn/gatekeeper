@@ -118,7 +118,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         return Ok(String::new());
     }
     if body == &serde_json::json!({"action":"captureRead"}) {
-        return Ok(if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+        return Ok(if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
+            "life"
+        } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
             "review"
         } else {
             ""
@@ -130,7 +132,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
         | "draft" | "start" | "move" | "reject" | "history" | "export" | "settings"
-        | "targets" | "switch" | "sentinels" | "billing"),
+        | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -142,7 +144,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
         | "verify" | "queue" | "decisions" | "exports" | "finish" | "targets"
-        | "sentinels"),
+        | "sentinels" | "permission" | "enabled" | "busy"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -194,7 +196,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
         | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
-        | "Billing" | "Issue"),
+        | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -274,6 +276,15 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     use std::os::fd::AsRawFd;
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
+    if matches!(client, "permission" | "enabled" | "busy") {
+        let state = window.state::<super::Arc<super::Mutex<super::Host>>>();
+        let mut host = state.lock().map_err(|_| ())?;
+        if client == "busy" {
+            return host.check_busy();
+        }
+        host.exercise_login(if client == "permission" { 2 } else { 1 });
+        return Ok(());
+    }
     if client == "exports" {
         let result = run.root.join(format!("result-{}", std::process::id()));
         let csv = std::fs::read_to_string(result.with_extension("csv")).map_err(|_| ())?;
@@ -448,7 +459,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             5,
             json!({"name":"get_query_result","arguments":{"request_id":poll["results"][0]["requestId"]}}),
         )?;
-        if result["terminal"]["rows"] != json!([["1"]]) || result["terminal"]["rowCount"] != 1 {
+        if result["terminal"]["rows"][0][0] != "1" || result["terminal"]["rowCount"] != 1 {
             return Err(());
         }
         println!("verified one approved read through relay");
@@ -514,7 +525,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             call(
                 3,
                 "tools/call",
-                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":"SELECT 1","intent":"Test the connection"}}),
+                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":if env::var_os("GATEKEEPER_TEST_LIFE").is_some(){"SELECT 1, pg_sleep(6)"}else{"SELECT 1"},"intent":"Test the connection"}}),
             )?;
         }
         Ok(())

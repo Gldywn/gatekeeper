@@ -159,7 +159,7 @@
   margin-top: 1px;
   font-size: 12px;
 }
-.profile .warning {
+:is(.profile, .servicebox) .warning {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -172,7 +172,7 @@
   color: var(--amber);
   overflow-wrap: anywhere;
 }
-.profile .warning.failure {
+:is(.profile, .servicebox) .warning.failure {
   background: color-mix(in oklch, var(--danger) 8%, var(--ground));
   color: var(--danger);
 }
@@ -180,7 +180,7 @@
   padding: 4px;
   color: var(--text);
 }
-.profile :is(.warning, .testresult) svg {
+:is(.profile, .servicebox) :is(.warning, .testresult) svg {
   width: 16px;
   height: 16px;
   flex: none;
