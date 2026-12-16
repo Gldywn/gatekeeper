@@ -127,3 +127,133 @@
     gap: 5px;
   }
 }
+
+.flow:has(footer) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.flow footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.flow footer .plain:first-child {
+  margin: 0;
+  color: var(--text);
+}
+.flow .danger,
+.flow footer .plain.danger {
+  color: var(--danger);
+}
+.bunch,
+.grantrow {
+  border-radius: 8px;
+  border: 1px solid var(--edge-strong);
+  background: var(--sunken);
+  overflow: hidden;
+}
+.lined {
+  padding: 9px 13px;
+  gap: 11px;
+  font: 13px / 1.35 var(--font-ui);
+  text-align: left;
+}
+button.lined {
+  width: 100%;
+  background: none;
+  color: inherit;
+  border: 0;
+  padding-block: 12px;
+}
+button.lined:enabled:hover {
+  background: var(--hi);
+}
+.lined + .lined {
+  border-top: 1px solid var(--edge);
+}
+.lined > div,
+.identity b,
+.lined b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lined b {
+  font-weight: 570;
+}
+.lined > svg,
+.lined small,
+.identity small {
+  margin-left: auto;
+  flex: none;
+}
+.lined > svg,
+.context > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.lined code,
+.lined small,
+.identity small,
+.client-version,
+.flowbody p {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.lined code {
+  display: block;
+  margin-top: 3px;
+}
+.flowbody p {
+  margin: 0;
+}
+.identity {
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 12px;
+}
+.access .flowbody {
+  gap: 12px;
+}
+.flow .harness-badge {
+  flex: none;
+}
+.flow .tabs button:focus-visible,
+.lined:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.context .plain {
+  color: var(--amber);
+  margin-left: auto;
+}
+.context > svg {
+  color: var(--amber);
+}
+.gk > .context {
+  grid-area: context;
+}
+.gk:has(> .context) {
+  grid-template-areas: "context" "top" "inbox" "status";
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.agent-group {
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+}
+.gk .agents-empty[hidden],
+.gk .pane-empty-host[hidden] {
+  display: none;
+}

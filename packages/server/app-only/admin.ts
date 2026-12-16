@@ -37,6 +37,7 @@ const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("claim"), ...destination }).strict(),
   z.object({ command: z.literal("register"), channel: z.enum(["https", "relay"]) }).strict(),
   z.object({ command: z.literal("list") }).strict(),
+  z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("renew"), registrationId }).strict(),
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
   z.object({ command: z.literal("setIdentity"), cert: z.string(), key: z.string() }).strict(),
@@ -134,6 +135,19 @@ export async function serveAdmin(
         return accesses.register(input.channel);
       case "list":
         return { accesses: accesses.list() };
+      case "roster": {
+        const rows = ctx.db
+          .prepare(`SELECT session_id,substr(harness_version,1,80) AS version,substr(session_label,1,200) AS label,
+          COALESCE(last_active,created_at) AS active, last_seen AS seen FROM sessions WHERE left_at IS NULL
+          AND COALESCE(last_active,created_at)>=? ORDER BY created_at`)
+          .all(ctx.now() - ctx.rosterIdleTtl) as { session_id: string }[];
+        return {
+          sessions: rows.flatMap(({ session_id, ...row }) => {
+            const registrationId = sessions.registrationFor(session_id);
+            return registrationId ? [{ registrationId, ...row }] : [];
+          }),
+        };
+      }
       case "renew": {
         const secret = accesses.renew(input.registrationId);
         return secret ? { secret } : null;

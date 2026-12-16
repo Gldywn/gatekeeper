@@ -53,7 +53,9 @@ available work area and actual window bounds.
 It verifies IPC, script blocking, the PostgreSQL parser, a result grid and
 the sidebar overlay. It saves WKWebView snapshots in the test directory
 and exits. The profile forms use private test storage and simulated connection
-outcomes. They never access Keychain or a database. At 1200 × 800 the test
+outcomes. They never access Keychain or a database. Synthetic clients exercise
+the bundled relay and local service. Only the debug proof build captures and
+answers its own AppKit alerts. At 1200 × 800 the test
 also holds startup open, samples the loading animation every 50 ms for a
 full cycle and captures the indicator over the panel. Reduced motion gives
 one still per indicator. Keep the pointer outside the sidebar and the window

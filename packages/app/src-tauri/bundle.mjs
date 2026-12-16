@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -48,4 +48,12 @@ await build({
     },
   },
 });
+const plugin = createRequire(resolve("../../plugin/package.json"));
+for (const name of ["codex", "claude-code", "opencode"]) {
+  const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
+  writeFileSync(
+    `target/native/${name}.svg`,
+    module.svg.replace(/ style="[^"]*"/g, "").replace("<svg ", '<svg width="64" height="64" '),
+  );
+}
 process.stdout.write(process.execPath);

@@ -1,3 +1,4 @@
+mod access;
 mod process;
 
 use crate::launch::{Launch, Owner, private};
@@ -71,6 +72,7 @@ pub struct Host {
     pending: Option<Pending>,
     retry: Instant,
     stopped: bool,
+    access: access::Access,
 }
 
 fn stale(path: &Path) -> Result<(), ()> {
@@ -129,6 +131,7 @@ impl Host {
             pending: None,
             retry: Instant::now(),
             stopped: false,
+            access: access::Access::default(),
         };
         host.restart()?;
         Ok(host)
@@ -136,6 +139,7 @@ impl Host {
 
     fn restart(&mut self) -> Result<(), ()> {
         self.service.take();
+        self.access.reset();
         stale(&self.sockets.join("relay.sock"))?;
         let owner = self.launch.start_child();
         let mut process = Process::spawn(
@@ -216,7 +220,7 @@ impl Host {
         if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.accept() {
             let _ = self.provision(stream);
         }
-        Ok(())
+        self.refresh()
     }
 
     pub fn shutdown(&mut self) {
@@ -370,14 +374,45 @@ impl Host {
         stream.write_all(&bytes).map_err(|_| ())
     }
 
+    #[cfg(feature = "proof")]
+    pub fn sample(&mut self, client: &str) -> Result<std::process::Child, ()> {
+        use std::process::{Command, Stdio};
+        let reference = match self
+            .profiles
+            .registry()
+            .registrations
+            .iter()
+            .find(|(_, r)| r.client == client)
+        {
+            Some((reference, _)) => reference.clone(),
+            None => self.setup(client)?["reference"]
+                .as_str()
+                .ok_or(())?
+                .to_owned(),
+        };
+        Command::new(&self.relay)
+            .env_clear()
+            .current_dir(&self.root)
+            .args(["--access", &reference])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| ())
+    }
+
     pub fn handle(&mut self, body: &Value) -> Result<Value, ()> {
         if let Some(client) = body["client"].as_str()
             && body == &json!({"action":"setup","client":client})
         {
             return self.setup(client);
         }
+        if let Some(result) = self.access_command(body) {
+            return result;
+        }
         let reply = self.profiles.handle(body, postgres::test)?;
         if reply.get("profiles").is_some() {
+            self.access.reset();
             let targets = self.profiles.targets();
             if let Some(process) = self.service.as_mut()
                 && process

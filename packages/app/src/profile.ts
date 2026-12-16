@@ -95,12 +95,12 @@ export function testResult(role: string | null) {
     ${role ? `<dl><dt>Role</dt><dd>${escapeName(role)}</dd></dl>` : ""}</section>`;
 }
 
-function confirmChange(heading: string, body: string, action: string, cancel = "Cancel") {
+export function confirmChange(heading: string, body: string, action: string, cancel = "Cancel") {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
   dialog.setAttribute("aria-labelledby", "question");
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
-    <p>${escapeName(body)}</p><form method="dialog"><button autofocus>${cancel}</button><button value="yes" class="${cancel === "Cancel" ? "danger" : "risk"}">${action}</button></form>`;
+    ${body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog"><button autofocus>${cancel}</button><button value="yes" class="${cancel === "Cancel" ? "danger" : "risk"}">${action}</button></form>`;
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {
     dialog.onclose = () => {

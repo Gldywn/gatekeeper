@@ -50,7 +50,18 @@ fn main() {
         let object = out.join("peer.o");
         assert!(
             Command::new("xcrun")
-                .args(["clang", "-fobjc-arc", "-c", "peer.m", "-o"])
+                .args([
+                    "clang",
+                    "-fobjc-arc",
+                    if cfg!(feature = "proof") {
+                        "-DPROOF"
+                    } else {
+                        "-UPROOF"
+                    },
+                    "-c",
+                    "peer.m",
+                    "-o"
+                ])
                 .arg(&object)
                 .status()
                 .unwrap()

@@ -39,3 +39,35 @@ bool relay_peer(int fd, const char *path) {
         return valid;
     }
 }
+
+#import <AppKit/AppKit.h>
+
+bool ask_access(const char *question, const void *svg, size_t length, const char *capture) {
+    __block bool allowed = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSAlert *alert = [[NSAlert alloc] init];
+        NSData *bytes = [NSData dataWithBytes:svg length:length];
+        NSImage *icon = [[NSImage alloc] initWithData:bytes];
+        if (icon) {
+            icon.template = YES;
+            alert.icon = icon;
+        }
+        alert.messageText = [NSString stringWithUTF8String:question];
+        NSButton *decline = [alert addButtonWithTitle:@"Decline"];
+        [alert addButtonWithTitle:@"Allow"];
+        decline.keyEquivalent = @"\e";
+        #ifdef PROOF
+        NSString *file = [NSString stringWithUTF8String:capture];
+        NSTimer *timer = [NSTimer timerWithTimeInterval:0.4 repeats:NO block:^(NSTimer *sender) {
+            NSView *view = alert.window.contentView;
+            NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+            [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
+            [[NSFileManager defaultManager] createFileAtPath:file contents:image.TIFFRepresentation attributes:@{NSFilePosixPermissions:@0600}];
+            [alert.buttons.lastObject performClick:sender];
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+        #endif
+        allowed = [alert runModal] == NSAlertSecondButtonReturn;
+    });
+    return allowed;
+}

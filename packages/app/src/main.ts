@@ -3,6 +3,7 @@ import "./style.css";
 import "./profile.css";
 import "./agents.css";
 import { botIcon } from "../../plugin/src/icons";
+import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
 import { type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
@@ -21,6 +22,23 @@ function mount(version: string, profiles: Profile[]) {
   const main = document.querySelector("main")!;
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
+  let roster: Roster = { agents: [], lost: [] };
+  function renderPresence() {
+    const p = profiles.find((p) => p.profileId === selected);
+    if (p) presence(main, roster, p, () => edit(p));
+  }
+  let pending = false;
+  async function refresh() {
+    if (pending || !main.querySelector(".gk") || !selected) return;
+    pending = true;
+    try {
+      roster = (await window.__TAURI__.core.invoke("shell", { action: "accesses" })) as Roster;
+      renderPresence();
+    } finally {
+      pending = false;
+    }
+  }
+  setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
@@ -41,6 +59,7 @@ function mount(version: string, profiles: Profile[]) {
         return () => {
           panel.innerHTML = content;
           selected = profile.profileId;
+          renderPresence();
           list.querySelector("[aria-current]")?.removeAttribute("aria-current");
           button.setAttribute("aria-current", "true");
         };
@@ -55,11 +74,15 @@ function mount(version: string, profiles: Profile[]) {
       const active = profiles.find((p) => p.profileId === selected);
       if (!active) return;
       opener.remove();
-      setup(main, active, () => {
+      const back = () => {
         showQueue(false);
         title.querySelector<HTMLElement>(".setup-link")?.focus();
-      });
+      };
+      const connect = () => setup(main, active, back);
+      if (roster.agents.length) accesses(main, profiles, connect, back);
+      else connect();
     };
+    renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();

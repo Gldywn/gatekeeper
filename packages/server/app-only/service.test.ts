@@ -397,6 +397,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       [a, a, b].map((access) => connect(app, access.secret)),
     );
     for (const { client } of [first, second, other]) await client.callTool(label);
+    const roster = await app.send({ command: "roster" });
+    expect(
+      roster.sessions.map((session: { registrationId: string }) => session.registrationId),
+    ).toEqual([a.registrationId, a.registrationId, b.registrationId]);
+    expect(JSON.stringify(roster)).not.toContain(a.secret);
     const tickets = await Promise.all(
       [first, second, other].map(({ client }) => call(client, propose, proposal)),
     );

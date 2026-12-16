@@ -97,9 +97,14 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `attach` | `profiles`, `operations` | `owner`, `ownerLease`, `operations`, `deadline` (epoch ms) |
 | `heartbeat` | None | `deadline` |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
+| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `claim` | `profileId`, `destinationRevision` | `requestId`, `leaseId`, `leaseExpiresAt`, `generation` or `null` |
+
+Roster entries come from a live session's authenticated registration. Version
+and label are display data. A closed or idle session disappears without
+changing the grant or any outstanding request.
 
 Poll `grants` for permission prompts and profiles to open. Read up to 256 grants
 at a time. Pass `next` as `after` until omitted.

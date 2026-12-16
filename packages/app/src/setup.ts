@@ -46,8 +46,8 @@ export function instructions(client: Client, { reference, relay }: Link, name: s
   return [prompt, settings, skill, test];
 }
 
-export function heading(name: string) {
-  return `<div class="panel-head"><span class="panel-head-ico">${botIcon}</span><span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
+export function heading(name: string, icon = botIcon) {
+  return `<div class="panel-head"><span class="panel-head-ico">${icon}</span><span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
 }
 
 export function setup(main: HTMLElement, profile: Profile, close: () => void) {

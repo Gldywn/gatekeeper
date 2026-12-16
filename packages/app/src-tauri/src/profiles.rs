@@ -257,6 +257,14 @@ impl Profiles {
         Ok(view)
     }
 
+    pub(crate) fn current(&self, id: Uuid, revision: Uuid) -> Option<&Connection> {
+        self.directory
+            .profiles
+            .get(&id)
+            .filter(|p| p.destination_revision == revision)
+            .map(|p| &p.connection)
+    }
+
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
             "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name
