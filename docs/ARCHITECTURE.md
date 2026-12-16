@@ -29,6 +29,24 @@ Each agent starts its own MCP server from npm and talks to it over stdio. The pr
 share a SQLite queue. One holds the loopback HTTP broker port and another can take over
 when it exits. The Beekeeper plugin pairs by code.
 
+## Mac app (unpublished)
+
+`packages/app` builds a static interface with Vite. Its Mac build embeds the files in
+one local Tauri window. The window cannot navigate away, open another window or
+download files. It has no database, filesystem or service commands. On first launch
+it shows Add connection. Connection setup remains disabled.
+
+The native host takes an exclusive lock on its own application data directory.
+It requires owner-only permissions and no extended ACL on that directory and the
+installation UUID. A second launch exits. Invalid state stops startup without
+replacing the identity. Each launch has its own nonce. `Launch::start_child`
+rotates the child generation, invalidating earlier owners. The app does not yet
+start the service or connect to a running broker.
+
+From `packages/app`, run `pnpm exec tauri build --bundles app -- --locked` on macOS
+to build the app. The ordinary workspace build produces only web assets for this
+package. Run `cargo test --locked --offline` in `src-tauri` after the build.
+
 ## Shared service transports (standalone app only)
 
 The shared MCP service, its HTTPS listener, native relay and per-client registrations
