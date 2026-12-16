@@ -14,60 +14,17 @@ pub fn test(conn: Connection) -> Result<String, ()> {
     Ok("report_reader".into())
 }
 
+pub mod read;
+
 #[cfg(not(feature = "proof"))]
 pub fn test(conn: Connection) -> Result<String, ()> {
-    use std::{
-        fs,
-        os::unix::fs::DirBuilderExt,
-        process::{Command, Stdio},
-        time::{Duration, Instant},
-    };
-    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|_| ())?;
-    let result = (|| {
-        let mut child = Command::new(std::env::current_exe().map_err(|_| ())?)
-            .arg("--test-connection")
-            .env_clear()
-            .env("OPENSSL_CONF", "/dev/null")
-            .current_dir(&dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| ())?;
-        let started = Instant::now();
-        let result = (|| {
-            serde_json::to_writer(child.stdin.take().ok_or(())?, &conn).map_err(|_| ())?;
-            while started.elapsed() < Duration::from_secs(12) {
-                if let Some(status) = child.try_wait().map_err(|_| ())? {
-                    if !status.success() {
-                        return Err(());
-                    }
-                    return serde_json::from_reader(child.stdout.take().ok_or(())?.take(4096))
-                        .map_err(|_| ());
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            Err(())
-        })();
-        if result.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        result
-    })();
-    let _ = fs::remove_file(dir.join("roots.pem"));
-    let _ = fs::remove_dir(dir);
-    result
+    crate::executor::probe(conn)
 }
 
 pub fn probe() -> Result<(), ()> {
     let conn: Connection =
         serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
-    let (mut client, role) = Client::connect(&conn, 5000)?;
+    let (mut client, role) = Client::connect(&conn, 5000).map_err(|_| ())?;
     client.command("ROLLBACK")?;
     drop(client);
     serde_json::to_writer(io::stdout(), &role).map_err(|_| ())
@@ -87,11 +44,41 @@ impl Drop for Rows {
     }
 }
 
+fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
+    let ms = until
+        .saturating_duration_since(std::time::Instant::now())
+        .as_millis();
+    let mut poll = libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    };
+    if fd < 0 || ms == 0 || unsafe { libc::poll(&mut poll, 1, ms as i32) } <= 0 {
+        return Err(());
+    }
+    Ok(())
+}
+
+struct ConnectError(Option<String>);
+impl From<()> for ConnectError {
+    fn from(_: ()) -> Self {
+        Self(None)
+    }
+}
+
+fn sqlstate(code: &str) -> Option<String> {
+    (code.len() == 5
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+    .then(|| code.to_string())
+}
+
 impl Client {
-    fn connect(config: &Connection, timeout: u32) -> Result<(Self, String), ()> {
+    fn connect(config: &Connection, timeout: u32) -> Result<(Self, String), ConnectError> {
         let fields = &config.fields;
         if !fields.valid() {
-            return Err(());
+            return Err(().into());
         }
         let tls = match fields.tls {
             Tls::Disable => "disable",
@@ -146,13 +133,37 @@ impl Client {
         keys.push(ptr::null());
         values.push(ptr::null());
         // Both pointer arrays are null-terminated and their backing strings outlive the call.
-        let mut client = unsafe { Self(pq::PQconnectdbParams(keys.as_ptr(), values.as_ptr(), 0)) };
-        if client.0.is_null()
-            || unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
+        let mut client =
+            unsafe { Self(pq::PQconnectStartParams(keys.as_ptr(), values.as_ptr(), 0)) };
+        if client.0.is_null() {
+            return Err(().into());
+        }
+        // Startup errors have no PGresult. Request severity and SQLSTATE only.
+        unsafe { pq::PQsetErrorVerbosity(client.0, pq::PGVerbosity::PQERRORS_SQLSTATE) };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            use pq::PostgresPollingStatusType::*;
+            let events = match unsafe { pq::PQconnectPoll(client.0) } {
+                PGRES_POLLING_OK => break,
+                PGRES_POLLING_READING => libc::POLLIN,
+                PGRES_POLLING_WRITING => libc::POLLOUT,
+                _ => {
+                    let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
+                    return Err(ConnectError(
+                        msg.to_str()
+                            .ok()
+                            .and_then(|s| s.trim_end().rsplit_once(":  "))
+                            .and_then(|(_, code)| sqlstate(code)),
+                    ));
+                }
+            };
+            wait(unsafe { pq::PQsocket(client.0) }, events, until)?;
+        }
+        if unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
             || (unsafe { pq::PQsslInUse(client.0) } != 0) != (fields.tls == Tls::VerifyFull)
             || !client.utf8()
         {
-            return Err(());
+            return Err(().into());
         }
         client.command("BEGIN TRANSACTION READ ONLY")?;
         client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
@@ -168,7 +179,7 @@ impl Client {
                 || pq::PQnfields(rows.0) != 1
                 || pq::PQgetisnull(rows.0, 0, 0) != 0
             {
-                return Err(());
+                return Err(().into());
             }
             CStr::from_ptr(pq::PQgetvalue(rows.0, 0, 0))
                 .to_str()
@@ -181,7 +192,7 @@ impl Client {
             &fields.role
         };
         if &actual != expected {
-            return Err(());
+            return Err(().into());
         }
         Ok((client, actual))
     }

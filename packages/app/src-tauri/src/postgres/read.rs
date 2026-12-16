@@ -1,0 +1,186 @@
+use super::*;
+use crate::executor::{Job, failure, now};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+#[derive(Serialize)]
+struct Field {
+    name: String,
+    #[serde(rename = "typeOid")]
+    type_oid: u32,
+}
+
+#[derive(Default, Serialize)]
+struct ResultSet {
+    fields: Vec<Field>,
+    rows: Vec<Vec<Option<String>>>,
+    truncated: bool,
+}
+
+impl ResultSet {
+    fn describe(&mut self, result: &Rows) -> Result<(), ()> {
+        let count = unsafe { pq::PQnfields(result.0) };
+        if !(0..=1664).contains(&count) {
+            return Err(());
+        }
+        if !self.fields.is_empty() {
+            return (self.fields.len() == count as usize)
+                .then_some(())
+                .ok_or(());
+        }
+        for index in 0..count {
+            let ptr = unsafe { pq::PQfname(result.0, index) };
+            if ptr.is_null() {
+                return Err(());
+            }
+            let name = unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|_| ())?;
+            if name.len() > 1024 {
+                return Err(());
+            }
+            self.fields.push(Field {
+                name: name.to_owned(),
+                type_oid: unsafe { pq::PQftype(result.0, index) },
+            });
+        }
+        Ok(())
+    }
+
+    fn keep(&mut self, result: &Rows, remaining: &mut usize, limit: usize) -> Result<bool, ()> {
+        if self.rows.len() == limit {
+            return Ok(false);
+        }
+        if unsafe { pq::PQntuples(result.0) } != 1 {
+            return Err(());
+        }
+        let mut row = Vec::with_capacity(self.fields.len());
+        for index in 0..self.fields.len() as i32 {
+            if unsafe { pq::PQgetisnull(result.0, 0, index) } != 0 {
+                row.push(None);
+                continue;
+            }
+            let size = unsafe { pq::PQgetlength(result.0, 0, index) } as usize;
+            if size > *remaining {
+                return Ok(false);
+            }
+            *remaining -= size;
+            // libpq owns this text until the current single-row result is cleared.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(pq::PQgetvalue(result.0, 0, index).cast::<u8>(), size)
+            };
+            row.push(Some(std::str::from_utf8(bytes).map_err(|_| ())?.to_owned()));
+        }
+        self.rows.push(row);
+        Ok(true)
+    }
+}
+
+pub fn child() -> Result<(), ()> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    io::stdin()
+        .lock()
+        .take(4 * 1024 * 1024)
+        .read_line(&mut line)
+        .map_err(|_| ())?;
+    let job: Job = serde_json::from_str(&line).map_err(|_| ())?;
+    let result = match Client::connect(&job.connection, job.request.timeout_ms) {
+        Ok((mut client, _)) => {
+            let sql = CString::new(job.request.sql.as_str()).map_err(|_| ())?;
+            io::stdout().write_all(b"ready\n").map_err(|_| ())?;
+            let mut action = [0];
+            io::stdin().read_exact(&mut action).map_err(|_| ())?;
+            if action != [b'R'] || now() >= job.request.deadline {
+                failure("refused", false, None)
+            } else {
+                client
+                    .execute(&sql, job.request.max_rows, job.request.max_bytes)
+                    .unwrap_or_else(|_| failure("connection", true, None))
+            }
+        }
+        Err(ConnectError(code)) => failure("connection", false, code),
+    };
+    serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())
+}
+
+impl Client {
+    fn execute(&mut self, sql: &CStr, limit: usize, mut remaining: usize) -> Result<Value, ()> {
+        // The extended protocol rejects multiple statements. Never retry a handoff.
+        unsafe {
+            if pq::PQsendQueryParams(
+                self.0,
+                sql.as_ptr(),
+                0,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ) != 1
+                || pq::PQsetSingleRowMode(self.0) != 1
+            {
+                return Err(());
+            }
+        }
+        let mut data = ResultSet::default();
+        let mut finished = false;
+        let mut error = None;
+        loop {
+            let rows = Rows(unsafe { pq::PQgetResult(self.0) });
+            if !self.utf8() {
+                return Err(());
+            }
+            if rows.0.is_null() {
+                if !finished {
+                    return Err(());
+                }
+                self.command("ROLLBACK")?;
+                break;
+            }
+            if finished {
+                return Err(());
+            }
+            let status = unsafe { pq::PQresultStatus(rows.0) };
+            match status {
+                PGRES_SINGLE_TUPLE | PGRES_TUPLES_OK => {
+                    data.describe(&rows)?;
+                    if status == PGRES_TUPLES_OK {
+                        finished = true;
+                    } else if !data.keep(&rows, &mut remaining, limit)? {
+                        // Closing the session drops the transaction without draining unbounded rows.
+                        data.truncated = true;
+                        break;
+                    }
+                }
+                PGRES_EMPTY_QUERY | PGRES_COMMAND_OK => finished = true,
+                PGRES_FATAL_ERROR => {
+                    let ptr = unsafe { pq::PQresultErrorField(rows.0, b'C' as i32) };
+                    if ptr.is_null() {
+                        return Err(());
+                    }
+                    let code = unsafe { CStr::from_ptr(ptr) }
+                        .to_str()
+                        .ok()
+                        .and_then(sqlstate)
+                        .ok_or(())?;
+                    error = Some(failure(
+                        if code == "57014" {
+                            "timeout"
+                        } else {
+                            "database"
+                        },
+                        true,
+                        Some(code),
+                    ));
+                    finished = true;
+                }
+                _ => return Err(()),
+            }
+        }
+        if let Some(error) = error {
+            return Ok(error);
+        }
+        let mut result = serde_json::to_value(data).map_err(|_| ())?;
+        result["ok"] = json!(true);
+        Ok(result)
+    }
+}

@@ -34,7 +34,8 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: "-"
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
-      - run: pnpm --filter @gatekeeper/executor test src/native.test.ts
+      - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
+      - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts
         env:
           GATEKEEPER_TEST_NATIVE: "1"
       - run: codesign --verify --strict --verbose=2 packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app

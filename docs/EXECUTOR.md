@@ -8,6 +8,17 @@ server imports it.
 Read [the host contract](HOST-CONTRACT.md) first: the executor sits behind its execution
 operations, on the privileged side of a host, and never on the side a UI can reach.
 
+## Native reads
+
+The unpublished Mac app has a separate implementation in `packages/app/src-tauri`.
+Only the Cargo example `conformance` accepts raw statements. The native parent
+starts a process with a private socket pair for each run. After a read-only
+transaction and a verified role, the child waits for permission to hand the
+unchanged statement to libpq. Single-row mode counts text bytes before copying
+each cell. The first excess row closes the session without draining it.
+The native adapter keeps SQLSTATE but suppresses server text. A read-only
+transaction cannot prevent external effects of functions. Use least privilege.
+
 ## The contract
 
 `src/contract.ts` holds the types; every value is plain JSON, so an executor in another

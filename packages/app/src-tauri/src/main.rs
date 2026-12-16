@@ -1,6 +1,5 @@
 pub mod launch;
-mod postgres;
-mod profiles;
+use gatekeeper_app::{postgres, profiles};
 #[cfg(feature = "proof")]
 mod proof;
 
