@@ -10,7 +10,13 @@ import { confirmChange, type Profile } from "./profile";
 import { revealTogether } from "./readiness";
 import { heading } from "./setup";
 
-type Session = { label: string | null; version: string | null; active: number; seen: number };
+type Session = {
+  label: string | null;
+  version: string | null;
+  active: number;
+  seen: number;
+  targets?: string[];
+};
 export type Agent = {
   id: string;
   name: string;
@@ -172,6 +178,18 @@ export function accesses(
   void refresh().catch(() => exit(close));
 }
 
+export function activeSessions(
+  agent: Agent,
+  profile?: Pick<Profile, "profileId" | "destinationRevision">,
+) {
+  if (!profile) return [];
+  const grant = agent.allowed.find(
+    (g) =>
+      g.profileId === profile.profileId && g.destinationRevision === profile.destinationRevision,
+  );
+  return grant ? agent.sessions.filter((s) => s.targets?.includes(grant.generation)) : [];
+}
+
 export function presence(
   main: HTMLElement,
   roster: Roster,
@@ -182,7 +200,7 @@ export function presence(
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
   const active = roster.agents.flatMap((a) =>
-    a.sessions.map(
+    activeSessions(a, profile).map(
       (s) =>
         `<span class="agent-chip${minutes(s.active) ? "" : " active"}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(s.active)}</span></span>`,
     ),

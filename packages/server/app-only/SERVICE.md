@@ -60,6 +60,14 @@ from the last ten minutes. If `truncated` is true, use `get_query_result` for
 older tickets. Agents can use `cancel_query` for pending or leased requests.
 Approved rows are available for up to ten minutes, including on retries.
 
+Use the exact saved name as `target` with `get_targeted_connection_info`
+or `get_targeted_schema`. Each can request access before the first query.
+The first returns the database, engine, default schema and read mode.
+The second also requires Schema access for this destination. Filter with
+an optional schema and up to 100 unqualified table names. Both waits end
+after 25 seconds. The session, grant generation, name and revision must
+still match at delivery. No metadata survives a restart.
+
 ## Native control
 
 Only the inherited stream accepts commands. The native peer is in-process in
@@ -85,8 +93,9 @@ Every successful `attach` releases all review leases, even on the same stream.
 Drop open reviews and call `claim` again. Executing attempts stay reserved
 until settlement or expiry.
 
-Each profile supplies only `profileId`, `destinationRevision` and `name`
-(nonblank strings up to 200 UTF-16 code units). IDs must be unique. The native
+Each profile supplies `profileId`, `destinationRevision` and `name`
+(nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
+(off by default). IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
 An omitted profile loses its grants. Change the revision on every destination change, including
 host, port, user, database, role, TLS, CA and future before-connect commands.
@@ -101,6 +110,8 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `claim` | `profileId`, `destinationRevision` | Proposal, registration, generation, lease and deadline or `null` |
+| `collect` | None | Destination, `batch` and `structure` or `{}` |
+| `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |
 | `review` | Bound `action` | Reservation, dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |

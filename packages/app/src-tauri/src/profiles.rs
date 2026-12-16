@@ -20,6 +20,28 @@ struct Profile {
 struct Preference {
     id: Uuid,
     read_only: bool,
+    #[serde(default)]
+    settings: Settings,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Settings {
+    schema_access: bool,
+    pii_flagging: bool,
+    client_flagging: bool,
+    recently_resolved: u8,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema_access: false,
+            pii_flagging: true,
+            client_flagging: true,
+            recently_resolved: 20,
+        }
+    }
 }
 
 // Keep the ordered preferences out of the destination. One Keychain update commits both.
@@ -130,6 +152,7 @@ struct Draft {
 )]
 enum Command {
     Profiles {},
+    Settings { edit_id: Uuid, settings: Settings },
     UseUrl { url: String },
     Discard { token: Uuid },
     Test(Draft),
@@ -189,6 +212,7 @@ impl Directory {
                 view["destinationRevision"] = json!(item.destination_revision);
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
+                view["settings"] = json!(pref.settings);
                 view["hasPassword"] = json!(!c.password.is_empty());
                 view["caName"] = json!(c.ca.as_ref().map(|ca| &ca.name));
                 Ok(view)
@@ -309,9 +333,16 @@ impl Profiles {
             .map(|p| p.destination_revision)
     }
 
+    pub(crate) fn shares_schema(&self, id: Uuid) -> bool {
+        self.directory
+            .preferences
+            .iter()
+            .any(|pref| pref.id == id && pref.settings.schema_access)
+    }
+
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
-            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name
+            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id)
         })).collect())
     }
 
@@ -353,6 +384,20 @@ impl Profiles {
         let command = Command::deserialize(body).map_err(|_| ())?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
+            Command::Settings { edit_id, settings } => {
+                if !matches!(settings.recently_resolved, 10 | 20 | 50) {
+                    return Err(());
+                }
+                let id = self.directory.lookup(edit_id)?;
+                let mut next = self.directory.clone();
+                next.preferences
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .ok_or(())?
+                    .settings = settings;
+                next.profiles.get_mut(&id).ok_or(())?.edit_id = Uuid::new_v4();
+                self.commit(next, Some(id))
+            }
             Command::UseUrl { url } => self.use_url(url),
             Command::Discard { token } => {
                 if self.imported.as_ref().is_some_and(|(id, _)| *id == token) {
@@ -465,8 +510,15 @@ impl Profiles {
         );
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
             pref.read_only = read_only;
+            if previous.is_none_or(|p| p.destination_revision != revision) {
+                pref.settings = Settings::default();
+            }
         } else {
-            next.preferences.push(Preference { id, read_only });
+            next.preferences.push(Preference {
+                id,
+                read_only,
+                settings: Settings::default(),
+            });
         }
         self.commit(next, Some(id)).map(Response::Done)
     }

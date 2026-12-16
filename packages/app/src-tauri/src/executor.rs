@@ -91,14 +91,23 @@ impl Probes {
                 Err(())
             };
         }
+        serde_json::from_value(self.probe(connection, Value::Null)?).map_err(|_| ())
+    }
+
+    pub(crate) fn probe(&self, connection: Connection, structure: Value) -> Result<Value, ()> {
+        #[cfg(feature = "proof")]
+        if !isolated_database(&connection) {
+            return Err(());
+        }
         let _active = self.active.read().map_err(|_| ())?;
         if self.stop.lock().map_err(|_| ())?.closing {
             return Err(());
         }
-        let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
+        let mut payload = json!(connection);
+        payload["structure"] = structure;
+        let payload = serde_json::to_vec(&payload).map_err(|_| ())?;
         let mut dispatched = false;
-        let value = supervise(payload, None, &mut dispatched, &self.stop, None).map_err(|_| ())?;
-        serde_json::from_value(value).map_err(|_| ())
+        supervise(payload, None, &mut dispatched, &self.stop, None).map_err(|_| ())
     }
 
     pub fn close(&self) {

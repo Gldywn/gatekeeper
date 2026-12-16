@@ -51,6 +51,11 @@ withdrawal and Stop. A child process runs one statement on a fresh connection.
 Ordered fields and array rows preserve duplicate column names. Rust caps the
 response once for the agent and the sealed archive. The grid uses column
 positions internally and the original labels for display and export.
+The same grants guard connection information and schema requests. Only
+the native host reads the catalog. Review annotations use a fixed query
+with relation names bound separately. The service rechecks the grant
+and Schema access before returning structure. A destination change resets
+the settings and revokes existing grants.
 See [service control](../packages/server/app-only/SERVICE.md).
 The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local

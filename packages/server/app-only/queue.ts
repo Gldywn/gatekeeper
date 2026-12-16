@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { analyzePg } from "../../plugin/src/sql/pg/inspect.js";
 import { LEASE_MS } from "../src/config.js";
 import { logAudit } from "../src/store/audit.js";
 import {
@@ -11,7 +12,7 @@ import { claimNext, submit } from "../src/store/requests.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
 
 type Destination = { profileId: string; destinationRevision: string };
-export type Profile = Destination & { name: string };
+export type Profile = Destination & { name: string; schemaAccess?: boolean };
 
 export function migrateTargets({ db }: StoreContext) {
   // Attribution must survive both session EOF and deletion of the registration.
@@ -44,11 +45,23 @@ export function migrateTargets({ db }: StoreContext) {
   CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
-    name TEXT NOT NULL, scope TEXT NOT NULL
+    name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
   );
+  CREATE TEMP TABLE session_targets (
+    session_id TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(session_id,generation)
+  );
+  CREATE TEMP TABLE metadata (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, generation TEXT NOT NULL,
+    target TEXT NOT NULL, filter TEXT, expires INTEGER NOT NULL,
+    batch TEXT, answer TEXT
+  );
+  CREATE INDEX temp.metadata_grant ON metadata(generation);
   CREATE TEMP VIEW current_grants AS
-    SELECT g.*, p.scope FROM grants g JOIN registrations r ON r.id = g.registration_id
+    SELECT g.*, p.scope,p.name,p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
     JOIN profiles p USING (installation_id, profile_id, destination_revision);
+  CREATE TEMP VIEW current_metadata AS
+    SELECT m.*,g.allowed,g.profile_id,g.destination_revision,g.schema_access,g.registration_id
+    FROM metadata m JOIN current_grants g USING (generation) WHERE m.target=g.name;
   CREATE TEMP VIEW current_targets AS
     SELECT t.request_id, g.* FROM request_targets t
     JOIN current_grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
@@ -86,31 +99,45 @@ export function invalidate(ctx: StoreContext, cause: Retirement) {
 
 export function setProfiles(ctx: StoreContext, installationId: string, profiles: Profile[]) {
   ctx.db.exec("DELETE FROM profiles");
-  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?)");
+  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?)");
   for (const p of profiles)
-    add.run(installationId, p.profileId, p.destinationRevision, p.name, profileScope(p));
+    add.run(
+      installationId,
+      p.profileId,
+      p.destinationRevision,
+      p.name,
+      profileScope(p),
+      Number(!!p.schemaAccess),
+    );
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
+  ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
+    (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
   invalidate(ctx, "reconcile");
 }
 
 // Do not let a future submission revive a prompt after its last ticket goes away.
 function discardEmptyPrompts(ctx: StoreContext) {
+  ctx.db.prepare("DELETE FROM metadata WHERE expires <= ?").run(ctx.now());
   ctx.db
     .prepare(`DELETE FROM grants WHERE NOT allowed AND generation NOT IN
     (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state = 'pending' AND expires_at > ?)`)
+    WHERE state = 'pending' AND expires_at > ? UNION SELECT generation FROM current_metadata)`)
     .run(ctx.now());
 }
 
 export function listGrants(ctx: StoreContext, after = "") {
   discardEmptyPrompts(ctx);
+  if (!after)
+    ctx.db.exec(
+      "DELETE FROM session_targets WHERE generation NOT IN (SELECT generation FROM current_grants)",
+    );
   // Two fully escaped 200-unit strings per row still fit the 1 MiB control frame.
   const limit = 256;
   const grants = ctx.db
     .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
     destination_revision AS destinationRevision, generation, allowed,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state IN ('pending','leased','executing')) AS pending FROM current_grants
+    WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending FROM current_grants
     WHERE generation > ? ORDER BY generation LIMIT ?`)
     .all(after, limit + 1) as { generation: string }[];
   return {
@@ -139,7 +166,13 @@ export function decide(
     WHERE state = 'pending' AND expires_at > ? AND id IN
       (SELECT request_id FROM current_targets WHERE generation = ? AND NOT allowed)`)
     .run(generation, ctx.now(), generation);
-  if (!released.changes) return null;
+  if (
+    !released.changes &&
+    !ctx.db
+      .prepare("SELECT 1 FROM current_metadata WHERE generation=? AND NOT allowed")
+      .get(generation)
+  )
+    return null;
   if (
     !ctx.db
       .prepare("UPDATE grants SET allowed = 1 WHERE generation = ? AND NOT allowed")
@@ -164,8 +197,21 @@ export function claim(ctx: StoreContext, child: string, target: Destination) {
       .run(request.id);
     request.leaseExpiresAt = request.expiresAt;
   }
+  let relations: { name: string; schema: string | null }[] | undefined;
+  try {
+    const tables = analyzePg(request.sql)?.tables;
+    if (
+      tables &&
+      tables.length <= 16 &&
+      tables.every((t) => t.name.length <= 512 && (t.schema?.length ?? 0) <= 512)
+    )
+      relations = tables;
+  } catch {
+    // Classification at reservation is mandatory even if annotations are unavailable.
+  }
   return {
     requestId: request.id,
+    relations,
     leaseId: request.leaseId,
     leaseExpiresAt: request.leaseExpiresAt,
     ...binding,
@@ -245,6 +291,36 @@ function checkReplay(
     throw new StoreError("IDEMPOTENCY_MISMATCH", "Target mismatch.");
 }
 
+export function bindTarget(
+  ctx: StoreContext,
+  registrationId: string,
+  sessionId: string,
+  target: string,
+) {
+  const matches = ctx.db.prepare("SELECT * FROM profiles WHERE name = ? LIMIT 2").all(target) as {
+    installation_id: string;
+    profile_id: string;
+    destination_revision: string;
+    scope: string;
+  }[];
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  discardEmptyPrompts(ctx);
+  const key = [match.installation_id, registrationId, match.profile_id, match.destination_revision];
+  ctx.db
+    .prepare(`INSERT INTO grants (installation_id,registration_id,profile_id,destination_revision,generation)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    .run(...key, randomUUID());
+  const grant = ctx.db
+    .prepare(`SELECT generation,allowed FROM current_grants
+      WHERE installation_id=? AND registration_id=? AND profile_id=? AND destination_revision=?`)
+    .get(...key) as { generation: string; allowed: number };
+  ctx.db
+    .prepare("INSERT OR IGNORE INTO session_targets VALUES (?,?)")
+    .run(sessionId, grant.generation);
+  return { ...match, ...grant };
+}
+
 export function submitTargeted(
   ctx: StoreContext,
   registrationId: string,
@@ -257,36 +333,9 @@ export function submitTargeted(
       checkReplay(ctx, request, registrationId, input.target);
       return { request, created };
     }
-    const matches = ctx.db
-      .prepare("SELECT * FROM profiles WHERE name = ? LIMIT 2")
-      .all(input.target) as {
-      installation_id: string;
-      profile_id: string;
-      destination_revision: string;
-      scope: string;
-    }[];
-    const match = matches.length === 1 ? matches[0] : null;
-    let generation: string | null = null;
-    let scope = waiting(match?.scope ?? null);
-    if (match) {
-      discardEmptyPrompts(ctx);
-      const key = [
-        match.installation_id,
-        registrationId,
-        match.profile_id,
-        match.destination_revision,
-      ];
-      ctx.db
-        .prepare(`INSERT INTO grants (installation_id, registration_id, profile_id, destination_revision, generation)
-        VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
-        .run(...key, randomUUID());
-      const grant = ctx.db
-        .prepare(`SELECT generation, allowed FROM current_grants
-        WHERE installation_id = ? AND registration_id = ? AND profile_id = ? AND destination_revision = ?`)
-        .get(...key) as { generation: string; allowed: number };
-      generation = grant.generation;
-      if (grant.allowed) scope = match.scope;
-    }
+    const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
+    const generation = match?.generation ?? null;
+    const scope = match?.allowed ? match.scope : waiting(match?.scope ?? null);
     const stamped = ctx.db
       .prepare("UPDATE requests SET connection = ? WHERE id = ?")
       .run(scope, request.id);

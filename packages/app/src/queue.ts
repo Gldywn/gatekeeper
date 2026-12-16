@@ -60,9 +60,9 @@ export function queue(version: string, profile?: { name: string; database: strin
       <div class="bar"><span class="hive-wrap" aria-hidden="true"><span class="hive"></span></span>
         ${profile ? `<span class="conn-chip"><span class="chip-db">${dbCylinderIcon}</span><span class="chip-name">${escapeName(profile.name)}</span><span class="chip-path">${escapeName(profile.database)}</span></span>` : ""}
         <span class="bar-right">
-          <button type="button" class="sa-hint" aria-label="Schema access" disabled>${schemaIcon}<span class="sa-dot"></span></button>
+          <span class="sa-hint-wrap"><button type="button" class="sa-hint" aria-label="Schema access" ${profile ? "" : "disabled"}>${schemaIcon}<span class="sa-dot"></span><span class="sa-check">${checkIcon}</span></button></span>
           <span class="dsep"></span>
-          <button type="button" class="gear" aria-label="Settings" disabled>${gearIcon}</button>
+          <button type="button" class="gear" aria-label="Settings" ${profile ? "" : "disabled"}>${gearIcon}</button>
         </span>
       </div>
       <section class="agents-strip"><span class="strip-label">Agents</span><div class="agents-empty"><span class="ae-marks" aria-hidden="true">${marks}</span><span class="ae-title">No agent connected</span></div></section>

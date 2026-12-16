@@ -45,8 +45,10 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
-    if matches!(body["action"].as_str(), Some("review" | "export" | "copy"))
-        && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
+    if matches!(
+        body["action"].as_str(),
+        Some("review" | "export" | "copy" | "settings")
+    ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());
     }

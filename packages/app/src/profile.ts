@@ -12,6 +12,7 @@ import {
 } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
 import { revealTogether } from "./readiness";
+import type { Settings } from "./settings";
 
 type Fields = {
   name: string;
@@ -23,6 +24,7 @@ type Fields = {
   tls: "verify-full" | "disable";
 };
 export type Profile = Fields & {
+  settings: Settings;
   profileId: string;
   destinationRevision: string;
   editId: string;

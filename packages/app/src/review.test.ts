@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
+import { assessment } from "./assessment";
 import { formatted, positional } from "./results";
-import { localReviews, nextWaiting, type Review, readable } from "./review";
+import { afterDecision, localReviews, nextWaiting, type Review, readable } from "./review";
 
 const row = (id: string, changes: Partial<Review> = {}): Review => ({
   id,
@@ -27,6 +28,49 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, a, c.id)).toBeUndefined();
   expect(nextWaiting(rows, a, "")).toBeUndefined();
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
+});
+
+it("follows a later arrival on success or decline, never on a failed or background run", () => {
+  const executing = row("selected", { createdAt: 2, startedAt: 2 });
+  const earlier = row("first"),
+    arrival = row("new", { createdAt: 3 });
+  const current = [earlier, arrival];
+  expect(afterDecision(current, executing, "approved")).toBe(arrival);
+  expect(afterDecision([earlier], executing, "rejected")).toBe(earlier);
+  expect(afterDecision(current, executing, "failed")).toBeUndefined();
+  expect(afterDecision(current, undefined, "approved")).toBeUndefined();
+  expect(afterDecision([], executing, "approved")).toBeUndefined();
+});
+
+it("uses the current profile's columns, estimates and detection options only", async () => {
+  await loadPgParser();
+  const relation = {
+    name: "invoices",
+    schema: "public",
+    columns: ["email", "company"],
+    indexes: null,
+    rows: 2300000,
+    rls: false,
+    kind: null,
+  };
+  const options = {
+    schemaAccess: false,
+    piiFlagging: true,
+    clientFlagging: false,
+    recentlyResolved: 20,
+  };
+  const sql = "SELECT * FROM public.invoices";
+  const first = assessment(sql, [relation], options);
+  expect(first.schema).toMatchObject({ pii: ["email"], client: [] });
+  expect(first.loadResult.heavy).toBe(true);
+  const second = assessment(sql, [{ ...relation, rows: 2 }], {
+    ...options,
+    piiFlagging: false,
+    clientFlagging: true,
+  });
+  expect(second.schema).toMatchObject({ pii: [], client: ["company"] });
+  expect(second.loadResult.heavy).toBe(false);
+  expect(assessment(sql, null, options).schema?.complete).toBe(false);
 });
 
 it("keeps the active profile and revision separate", () => {

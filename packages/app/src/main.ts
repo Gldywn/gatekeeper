@@ -13,6 +13,7 @@ import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
+import { preferences } from "./settings";
 import { setup } from "./setup";
 
 declare global {
@@ -30,7 +31,9 @@ function mount(version: string, profiles: Profile[]) {
   let active: ReturnType<typeof inbox> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     active?.destroy();
+    panel.classList.remove("show-preferences");
     active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
+    if (profile) preferences(panel, profile, () => active?.preferences());
     void refresh().catch(() => {});
   }
   function renderPresence() {
@@ -150,6 +153,8 @@ function mount(version: string, profiles: Profile[]) {
   else showConnection();
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
+    const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
+    if (prefs) return prefs.click();
     if (main.querySelector(".flow"))
       return main.querySelector<HTMLButtonElement>(".close")!.click();
     if (main.querySelector(".profile"))

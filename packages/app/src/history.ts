@@ -90,6 +90,15 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     find: (id: string) => entries.find((e) => e.id === id),
     async refresh() {
       const result = await fetchPage();
+      const count = profile.settings.recentlyResolved;
+      while (result.more && result.page.length < count) {
+        const cursor = result.page.at(-1);
+        if (!cursor) break;
+        const next = await fetchPage({ decidedAt: cursor.decidedAt, id: cursor.id });
+        if (!next.page.length) break;
+        result.page.push(...next.page);
+        result.more = next.more;
+      }
       const seen = new Set(result.page.map((e) => e.id));
       if (entries.length && result.more && entries.some((e) => seen.has(e.id))) {
         entries = [...result.page, ...entries.filter((e) => !seen.has(e.id))];
@@ -97,7 +106,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
         entries = result.page;
         more = result.more;
       }
-      return result.page;
+      return result.page.slice(0, count);
     },
   };
 }

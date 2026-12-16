@@ -46,9 +46,17 @@ pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
     if port < 10240 || port == 54329 {
         return Err(());
     }
-    host.lock().map_err(|_|())?.handle(&serde_json::json!({"action":"save","fields":{
-      "name":"Billing","host":"127.0.0.1","port":port,"database":"gatekeeper_test","user":"gatekeeper_test","role":"pg_read_all_data","tls":"disable"
+    for (name, database) in [
+        ("Billing", "gatekeeper_test"),
+        ("Warehouse", "gatekeeper_warehouse"),
+    ] {
+        if name == "Warehouse" && env::var_os("GATEKEEPER_TEST_MULTI").is_none() {
+            break;
+        }
+        host.lock().map_err(|_|())?.handle(&serde_json::json!({"action":"save","fields":{
+      "name":name,"host":"127.0.0.1","port":port,"database":database,"user":"gatekeeper_test","role":"pg_read_all_data","tls":"disable"
     },"password":uuid::Uuid::new_v4().to_string(),"confirmed":true,"readOnly":true}))?;
+    }
     Ok(())
 }
 
@@ -105,6 +113,7 @@ pub fn setup(
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
     if body == &serde_json::json!({"action":"captureFocus"}) {
+        window.app_handle().show().map_err(|_| ())?;
         window.set_focus().map_err(|_| ())?;
         return Ok(String::new());
     }
@@ -120,7 +129,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
-        | "draft" | "start" | "move" | "reject" | "history" | "export"),
+        | "draft" | "start" | "move" | "reject" | "history" | "export" | "settings"
+        | "targets" | "switch" | "sentinels" | "billing"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -131,7 +141,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
-        | "verify" | "queue" | "decisions" | "exports" | "finish"),
+        | "verify" | "queue" | "decisions" | "exports" | "finish" | "targets"
+        | "sentinels"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -182,7 +193,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if let Some(
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
-        | "43" | "09" | "10" | "11" | "History" | "29"),
+        | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
+        | "Billing" | "Issue"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -289,7 +301,10 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         }
         return Ok(());
     }
-    if matches!(client, "verify" | "queue" | "decisions") {
+    if matches!(
+        client,
+        "verify" | "queue" | "decisions" | "targets" | "sentinels"
+    ) {
         let child = samples.last_mut().ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
         let input = child.stdin.as_mut().ok_or(())?;
@@ -318,6 +333,71 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             )
             .map_err(|_| ())
         };
+        if client == "targets" {
+            let info = call(
+                20,
+                json!({"name":"get_targeted_connection_info","arguments":{"target":"Warehouse"}}),
+            )?;
+            if info["databaseName"] != "gatekeeper_warehouse"
+                || info["schema"] != "public"
+                || info["mode"] != "read"
+                || info.get("user").is_some()
+                || info.get("host").is_some()
+            {
+                return Err(());
+            }
+            println!("verified first contact through targeted connection info");
+            let schema = call(
+                21,
+                json!({"name":"get_targeted_schema","arguments":{"target":"Billing","schema":"public"}}),
+            )?;
+            if schema["databaseName"] != "gatekeeper_test"
+                || schema["tables"][0]["name"] != "invoices"
+                || schema["tables"][0]["columns"][0]["primaryKey"] != true
+                || schema["returned"] != 1
+            {
+                return Err(());
+            }
+            println!("verified schema grant and table structure");
+            for (id, target, sql) in [
+                (
+                    22,
+                    "Billing",
+                    "SELECT marker, pg_sleep(5) FROM public.invoices",
+                ),
+                (23, "Warehouse", "SELECT marker FROM public.stock"),
+            ] {
+                let ticket = call(
+                    id,
+                    json!({"name":"submit_targeted_query","arguments":{"target":target,"sql":sql,"intent":"Test the connection"}}),
+                )?;
+                if !ticket["requestId"].is_string() {
+                    return Err(());
+                }
+            }
+            return Ok(());
+        }
+        if client == "sentinels" {
+            let poll = call(24, json!({"name":"poll_results","arguments":{}}))?;
+            let mut found = std::collections::BTreeSet::new();
+            for (i, ticket) in poll["results"].as_array().ok_or(())?.iter().enumerate() {
+                if ticket["state"] != "approved" {
+                    continue;
+                }
+                let result = call(
+                    25 + i as i32,
+                    json!({"name":"get_query_result","arguments":{"request_id":ticket["requestId"]}}),
+                )?;
+                if let Some(marker) = result["terminal"]["rows"][0][0].as_str() {
+                    found.insert(marker.to_owned());
+                }
+            }
+            if !found.contains("billing-only") || !found.contains("warehouse-only") {
+                return Err(());
+            }
+            println!("verified two distinct results on the original relay");
+            return Ok(());
+        }
         if client == "queue" {
             let columns = (1..=90)
                 .map(|i| i.to_string())

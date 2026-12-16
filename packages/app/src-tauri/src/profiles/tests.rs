@@ -98,6 +98,34 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
 }
 
 #[test]
+fn settings_follow_renames_but_never_a_new_destination() {
+    let mut store = store();
+    let mut request = draft();
+    let first = store.handle(&request, no_test).unwrap();
+    let mut preference = first["profiles"][0]["settings"].clone();
+    assert_eq!(preference["schemaAccess"], false);
+    preference["schemaAccess"] = json!(true);
+    preference["piiFlagging"] = json!(false);
+    let change =
+        json!({"action":"settings","editId":first["profiles"][0]["editId"],"settings":preference});
+    let saved = store.handle(&change, no_test).unwrap();
+    assert!(store.handle(&change, no_test).is_err());
+    request["editId"] = saved["profiles"][0]["editId"].clone();
+    request["fields"]["name"] = json!("Invoices");
+    let renamed = store.handle(&request, no_test).unwrap();
+    assert_eq!(renamed["profiles"][0]["settings"], preference);
+    let other = store.handle(&draft(), no_test).unwrap();
+    assert_eq!(other["profiles"][1]["settings"]["schemaAccess"], false);
+    request["editId"] = renamed["profiles"][0]["editId"].clone();
+    request["fields"]["database"] = json!("books");
+    let replaced = store.handle(&request, no_test).unwrap();
+    assert_eq!(
+        replaced["profiles"][0]["settings"],
+        first["profiles"][0]["settings"]
+    );
+}
+
+#[test]
 fn rename_replacement_and_stale_edits() {
     let mut store = store();
     let mut request = draft();

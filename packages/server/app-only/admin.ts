@@ -9,6 +9,7 @@ import { digest, queueTransaction, type StoreContext } from "../src/store/db.js"
 import { settleQueue } from "../src/store/requests.js";
 import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
+import { collect, collected, complete } from "./metadata.js";
 import { lines } from "./private.js";
 import { claim, decide, listGrants, profileScope, setProfiles } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
@@ -23,7 +24,9 @@ const value = z
   .max(200)
   .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
 const destination = { profileId: value, destinationRevision: value };
-const profiles = z.array(z.object({ ...destination, name: value }).strict());
+const profiles = z.array(
+  z.object({ ...destination, name: value, schemaAccess: z.boolean().optional() }).strict(),
+);
 const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("attach"), profiles, operations: z.array(z.string()) }).strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
@@ -37,6 +40,8 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("claim"), ...destination }).strict(),
+  z.object({ command: z.literal("collect") }).strict(),
+  collected,
   maintain,
   review,
   z
@@ -107,6 +112,7 @@ export function nativeHost(
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
+      ctx.db.exec("DELETE FROM metadata");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
     });
@@ -153,6 +159,10 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
         return host.update(() => claim(ctx, host.reviewer(), input));
+      case "collect":
+        return host.update(() => collect(ctx));
+      case "collected":
+        return host.update(() => complete(ctx, input));
       case "archive": {
         const scope = profileScope(input);
         if (
@@ -202,7 +212,13 @@ export async function serveAdmin(
         return {
           sessions: rows.flatMap(({ session_id, ...row }) => {
             const registrationId = sessions.registrationFor(session_id);
-            return registrationId ? [{ registrationId, ...row }] : [];
+            if (!registrationId) return [];
+            const targets = ctx.db
+              .prepare(`SELECT g.generation FROM session_targets t JOIN current_grants g USING(generation)
+            WHERE t.session_id=? AND g.registration_id=? AND g.allowed`)
+              .pluck()
+              .all(session_id, registrationId);
+            return [{ registrationId, ...row, targets }];
           }),
         };
       }

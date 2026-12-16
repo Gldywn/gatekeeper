@@ -432,7 +432,9 @@ impl Host {
         }
         let reply = self.profiles.prepare(body)?;
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
-            self.access.reset();
+            if body["action"] != "settings" {
+                self.access.reset();
+            }
             let targets = self.profiles.targets();
             if self.service.is_some()
                 && self

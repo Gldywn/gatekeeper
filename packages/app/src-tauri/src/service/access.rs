@@ -26,6 +26,12 @@ impl Prompt {
 }
 
 type Probe = std::thread::JoinHandle<Result<Option<String>, ()>>;
+struct Collection {
+    lease: Uuid,
+    edit: Uuid,
+    input: Value,
+    worker: std::thread::JoinHandle<Result<Value, ()>>,
+}
 enum Opening {
     Checking(Probe, u64),
     Ready,
@@ -39,6 +45,7 @@ pub(super) struct Access {
     next: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
+    collections: Vec<Collection>,
 }
 
 impl Access {
@@ -58,6 +65,9 @@ impl Access {
     }
 
     pub fn shutdown(&mut self) {
+        for job in self.collections.drain(..) {
+            let _ = job.worker.join();
+        }
         for (_, state) in std::mem::take(&mut self.openings) {
             if let Opening::Checking(worker, _) = state {
                 let _ = worker.join();
@@ -190,12 +200,74 @@ impl Host {
         Ok(())
     }
 
+    fn collect_metadata(&mut self) -> Result<(), ()> {
+        let lease = self.service()?.authority().ok_or(())?.0;
+        while let Some(i) = self
+            .access
+            .collections
+            .iter()
+            .position(|job| job.worker.is_finished())
+        {
+            let Collection {
+                lease: owner,
+                edit,
+                mut input,
+                worker,
+            } = self.access.collections.swap_remove(i);
+            let data = worker.join().ok().and_then(Result::ok);
+            if owner != lease {
+                continue;
+            }
+            let profile: Uuid =
+                serde_json::from_value(input["profileId"].clone()).map_err(|_| ())?;
+            if self.profiles.edit_id(profile) == Some(edit) {
+                input["result"] = data.unwrap_or(Value::Null);
+            }
+            self.service()?.call(input)?;
+        }
+        if self.access.collections.len() >= 4 {
+            return Ok(());
+        }
+        let job = self.service()?.call(json!({"command":"collect"}))?;
+        if job == json!({}) {
+            return Ok(());
+        }
+        let profile: Uuid = serde_json::from_value(job["profileId"].clone()).map_err(|_| ())?;
+        let revision: Uuid =
+            serde_json::from_value(job["destinationRevision"].clone()).map_err(|_| ())?;
+        let batch: Uuid = serde_json::from_value(job["batch"].clone()).map_err(|_| ())?;
+        let input = json!({"command":"collected","profileId":profile,"destinationRevision":revision,"batch":batch,"result":null});
+        let structure = job["structure"].as_bool().ok_or(())?;
+        let Some(conn) = self.profiles.current(profile, revision).cloned() else {
+            return Err(());
+        };
+        if structure && !self.profiles.shares_schema(profile)
+            || self.access.collections.iter().any(|c| {
+                c.input["profileId"] == job["profileId"]
+                    && c.input["destinationRevision"] == job["destinationRevision"]
+            })
+        {
+            self.service()?.call(input)?;
+            return Ok(());
+        }
+        let edit = self.profiles.edit_id(profile).ok_or(())?;
+        let probes = self.probes.clone();
+        self.access.collections.push(Collection {
+            lease,
+            edit,
+            input,
+            worker: std::thread::spawn(move || probes.probe(conn, json!(structure))),
+        });
+        Ok(())
+    }
+
     pub(super) fn refresh(&mut self) -> Result<(), ()> {
         let now = Instant::now();
         if self.access.next.is_some_and(|next| now < next) {
             return Ok(());
         }
         self.access.next = Some(now + Duration::from_millis(400));
+        self.collect_metadata()?;
         let grants: Vec<Grant> = self
             .grants()?
             .into_iter()

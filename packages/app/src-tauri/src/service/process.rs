@@ -4,13 +4,15 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 15] = [
+const OPERATIONS: [&str; 17] = [
     "attach",
     "heartbeat",
     "setProfiles",
     "grants",
     "decide",
     "claim",
+    "collect",
+    "collected",
     "maintain",
     "review",
     "archive",
@@ -122,6 +124,7 @@ impl Process {
 
     fn exchange(&mut self, value: Value) -> Result<Value, ()> {
         let archive = value["input"]["command"] == "archive";
+        let structure = value["input"]["command"] == "collected";
         let decision = value["input"]["action"]["kind"] == "resolve";
         if self.child.try_wait().map_err(|_| ())?.is_some() {
             return Err(());
@@ -130,6 +133,8 @@ impl Process {
         if data.len()
             > if decision {
                 21 * 1024 * 1024
+            } else if structure {
+                9 * 1024 * 1024
             } else {
                 1024 * 1024
             }

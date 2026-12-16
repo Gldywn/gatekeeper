@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Agent, detail, list } from "./access";
+import { type Agent, activeSessions, detail, list } from "./access";
 
 const agent: Agent = {
   id: "a",
@@ -8,6 +8,21 @@ const agent: Agent = {
   sessions: [],
   allowed: [],
 };
+it("counts a session only against the grant it used", () => {
+  const profile = { profileId: "p", destinationRevision: "active" };
+  const session = { label: null, active: 1, seen: 1, version: null };
+  const current = {
+    ...agent,
+    allowed: [{ ...profile, generation: "current" }],
+    sessions: [
+      { ...session, targets: ["old"] },
+      { ...session, targets: ["current"] },
+    ],
+  };
+  expect(activeSessions(current, profile)).toHaveLength(1);
+  expect(activeSessions(current, { ...profile, destinationRevision: "new" })).toHaveLength(0);
+  expect(activeSessions(current)).toHaveLength(0);
+});
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(

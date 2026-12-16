@@ -448,10 +448,21 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
 }
 main .gk {
   isolation: isolate;
+  position: relative;
   margin-left: 76px;
   flex: 1;
   min-width: 0;
   height: 100%;
+}
+main .gk.show-preferences > :not(.preferences) {
+  visibility: hidden;
+}
+.gk .preferences {
+  position: absolute;
+  background: var(--bg);
+}
+.preferences .settings-card {
+  max-width: none;
 }
 main .gk :disabled {
   opacity: 0.48;

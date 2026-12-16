@@ -60,6 +60,8 @@ function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
       if (!present.delete(sessionId)) return;
       try {
         markSessionLeft(ctx, sessionId);
+        ctx.db.prepare("DELETE FROM session_targets WHERE session_id=?").run(sessionId);
+        ctx.db.prepare("DELETE FROM metadata WHERE session_id=?").run(sessionId);
       } catch {
         console.error("[gatekeeper] session heartbeat failed");
       }

@@ -11,9 +11,9 @@ import {
   recentRowHtml,
 } from "../../plugin/src/render/inbox";
 import { cardHtml, denyField } from "../../plugin/src/render/queue";
-import { textSchema } from "../../plugin/src/sql/output";
 import { classifyPg } from "../../plugin/src/sql/pg/classify";
 import type { Card, HistItem } from "../../plugin/src/types";
+import { assessment, type TableFacts } from "./assessment";
 import { type Entry, historyList } from "./history";
 import type { Profile } from "./profile";
 import { positional, type Result, showGrid } from "./results";
@@ -27,6 +27,7 @@ export type Review = Pick<
   profileId: string;
   destinationRevision: string;
   startedAt?: number;
+  facts?: TableFacts[] | null;
   stop?: "pending" | "sent" | "error";
 };
 type Snapshot = { reviews: Review[]; ready: string[] };
@@ -55,6 +56,11 @@ export function nextWaiting(rows: Review[], current: Review, selected: string) {
   return [...rows.slice(i + 1), ...rows.slice(0, i)].find(
     (r) => !r.startedAt && r.expiresAt > Date.now(),
   );
+}
+export function afterDecision(rows: Review[], current: Review | undefined, state?: string) {
+  if (!current || (state !== "approved" && state !== "rejected")) return;
+  const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
+  return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
 }
 function proposal(row: Review): Card {
   const { startedAt, stop } = row;
@@ -189,7 +195,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const row = rows.find((r) => r.id === selected);
     const entry = trail.find(selected);
     const item = entry && auditItem(entry, profile.name);
-    const next = row ? JSON.stringify([row.reference, row.startedAt, row.stop]) : (item?.id ?? "");
+    const next = row
+      ? JSON.stringify([
+          row.reference,
+          row.startedAt,
+          row.stop,
+          row.facts !== undefined,
+          profile.settings,
+        ])
+      : (item?.id ?? "");
     empty.hidden = !!next;
     if (!next) {
       const agents = panel.querySelectorAll(".agent-chip").length;
@@ -204,7 +218,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           : initial;
       if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
     }
-    if (next !== shown) {
+    const drafting =
+      row &&
+      !row.startedAt &&
+      queue.querySelector<HTMLElement>("[data-card]")?.dataset.card === row.id &&
+      queue.querySelector("[data-deny-input]");
+    if (next !== shown && !drafting) {
       shown = next;
       clear();
       close.hidden = !next;
@@ -238,10 +257,26 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         .querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
         ?.focus();
   };
+  function advance(next: Review | undefined) {
+    if (!next || !audit.hidden || frame.dataset.show !== "detail" || frame.closest("[inert]"))
+      return false;
+    const focus = document.activeElement;
+    const follow =
+      focus === document.body ||
+      pane.contains(focus) ||
+      (focus as HTMLElement | null)?.dataset.row === selected;
+    selected = next.id;
+    paint();
+    if (follow && !document.querySelector("dialog[open]")) {
+      if (back.offsetWidth) back.focus();
+      else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`)?.focus();
+    }
+    return true;
+  }
   function showCard(row: Review) {
     const card = proposal(row);
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
-    card.schema = textSchema(card.sql, engine);
+    Object.assign(card, assessment(card.sql, row.facts, profile.settings));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${cardHtml(card, engine, new Map())}`;
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
@@ -261,20 +296,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       try {
         await invoke("review", { decision, reference: row.reference, reason });
         if (!live || !queue.isConnected || decision === "stop") return;
-        const next = nextWaiting(rows, row, selected);
-        if (next && frame.dataset.show === "detail" && !frame.inert) {
-          const focus = document.activeElement;
-          const follow =
-            focus === document.body ||
-            pane.contains(focus) ||
-            (focus as HTMLElement | null)?.dataset.row === row.id;
-          selected = next.id;
-          paint();
-          if (follow) {
-            if (back.offsetWidth) back.focus();
-            else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`)?.focus();
-          }
-        }
+        advance(nextWaiting(rows, row, selected));
       } catch {
         if (selected === row.id && queue.isConnected) {
           failed = row.reference;
@@ -302,16 +324,20 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         },
         { pane, bar, note, request: card },
       );
-      approve.onclick = () => void decide("approve");
+      approve.onclick = (e) => {
+        if (e.detail <= 1) void decide("approve");
+      };
     }
-    button("[data-reject]")!.onclick = () => void decide("reject");
+    button("[data-reject]")!.onclick = (e) => {
+      if (e.detail <= 1) void decide("reject");
+    };
     const revise = button("[data-deny-open]")!;
     revise.onclick = () => {
       revise.outerHTML = denyField(card.id, "");
       const input = find<HTMLInputElement>("[data-deny-input]");
       const send = button("[data-deny]")!;
-      send.onclick = () => {
-        if (input.value.trim()) void decide("reject", input.value.trim());
+      send.onclick = (e) => {
+        if (e.detail <= 1 && input.value.trim()) void decide("reject", input.value.trim());
       };
       input.onkeydown = (e) => {
         if (e.key === "Enter" && !e.isComposing) send.click();
@@ -364,11 +390,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
   };
   return {
+    preferences() {
+      paint();
+      refresh();
+    },
     async update(snapshot: Snapshot) {
       const recent = await trail.refresh();
       if (!live || !panel.isConnected) return;
+      const current = rows.find((r) => r.id === selected);
       rows = localReviews(snapshot.reviews, profile);
       history = recent.map((entry) => auditItem(entry, profile.name));
+      if (advance(afterDecision(rows, current, trail.find(selected)?.state))) return;
       paint();
     },
     escape() {

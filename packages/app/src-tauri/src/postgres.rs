@@ -6,10 +6,20 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
 
 pub mod read;
+mod structure;
 
 pub fn probe() -> Result<(), ()> {
-    let conn: Connection =
-        serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        #[serde(flatten)]
+        connection: Connection,
+        #[serde(default)]
+        structure: serde_json::Value,
+    }
+    let Probe {
+        connection: conn,
+        structure,
+    } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
     let (mut client, role) = match Client::connect(&conn, 5000) {
         Ok(session) => session,
         // A rejected login or role requires a profile change, not automatic retries.
@@ -17,9 +27,17 @@ pub fn probe() -> Result<(), ()> {
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
         Err(_) => return Err(()),
     };
+    let value = match structure {
+        serde_json::Value::Bool(include) => structure::describe(&mut client, include)?,
+        serde_json::Value::Null => serde_json::Value::String(role),
+        serde_json::Value::Array(ref items) if items.len() <= 16 => {
+            structure::inspect(&mut client, structure)?
+        }
+        _ => return Err(()),
+    };
     client.command("ROLLBACK").map_err(|_| ())?;
     drop(client);
-    serde_json::to_writer(io::stdout(), &role).map_err(|_| ())
+    serde_json::to_writer(io::stdout(), &value).map_err(|_| ())
 }
 
 fn rejection() -> Result<(), ()> {

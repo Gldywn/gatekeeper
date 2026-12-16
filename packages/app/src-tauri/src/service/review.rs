@@ -66,6 +66,7 @@ pub(super) struct Reviews {
     pub host: Weak<Mutex<Host>>,
     executor: Executor,
     cards: BTreeMap<Uuid, Card>,
+    checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
     next: Option<Instant>,
 }
 
@@ -294,6 +295,20 @@ impl Host {
     }
 
     pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
+        while let Some(i) = self
+            .reviews
+            .checks
+            .iter()
+            .position(|(_, job)| job.is_finished())
+        {
+            let (reference, job) = self.reviews.checks.swap_remove(i);
+            let data = job.join().ok().and_then(Result::ok);
+            if let Some(card) = self.reviews.cards.get_mut(&reference)
+                && card.result.is_none()
+            {
+                card.view["facts"] = data.unwrap_or(Value::Null);
+            }
+        }
         let mut finished = vec![];
         for (reference, card) in &mut self.reviews.cards {
             if let Some(Ok(stop)) = card.stop.as_ref().map(Receiver::try_recv) {
@@ -392,7 +407,7 @@ impl Host {
                 .values()
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
-            let view = json!({
+            let mut view = json!({
                 "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
                 "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
@@ -401,6 +416,18 @@ impl Host {
                     "project":agent.name(), "harness":agent.client, "harnessVersion":null,
                 }
             });
+            let relations = reply["relations"].clone();
+            if relations.as_array().is_some_and(|r| !r.is_empty()) && self.reviews.checks.len() < 4
+            {
+                let probes = self.probes.clone();
+                let conn = self.profiles.current(profile, revision).ok_or(())?.clone();
+                self.reviews.checks.push((
+                    reference,
+                    std::thread::spawn(move || probes.probe(conn, relations)),
+                ));
+            } else {
+                view["facts"] = Value::Null;
+            }
             self.reviews.cards.insert(
                 reference,
                 Card {

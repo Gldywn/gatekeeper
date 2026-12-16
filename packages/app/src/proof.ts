@@ -45,14 +45,15 @@ async function proveRead() {
     window.__TAURI__.core.invoke("shell", { action, sample });
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const focus = async () => {
-    if (!document.hasFocus()) {
+    for (let i = 0; i < 5 && !document.hasFocus(); i++) {
       await invoke("captureFocus");
-      await sleep(100);
+      await sleep(300);
     }
     if (!document.hasFocus()) throw Error();
   };
   const wait = async (selector: string) => {
-    for (let i = 0; i < 120; i++) {
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
       const node = document.querySelector<HTMLElement>(selector);
       if (node) return node;
       await sleep(100);
@@ -61,6 +62,12 @@ async function proveRead() {
   };
   let check = "read";
   try {
+    const multi = !!document.querySelector(".cell:nth-child(2)");
+    if (multi) {
+      await focus();
+      await sleep(550);
+      await invoke("capture20");
+    }
     await invoke("captureSample", "read");
     await wait(".ix-row.pend");
     await sleep(600);
@@ -130,7 +137,9 @@ async function proveRead() {
       throw Error();
     sql.scrollTop = sql.scrollHeight;
     pane.scrollTop = pane.scrollHeight;
-    await wait("[data-approve]:enabled");
+    const next = await wait("[data-approve]:enabled");
+    next.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    if (next.matches(":disabled")) throw Error();
     check = "draft";
     await focus();
     (await wait("[data-deny-open]")).click();
@@ -143,8 +152,65 @@ async function proveRead() {
     (await wait("[data-deny]")).click();
     await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
     await invoke("captureSample", "decisions");
+    if (multi) {
+      check = "settings";
+      (await wait(".pane-close:not([hidden])")).click();
+      (await wait(".gear")).click();
+      const toggle = await wait('[data-setting="schemaAccess"]');
+      await focus();
+      if (toggle.matches(":checked")) throw Error();
+      toggle.click();
+      await wait('[data-setting="schemaAccess"]:checked:enabled');
+      await sleep(600);
+      await invoke("capture25");
+      (await wait(".preferences [data-close]")).click();
+      check = "targets";
+      await invoke("captureSample", "targets");
+      await focus();
+      await wait(".cell:nth-child(2) .count");
+      check = "billing";
+      (await wait(".ix-row.pend")).click();
+      await sleep(600);
+      await invoke("captureBilling");
+      await wait("[data-approve]:enabled");
+      await sleep(700);
+      if (getComputedStyle(await wait("[data-approve]")).visibility !== "visible") throw Error();
+      await focus();
+      await invoke("capture21");
+      (await wait("[data-approve]:enabled")).click();
+      await wait(".run-clock");
+      await sleep(500);
+      await invoke("capture23");
+      check = "switch";
+      (await wait(".cell:nth-child(2) .select")).click();
+      await wait(".cell:nth-child(2) [aria-current]");
+      await wait(".ix-row.pend");
+      if (
+        (await wait(".chip-name")).textContent !== "Warehouse" ||
+        document.querySelector(".run-clock")
+      )
+        throw Error();
+      await sleep(500);
+      await invoke("capture22");
+      (await wait(".ix-row.pend")).click();
+      await focus();
+      (await wait("[data-approve]:enabled")).click();
+      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
+        throw Error();
+      check = "sentinels";
+      await sleep(4500);
+      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
+        throw Error();
+      await invoke("captureSample", "sentinels");
+      (await wait(".cell:first-child .select")).click();
+      await wait(".cell:first-child [aria-current]");
+      (await wait(".ix-row.done")).click();
+      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
+        throw Error();
+    }
     await invoke("captureSample", "finish");
   } catch {
+    await invoke("captureIssue").catch(() => {});
     await window.__TAURI__.core.invoke("shell", { action: "proofFailed", check });
   }
 }
