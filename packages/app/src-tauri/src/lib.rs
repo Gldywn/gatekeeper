@@ -1,4 +1,6 @@
 pub mod connection;
+#[cfg(target_os = "macos")]
+mod opening;
 pub mod executor;
 #[cfg(target_os = "macos")]
 pub mod launch;

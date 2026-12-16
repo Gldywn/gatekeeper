@@ -1,0 +1,543 @@
+//! Only the native host owns an opening. A driver gets the prepared route alone.
+#![allow(dead_code)]
+
+use crate::{
+    connection::{Connection, Tls},
+    profiles::Setup,
+};
+use std::ffi::CString;
+use std::io::{self, Read};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::os::{
+    fd::AsRawFd,
+    unix::{fs::DirBuilderExt, net::UnixStream},
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) struct Account {
+    pub shell: PathBuf,
+    home: PathBuf,
+    user: String,
+}
+
+impl Account {
+    #[cfg(any(test, not(feature = "proof")))]
+    fn lookup() -> Result<Self, ()> {
+        // Copy the strings before getpwuid_r's caller-owned scratch buffer goes away.
+        unsafe {
+            let uid = libc::getuid();
+            let mut buf = vec![0; 65536];
+            let mut account = std::mem::zeroed();
+            let mut found = std::ptr::null_mut();
+            if libc::getpwuid_r(uid, &mut account, buf.as_mut_ptr(), buf.len(), &mut found) != 0
+                || found.is_null()
+                || account.pw_uid != uid
+            {
+                return Err(());
+            }
+            let copy = |ptr: *const libc::c_char| {
+                if ptr.is_null() {
+                    return Err(());
+                }
+                std::ffi::CStr::from_ptr(ptr)
+                    .to_str()
+                    .map(str::to_owned)
+                    .map_err(|_| ())
+            };
+            let shell = PathBuf::from(copy(account.pw_shell)?);
+            let home = PathBuf::from(copy(account.pw_dir)?);
+            let user = copy(account.pw_name)?;
+            if !shell.is_absolute() || !home.is_absolute() || user.is_empty() {
+                return Err(());
+            }
+            Ok(Self { shell, home, user })
+        }
+    }
+
+    #[cfg(not(any(test, feature = "proof")))]
+    pub fn resolve(_: &Path) -> Result<Self, ()> {
+        Self::lookup()
+    }
+
+    #[cfg(any(test, feature = "proof"))]
+    pub fn resolve(root: &Path) -> Result<Self, ()> {
+        let home = root.join("fixture home");
+        if !home.is_dir() || home.canonicalize().map_err(|_| ())? != home {
+            return Err(());
+        }
+        Ok(Self {
+            shell: home.join("zsh"),
+            home,
+            user: "fixture".into(),
+        })
+    }
+
+    fn args(&self) -> Result<&'static [&'static str], ()> {
+        match self.shell.file_name().and_then(|s| s.to_str()) {
+            Some("zsh") => Ok(&["-l", "-i", "+o", "MONITOR", "-c", "--"]),
+            Some("bash") => Ok(&["--login", "-i", "+m", "-c", "--"]),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Failure {
+    Command(usize),
+    Taken,
+    Timeout,
+    Verification,
+    Connection,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Stage {
+    Running(usize),
+    Waiting,
+    Checking,
+    Ready,
+    Failed(Failure),
+    Cancelled,
+}
+
+const LIMIT: usize = 16384;
+const TICK: Duration = Duration::from_millis(20);
+const FINISH: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 300 });
+const ADDRESS: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+
+pub(crate) struct Progress {
+    pub stage: Stage,
+    tail: Option<Vec<u8>>,
+    pids: Vec<i32>,
+    address: Option<SocketAddr>,
+    pub role: Option<String>,
+}
+
+impl Progress {
+    pub fn route(&self, mut conn: Connection) -> Option<Connection> {
+        if !self.ready() {
+            return None;
+        }
+        pin(&mut conn, self.address?);
+        Some(conn)
+    }
+
+    pub fn ready(&self) -> bool {
+        self.stage == Stage::Ready && self.pids.iter().all(|&pid| exited(pid) == Ok(None))
+    }
+
+    pub fn clear(&mut self) {
+        self.tail = None;
+    }
+
+    pub fn has_output(&self) -> bool {
+        self.tail.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    pub fn output(&self) -> String {
+        let mut out = String::new();
+        let text = String::from_utf8_lossy(self.tail.as_deref().unwrap_or_default());
+        let mut input = text.chars();
+        while let Some(c) = input.next() {
+            match c {
+                '\x1b' => match input.next() {
+                    Some('[') => {
+                        input.find(|ch| ('@'..='~').contains(ch));
+                    }
+                    Some(']' | 'P' | '^' | '_') => {
+                        let mut escape = false;
+                        for ch in input.by_ref() {
+                            if ch == '\x07' || (escape && ch == '\\') {
+                                break;
+                            }
+                            escape = ch == '\x1b';
+                        }
+                    }
+                    _ => (),
+                },
+                '\n' | '\t' => out.push(c),
+                '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => (),
+                _ if !c.is_control() => out.push(c),
+                _ => (),
+            }
+        }
+        out
+    }
+}
+
+// Never release a leader's PID until after the last group signal. In particular,
+// a successful foreground exit does not prove that its descendants are gone.
+fn exited(pid: i32) -> Result<Option<bool>, ()> {
+    unsafe {
+        let mut info = std::mem::zeroed();
+        if libc::waitid(
+            libc::P_PID,
+            pid as _,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) != 0
+        {
+            return Err(());
+        }
+        Ok((info.si_pid() != 0).then(|| info.si_code == libc::CLD_EXITED && info.si_status() == 0))
+    }
+}
+
+struct Group {
+    number: usize,
+    pid: i32,
+    streams: [UnixStream; 2],
+    dir: PathBuf,
+}
+
+impl Group {
+    fn spawn(account: &Account, number: usize, line: &str, root: &Path) -> Result<Self, ()> {
+        unsafe extern "C" {
+            fn spawn_setup(
+                dir: *const libc::c_char,
+                argv: *const *const libc::c_char,
+                env: *const *const libc::c_char,
+                out: i32,
+                err: i32,
+            ) -> i32;
+        }
+        let dir = root.join(Uuid::new_v4().to_string());
+        let shell = account.shell.to_str().ok_or(())?;
+        let home = account.home.to_str().ok_or(())?;
+        let args = std::iter::once(shell)
+            .chain(account.args()?.iter().copied())
+            .chain([line])
+            .map(CString::new)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| ())?;
+        let env = [
+            format!("HOME={home}"),
+            format!("USER={}", account.user),
+            format!("LOGNAME={}", account.user),
+            format!("SHELL={shell}"),
+            "PATH=/usr/bin:/bin:/usr/sbin:/sbin".into(),
+            "LANG=en_US.UTF-8".into(),
+            format!("TMPDIR={}", dir.display()),
+        ]
+        .into_iter()
+        .map(CString::new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ())?;
+        let pointers = |strings: &[CString]| {
+            strings
+                .iter()
+                .map(|s| s.as_ptr())
+                .chain([std::ptr::null()])
+                .collect::<Vec<_>>()
+        };
+        let cwd = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
+        let (out, stdout) = UnixStream::pair().map_err(|_| ())?;
+        let (err, stderr) = UnixStream::pair().map_err(|_| ())?;
+        for stream in [&out, &err] {
+            stream.set_nonblocking(true).map_err(|_| ())?;
+        }
+        if stdout.as_raw_fd() <= 2 || stderr.as_raw_fd() <= 2 {
+            return Err(());
+        }
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|_| ())?;
+        let pid = unsafe {
+            spawn_setup(
+                cwd.as_ptr(),
+                pointers(&args).as_ptr(),
+                pointers(&env).as_ptr(),
+                stdout.as_raw_fd(),
+                stderr.as_raw_fd(),
+            )
+        };
+        if pid <= 1 {
+            let _ = std::fs::remove_dir(dir);
+            return Err(());
+        }
+        Ok(Self {
+            number,
+            pid,
+            streams: [out, err],
+            dir,
+        })
+    }
+
+    fn drain(&mut self, state: &Mutex<Progress>) {
+        // Bound each turn so a loud stream cannot starve the other one or cancellation.
+        let mut buf = [0; LIMIT];
+        for stream in &mut self.streams {
+            for _ in 0..16 {
+                let Ok(n) = stream.read(&mut buf) else { break };
+                if n == 0 {
+                    break;
+                }
+                if let Some(tail) = &mut state.lock().unwrap().tail {
+                    tail.drain(..(tail.len() + n).saturating_sub(LIMIT));
+                    tail.extend_from_slice(&buf[..n]);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        unsafe {
+            libc::killpg(self.pid, libc::SIGTERM);
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until && exited(self.pid) == Ok(None) {
+                thread::sleep(TICK);
+            }
+            libc::killpg(self.pid, libc::SIGKILL);
+            while libc::waitpid(self.pid, std::ptr::null_mut(), 0) < 0
+                && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+            {}
+        }
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+pub(crate) struct Attempt {
+    pub state: Arc<Mutex<Progress>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Attempt {
+    pub fn start(
+        root: PathBuf,
+        setup: Setup,
+        conn: Connection,
+        probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
+    ) -> Self {
+        let state = Arc::new(Mutex::new(Progress {
+            stage: Stage::Running(1),
+            tail: Some(Vec::new()),
+            pids: Vec::new(),
+            address: None,
+            role: None,
+        }));
+        let mut run = Run {
+            state: state.clone(),
+            retained: vec![],
+        };
+        let worker = thread::spawn(move || {
+            let result = run.open(&root, setup, conn, probe);
+            if let Err(failure) = result {
+                let mut progress = run.state.lock().unwrap();
+                if progress.stage != Stage::Cancelled {
+                    progress.stage = Stage::Failed(failure);
+                }
+            }
+            while run.retained.pop().is_some() {}
+        });
+        Self {
+            state,
+            worker: Some(worker),
+        }
+    }
+
+    pub fn cancel(&self) {
+        let mut progress = self.state.lock().unwrap();
+        progress.stage = Stage::Cancelled;
+        progress.clear();
+    }
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+struct Run {
+    state: Arc<Mutex<Progress>>,
+    retained: Vec<Group>,
+}
+
+impl Run {
+    fn poll(&mut self) -> Result<(), Failure> {
+        if self.state.lock().unwrap().stage == Stage::Cancelled {
+            return Err(Failure::Connection);
+        }
+        for group in &mut self.retained {
+            group.drain(&self.state);
+            if exited(group.pid) != Ok(None) {
+                group.drain(&self.state);
+                return Err(Failure::Command(group.number));
+            }
+        }
+        Ok(())
+    }
+
+    fn stage(&mut self, stage: Stage) -> Result<(), Failure> {
+        self.poll()?;
+        let mut state = self.state.lock().unwrap();
+        if state.stage == Stage::Cancelled {
+            return Err(Failure::Connection);
+        }
+        state.stage = stage;
+        Ok(())
+    }
+
+    fn open(
+        &mut self,
+        root: &Path,
+        setup: Setup,
+        mut conn: Connection,
+        probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
+    ) -> Result<(), Failure> {
+        if !setup.valid() || !conn.fields.valid() {
+            return Err(Failure::Connection);
+        }
+        let f = &conn.fields;
+        // A sign-in can make a previously unresolvable private name reachable.
+        let retained = setup.steps.iter().any(|s| s.keep);
+        let mut addr = f.host.parse().ok().map(|ip| SocketAddr::new(ip, f.port));
+        if retained && addr.is_none() {
+            addr = self
+                .resolve(&f.host, f.port, Instant::now() + Duration::from_secs(2))?
+                .filter(|a| a.ip().is_loopback());
+        }
+        let mut collision_check = addr.filter(|a| a.ip().is_loopback() && retained);
+        if let Some(local) = collision_check {
+            vacant(local)?;
+        }
+        for (i, step) in setup.steps.into_iter().enumerate() {
+            let number = i + 1;
+            let failure = Failure::Command(number);
+            self.stage(Stage::Running(number))?;
+            let account = Account::resolve(root).map_err(|_| failure)?;
+            if account.shell != setup.shell {
+                return Err(failure);
+            }
+            if step.keep
+                && let Some(local) = collision_check.take()
+            {
+                vacant(local)?;
+            }
+            self.poll()?;
+            let mut group = {
+                let state = self.state.lock().unwrap();
+                if state.stage == Stage::Cancelled {
+                    return Err(failure);
+                }
+                Group::spawn(&account, number, &step.line, root).map_err(|_| failure)?
+            };
+            if step.keep {
+                self.retained.push(group);
+                continue;
+            }
+            let until = Instant::now() + FINISH;
+            loop {
+                self.poll()?;
+                group.drain(&self.state);
+                if Instant::now() >= until {
+                    return Err(failure);
+                }
+                if let Some(ok) = exited(group.pid).map_err(|_| failure)? {
+                    group.drain(&self.state);
+                    if !ok {
+                        return Err(failure);
+                    }
+                    break;
+                }
+                thread::sleep(TICK);
+            }
+        }
+        self.stage(Stage::Waiting)?;
+        let until = Instant::now() + ADDRESS;
+        let addr = match addr {
+            Some(addr) => addr,
+            None => self
+                .resolve(&f.host, f.port, until)?
+                .filter(|addr| !retained || !addr.ip().is_loopback())
+                .ok_or(Failure::Timeout)?,
+        };
+        loop {
+            self.poll()?;
+            if Instant::now() >= until {
+                return Err(Failure::Timeout);
+            }
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        pin(&mut conn, addr);
+        self.stage(Stage::Checking)?;
+        let worker = thread::spawn(move || probe(conn));
+        while !worker.is_finished() {
+            if let Err(e) = self.poll() {
+                let _ = worker.join();
+                return Err(e);
+            }
+            thread::sleep(TICK);
+        }
+        let role = worker.join().map_err(|_| Failure::Connection)??;
+        self.poll()?;
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.stage == Stage::Cancelled {
+                return Err(Failure::Connection);
+            }
+            state.pids = self.retained.iter().map(|g| g.pid).collect();
+            state.address = Some(addr);
+            state.role = Some(role);
+            state.clear();
+            state.stage = Stage::Ready;
+        }
+        loop {
+            self.poll()?;
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        host: &str,
+        port: u16,
+        until: Instant,
+    ) -> Result<Option<SocketAddr>, Failure> {
+        let host = host.to_owned();
+        let worker = thread::spawn(move || (host.as_str(), port).to_socket_addrs().ok()?.next());
+        while !worker.is_finished() {
+            self.poll()?;
+            if Instant::now() >= until {
+                return Ok(None);
+            }
+            thread::sleep(TICK);
+        }
+        Ok(worker.join().ok().flatten())
+    }
+}
+
+fn pin(conn: &mut Connection, addr: SocketAddr) {
+    let f = &mut conn.fields;
+    if f.tls == Tls::VerifyFull {
+        f.server_name = f.verified_name().to_owned();
+    }
+    f.host = addr.ip().to_string();
+}
+
+fn vacant(addr: SocketAddr) -> Result<(), Failure> {
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
+        return Err(Failure::Taken);
+    }
+    match TcpListener::bind(addr) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(Failure::Taken),
+        Err(_) => Err(Failure::Connection),
+    }
+}

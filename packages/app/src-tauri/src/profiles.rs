@@ -25,7 +25,7 @@ pub(crate) struct Step {
 }
 
 impl Setup {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.shell.is_absolute()
             && !self.steps.is_empty()
             && self.steps.iter().all(|step| {
