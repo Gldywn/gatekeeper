@@ -41,8 +41,21 @@ Test uses a disposable libpq process and returns the verified role when requeste
 The native host runs the local child service over a private socket pair. It
 provides connection names, IDs and revisions. It checks grants across all
 profiles and prompts once per new generation in a native alert. A granted
-profile with pending work gets a disposable readiness check. The shell
-accepts no agent SQL. The service can queue proposals but cannot execute them.
+profile with pending work gets a disposable readiness check. Rust claims work
+and maintains leases for every ready profile, even outside the selected view.
+The focused local view sends a review reference and a decision. The service
+classifies its stored SQL with the PostgreSQL grammar and reserves a read
+only on a live grant. Rust checks the returned statement and attempt against
+the claim. It authorizes dispatch under the same lock as profile changes,
+withdrawal and Stop. A child process runs one statement on a fresh connection.
+Ordered fields and array rows preserve duplicate column names. Rust caps the
+response once for the agent and the sealed archive. The grid uses column
+positions internally and the original labels for display and export.
+The same grants guard connection information and schema requests. Only
+the native host reads the catalog. Review annotations use a fixed query
+with relation names bound separately. The service rechecks the grant
+and Schema access before returning structure. A destination change resets
+the settings and revokes existing grants.
 See [service control](../packages/server/app-only/SERVICE.md).
 The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
@@ -64,15 +77,35 @@ The native host locks the `dev.trygatekeeper.desktop` application data directory
 It requires owner-only permissions and no extended ACL on that directory and the
 installation UUID. A second launch exits. Invalid state stops startup without
 replacing the identity. Each launch has its own nonce. `Launch::start_child`
-rotates the child generation, invalidating earlier owners. The app does not yet
-start the service or connect to a running broker.
+rotates the child generation, invalidating earlier owners. The service and the
+Beekeeper broker have separate state, credentials and transports.
 
 ## Shared service transports (standalone app only)
 
 The shared MCP service, its HTTPS listener, native relay and per-client registrations
-are for the standalone app only. They live in `packages/server/app-only/`, run only
-in tests and stay out of the npm package.
+are for the standalone app only. They live in `packages/server/app-only/` and
+stay out of the npm package. Only the test harness enables HTTPS.
 The signed app must provision credentials and the service identity through a trusted channel.
+
+The app requests login registration through `SMAppService.mainAppService`.
+Registration failure leaves the local service running. After removal in
+System Settings, registration requires an explicit retry. Disabling the service
+persists across launches and removes that registration. The child owns the
+local history store. While stopped, history and exports are unavailable.
+Restarting the service restores access to the saved entries.
+On a confirmed restart or disable, the child stops admitting work before it
+checks the queue. An active execution or a read preparing to run defers the
+change. Otherwise the child commits pending refusals, retains existing grants
+and closes sessions before the host replaces it. Retrying a failed startup
+cannot drain a recovered service. Only a SQLite lock reports a busy queue.
+
+Closing the only window hides it. A second launch connects to a private
+socket that accepts no data and asks the original app to show the window.
+The host continues to renew leases and count human reviews while hidden.
+The service stamps alert stages and the halfway reminder in its own queue.
+The native app receives only a count and a flag for notifications. A click
+opens the queue. Quitting ends the app and service, with confirmation if a
+read is in progress.
 
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
 server from the same runtime. Neither inherits a project from the working directory.

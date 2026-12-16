@@ -18,11 +18,12 @@ export function mountResultGrid(
   maxHeight: number,
   // The result bar: Tabulator's pager mounts in `pager`, the position is written to `count`.
   bar?: { pager: HTMLElement; count: HTMLElement },
+  labels?: string[],
 ): TabulatorFull {
   const names = resultColumns(result);
   const table = new TabulatorFull(host, {
     data: result.rows,
-    columns: names.map((name) => columnDef(name, result.rows)),
+    columns: names.map((name, i) => columnDef(name, result.rows, labels?.[i])),
     // fitColumns fills the overlay width so there's no dead gutter; many columns keep
     // their minWidth and scroll horizontally rather than squashing unreadably.
     layout: "fitColumns",
@@ -75,8 +76,12 @@ export function mountResultGrid(
   return table;
 }
 
-export function columnDef(name: string, rows: Record<string, unknown>[]): ColumnDefinition {
-  const numeric = isNumericColumn(name, rows);
+export function columnDef(
+  field: string,
+  rows: Record<string, unknown>[],
+  name = field,
+): ColumnDefinition {
+  const numeric = isNumericColumn(field, rows);
   // The pii/client accent rides the same cssClass that Tabulator applies to header and
   // cells, so a sensitive column reads at a glance in the result as it does in the flags.
   const classes = [classifyColumn(name), numeric ? "gk-col-num" : null].filter(Boolean).join(" ");
@@ -84,7 +89,7 @@ export function columnDef(name: string, rows: Record<string, unknown>[]): Column
     title: name,
     // Tabulator writes a plain title as HTML, and a column name is whatever the query aliased.
     titleFormatter: () => span("gk-col-name", name),
-    field: name,
+    field,
     hozAlign: numeric ? "right" : "left",
     headerHozAlign: numeric ? "right" : "left",
     sorter: numeric ? "number" : "string",

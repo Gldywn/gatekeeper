@@ -20,19 +20,52 @@ struct Profile {
 struct Preference {
     id: Uuid,
     read_only: bool,
+    #[serde(default)]
+    settings: Settings,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Settings {
+    schema_access: bool,
+    pii_flagging: bool,
+    client_flagging: bool,
+    recently_resolved: u8,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema_access: false,
+            pii_flagging: true,
+            client_flagging: true,
+            recently_resolved: 20,
+            extra: BTreeMap::new(),
+        }
+    }
 }
 
 // Keep the ordered preferences out of the destination. One Keychain update commits both.
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Directory {
+    #[serde(default)]
+    archive_created: bool,
     profiles: BTreeMap<Uuid, Profile>,
     preferences: Vec<Preference>,
     #[serde(default)]
     pub(crate) relay: crate::service::Registry,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 pub struct Profiles {
     vault: Vault,
+    archive: Vault,
+    history_key: Option<[u8; 32]>,
     directory: Directory,
     imported: Option<(Uuid, Connection)>,
 }
@@ -128,6 +161,7 @@ struct Draft {
 )]
 enum Command {
     Profiles {},
+    Settings { edit_id: Uuid, settings: Settings },
     UseUrl { url: String },
     Discard { token: Uuid },
     Test(Draft),
@@ -187,6 +221,10 @@ impl Directory {
                 view["destinationRevision"] = json!(item.destination_revision);
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
+                view["settings"] = json!(Settings {
+                    extra: BTreeMap::new(),
+                    ..pref.settings.clone()
+                });
                 view["hasPassword"] = json!(!c.password.is_empty());
                 view["caName"] = json!(c.ca.as_ref().map(|ca| &ca.name));
                 Ok(view)
@@ -206,12 +244,18 @@ impl Directory {
 impl Profiles {
     pub fn open(root: &std::path::Path, installation: Uuid) -> Result<Self, ()> {
         #[cfg(not(any(test, feature = "proof")))]
-        let vault = {
+        let (vault, archive) = {
             let _ = root;
-            Vault(installation.to_string())
+            (
+                Vault(installation.to_string()),
+                Vault(format!("{installation}-archive")),
+            )
         };
         #[cfg(any(test, feature = "proof"))]
-        let vault = Vault(root.join(format!("synthetic-{installation}")));
+        let (vault, archive) = (
+            Vault(root.join(format!("synthetic-{installation}"))),
+            Vault(root.join(format!("synthetic-{installation}-archive"))),
+        );
         let directory = match vault.read()? {
             Some(data) => serde_json::from_slice::<Directory>(&data).map_err(|_| ())?,
             None => Directory::default(),
@@ -219,6 +263,8 @@ impl Profiles {
         directory.summaries()?;
         Ok(Self {
             vault,
+            archive,
+            history_key: None,
             directory,
             imported: None,
         })
@@ -300,14 +346,55 @@ impl Profiles {
         self.directory.profiles.get(&id).map(|p| p.edit_id)
     }
 
+    pub(crate) fn revision(&self, id: Uuid) -> Option<Uuid> {
+        self.directory
+            .profiles
+            .get(&id)
+            .map(|p| p.destination_revision)
+    }
+
+    pub(crate) fn shares_schema(&self, id: Uuid) -> bool {
+        self.directory
+            .preferences
+            .iter()
+            .any(|pref| pref.id == id && pref.settings.schema_access)
+    }
+
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
-            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name
+            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id)
         })).collect())
     }
 
     pub(crate) fn registry(&self) -> &crate::service::Registry {
         &self.directory.relay
+    }
+
+    pub(crate) fn archive_key(&mut self, create: bool) -> Option<[u8; 32]> {
+        // A build that predates history may rewrite the profile directory.
+        // Keep the key in an independent item and never replace a missing or malformed one.
+        let key = match self.history_key {
+            Some(key) => key,
+            None => match self.archive.read().ok()? {
+                Some(data) => data.try_into().ok()?,
+                None if create && !self.directory.archive_created => {
+                    let mut key = [0; 32];
+                    unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+                    self.archive.write(&key).ok()?;
+                    key
+                }
+                None => return None,
+            },
+        };
+        if create && !self.directory.archive_created {
+            let mut next = self.directory.clone();
+            next.archive_created = true;
+            self.vault.write(&serde_json::to_vec(&next).ok()?).ok()?;
+            self.directory = next;
+        }
+        // Avoid another Keychain prompt while the service is renewing leases.
+        self.history_key = Some(key);
+        Some(key)
     }
 
     pub(crate) fn save_registry(&mut self, relay: crate::service::Registry) -> Result<(), ()> {
@@ -332,6 +419,27 @@ impl Profiles {
         let command = Command::deserialize(body).map_err(|_| ())?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
+            Command::Settings {
+                edit_id,
+                mut settings,
+            } => {
+                if !settings.extra.is_empty() || !matches!(settings.recently_resolved, 10 | 20 | 50)
+                {
+                    return Err(());
+                }
+                let id = self.directory.lookup(edit_id)?;
+                let mut next = self.directory.clone();
+                let prior = &mut next
+                    .preferences
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .ok_or(())?
+                    .settings;
+                settings.extra = std::mem::take(&mut prior.extra);
+                *prior = settings;
+                next.profiles.get_mut(&id).ok_or(())?.edit_id = Uuid::new_v4();
+                self.commit(next, Some(id))
+            }
             Command::UseUrl { url } => self.use_url(url),
             Command::Discard { token } => {
                 if self.imported.as_ref().is_some_and(|(id, _)| *id == token) {
@@ -444,8 +552,16 @@ impl Profiles {
         );
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
             pref.read_only = read_only;
+            if previous.is_none_or(|p| p.destination_revision != revision) {
+                pref.settings = Settings::default();
+            }
         } else {
-            next.preferences.push(Preference { id, read_only });
+            next.preferences.push(Preference {
+                id,
+                read_only,
+                settings: Settings::default(),
+                extra: BTreeMap::new(),
+            });
         }
         self.commit(next, Some(id)).map(Response::Done)
     }

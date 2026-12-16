@@ -82,25 +82,32 @@ pub struct Probes {
 }
 
 impl Probes {
-    #[cfg(not(feature = "proof"))]
     pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
+        #[cfg(feature = "proof")]
+        if !isolated_database(&connection) {
+            return if connection.fields.user == "analyst" {
+                Ok(Some("report_reader".into()))
+            } else {
+                Err(())
+            };
+        }
+        serde_json::from_value(self.probe(connection, Value::Null)?).map_err(|_| ())
+    }
+
+    pub(crate) fn probe(&self, connection: Connection, structure: Value) -> Result<Value, ()> {
+        #[cfg(feature = "proof")]
+        if !isolated_database(&connection) {
+            return Err(());
+        }
         let _active = self.active.read().map_err(|_| ())?;
         if self.stop.lock().map_err(|_| ())?.closing {
             return Err(());
         }
-        let payload = serde_json::to_vec(&connection).map_err(|_| ())?;
+        let mut payload = json!(connection);
+        payload["structure"] = structure;
+        let payload = serde_json::to_vec(&payload).map_err(|_| ())?;
         let mut dispatched = false;
-        let value = supervise(payload, None, &mut dispatched, &self.stop).map_err(|_| ())?;
-        serde_json::from_value(value).map_err(|_| ())
-    }
-
-    #[cfg(feature = "proof")]
-    pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
-        // Snapshot builds have no network access to a database.
-        if connection.fields.user != "analyst" {
-            return Err(());
-        }
-        Ok(Some("report_reader".into()))
+        supervise(payload, None, &mut dispatched, &self.stop, None).map_err(|_| ())
     }
 
     pub fn close(&self) {
@@ -108,6 +115,16 @@ impl Probes {
         // Both explicit tests and background probes must reap their children before exit.
         drop(self.active.write().unwrap());
     }
+}
+
+#[cfg(feature = "proof")]
+pub(crate) fn isolated_database(connection: &Connection) -> bool {
+    let f = &connection.fields;
+    f.host == "127.0.0.1"
+        && f.user == "gatekeeper_test"
+        && f.port >= 10240
+        && f.port != 54329
+        && std::env::var("GATEKEEPER_TEST_PG_PORT").ok() == Some(f.port.to_string())
 }
 
 #[derive(Default)]
@@ -134,12 +151,16 @@ pub struct Executor {
     workers: Vec<JoinHandle<()>>,
 }
 
+// The host serializes directory changes through the driver's acknowledgment.
+pub type Handoff = Box<dyn FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()> + Send>;
+
 impl Executor {
     pub fn run(
         &mut self,
         connection: Connection,
         body: &Value,
         lease: u64,
+        handoff: Option<Handoff>,
         reply: impl FnOnce(Value) + Send + 'static,
     ) {
         let Ok(run) = Run::parse(body, lease) else {
@@ -152,7 +173,7 @@ impl Executor {
         let stop = Arc::new(Mutex::new(Stop::default()));
         self.used.insert(run.attempt_id.clone(), stop.clone());
         self.workers.push(std::thread::spawn(move || {
-            let value = execute(connection, run, &stop);
+            let value = execute(connection, run, &stop, handoff);
             {
                 let mut state = stop.lock().unwrap();
                 state.done = true;
@@ -197,7 +218,12 @@ impl Drop for Executor {
     }
 }
 
-fn execute(connection: Connection, request: Run, stop: &Mutex<Stop>) -> Value {
+fn execute(
+    connection: Connection,
+    request: Run,
+    stop: &Mutex<Stop>,
+    handoff: Option<Handoff>,
+) -> Value {
     let job = Job {
         connection,
         request,
@@ -206,7 +232,7 @@ fn execute(connection: Connection, request: Run, stop: &Mutex<Stop>) -> Value {
         return failure("refused", false, None);
     };
     let mut dispatched = false;
-    supervise(payload, Some(&job.request), &mut dispatched, stop).unwrap_or_else(|e| {
+    supervise(payload, Some(&job.request), &mut dispatched, stop, handoff).unwrap_or_else(|e| {
         let state = stop.lock().unwrap();
         let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent");
         failure(
@@ -272,6 +298,7 @@ fn supervise(
     request: Option<&Run>,
     dispatched: &mut bool,
     stop: &Mutex<Stop>,
+    mut handoff: Option<Handoff>,
 ) -> io::Result<Value> {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let (mut pipe, peer) = UnixStream::pair()?;
@@ -356,21 +383,35 @@ fn supervise(
                     let run = request
                         .filter(|_| !*dispatched)
                         .ok_or(io::ErrorKind::InvalidData)?;
-                    let mut state = stop.lock().unwrap();
-                    if state.closing {
-                        return Err(io::ErrorKind::Interrupted.into());
+                    let mut send = || -> io::Result<()> {
+                        let mut state = stop.lock().unwrap();
+                        if state.closing {
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        if !state.waiting.is_empty() {
+                            state.answer(json!({"kind":"sent"}));
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        if now() >= run.deadline {
+                            return Err(io::ErrorKind::TimedOut.into());
+                        }
+                        *dispatched = true;
+                        until = Instant::now()
+                            + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                        pipe.write_all(b"R")?;
+                        pipe.set_read_timeout(Some(Duration::from_secs(1)))?;
+                        let mut ack = [0];
+                        pipe.read_exact(&mut ack)?;
+                        if ack != [b'D'] {
+                            return Err(io::ErrorKind::InvalidData.into());
+                        }
+                        pipe.set_read_timeout(Some(Duration::from_millis(10)))
+                    };
+                    if let Some(authorize) = handoff.take() {
+                        authorize(&mut send)?;
+                    } else {
+                        send()?;
                     }
-                    if !state.waiting.is_empty() {
-                        state.answer(json!({"kind":"sent"}));
-                        return Err(io::ErrorKind::Interrupted.into());
-                    }
-                    if now() >= run.deadline {
-                        return Err(io::ErrorKind::TimedOut.into());
-                    }
-                    *dispatched = true;
-                    until =
-                        Instant::now() + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
-                    pipe.write_all(b"R")?;
                     out.clear();
                 }
                 if request.is_some() && out.ends_with(b"\n") {

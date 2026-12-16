@@ -1,0 +1,37 @@
+-- Keep identifiers and key relationships only. A partial column grant
+-- must not reveal other columns through a foreign key or an index.
+WITH visible AS MATERIALIZED (
+  SELECT c.oid, n.nspname, c.relname
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f')
+    AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    AND has_schema_privilege(n.oid, 'USAGE') AND has_any_column_privilege(c.oid, 'SELECT')
+  ORDER BY n.nspname, c.relname LIMIT 5001
+)
+SELECT json_build_object(
+  'name', t.relname, 'schema', t.nspname,
+  'incomplete', NOT has_table_privilege(t.oid,'SELECT'),
+  'columns', (
+    SELECT json_agg(json_build_object(
+      'name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
+      'primaryKey', EXISTS (SELECT FROM pg_index i WHERE i.indrelid=t.oid AND i.indisprimary
+                            AND a.attnum=ANY((i.indkey::smallint[])[0:i.indnkeyatts-1]))
+    ) ORDER BY a.attnum)
+    FROM pg_attribute a WHERE a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped
+      AND has_column_privilege(t.oid,a.attnum,'SELECT')
+  ),
+  'foreignKeys', (
+    SELECT json_agg(keys) FROM (
+      SELECT a.attname AS "column", r.relname AS "refTable", b.attname AS "refColumn"
+      FROM pg_constraint k JOIN visible r ON r.oid=k.confrelid
+      CROSS JOIN LATERAL unnest(k.conkey,k.confkey) AS pair(src,dst)
+      JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attnum=pair.src
+      JOIN pg_attribute b ON b.attrelid=k.confrelid AND b.attnum=pair.dst
+      WHERE k.conrelid=t.oid AND k.contype='f'
+        AND has_column_privilege(t.oid,a.attnum,'SELECT')
+        AND has_column_privilege(r.oid,b.attnum,'SELECT')
+      LIMIT 1001
+    ) keys
+  )
+)
+FROM visible t ORDER BY t.nspname,t.relname

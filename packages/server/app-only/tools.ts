@@ -10,6 +10,7 @@ import { OPEN_STATES, queueTransaction, type StoreContext } from "../src/store/d
 import { cancel, getForSession, settleQueue } from "../src/store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "../src/store/sessions.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
+import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
 
 export const instructions =
@@ -24,6 +25,12 @@ function exact(value: string) {
 }
 
 const request_id = z.string().min(1).refine(exact);
+const target = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((value) => exact(value) && !!value.trim())
+  .describe("The exact saved database name. Leave out connection details and secrets.");
 const wait_ms = z
   .number()
   .int()
@@ -133,7 +140,13 @@ export function registerTools(
   function encode(result: object) {
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
   }
-  const ticket = (request: GatekeeperRequest) => toTicket(request, ctx.now() - ctx.resultTtl + 1);
+  const ticket = (request: GatekeeperRequest) => {
+    const reply = toTicket(request, ctx.now() - ctx.resultTtl + 1);
+    const sqlstate = (request.policy as { sqlstate?: string } | null)?.sqlstate;
+    return reply.terminal?.status === "failed" && sqlstate
+      ? { ...reply, terminal: { ...reply.terminal, sqlstate } }
+      : reply;
+  };
   server.registerTool(
     "set_session_label",
     {
@@ -153,12 +166,7 @@ export function registerTools(
         "Propose one SQL statement for approval. Returns a requestId immediately. Pass it as request_id to get_query_result or cancel_query.",
       inputSchema: z
         .object({
-          target: z
-            .string()
-            .min(1)
-            .max(200)
-            .refine((value) => exact(value) && !!value.trim())
-            .describe("The exact saved database name. Leave out connection details and secrets."),
+          target,
           sql: z.string().max(100_000).refine(exact),
           intent: z
             .string()
@@ -222,6 +230,56 @@ export function registerTools(
     },
     ({ request_id }, { signal }) => call(() => ticket(cancel(ctx, request_id, sessionId)), signal),
   );
+  async function metadata(
+    name: string,
+    signal: AbortSignal,
+    filter?: { schema?: string; tables?: string[] },
+  ) {
+    let id: string | undefined;
+    try {
+      if (!authorized()) return fail("Session unavailable.");
+      upsertSession(ctx, { sessionId });
+      const response = responseSignal.getStore();
+      if (response) signal = AbortSignal.any([signal, response]);
+      signal.throwIfAborted();
+      id = requestMetadata(ctx, sessionId, registrationId, name, filter);
+      const deadline = performance.now() + MAX_WAIT_MS;
+      while (authorized() && waitingMetadata(ctx, id) && performance.now() < deadline) {
+        await waitForDecision(ctx, POLL_MS, signal);
+        signal.throwIfAborted();
+      }
+      if (authorized() && performance.now() < deadline)
+        return { content: [], _meta: { metadata: id } };
+    } catch {
+      // Session teardown can race the wait.
+    }
+    if (id && ctx.db.open) forget(ctx, id);
+    return fail("Database unavailable.");
+  }
+  server.registerTool(
+    "get_targeted_connection_info",
+    {
+      description:
+        "Check the saved database name, engine, database and default schema after access is granted.",
+      inputSchema: z.object({ target }).strict(),
+    },
+    ({ target }, { signal }) => metadata(target, signal),
+  );
+  server.registerTool(
+    "get_targeted_schema",
+    {
+      description:
+        "Read tables, columns, types and keys when Schema access is on. Use exact table names and pass the schema separately.",
+      inputSchema: z
+        .object({
+          target,
+          schema: z.string().min(1).max(512).refine(exact).optional(),
+          tables: z.array(z.string().min(1).max(512).refine(exact)).min(1).max(100).optional(),
+        })
+        .strict(),
+    },
+    ({ target, ...filter }, { signal }) => metadata(target, signal, filter),
+  );
   // The SDK validates and copies replies asynchronously. Carry just a reference
   // through validation so a withdrawal before transport.send still takes effect.
   return function finalize(result: Result) {
@@ -229,6 +287,10 @@ export function registerTools(
     if (!meta) return result;
     try {
       if (!authorized()) return fail("Session unavailable.");
+      if (typeof meta.metadata === "string") {
+        const answer = finishMetadata(ctx, meta.metadata, sessionId, registrationId);
+        return answer && authorized() ? encode(answer) : fail("Database unavailable.");
+      }
       if (meta.poll) return encode(pollSession(ctx, sessionId));
       if (typeof meta.ticket !== "string") return result;
       const request = getForSession(ctx, meta.ticket, sessionId);

@@ -17,6 +17,45 @@ fn store() -> Profiles {
     Profiles::open(&dir, Uuid::new_v4()).unwrap()
 }
 
+#[test]
+fn history_key_survives_reopen_without_silently_replacing_a_lost_key() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let id = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, id).unwrap();
+    assert!(store.archive_key(false).is_none());
+    let key = store.archive_key(true).unwrap();
+    store.handle(&draft(), no_test).unwrap();
+    assert_eq!(
+        Profiles::open(&dir, id).unwrap().archive_key(false),
+        Some(key)
+    );
+    let mut legacy: Value = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("archive_created");
+    store
+        .vault
+        .write(&serde_json::to_vec(&legacy).unwrap())
+        .unwrap();
+    let mut reopened = Profiles::open(&dir, id).unwrap();
+    assert_eq!(reopened.archive_key(true), Some(key));
+    std::fs::remove_file(&reopened.archive.0).unwrap();
+    assert_eq!(reopened.archive_key(false), Some(key));
+    assert_eq!(reopened.archive_key(true), Some(key));
+    assert!(!reopened.archive.0.exists());
+    assert!(
+        Profiles::open(&dir, id)
+            .unwrap()
+            .archive_key(true)
+            .is_none()
+    );
+    assert!(
+        Profiles::open(&dir, Uuid::new_v4())
+            .unwrap()
+            .archive_key(false)
+            .is_none()
+    );
+}
+
 fn draft() -> Value {
     json!({"action":"save","fields":{"name":"Billing","host":"db.example.com","port":5432,
         "database":"ledger","user":"analyst","role":"","tls":"verify-full"},
@@ -74,6 +113,57 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
         .unwrap();
     assert!(store.handle(&request, no_test).is_err());
     assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
+fn future_settings_survive_an_edit_without_reaching_the_view() {
+    let mut store = store();
+    store.handle(&draft(), no_test).unwrap();
+    let mut record = json!(store.directory);
+    record["preferences"][0]["settings"]["extraSetting"] = json!(true);
+    store.directory = serde_json::from_value(record).unwrap();
+    let summary = store.directory.summaries().unwrap();
+    let mut action = json!({"action":"settings","editId":summary[0]["editId"],"settings":summary[0]["settings"]});
+    assert!(action["settings"].get("extraSetting").is_none());
+    action["settings"]["extraSetting"] = json!(false);
+    assert!(store.prepare(&action).is_err());
+    action["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("extraSetting");
+    store.prepare(&action).unwrap();
+    assert_eq!(
+        json!(store.directory)["preferences"][0]["settings"]["extraSetting"],
+        true
+    );
+}
+
+#[test]
+fn settings_follow_renames_but_never_a_new_destination() {
+    let mut store = store();
+    let mut request = draft();
+    let first = store.handle(&request, no_test).unwrap();
+    let mut preference = first["profiles"][0]["settings"].clone();
+    assert_eq!(preference["schemaAccess"], false);
+    preference["schemaAccess"] = json!(true);
+    preference["piiFlagging"] = json!(false);
+    let change =
+        json!({"action":"settings","editId":first["profiles"][0]["editId"],"settings":preference});
+    let saved = store.handle(&change, no_test).unwrap();
+    assert!(store.handle(&change, no_test).is_err());
+    request["editId"] = saved["profiles"][0]["editId"].clone();
+    request["fields"]["name"] = json!("Invoices");
+    let renamed = store.handle(&request, no_test).unwrap();
+    assert_eq!(renamed["profiles"][0]["settings"], preference);
+    let other = store.handle(&draft(), no_test).unwrap();
+    assert_eq!(other["profiles"][1]["settings"]["schemaAccess"], false);
+    request["editId"] = renamed["profiles"][0]["editId"].clone();
+    request["fields"]["database"] = json!("books");
+    let replaced = store.handle(&request, no_test).unwrap();
+    assert_eq!(
+        replaced["profiles"][0]["settings"],
+        first["profiles"][0]["settings"]
+    );
 }
 
 #[test]

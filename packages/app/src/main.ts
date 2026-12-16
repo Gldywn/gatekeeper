@@ -1,19 +1,31 @@
+import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../../plugin/src/style.css";
 import "./style.css";
 import "./profile.css";
 import "./agents.css";
 import { botIcon } from "../../plugin/src/icons";
+import { loadPgParser } from "../../plugin/src/sql/pg/parse";
+import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
+import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
-import { type Directory, editProfile, type Profile } from "./profile";
+import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
 import { revealTogether } from "./readiness";
+import { inbox, localReviews, type Snapshot } from "./review";
+import { canManageAgents, service, serviceStatus } from "./service";
+import { preferences } from "./settings";
 import { setup } from "./setup";
 
 declare global {
   interface Window {
-    __TAURI__: { core: { invoke(command: string, args: object): Promise<unknown> } };
+    __TAURI__: {
+      core: { invoke(command: string, args: object): Promise<unknown> };
+      event: {
+        listen(name: string, handler: (event: { payload: string }) => void): Promise<unknown>;
+      };
+    };
   }
 }
 
@@ -23,6 +35,14 @@ function mount(version: string, profiles: Profile[]) {
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   let roster: Roster = { agents: [], lost: [] };
+  let active: ReturnType<typeof inbox> | undefined;
+  function load(panel: HTMLElement, profile?: Profile) {
+    active?.destroy();
+    panel.classList.remove("show-preferences");
+    active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
+    if (profile) preferences(panel, profile, () => active?.preferences());
+    void refresh().catch(() => {});
+  }
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
     presence(main, roster, p, () => edit(p));
@@ -32,8 +52,31 @@ function mount(version: string, profiles: Profile[]) {
     if (pending || !main.querySelector(".gk")) return;
     pending = true;
     try {
-      roster = (await window.__TAURI__.core.invoke("shell", { action: "accesses" })) as Roster;
+      const state = (await window.__TAURI__.core.invoke("shell", {
+        action: "accesses",
+      })) as Roster & Snapshot;
+      roster = state;
       renderPresence();
+      const list = main.querySelector<HTMLElement>(".cells");
+      if (list) {
+        const links = cells(
+          profiles.map((p) => ({
+            ...p,
+            connected: state.ready.includes(p.profileId),
+            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
+          })),
+          selected,
+        );
+        if (list.dataset.links !== links) {
+          const index = Array.from(list.querySelectorAll("button")).indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          list.dataset.links = links;
+          list.innerHTML = links;
+          list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+        }
+        await active?.update(state);
+      }
     } finally {
       pending = false;
     }
@@ -47,6 +90,7 @@ function mount(version: string, profiles: Profile[]) {
     selected = current?.profileId;
     list.innerHTML = cells(profiles, selected);
     panel.innerHTML = queue(version, current);
+    load(panel, current);
     list.onclick = (event) => {
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest("button");
@@ -59,6 +103,7 @@ function mount(version: string, profiles: Profile[]) {
         return () => {
           panel.innerHTML = content;
           selected = profile.profileId;
+          load(panel, profile);
           renderPresence();
           list.querySelector("[aria-current]")?.removeAttribute("aria-current");
           button.setAttribute("aria-current", "true");
@@ -70,24 +115,39 @@ function mount(version: string, profiles: Profile[]) {
       `<button class="plain setup-link" type="button" ${selected ? "" : "disabled"}>${botIcon}Agent setup</button>`,
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
-    opener.onclick = () => {
-      const active = profiles.find((p) => p.profileId === selected);
-      if (!active && !roster.agents.length) return;
-      opener.remove();
-      const back = () => {
-        showQueue(false);
-        title.querySelector<HTMLElement>(".setup-link")?.focus();
-      };
-      const connect = () => active && setup(main, active, back);
-      if (roster.agents.length) accesses(main, profiles, connect, back);
-      else connect();
+    opener.onclick = async () => {
+      const { state } = await serviceStatus();
+      if (opener.isConnected)
+        showSettings(
+          !canManageAgents(state) ? "settings" : roster.agents.length ? "agents" : "connect",
+        );
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
+  function showSettings(tab = "settings") {
+    if (document.querySelector("dialog[open], [inert], .flow, .profile")) return;
+    const current = profiles.find((p) => p.profileId === selected);
+    title.querySelector(".setup-link")?.remove();
+    active?.destroy();
+    active = undefined;
+    const back = () => {
+      if (!profiles.length) return showConnection(true);
+      showQueue(false);
+      title.querySelector<HTMLElement>(".setup-link")?.focus();
+    };
+    const connect = () => (current ? setup(main, current, back) : showConnection(true));
+    const agents = () => accesses(main, profiles, connect, back, settings);
+    const settings = () => service(main, version, agents, back);
+    if (tab === "connect") connect();
+    else if (tab === "agents") agents();
+    else service(main, version, agents, back, tab === "restart");
+  }
   function edit(profile?: Profile) {
+    active?.destroy();
+    active = undefined;
     title.querySelector("button")?.remove();
     editProfile(main, profile, (saved?: Directory) => {
       if (saved) {
@@ -98,6 +158,8 @@ function mount(version: string, profiles: Profile[]) {
     });
   }
   function showConnection(focus = false) {
+    active?.destroy();
+    active = undefined;
     title.querySelector("button")?.remove();
     main.innerHTML = connection;
     const close = main.querySelector("button")!;
@@ -107,15 +169,73 @@ function mount(version: string, profiles: Profile[]) {
   }
   if (profiles.length) showQueue(false);
   else showConnection();
+  async function desktop({ payload }: { payload: string }) {
+    if (payload === "quit") {
+      if (document.querySelector("dialog.quit")) return;
+      const answer = confirmChange(
+        "Quit while a query runs?",
+        "The query may keep running. Your agent may never receive the result.",
+        "Quit",
+        "Keep open",
+      );
+      document.querySelector("dialog:last-child")?.classList.add("quit");
+      if (await answer)
+        await window.__TAURI__.core.invoke("shell", { action: "quit", confirmed: true });
+      return;
+    }
+    if (document.querySelector("dialog[open], [inert]")) return;
+    if (payload === "about") return about(version);
+    if (main.querySelector(".profile, [data-deny-input]")) return;
+    if (payload === "queue") {
+      const state = (await window.__TAURI__.core.invoke("shell", {
+        action: "accesses",
+      })) as Snapshot;
+      if (
+        main.querySelector(".profile, [data-deny-input]") ||
+        document.querySelector("dialog[open],[inert]")
+      )
+        return;
+      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
+        main.querySelector<HTMLButtonElement>(".close")?.click();
+      if (main.querySelector(".flow")) return;
+      selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
+      title.querySelector(".setup-link")?.remove();
+      active?.destroy();
+      showQueue(false);
+      main.querySelector<HTMLElement>("#listQueue")?.focus();
+      return;
+    }
+    if (
+      payload === "settings" ||
+      payload === "restart" ||
+      payload === "connect" ||
+      payload === "agents"
+    ) {
+      const { state } = await serviceStatus();
+      if (main.querySelector(".flow")) main.querySelector<HTMLButtonElement>(".close")?.click();
+      showSettings(canManageAgents(state) ? payload : "settings");
+    }
+  }
+  void window.__TAURI__.event.listen("desktop", desktop);
+  void serviceStatus().then(({ state }) => {
+    if (state === "busy" || state === "unavailable" || state === "permission") showSettings();
+  });
   document.addEventListener("keydown", (event) => {
+    if (event.metaKey && event.key === ",") {
+      event.preventDefault();
+      return showSettings();
+    }
     if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
+    const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
+    if (prefs) return prefs.click();
     if (main.querySelector(".flow"))
       return main.querySelector<HTMLButtonElement>(".close")!.click();
     if (main.querySelector(".profile"))
       return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();
     else if (main.querySelector("aside:focus-within"))
-      main.querySelector<HTMLElement>("#queue")?.focus();
+      main.querySelector<HTMLElement>("#listQueue")?.focus();
+    else active?.escape();
   });
 }
 
@@ -124,6 +244,7 @@ async function start() {
     const [version, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }),
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
+      loadPgParser(wasmBytes),
       Promise.allSettled([
         document.fonts.load('13px "Gatekeeper Geist"'),
         document.fonts.load('12px "Gatekeeper Geist Mono"'),

@@ -6,6 +6,7 @@ import { build } from "vite";
 
 if (process.versions.node.split(".")[0] !== "24") throw Error("Node 24 required");
 const server = resolve("../../server");
+const plugin = createRequire(resolve("../../plugin/package.json"));
 const require = createRequire(resolve(server, "package.json"));
 const sqlite = realpathSync(require.resolve("better-sqlite3"));
 const pkg = readFileSync(resolve(server, "package.json"), "utf8");
@@ -15,6 +16,12 @@ await build({
   logLevel: "silent",
   configFile: false,
   publicDir: false,
+  define: {
+    __PG_WASM__: JSON.stringify(
+      readFileSync(plugin.resolve("libpg-query/wasm/libpg-query.wasm"), "base64"),
+    ),
+  },
+  resolve: { alias: { "libpg-query": plugin.resolve("libpg-query/wasm/index.js") } },
   ssr: { noExternal: true },
   plugins: [
     {
@@ -41,6 +48,9 @@ await build({
     rollupOptions: {
       external: ["better-sqlite3"],
       output: {
+        // The CommonJS loader bundled by libpg-query resolves __dirname even
+        // when it receives precompiled WASM. The service runs as ESM on Node 24.
+        intro: "const __dirname = import.meta.dirname;",
         entryFileNames: "service.mjs",
         inlineDynamicImports: true,
         paths: { "better-sqlite3": pathToFileURL(sqlite).href },
@@ -48,7 +58,6 @@ await build({
     },
   },
 });
-const plugin = createRequire(resolve("../../plugin/package.json"));
 for (const name of ["codex", "claude-code", "opencode"]) {
   const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
   writeFileSync(

@@ -122,9 +122,11 @@ still act outside the transaction: on another server through `dblink` or a forei
 signalling other backends of the same role, on server-side files, or through a prepared
 transaction where the server enables them (`PREPARE TRANSACTION` detaches the transaction from
 the session). It can hold locks, session advisory locks included, for as long as the run
-lasts. The backstop is a dedicated role with only the table and routine rights it needs,
-inherited and `PUBLIC` ones included, and no path through privileged routines. The executor
-keeps no list of function names.
+lasts. Use a dedicated login with only the table and routine rights it needs,
+including inherited and `PUBLIC` rights, and no path through privileged routines.
+The host verifies the configured read role before dispatch. PostgreSQL still
+allows a statement to switch to roles available to the login, including the
+login itself. The executor keeps no list of function names.
 
 ## Connection settings
 

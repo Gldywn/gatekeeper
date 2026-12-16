@@ -10,7 +10,13 @@ import { confirmChange, type Profile } from "./profile";
 import { revealTogether } from "./readiness";
 import { heading } from "./setup";
 
-type Session = { label: string | null; version: string | null; active: number; seen: number };
+type Session = {
+  label: string | null;
+  version: string | null;
+  active: number;
+  seen: number;
+  targets?: string[];
+};
 export type Agent = {
   id: string;
   name: string;
@@ -31,7 +37,7 @@ export function list(agents: Agent[], canConnect = true) {
     )
     .join("");
   return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings", gearIcon)}
-  <div class="flowbody"><div class="tabs"><button type="button" disabled>Service</button><button type="button" disabled aria-pressed="true">Agents</button></div>
+  <div class="flowbody"><div class="tabs"><button type="button" class="service">Service</button><button type="button" disabled aria-pressed="true">Agents</button></div>
   <div class="bunch">${rows}</div></div>
   <footer><button type="button" class="plain connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button>${done}</footer></section>`;
 }
@@ -74,6 +80,7 @@ export function accesses(
   profiles: Profile[],
   connect: () => void,
   close: () => void,
+  service: () => void,
 ) {
   let roster: Roster = { agents: [], lost: [] };
   let selected: string | undefined;
@@ -114,6 +121,7 @@ export function accesses(
         button.onclick = () => remove(button, agent, grants[i]);
       });
     } else {
+      find(".service").onclick = () => exit(service);
       find(".connect").onclick = () => exit(connect);
       main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
         button.onclick = () => {
@@ -172,6 +180,18 @@ export function accesses(
   void refresh().catch(() => exit(close));
 }
 
+export function activeSessions(
+  agent: Agent,
+  profile?: Pick<Profile, "profileId" | "destinationRevision">,
+) {
+  if (!profile) return [];
+  const grant = agent.allowed.find(
+    (g) =>
+      g.profileId === profile.profileId && g.destinationRevision === profile.destinationRevision,
+  );
+  return grant ? agent.sessions.filter((s) => s.targets?.includes(grant.generation)) : [];
+}
+
 export function presence(
   main: HTMLElement,
   roster: Roster,
@@ -182,9 +202,9 @@ export function presence(
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
   const active = roster.agents.flatMap((a) =>
-    a.sessions.map(
+    activeSessions(a, profile).map(
       (s) =>
-        `<span class="agent-chip">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(s.active)}</span></span>`,
+        `<span class="agent-chip${minutes(s.active) ? "" : " active"}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(s.active)}</span></span>`,
     ),
   );
   const label = roster.agents.length ? "Sessions" : "Agent setup";
@@ -200,11 +220,9 @@ export function presence(
       strip.append(group);
     }
     if (group.innerHTML !== active.join("")) group.innerHTML = active.join("");
-    main.querySelector(".pane-empty-host")?.setAttribute("hidden", "");
   } else {
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
-    main.querySelector(".pane-empty-host")?.removeAttribute("hidden");
   }
   const lost = roster.lost.find((p) => p.id === profile?.profileId);
   if (!lost) {

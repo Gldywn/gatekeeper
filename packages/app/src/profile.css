@@ -159,7 +159,7 @@
   margin-top: 1px;
   font-size: 12px;
 }
-.profile .warning {
+:is(.profile, .servicebox) .warning {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -172,7 +172,7 @@
   color: var(--amber);
   overflow-wrap: anywhere;
 }
-.profile .warning.failure {
+:is(.profile, .servicebox) .warning.failure {
   background: color-mix(in oklch, var(--danger) 8%, var(--ground));
   color: var(--danger);
 }
@@ -180,7 +180,7 @@
   padding: 4px;
   color: var(--text);
 }
-.profile :is(.warning, .testresult) svg {
+:is(.profile, .servicebox) :is(.warning, .testresult) svg {
   width: 16px;
   height: 16px;
   flex: none;
@@ -294,6 +294,49 @@
   background: #ffffff21;
   border-radius: 8px;
   padding: 7px 10px;
+}
+.about {
+  width: min(300px, 100% - 32px);
+  padding: 32px 16px 18px;
+}
+.about img {
+  width: 100px;
+  height: 100px;
+}
+.about h2 {
+  font-size: 21px;
+}
+.about .licenses {
+  color: var(--muted);
+  background: none;
+}
+.about .licenses:hover {
+  color: var(--text);
+  background: var(--hi);
+}
+.about .dismiss {
+  position: absolute;
+  left: 15px;
+  top: 13px;
+  padding: 1px;
+  background: var(--danger);
+  color: var(--ground);
+  display: flex;
+  border-radius: 50%;
+}
+.about .dismiss svg {
+  width: 12px;
+  height: 12px;
+}
+.about pre {
+  text-align: left;
+  white-space: pre-wrap;
+  max-height: 45vh;
+  overflow: auto;
+  line-height: 1.5;
+}
+.about:has(pre:not([hidden])) {
+  width: min(720px, 100% - 32px);
 }
 @media (max-width: 720px) {
   .formbody {

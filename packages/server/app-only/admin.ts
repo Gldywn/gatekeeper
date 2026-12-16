@@ -4,12 +4,15 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import { BROKER_HOST, LEASE_MS } from "../src/config.js";
-import { queueTransaction, type StoreContext } from "../src/store/db.js";
+import { listActivity, readArchive } from "../src/store/audit.js";
+import { digest, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { settleQueue } from "../src/store/requests.js";
 import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
+import { collect, collected, complete } from "./metadata.js";
 import { lines } from "./private.js";
-import { claim, decide, listGrants, setProfiles } from "./queue.js";
+import { attention, claim, decide, drain, listGrants, profileScope, setProfiles } from "./queue.js";
+import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 
 const registrationId = z.string().uuid().toLowerCase();
@@ -21,10 +24,22 @@ const value = z
   .max(200)
   .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
 const destination = { profileId: value, destinationRevision: value };
-const profiles = z.array(z.object({ ...destination, name: value }).strict());
+const agent = z.object({ harness: value, project: value }).strict();
+const profiles = z.array(
+  z.object({ ...destination, name: value, schemaAccess: z.boolean().optional() }).strict(),
+);
 const command = z.discriminatedUnion("command", [
-  z.object({ command: z.literal("attach"), profiles, operations: z.array(z.string()) }).strict(),
+  z
+    .object({
+      command: z.literal("attach"),
+      profiles,
+      operations: z.array(z.string()),
+      agents: z.record(registrationId, agent).default({}),
+    })
+    .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
+  z.object({ command: z.literal("attention") }).strict(),
+  z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
   z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
   z
@@ -35,7 +50,27 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("claim"), ...destination }).strict(),
-  z.object({ command: z.literal("register"), channel: z.enum(["https", "relay"]) }).strict(),
+  z.object({ command: z.literal("collect"), checking: z.array(value).max(4).optional() }).strict(),
+  collected,
+  maintain,
+  review,
+  z
+    .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
+    .strict(),
+  z
+    .object({
+      command: z.literal("history"),
+      ...destination,
+      before: z.object({ decidedAt: z.number().int(), id: z.string() }).strict().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      command: z.literal("register"),
+      channel: z.enum(["https", "relay"]),
+      agent: agent.optional(),
+    })
+    .strict(),
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("renew"), registrationId }).strict(),
@@ -49,11 +84,19 @@ export function operations(https = false) {
     .filter((name) => https || name !== "setIdentity");
 }
 
-export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, https: boolean) {
+export function nativeHost(
+  ctx: StoreContext,
+  control: Duplex,
+  launch: Launch,
+  https: boolean,
+  parser: boolean,
+) {
   const identity = owner.parse(launch);
+  const agents = new Map<string, z.infer<typeof agent>>();
   const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
+  let accepting = true;
   let deadline = 0;
   let monotonic = 0;
   function heartbeat() {
@@ -78,6 +121,7 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, h
   }
   function attach(input: Extract<z.infer<typeof command>, { command: "attach" }>) {
     if (
+      !accepting ||
       !control.readable ||
       !control.writable ||
       ready() ||
@@ -87,14 +131,25 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, h
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
+      ctx.db.exec("DELETE FROM metadata");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
+      // Older sessions only kept the MCP client name. Attribute them by access, never by session order.
+      ctx.db
+        .prepare(`UPDATE sessions SET harness=json_extract(a.value,'$.harness'),
+        project=json_extract(a.value,'$.project')
+        FROM requests r JOIN request_targets t ON t.request_id=r.id
+        JOIN json_each(?) a ON a.key=t.registration_id
+        WHERE sessions.project IS NULL AND sessions.session_id=r.session_id`)
+        .run(JSON.stringify(input.agents));
     });
+    agents.clear();
+    for (const [id, name] of Object.entries(input.agents)) agents.set(id, name);
     // Even on the same stream a buffered command from before sleep must stay fenced.
     ownerLease = randomUUID();
     return { owner: identity, ownerLease, operations: supported, ...heartbeat() };
   }
-  function update(action: () => unknown) {
+  function update<T>(action: () => T) {
     return queueTransaction(ctx, () => {
       settleQueue(ctx);
       const result = action();
@@ -102,7 +157,32 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, h
       return result;
     });
   }
-  return { ctx, identity, parse, ready, attach, heartbeat, update };
+  // A reattach on the same stream must not adopt a reservation from before sleep.
+  const reviewer = () => digest(JSON.stringify([identity, ownerLease]));
+  function stopAdmission(preparing?: string) {
+    accepting = false;
+    try {
+      const status = update(() => (preparing ? { running: preparing } : drain(ctx)));
+      if ("running" in status) accepting = true;
+      return status;
+    } catch (error) {
+      accepting = true;
+      throw error;
+    }
+  }
+  return {
+    ctx,
+    agents,
+    identity,
+    parse,
+    ready: () => accepting && ready(),
+    stopAdmission,
+    attach,
+    heartbeat,
+    update,
+    parser,
+    reviewer,
+  };
 }
 
 export async function serveAdmin(
@@ -118,6 +198,13 @@ export async function serveAdmin(
     if (!host.ready()) return null;
     const { ctx, identity } = host;
     switch (input.command) {
+      case "attention":
+        return host.update(() => attention(ctx));
+      case "drain": {
+        const status = host.stopAdmission(input.preparing);
+        if ("drained" in status) await sessions.disconnect();
+        return status;
+      }
       case "heartbeat":
         return host.heartbeat();
       case "setProfiles":
@@ -130,9 +217,52 @@ export async function serveAdmin(
       case "decide":
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
-        return host.update(() => claim(ctx, identity.childGeneration, input));
-      case "register":
-        return accesses.register(input.channel);
+        return host.update(() => claim(ctx, host.reviewer(), input));
+      case "collect":
+        return host.update(() => collect(ctx, input.checking));
+      case "collected":
+        return host.update(() => complete(ctx, input));
+      case "archive": {
+        const scope = profileScope(input);
+        if (
+          !ctx.db
+            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON p.scope=r.connection
+          JOIN results k ON k.request_id=r.id WHERE p.scope=? AND r.id=? AND length(k.payload)<=?`)
+            .get(scope, input.requestId, 9 * 1024 * 1024)
+        )
+          return null;
+        return readArchive(ctx, input.requestId, scope)?.toString("base64") ?? null;
+      }
+      case "history": {
+        const scope = profileScope(input);
+        if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+        const entries = listActivity(ctx, scope, 21, input.before);
+        let remaining = 1024 * 1024 - 256;
+        const page = [];
+        for (const entry of entries.slice(0, 20)) {
+          const meta = ctx.db
+            .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+            json_extract(policy_json,'$.truncated') AS truncated FROM requests WHERE id=? AND connection=?`)
+            .get(entry.id, scope) as
+            | { sentCount: number | null; truncated: number | null }
+            | undefined;
+          if (!meta) throw Error();
+          const item = { ...entry, sentCount: meta.sentCount, truncated: meta.truncated === 1 };
+          remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
+          if (remaining < 0) break;
+          page.push(item);
+        }
+        return { page, more: entries.length > page.length };
+      }
+      case "maintain":
+        return host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
+      case "review":
+        return host.update(() => decideReview(ctx, host.reviewer(), host.parser, input.action));
+      case "register": {
+        const access = accesses.register(input.channel);
+        if (input.agent) host.agents.set(access.registrationId, input.agent);
+        return access;
+      }
       case "list":
         return { accesses: accesses.list() };
       case "roster": {
@@ -144,7 +274,13 @@ export async function serveAdmin(
         return {
           sessions: rows.flatMap(({ session_id, ...row }) => {
             const registrationId = sessions.registrationFor(session_id);
-            return registrationId ? [{ registrationId, ...row }] : [];
+            if (!registrationId) return [];
+            const targets = ctx.db
+              .prepare(`SELECT g.generation FROM session_targets t JOIN current_grants g USING(generation)
+            WHERE t.session_id=? AND g.registration_id=? AND g.allowed`)
+              .pluck()
+              .all(session_id, registrationId);
+            return [{ registrationId, ...row, targets }];
           }),
         };
       }
@@ -154,6 +290,7 @@ export async function serveAdmin(
       }
       case "revoke":
         accesses.revoke(input.registrationId);
+        host.agents.delete(input.registrationId);
         return {};
       case "setIdentity": {
         if (!testHttps) return null;
@@ -172,7 +309,7 @@ export async function serveAdmin(
   const closed = new AbortController();
   control.once("close", () => closed.abort());
   try {
-    for await (const line of lines(control)) {
+    for await (const line of lines(control, 21 * 1024 * 1024)) {
       if (!control.writable) break;
       let reply: unknown;
       try {

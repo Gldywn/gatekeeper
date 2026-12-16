@@ -1,0 +1,158 @@
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Login {
+    #[cfg(any(test, feature = "proof"))]
+    state: i32,
+}
+
+impl Login {
+    #[cfg(not(any(test, feature = "proof")))]
+    fn item(&mut self, action: i32) -> i32 {
+        unsafe extern "C" {
+            fn login_item(action: i32) -> i32;
+        }
+        unsafe { login_item(action) }
+    }
+
+    #[cfg(any(test, feature = "proof"))]
+    fn item(&mut self, action: i32) -> i32 {
+        self.state = match (self.state, action) {
+            (0, 1) => 1,
+            (1 | 2, 2) => 0,
+            _ => self.state,
+        };
+        self.state
+    }
+
+    pub(super) fn enable(&mut self) -> Result<(), ()> {
+        matches!(self.item(1), 1 | 2).then_some(()).ok_or(())
+    }
+}
+
+impl Host {
+    pub(super) fn enable_login(&mut self) -> Result<(), ()> {
+        if !self.profiles.registry().login_requested {
+            let mut registry = self.profiles.registry().clone();
+            registry.login_requested = true;
+            self.profiles.save_registry(registry)?;
+        }
+        self.login.enable()
+    }
+
+    #[cfg(any(test, feature = "proof"))]
+    pub fn exercise_login(&mut self, state: i32) {
+        self.login.state = state;
+    }
+
+    #[cfg(any(test, feature = "proof"))]
+    pub fn check_busy(&mut self) -> Result<(), ()> {
+        let owner = self.launch.start_child();
+        let mut busy = false;
+        if Process::spawn(
+            &self.entry,
+            &self.root,
+            &self.sockets,
+            owner,
+            &self.profiles,
+            &mut busy,
+        )
+        .is_ok()
+            || !busy
+        {
+            return Err(());
+        }
+        self.service.take();
+        self.busy = true;
+        self.failed = true;
+        Ok(())
+    }
+
+    pub(super) fn status(&mut self) -> Value {
+        let state = if self.profiles.registry().disabled {
+            "stopped"
+        } else if self.busy {
+            "busy"
+        } else if self.service.is_none() {
+            "unavailable"
+        } else {
+            match self.login.item(0) {
+                1 => "running",
+                2 => "permission",
+                _ => "login",
+            }
+        };
+        json!({"state":state})
+    }
+
+    pub fn executing(&self) -> bool {
+        self.reviews.running().is_some()
+    }
+
+    fn running(&self) -> Option<String> {
+        let profile = self.reviews.running()?;
+        let targets = self.profiles.targets();
+        let name = targets
+            .as_array()?
+            .iter()
+            .find(|p| p["profileId"] == json!(profile))?["name"]
+            .as_str()?;
+        Some(name.to_string())
+    }
+
+    pub(super) fn change_service(&mut self, operation: &str) -> Result<Value, ()> {
+        if self.stopped {
+            return Err(());
+        }
+        if operation == "permission" && self.login.item(0) == 2 {
+            self.login.item(3);
+            return Ok(self.status());
+        }
+        let disable = match operation {
+            "disable" => true,
+            // A retry can race recovery. It never has consent to decline new work.
+            "retry" if self.service.is_some() => {
+                self.enable_login()?;
+                return Ok(self.status());
+            }
+            "restart" | "retry" => false,
+            _ => return Err(()),
+        };
+        if self.service.is_some() {
+            let mut command = json!({"command":"drain"});
+            if let Some(name) = self.running() {
+                command["preparing"] = json!(name);
+            }
+            let reply = self.service()?.call(command)?;
+            if reply["running"].is_string() {
+                return Ok(reply);
+            }
+            if reply != json!({"drained":true}) {
+                return Err(());
+            }
+            self.pending = None;
+            self.reviews.reset();
+            self.access.reset();
+            self.service.take();
+        }
+        // Keep a failed disable stopped in this launch even if storage or macOS refuses.
+        self.failed = true;
+        self.busy = false;
+        let mut registry = self.profiles.registry().clone();
+        if registry.disabled != disable {
+            registry.disabled = disable;
+            registry.login_requested = false;
+            self.profiles.save_registry(registry)?;
+        }
+        if disable {
+            self.listener.take();
+            let _ = stale(&self.sockets.join("access.sock"));
+            if self.login.item(2) != 0 {
+                return Err(());
+            }
+        } else {
+            self.restart()?;
+        }
+        Ok(self.status())
+    }
+}

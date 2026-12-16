@@ -448,10 +448,21 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
 }
 main .gk {
   isolation: isolate;
+  position: relative;
   margin-left: 76px;
   flex: 1;
   min-width: 0;
   height: 100%;
+}
+main .gk.show-preferences > :not(.preferences) {
+  visibility: hidden;
+}
+.gk .preferences {
+  position: absolute;
+  background: var(--bg);
+}
+.preferences .settings-card {
+  max-width: none;
 }
 main .gk :disabled {
   opacity: 0.48;
@@ -462,8 +473,20 @@ main .gk span.ver-dock {
   pointer-events: none;
 }
 /* Escape moves focus off the drawer to this non-interactive pane. */
-#queue:focus {
+#listQueue:focus {
   outline: none;
+}
+dialog.results-overlay {
+  color: inherit;
+  margin: 0;
+  border: none;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+}
+dialog.results-overlay::backdrop {
+  background: transparent;
 }
 .inbox-panes:has(.pane-list:only-child) {
   grid-template-columns: minmax(0, 1fr);

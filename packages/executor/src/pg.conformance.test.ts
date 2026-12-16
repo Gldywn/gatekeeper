@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
-import { native } from "./native-adapter.ts";
+import { native, nativeFacts } from "./native-adapter.ts";
 import { createPgExecutor } from "./pg.ts";
 
 // The synthetic database of test-db/compose.yaml; without a port the suite reports as skipped.
@@ -22,6 +22,11 @@ conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
   conformance({ name: "libpq", create: native, target });
+  it("finds review columns in the original search path under the read role", () => {
+    expect(nativeFacts(target, "products")).toMatchObject([
+      { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
+    ]);
+  });
 }
 
 // Settings of this executor's sessions, beyond the contract: the server applies the startup ones.

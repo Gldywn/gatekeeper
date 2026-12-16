@@ -1,4 +1,4 @@
-import "tabulator-tables/dist/css/tabulator_midnight.min.css";
+import { checkIcon } from "../../plugin/src/icons";
 import { mountResultGrid } from "../../plugin/src/render/grid";
 import { capResult } from "../../plugin/src/result";
 import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
@@ -40,8 +40,408 @@ export async function captureLoader(region = document.body) {
   }
 }
 
+async function proveRead(mode: unknown) {
+  const invoke = (action: string, sample?: string) =>
+    window.__TAURI__.core.invoke("shell", { action, sample });
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const focus = async () => {
+    for (let i = 0; i < 5 && !document.hasFocus(); i++) {
+      await invoke("captureFocus");
+      await sleep(300);
+    }
+    if (!document.hasFocus()) throw Error();
+  };
+  const wait = async (selector: string) => {
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      const node = document.querySelector<HTMLElement>(selector);
+      if (node) return node;
+      await sleep(100);
+    }
+    throw Error("missing review state");
+  };
+  const checkAgent = async (selector: string, name: string) => {
+    if ((await wait(selector)).textContent !== name) throw Error("access name");
+  };
+  let check = "read";
+  try {
+    if (mode === "life" || mode === "desktop" || mode === "accept") {
+      check = "lifecycle";
+      const click = async (selector: string) => {
+        await focus();
+        (await wait(selector)).click();
+      };
+      const settings = () =>
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true }));
+      const snap = async (name: string, selector: string) => {
+        await wait(selector);
+        await focus();
+        await sleep(350);
+        await focus();
+        await invoke(`capture${name}`);
+      };
+      const agree = 'dialog[open] [value="yes"]';
+      if (mode === "accept") {
+        check = "acceptance";
+        const run = async (stage: string) => {
+          const value = (await window.__TAURI__.core.invoke("shell", {
+            action: "captureAcceptance",
+            stage,
+          })) as string;
+          return (value ? JSON.parse(value) : []) as string[];
+        };
+        const row = (id: string) => `[data-row="${CSS.escape(id)}"]`;
+        const approve = async (id: string) => {
+          await click(`#listQueue .pend${row(id)}`);
+          await click(`[data-card="${CSS.escape(id)}"] [data-approve]:enabled`);
+          await wait(`#listQueue .done${row(id)}, [data-run="${CSS.escape(id)}"]`);
+        };
+        const back = async () => {
+          const button = document.querySelector<HTMLElement>(".pane-back");
+          if (button?.offsetWidth) button.click();
+          await sleep(220);
+        };
+        const [one, two, three] = await run("start");
+        await snap("Three", "#listQueue .pend + .pend + .pend");
+        await checkAgent(`#listQueue ${row(one)} .ix-who`, "Codex CLI");
+        await checkAgent(`#listQueue ${row(two)} .ix-who`, "Codex CLI");
+        await checkAgent(`#listQueue ${row(three)} .ix-who`, "Claude Code");
+        const stock = (await run("warehouse"))[3];
+        await wait(".cell:nth-child(2) .count");
+        await approve(one);
+        await click(".cell:nth-child(2) .select");
+        await wait(".cell:nth-child(2) [aria-current]");
+        await approve(stock);
+        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
+          throw Error();
+        await click(".cell:first-child .select");
+        await wait(".cell:first-child [aria-current]");
+        await approve(two);
+        await approve(three);
+        await wait(`#listQueue .done${row(one)}`);
+        await click(".cell:nth-child(2) .select");
+        await wait(".cell:nth-child(2) [aria-current]");
+        const edit = async (name: string, database: string) => {
+          await click(".cell:nth-child(2) .plain");
+          for (const [key, value] of Object.entries({ name, database })) {
+            const input = (await wait(`.profile [name="${key}"]`)) as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          await click(".profile .btn:enabled");
+          await wait(".cell:nth-child(2) [aria-current]");
+          await sleep(350);
+        };
+        await edit("Stock", "gatekeeper_warehouse");
+        await run("withdraw");
+        await edit("Warehouse", "missing_warehouse");
+        await run("changed");
+        await snap("38", ".context");
+        await edit("Warehouse", "gatekeeper_warehouse");
+        const interrupted = (await run("restore"))[5];
+        await click(".cell:first-child .select");
+        await wait(".cell:first-child [aria-current]");
+        await approve(interrupted);
+        await run("interrupt");
+        await sleep(4200);
+        const last = (await run("reconnect"))[6];
+        await back();
+        await snap("12", `#listQueue .pend${row(last)}`);
+        await run("sleep");
+        await focus();
+        await approve(last);
+        await wait(`#listQueue .done${row(last)}`);
+        await back();
+        await click('[aria-controls="listAudit"]');
+        await click(`#listAudit ${row(interrupted)}`);
+        await snap("31", "#detailBody");
+        if (!document.body.textContent?.includes("Check the database before trying again."))
+          throw Error();
+        await back();
+        await click(`#listAudit ${row(three)}`);
+        await snap("Restored", "[data-result-grid] .tabulator-cell");
+        await checkAgent("#detail .pd-name", "Claude Code");
+        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
+          throw Error();
+        for (const format of ["csv", "csv", "json"]) {
+          const option = await wait(`[data-flyout-fmt="${format}"]`);
+          option
+            .closest(".flyout-wrap")!
+            .querySelector<HTMLElement>("[data-flyout-trigger]")!
+            .click();
+          await focus();
+          option.click();
+          await wait("#detail-grid:not(:has([aria-busy]))");
+        }
+        await run("export");
+        return await invoke("captureSample", "finish");
+      }
+      if (mode === "desktop") {
+        check = "hide";
+        await invoke("captureSample", "read");
+        const four = ".ix-row.pend + .ix-row.pend + .ix-row.pend + .ix-row.pend";
+        await wait(four);
+        await invoke("captureSample", "settings");
+        await wait(".servicebox");
+        await invoke("captureSample", "hide");
+        await wait(four);
+        await invoke("captureSample", "reopen");
+        await snap("Reopened", four);
+        check = "about";
+        await invoke("captureSample", "about");
+        await snap("57", "dialog.about");
+        await click(".licenses");
+        await snap("Licenses", "dialog pre:not([hidden])");
+        await click(".dismiss");
+        check = "quit";
+        await click(".ix-row.pend");
+        await click("[data-approve]:enabled");
+        await wait(".ix-row [data-run]");
+        await invoke("captureSample", "quit");
+        await snap("55", agree);
+        await click("dialog button[autofocus]");
+        await wait(".ix-row.done");
+        await invoke("captureSample", "close");
+        return await invoke("captureSample", "quit");
+      }
+      await invoke("captureSample", "read");
+      await click(".ix-row.pend");
+      await click("[data-approve]:enabled");
+      await wait(".run-clock");
+      await sleep(350);
+      settings();
+      await click('[data-state="running"] .control');
+      await click(agree);
+      await snap("48", "dialog[open] button:only-child");
+      if (!document.querySelector("dialog h2")?.textContent?.includes("Billing")) throw Error();
+      await click(agree);
+      await click("main:not([inert]) .done");
+      await wait(".ix-row.done");
+      await invoke("captureSample", "verify");
+      settings();
+      await snap("42", '[data-state="running"]');
+      await click(".control");
+      await snap("47", agree);
+      await click(agree);
+      await wait('main:not([inert]) [data-state="running"]');
+      await invoke("captureSample", "close");
+      await invoke("captureSample", "permission");
+      await snap("06", '[data-state="permission"]');
+      await invoke("captureSample", "login");
+      await snap("Login", '[data-state="login"] .agents:enabled');
+      await invoke("captureSample", "restart");
+      await wait(agree);
+      await click("dialog button[autofocus]");
+      await wait('body:not(:has(dialog)) [data-state="login"] .control:focus');
+      await click('[data-state="login"] .control');
+      await wait('[data-state="running"]');
+      await invoke("captureSample", "busy");
+      await snap("46", '[data-state="busy"]');
+      await click(".control");
+      await click('[data-state="running"] .danger');
+      await snap("49", agree);
+      await click(agree);
+      await snap("44", '[data-state="stopped"]');
+      await click(".control");
+      await wait('[data-state="running"]');
+      return await invoke("captureSample", "finish");
+    }
+    const multi = !!document.querySelector(".cell:nth-child(2)");
+    if (multi) {
+      await focus();
+      await sleep(550);
+      await invoke("capture20");
+    }
+    await invoke("captureSample", "read");
+    await wait(".ix-row.pend");
+    await sleep(600);
+    await checkAgent(".ix-row.pend .ix-who", "Codex CLI");
+    if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
+    await invoke("capture09");
+    (await wait(".ix-row.pend")).click();
+    const approve = await wait("[data-approve]:enabled");
+    await checkAgent("#queue .pd-name", "Codex CLI");
+    await sleep(600);
+    await invoke("capture10");
+    await focus();
+    approve.click();
+    await wait("[data-result-grid] .tabulator-cell");
+    await invoke("captureSample", "verify");
+    await sleep(600);
+    await checkAgent(".ix-row.done .ix-who", "Codex CLI");
+    await checkAgent("#detail .pd-name", "Codex CLI");
+    await invoke("capture11");
+    check = "history";
+    if (innerWidth === 440) (await wait(".pane-back")).click();
+    (await wait('[aria-controls="listAudit"]')).click();
+    const entry = await wait("#listAudit [data-row]");
+    await checkAgent("#listAudit .act-sess-name", "Codex CLI");
+    await sleep(450);
+    await focus();
+    await invoke("captureHistory");
+    entry.click();
+    await wait("[data-result-grid] .tabulator-cell");
+    check = "export";
+    await focus();
+    for (const format of ["md", "csv", "csv", "json"]) {
+      const option = await wait(`[data-flyout-fmt="${format}"]`);
+      const trigger = option
+        .closest(".flyout-wrap")!
+        .querySelector<HTMLElement>("[data-flyout-trigger]")!;
+      trigger.click();
+      if (format === "json") {
+        await sleep(400);
+        await focus();
+        await invoke("capture29");
+      }
+      await focus();
+      option.click();
+      await wait("#detail-grid:not(:has([aria-busy]))");
+      if (format === "md") {
+        const icon = document.createElement("span");
+        icon.innerHTML = checkIcon;
+        if ((await wait("[data-flyout-ico]")).innerHTML !== icon.innerHTML) throw Error();
+      }
+    }
+    await invoke("captureSample", "exports");
+    (await wait("[data-result-zoom]")).click();
+    await wait("dialog[open] [data-result-grid]");
+    (await wait("[data-results-close]")).click();
+    check = "next";
+    if (innerWidth === 440) (await wait(".pane-back")).click();
+    (await wait('[aria-controls="listQueue"]')).click();
+    await invoke("captureSample", "queue");
+    await wait(".ix-row.pend + .ix-row.pend");
+    const pending = document.querySelectorAll<HTMLButtonElement>(".ix-row.pend");
+    pending[0]!.click();
+    check = "start";
+    await focus();
+    (await wait("[data-approve]:enabled")).click();
+    check = "move";
+    await wait(`[data-card="${pending[1]!.dataset.row}"] [data-approve]:disabled`);
+    check = "scroll";
+    const sql = await wait(".card .sql");
+    const pane = await wait("#detailBody");
+    if (sql.scrollHeight <= sql.clientHeight && pane.scrollHeight <= pane.clientHeight)
+      throw Error();
+    sql.scrollTop = sql.scrollHeight;
+    pane.scrollTop = pane.scrollHeight;
+    const next = await wait("[data-approve]:enabled");
+    next.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    if (next.matches(":disabled")) throw Error();
+    check = "draft";
+    await focus();
+    (await wait("[data-deny-open]")).click();
+    const input = (await wait("[data-deny-input]")) as HTMLInputElement;
+    input.value = "Test the connection";
+    await wait(`.ix-row:not(.pend)[data-row="${pending[0]!.dataset.row}"]`);
+    if (document.activeElement !== input || !input.value) throw Error();
+    check = "retry draft";
+    await focus();
+    // Scripted input can exceed maxlength. The native guard must reject before touching the card.
+    input.value = "x".repeat(141);
+    input.setSelectionRange(2, 5);
+    (await wait("[data-deny]")).click();
+    await wait(".card > .cs-unparsed + .dbar [data-deny]:enabled");
+    const retry = (await wait("[data-deny-input]")) as HTMLInputElement;
+    if (retry.value !== input.value || retry.selectionStart !== 2 || retry.selectionEnd !== 5)
+      throw Error();
+    retry.value = "Test the connection";
+    retry.setSelectionRange(2, 5);
+    for (const checked of [false, true]) {
+      await focus();
+      const gear = await wait(".gear");
+      gear.click();
+      const setting = '[data-setting="piiFlagging"]';
+      (await wait(setting)).click();
+      await wait(`${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`);
+      (await wait(".preferences [data-close]")).click();
+      const restored = (await wait("[data-deny-input]")) as HTMLInputElement;
+      if (
+        document.activeElement !== gear ||
+        restored.value !== retry.value ||
+        restored.selectionStart !== 2 ||
+        restored.selectionEnd !== 5
+      )
+        throw Error();
+      // On narrow windows the open field and notice can wrap below the SQL.
+      const statement = await wait(".card .sql");
+      statement.scrollTop = statement.scrollHeight;
+      pane.scrollTop = pane.scrollHeight;
+      await wait("[data-approve]:enabled");
+    }
+    check = "reject";
+    await focus();
+    (await wait("[data-deny]")).click();
+    await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
+    await invoke("captureSample", "decisions");
+    if (multi) {
+      check = "settings";
+      (await wait(".pane-close:not([hidden])")).click();
+      (await wait(".gear")).click();
+      const toggle = await wait('[data-setting="schemaAccess"]');
+      await focus();
+      if (toggle.matches(":checked")) throw Error();
+      toggle.click();
+      await wait('[data-setting="schemaAccess"]:checked:enabled');
+      await sleep(600);
+      await invoke("capture25");
+      (await wait(".preferences [data-close]")).click();
+      check = "targets";
+      await invoke("captureSample", "targets");
+      await focus();
+      await wait(".cell:nth-child(2) .count");
+      check = "billing";
+      (await wait(".ix-row.pend")).click();
+      await sleep(600);
+      await invoke("captureBilling");
+      await wait("[data-approve]:enabled");
+      await sleep(700);
+      if (getComputedStyle(await wait("[data-approve]")).visibility !== "visible") throw Error();
+      await focus();
+      await invoke("capture21");
+      (await wait("[data-approve]:enabled")).click();
+      await wait(".run-clock");
+      await sleep(500);
+      await invoke("capture23");
+      check = "switch";
+      (await wait(".cell:nth-child(2) .select")).click();
+      await wait(".cell:nth-child(2) [aria-current]");
+      await wait(".ix-row.pend");
+      if (
+        (await wait(".chip-name")).textContent !== "Warehouse" ||
+        document.querySelector(".run-clock")
+      )
+        throw Error();
+      await sleep(500);
+      await invoke("capture22");
+      (await wait(".ix-row.pend")).click();
+      await focus();
+      (await wait("[data-approve]:enabled")).click();
+      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
+        throw Error();
+      check = "sentinels";
+      await sleep(4500);
+      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
+        throw Error();
+      await invoke("captureSample", "sentinels");
+      (await wait(".cell:first-child .select")).click();
+      await wait(".cell:first-child [aria-current]");
+      (await wait(".ix-row.done")).click();
+      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
+        throw Error();
+    }
+    await invoke("captureSample", "finish");
+  } catch {
+    await invoke("captureIssue").catch(() => {});
+    await window.__TAURI__.core.invoke("shell", { action: "proofFailed", check });
+  }
+}
+
 export async function prove() {
   const { invoke } = window.__TAURI__.core;
+  const scenario = await invoke("shell", { action: "captureRead" });
+  if (scenario) return proveRead(scenario);
   const wide = innerWidth === 1900 && innerHeight === 960;
   if (
     !wide &&
@@ -110,7 +510,7 @@ export async function prove() {
   await snapshot("capture02");
   document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
   if (
-    !document.querySelector("#queue") ||
+    !document.querySelector("#listQueue") ||
     document.querySelector(".agent-link, .cell") ||
     document.activeElement !== document.querySelector(".add button")
   )
@@ -258,7 +658,7 @@ export async function prove() {
   });
   await snapshot("captureOpen");
   if (!(await escaped)) return fail("escape");
-  const queue = document.querySelector<HTMLElement>("#queue")!;
+  const queue = document.querySelector<HTMLElement>("#listQueue")!;
   if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
     return fail("focus");
   await click(".setup-link", ".setup");

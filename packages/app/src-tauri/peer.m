@@ -1,7 +1,63 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+bool should_notify(uint64_t count, bool granted, bool focused) {
+    return count && granted && !focused;
+}
+#ifndef PROOF
+#import "desktop.h"
+#import <ServiceManagement/ServiceManagement.h>
+
+int login_item(int action) {
+    @autoreleasepool {
+        SMAppService *service = SMAppService.mainAppService;
+        if (action == 1 && service.status == SMAppServiceStatusNotRegistered &&
+            ![service registerAndReturnError:nil]) return -1;
+        if (action == 2 && service.status != SMAppServiceStatusNotRegistered &&
+            ![service unregisterAndReturnError:nil]) return -1;
+        if (action == 3) dispatch_async(dispatch_get_main_queue(), ^{
+            [SMAppService openSystemSettingsLoginItems];
+        });
+        return (int)service.status;
+    }
+}
+#endif
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <unistd.h>
+
+// The executor inherits both ends of its stdio from a socketpair created
+// before spawn. Authenticate its actual parent, not a connecting relay.
+bool executor_parent(void) {
+    @autoreleasepool {
+        pid_t parent = getppid();
+        if (parent <= 1) return false;
+        NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(parent)};
+        SecCodeRef host = NULL, driver = NULL;
+        CFDictionaryRef hostInfo = NULL, driverInfo = NULL;
+        CFURLRef hostPath = NULL, driverPath = NULL;
+        bool valid =
+            SecCodeCopySelf(0, &driver) == errSecSuccess &&
+            SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, 0, &host) == errSecSuccess &&
+            SecCodeCheckValidity(host, 0, NULL) == errSecSuccess &&
+            SecCodeCheckValidity(driver, 0, NULL) == errSecSuccess &&
+            SecCodeCopyPath(host, 0, &hostPath) == errSecSuccess &&
+            SecCodeCopyPath(driver, 0, &driverPath) == errSecSuccess &&
+            CFEqual(hostPath, driverPath) &&
+            SecCodeCopySigningInformation(host, kSecCSDynamicInformation, &hostInfo) == errSecSuccess &&
+            SecCodeCopySigningInformation(driver, kSecCSDynamicInformation, &driverInfo) == errSecSuccess;
+        if (valid) {
+            NSString *key = (__bridge NSString *)kSecCodeInfoUnique;
+            valid = [((__bridge NSDictionary *)hostInfo)[key] isEqual:((__bridge NSDictionary *)driverInfo)[key]];
+        }
+        if (host) CFRelease(host);
+        if (driver) CFRelease(driver);
+        if (hostPath) CFRelease(hostPath);
+        if (driverPath) CFRelease(driverPath);
+        if (hostInfo) CFRelease(hostInfo);
+        if (driverInfo) CFRelease(driverInfo);
+        return valid && getppid() == parent;
+    }
+}
 
 // Check the process that connected, including its PID generation. A path or
 // identifier alone cannot authenticate an ad hoc build.
@@ -41,6 +97,43 @@ bool relay_peer(int fd, const char *path) {
 }
 
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+int save_result(const char *format, const void *bytes, size_t count) {
+    __block int result = -1;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        NSString *extension = [NSString stringWithUTF8String:format];
+        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:extension]];
+        panel.nameFieldStringValue = [@"gatekeeper-result" stringByAppendingPathExtension:extension];
+        if ([panel runModal] == NSModalResponseCancel) {
+            result = 0;
+        } else if (panel.URL.isFileURL &&
+                   [[NSData dataWithBytes:bytes length:count] writeToURL:panel.URL options:NSDataWritingAtomic error:nil]) {
+            result = 1;
+        }
+    });
+    return result;
+}
+
+bool copy_result(const void *bytes, size_t count) {
+    @autoreleasepool {
+        NSString *text = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
+        if (!text) return false;
+        #ifdef PROOF
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        #else
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        #endif
+        [board clearContents];
+        bool success = [board setString:text forType:NSPasteboardTypeString];
+        #ifdef PROOF
+        success &= [[board stringForType:NSPasteboardTypeString] isEqualToString:text];
+        [board releaseGlobally];
+        #endif
+        return success;
+    }
+}
 
 bool ask_access(const char *question, const void *svg, size_t length, const char *capture) {
     __block bool allowed = false;

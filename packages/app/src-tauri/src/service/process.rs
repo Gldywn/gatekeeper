@@ -4,13 +4,21 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 11] = [
+const OPERATIONS: [&str; 19] = [
     "attach",
     "heartbeat",
+    "attention",
+    "drain",
     "setProfiles",
     "grants",
     "decide",
     "claim",
+    "collect",
+    "collected",
+    "maintain",
+    "review",
+    "archive",
+    "history",
     "register",
     "list",
     "roster",
@@ -30,6 +38,19 @@ pub(super) struct Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Process {
+    #[cfg(feature = "proof")]
+    pub(super) fn lose_child(&mut self) -> Result<(), ()> {
+        self.child.kill().map_err(|_| ())?;
+        self.child.wait().map_err(|_| ())?;
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Option<i32> {
         let _ = self.control.get_ref().shutdown(std::net::Shutdown::Both);
         let until = Instant::now() + Duration::from_secs(2);
         while self.child.try_wait().ok() == Some(None) && Instant::now() < until {
@@ -38,17 +59,22 @@ impl Drop for Process {
         if self.child.try_wait().ok() == Some(None) {
             let _ = self.child.kill();
         }
-        let _ = self.child.wait();
+        self.child.wait().ok()?.code()
     }
 }
 
 impl Process {
+    pub(super) fn authority(&self) -> Option<(Uuid, u64)> {
+        Some((self.lease?, self.deadline))
+    }
+
     pub fn spawn(
         entry: &Path,
         root: &Path,
         sockets: &Path,
         owner: Owner,
         profiles: &Profiles,
+        busy: &mut bool,
     ) -> Result<Self, ()> {
         let (control, side) = UnixStream::pair().map_err(|_| ())?;
         control
@@ -86,8 +112,13 @@ impl Process {
             heartbeat: Instant::now(),
             deadline: 0,
         };
-        let ready = service.exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
-            "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))?;
+        let Ok(ready) = service
+            .exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
+            "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))
+        else {
+            *busy = service.stop() == Some(75);
+            return Err(());
+        };
         if ready["protocol"] != 1
             || ready["pid"] != service.child.id()
             || ready["launch"] != json!(owner)
@@ -113,18 +144,33 @@ impl Process {
     }
 
     fn exchange(&mut self, value: Value) -> Result<Value, ()> {
+        let archive = value["input"]["command"] == "archive";
+        let structure = value["input"]["command"] == "collected";
+        let decision = value["input"]["action"]["kind"] == "resolve";
         if self.child.try_wait().map_err(|_| ())?.is_some() {
             return Err(());
         }
         let mut data = serde_json::to_vec(&value).map_err(|_| ())?;
-        if data.len() > 1024 * 1024 {
+        if data.len()
+            > if decision {
+                21 * 1024 * 1024
+            } else if structure {
+                9 * 1024 * 1024
+            } else {
+                1024 * 1024
+            }
+        {
             return Err(());
         }
         data.push(b'\n');
         self.control.get_mut().write_all(&data).map_err(|_| ())?;
         data.clear();
         (&mut self.control)
-            .take(1024 * 1024 + 1)
+            .take(if archive {
+                12 * 1024 * 1024 + 3
+            } else {
+                1024 * 1024 + 1
+            })
             .read_until(b'\n', &mut data)
             .map_err(|_| ())?;
         if data.last() != Some(&b'\n') {
@@ -147,9 +193,14 @@ impl Process {
     }
 
     fn attach(&mut self, profiles: &Profiles) -> Result<(), ()> {
-        let reply = self.call(
-            json!({"command":"attach","profiles":profiles.targets(),"operations":OPERATIONS}),
-        )?;
+        let mut agents = json!({});
+        for access in profiles.registry().registrations.values() {
+            agents[access.id.to_string()] =
+                json!({"harness":access.client,"project":access.name()});
+        }
+        let reply = self.call(json!({
+            "command":"attach","profiles":profiles.targets(),"operations":OPERATIONS,"agents":agents
+        }))?;
         if reply["owner"] != json!(self.owner) || reply["operations"] != json!(OPERATIONS) {
             return Err(());
         }

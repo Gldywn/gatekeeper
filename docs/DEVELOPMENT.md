@@ -36,7 +36,7 @@ The native build exports Node's bundled roots and compiles libpq and OpenSSL
 from source. It also builds the Swift relay, the service entry and its JavaScript
 dependencies. This local build needs the same Node 24 executable and installed
 `better-sqlite3` binding at runtime. Both paths are resolved at build time.
-Run `cargo test --locked --offline --lib relay_setup_and_relaunch -- --ignored`
+Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
 After a release build, run
 `GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
@@ -53,7 +53,7 @@ Run the executable inside the debug app. It reports the available work area and 
 It verifies IPC, script blocking, the PostgreSQL parser, a result grid and
 the sidebar overlay. It saves WKWebView snapshots in the test directory
 and exits. The profile forms use private test storage and simulated connection
-outcomes. They never access Keychain or a database. Synthetic clients exercise
+outcomes by default. They never access Keychain. Synthetic clients exercise
 the bundled relay and local service. Only the debug proof build captures and
 answers its own AppKit alerts. At 1200 × 800 the test
 also holds startup open, samples the loading animation every 50 ms for a
@@ -61,6 +61,36 @@ full cycle and captures the indicator over the panel. Reduced motion gives
 one still per indicator. Keep the pointer outside the sidebar and the window
 active during the focus check. A failed rail check prints its name before
 the app exits. The capture feature refuses release builds.
+
+For the read proof, run a disposable loopback PostgreSQL instance with a
+synthetic `gatekeeper_test` login and database. Set `GATEKEEPER_TEST_PG_PORT`
+only for the proof process. It saves a test profile in isolated storage,
+approves one proposal and checks the relay result. Use the same port as
+`GATEKEEPER_DISPOSABLE_PG_PORT` for the executor's `native-read.test.ts`
+to verify the explicit role and server-side rejection of a misclassified
+write and a second statement. Build the `conformance` example first.
+Add `GATEKEEPER_TEST_LIFE=1` to the proof environment to exercise restart
+deferral, queue contention and disable. Tests and proof builds simulate
+login item status. The regular app registers itself with macOS at startup
+when the service is enabled. Use a disposable account for that check.
+
+Use `GATEKEEPER_TEST_DESKTOP=1` instead for close, notification click,
+second launch, About and quit. Proof builds route simulated menu and banner
+actions to the same window and never register a menu bar item or request
+notification permission. Verify those system surfaces on a test account.
+
+For the full local acceptance run, start a fresh disposable PostgreSQL
+instance with the same login and database. Build the native `conformance`
+example first to test the read role and catalog lookup. Set `GATEKEEPER_FRESH_PG_PORT`
+only for `pnpm --filter @gatekeeper/executor test src/app-databases.test.ts`.
+This creates a second database and seeds distinct tables and markers.
+Launch the proof bundle with `GATEKEEPER_TEST_PG_PORT`, a new test root,
+width 1000 and `GATEKEEPER_TEST_ACCEPT=fresh`. After exit, repeat with the
+same root, width 440 and `GATEKEEPER_TEST_ACCEPT=reuse`. The app checks
+session isolation, manual approvals, destination changes, loss of the
+service after dispatch, lease expiry and recovery of sealed exports.
+The host pauses heartbeats for 32 seconds to simulate sleep. No system
+power settings change. Destroy both disposable databases after the run.
 
 ## Commands
 

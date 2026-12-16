@@ -7,11 +7,65 @@ use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::WKWebView;
 use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
 use tauri::{App, Manager, WebviewWindow};
+mod acceptance;
 
 struct Run {
+    tickets: std::sync::Mutex<Vec<String>>,
     root: PathBuf,
     samples: std::sync::Mutex<Vec<std::process::Child>>,
     requested: tauri::LogicalSize<f64>,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let run = window.state::<Run>();
+    // The test chooser cancels once, then supplies a path inside its own root.
+    if !run
+        .cancelled
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return Ok(false);
+    }
+    let path = run
+        .root
+        .join(format!("result-{}.{format}", std::process::id()));
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut f| f.write_all(data.as_bytes()))
+        .map_err(|_| ())?;
+    Ok(true)
+}
+
+pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
+    let Ok(value) = env::var("GATEKEEPER_TEST_PG_PORT") else {
+        return Ok(());
+    };
+    let port = value.parse::<u16>().map_err(|_| ())?;
+    if port < 10240 || port == 54329 {
+        return Err(());
+    }
+    if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() && acceptance::reused(host, port)? {
+        return Ok(());
+    }
+    for (name, database) in [
+        ("Billing", "gatekeeper_test"),
+        ("Warehouse", "gatekeeper_warehouse"),
+    ] {
+        if name == "Warehouse"
+            && env::var_os("GATEKEEPER_TEST_MULTI").is_none()
+            && env::var_os("GATEKEEPER_TEST_ACCEPT").is_none()
+        {
+            break;
+        }
+        host.lock().map_err(|_|())?.handle(&serde_json::json!({"action":"save","fields":{
+      "name":name,"host":"127.0.0.1","port":port,"database":database,"user":"gatekeeper_test","role":"pg_read_all_data","tls":"disable"
+    },"password":uuid::Uuid::new_v4().to_string(),"confirmed":true,"readOnly":true}))?;
+    }
+    Ok(())
 }
 
 pub fn setup(
@@ -38,6 +92,12 @@ pub fn setup(
         width @ ("440" | "1000") => {
             config.width = width.parse()?;
             config.height = 760.;
+            config.resizable = false;
+            if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+                config.center = false;
+                config.x = Some(24.);
+                config.y = Some(48.);
+            }
         }
         _ => return Err("invalid width".into()),
     };
@@ -50,23 +110,61 @@ pub fn setup(
         config.height
     );
     app.manage(Run {
+        tickets: Default::default(),
         root: path.clone(),
         samples: Default::default(),
         requested: tauri::LogicalSize::new(config.width, config.height),
+        cancelled: Default::default(),
     });
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(75));
+        std::thread::sleep(Duration::from_secs(
+            if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
+                155
+            } else {
+                75
+            },
+        ));
         handle.exit(1);
     });
     Ok(path)
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
+        if body == &serde_json::json!({"action":"captureRead"}) {
+            return Ok("accept".into());
+        }
+        if let Some(stage) = body["stage"].as_str()
+            && body == &serde_json::json!({"action":"captureAcceptance","stage":stage})
+        {
+            return acceptance::exercise(&window, stage);
+        }
+    }
+    if body == &serde_json::json!({"action":"captureFocus"}) {
+        window.app_handle().show().map_err(|_| ())?;
+        window.set_focus().map_err(|_| ())?;
+        return Ok(String::new());
+    }
+    if body == &serde_json::json!({"action":"captureRead"}) {
+        return Ok(if env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
+            "desktop"
+        } else if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
+            "life"
+        } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+            "review"
+        } else {
+            ""
+        }
+        .into());
+    }
     // Keep diagnostics finite. Never forward arbitrary web content to the terminal.
     if let Some(
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
-        | "timing" | "escape" | "focus" | "snapshot"),
+        | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
+        | "draft" | "retry draft" | "start" | "move" | "reject" | "history" | "export"
+        | "settings" | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"
+        | "hide" | "about" | "quit" | "acceptance"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -75,8 +173,12 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         window.app_handle().exit(1);
         return Ok(String::new());
     }
-    if let Some(client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close")) =
-        body["sample"].as_str()
+    if let Some(
+        client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
+        | "verify" | "queue" | "decisions" | "exports" | "finish" | "targets"
+        | "sentinels" | "permission" | "busy" | "about" | "quit" | "hide" | "reopen"
+        | "settings" | "login" | "restart"),
+    ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
         if sample(&window, client).is_err() {
@@ -126,7 +228,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if let Some(
         id @ ("03" | "04" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36" | "37"
         | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38"
-        | "43"),
+        | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
+        | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
+        | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -142,6 +246,9 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         return Err(());
     };
     let (tx, rx) = mpsc::channel();
+    if matches!(name, "09" | "10" | "11") {
+        window.set_focus().map_err(|_| ())?;
+    }
     window
         .with_webview(move |view| {
             // Tauri supplies a WKWebView on the main thread. Copy the bitmap before the callback returns.
@@ -191,7 +298,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
             }
         }).map_err(|_| ())?;
     } else if name == "41" {
-        window.close().map_err(|_| ())?;
+        let _ = sample(&window, "close");
+        window.app_handle().exit(0);
     }
     Ok(String::new())
 }
@@ -202,14 +310,256 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     use std::os::fd::AsRawFd;
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
-    if client == "close" {
+    if matches!(client, "about" | "quit" | "settings" | "restart") {
+        super::desktop::select(match client {
+            "about" => 1,
+            "settings" => 2,
+            "restart" => 5,
+            _ => 6,
+        });
+        return Ok(());
+    }
+    if matches!(client, "hide" | "reopen") {
+        window.close().map_err(|_| ())?;
+        for _ in 0..50 {
+            if !window.is_visible().map_err(|_| ())? {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        if window.is_visible().map_err(|_| ())?
+            || super::desktop::COUNT.load(std::sync::atomic::Ordering::Acquire) != 4
+        {
+            return Err(());
+        }
+        println!("verified hidden window and four pending reads");
+        if client == "reopen" {
+            let mut child = std::process::Command::new(env::current_exe().map_err(|_| ())?)
+                .env_clear()
+                .env("HOME", &run.root)
+                .env("GATEKEEPER_TEST_ROOT", &run.root)
+                .env(
+                    "GATEKEEPER_TEST_WIDTH",
+                    env::var("GATEKEEPER_TEST_WIDTH").map_err(|_| ())?,
+                )
+                .spawn()
+                .map_err(|_| ())?;
+            println!("sample pid={} second launch", child.id());
+            for _ in 0..100 {
+                if child.try_wait().map_err(|_| ())?.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if child.try_wait().map_err(|_| ())?.is_none() {
+                let _ = child.kill();
+            }
+            if !child.wait().map_err(|_| ())?.success() {
+                return Err(());
+            }
+        } else {
+            super::desktop::select(7);
+        }
+        for _ in 0..50 {
+            if window.is_visible().map_err(|_| ())? {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        return Err(());
+    }
+    if matches!(client, "permission" | "busy" | "login") {
+        let state = window.state::<super::Arc<super::Mutex<super::Host>>>();
+        let mut host = state.lock().map_err(|_| ())?;
+        if client == "busy" {
+            return host.check_busy();
+        }
+        host.exercise_login(if client == "permission" { 2 } else { 0 });
+        return Ok(());
+    }
+    if client == "exports" {
+        let result = run.root.join(format!("result-{}", std::process::id()));
+        let csv = std::fs::read_to_string(result.with_extension("csv")).map_err(|_| ())?;
+        let bytes = std::fs::read(result.with_extension("json")).map_err(|_| ())?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        if csv != "\u{feff}?column?\r\n1\r\n"
+            || value["fields"][0]["name"] != "?column?"
+            || value["rows"] != json!([["1"]])
+            || value["rowCount"] != 1
+            || value["truncated"] != false
+        {
+            return Err(());
+        }
+        println!("verified cancellation, CSV and JSON");
+        return Ok(());
+    }
+    if matches!(client, "close" | "finish") {
         for mut child in samples.drain(..) {
             child.stdin.take();
             let status = child.wait().map_err(|_| ())?;
             println!("sample pid={} closed={status}", child.id());
         }
+        if client == "finish" {
+            window.app_handle().exit(0);
+        }
         return Ok(());
     }
+    if matches!(
+        client,
+        "verify" | "queue" | "decisions" | "targets" | "sentinels"
+    ) {
+        let child = samples.last_mut().ok_or(())?;
+        let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
+        let input = child.stdin.as_mut().ok_or(())?;
+        let mut call = |id: i32, params: serde_json::Value| -> Result<serde_json::Value, ()> {
+            writeln!(
+                input,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params})
+            )
+            .map_err(|_| ())?;
+            let mut fd = libc::pollfd {
+                fd: out.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut fd, 1, 6500) } <= 0 {
+                return Err(());
+            }
+            let mut frame = String::new();
+            out.read_line(&mut frame).map_err(|_| ())?;
+            let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
+            serde_json::from_str(
+                response["result"]["content"][0]["text"]
+                    .as_str()
+                    .ok_or(())?,
+            )
+            .map_err(|_| ())
+        };
+        if client == "targets" {
+            let info = call(
+                20,
+                json!({"name":"get_targeted_connection_info","arguments":{"target":"Warehouse"}}),
+            )?;
+            if info["databaseName"] != "gatekeeper_warehouse"
+                || info["schema"] != "public"
+                || info["mode"] != "read"
+                || info.get("user").is_some()
+                || info.get("host").is_some()
+            {
+                return Err(());
+            }
+            println!("verified first contact through targeted connection info");
+            let schema = call(
+                21,
+                json!({"name":"get_targeted_schema","arguments":{"target":"Billing","schema":"public"}}),
+            )?;
+            if schema["databaseName"] != "gatekeeper_test"
+                || schema["tables"][0]["name"] != "invoices"
+                || schema["tables"][0]["columns"][0]["primaryKey"] != true
+                || schema["returned"] != 1
+            {
+                return Err(());
+            }
+            println!("verified schema grant and table structure");
+            for (id, target, sql) in [
+                (
+                    22,
+                    "Billing",
+                    "SELECT marker, pg_sleep(5) FROM public.invoices",
+                ),
+                (23, "Warehouse", "SELECT marker FROM public.stock"),
+            ] {
+                let ticket = call(
+                    id,
+                    json!({"name":"submit_targeted_query","arguments":{"target":target,"sql":sql,"intent":"Test the connection"}}),
+                )?;
+                if !ticket["requestId"].is_string() {
+                    return Err(());
+                }
+            }
+            return Ok(());
+        }
+        if client == "sentinels" {
+            let poll = call(24, json!({"name":"poll_results","arguments":{}}))?;
+            let mut found = std::collections::BTreeSet::new();
+            for (i, ticket) in poll["results"].as_array().ok_or(())?.iter().enumerate() {
+                if ticket["state"] != "approved" {
+                    continue;
+                }
+                let result = call(
+                    25 + i as i32,
+                    json!({"name":"get_query_result","arguments":{"request_id":ticket["requestId"]}}),
+                )?;
+                if let Some(marker) = result["terminal"]["rows"][0][0].as_str() {
+                    found.insert(marker.to_owned());
+                }
+            }
+            if !found.contains("billing-only") || !found.contains("warehouse-only") {
+                return Err(());
+            }
+            println!("verified two distinct results on the original relay");
+            return Ok(());
+        }
+        if client == "queue" {
+            let columns = (1..=90)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",\n");
+            for (id, sql) in [
+                (6, "SELECT CURRENT_USER, pg_sleep(2)".into()),
+                (7, format!("SELECT {columns}")),
+            ] {
+                let ticket = call(
+                    id,
+                    json!({"name":"submit_targeted_query","arguments":{
+                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                )?;
+                if ticket["requestId"].as_str().is_none() {
+                    return Err(());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            return Ok(());
+        }
+        if client == "decisions" {
+            let poll = call(8, json!({"name":"poll_results","arguments":{}}))?;
+            let tickets = poll["results"].as_array().ok_or(())?;
+            if tickets.len() != 3
+                || tickets.iter().filter(|t| t["state"] == "rejected").count() != 1
+            {
+                return Err(());
+            }
+            for (id, ticket) in tickets
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t["state"] == "approved")
+            {
+                let data = call(
+                    9 + id as i32,
+                    json!({"name":"get_query_result","arguments":{"request_id":ticket["requestId"]}}),
+                )?;
+                if data["terminal"]["rows"][0][0] == "pg_read_all_data" {
+                    println!("verified granted role, next selection and change request");
+                    return Ok(());
+                }
+            }
+            return Err(());
+        }
+        let poll = call(4, json!({"name":"poll_results","arguments":{}}))?;
+        let result = call(
+            5,
+            json!({"name":"get_query_result","arguments":{"request_id":poll["results"][0]["requestId"]}}),
+        )?;
+        if result["terminal"]["rows"][0][0] != "1" || result["terminal"]["rowCount"] != 1 {
+            return Err(());
+        }
+        println!("verified one approved read through relay");
+        return Ok(());
+    }
+    let read = client == "read";
+    let client = if read { "codex-cli" } else { client };
     let warehouse = client == "warehouse";
     let client = if warehouse { "codex-cli" } else { client };
     let mut child = window
@@ -262,14 +612,23 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         call(
             2,
             "tools/call",
-            json!({"name":"set_session_label","arguments":{"label":if warehouse{"Quarterly report"}else{"Invoice check"}}}),
+            json!({"name":"set_session_label","arguments":{"label":if read{"Connection test"}else if warehouse{"Quarterly report"}else{"Invoice check"}}}),
         )?;
-        if client != "opencode" {
-            call(
-                3,
-                "tools/call",
-                json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":"SELECT 1"}}),
-            )?;
+        if client != "opencode" && env::var_os("GATEKEEPER_TEST_ACCEPT").is_none() {
+            let desktop = env::var_os("GATEKEEPER_TEST_DESKTOP").is_some();
+            for id in 3..if desktop { 7 } else { 4 } {
+                let sql = if env::var_os("GATEKEEPER_TEST_LIFE").is_some() || desktop && id == 3 {
+                    "SELECT 1, pg_sleep(6)"
+                } else {
+                    "SELECT 1"
+                };
+                call(
+                    id,
+                    "tools/call",
+                    json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":sql,"intent":"Test the connection"}}),
+                )?;
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         Ok(())
     })();

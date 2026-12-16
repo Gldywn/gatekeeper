@@ -1,5 +1,7 @@
 mod access;
+mod lifecycle;
 mod process;
+mod review;
 
 use crate::launch::{Launch, Owner, private};
 use crate::{
@@ -34,12 +36,18 @@ struct Registration {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Registry {
+    #[serde(default)]
+    disabled: bool,
+    #[serde(default)]
+    login_requested: bool,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     registrations: BTreeMap<String, Registration>,
     numbers: BTreeMap<String, u32>,
     revoking: BTreeSet<Uuid>,
     withdrawing: BTreeSet<Uuid>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 impl Default for Registry {
@@ -47,12 +55,15 @@ impl Default for Registry {
         let mut seed = [0; 32];
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
+            disabled: false,
+            login_requested: false,
             seed,
             public: None,
             registrations: BTreeMap::new(),
             numbers: BTreeMap::new(),
             revoking: BTreeSet::new(),
             withdrawing: BTreeSet::new(),
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -71,12 +82,17 @@ pub struct Host {
     root: PathBuf,
     sockets: PathBuf,
     listener: Option<UnixListener>,
+    reopen: Option<UnixListener>,
     relay: PathBuf,
     entry: PathBuf,
     pending: Option<Pending>,
     retry: Instant,
     stopped: bool,
+    busy: bool,
+    failed: bool,
+    login: lifecycle::Login,
     access: access::Access,
+    reviews: review::Reviews,
 }
 
 fn stale(path: &Path) -> Result<(), ()> {
@@ -118,11 +134,11 @@ impl Host {
             return Err(());
         }
         private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
-        let path = sockets.join("access.sock");
-        stale(&path)?;
-        let listener = UnixListener::bind(&path).map_err(|_| ())?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
-        listener.set_nonblocking(true).map_err(|_| ())?;
+        let show = sockets.join("show.sock");
+        stale(&show)?;
+        let reopen = UnixListener::bind(&show).map_err(|_| ())?;
+        fs::set_permissions(&show, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
+        reopen.set_nonblocking(true).map_err(|_| ())?;
         let mut host = Self {
             probes: Arc::default(),
             service: None,
@@ -130,21 +146,51 @@ impl Host {
             profiles,
             root,
             sockets,
-            listener: Some(listener),
+            listener: None,
+            reopen: Some(reopen),
             entry,
             relay,
             pending: None,
             retry: Instant::now(),
             stopped: false,
+            busy: false,
+            failed: false,
+            login: Default::default(),
             access: access::Access::default(),
+            reviews: Default::default(),
         };
-        host.restart()?;
+        #[cfg(any(test, feature = "proof"))]
+        if host.profiles.registry().login_requested {
+            host.exercise_login(1);
+        }
+        if !host.profiles.registry().disabled {
+            let _ = host.restart();
+        }
         Ok(host)
     }
 
     fn restart(&mut self) -> Result<(), ()> {
+        self.busy = false;
+        self.failed = self.start_child().is_err();
+        if self.failed {
+            self.service.take();
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn start_child(&mut self) -> Result<(), ()> {
+        self.reviews.reset();
         self.service.take();
         self.access.reset();
+        if self.listener.is_none() {
+            let path = self.sockets.join("access.sock");
+            stale(&path)?;
+            let listener = UnixListener::bind(&path).map_err(|_| ())?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
+            listener.set_nonblocking(true).map_err(|_| ())?;
+            self.listener = Some(listener);
+        }
         stale(&self.sockets.join("relay.sock"))?;
         let owner = self.launch.start_child();
         let mut process = Process::spawn(
@@ -153,6 +199,7 @@ impl Host {
             &self.sockets,
             owner,
             &self.profiles,
+            &mut self.busy,
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
@@ -172,7 +219,13 @@ impl Host {
             }
         }
         self.service = Some(process);
-        self.reconcile()
+        self.reconcile()?;
+        // A registration error does not invalidate a healthy service. Leave
+        // a removed login item alone until the person explicitly tries again.
+        if !self.profiles.registry().login_requested {
+            let _ = self.enable_login();
+        }
+        Ok(())
     }
 
     fn service(&mut self) -> Result<&mut Process, ()> {
@@ -181,9 +234,42 @@ impl Host {
         Ok(process)
     }
 
-    pub fn supervise(host: &Arc<Mutex<Self>>) {
+    // A second launch may ask for the window and nothing else.
+    pub fn show_existing(root: &Path) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        let Ok(file) = File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+            .open(root.join("installation"))
+        else {
+            return false;
+        };
+        let mut value = String::new();
+        if private(&file, 0o600).is_err() || file.take(37).read_to_string(&mut value).is_err() {
+            return false;
+        }
+        let Ok(id) = Uuid::parse_str(&value) else {
+            return false;
+        };
+        let path = format!("/private/tmp/gk-{}/show.sock", id.simple());
+        for _ in 0..20 {
+            if UnixStream::connect(&path).is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    pub fn supervise(
+        host: &Arc<Mutex<Self>>,
+        mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
+    ) {
         let weak = Arc::downgrade(host);
+        host.lock().unwrap().reviews.host = weak.clone();
         std::thread::spawn(move || {
+            let mut last = None;
+            let mut next = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(100));
                 let Some(host) = weak.upgrade() else {
@@ -202,12 +288,34 @@ impl Host {
                 {
                     state.pending = None;
                 }
-                if state.retry > Instant::now() {
-                    continue;
-                }
-                if state.tick().is_err() {
+                let reopen = state
+                    .reopen
+                    .as_ref()
+                    .is_some_and(|listener| listener.accept().is_ok());
+                if !state.profiles.registry().disabled
+                    && !state.failed
+                    && state.retry <= Instant::now()
+                    && state.tick().is_err()
+                {
+                    state.reviews.reset();
+                    state.access.reset();
                     state.service.take();
                     state.retry = Instant::now() + Duration::from_secs(2);
+                }
+                if !reopen && next > Instant::now() {
+                    continue;
+                }
+                next = Instant::now() + Duration::from_millis(500);
+                let attention = state
+                    .service()
+                    .and_then(|p| p.call(json!({"command":"attention"})))
+                    .unwrap_or_default();
+                let count = attention["count"].as_u64().unwrap_or_default();
+                let alert = attention["alert"] == true;
+                drop(state);
+                if reopen || last != Some(count) || alert {
+                    last = Some(count);
+                    deliver(reopen, count, alert);
                 }
             }
         });
@@ -227,7 +335,8 @@ impl Host {
         if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.accept() {
             let _ = self.provision(stream);
         }
-        self.refresh()
+        self.refresh()?;
+        self.update_reviews()
     }
 
     pub fn shutdown(&mut self) {
@@ -235,7 +344,10 @@ impl Host {
             return;
         }
         self.stopped = true;
+        self.reviews.reset();
         self.listener.take();
+        self.reopen.take();
+        let _ = stale(&self.sockets.join("show.sock"));
         self.probes.close();
         self.service.take();
         self.access.shutdown();
@@ -316,9 +428,10 @@ impl Host {
         let mut registry = self.profiles.registry().clone();
         let number = registry.numbers.entry(client.clone()).or_default();
         *number = number.checked_add(1).ok_or(())?;
-        let reply = self
-            .service()?
-            .call(json!({"command":"register","channel":"relay"}))?;
+        let reply = self.service()?.call(json!({
+            "command":"register","channel":"relay",
+            "agent":{"harness":client,"project":access::agent_name(&client, *number)}
+        }))?;
         let id = serde_json::from_value(reply["registrationId"].clone()).map_err(|_| ())?;
         let secret = reply["secret"]
             .as_str()
@@ -411,6 +524,27 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if body == &json!({"action":"service"}) {
+            return Ok(Response::Done(self.status()));
+        }
+        if let Some(action) = body["operation"].as_str()
+            && body == &json!({"action":"serviceAction","operation":action})
+        {
+            return self.change_service(action).map(Response::Done);
+        }
+        if self.service.is_none() {
+            if body == &json!({"action":"accesses"}) {
+                return Ok(Response::Done(
+                    json!({"agents":[],"ready":[],"lost":[],"reviews":[]}),
+                ));
+            }
+            if body["action"] == "setup" {
+                return Err(());
+            }
+        }
+        if matches!(body["action"].as_str(), Some("review" | "history" | "rows")) {
+            return self.review_command(body).map(Response::Done);
+        }
         if let Some(client) = body["client"].as_str()
             && body == &json!({"action":"setup","client":client})
         {
@@ -421,7 +555,9 @@ impl Host {
         }
         let reply = self.profiles.prepare(body)?;
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
-            self.access.reset();
+            if body["action"] != "settings" {
+                self.access.reset();
+            }
             let targets = self.profiles.targets();
             if self.service.is_some()
                 && self

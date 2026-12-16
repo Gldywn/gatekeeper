@@ -5,6 +5,7 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
+import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import * as config from "../src/config.js";
 import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { sweep } from "../src/store/requests.js";
@@ -39,7 +40,11 @@ function databasePath(dir: string) {
   return path;
 }
 
-function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
+function appSessions(
+  ctx: StoreContext,
+  version: string,
+  { ready, agents }: ReturnType<typeof nativeHost>,
+) {
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((active, registrationId) => {
     const sessionId = `sess_${randomUUID()}`;
@@ -49,7 +54,12 @@ function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
       try {
-        upsertSession(ctx, { sessionId, harness: client.name, harnessVersion: client.version });
+        // History outlives the access. Keep the host's display name separate from the task label.
+        upsertSession(ctx, {
+          sessionId,
+          ...agents.get(registrationId),
+          harnessVersion: client.version,
+        });
         present.set(sessionId, authorized);
       } catch {
         void server.close();
@@ -59,6 +69,8 @@ function appSessions(ctx: StoreContext, version: string, ready: () => boolean) {
       if (!present.delete(sessionId)) return;
       try {
         markSessionLeft(ctx, sessionId);
+        ctx.db.prepare("DELETE FROM session_targets WHERE session_id=?").run(sessionId);
+        ctx.db.prepare("DELETE FROM metadata WHERE session_id=?").run(sessionId);
       } catch {
         console.error("[gatekeeper] session heartbeat failed");
       }
@@ -99,6 +111,8 @@ export async function startAppService(options: {
   control: Duplex;
   testHttps?: typeof listenHttp;
   launch: Launch;
+  grammar?: Uint8Array;
+  queueBusy?: () => void;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
   if (!(control instanceof Duplex) || controls.has(control))
@@ -201,8 +215,9 @@ export async function startAppService(options: {
       return registry;
     });
 
-    const host = nativeHost(store, control, options.launch, !!options.testHttps);
-    app = appSessions(store, version, host.ready);
+    const parser = await loadPgParser(options.grammar);
+    const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
+    app = appSessions(store, version, host);
     const { sessions, resume } = app;
     // HTTPS authenticates each request and can refresh its proof without reconnecting.
     unsubscribe = accesses.onChange(
@@ -217,6 +232,11 @@ export async function startAppService(options: {
     timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();
     return { socketPath, close };
   } catch (error) {
+    if (
+      error instanceof Database.SqliteError &&
+      ["SQLITE_BUSY", "SQLITE_LOCKED"].includes(error.code)
+    )
+      options.queueBusy?.();
     await close();
     throw error;
   }

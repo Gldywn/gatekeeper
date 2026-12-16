@@ -1,5 +1,26 @@
 import { expect, it } from "vitest";
-import { type Agent, detail, list } from "./access";
+import { type Agent, activeSessions, detail, list } from "./access";
+import { serviceSheet } from "./service";
+
+it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
+  const permission = serviceSheet("permission", "1");
+  expect(permission).toContain("Needs approval");
+  expect(permission).toContain("Open System Settings");
+  expect(permission).toContain("Allow Gatekeeper to run in the background in System Settings.");
+  expect(permission).not.toContain("Disable");
+  expect(serviceSheet("busy", "1")).toContain("The queue is busy.");
+  expect(serviceSheet("unavailable", "1")).not.toContain("port");
+  expect(serviceSheet("unavailable", "1")).toContain("Try again");
+  expect(serviceSheet("unavailable", "1")).toContain('class="agents" disabled');
+  const active = serviceSheet("login", "1");
+  expect(active).not.toContain('class="agents" disabled');
+  expect(active).toContain("Running");
+  expect(active).toContain("Try again");
+  expect(active).not.toContain("System Settings");
+  expect(active).not.toContain('role="alert"');
+  expect(serviceSheet("stopped", "1")).toContain("Stopped");
+  expect(serviceSheet("running", "<script>")).not.toContain("<script>");
+});
 
 const agent: Agent = {
   id: "a",
@@ -8,6 +29,21 @@ const agent: Agent = {
   sessions: [],
   allowed: [],
 };
+it("counts a session only against the grant it used", () => {
+  const profile = { profileId: "p", destinationRevision: "active" };
+  const session = { label: null, active: 1, seen: 1, version: null };
+  const current = {
+    ...agent,
+    allowed: [{ ...profile, generation: "current" }],
+    sessions: [
+      { ...session, targets: ["old"] },
+      { ...session, targets: ["current"] },
+    ],
+  };
+  expect(activeSessions(current, profile)).toHaveLength(1);
+  expect(activeSessions(current, { ...profile, destinationRevision: "new" })).toHaveLength(0);
+  expect(activeSessions(current)).toHaveLength(0);
+});
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(

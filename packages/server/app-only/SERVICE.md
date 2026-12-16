@@ -51,7 +51,7 @@ and generation for a match. A retry in the same session must match the SQL,
 name and stored binding. It never looks up the name again.
 Never resubmit automatically after losing a reply.
 
-No command executes SQL. A grant only releases proposals for individual review.
+No agent tool runs the proposed SQL. A grant only releases proposals for individual review.
 The 32 open requests per session and 15-minute lifetime include permission waits.
 `poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
 already waiting in the session, further calls return immediately. Disconnecting
@@ -59,11 +59,21 @@ stops the wait. A poll returns every open ticket and the latest 200 decisions
 from the last ten minutes. If `truncated` is true, use `get_query_result` for
 older tickets. Agents can use `cancel_query` for pending or leased requests.
 Approved rows are available for up to ten minutes, including on retries.
+For a confirmed statement failure, `get_query_result` can include the
+five-character PostgreSQL `sqlstate`. Server messages stay private.
+
+Use the exact saved name as `target` with `get_targeted_connection_info`
+or `get_targeted_schema`. Each can request access before the first query.
+The first returns the database, engine, default schema and read mode.
+The second also requires Schema access for this destination. Filter with
+an optional schema and up to 100 unqualified table names. Both waits end
+after 25 seconds. The session, grant generation, name and revision must
+still match at delivery. No metadata survives a restart.
 
 ## Native control
 
 Only the inherited stream accepts commands. The native peer is in-process in
-tests. Send one JSON object per line (up to 1 MiB) with `owner`, `input` and
+tests. Send one JSON object per line (up to 21 MiB) with `owner`, `input` and
 `ownerLease` (omit the lease only for the initial `attach`). Each
 `owner` must match `launch` exactly. Read one reply per line, in order. A
 rejected command returns `null`. An oversized line closes the channel.
@@ -85,8 +95,9 @@ Every successful `attach` releases all review leases, even on the same stream.
 Drop open reviews and call `claim` again. Executing attempts stay reserved
 until settlement or expiry.
 
-Each profile supplies only `profileId`, `destinationRevision` and `name`
-(nonblank strings up to 200 UTF-16 code units). IDs must be unique. The native
+Each profile supplies `profileId`, `destinationRevision` and `name`
+(nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
+(off by default). IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
 An omitted profile loses its grants. Change the revision on every destination change, including
 host, port, user, database, role, TLS, CA and future before-connect commands.
@@ -100,7 +111,28 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
-| `claim` | `profileId`, `destinationRevision` | `requestId`, `leaseId`, `leaseExpiresAt`, `generation` or `null` |
+| `claim` | `profileId`, `destinationRevision` | Proposal, registration, generation, lease and deadline or `null` |
+| `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
+| `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
+| `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |
+| `review` | Bound `action` | Reservation, dispatch deadline, acknowledgment or `null` |
+| `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
+| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
+
+Resolution carries at most 8 MiB of ordered fields and array rows, plus an
+optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
+12 MiB of base64. Other control replies stay within 1 MiB. The service records
+the number of rows sent and any cut alongside the decision. An unknown total
+stays unknown after the retained rows expire.
+
+The service checks the original SQL, live grant and explicit human decision
+inside the reservation transaction. Keep the returned binding intact through
+dispatch and resolution. A withdrawal is possible only before dispatch.
+The optional approval flags record the sensitivity and load indicators shown
+at the time of approval. They do not determine the verdict or authorize SQL.
+During setup the host renews the lease to settle a known refusal even if the
+proposal expires. The original expiry still prevents dispatch.
+An interrupted dispatched attempt expires as `execution_unknown`. Never replay it.
 
 Roster entries come from a live session's authenticated registration. Version
 and label are display data. A closed or idle session disappears without

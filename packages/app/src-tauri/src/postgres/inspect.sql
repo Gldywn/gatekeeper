@@ -1,0 +1,33 @@
+SELECT pg_catalog.json_build_object(
+  'name', q.name, 'schema', q.schema,
+  'rows', CASE WHEN c.relkind='r' AND c.reltuples>=0 AND NOT c.relhassubclass THEN c.reltuples::bigint END,
+  'rls', c.relrowsecurity,
+  'kind', CASE c.relkind WHEN 'v' THEN 'view' WHEN 'f' THEN 'foreign' END,
+  'columns', (
+    SELECT pg_catalog.json_agg(a.attname ORDER BY a.attnum)
+    FROM pg_catalog.pg_attribute a
+    WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+  ),
+  'indexes', (
+    SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+      'unique', i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL,
+      'columns', (
+        SELECT pg_catalog.json_agg(a.attname ORDER BY key.pos)
+        FROM pg_catalog.unnest(i.indkey) WITH ORDINALITY AS key(num,pos)
+        LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=key.num
+        WHERE key.pos<=i.indnkeyatts
+      )
+    ))
+    FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisvalid
+  )
+)
+FROM pg_catalog.jsonb_to_recordset($1::jsonb->'relations') AS q(schema text,name text)
+CROSS JOIN LATERAL (
+  SELECT r.* FROM pg_catalog.pg_class r
+  JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace
+  LEFT JOIN pg_catalog.jsonb_array_elements_text($1::jsonb->'path')
+    WITH ORDINALITY AS path(name,pos) ON path.name=n.nspname
+  WHERE r.relname=q.name AND (n.nspname=q.schema OR (q.schema IS NULL AND path.pos IS NOT NULL))
+  ORDER BY path.pos LIMIT 1
+) c
+WHERE pg_catalog.has_schema_privilege(c.relnamespace,'USAGE') AND pg_catalog.has_table_privilege(c.oid,'SELECT')

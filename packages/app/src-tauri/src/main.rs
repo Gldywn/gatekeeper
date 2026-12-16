@@ -1,4 +1,5 @@
 use gatekeeper_app::{postgres, profiles};
+mod desktop;
 #[cfg(feature = "proof")]
 mod proof;
 
@@ -45,6 +46,50 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
+    if matches!(
+        body["action"].as_str(),
+        Some("review" | "export" | "copy" | "settings" | "serviceAction" | "quit")
+    ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
+    {
+        return Err(());
+    }
+    if body == &serde_json::json!({"action":"quit","confirmed":true}) {
+        host.lock().map_err(|_| ())?.shutdown();
+        window.app_handle().exit(0);
+        return Ok(true.into());
+    }
+    if matches!(body["action"].as_str(), Some("export" | "copy")) {
+        let data = body["data"]
+            .as_str()
+            .filter(|s| s.len() <= 64 * 1024 * 1024)
+            .ok_or(())?;
+        if body["action"] == "copy" {
+            unsafe extern "C" {
+                fn copy_result(bytes: *const u8, count: usize) -> bool;
+            }
+            return unsafe { copy_result(data.as_ptr(), data.len()) }
+                .then_some(true.into())
+                .ok_or(());
+        }
+        let format = body["format"]
+            .as_str()
+            .filter(|s| matches!(*s, "csv" | "json"))
+            .ok_or(())?;
+        #[cfg(feature = "proof")]
+        return proof::save(&window, format, data).map(Into::into);
+        #[cfg(not(feature = "proof"))]
+        {
+            unsafe extern "C" {
+                fn save_result(format: *const libc::c_char, bytes: *const u8, count: usize) -> i32;
+            }
+            let ext = std::ffi::CString::new(format).map_err(|_| ())?;
+            return match unsafe { save_result(ext.as_ptr(), data.as_ptr(), data.len()) } {
+                0 => Ok(false.into()),
+                1 => Ok(true.into()),
+                _ => Err(()),
+            };
+        }
+    }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
         let mut host = host.lock().map_err(|_| ())?;
@@ -104,6 +149,13 @@ fn launch_fits_the_work_area_in_points() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read")) {
+        std::process::exit(if postgres::read::from_host().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-connection")) {
         std::process::exit(if postgres::probe().is_ok() { 0 } else { 1 });
     }
@@ -130,10 +182,14 @@ fn main() {
                         Host::start(root, launch, profiles, relay, entry)
                             .map_err(|_| std::io::Error::other("service unavailable"))?,
                     ));
-                    Host::supervise(&host);
+                    #[cfg(feature = "proof")]
+                    proof::seed(&host)
+                        .map_err(|_| std::io::Error::other("invalid proof settings"))?;
                     app.manage(host)
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::process::exit(0),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::process::exit(if Host::show_existing(&root) { 0 } else { 1 })
+                }
                 Err(e) => return Err(e.into()),
             };
             WebviewWindowBuilder::from_config(app, &config)?
@@ -151,10 +207,6 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("app failed")
         .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                if let Ok(mut state) = app.state::<Arc<Mutex<Host>>>().lock() {
-                    state.shutdown();
-                }
-            }
+            desktop::event(app, event);
         });
 }

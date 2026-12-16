@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
 import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
-import { native } from "./native-adapter.ts";
+import { native, nativeFacts } from "./native-adapter.ts";
 
 const target = (port: number) => ({
   host: "127.0.0.1",
@@ -44,6 +44,51 @@ function peer(options: FakeOptions) {
     ...options,
   });
 }
+const disposable = Number(process.env.GATEKEEPER_DISPOSABLE_PG_PORT);
+describe.runIf(!!disposable)("disposable PostgreSQL", () => {
+  const config = { ...target(disposable), user: "gatekeeper_test", database: "gatekeeper_test" };
+  it.each([
+    ["CREATE TABLE must_not_exist (i int)", "25006"],
+    ["SELECT 1; SELECT 2", "42601"],
+  ])("rejects a misclassified read (%s)", async (sql, code) => {
+    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
+    const executor = native(config);
+    try {
+      expect(await executor.run(request({ sql }))).toMatchObject({
+        ok: false,
+        dispatched: true,
+        code,
+      });
+    } finally {
+      await executor.close();
+    }
+  });
+  it("uses the selected role for the approved statement", async () => {
+    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
+    const executor = native(config, undefined, "pg_read_all_data");
+    try {
+      expect(await executor.run(request({ sql: "SELECT CURRENT_USER" }))).toMatchObject({
+        ok: true,
+        rows: [["pg_read_all_data"]],
+      });
+      expect(
+        await executor.run(request({ sql: "SELECT SESSION_USER, CURRENT_USER" })),
+      ).toMatchObject({
+        ok: true,
+        rows: [["gatekeeper_test", "pg_read_all_data"]],
+      });
+    } finally {
+      await executor.close();
+    }
+  });
+  it("inspects unqualified names in the original search path", () => {
+    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
+    expect(nativeFacts(config, "pg_class")).toMatchObject([
+      { name: "pg_class", columns: expect.arrayContaining(["relname"]) },
+    ]);
+  });
+});
+
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => {
   it("sends one unchanged extended statement, preserves text and stops on the first excess row", async () => {
     const columns: [string, number][] = [

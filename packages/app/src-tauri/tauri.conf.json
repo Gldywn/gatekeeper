@@ -29,6 +29,7 @@
           "windows": ["main"],
           "permissions": [
             "allow-shell",
+            "core:event:allow-listen",
             "core:window:allow-start-dragging",
             "core:window:allow-internal-toggle-maximize"
           ]

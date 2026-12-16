@@ -6,7 +6,7 @@ import type { Readable } from "node:stream";
 import { MAX_INPUT } from "./protocol.js";
 import { MAX_SESSIONS_PER_TRANSPORT } from "./sessions.js";
 
-export async function* lines(socket: Readable) {
+export async function* lines(socket: Readable, limit = MAX_INPUT) {
   let buffer: Buffer | undefined;
   let length = 0;
   for await (const chunk of socket) {
@@ -14,13 +14,13 @@ export async function* lines(socket: Readable) {
     while (start < chunk.length) {
       const newline = chunk.indexOf(10, start);
       const end = newline < 0 ? chunk.length : newline;
-      if (length + end - start > MAX_INPUT) throw new Error();
+      if (length + end - start > limit) throw new Error();
       if (!length && newline >= 0) {
         yield chunk.toString("utf8", start, end);
         start = end + 1;
         continue;
       }
-      buffer ??= Buffer.allocUnsafe(MAX_INPUT);
+      buffer ??= Buffer.allocUnsafe(limit);
       length += chunk.copy(buffer, length, start, end);
       if (newline < 0) break;
       yield buffer.toString("utf8", 0, length);

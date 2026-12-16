@@ -113,7 +113,77 @@ fn relay_setup_and_relaunch() {
     registry.public = Some([0; 32]);
     host.profiles.save_registry(registry).unwrap();
     assert!(host.restart().is_err());
+    assert_eq!(host.status()["state"], "unavailable");
     drop(host);
     assert!(!sockets.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn service_lifecycle() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    assert_eq!(host.status()["state"], "running");
+    host.exercise_login(2);
+    assert_eq!(host.status()["state"], "permission");
+    assert_eq!(
+        host.change_service("permission").unwrap()["state"],
+        "permission"
+    );
+    host.exercise_login(1);
+    assert!(host.change_service("permission").is_err());
+    let owner = host.service.as_ref().unwrap().authority();
+    assert_eq!(host.change_service("retry").unwrap()["state"], "running");
+    assert_eq!(host.service.as_ref().unwrap().authority(), owner);
+    host.check_busy().unwrap();
+    assert_eq!(host.status()["state"], "busy");
+    let entry = std::mem::take(&mut host.entry);
+    assert!(host.change_service("restart").is_err());
+    assert_eq!(host.status()["state"], "unavailable");
+    host.entry = entry;
+    assert_eq!(host.change_service("restart").unwrap()["state"], "running");
+    host.exercise_login(-1);
+    assert!(host.change_service("disable").is_err());
+    assert!(host.service.is_none() && host.profiles.registry().disabled);
+    drop(host);
+    let mut host = start(&root);
+    assert!(host.service.is_none() && host.listener.is_none());
+    assert!(Launch::acquire(&root).is_err());
+    assert!(Host::show_existing(&root));
+    host.reopen.as_ref().unwrap().accept().unwrap();
+    assert_eq!(host.status()["state"], "stopped");
+    host.exercise_login(-1);
+    assert_eq!(host.change_service("restart").unwrap()["state"], "login");
+    assert!(host.service.is_some());
+    host.grants().unwrap();
+    host.exercise_login(0);
+    host.restart().unwrap();
+    assert_eq!(host.status()["state"], "login");
+    let access = host.setup("codex-cli").unwrap();
+    let reference = access["reference"].as_str().unwrap();
+    attach(&mut host, reference, true);
+    let registration = host.profiles.registry().registrations[reference].id;
+    host.handle(&json!({"action":"revoke","id":registration}))
+        .unwrap();
+    attach(&mut host, reference, false);
+    assert_eq!(host.change_service("retry").unwrap()["state"], "running");
+    let path = root.join(format!("synthetic-{}", host.launch.installation_id));
+    fs::rename(&path, root.join("saved")).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(host.change_service("disable").is_err());
+    assert!(host.service.is_none() && host.failed);
+    fs::remove_dir(&path).unwrap();
+    host.change_service("disable").unwrap();
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.status()["state"], "stopped");
+    host.change_service("restart").unwrap();
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.status()["state"], "running");
+    drop(host);
     fs::remove_dir_all(root).unwrap();
 }

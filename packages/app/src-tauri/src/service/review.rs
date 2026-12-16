@@ -1,0 +1,548 @@
+use super::*;
+use crate::executor::{Executor, Handoff, now};
+use std::io;
+use std::sync::{
+    Weak,
+    mpsc::{self, Receiver},
+};
+
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BASE64: usize = 12 * 1024 * 1024;
+
+fn archive(seal: bool, key: &[u8; 32], request: &str, data: &[u8]) -> Option<Vec<u8>> {
+    unsafe extern "C" {
+        fn gatekeeper_archive(
+            seal: bool,
+            key: *const u8,
+            id: *const libc::c_char,
+            input: *const u8,
+            count: usize,
+            output: *mut u8,
+            capacity: usize,
+        ) -> usize;
+    }
+    if data.is_empty() || data.len() > if seal { MAX_BYTES } else { MAX_BASE64 } {
+        return None;
+    }
+    let id = std::ffi::CString::new(request).ok()?;
+    let mut output = vec![0; if seal { MAX_BASE64 } else { MAX_BYTES }];
+    let count = unsafe {
+        gatekeeper_archive(
+            seal,
+            key.as_ptr(),
+            id.as_ptr(),
+            data.as_ptr(),
+            data.len(),
+            output.as_mut_ptr(),
+            output.len(),
+        )
+    };
+    if count == 0 || count > output.len() {
+        return None;
+    }
+    output.truncate(count);
+    Some(output)
+}
+
+#[test]
+fn archive_binds_each_request_and_rejects_tampering() {
+    let key = [42; 32];
+    let data = br#"{"fields":["same","same"],"rows":[[1,2]]}"#;
+    let mut sealed = archive(true, &key, "request", data).unwrap();
+    assert_eq!(archive(false, &key, "request", &sealed).unwrap(), data);
+    assert_ne!(sealed, archive(true, &key, "request", data).unwrap());
+    assert!(archive(false, &[11; 32], "request", &sealed).is_none());
+    assert!(archive(false, &key, "other", &sealed).is_none());
+    sealed[16] = if sealed[16] == b'A' { b'B' } else { b'A' };
+    assert!(archive(false, &key, "request", &sealed).is_none());
+    let cap = vec![b'x'; MAX_BYTES];
+    let full = archive(true, &key, "request", &cap).unwrap();
+    assert_eq!(archive(false, &key, "request", &full).unwrap(), cap);
+    assert!(archive(true, &key, "request", &vec![0; MAX_BYTES + 1]).is_none());
+}
+
+#[derive(Default)]
+pub(super) struct Reviews {
+    pub host: Weak<Mutex<Host>>,
+    executor: Executor,
+    cards: BTreeMap<Uuid, Card>,
+    checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
+    next: Option<Instant>,
+}
+
+struct Card {
+    #[cfg(feature = "proof")]
+    sent: bool,
+    profile: Uuid,
+    revision: Uuid,
+    owner: Uuid,
+    deadline: u64,
+    bound: Value,
+    view: Value,
+    relations: Option<Value>,
+    result: Option<Receiver<Value>>,
+    stop: Option<Receiver<Value>>,
+}
+
+impl Reviews {
+    pub(super) fn running(&self) -> Option<Uuid> {
+        self.cards
+            .values()
+            .find(|c| c.result.is_some())
+            .map(|c| c.profile)
+    }
+
+    pub fn reset(&mut self) {
+        self.cards.clear();
+        self.executor = Executor::default();
+    }
+
+    pub fn snapshot(&self) -> Vec<&Value> {
+        self.cards.values().map(|card| &card.view).collect()
+    }
+}
+
+fn capped(mut result: Value) -> Result<Value, ()> {
+    if result["ok"] != true {
+        let uncertain = result["dispatched"] == true
+            && (result["kind"] == "connection" || result["code"].is_null());
+        let error = if uncertain {
+            "execution_unknown"
+        } else if result["dispatched"] == false && result["kind"] != "cancelled" {
+            "The connection check failed or approval authority changed before execution."
+        } else {
+            match result["kind"].as_str() {
+                Some("cancelled") => "Stop requested",
+                Some("connection") => "Connection failed",
+                _ => "The query failed at execution.",
+            }
+        };
+        let mut outcome = json!({"status":"failed","error":error});
+        if !uncertain && result["dispatched"] == true && result["code"].is_string() {
+            outcome["sqlstate"] = result["code"].clone();
+        }
+        return Ok(outcome);
+    }
+    let rows = std::mem::take(&mut result["rows"]);
+    let rows = rows.as_array().ok_or(())?;
+    let total = (result["truncated"] != true).then_some(rows.len());
+    let mut outcome = json!({
+        "status": "approved", "fields": result["fields"], "rows": [],
+        "truncated": result["truncated"], "rowCount": total,
+    });
+    let mut size = serde_json::to_vec(&outcome).map_err(|_| ())?.len();
+    if size > MAX_BYTES {
+        return Err(());
+    }
+    let mut keep = 0;
+    for row in rows.iter().take(10000) {
+        size += serde_json::to_vec(row).map_err(|_| ())?.len() + usize::from(keep > 0);
+        if size > MAX_BYTES {
+            break;
+        }
+        keep += 1;
+    }
+    if keep < rows.len() {
+        outcome["truncated"] = json!(true);
+    }
+    outcome["rows"] = Value::Array(rows[..keep].to_vec());
+    Ok(outcome)
+}
+
+impl Host {
+    #[cfg(feature = "proof")]
+    pub fn interrupt_sent(&mut self, id: &str) -> Result<bool, ()> {
+        if !self
+            .reviews
+            .cards
+            .values()
+            .any(|c| c.sent && c.bound["requestId"] == id)
+        {
+            return Ok(false);
+        }
+        self.service.as_mut().ok_or(())?.lose_child()?;
+        Ok(true)
+    }
+
+    fn review_call(&mut self, mut action: Value, kind: &str) -> Result<Value, ()> {
+        action["kind"] = json!(kind);
+        self.service()?
+            .call(json!({"command":"review","action":action}))
+    }
+
+    fn check(&self, card: &Card) -> Result<u64, ()> {
+        let (lease, until) = self
+            .service
+            .as_ref()
+            .and_then(Process::authority)
+            .ok_or(())?;
+        let registry = self.profiles.registry();
+        let valid = lease == card.owner
+            && self.profiles.current(card.profile, card.revision).is_some()
+            && registry.revoking.is_empty()
+            && registry.withdrawing.is_empty()
+            && registry
+                .registrations
+                .values()
+                .any(|r| card.bound["registrationId"] == json!(r.id));
+        let end = until
+            .min(card.deadline)
+            .min(card.view["expiresAt"].as_u64().ok_or(())?);
+        (valid && now() < end).then_some(end).ok_or(())
+    }
+
+    fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
+        let card = self.reviews.cards.get(&reference).ok_or(())?;
+        if card.bound != *bound || card.stop.is_some() {
+            return Err(());
+        }
+        self.check(card)?;
+        let result = self.review_call(bound.clone(), "dispatch")?;
+        self.check(self.reviews.cards.get(&reference).ok_or(())?)?;
+        if result["attemptId"] != bound["attemptId"]
+            || result["deadline"].as_u64().ok_or(())? <= now()
+        {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    pub(super) fn review_command(&mut self, body: &Value) -> Result<Value, ()> {
+        if let Some(action @ ("history" | "rows")) = body["action"].as_str() {
+            let id: Uuid = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
+            let revision = self.profiles.revision(id).ok_or(())?;
+            if action == "rows" {
+                let request = body["requestId"]
+                    .as_str()
+                    .filter(|s| s.len() <= 200)
+                    .ok_or(())?;
+                let key = self.profiles.archive_key(false).ok_or(())?;
+                let encoded = self.service()?.call(json!({
+                    "command":"archive", "profileId":id, "destinationRevision":revision, "requestId":request
+                }))?;
+                let bytes = archive(false, &key, request, encoded.as_str().ok_or(())?.as_bytes())
+                    .ok_or(())?;
+                return serde_json::from_slice(&bytes).map_err(|_| ());
+            }
+            let mut query =
+                json!({"command":"history","profileId":id,"destinationRevision":revision});
+            if let Some(cursor) = body.get("before") {
+                query["before"] = cursor.clone();
+            }
+            return self.service()?.call(query);
+        }
+        let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;
+        let decision = body["decision"].as_str().ok_or(())?;
+        let mut expected = json!({"action":"review","reference":reference,"decision":decision});
+        if decision == "approve"
+            && let Some(flags) = body.get("flags")
+        {
+            let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
+            if let Some(s) = flags.get("sensitivity") {
+                observed["sensitivity"] = json!({"pii":s["pii"].as_bool().ok_or(())?,
+                    "client":s["client"].as_bool().ok_or(())?, "value":false});
+            }
+            expected["flags"] = observed;
+        }
+        if decision == "reject"
+            && let Some(reason) = body["reason"].as_str()
+        {
+            if reason.trim().is_empty()
+                || reason.contains('\0')
+                || reason.encode_utf16().count() > 140
+            {
+                return Err(());
+            }
+            expected["reason"] = json!(reason);
+        }
+        if *body != expected {
+            return Err(());
+        }
+        let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        if decision == "stop" {
+            if card.stop.is_none() && card.result.is_some() {
+                card.stop = Some(
+                    self.reviews
+                        .executor
+                        .cancel(card.bound["attemptId"].as_str().ok_or(())?),
+                );
+                card.view["stop"] = json!("pending");
+            }
+            return Ok(Value::Null);
+        }
+        if !matches!(decision, "reject" | "approve") || card.result.is_some() {
+            return Err(());
+        }
+        let mut card = self.reviews.cards.remove(&reference).unwrap();
+        self.check(&card)?;
+        if decision == "reject" {
+            if let Some(reason) = body.get("reason") {
+                card.bound["reason"] = reason.clone();
+            }
+            return (self.review_call(card.bound, "reject")? == json!({}))
+                .then_some(Value::Null)
+                .ok_or(());
+        }
+        let conn = self
+            .profiles
+            .current(card.profile, card.revision)
+            .ok_or(())?
+            .clone();
+        #[cfg(feature = "proof")]
+        if !crate::executor::isolated_database(&conn) {
+            return Err(());
+        }
+        let mut approval = card.bound.clone();
+        if let Some(flags) = body.get("flags") {
+            approval["flags"] = flags.clone();
+        }
+        let reply = self.review_call(approval, "approve")?;
+        let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
+        card.bound["attemptId"] = json!(attempt);
+        card.bound["access"] = json!("read");
+        if reply["bound"] != card.bound {
+            return Err(());
+        }
+        let deadline = self
+            .check(&card)
+            .unwrap_or_default()
+            .min(reply["deadline"].as_u64().ok_or(())?);
+        let job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let weak = self.reviews.host.clone();
+        let bound = card.bound.clone();
+        let handoff: Handoff = Box::new(move |send| {
+            let refused = io::ErrorKind::PermissionDenied;
+            let host = weak.upgrade().ok_or(refused)?;
+            // Shutdown joins the executor under this mutex. Bound lock acquisition
+            // so that a worker in setup cannot hold shutdown indefinitely.
+            let until = Instant::now() + Duration::from_secs(1);
+            loop {
+                if let Ok(mut state) = host.try_lock() {
+                    state.dispatch(reference, &bound).map_err(|_| refused)?;
+                    let result = send();
+                    #[cfg(feature = "proof")]
+                    if let Some(card) = state.reviews.cards.get_mut(&reference) {
+                        card.sent = result.is_ok();
+                    }
+                    return result;
+                }
+                if Instant::now() >= until {
+                    return Err(refused.into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        card.result = Some(rx);
+        card.view["startedAt"] = json!(now());
+        self.reviews.cards.insert(reference, card);
+        self.reviews
+            .executor
+            .run(conn, &job, deadline, Some(handoff), move |value| {
+                let _ = tx.send(value);
+            });
+        Ok(Value::Null)
+    }
+
+    pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
+        while let Some(i) = self
+            .reviews
+            .checks
+            .iter()
+            .position(|(_, job)| job.is_finished())
+        {
+            let (reference, job) = self.reviews.checks.swap_remove(i);
+            let data = job.join().ok().and_then(Result::ok);
+            if let Some(card) = self.reviews.cards.get_mut(&reference)
+                && card.result.is_none()
+            {
+                card.view["facts"] = data.unwrap_or(Value::Null);
+            }
+        }
+        let mut finished = vec![];
+        for (reference, card) in &mut self.reviews.cards {
+            if let Some(Ok(stop)) = card.stop.as_ref().map(Receiver::try_recv) {
+                card.view["stop"] = stop["kind"].clone();
+                if stop["kind"] == "error" {
+                    card.stop = None;
+                }
+            }
+            if let Some(Ok(value)) = card.result.as_ref().map(Receiver::try_recv) {
+                finished.push((*reference, value));
+            }
+        }
+        for (reference, value) in finished {
+            let card = self.reviews.cards.remove(&reference).unwrap();
+            let outcome = capped(value)?;
+            let mut action = card.bound;
+            if outcome["status"] == "approved"
+                && let Some(key) = self.profiles.archive_key(true)
+                && let Some(payload) = archive(
+                    true,
+                    &key,
+                    action["requestId"].as_str().ok_or(())?,
+                    &serde_json::to_vec(&outcome).map_err(|_| ())?,
+                )
+            {
+                action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);
+            }
+            action["outcome"] = outcome;
+            self.review_call(action, "resolve")?;
+        }
+        let at = Instant::now();
+        if self.reviews.next.is_some_and(|next| next > at) {
+            return Ok(());
+        }
+        self.reviews.next = Some(at + Duration::from_millis(450));
+        let leases: Vec<_> = self
+            .reviews
+            .cards
+            .values()
+            .map(|c| {
+                json!({
+                    "requestId": c.bound["requestId"],
+                    "leaseId": c.bound["leaseId"],
+                    "attemptId": c.bound["attemptId"],
+                })
+            })
+            .collect();
+        if !leases.is_empty() {
+            let renewal = self
+                .service()?
+                .call(json!({"command":"maintain","leases":leases}))?;
+            let deadlines = renewal
+                .as_array()
+                .filter(|r| r.len() == self.reviews.cards.len())
+                .ok_or(())?;
+            let mut deadlines = deadlines.iter();
+            self.reviews.cards.retain(|_, card| {
+                card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
+                card.deadline > now()
+            });
+        }
+        let ready: Vec<_> = self.access.ready().collect();
+        for profile in ready {
+            if self.reviews.cards.len() >= 256 {
+                break;
+            }
+            let revision = self.profiles.revision(profile).ok_or(())?;
+            let reply = self.service()?.call(
+                json!({"command":"claim","profileId":profile,"destinationRevision":revision}),
+            )?;
+            if reply.is_null() {
+                continue;
+            }
+            if reply["profileId"] != json!(profile)
+                || reply["destinationRevision"] != json!(revision)
+            {
+                return Err(());
+            }
+            let owner = self
+                .service
+                .as_ref()
+                .and_then(Process::authority)
+                .ok_or(())?
+                .0;
+            let reference = Uuid::new_v4();
+            let deadline = reply["leaseExpiresAt"].as_u64().ok_or(())?;
+            let bound = json!({
+                "source": "human", "requestId": reply["requestId"], "sql": reply["sql"],
+                "leaseId": reply["leaseId"], "registrationId": reply["registrationId"],
+                "generation": reply["generation"], "profileId": profile, "destinationRevision": revision,
+            });
+            let agent = self
+                .profiles
+                .registry()
+                .registrations
+                .values()
+                .find(|r| json!(r.id) == reply["registrationId"])
+                .ok_or(())?;
+            let mut view = json!({
+                "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
+                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
+                "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
+                "sessionId":reply["sessionId"], "session":{
+                    "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
+                    "project":agent.name(), "harness":agent.client, "harnessVersion":null,
+                }
+            });
+            let relations = reply["relations"]
+                .as_array()
+                .filter(|r| !r.is_empty())
+                .map(|r| json!(r));
+            if relations.is_none() {
+                view["facts"] = Value::Null;
+            }
+            self.reviews.cards.insert(
+                reference,
+                Card {
+                    #[cfg(feature = "proof")]
+                    sent: false,
+                    profile,
+                    revision,
+                    owner,
+                    deadline,
+                    bound,
+                    view,
+                    relations,
+                    result: None,
+                    stop: None,
+                },
+            );
+        }
+        // Keep waiting work on its card. Removal or approval cancels a queued
+        // inspection without dropping the next card's column information.
+        let checks = &mut self.reviews.checks;
+        for (&reference, card) in &mut self.reviews.cards {
+            if checks.len() >= 4 {
+                break;
+            }
+            if card.result.is_some() || !self.access.ready().any(|id| id == card.profile) {
+                continue;
+            }
+            if let Some(relations) = card.relations.take() {
+                let Some(conn) = self.profiles.current(card.profile, card.revision).cloned() else {
+                    continue;
+                };
+                let probes = self.probes.clone();
+                checks.push((
+                    reference,
+                    std::thread::spawn(move || probes.probe(conn, relations)),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn distinguishes_unsent_failures_from_lost_results() {
+    let failed =
+        |kind, dispatched, code| capped(crate::executor::failure(kind, dispatched, code)).unwrap();
+    assert_eq!(
+        failed("refused", false, None)["error"],
+        "The connection check failed or approval authority changed before execution."
+    );
+    assert_eq!(
+        failed("connection", true, None)["error"],
+        "execution_unknown"
+    );
+    assert_eq!(
+        failed("database", true, Some("42703".into()))["sqlstate"],
+        "42703"
+    );
+}
+
+#[test]
+fn distinguishes_driver_and_wire_cuts() {
+    let result = |cut: bool| json!({"ok":true,"fields":[{"name":"a","typeOid":25}],"rows":[["\n".repeat(MAX_BYTES/2)]],"truncated":cut});
+    for cut in [false, true] {
+        let outcome = capped(result(cut)).unwrap();
+        assert_eq!(outcome["rows"], json!([]));
+        assert_eq!(outcome["truncated"], true);
+        assert_eq!(
+            outcome["rowCount"],
+            if cut { Value::Null } else { json!(1) }
+        );
+    }
+}
