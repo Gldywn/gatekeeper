@@ -108,8 +108,10 @@ These need a human with account access. None of them are in the repo.
 1. Land conventional commits on `main` (`feat:` bumps the minor, `fix:` the patch,
    `feat!:`/`BREAKING CHANGE` the major once past 1.0.0).
 2. release-please opens or updates a Release PR. Its `ci` run waits for a maintainer's
-   approval: approve it. Review the version and CHANGELOG, and merge once `ci` passes. It
-   also fails when `server.json` does not carry the new version. Check that nothing in it
+   approval: approve it. Review the version and CHANGELOG. After 1.3.0, merge only 1.3.x
+   releases that follow the [plugin freeze](../AGENTS.md#what-this-is) unless the owner
+   approves an exception. Wait for `ci` to pass before merging. It also fails when
+   `server.json` does not carry the new version. Check that nothing in it
    breaks the previous minor without staging
    ([`ARCHITECTURE.md`](ARCHITECTURE.md), Compatibility). Only a major version, or a security
    release whose notes say so, may; its notes give the order to update the two sides in, and
