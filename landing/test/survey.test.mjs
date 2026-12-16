@@ -42,6 +42,8 @@ test("only fixed options reach BotID and storage", async (t) => {
   }
   assert.equal((await collect(request("{}", "text/plain"), store, verify)).status, 415);
   assert.equal((await collect(request(" ".repeat(600)), store, verify)).status, 413);
+  const alias = new Request("https://example.com/api/survey/", request({ os: "Mac" }));
+  assert.equal((await collect(alias, store, verify)).status, 404);
   assert.equal(verify.mock.callCount(), 0);
   assert.equal(store.put.mock.callCount(), 0);
 });
@@ -108,9 +110,9 @@ test("only choices travel from the form into separate private answer files", asy
 
 function visit(t, storage, hash = "") {
   const element = (props = {}) => Object.assign(new EventTarget(), props);
-  const button = element({ disabled: true });
-  const close = element();
-  const thanks = element({ hidden: true });
+  const button = element({ disabled: true, matches: () => true });
+  const close = element({ focus: t.mock.fn() });
+  const thanks = element({ classList: { remove: t.mock.fn() }, querySelector: () => thanks });
   const error = element();
   const toggle = element({ setAttribute() {}, focus() {} });
   const form = element({
@@ -121,11 +123,16 @@ function visit(t, storage, hash = "") {
   });
   const panel = element({
     hidden: true,
+    contains: () => false,
     querySelector: (selector) =>
       ({ ".summary": toggle, ".close": close, form, ".thanks": thanks })[selector],
     getBoundingClientRect: () => ({ top: 500 }),
   });
-  const control = { getBoundingClientRect: () => ({ top: 100, bottom: 150 }), offsetHeight: 50 };
+  const control = {
+    getBoundingClientRect: () => ({ top: 100, bottom: 150 }),
+    offsetHeight: 50,
+    contains: (target) => target.control,
+  };
   globalThis.window = element({ setTimeout: t.mock.fn() });
   globalThis.location = { hash };
   globalThis.document = element({
@@ -144,6 +151,28 @@ function visit(t, storage, hash = "") {
   mountSurvey(panel, send);
   return { panel, form, close, toggle, send, button, thanks, error, window: globalThis.window };
 }
+
+test("leave section jumps alone but keep signup and privacy controls clear", (t) => {
+  const { form } = visit(t, { getItem: () => null }, "#survey");
+  globalThis.HTMLElement = class extends EventTarget {};
+  const scroll = t.mock.fn();
+  function focus(control) {
+    const target = Object.assign(new HTMLElement(), {
+      control,
+      getBoundingClientRect: () => ({ bottom: 700 }),
+      scrollIntoView: scroll,
+    });
+    const event = new Event("focusin");
+    Object.defineProperty(event, "target", { value: target });
+    document.dispatchEvent(event);
+  }
+  focus(false);
+  assert.equal(scroll.mock.callCount(), 0);
+  assert.equal(form.hidden, false);
+  focus(true);
+  assert.equal(scroll.mock.callCount(), 1);
+  assert.equal(form.hidden, true);
+});
 
 test("closing suppresses the panel on signup, in other tabs and on a direct return", (t) => {
   const storage = new Map();
@@ -169,7 +198,7 @@ test("a failed answer can be retried and only success persists", async (t) => {
   const storage = new Map();
   storage.setItem = storage.set;
   storage.getItem = storage.get;
-  const { panel, form, send, button, thanks, error } = visit(t, storage, "#survey");
+  const { panel, form, send, button, thanks, error, close } = visit(t, storage, "#survey");
   assert.equal(panel.hidden, false);
   assert.equal(form.hidden, false);
   assert.equal(button.disabled, true);
@@ -189,7 +218,8 @@ test("a failed answer can be retried and only success persists", async (t) => {
   form.dispatchEvent(new Event("submit"));
   await Promise.resolve();
   assert.equal(send.mock.callCount(), 2);
-  assert.equal(thanks.hidden, false);
+  assert.equal(thanks.textContent, "Thanks for your answers.");
+  assert.equal(close.focus.mock.callCount(), 1);
   assert.deepEqual([...storage.values()], ["1"]);
   assert.equal(visit(t, storage, "#survey").panel.hidden, true);
   assert.equal(visit(t, storage).panel.hidden, true);

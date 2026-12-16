@@ -27,12 +27,19 @@ export function mountSurvey(panel: HTMLElement, send: typeof sendAnswers) {
   const events = new AbortController();
   const options = { signal: events.signal };
   let manuallyFolded = false;
+  let previous: HTMLElement | null = null;
+  panel.addEventListener("focusin", ({ relatedTarget }) => {
+    if (relatedTarget instanceof HTMLElement && !panel.contains(relatedTarget))
+      previous = relatedTarget;
+  });
 
   function hide() {
+    const focused = panel.contains(document.activeElement);
     panel.hidden = true;
     events.abort();
     observer.disconnect();
     document.documentElement.style.removeProperty("--survey-space");
+    if (focused && previous?.isConnected) previous.focus({ preventScroll: true });
   }
   function finish() {
     try {
@@ -97,8 +104,9 @@ export function mountSurvey(panel: HTMLElement, send: typeof sendAnswers) {
     "focusin",
     (event) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement) || panel.contains(target)) return;
-      if (waitlist.contains(target) || privacy.contains(target)) expand(false);
+      if (!(target instanceof HTMLElement)) return;
+      if (!waitlist.contains(target) && !privacy.contains(target)) return;
+      expand(false);
       if (target.getBoundingClientRect().bottom > panel.getBoundingClientRect().top) {
         target.scrollIntoView({ block: "center" });
       }
@@ -127,6 +135,7 @@ export function mountSurvey(panel: HTMLElement, send: typeof sendAnswers) {
     if (button.disabled || form.hidden || panel.hidden) return;
     if (finished()) return hide();
     const data = new FormData(form);
+    const keyboard = button.matches(":focus-visible");
     error.textContent = "";
     button.disabled = true;
     button.textContent = "Sending…";
@@ -134,8 +143,15 @@ export function mountSurvey(panel: HTMLElement, send: typeof sendAnswers) {
     const result = await send(data);
     if (panel.hidden) return;
     if (result === "success") {
+      if (
+        keyboard &&
+        (document.activeElement === document.body || form.contains(document.activeElement))
+      ) {
+        close.focus({ preventScroll: true });
+      }
       finish();
-      thanks.hidden = false;
+      thanks.classList.remove("sr-only");
+      thanks.querySelector("span")!.textContent = "Thanks for your answers.";
       window.setTimeout(hide, 3500);
       return;
     }

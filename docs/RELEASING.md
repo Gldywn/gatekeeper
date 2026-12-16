@@ -288,6 +288,9 @@ In Vercel Firewall, rate limit `POST /api/survey` separately from the waitlist.
 Match Request Method equals POST and Request Path equals `/api/survey`. Use a fixed
 60-second window, 5 requests per IP, and return 429 above the limit.
 
+Read survey answers only to count choices. Blob stores upload times. Never compare them
+with waitlist signups or request logs. Do not retain individual exports.
+
 The release owner completes these steps when Gatekeeper for Mac launches.
 
 1. Retire the survey panel and stop accepting writes, including from old tabs. Let

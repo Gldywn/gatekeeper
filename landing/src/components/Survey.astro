@@ -41,9 +41,9 @@ import { databases, systems } from "../survey-options.js";
     <button class="btn amber" type="submit" disabled>Send answers</button>
     <p role="alert"></p>
   </form>
-  <p class="thanks" role="status" hidden>
+  <p class="thanks sr-only" role="status">
     <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>
-    Thanks for your answers.
+    <span></span>
   </p>
 </aside>
 <script>
@@ -118,7 +118,7 @@ import { databases, systems } from "../survey-options.js";
   button:not(.btn):hover { color: var(--text); }
   #survey:has(form[hidden]) { width: min(520px, calc(100% - 32px)); padding: 14px 16px; }
   #survey:has(form[hidden]) #survey-title { font-size: 20px; }
-  #survey:has(.thanks:not([hidden])) { width: min(345px, calc(100% - 32px)); }
+  #survey:has(.thanks:not(.sr-only)) { width: min(345px, calc(100% - 32px)); }
   .thanks { grid-area: 1/1; display: flex; align-items: center; gap: 10px; color: var(--success, #8ce4b5); font-size: 16px; font-weight: 540; }
   .close { grid-area: 1/2; }
   form {
