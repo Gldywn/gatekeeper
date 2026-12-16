@@ -16,7 +16,7 @@ async function start() {
   const version = await window.__TAURI__.core.invoke("shell", { action: "version" });
   if (typeof version !== "string") throw Error("missing build version");
   const inbox = queue(version);
-  function showQueue() {
+  function showQueue(focus = true) {
     main.innerHTML = inbox;
     title.insertAdjacentHTML(
       "beforeend",
@@ -24,18 +24,21 @@ async function start() {
     );
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
     add.onclick = () => showConnection(true);
-    add.focus();
+    if (focus) add.focus();
   }
   function showConnection(focus = false) {
     title.querySelector("button")?.remove();
     main.innerHTML = connection;
     const close = main.querySelector("button")!;
-    close.onclick = showQueue;
+    close.onclick = (event) => showQueue(event.detail === 0);
     if (focus) close.focus();
   }
   showConnection();
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && main.querySelector(".sheet")) showQueue();
+    if (event.key !== "Escape") return;
+    if (main.querySelector(".sheet")) showQueue();
+    else if (main.querySelector("aside:focus-within"))
+      main.querySelector<HTMLElement>("#queue")?.focus();
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }

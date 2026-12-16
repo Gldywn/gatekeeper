@@ -37,10 +37,12 @@ For a local snapshot test, add `--debug --config src-tauri/proof.json` before
 `--bundles`. This builds a separate web bundle and a test-only identity. Set
 `GATEKEEPER_TEST_ROOT` to an existing private directory with an absolute,
 canonical path and a fresh UUID as the directory name. Set `GATEKEEPER_TEST_WIDTH`
-to 440 or 1000. Run the executable inside the debug app. It verifies IPC,
-script blocking, the PostgreSQL parser and a result grid, then saves three
-WKWebView snapshots in the test directory and exits. Only the last snapshot
-has a sample connection. The capture feature refuses release builds.
+to 440, 1000 or `default` for the native launch size. Run the executable inside
+the debug app. It reports the available work area and actual window bounds.
+It verifies IPC, script blocking, the PostgreSQL parser, a result grid and
+the sidebar overlay. It saves five WKWebView snapshots in the test directory
+and exits. The last three show sample connections. The capture feature refuses
+release builds.
 
 ## Commands
 

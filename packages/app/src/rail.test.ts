@@ -1,0 +1,32 @@
+import { expect, it } from "vitest";
+import { cells } from "./rail";
+
+it("distinguishes similar connection names and escapes both the name and the mark", () => {
+  const html = cells(
+    ["Billing", "Billing EU", "Billing UK", "Billing US", "<tag>"].map((name) => ({ name })),
+  );
+  for (const mark of ["B", "EU", "UK", "US", "&lt;"])
+    expect(html).toContain(`true">${mark}</span>`);
+  expect(html).toContain("&lt;tag&gt;");
+  expect(html).not.toContain("<tag>");
+});
+
+it("keeps marks distinct when initials, suffixes and numbers collide", () => {
+  const html = cells(
+    ["1", "Billing", "billing", "Billing 1", "Billing 2"].map((name) => ({ name })),
+  );
+  const marks = Array.from(
+    html.matchAll(/class="mark" aria-hidden="true">([^<]+)</g),
+    (match) => match[1],
+  );
+  expect(new Set(marks).size).toBe(5);
+});
+
+it("shows only the active indicators", () => {
+  const armed = cells([{ name: "Sandbox", pending: 2, connected: true, write: true, auto: true }]);
+  expect(armed).toContain('class="count">2');
+  expect(armed).toContain('aria-label="Connected"');
+  expect(armed).toContain("Write");
+  expect(armed).toContain("Auto mode");
+  expect(cells([{ name: "Local", pending: 0 }])).not.toMatch(/count|Connected|Write|Auto mode/);
+});

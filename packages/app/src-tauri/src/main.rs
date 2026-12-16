@@ -6,6 +6,7 @@ use launch::Launch;
 use tauri::{
     Manager, TitleBarStyle, WebviewWindow, WebviewWindowBuilder,
     ipc::{InvokeBody, Request},
+    utils::config::WindowConfig,
     webview::NewWindowResponse,
 };
 
@@ -49,14 +50,40 @@ fn only_the_main_document_can_invoke_commands() {
 }
 
 #[cfg(not(feature = "proof"))]
-fn setup(app: &tauri::App) -> tauri::Result<(std::path::PathBuf, f64)> {
+fn setup(app: &tauri::App, _: &mut WindowConfig) -> tauri::Result<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let root = app.path().app_data_dir()?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&root)?;
-    Ok((root, 1000.))
+    Ok(root)
+}
+
+fn fit_window(config: &mut WindowConfig, work: tauri::LogicalSize<f64>) {
+    config.width = config.width.min(work.width);
+    if work.height < config.height {
+        config.height = config.min_height.unwrap_or(work.height).min(work.height);
+    }
+}
+
+#[test]
+fn launch_fits_the_work_area_in_points() {
+    let app: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let size = |w, h| {
+        let mut config: WindowConfig =
+            serde_json::from_value(app["app"]["windows"][0].clone()).unwrap();
+        assert_eq!(
+            (config.min_width, config.min_height),
+            (Some(440.), Some(760.))
+        );
+        assert!(!config.create);
+        fit_window(&mut config, tauri::LogicalSize::new(w, h));
+        (config.width, config.height)
+    };
+    assert_eq!(size(1400., 800.), (1200., 800.));
+    assert_eq!(size(1280., 780.), (1200., 760.));
+    assert_eq!(size(1000., 760.), (1000., 760.));
 }
 
 fn main() {
@@ -65,20 +92,23 @@ fn main() {
         .setup(|app| {
             #[cfg(feature = "proof")]
             use proof::setup;
-            let (root, width) = setup(app)?;
+            let mut config = app.config().app.windows[0].clone();
+            if let Some(screen) = app.primary_monitor()? {
+                fit_window(
+                    &mut config,
+                    screen.work_area().size.to_logical(screen.scale_factor()),
+                );
+            }
+            let root = setup(app, &mut config)?;
             match Launch::acquire(&root) {
                 Ok(launch) => app.manage(launch),
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::process::exit(0),
                 Err(e) => return Err(e.into()),
             };
-            WebviewWindowBuilder::new(app, "main", Default::default())
-                .title("Gatekeeper")
+            WebviewWindowBuilder::from_config(app, &config)?
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(15., 17.))
-                .inner_size(width, 760.)
-                .min_inner_size(440., 440.)
-                .center()
                 .incognito(true)
                 .disable_drag_drop_handler()
                 .on_navigation(|url| url.as_str() == LOCAL)

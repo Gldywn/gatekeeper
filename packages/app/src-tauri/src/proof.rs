@@ -10,7 +10,10 @@ use tauri::{App, Manager, WebviewWindow};
 
 struct Run(PathBuf);
 
-pub fn setup(app: &App) -> Result<(PathBuf, f64), Box<dyn std::error::Error>> {
+pub fn setup(
+    app: &App,
+    config: &mut tauri::utils::config::WindowConfig,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let path = PathBuf::from(env::var("GATEKEEPER_TEST_ROOT")?);
     if app.config().identifier != "dev.trygatekeeper.proof"
         || !path.is_absolute()
@@ -21,16 +24,21 @@ pub fn setup(app: &App) -> Result<(PathBuf, f64), Box<dyn std::error::Error>> {
     {
         return Err("invalid test root or bundle".into());
     }
-    let width = match env::var("GATEKEEPER_TEST_WIDTH")?.as_str() {
-        "440" => 440.,
-        "1000" => 1000.,
+    match env::var("GATEKEEPER_TEST_WIDTH")?.as_str() {
+        "default" => (),
+        width @ ("440" | "1000") => {
+            config.width = width.parse()?;
+            config.height = 760.;
+        }
         _ => return Err("invalid width".into()),
     };
     println!(
-        "proof pid={} cwd={} state={} width={width}",
+        "proof pid={} cwd={} state={} requested={}x{}",
         std::process::id(),
         env::current_dir()?.display(),
-        path.display()
+        path.display(),
+        config.width,
+        config.height
     );
     app.manage(Run(path.clone()));
     let handle = app.handle().clone();
@@ -38,15 +46,40 @@ pub fn setup(app: &App) -> Result<(PathBuf, f64), Box<dyn std::error::Error>> {
         std::thread::sleep(Duration::from_secs(20));
         handle.exit(1);
     });
-    Ok((path, width))
+    Ok(path)
 }
 
 pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
     let name = if body == &serde_json::json!({"action":"capture02"}) {
         window.set_focus().map_err(|_| ())?;
+        let screen = window.current_monitor().map_err(|_| ())?.ok_or(())?;
+        let scale = screen.scale_factor();
+        let work = screen.work_area();
+        println!(
+            "screen={:?} work={:?} at {:?} frame={:?} at {:?} content={:?}",
+            screen.size().to_logical::<f64>(scale),
+            work.size.to_logical::<f64>(scale),
+            work.position.to_logical::<f64>(scale),
+            window
+                .outer_size()
+                .map_err(|_| ())?
+                .to_logical::<f64>(scale),
+            window
+                .outer_position()
+                .map_err(|_| ())?
+                .to_logical::<f64>(scale),
+            window
+                .inner_size()
+                .map_err(|_| ())?
+                .to_logical::<f64>(scale)
+        );
         "02"
     } else if body == &serde_json::json!({"action":"captureEmpty"}) {
         "empty"
+    } else if body == &serde_json::json!({"action":"captureOpen"}) {
+        "open"
+    } else if body == &serde_json::json!({"action":"captureRail"}) {
+        "rail"
     } else if body == &serde_json::json!({"action":"capture41"}) {
         "41"
     } else {

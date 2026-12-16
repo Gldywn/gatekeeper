@@ -1,25 +1,13 @@
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
-import {
-  botIcon,
-  checkIcon,
-  dbCylinderIcon,
-  pencilIcon,
-  terminalIcon,
-} from "../../plugin/src/icons";
+import { botIcon, checkIcon, dbCylinderIcon, terminalIcon } from "../../plugin/src/icons";
 import { mountResultGrid } from "../../plugin/src/render/grid";
 import { connTag, stepsHtml } from "../../plugin/src/render/inbox";
 import { capResult } from "../../plugin/src/result";
 import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
+import { cells } from "./rail";
 
 function sampleConnection() {
-  document.querySelector(".add")!.insertAdjacentHTML(
-    "beforebegin",
-    `<div class="selected">
-      <button class="plain" type="button" disabled aria-label="Edit connection">${pencilIcon}</button>
-      <b>Billing</b><div>Read-only</div>
-    </div>`,
-  );
   document.querySelector(".bar-right")!.insertAdjacentHTML(
     "beforebegin",
     `<span class="conn-chip">
@@ -54,7 +42,8 @@ function sampleConnection() {
 
 export async function prove() {
   const { invoke } = window.__TAURI__.core;
-  if (innerHeight !== 760 || ![440, 1000].includes(innerWidth)) throw Error("geometry");
+  if (![760, 800].includes(innerHeight) || innerWidth < 440 || innerWidth > 1200)
+    throw Error("geometry");
   for (const payload of [{}, { action: "version", extra: true }, { action: "unknown" }]) {
     if (
       await invoke("shell", payload).then(
@@ -96,10 +85,11 @@ export async function prove() {
   document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
   if (
     !document.querySelector("#queue") ||
-    document.querySelector(".agent-link, .selected") ||
+    document.querySelector(".agent-link, .cell") ||
     document.activeElement !== document.querySelector(".add button")
   )
     throw Error("empty installation");
+  document.querySelector<HTMLButtonElement>(".add button")!.blur();
   await snapshot("captureEmpty");
   document.querySelector<HTMLButtonElement>(".add button")!.click();
   if (
@@ -108,7 +98,32 @@ export async function prove() {
   )
     throw Error("reopen");
   document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
-  document.querySelector<HTMLButtonElement>(".add button")!.blur();
+  const add = document.querySelector<HTMLButtonElement>(".add button")!;
+  const rail = document.querySelector("aside")!;
+  const list = rail.querySelector(".cells")!;
+  const panel = document.querySelector(".gk")!;
+  function check(width: number) {
+    const rect = panel.getBoundingClientRect();
+    if (rail.offsetWidth !== width || rect.left !== 76 || rect.width !== innerWidth - 76)
+      throw Error("rail geometry");
+  }
+  add.blur();
   sampleConnection();
+  list.innerHTML = cells([
+    { name: "Billing", selected: true, connected: true, pending: 1 },
+    { name: "Warehouse", connected: true, pending: 2 },
+    { name: "Sandbox", connected: true, pending: 1, write: true, auto: true },
+    { name: "Local" },
+  ]);
+  await snapshot("captureRail");
+  check(76);
+  const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 0.19;
+  if (Number.parseFloat(getComputedStyle(rail).transitionDuration) !== duration)
+    throw Error("rail timing");
+  add.focus();
+  await snapshot("captureOpen");
+  check(286);
+  add.blur();
+  list.innerHTML = cells([{ name: "Billing", selected: true }]);
   await snapshot("capture41");
 }
