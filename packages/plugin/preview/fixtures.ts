@@ -26,6 +26,7 @@ export const scenario = {
   audit: num("audit", 1),
   // 0 opens on the pairing screen, which takes PAIRING_CODE.
   paired: num("paired", 1),
+  survey: num("survey", 0),
   // Seconds no server answers after load; with paired=0, the no-server screen and its hint.
   down: num("down", 0),
   // A synthetic TypeSafe key lets Auto mode turn on unless the broker lacks the check route.
