@@ -17,6 +17,7 @@ const realBroker = scenario.broker > 0 ? `http://127.0.0.1:${scenario.broker}` :
 // A paired tab, so the preview opens on the queue, unless the scenario asks for the pairing screen.
 const token = realBroker ? scenario.token : "preview-token";
 const store = new Map<string, unknown>([
+  ...(scenario.survey ? [] : [["gatekeeper.macSurvey", true] as const]),
   ...(scenario.paired && token ? [["enc:gatekeeper.token", token] as const] : []),
   // In-memory only: with a real broker the synthetic key would reach a real evaluator check.
   ...(scenario.evaluator && !realBroker

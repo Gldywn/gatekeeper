@@ -3,7 +3,7 @@
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "./style.css";
 import { host } from "#host";
-import { Gatekeeper } from "./app";
+import { Gatekeeper, openMacShowcase } from "./app";
 import { loadPgParser } from "./sql/pg/parse";
 import { wasmBytes } from "./sql/pg/wasm";
 
@@ -22,7 +22,7 @@ async function bootstrap(): Promise<void> {
   if (!(await loadPgParser(wasmBytes))) {
     host.log.error("PostgreSQL parser failed to load");
   }
-  const app = new Gatekeeper(root);
+  const app = new Gatekeeper(root, openMacShowcase);
   void app.start();
   try {
     const theme = await host.theme.get();

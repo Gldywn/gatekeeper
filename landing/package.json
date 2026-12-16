@@ -6,7 +6,7 @@
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
-    "test": "node --no-experimental-require-module --test test/waitlist.test.mjs",
+    "test": "node --no-experimental-require-module --test test/*.test.mjs",
     "typecheck": "pnpm --filter @gatekeeper/plugin exec tsc --noEmit -p ../../landing/tsconfig.json"
   },
   "dependencies": {

@@ -9,6 +9,7 @@ import MacAnnouncement from "./MacAnnouncement.astro";
 import MacTeaser from "./MacTeaser.astro";
 import Nav from "./Nav.astro";
 import Showcase from "./Showcase.astro";
+import Survey from "./Survey.astro";
 import { sections } from "./sections";
 import WhereItFits from "./WhereItFits.astro";
 import Why from "./Why.astro";
@@ -21,13 +22,14 @@ import WorksWith from "./WorksWith.astro";
     <Hero />
     <Showcase />
     <WorksWith />
-    <MacTeaser />
     <Why />
     <HowItWorks />
     <WhereItFits />
     <Install />
+    <MacTeaser />
   </main>
   <Footer />
+  <Survey />
   <!-- Inline so it runs before the visitor sees the top of the page on a section's address. -->
   <script is:inline define:vars={{ sections }}>
     {
@@ -122,5 +124,10 @@ import WorksWith from "./WorksWith.astro";
         window.scrollTo({ top: typeof e.state?.y === "number" ? e.state.y : 0, behavior: behavior(true) });
       });
     }
+  </script>
+  <script>
+    import { observeActions, observeSections } from "./analytics";
+    observeActions();
+    observeSections();
   </script>
 </Base>
