@@ -186,10 +186,11 @@
   flex: none;
 }
 .profile .tls-off,
-.profile:has(option:last-child:checked) .transport .field:last-child {
+.profile:has(.transport option:last-child:checked)
+  :is(.transport .field:last-child, .transport + .field) {
   display: none;
 }
-.profile:has(option:last-child:checked) {
+.profile:has(.transport option:last-child:checked) {
   & .tls-off {
     display: flex;
   }

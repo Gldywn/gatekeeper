@@ -17,6 +17,7 @@ import type { Settings } from "./settings";
 type Fields = {
   name: string;
   host: string;
+  serverName?: string;
   port: number;
   database: string;
   user: string;
@@ -81,7 +82,8 @@ export function sheet(profile?: Profile, imported?: Imported) {
           <input type="file" hidden><button type="button" class="plain choose">${profile?.caName ? "Change…" : "Choose…"}</button>
         </div></div>
       </div>
-      <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption.</span></div>
+      ${input("serverName", "Server name", "Optional", fields?.serverName)}
+      <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", profile?.readOnly ?? true)}</div>
       ${input("role", "Read role", "Optional", fields?.role)}
       <div class="result" role="status"></div>
@@ -139,6 +141,7 @@ export function editProfile(
       source &&
       password.querySelector(".saved") &&
       (field("host").value.trim() !== source.host ||
+        field("serverName").value.trim() !== (source.serverName ?? "") ||
         Number(field("port").value) !== source.port ||
         field("user").value !== source.user ||
         mode.value !== source.tls ||
@@ -250,6 +253,7 @@ export function editProfile(
         fields: {
           name: field("name").value.trim(),
           host: field("host").value.trim(),
+          serverName: mode.value === "verify-full" ? field("serverName").value.trim() : "",
           port: Number(field("port").value),
           database: field("database").value,
           user: field("user").value,

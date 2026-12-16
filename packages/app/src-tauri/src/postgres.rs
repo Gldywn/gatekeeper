@@ -2,6 +2,7 @@ use crate::connection::{Connection, Tls};
 use pq_sys::{self as pq, ExecStatusType::*};
 use std::ffi::{CStr, CString};
 use std::io::{self, Read, Write};
+use std::net::ToSocketAddrs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
 
@@ -133,9 +134,22 @@ impl Client {
             }
         };
         let port = fields.port.to_string();
+        // A certificate name must never select the route, even when DNS fails.
+        let address = if fields.server_name.is_empty() {
+            String::new()
+        } else {
+            (fields.host.as_str(), fields.port)
+                .to_socket_addrs()
+                .map_err(|_| ())?
+                .next()
+                .ok_or(())?
+                .ip()
+                .to_string()
+        };
         // Empty libpq parameters can consult per-user files even with an empty environment.
-        let params: [(&CStr, &str); 18] = [
-            (c"host", &fields.host),
+        let params: [(&CStr, &str); 19] = [
+            (c"host", fields.verified_name()),
+            (c"hostaddr", &address),
             (c"port", &port),
             (c"dbname", &fields.database),
             (c"user", &fields.user),

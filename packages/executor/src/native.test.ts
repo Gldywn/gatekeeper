@@ -19,7 +19,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
     const role = 'reader"EU';
     const secret = randomUUID();
     const server = await startFake({
-      tls: (index) => (index === 1 ? forName : forIp),
+      tls: (index) => (index === 1 || index === 13 ? forName : forIp),
       beforeAuth(seen, reply) {
         if (seen.index === 8) {
           reply.send(backend.error("28P01", secret, "FATAL"));
@@ -49,7 +49,12 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         );
       },
     });
-    async function check(pem: string, password: string = secret, requested = role) {
+    async function check(
+      pem: string,
+      password: string = secret,
+      requested = role,
+      serverName = "",
+    ) {
       const cwd = await mkdtemp(join(tmpdir(), "native-probe-"));
       try {
         const process = spawn(app, ["--test-connection"], {
@@ -67,6 +72,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
             fields: {
               name: "Billing",
               host: "127.0.0.1",
+              serverName,
               port: server.port,
               user: "analyst",
               database: "ledger",
@@ -110,7 +116,11 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca)).toBe("rejected");
       expect(await check(ca)).toBe(1);
       expect(await check(ca)).toBe("rejected");
-      expect(server.connections).toHaveLength(13);
+      expect(await check(ca, secret, role, "localhost")).toBe(role);
+      expect(await check(ca, secret, role, "localhost")).toBe(1);
+      expect(server.connections).toHaveLength(15);
+      expect(server.connections[14].password).toBeUndefined();
+      expect(server.connections[14].simple).toEqual([]);
     } finally {
       await server.close();
     }

@@ -12,6 +12,8 @@ pub enum Tls {
 pub struct Fields {
     pub name: String,
     pub host: String,
+    #[serde(default, rename = "serverName")]
+    pub server_name: String,
     pub port: u16,
     pub user: String,
     pub database: String,
@@ -50,8 +52,18 @@ fn tcp_host(host: &str) -> bool {
 }
 
 impl Fields {
+    pub fn verified_name(&self) -> &str {
+        if self.server_name.is_empty() {
+            &self.host
+        } else {
+            &self.server_name
+        }
+    }
+
     pub fn valid(&self) -> bool {
         tcp_host(&self.host)
+            && (self.server_name.is_empty()
+                || (self.tls == Tls::VerifyFull && tcp_host(&self.server_name)))
             && self.port > 0
             && !self.database.trim().is_empty()
             && !self.user.trim().is_empty()
