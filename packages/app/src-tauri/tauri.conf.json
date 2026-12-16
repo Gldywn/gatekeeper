@@ -1,6 +1,6 @@
 {
   "productName": "Gatekeeper",
-  "identifier": "dev.gatekeeper.app",
+  "identifier": "dev.trygatekeeper.desktop",
   "build": {
     "beforeBuildCommand": "pnpm run build",
     "frontendDist": "../dist"
@@ -13,7 +13,11 @@
         {
           "identifier": "main",
           "windows": ["main"],
-          "permissions": ["allow-shell", "core:window:allow-start-dragging"]
+          "permissions": [
+            "allow-shell",
+            "core:window:allow-start-dragging",
+            "core:window:allow-internal-toggle-maximize"
+          ]
         }
       ]
     }

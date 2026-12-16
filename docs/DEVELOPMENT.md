@@ -28,6 +28,10 @@ on macOS with the Xcode command line tools.
 
 ## Commands
 
+The workspace build produces only web assets for the unpublished Mac app.
+On macOS with Rust 1.92 or newer, run `pnpm exec tauri build --bundles app -- --locked`
+from `packages/app`, then `cargo test --locked --offline` from its `src-tauri` directory.
+
 ```
 pnpm build       # build both packages
 pnpm test        # server, plugin and executor test suites (vitest)
