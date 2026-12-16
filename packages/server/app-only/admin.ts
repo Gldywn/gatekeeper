@@ -151,9 +151,9 @@ export function nativeHost(
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
-      ctx.db.exec("DELETE FROM metadata");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
+      ctx.db.exec("DELETE FROM metadata");
       if (!ownerLease) interruptOpenings(ctx);
       // Older sessions only kept the MCP client name. Attribute them by access, never by session order.
       ctx.db

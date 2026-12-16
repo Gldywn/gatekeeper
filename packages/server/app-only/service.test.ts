@@ -482,12 +482,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ]);
   });
 
-  it.each(["cancel", "timeout", "sweep"])(
+  it.each(["cancel", "timeout", "sweep", "reattach", "rename", "close"])(
     "distinguishes metadata %s across the last refresh before the deadline",
     async (reason) => {
       const app = await start(root(), undefined, [billing]);
       const { registrationId, secret } = app.accesses.register("relay");
-      const { sessionId } = await connect(app, secret);
+      const { client, sessionId } = await connect(app, secret);
       const { ctx } = app;
       const clock = vi.spyOn(ctx, "now").mockReturnValue(ctx.now());
       const id = requestMetadata(ctx, sessionId, registrationId, billing.name);
@@ -496,8 +496,22 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const { metadataUntil } = await grant();
       expect(metadataUntil).toBe(ctx.now() + 25_000);
       clock.mockReturnValue(metadataUntil + (reason === "cancel" ? -100 : 100));
-      if (reason !== "sweep") forget(ctx, id);
-      clock.mockReturnValue(metadataUntil + 200);
+      if (reason === "reattach") {
+        clock.mockReturnValue(metadataUntil + 6000);
+        expect(
+          await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+        ).not.toBeNull();
+      } else if (reason === "rename") {
+        expect(
+          await app.send({ command: "setProfiles", profiles: [{ ...billing, name: "Ledger" }] }),
+        ).toEqual({});
+      } else if (reason === "close") {
+        await client.close();
+        await vi.waitFor(() =>
+          expect(ctx.db.prepare("SELECT id FROM metadata").get()).toBeUndefined(),
+        );
+      } else if (reason !== "sweep") forget(ctx, id);
+      clock.mockReturnValue(ctx.now() + 300);
       expect(await grant()).toMatchObject({
         metadataUntil: null,
         metadataExpired: reason === "cancel" ? null : metadataUntil,

@@ -122,6 +122,8 @@ export function invalidate(ctx: StoreContext, cause: Retirement) {
 }
 
 export function setProfiles(ctx: StoreContext, installationId: string, profiles: Profile[]) {
+  // Preserve elapsed waits under the previous name before replacing the directory.
+  expireMetadata(ctx);
   ctx.db.exec("DELETE FROM profiles");
   const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?)");
   for (const p of profiles)
