@@ -8,7 +8,8 @@ know on top of it.
 
 Gatekeeper lets an AI agent propose SQL that a human approves and runs in Beekeeper Studio.
 `packages/server/src` is the MCP server plus a loopback broker (published to npm).
-`packages/server/app-only` holds the standalone app's unpublished transports and their tests.
+`packages/app` is the unpublished Mac app. Its service transports and tests live in
+`packages/server/app-only`.
 `packages/plugin` is the Beekeeper Studio plugin: the approval UI and the only shipped
 component that executes SQL. `packages/shared` holds the wire types and the design tokens.
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
@@ -48,6 +49,9 @@ pnpm typecheck
 pnpm test        # Vitest, no database needed
 pnpm lint        # Biome
 ```
+
+For `packages/app`, also run the [native build and tests](docs/DEVELOPMENT.md#mac-app)
+on macOS. The recursive scripts cover only the web assets for this package.
 
 One package at a time: `pnpm --filter @gatekeeper/plugin test` or
 `pnpm --filter @gldywn/gatekeeper-mcp-server test` (the server keeps its npm name, so

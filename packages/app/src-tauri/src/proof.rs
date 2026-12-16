@@ -1,0 +1,91 @@
+#[cfg(not(debug_assertions))]
+compile_error!("Capture is only available in a debug build");
+
+use block2::RcBlock;
+use objc2_app_kit::NSImage;
+use objc2_foundation::NSError;
+use objc2_web_kit::WKWebView;
+use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
+use tauri::{App, Manager, WebviewWindow};
+
+struct Run(PathBuf);
+
+pub fn setup(app: &App) -> Result<(PathBuf, f64), Box<dyn std::error::Error>> {
+    let path = PathBuf::from(env::var("GATEKEEPER_TEST_ROOT")?);
+    if app.config().identifier != "dev.trygatekeeper.proof"
+        || !path.is_absolute()
+        || !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|s| uuid::Uuid::try_parse(s).is_ok())
+    {
+        return Err("invalid test root or bundle".into());
+    }
+    let width = match env::var("GATEKEEPER_TEST_WIDTH")?.as_str() {
+        "440" => 440.,
+        "1000" => 1000.,
+        _ => return Err("invalid width".into()),
+    };
+    println!(
+        "proof pid={} cwd={} state={} width={width}",
+        std::process::id(),
+        env::current_dir()?.display(),
+        path.display()
+    );
+    app.manage(Run(path.clone()));
+    let handle = app.handle().clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        handle.exit(1);
+    });
+    Ok((path, width))
+}
+
+pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String, ()> {
+    let name = if body == &serde_json::json!({"action":"capture02"}) {
+        "02"
+    } else if body == &serde_json::json!({"action":"captureEmpty"}) {
+        "empty"
+    } else if body == &serde_json::json!({"action":"capture41"}) {
+        "41"
+    } else {
+        return Err(());
+    };
+    let (tx, rx) = mpsc::channel();
+    window
+        .with_webview(move |view| {
+            // Tauri supplies a WKWebView on the main thread. Copy the bitmap before the callback returns.
+            let done = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+                let bytes = unsafe { image.as_ref() }
+                    .and_then(|i| i.TIFFRepresentation())
+                    .map(|data| data.to_vec());
+                let _ = tx.send(bytes);
+            });
+            unsafe {
+                let webview = &*view.inner().cast::<WKWebView>();
+                webview.takeSnapshotWithConfiguration_completionHandler(None, &done);
+            }
+        })
+        .map_err(|_| ())?;
+    let data = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| ())?
+        .ok_or(())?;
+    let path = window
+        .state::<Run>()
+        .0
+        .join(format!("{name}-{}.tiff", std::process::id()));
+    use std::os::unix::fs::OpenOptionsExt;
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(&data))
+        .map_err(|_| ())?;
+    println!("captured {name}");
+    if name == "41" {
+        window.close().map_err(|_| ())?;
+    }
+    Ok(String::new())
+}

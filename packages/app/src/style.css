@@ -56,6 +56,7 @@ main {
   padding: 12px;
   background: var(--surface);
   border-radius: 10px;
+  overflow: hidden;
   box-shadow:
     0 0 0 1px #000b,
     var(--elev-pop),
@@ -94,7 +95,7 @@ main {
 }
 .engine b {
   font-size: 14px;
-  font-weight: 570;
+  font-weight: 650;
   margin-right: auto;
 }
 .engine svg:first-child {
@@ -124,6 +125,11 @@ main {
 .plain:disabled {
   opacity: 0.48;
 }
+.sheet .btn,
+.sheet h2,
+.add .plain {
+  font-weight: 620;
+}
 @media (max-width: 640px) {
   .sheet h2 {
     margin: 17px 3px 6px;
@@ -141,5 +147,100 @@ main {
   .sheet .btn.approve {
     padding-inline: 11px;
     font-size: 12px;
+  }
+}
+
+header .plain {
+  position: absolute;
+  right: 12px;
+  color: var(--text);
+  font-weight: 500;
+}
+aside {
+  width: 286px;
+  flex: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  padding: 0 6px;
+  border-right: 1px solid var(--edge-strong);
+}
+aside strong {
+  display: flex;
+  align-items: center;
+  height: 47px;
+  font-size: 13px;
+  font-weight: 620;
+  padding: 6px 9px 0;
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 4px;
+}
+.selected {
+  padding: 9px 10px 12px 29px;
+  border-radius: 8px;
+  background: var(--edge-strong);
+}
+.selected b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.selected div {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.selected .plain {
+  float: right;
+  padding: 3px 4px;
+}
+.selected .plain svg {
+  width: 13px;
+  height: 13px;
+}
+.add {
+  margin-top: auto;
+  padding: 7px 4px;
+  border-top: 1px solid var(--edge-strong);
+}
+main .gk {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+main .gk :disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+main .gk span.pane-tab,
+main .gk span.ver-dock {
+  pointer-events: none;
+}
+main .ae-sub {
+  display: none;
+}
+.inbox-panes:has(.pane-list:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 720px) {
+  header:has(button) {
+    justify-content: start;
+    padding-left: 87px;
+  }
+  aside:has(.selected),
+  aside strong {
+    display: none;
+  }
+  main {
+    flex-direction: column;
+  }
+  aside {
+    width: 100%;
+    height: auto;
+  }
+  main .gk {
+    width: 100%;
+    min-height: 0;
   }
 }

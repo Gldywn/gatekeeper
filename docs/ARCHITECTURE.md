@@ -34,9 +34,12 @@ when it exits. The Beekeeper plugin pairs by code.
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
 are disabled. It has no database, filesystem or service commands. On first launch
-it shows Add connection. Connection setup remains disabled.
+it shows Add connection. Closing the sheet opens the empty queue. Connection setup
+remains disabled. The only application command returns the build version. The script
+policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
+stylesheets and keeps Tauri's nonce protection.
 
-The native host takes an exclusive lock on its own application data directory.
+The native host locks the `dev.trygatekeeper.desktop` application data directory.
 It requires owner-only permissions and no extended ACL on that directory and the
 installation UUID. A second launch exits. Invalid state stops startup without
 replacing the identity. Each launch has its own nonce. `Launch::start_child`

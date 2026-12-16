@@ -1,0 +1,8 @@
+{
+  "identifier": "dev.trygatekeeper.proof",
+  "build": {
+    "beforeBuildCommand": "pnpm run build --mode proof --outDir dist-proof",
+    "frontendDist": "../dist-proof",
+    "features": ["proof"]
+  }
+}
