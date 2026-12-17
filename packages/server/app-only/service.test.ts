@@ -861,52 +861,60 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
-  it("waits for the automatic check unless a human is needed or half the lifetime passed", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error()));
-    const app = await labeled();
-    const target = { profileId: "a", destinationRevision: "1" };
-    const revision = randomUUID();
-    const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
-    const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
-    const status = { command: "attention" };
-    const silent = { count: 0, alert: false };
-    await app.send(mode);
-    await call(app.client, propose, proposal);
-    await app.answer("allow");
-    expect(await app.send(status)).toEqual(silent);
-    const { requestId, leaseId, generation, registrationId } = await app.send({
-      command: "claim",
-      ...target,
-      model,
-    });
-    expect(await app.send(status)).toEqual(silent);
-    expect(
-      await app.send({
-        command: "review",
-        action: {
-          kind: "evaluate",
-          source: "human",
-          suggestions: false,
-          sql: proposal.sql,
-          requestId,
-          leaseId,
-          generation,
-          registrationId,
-          ...target,
-          facts: null,
-        },
-      }),
-    ).toEqual({ started: false, automatic: false });
-    expect(await app.send(status)).toEqual({ count: 1, alert: true });
-    await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
-    expect(await app.send(status)).toEqual({ count: 1, alert: false });
-    app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
-    app.ctx.db
-      .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
-      .run(app.ctx.ttl + 1000);
-    expect(await app.send(status)).toEqual({ count: 2, alert: true });
-    expect(fetch).not.toHaveBeenCalled();
-  });
+  it.each(["ineligible", "withdrawn"])(
+    "alerts on %s automatic checks and halfway through the wait",
+    async (reason) => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error()));
+      const app = await labeled();
+      const target = { profileId: "a", destinationRevision: "1" };
+      const revision = randomUUID();
+      const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
+      const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
+      const status = { command: "attention" };
+      const silent = { count: 0, alert: false };
+      await app.send(mode);
+      await call(app.client, propose, proposal);
+      await app.answer("allow");
+      expect(await app.send(status)).toEqual(silent);
+      const { requestId, leaseId, generation, registrationId } = await app.send({
+        command: "claim",
+        ...target,
+        model,
+      });
+      expect(await app.send(status)).toEqual(silent);
+      if (reason === "withdrawn") {
+        expect(
+          await app.send({ command: "model", input: { kind: "drop", leases: [leaseId] } }),
+        ).toEqual({});
+      } else
+        expect(
+          await app.send({
+            command: "review",
+            action: {
+              kind: "evaluate",
+              source: "human",
+              suggestions: false,
+              sql: proposal.sql,
+              requestId,
+              leaseId,
+              generation,
+              registrationId,
+              ...target,
+              facts: null,
+            },
+          }),
+        ).toEqual({ started: false, automatic: false });
+      expect(await app.send(status)).toEqual({ count: 1, alert: true });
+      await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
+      expect(await app.send(status)).toEqual({ count: 1, alert: false });
+      app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
+      app.ctx.db
+        .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
+        .run(app.ctx.ttl + 1000);
+      expect(await app.send(status)).toEqual({ count: 2, alert: true });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it("counts human decisions, coalesces bursts and remembers the halfway alert through restarts", async () => {
     const dir = root();

@@ -249,8 +249,7 @@ export async function serveAdmin(
       case "heartbeat":
         return host.heartbeat();
       case "model":
-        if (input.input.kind === "clear" && !input.input.profileId)
-          ctx.db.exec("DELETE FROM auto_modes");
+        if (input.input.kind === "clear") ctx.db.exec("DELETE FROM auto_modes");
         return models.settings(input.input);
       case "autoMode":
         return host.update(() => {

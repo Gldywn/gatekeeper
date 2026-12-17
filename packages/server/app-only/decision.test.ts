@@ -137,6 +137,16 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   checks.plan(row, config);
   checks.plan({ ...row, profileId: "b", leaseId: "two", sql: "SELECT * FROM lab.orders" }, config);
   const facts = [{ schema: "lab", name: "orders", columns: ["id"] }];
+  const mismatch =
+    'SELECT o.id FROM lab.orders o JOIN lab.products p ON o.id=p.id WHERE o.id=o."active"';
+  checks.plan({ ...row, leaseId: "mismatch", sql: mismatch }, config);
+  expect(
+    checks.inspect(
+      "mismatch",
+      [...facts, { schema: "lab", name: "products", columns: ["id", "active"] }],
+      true,
+    ),
+  ).toEqual({ started: false, automatic: false });
   expect(requests).toHaveLength(0);
   expect(checks.inspect("one", facts, true)).toEqual({ started: true, automatic: false });
   expect(checks.inspect("one", facts, true)).toBeNull();
@@ -175,6 +185,34 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   await vi.waitFor(() => expect(requests).toHaveLength(2));
   expect(checks.snapshot(new Set())).toEqual([]);
   expect(checks.snapshot(active)).toEqual([]);
+});
+
+it("withdraws a manual suggestion independently of Auto mode on the same connection", async () => {
+  await local();
+  const checks = new ModelReviews();
+  const revision = randomUUID();
+  const config = { model: jevId, key, thresholds, policy, revision };
+  const row = {
+    profileId: "a",
+    leaseId: "auto",
+    automatic: { activation: randomUUID(), revision },
+    suggest: true,
+    sql: "SELECT id FROM lab.orders LIMIT 5",
+    expiresAt: deadline(),
+  };
+  const facts = [{ schema: "lab", name: "orders", columns: ["id"], plain: true, indexes: null }];
+  checks.plan(row, config);
+  checks.plan({ ...row, leaseId: "manual", sql: "SELECT id FROM lab.orders" }, config);
+  expect(checks.inspect("auto", facts, true)).toEqual({ started: true, automatic: true });
+  expect(checks.inspect("manual", facts, true)).toEqual({ started: true, automatic: false });
+  checks.settings({ kind: "drop", leases: ["manual"] });
+  await vi.waitFor(() =>
+    expect(checks.snapshot(new Set(["auto", "manual"]))).toMatchObject([{ leaseId: "auto" }]),
+  );
+  expect(checks.automatic("auto", row.sql)).toMatchObject(row.automatic);
+  checks.settings({ kind: "drop", leases: ["auto"] });
+  expect(checks.covers("auto")).toBe(false);
+  expect(() => checks.automatic("auto", row.sql)).toThrow();
 });
 
 it("sends the six named questions with only the sanitized SQL, and tests metadata separately", async () => {

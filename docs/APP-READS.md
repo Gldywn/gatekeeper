@@ -16,8 +16,9 @@ fails local eligibility checks never goes to the model.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
 replaces supported literals with parameters and parses the result again.
-The app checks referenced column names against the local catalog before
-sending them. For example, an unknown column written in double quotes
+The app checks each column against its source in the local catalog before
+sending it. A match in a different table or subquery does not count.
+For example, an unknown column written in double quotes
 could be a mistaken string literal. It stays local. Identifiers such as
 aliases and function names may themselves reveal sensitive information.
 It sends no rows, agent intent or catalog metadata. If removing a value

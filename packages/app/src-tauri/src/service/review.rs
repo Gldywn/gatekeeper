@@ -88,6 +88,12 @@ struct Card {
 }
 
 impl Card {
+    fn clear_model(&mut self) {
+        self.activation = None;
+        self.model = None;
+        self.view["decision"] = Value::Null;
+    }
+
     // The service withdrew this reservation before dispatch. A human
     // approval must acquire a new attempt on the same proposal and lease.
     fn return_to_review(&mut self) -> Result<(), ()> {
@@ -101,9 +107,7 @@ impl Card {
         view.remove("stop");
         self.result = None;
         self.stop = None;
-        self.activation = None;
-        self.model = None;
-        self.view["decision"] = Value::Null;
+        self.clear_model();
         Ok(())
     }
 }
@@ -161,15 +165,18 @@ impl Reviews {
         self.cards.values().map(|card| &card.view).collect()
     }
 
-    pub(super) fn stale_models(&self, profiles: &Profiles) -> BTreeSet<Uuid> {
+    pub(super) fn clear_stale(&mut self, profiles: &Profiles) -> Vec<Value> {
         self.cards
-            .values()
+            .values_mut()
             .filter(|card| {
                 card.model.is_some()
                     && (profiles.current(card.profile, card.revision).is_none()
                         || card.activation.is_none() && !profiles.suggestions(card.profile))
             })
-            .map(|c| c.profile)
+            .map(|card| {
+                card.clear_model();
+                card.bound["leaseId"].clone()
+            })
             .collect()
     }
 
@@ -179,9 +186,7 @@ impl Reviews {
             .values_mut()
             .filter(|c| profile.is_none_or(|id| c.profile == id))
         {
-            card.model = None;
-            card.activation = None;
-            card.view["decision"] = Value::Null;
+            card.clear_model();
         }
     }
 }
@@ -485,6 +490,10 @@ impl Host {
             }
             if reply["started"] != true {
                 card.model = None;
+                if reply.is_null() {
+                    let lease = card.bound["leaseId"].clone();
+                    self.clear_evaluations(Some(vec![lease]));
+                }
             }
         }
     }
@@ -600,14 +609,19 @@ impl Host {
                 .then_some(reference)
             })
             .collect::<Vec<_>>();
+        let mut manual = vec![];
         for reference in candidates {
             if self.approve_card(reference, None, true).is_err()
                 && let Some(card) = self.reviews.cards.get_mut(&reference)
             {
                 card.activation = None;
                 card.model = None;
+                manual.push(card.bound["leaseId"].clone());
             }
         }
+        // A failed local approval can leave a passing review in the service.
+        // Release its hold on attention while keeping the result on the card.
+        self.clear_evaluations(Some(manual));
         for profile in ready {
             if self.reviews.cards.len() >= 256 {
                 break;
@@ -720,6 +734,39 @@ impl Host {
             }
         }
         Ok(())
+    }
+}
+
+#[test]
+fn turning_off_suggestions_keeps_an_automatic_check_on_the_same_profile() {
+    let (root, conn) = crate::opening::tests::fixture();
+    let mut profiles = Profiles::open(&root, Uuid::new_v4()).unwrap();
+    let saved = profiles
+        .prepare(&json!({"action":"save","fields":conn.fields,
+        "password":conn.password,"readOnly":true,"confirmed":false}))
+        .unwrap()
+        .finish(|_| panic!());
+    let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();
+    assert!(!profiles.suggestions(profile));
+    let mut reviews = Reviews::default();
+    let activation = Uuid::new_v4();
+    let model = Uuid::new_v4();
+    for (lease, token) in [("manual", None), ("auto", Some(activation))] {
+        let mut card = Reviews::with_read(profile).cards.pop_first().unwrap().1;
+        card.revision = profiles.revision(profile).unwrap();
+        card.model = Some(model);
+        card.activation = token;
+        card.result = None;
+        card.bound = json!({"leaseId":lease});
+        card.view = json!({"decision":{"concerns":[]}});
+        reviews.cards.insert(Uuid::new_v4(), card);
+    }
+    assert_eq!(reviews.clear_stale(&profiles), vec![json!("manual")]);
+    for card in reviews.cards.values() {
+        let auto = card.bound["leaseId"] == "auto";
+        assert_eq!(card.activation, auto.then_some(activation));
+        assert_eq!(card.model, auto.then_some(model));
+        assert_eq!(card.view["decision"].is_null(), !auto);
     }
 }
 

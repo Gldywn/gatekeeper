@@ -596,10 +596,8 @@ impl Host {
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
             self.armed
                 .retain(|id, mode| self.profiles.revision(*id) == Some(mode.destination));
-            for id in self.reviews.stale_models(&self.profiles) {
-                self.reviews.clear_model(Some(id));
-                self.clear_evaluations(Some(id));
-            }
+            let stale = self.reviews.clear_stale(&self.profiles);
+            self.clear_evaluations(Some(stale));
             if body["action"] != "settings" {
                 self.access.edited(&self.profiles);
             }

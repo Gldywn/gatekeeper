@@ -37,7 +37,8 @@ export const modelCommand = z
       z.object({ kind: z.literal("list") }).strict(),
       credentials.extend({ kind: z.literal("test") }),
       z.object({ kind: z.literal("status"), token: z.string().uuid() }).strict(),
-      z.object({ kind: z.literal("clear"), profileId: z.string().optional() }).strict(),
+      z.object({ kind: z.literal("clear") }).strict(),
+      z.object({ kind: z.literal("drop"), leases: z.array(z.string()).max(256) }).strict(),
     ]),
   })
   .strict();
@@ -88,7 +89,10 @@ export class ModelReviews {
       case "list":
         return { policy, available: adapters.map(({ connect: _, ...description }) => description) };
       case "clear":
-        this.clear(input.profileId);
+        this.clear();
+        return {};
+      case "drop":
+        for (const lease of input.leases) this.drop(lease);
         return {};
       case "status":
         if (input.token !== this.probe?.token) return null;
@@ -148,11 +152,12 @@ export class ModelReviews {
     check.begin = (facts, suggestions) => {
       if (!this.covers(row.leaseId!) || !eligiblePostgres(row.sql, facts))
         check.automatic = undefined;
-      if (!check.automatic && (!row.suggest || !suggestions || !knownPostgresNames(row.sql, facts)))
-        return false;
+      if (!check.automatic && (!row.suggest || !suggestions)) return false;
+      const input = postgresInput(row.sql);
+      if (input && !check.automatic && !knownPostgresNames(row.sql, facts)) return false;
       void evaluate(
         model,
-        postgresInput(row.sql),
+        input,
         Math.min(row.expiresAt, Date.now() + 12_000),
         check.controller.signal,
       ).then((result) => {

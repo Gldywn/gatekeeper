@@ -28,6 +28,26 @@ it("keeps unconfirmed column names local even for manual checks", () => {
     expect(knownPostgresNames(`SELECT ${id}`, null)).toBe(false);
   }
 });
+it("resolves each reference only in its own SELECT and relation", () => {
+  const facts = [table, { ...table, name: "products", columns: ["id", "active"] }];
+  const joined = "SELECT o.id FROM lab.orders o JOIN lab.products p ON o.id=p.id WHERE o.status=";
+  expect(knownPostgresNames(`${joined}p."active"`, facts)).toBe(true);
+  expect(knownPostgresNames(`${joined}o."active"`, facts)).toBe(false);
+  expect(knownPostgresNames(`${joined}other."active"`, facts)).toBe(false);
+  expect(knownPostgresNames(`${joined}id`, facts)).toBe(false);
+  expect(
+    knownPostgresNames(
+      'SELECT id FROM lab.orders WHERE status="active" AND EXISTS (SELECT id FROM lab.products)',
+      facts,
+    ),
+  ).toBe(false);
+  expect(
+    knownPostgresNames(
+      'SELECT id FROM lab.orders WHERE EXISTS (SELECT id FROM lab.products WHERE "active")',
+      facts,
+    ),
+  ).toBe(true);
+});
 it("requires a bounded read of named columns known to the catalog", () => {
   expect(eligiblePostgres(lookup, [table])).toBe(true);
   expect(eligiblePostgres("SELECT status FROM lab.orders LIMIT 5", [table])).toBe(true);

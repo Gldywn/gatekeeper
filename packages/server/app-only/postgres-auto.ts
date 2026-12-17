@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { PREVIEW_LIMIT } from "../../plugin/src/sql/load-plan.js";
-import { analyzePg } from "../../plugin/src/sql/pg/inspect.js";
 import { readPg } from "../../plugin/src/sql/pg/parse.js";
 import { clientColumns, piiColumns } from "../../plugin/src/sql/schema.js";
 
@@ -73,21 +72,72 @@ const catalog = z.tuple([
   }),
 ]);
 
-// A misspelled literal such as status = "active" parses as a column. Keep
-// unknown names local even when the person asks for manual suggestions.
+const visibleTable = source.shape.RangeVar.partial({ schemaname: true });
+type Scope = { alias: string; columns: Set<string> }[];
+
+// A misspelled literal such as status = "active" parses as a column. A
+// matching name on a different table or in another SELECT proves nothing.
+// Derived sources, column renames and correlated references stay local.
 export function knownPostgresNames(sql: string, facts: unknown): boolean {
   try {
-    const read = analyzePg(sql);
-    if (!read) return false;
+    const read = readPg(sql);
+    if (!read || read === "ambiguous" || read.tree.stmts?.length !== 1) return false;
     const tables = z.array(relation).parse(facts ?? []);
-    if (tables.length !== read.tables.length) return false;
-    const fields = new Set<string>();
-    for (const { schema, name } of read.tables) {
-      const source = tables.find((t) => t.schema === schema && t.name === name);
-      if (!source) return false;
-      for (const field of source.columns) fields.add(field);
+    function bind(item: unknown): Scope {
+      if (!item || typeof item !== "object") throw Error();
+      if ("JoinExpr" in item) {
+        const join = item.JoinExpr;
+        if (
+          !join ||
+          typeof join !== "object" ||
+          !("larg" in join) ||
+          !("rarg" in join) ||
+          "alias" in join ||
+          "usingClause" in join ||
+          "isNatural" in join
+        )
+          throw Error();
+        const sources = [...bind(join.larg), ...bind(join.rarg)];
+        if ("quals" in join && !known(join.quals, sources)) throw Error();
+        return sources;
+      }
+      if (!("RangeVar" in item)) throw Error();
+      const table = visibleTable.parse(item.RangeVar);
+      const info = tables.find(
+        (t) => t.schema === (table.schemaname ?? null) && t.name === table.relname,
+      );
+      if (!info) throw Error();
+      return [{ alias: table.alias?.aliasname ?? table.relname, columns: new Set(info.columns) }];
     }
-    return read.columns.every((name) => fields.has(name));
+    function known(value: unknown, scope: Scope): boolean {
+      if (!value || typeof value !== "object") return true;
+      if ("SelectStmt" in value) {
+        const query = value.SelectStmt;
+        if (
+          !query ||
+          typeof query !== "object" ||
+          "withClause" in query ||
+          !("op" in query) ||
+          query.op !== "SETOP_NONE"
+        )
+          return false;
+        const { fromClause = [], ...rest } = query as Record<string, unknown>;
+        if (!Array.isArray(fromClause)) return false;
+        const local = fromClause.flatMap(bind);
+        return new Set(local.map((t) => t.alias)).size === local.length && known(rest, local);
+      }
+      if ("A_Indirection" in value) return false;
+      if ("ColumnRef" in value) {
+        const parts = column.parse(value).ColumnRef.fields.map((f) => f.String.sval);
+        return (
+          scope.filter(
+            (t) => (parts.length === 1 || t.alias === parts[0]) && t.columns.has(parts.at(-1)!),
+          ).length === 1
+        );
+      }
+      return Object.values(value).every((child) => known(child, scope));
+    }
+    return known(read.tree.stmts[0].stmt, []);
   } catch {
     return false;
   }

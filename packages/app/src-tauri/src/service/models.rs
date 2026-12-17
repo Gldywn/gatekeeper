@@ -168,11 +168,12 @@ impl Host {
         }
     }
 
-    pub(super) fn clear_evaluations(&mut self, profile: Option<Uuid>) {
-        let mut input = json!({"kind":"clear"});
-        if let Some(id) = profile {
-            input["profileId"] = json!(id);
-        }
+    pub(super) fn clear_evaluations(&mut self, leases: Option<Vec<Value>>) {
+        let input = match leases {
+            Some(ids) if ids.is_empty() => return,
+            Some(ids) => json!({"kind":"drop","leases":ids}),
+            None => json!({"kind":"clear"}),
+        };
         if self.service.is_some() && self.model_call(input).ok() != Some(json!({})) {
             self.service.take();
         }
