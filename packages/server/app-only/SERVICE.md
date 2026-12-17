@@ -51,7 +51,8 @@ and generation for a match. A retry in the same session must match the SQL,
 name and stored binding. It never looks up the name again.
 Never resubmit automatically after losing a reply.
 
-No agent tool runs the proposed SQL. A grant only releases proposals for individual review.
+The host runs the proposed SQL. A grant releases proposals for review. On a
+connection with Auto mode enabled, eligible reads can run immediately.
 The 32 open requests per session and 15-minute lifetime include permission waits.
 `poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
 already waiting in the session, further calls return immediately. Disconnecting
@@ -123,16 +124,19 @@ again. No command, output or driver credential crosses the service channel.
 | --- | --- | --- |
 | `attach` | `profiles`, `operations` | `owner`, `ownerLease`, `operations`, `deadline` (epoch ms) |
 | `heartbeat` | None | `deadline` |
+| `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert` |
+| `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
+| `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` | Proposal, registration, generation, lease and deadline or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened`, `model` and `suggestions` | Proposal, registration, generation, lease, deadline and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
-| `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |
-| `review` | Bound `action` | Reservation, dispatch deadline, acknowledgment or `null` |
+| `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
+| `review` | Bound `action` | Evaluation status, reservation, dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
 | `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
 
@@ -142,8 +146,15 @@ optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 the number of rows sent and any cut alongside the decision. An unknown total
 stays unknown after the retained rows expire.
 
-The service checks the original SQL, live grant and explicit human decision
-inside the reservation transaction. Keep the returned binding intact through
+The model credential travels only over the inherited stream and to the
+selected provider. The service keeps it in memory. A claim can plan a check
+once. Send `evaluate` after inspecting the tables locally. Use `drop` with
+lease IDs to release individual checks. Changing model settings requires
+`clear`, which also disarms every connection. See the [read guarantees](../../../docs/APP-READS.md).
+
+The service checks the original SQL, live grant and approval inside the
+reservation transaction. Automatic approval also requires an active delegation
+with a passing decision on that lease. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
 The optional approval flags record the sensitivity and load indicators shown
 at the time of approval. They do not determine the verdict or authorize SQL.

@@ -84,6 +84,11 @@ export class ModelReviews {
     this.checks.delete(lease);
   }
 
+  disarm(profileId: string) {
+    for (const [lease, check] of this.checks)
+      if (check.profileId === profileId && check.automatic) this.drop(lease);
+  }
+
   settings(input: z.infer<typeof modelCommand>["input"]) {
     switch (input.kind) {
       case "list":
@@ -179,10 +184,11 @@ export class ModelReviews {
     return { started, automatic: !!check.automatic };
   }
 
-  covers(leaseId: string) {
+  covers(leaseId: string, ready?: Set<string>) {
     const check = this.checks.get(leaseId);
     return (
       !!check?.automatic &&
+      (!ready || ready.has(check.automatic.activation)) &&
       check.automatic.expires > Date.now() &&
       check.automatic.until > performance.now() &&
       (!check.result || concernsFor(check.result, check.model, check.thresholds)?.length === 0)

@@ -712,8 +712,34 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit();
     await claim();
     expect(requests[1].aborted).toBe(false);
+    for (const activation of [randomUUID(), null]) {
+      expect(await app.send({ command: "autoMode", ...target, revision, activation })).toEqual({});
+      expect(requests[1].aborted).toBe(false);
+    }
     expect(await app.send({ command: "opening", ...target, end: "cancelled" })).toEqual({});
     expect(requests[1].aborted).toBe(true);
+  });
+
+  it("does not consume a manual check for an obsolete policy", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const model = {
+      model: jevId,
+      key: randomUUID(),
+      revision: randomUUID(),
+      policy,
+      thresholds: null,
+    };
+    const claim = { command: "claim", ...target, model, suggestions: true };
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const stale = await app.send({ ...claim, model: { ...model, policy: "old" } });
+    expect(stale.planned).toBeUndefined();
+    vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).not.toBeNull();
+    expect(await app.send(claim)).toMatchObject({ requestId: stale.requestId, planned: true });
   });
 
   it("does not restart an interrupted setup for an old ticket after reattach", async () => {
@@ -861,6 +887,23 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
+  it("counts a write immediately when an armed connection cannot claim proposals", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    await app.send({
+      command: "autoMode",
+      ...target,
+      revision: randomUUID(),
+      activation: randomUUID(),
+    });
+    await call(app.client, propose, { ...proposal, sql: "DELETE FROM lab.orders WHERE id=3" });
+    await app.answer("allow");
+    expect(await app.send({ command: "attention", ready: [randomUUID()] })).toEqual({
+      count: 1,
+      alert: true,
+    });
+  });
+
   it.each(["ineligible", "withdrawn"])(
     "alerts on %s automatic checks and halfway through the wait",
     async (reason) => {
@@ -870,7 +913,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const revision = randomUUID();
       const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
       const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
-      const status = { command: "attention" };
+      const status = { command: "attention", ready: [mode.activation] };
       const silent = { count: 0, alert: false };
       await app.send(mode);
       await call(app.client, propose, proposal);

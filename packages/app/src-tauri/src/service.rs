@@ -324,9 +324,14 @@ impl Host {
                     continue;
                 }
                 next = Instant::now() + Duration::from_millis(500);
+                let ready: Vec<_> = state
+                    .access
+                    .ready()
+                    .filter_map(|id| state.armed.get(&id).map(|mode| mode.token))
+                    .collect();
                 let attention = state
                     .service()
-                    .and_then(|p| p.call(json!({"command":"attention"})))
+                    .and_then(|p| p.call(json!({"command":"attention","ready":ready})))
                     .unwrap_or_default();
                 let count = attention["count"].as_u64().unwrap_or_default();
                 let alert = attention["alert"] == true;

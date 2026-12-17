@@ -180,11 +180,11 @@ impl Reviews {
             .collect()
     }
 
-    pub(super) fn clear_model(&mut self, profile: Option<Uuid>) {
+    pub(super) fn clear_model(&mut self, automatic_for: Option<Uuid>) {
         for card in self
             .cards
             .values_mut()
-            .filter(|c| profile.is_none_or(|id| c.profile == id))
+            .filter(|c| automatic_for.is_none_or(|id| c.profile == id && c.activation.is_some()))
         {
             card.clear_model();
         }
@@ -762,11 +762,26 @@ fn turning_off_suggestions_keeps_an_automatic_check_on_the_same_profile() {
         reviews.cards.insert(Uuid::new_v4(), card);
     }
     assert_eq!(reviews.clear_stale(&profiles), vec![json!("manual")]);
-    for card in reviews.cards.values() {
+    for card in reviews.cards.values_mut() {
         let auto = card.bound["leaseId"] == "auto";
         assert_eq!(card.activation, auto.then_some(activation));
         assert_eq!(card.model, auto.then_some(model));
         assert_eq!(card.view["decision"].is_null(), !auto);
+        if !auto {
+            card.model = Some(model);
+            card.view["decision"] = json!({"concerns":["personal_disclosure"]});
+        }
+    }
+    reviews.clear_model(Some(profile));
+    for card in reviews.cards.values() {
+        assert!(card.activation.is_none());
+        if card.bound["leaseId"] == "manual" {
+            assert_eq!(card.model, Some(model));
+            assert_eq!(
+                card.view["decision"]["concerns"],
+                json!(["personal_disclosure"])
+            );
+        }
     }
 }
 

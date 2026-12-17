@@ -82,8 +82,8 @@ export function preferences(
           (!model.credential || selected?.hasKey);
         automatic.disabled = !enabled && !available;
         if (model) view.querySelector("[data-recipient]")!.textContent = disclosure(model, "sees");
-        recipient.textContent = model ? disclosure(model) : "Unavailable";
-        hasModel = !!model;
+        recipient.textContent = available && model ? disclosure(model) : "Unavailable";
+        hasModel = !!available;
         manual.disabled = !hasModel && !manual.checked;
         automatic.onchange = async () => {
           const next = automatic.checked;

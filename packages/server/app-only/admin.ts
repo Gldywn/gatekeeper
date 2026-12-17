@@ -58,7 +58,7 @@ const command = z.discriminatedUnion("command", [
       revision: id,
     })
     .strict(),
-  z.object({ command: z.literal("attention") }).strict(),
+  z.object({ command: z.literal("attention"), ready: z.array(id).default([]) }).strict(),
   z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
   z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
@@ -240,7 +240,7 @@ export async function serveAdmin(
     const { ctx, identity } = host;
     switch (input.command) {
       case "attention":
-        return host.update(() => attention(ctx, models));
+        return host.update(() => attention(ctx, models, new Set(input.ready)));
       case "drain": {
         const status = host.stopAdmission(input.preparing);
         if ("drained" in status) await sessions.disconnect();
@@ -255,7 +255,7 @@ export async function serveAdmin(
         return host.update(() => {
           const scope = profileScope(input);
           if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
-          models.clear(input.profileId);
+          models.disarm(input.profileId);
           if (input.activation)
             ctx.db
               .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?)")
@@ -272,12 +272,10 @@ export async function serveAdmin(
         return host.update(() => listGrants(ctx, input.after));
       case "decide":
         return host.update(() => decide(ctx, input.generation, input.decision));
-      case "claim": {
-        const row = host.update(() => claim(ctx, host.reviewer(), input));
-        if (row && input.model && host.parser && models.plan(row, input.model))
-          return { ...row, planned: true };
-        return row;
-      }
+      case "claim":
+        return host.update(() =>
+          claim(ctx, host.reviewer(), input, host.parser ? models : undefined),
+        );
       case "opening": {
         const reply = host.update(() => opening(ctx, input, input.end));
         if (input.end) models.clear(input.profileId);

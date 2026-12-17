@@ -304,7 +304,8 @@ export function opening(
 export function claim(
   ctx: StoreContext,
   child: string,
-  target: Destination & { opened?: boolean; suggestions?: boolean },
+  target: Destination & { opened?: boolean; suggestions?: boolean; model?: unknown },
+  models?: ModelReviews,
 ) {
   const scope = profileScope(target);
   const request = claimNext(ctx, child, LEASE_MS, scope);
@@ -324,11 +325,6 @@ export function claim(
         .prepare("SELECT activation,revision FROM auto_modes WHERE scope=? AND activation=?")
         .get(scope, activation) as { activation: string; revision: string } | undefined)
     : undefined;
-  if (activation || suggest)
-    ctx.db
-      .prepare(`UPDATE requests SET policy_json=json_remove(
-        json_set(COALESCE(policy_json,'{}'),'$.modelChecked',1),'$.activation') WHERE id=?`)
-      .run(request.id);
   // An existing route can claim a later request without a waiting preview.
   if (target.opened) markOpening(ctx, [request]);
   if (request.leaseExpiresAt! > request.expiresAt) {
@@ -349,7 +345,7 @@ export function claim(
   } catch {
     // Classification at reservation is mandatory even if annotations are unavailable.
   }
-  return {
+  const row = {
     requestId: request.id,
     automatic,
     suggest,
@@ -369,6 +365,16 @@ export function claim(
     createdAt: request.createdAt,
     expiresAt: request.expiresAt,
   };
+  // A stale selection consumes no paid check. Never transfer an activation
+  // to a later lease, even if the current selection cannot be used.
+  const planned = models?.plan(row, target.model);
+  if (activation || planned)
+    ctx.db
+      .prepare(
+        "UPDATE requests SET policy_json=json_patch(COALESCE(policy_json,'{}'),?) WHERE id=?",
+      )
+      .run(JSON.stringify({ activation: null, modelChecked: planned ? 1 : undefined }), request.id);
+  return { ...row, planned };
 }
 
 export function visible(ctx: StoreContext, request: GatekeeperRequest, registrationId: string) {
@@ -506,9 +512,9 @@ export function submitTargeted(
   });
 }
 
-// A submitted activation covers the wait for a lease. Only that lease's
-// live review can keep it quiet afterwards, at most until half its lifetime.
-export function attention(ctx: StoreContext, models: ModelReviews) {
+// Only a ready connection can defer attention while waiting for a lease
+// or a live automatic review, at most until half the proposal's lifetime.
+export function attention(ctx: StoreContext, models: ModelReviews, ready: Set<string>) {
   const rows = ctx.db
     .prepare(`SELECT r.id, r.alert_stage, r.lease_id, m.activation,
       r.created_at + r.expires_at <= 2 * @now AS halfway
@@ -525,7 +531,12 @@ export function attention(ctx: StoreContext, models: ModelReviews) {
   const due: string[] = [];
   let count = 0;
   for (const row of rows) {
-    if (!row.halfway && (row.activation || (row.lease_id && models.covers(row.lease_id)))) continue;
+    if (
+      !row.halfway &&
+      ((row.activation && ready.has(row.activation)) ||
+        (row.lease_id && models.covers(row.lease_id, ready)))
+    )
+      continue;
     count++;
     if (!row.alert_stage && due.length < 256) due.push(row.id);
   }
