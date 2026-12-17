@@ -7,13 +7,15 @@ import type { Executor, ExecutorConfig, RunOutcome, RunRequest } from "./contrac
 export interface ConformanceOptions {
   name: string;
   create(config: ExecutorConfig): Executor;
+  // The fixture disables preparation. A stricter adapter can prevent it in the transaction.
+  prepareCode?: string;
   // Skipped when absent.
   target: ExecutorConfig | undefined;
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-export function conformance({ name, create, target }: ConformanceOptions) {
+export function conformance({ name, create, target, prepareCode = "55000" }: ConformanceOptions) {
   describe.skipIf(!target)(`${name}: executor conformance`, () => {
     let executor: Executor;
     let next = 0;
@@ -71,10 +73,10 @@ export function conformance({ name, create, target }: ConformanceOptions) {
         expect(await state()).toEqual(before);
       });
 
-      it("refuses PREPARE TRANSACTION on a server with prepared transactions off", async () => {
+      it("refuses PREPARE TRANSACTION", async () => {
         expectFailure(await run("prepare transaction 'conformance'"), {
           kind: "database",
-          code: "55000",
+          code: prepareCode,
           dispatched: true,
         });
       });

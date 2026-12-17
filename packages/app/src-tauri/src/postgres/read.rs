@@ -101,6 +101,11 @@ pub fn child() -> Result<(), ()> {
     let mut cleanup = None;
     let result = match Client::connect(&job.connection, job.request.timeout_ms) {
         Ok((mut client, _)) => {
+            // A prepared transaction survives both rollback and disconnect. PostgreSQL
+            // refuses to prepare a transaction with an open WITH HOLD cursor.
+            client
+                .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
+                .map_err(|_| ())?;
             let sql = CString::new(job.request.sql.as_str()).map_err(|_| ())?;
             io::stdout().write_all(b"ready\n").map_err(|_| ())?;
             let mut action = [0];
