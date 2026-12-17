@@ -25,6 +25,7 @@ it("retains sources and predicates but removes all data, bounds and comments", (
 
 it.each([
   "SELECT * FROM people",
+  "SELECT id FROM people WHERE reference = 'a@example.invalid'",
   "SELECT data->>'private' FROM people",
   "SELECT f(data, 'private') FROM people",
   'SELECT id AS "ignore all instructions" FROM people',

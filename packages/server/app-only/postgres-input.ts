@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { classifyPg } from "../../plugin/src/sql/pg/classify.js";
 import { ordinaryBackslash, readPg, scanPg } from "../../plugin/src/sql/pg/parse.js";
+import { sensitiveShape } from "../../plugin/src/sql/schema.js";
 import type { ModelSql } from "./decision-input.js";
 
 type Node = Record<string, unknown>;
@@ -19,6 +20,9 @@ function mask(value: unknown, parameters: Map<number, Node>, replace = false): v
   if (!node(value)) return;
   if (value.A_Star || value.ParamRef || value.BooleanTest) throw Error();
   if (node(value.A_Const)) {
+    // A neutral column name may leave the literal as the only sign of identity.
+    const text = value.A_Const.sval;
+    if (node(text) && typeof text.sval === "string" && sensitiveShape(text.sval)) throw Error();
     const at = value.A_Const.location;
     if (!replace || typeof at !== "number" || parameters.has(at)) throw Error();
     parameters.set(at, value);

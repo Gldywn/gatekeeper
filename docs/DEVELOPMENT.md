@@ -98,6 +98,25 @@ service after dispatch, lease expiry and recovery of sealed exports.
 The host pauses heartbeats for 32 seconds to simulate sleep. No system
 power settings change. Destroy both disposable databases after the run.
 
+### Decision model calibration
+
+Run `pnpm --filter @gldywn/gatekeeper-mcp-server exec node --import tsx evals/app-jev.ts`
+from the root to count the synthetic cases offline. Only the operator runs
+the same command with `--live` and a temporary `JEV_API_KEY` in the environment.
+This sends the questions and parameterized SQL to TypeSafe twice per eligible
+case. Identifiers remain visible. No database or running app is needed.
+The benchmark accepts no external corpus or endpoint.
+
+The report under `.orch/295/engine/` contains case IDs, labels, column flags,
+timings and scores. It stops on the first unavailable result. Each candidate
+threshold is half the lowest positive example's score in development.
+Validation counts unnecessary alerts on ordinary reads and missed mandatory
+reviews separately. Each case has a primary label. A different concern can
+still hold a read, so a miss for one question can coexist with a correct hold.
+An unavailable result, unstable flags, a missed review, missing coverage or
+holding every read fails the run. Review the report before adopting defaults.
+A clean run cannot establish that future reads will always be classified correctly.
+
 ## Commands
 
 ```
