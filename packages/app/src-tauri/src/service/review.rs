@@ -144,12 +144,7 @@ impl Reviews {
             .filter(|card| {
                 card.model.is_some()
                     && (profiles.current(card.profile, card.revision).is_none()
-                        || profiles.suggestions(card.profile)
-                            != profiles
-                                .registry()
-                                .selection
-                                .as_ref()
-                                .map(|s| s.model.as_str()))
+                        || !profiles.suggestions(card.profile))
             })
             .map(|c| c.profile)
             .collect()
@@ -492,7 +487,7 @@ impl Host {
                         .find(|r| r["leaseId"] == card.bound["leaseId"])
                 {
                     card.view["decision"] =
-                        json!({"model":update["model"],"concerns":update["concerns"]});
+                        json!({"model":update["model"],"name":update["name"],"concerns":update["concerns"]});
                 }
                 card.deadline > now()
             });
@@ -509,7 +504,7 @@ impl Host {
             }
             let mut claim = json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened});
             let model = self.model_for(profile).map(|m| {
-                claim["model"] = json!(m);
+                claim["model"] = m.input();
                 m.revision
             });
             let reply = self.service()?.call(claim)?;

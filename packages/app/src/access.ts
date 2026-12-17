@@ -7,6 +7,7 @@ import {
   gearIcon,
 } from "../../plugin/src/icons";
 import { opening, type Route } from "./controls";
+import { tabs } from "./models";
 import { confirmChange, type Profile } from "./profile";
 import { revealTogether } from "./readiness";
 import { heading } from "./setup";
@@ -42,7 +43,7 @@ export function list(agents: Agent[], canConnect = true) {
     )
     .join("");
   return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings", gearIcon)}
-  <div class="flowbody"><div class="tabs"><button type="button" class="service">Service</button><button type="button" disabled aria-pressed="true">Agents</button></div>
+  <div class="flowbody">${tabs("agents")}
   <div class="bunch">${rows}</div></div>
   <footer><button type="button" class="plain connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button>${done}</footer></section>`;
 }
@@ -86,6 +87,7 @@ export function accesses(
   connect: () => void,
   close: () => void,
   service: () => void,
+  models: () => void,
 ) {
   let roster: Roster = { agents: [], lost: [] };
   let selected: string | undefined;
@@ -127,6 +129,7 @@ export function accesses(
       });
     } else {
       find(".service").onclick = () => exit(service);
+      find(".models").onclick = () => exit(models);
       find(".connect").onclick = () => exit(connect);
       main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
         button.onclick = () => {

@@ -1,5 +1,6 @@
 import { escapeName } from "../../plugin/src/html";
 import { alertTriangleIcon, checkIcon, gearIcon, shieldCheckIcon } from "../../plugin/src/icons";
+import { tabs } from "./models";
 import { confirmChange } from "./profile";
 import { heading } from "./setup";
 
@@ -26,7 +27,7 @@ export function serviceSheet(state: Service["state"], version: string, failed = 
       ? "The queue is busy."
       : "";
   return `<section class="sheet flow servicebox" aria-labelledby="heading" data-state="${state}">${heading("Settings", gearIcon)}
-  <div class="flowbody"><div class="tabs"><button type="button" disabled aria-pressed="true">Service</button><button type="button" class="agents" ${active ? "" : "disabled"}>Agents</button></div>
+  <div class="flowbody">${tabs("service", active)}
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>
   <button type="button" class="plain control">${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button></div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
@@ -39,6 +40,7 @@ export function service(
   version: string,
   agents: () => void,
   close: () => void,
+  models: () => void,
   restart = false,
 ) {
   let last = "",
@@ -108,6 +110,7 @@ export function service(
       main.innerHTML = html;
       find(".close").onclick = find(".done").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
+      find(".models").onclick = () => exit(models);
       find(".control").onclick = () =>
         act(state === "permission" ? "permission" : state === "running" ? "restart" : "retry");
       if (find(".danger")) find(".danger").onclick = () => act("disable");

@@ -33,6 +33,19 @@ export type DecisionModel = InputBudget<Input> & {
 
 export class InputOverflow extends Error {}
 
+export type Adapter = {
+  id: string;
+  name: string;
+  provider: string;
+  location: "cloud" | "local";
+  disclosure: "sql" | "none";
+  credential: "apiKey" | null;
+  downloadBytes: number | null;
+  state: "available" | "download" | "unavailable";
+  defaults: Scores;
+  connect: (key: string) => DecisionModel & { check: (signal: AbortSignal) => Promise<boolean> };
+};
+
 export function planInputs(model: DecisionModel, sql: ModelSql): Input[] | null {
   const singles = concerns.map((id) => ({ sql, policy, ids: [id] }));
   const requests = model.batch ? [{ sql, policy, ids: concerns }] : singles;

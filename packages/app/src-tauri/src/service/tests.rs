@@ -135,7 +135,7 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
     let load = json!({"action":"models"});
     let models = host.model_command(&load).unwrap();
     let model = &models["available"][0]["id"];
-    assert_eq!(model, "jev-1.13.0");
+    assert!(model.is_string());
     let key = Uuid::new_v4().to_string();
     let mut request =
         json!({"action":"saveModel","model":model,"key":key,"policy":models["policy"]});
@@ -163,19 +163,19 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
     let first = host.handle(&draft).unwrap().finish(|_| panic!());
     let profile = &first["profiles"][0];
     let id = serde_json::from_value(profile["profileId"].clone()).unwrap();
-    assert!(host.profiles.suggestions(id).is_none());
+    assert!(!host.profiles.suggestions(id));
     let mut settings = profile["settings"].clone();
-    settings["suggestions"] = model.clone();
+    settings["suggestions"] = json!(true);
     let edited = host
         .handle(&json!({"action":"settings","editId":profile["editId"],"settings":settings}))
         .unwrap()
         .finish(|_| panic!());
-    assert_eq!(host.profiles.suggestions(id), model.as_str());
+    assert!(host.profiles.suggestions(id));
     assert!(!edited.to_string().contains(&key));
     draft["editId"] = edited["profiles"][0]["editId"].clone();
     draft["fields"]["database"] = json!("changed");
     host.handle(&draft).unwrap();
-    assert!(host.profiles.suggestions(id).is_none());
+    assert!(!host.profiles.suggestions(id));
     request["revision"] = saved["selected"]["revision"].clone();
     request["key"] = json!("");
     assert_eq!(

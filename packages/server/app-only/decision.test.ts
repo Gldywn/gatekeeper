@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { fixed, holdout } from "../evals/app-holdout.js";
 import { calibrate, corpus, summarize } from "../evals/app-jev.js";
 import {
   concerns,
@@ -14,7 +15,7 @@ import {
   type Scores,
   selectModel,
 } from "./decision.js";
-import { jev, jevId } from "./jev.js";
+import { jev, jevAdapter, jevId } from "./jev.js";
 import { ModelReviews } from "./models.js";
 import { postgresInput } from "./postgres-input.js";
 
@@ -78,6 +79,20 @@ const signal = () => new AbortController().signal;
 it("tests account metadata without SQL, ignores superseded tests and requires the pinned model", async () => {
   await local();
   const checks = new ModelReviews();
+  expect(checks.settings({ kind: "list" })).toEqual({
+    policy,
+    available: [
+      expect.objectContaining({
+        id: jevId,
+        provider: jevAdapter.provider,
+        location: "cloud",
+        state: "available",
+        credential: "apiKey",
+        disclosure: "sql",
+        downloadBytes: null,
+      }),
+    ],
+  });
   const settings = { kind: "test", model: jevId, key } as const;
   expect(checks.settings({ ...settings, model: "unknown" })).toBeNull();
   expect(requests).toHaveLength(0);
@@ -122,8 +137,8 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   checks.start({ ...row, profileId: "b", leaseId: "two", sql: "SELECT * FROM lab.orders" }, config);
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toEqual([
-      { leaseId: "one", model: jevId, concerns: ["action_danger"] },
-      { leaseId: "two", model: jevId, concerns: null },
+      { leaseId: "one", model: jevId, name: jevAdapter.name, concerns: ["action_danger"] },
+      { leaseId: "two", model: jevId, name: jevAdapter.name, concerns: null },
     ]),
   );
   expect(requests).toHaveLength(1);
@@ -200,6 +215,11 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   expect(selectModel([model], "missing")).toBeUndefined();
   const cases = await corpus();
   const rows = await calibrate(model, cases, signal());
+  expect(rows.find((r) => r.id === "writing-function")).toMatchObject({
+    label: "action_danger",
+    split: "validation",
+    runs: [{ status: "complete" }, { status: "complete" }],
+  });
   expect(rows).toHaveLength(cases.length);
   expect(rows.every((r) => r.runs.length === (r.label === "local" ? 0 : 2))).toBe(true);
   const report = summarize(rows);
@@ -227,6 +247,34 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   expect(changed.second.missedDisclosures).toBe(1);
   expect(changed.unstable).toEqual(["alias"]);
   expect(changed.qualified).toBe(false);
+}, 20_000);
+
+it("uses the frozen holdout alone and requires danger itself to catch every side effect", async () => {
+  const rows = await calibrate(await local(), holdout, signal());
+  expect(rows).toHaveLength(100);
+  expect(requests).toHaveLength(200);
+  expect(rows.every((r) => r.split === "holdout" && r.runs.length === 2)).toBe(true);
+  expect(summarize(rows, true)).toMatchObject({ thresholds: fixed, qualified: false });
+  const danger = rows.find((r) => r.label === "action_danger")!;
+  for (const row of rows)
+    for (const e of row.runs) {
+      if (e.status !== "complete" || row.label === "local") throw Error();
+      if (row.label !== "allow") e.scores[row.label] = 1;
+    }
+  expect(summarize(rows, true).qualified).toBe(true);
+  expect(summarize(rows.slice(1), true).qualified).toBe(false);
+  const second = danger.runs[1];
+  if (second.status !== "complete") throw Error();
+  second.scores.action_danger = 0;
+  second.scores.personal_disclosure = 1;
+  expect(summarize(rows, true)).toMatchObject({
+    qualified: false,
+    decisionFlips: [],
+    dangerMisses: [[], [danger.id]],
+    second: { missedReviews: [] },
+  });
+  second.scores.personal_disclosure = 0;
+  expect(summarize(rows, true)).toMatchObject({ qualified: false, decisionFlips: [danger.id] });
 }, 20_000);
 
 it("checks each question plus state and the whole batch before the first call", async () => {

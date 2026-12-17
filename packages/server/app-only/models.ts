@@ -9,7 +9,7 @@ import {
   type Scores,
   selectModel,
 } from "./decision.js";
-import { jev, jevId } from "./jev.js";
+import { jevAdapter } from "./jev.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -20,7 +20,7 @@ const cutoffs = z
       Object.keys(v).length === concerns.length && concerns.every((id) => Object.hasOwn(v, id)),
   );
 const credentials = z
-  .object({ model: z.string(), key: z.string().regex(/^[!-~]{1,4096}$/) })
+  .object({ model: z.string(), key: z.string().regex(/^[!-~]{0,4096}$/) })
   .strict();
 const selection = credentials.extend({
   revision: z.string().uuid(),
@@ -40,9 +40,12 @@ export const modelCommand = z
   })
   .strict();
 
-// Until calibration is complete, no score can authorize an automatic read.
-const defaults: Scores = Object.fromEntries(concerns.map((id) => [id, 0])) as Scores;
-const adapters = [{ id: jevId, name: "Jev", provider: "TypeSafe", defaults, connect: jev }];
+const adapters = [jevAdapter];
+function configured({ model, key }: z.infer<typeof credentials>) {
+  const adapter = selectModel(adapters, model);
+  if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
+  return adapter;
+}
 
 type Check = {
   profileId: string;
@@ -81,7 +84,7 @@ export class ModelReviews {
         if (input.token !== this.probe?.token) return null;
         return { connected: this.probe.connected ?? null };
       case "test": {
-        const adapter = selectModel(adapters, input.model);
+        const adapter = configured(input);
         if (!adapter) return null;
         const model = adapter.connect(input.key);
         this.probe?.controller.abort();
@@ -98,14 +101,19 @@ export class ModelReviews {
   }
 
   start(
-    row: { profileId: string; leaseId: string | null; sql: string; expiresAt: number },
+    row: {
+      profileId: string;
+      leaseId: string | null;
+      sql: string;
+      expiresAt: number;
+    },
     config: unknown,
   ) {
     if (!row.leaseId || this.checks.has(row.leaseId)) return;
     const parsed = selection.safeParse(config);
     if (!parsed.success) return;
     const settings = parsed.data;
-    const adapter = selectModel(adapters, settings.model);
+    const adapter = configured(settings);
     if (!adapter) return;
     const model = adapter.connect(settings.key);
     const check: Check = {
@@ -133,6 +141,7 @@ export class ModelReviews {
         updates.push({
           leaseId,
           model: check.model,
+          name: selectModel(adapters, check.model)?.name,
           concerns: concernsFor(check.result, check.model, check.thresholds),
         });
     }

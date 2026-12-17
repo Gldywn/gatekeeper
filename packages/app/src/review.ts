@@ -16,6 +16,7 @@ import { recordedSensitivity } from "../../plugin/src/sql/schema";
 import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { type Entry, historyList } from "./history";
+import { concernText, type Finding } from "./models";
 import type { Profile } from "./profile";
 import { positional, type Result, showGrid } from "./results";
 
@@ -30,6 +31,7 @@ export type Review = Pick<
   startedAt?: number;
   waiting?: boolean;
   facts?: TableFacts[] | null;
+  decision?: Finding | null;
   stop?: "pending" | "sent" | "error";
 };
 type Snapshot = { reviews: Review[]; ready: string[] };
@@ -214,6 +216,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.startedAt,
           row.stop,
           row.facts !== undefined,
+          row.decision,
           profile.settings,
         ])
       : (item?.id ?? "");
@@ -306,6 +309,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     Object.assign(card, assessment(card.sql, row.facts, profile.settings));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${cardHtml(card, engine, new Map())}`;
+    const note = queue.querySelector<HTMLElement>(".cs-auto");
+    if (note) note.innerHTML = concernText(row.decision);
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");

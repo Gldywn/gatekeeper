@@ -4,6 +4,7 @@ import { switchInput } from "../../plugin/src/render/controls";
 import type { Directory, Profile } from "./profile";
 
 export type Settings = {
+  suggestions?: boolean;
   schemaAccess: boolean;
   piiFlagging: boolean;
   clientFlagging: boolean;
@@ -23,6 +24,7 @@ export function settingsHtml(profile: Profile) {
  ${row(`<span class="set-ico">${schemaIcon}</span>Schema access <span class="set-rec">recommended</span>`, 'Give connected agents your database structure (tables, columns, types, keys) so they write more accurate, valid SQL instead of guessing names. Never exposes any row data. <span class="set-note">Off by default.</span>', switchInput("schemaAccess", "Schema access", s.schemaAccess), "recommend")}
  </section>
  <section class="set-group">${section("Detection")}
+ ${row("Check manual reads with the selected model", "Send the SQL structure to the selected model even when Auto mode is off.", switchInput("suggestions", "Check manual reads with the selected model", !!s.suggestions))}
  ${row('PII flagging <span class="set-ex pii">email</span>', "Highlight person-data columns the agent will receive.", switchInput("piiFlagging", "PII flagging", s.piiFlagging))}
  ${row('Client-data flagging <span class="set-ex client">company</span>', "Highlight company and commercial columns the agent will receive.", switchInput("clientFlagging", "Client-data flagging", s.clientFlagging))}
  </section>

@@ -7,6 +7,8 @@ pub(crate) struct Selection {
     policy: String,
     thresholds: Option<BTreeMap<String, f64>>,
     key: String,
+    #[serde(default)]
+    no_credential: bool,
 }
 
 #[derive(Deserialize)]
@@ -28,6 +30,17 @@ enum Command {
     ModelStatus {
         token: Uuid,
     },
+}
+
+impl Selection {
+    pub(super) fn input(&self) -> Value {
+        json!({"revision":self.revision,"model":self.model,"policy":self.policy,
+        "thresholds":self.thresholds,"key":self.key})
+    }
+
+    pub(super) fn configured(&self) -> bool {
+        self.no_credential || !self.key.is_empty()
+    }
 }
 
 fn credential(
@@ -86,7 +99,7 @@ impl Host {
                 key,
             } => {
                 let key = credential(current, revision, &model, key)?;
-                if key.is_empty() || cfg!(any(test, feature = "proof")) {
+                if cfg!(any(test, feature = "proof")) {
                     return Err(());
                 }
                 self.model_call(json!({"kind":"test","model":model,"key":key}))
@@ -99,11 +112,15 @@ impl Host {
                 thresholds,
             } => {
                 let key = credential(current, revision, &model, key)?;
-                let defaults = available
+                let adapter = available
                     .iter()
-                    .find(|m| m["id"] == model)
-                    .and_then(|m| m["defaults"].as_object())
+                    .find(|m| m["id"] == model && m["state"] == "available")
                     .ok_or(())?;
+                let defaults = adapter["defaults"].as_object().ok_or(())?;
+                let no_credential = adapter["credential"].is_null();
+                if no_credential && !key.is_empty() {
+                    return Err(());
+                }
                 if catalog["policy"] != policy
                     || thresholds.as_ref().is_some_and(|t| {
                         t.len() != defaults.len()
@@ -120,6 +137,7 @@ impl Host {
                     model,
                     policy,
                     key,
+                    no_credential,
                     thresholds,
                 });
                 self.profiles.save_registry(registry)?;
@@ -146,8 +164,8 @@ impl Host {
     pub(super) fn model_for(&self, profile: Uuid) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
         (!cfg!(any(test, feature = "proof"))
-            && !model.key.is_empty()
-            && self.profiles.suggestions(profile) == Some(&model.model))
+            && model.configured()
+            && self.profiles.suggestions(profile))
         .then_some(model)
     }
 }

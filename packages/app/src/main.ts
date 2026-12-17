@@ -10,6 +10,7 @@ import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
 import { controls } from "./controls";
+import { models } from "./models";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
@@ -140,11 +141,13 @@ function mount(version: string, profiles: Profile[]) {
       title.querySelector<HTMLElement>(".setup-link")?.focus();
     };
     const connect = () => (current ? setup(main, current, back) : showConnection(true));
-    const agents = () => accesses(main, profiles, connect, back, settings);
-    const settings = () => service(main, version, agents, back);
+    const agents = () => accesses(main, profiles, connect, back, settings, decision);
+    const settings = () => service(main, version, agents, back, decision);
+    const decision = () => void models(main, settings, agents, back);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
-    else service(main, version, agents, back, tab === "restart");
+    else if (tab === "models") decision();
+    else service(main, version, agents, back, decision, tab === "restart");
   }
   function edit(profile?: Profile) {
     active?.destroy();
