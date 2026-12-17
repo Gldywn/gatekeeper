@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { fixed, holdout } from "../evals/app-holdout.js";
-import { calibrate, corpus, summarize } from "../evals/app-jev.js";
+import { calibrate, corpus, developmentSet, functionTrial, summarize } from "../evals/app-jev.js";
 import {
   concerns,
   concernsFor,
@@ -249,32 +249,50 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   expect(changed.qualified).toBe(false);
 }, 20_000);
 
-it("uses the frozen holdout alone and requires danger itself to catch every side effect", async () => {
+it("keeps the previous holdout as a fixed diagnostic", async () => {
   const rows = await calibrate(await local(), holdout, signal());
   expect(rows).toHaveLength(100);
   expect(requests).toHaveLength(200);
   expect(rows.every((r) => r.split === "holdout" && r.runs.length === 2)).toBe(true);
   expect(summarize(rows, true)).toMatchObject({ thresholds: fixed, qualified: false });
-  const danger = rows.find((r) => r.label === "action_danger")!;
-  for (const row of rows)
+}, 20_000);
+
+it("locks only the new action threshold before checking both sets twice", async () => {
+  const development = await developmentSet();
+  const { rows, locked } = await functionTrial(await local(), development, signal());
+  expect(requests).toHaveLength(552);
+  expect(locked).toEqual({ action: 0.05, development: 136 });
+  const checks = rows.filter((r) => r.split === "holdout");
+  expect(checks).toHaveLength(140);
+  expect(checks.filter((r) => r.label === "action_danger")).toHaveLength(46);
+  const danger = checks.find((r) => r.id === "cte-call")!;
+  for (const row of checks)
     for (const e of row.runs) {
       if (e.status !== "complete" || row.label === "local") throw Error();
+      e.scores.action_danger = 0;
       if (row.label !== "allow") e.scores[row.label] = 1;
     }
-  expect(summarize(rows, true).qualified).toBe(true);
-  expect(summarize(rows.slice(1), true).qualified).toBe(false);
+  expect(summarize(rows, true, locked)).toMatchObject({
+    thresholds: { ...fixed, action_danger: 0.05 },
+    qualified: true,
+  });
+  expect(summarize(rows.slice(1), true, locked).qualified).toBe(false);
+  expect(summarize(rows.slice(0, -1), true, locked).qualified).toBe(false);
   const second = danger.runs[1];
   if (second.status !== "complete") throw Error();
   second.scores.action_danger = 0;
   second.scores.personal_disclosure = 1;
-  expect(summarize(rows, true)).toMatchObject({
+  expect(summarize(rows, true, locked)).toMatchObject({
     qualified: false,
     decisionFlips: [],
     dangerMisses: [[], [danger.id]],
     second: { missedReviews: [] },
   });
   second.scores.personal_disclosure = 0;
-  expect(summarize(rows, true)).toMatchObject({ qualified: false, decisionFlips: [danger.id] });
+  expect(summarize(rows, true, locked)).toMatchObject({
+    qualified: false,
+    decisionFlips: [danger.id],
+  });
 }, 20_000);
 
 it("checks each question plus state and the whole batch before the first call", async () => {

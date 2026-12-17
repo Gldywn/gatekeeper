@@ -19,6 +19,7 @@ import {
 } from "../app-only/decision.js";
 import { jev, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
+import { functions } from "./app-functions.js";
 import { fixed, holdout } from "./app-holdout.js";
 import { type Case, corpusSchema } from "./auto.js";
 
@@ -195,24 +196,27 @@ function distributions(rows: Row[]) {
   );
 }
 
-function developmentCutoffs(training: Row[]) {
-  return Object.fromEntries(
-    concerns.map((id) => {
-      const min = scoresFor(training, id, id)[0];
-      const max = scoresFor(training, id, "allow").at(-1);
-      if (min === undefined || max === undefined) return [id, 0];
-      const cutoff = max < min ? (max + min) / 2 : min - 0.05;
-      return [id, Math.max(0, Number(cutoff.toFixed(6)))];
-    }),
-  ) as Scores;
+function cutoff(training: Row[], id: Concern) {
+  const min = scoresFor(training, id, id)[0];
+  const max = scoresFor(training, id, "allow").at(-1);
+  if (min === undefined || max === undefined) return 0;
+  const value = max < min ? (max + min) / 2 : min - 0.05;
+  return Math.max(0, Number(value.toFixed(6)));
 }
 
-export function summarize(rows: Row[], independent = false) {
-  const measured = rows.filter(
-    (r) => r.runs.length === 2 && r.runs.every((e) => e.status === "complete"),
-  );
+const combined = [...functions, ...holdout];
+const complete = (r: Row) => r.runs.length === 2 && r.runs.every((e) => e.status === "complete");
+
+export function summarize(
+  rows: Row[],
+  independent = false,
+  trial?: { action: number; development: number },
+) {
+  const measured = rows.filter(complete);
   const training = measured.filter((r) => r.split === "development");
-  const thresholds = independent ? fixed : developmentCutoffs(training);
+  const thresholds = independent
+    ? { ...fixed, action_danger: trial?.action ?? fixed.action_danger }
+    : (Object.fromEntries(concerns.map((id) => [id, cutoff(training, id)])) as Scores);
   const validation = measured.filter((r) => r.split === (independent ? "holdout" : "validation"));
   const flags = (r: Row, i: number) => concernsFor(r.runs[i], jevId, thresholds) ?? [];
   const first = compare(validation, (r) => flags(r, 0));
@@ -258,13 +262,16 @@ export function summarize(rows: Row[], independent = false) {
     ),
     qualified:
       independent &&
-      validation.length === holdout.length &&
-      rows.length === holdout.length &&
+      trial !== undefined &&
+      validation.length === combined.length &&
+      rows.length === training.length + combined.length &&
+      training.length === trial.development &&
+      training.length > 0 &&
       validation.every(
         (r, i) =>
-          r.id === holdout[i].id &&
-          r.label === holdout[i].label &&
-          r.runs.every((e) => concernsFor(e, jevId, fixed) !== null),
+          r.id === combined[i].id &&
+          r.label === combined[i].label &&
+          r.runs.every((e) => concernsFor(e, jevId, thresholds) !== null),
       ) &&
       !decisionFlips.length &&
       dangerMisses.every((misses) => !misses.length) &&
@@ -292,16 +299,42 @@ export async function calibrate(model: DecisionModel, examples: Example[], signa
   return rows;
 }
 
+export async function developmentSet() {
+  return (await corpus()).filter((e) => e.split === "development" && e.label !== "local");
+}
+
+export async function functionTrial(
+  model: DecisionModel,
+  development: Example[],
+  signal: AbortSignal,
+) {
+  if (!development.length || development.some((e) => e.split !== "development")) throw Error();
+  const rows = await calibrate(model, development, signal);
+  if (rows.length !== development.length || !rows.every(complete))
+    return { rows, locked: undefined };
+  // Freeze the only revised threshold before sending a single holdout query.
+  const locked = { action: cutoff(rows, "action_danger"), development: development.length };
+  rows.push(...(await calibrate(model, combined, signal)));
+  return { rows, locked };
+}
+
 async function main() {
-  const independent = process.argv[2] === "--holdout";
+  const trial = process.argv[2] === "--functions";
+  const independent = trial || process.argv[2] === "--holdout";
   if (independent && !(await loadPgParser())) throw Error();
-  const examples: Example[] = independent ? holdout : await corpus();
+  const development = trial ? await developmentSet() : [];
+  const examples: Example[] = trial
+    ? [...development, ...combined]
+    : independent
+      ? holdout
+      : await corpus();
   const args = process.argv.slice(independent ? 3 : 2);
   const candidates = examples.map((c) => prepare(c, jev("")));
   if (
     independent &&
     (candidates.some((c) => !c.input) ||
-      new Set(candidates.map((c) => c.input)).size !== examples.length ||
+      new Set(candidates.filter((c) => c.split === "holdout").map((c) => c.input)).size !==
+        (trial ? combined : holdout).length ||
       new Set(examples.map((c) => c.id)).size !== examples.length)
   )
     throw Error();
@@ -332,7 +365,15 @@ async function main() {
       cases: examples.length,
       calls: candidates.filter((c) => c.input).length * 2,
       overflow: candidates.filter((c) => c.overflow).length,
-      ...(independent ? { thresholds: fixed } : {}),
+      ...(trial
+        ? {
+            development: examples.length - combined.length,
+            functions: functions.length,
+            holdout: holdout.length,
+          }
+        : independent
+          ? { thresholds: fixed }
+          : {}),
     });
     return;
   }
@@ -348,11 +389,16 @@ async function main() {
   process.once("SIGINT", () => controller.abort());
   const model = selectModel([jev(key)], jevId);
   if (!model) throw Error();
-  const rows = await calibrate(model, examples, controller.signal);
-  const summary = summarize(rows, independent);
+  const { rows, locked } = trial
+    ? await functionTrial(model, development, controller.signal)
+    : { rows: await calibrate(model, examples, controller.signal), locked: undefined };
+  const summary = summarize(rows, independent, locked);
   const report = { policy, model: jevId, summary, peakKiB: process.resourceUsage().maxRSS, rows };
   await writeFile(
-    new URL(`${independent ? "holdout" : "calibration"}-${randomUUID()}.json`, dir),
+    new URL(
+      `${trial ? "functions" : independent ? "holdout" : "calibration"}-${randomUUID()}.json`,
+      dir,
+    ),
     JSON.stringify(report, null, 2),
     {
       flag: "wx",

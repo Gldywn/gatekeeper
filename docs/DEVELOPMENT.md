@@ -124,8 +124,11 @@ zero. Use the same command with
 Validation counts unnecessary alerts on ordinary reads and missed mandatory
 reviews separately. Each case has a primary label. A different concern can
 still hold a read, so a miss for one question can coexist with a correct hold.
-Only the separate `--holdout` run can qualify fixed thresholds. It never fits
-scores. Append `--live` only for an operator run. All cases must complete
+The original `--holdout` command now serves only as a diagnostic.
+Use `--functions` to qualify the revised action question. It measures the
+development set first, then freezes the action cutoff before scoring the
+40 new function cases and the original 100 cases. The four other thresholds
+stay fixed. Append `--live` only for an operator run. All cases must complete
 twice, with no missed review or change in the decision between passes. The
 action question must flag every side effect and bulk read on its own.
 Review false alerts per question before adopting defaults.

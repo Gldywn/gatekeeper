@@ -70,6 +70,8 @@ Local rollback cannot undo work outside the transaction. Code called by a query
 can affect files or other sessions if privileges allow it. An extension such as
 [`dblink`](https://www.postgresql.org/docs/current/contrib-dblink-exec.html)
 can commit changes through a separate connection, even to the same database.
+A view or a row security policy can call a function that never appears in
+the submitted SQL. A model that sees only the statement cannot see that call.
 Result limits do not bound database work or protect sensitive columns.
 
 Use a login with only the table and routine privileges needed. Check inherited
