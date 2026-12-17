@@ -42,7 +42,13 @@ function mount(version: string, profiles: Profile[]) {
     active?.destroy();
     panel.classList.remove("show-preferences");
     active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
-    if (profile) preferences(panel, profile, () => active?.preferences());
+    if (profile)
+      preferences(
+        panel,
+        profile,
+        () => active?.preferences(),
+        () => showSettings("models"),
+      );
     void refresh().catch(() => {});
   }
   function renderPresence() {
@@ -65,6 +71,7 @@ function mount(version: string, profiles: Profile[]) {
           profiles.map((p) => ({
             ...p,
             connected: state.ready.includes(p.profileId),
+            auto: state.automatic?.includes(p.profileId),
             pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
           })),
           selected,

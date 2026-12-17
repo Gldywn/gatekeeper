@@ -78,6 +78,7 @@ struct Card {
     route: Option<Uuid>,
     owner: Uuid,
     model: Option<Uuid>,
+    activation: Option<Uuid>,
     deadline: u64,
     bound: Value,
     view: Value,
@@ -100,6 +101,7 @@ impl Reviews {
                 route: None,
                 owner: Uuid::new_v4(),
                 model: None,
+                activation: None,
                 deadline: u64::MAX,
                 bound: Value::Null,
                 view: Value::Null,
@@ -144,7 +146,7 @@ impl Reviews {
             .filter(|card| {
                 card.model.is_some()
                     && (profiles.current(card.profile, card.revision).is_none()
-                        || !profiles.suggestions(card.profile))
+                        || card.activation.is_none() && !profiles.suggestions(card.profile))
             })
             .map(|c| c.profile)
             .collect()
@@ -157,6 +159,7 @@ impl Reviews {
             .filter(|c| profile.is_none_or(|id| c.profile == id))
         {
             card.model = None;
+            card.activation = None;
             card.view["decision"] = Value::Null;
         }
     }
@@ -238,6 +241,7 @@ impl Host {
             .ok_or(())?;
         let registry = self.profiles.registry();
         let valid = lease == card.owner
+            && (card.bound["source"] != "automatic" || self.delegated(card))
             && self.profiles.current(card.profile, card.revision).is_some()
             && (self.profiles.setup(card.profile).is_none()
                 || card.route.is_some()
@@ -252,6 +256,18 @@ impl Host {
             .min(card.deadline)
             .min(card.view["expiresAt"].as_u64().ok_or(())?);
         (valid && now() < end).then_some(end).ok_or(())
+    }
+
+    fn delegated(&self, card: &Card) -> bool {
+        self.armed.get(&card.profile).is_some_and(|mode| {
+            Some(mode.token) == card.activation
+                && mode.destination == card.revision
+                && Some(mode.model) == card.model
+                && self
+                    .model_for(card.profile)
+                    .is_some_and(|m| m.revision == mode.model)
+                && self.access.ready().any(|id| id == card.profile)
+        })
     }
 
     fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
@@ -336,9 +352,9 @@ impl Host {
         if !matches!(decision, "reject" | "approve") || card.result.is_some() {
             return Err(());
         }
-        let mut card = self.reviews.cards.remove(&reference).unwrap();
-        self.check(&card)?;
         if decision == "reject" {
+            let mut card = self.reviews.cards.remove(&reference).unwrap();
+            self.check(&card)?;
             if let Some(reason) = body.get("reason") {
                 card.bound["reason"] = reason.clone();
             }
@@ -346,6 +362,20 @@ impl Host {
                 .then_some(Value::Null)
                 .ok_or(());
         }
+        self.approve_card(reference, body.get("flags"), false)
+    }
+
+    fn approve_card(
+        &mut self,
+        reference: Uuid,
+        flags: Option<&Value>,
+        automatic: bool,
+    ) -> Result<Value, ()> {
+        let card = self.reviews.cards.get(&reference).ok_or(())?;
+        if card.result.is_some() || (automatic && !self.delegated(card)) {
+            return Err(());
+        }
+        self.check(card)?;
         let conn = self
             .access
             .connection(&self.profiles, card.profile, card.revision)
@@ -355,11 +385,19 @@ impl Host {
             return Err(());
         }
         let mut approval = card.bound.clone();
-        if let Some(flags) = body.get("flags") {
+        if automatic {
+            approval["source"] = json!("automatic");
+            approval["facts"] = card.view["facts"].clone();
+        } else if let Some(flags) = flags {
             approval["flags"] = flags.clone();
         }
-        let reply = self.review_call(approval, "approve")?;
+        let reply = self.review_call(approval, if automatic { "auto" } else { "approve" })?;
         let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
+        let mut card = self.reviews.cards.remove(&reference).ok_or(())?;
+        if automatic {
+            card.bound["source"] = json!("automatic");
+            card.view["automatic"] = json!(true);
+        }
         card.bound["attemptId"] = json!(attempt);
         card.bound["access"] = json!("read");
         if reply["bound"] != card.bound {
@@ -434,7 +472,28 @@ impl Host {
             }
         }
         for (reference, value) in finished {
-            let card = self.reviews.cards.remove(&reference).unwrap();
+            let mut card = self.reviews.cards.remove(&reference).unwrap();
+            if card.bound["source"] == "automatic"
+                && value["dispatched"] == false
+                && value["kind"] != "cancelled"
+                && self.review_call(card.bound.clone(), "withdraw")? == json!({})
+            {
+                card.bound["source"] = json!("human");
+                let binding = card.bound.as_object_mut().ok_or(())?;
+                binding.remove("attemptId");
+                binding.remove("access");
+                let view = card.view.as_object_mut().ok_or(())?;
+                view.remove("startedAt");
+                view.remove("automatic");
+                view.remove("stop");
+                card.result = None;
+                card.stop = None;
+                card.activation = None;
+                card.model = None;
+                card.view["decision"] = Value::Null;
+                self.reviews.cards.insert(reference, card);
+                continue;
+            }
             let outcome = capped(value)?;
             let mut action = card.bound;
             if outcome["status"] == "approved"
@@ -493,6 +552,29 @@ impl Host {
             });
         }
         let ready: Vec<_> = self.access.ready().collect();
+        let candidates = self
+            .reviews
+            .cards
+            .iter()
+            .filter_map(|(&reference, c)| {
+                (c.activation.is_some()
+                    && c.result.is_none()
+                    && c.view.get("facts").is_some()
+                    && c.view["decision"]["concerns"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty))
+                .then_some(reference)
+            })
+            .collect::<Vec<_>>();
+        for reference in candidates {
+            if self.approve_card(reference, None, true).is_err()
+                && let Some(card) = self.reviews.cards.get_mut(&reference)
+            {
+                card.activation = None;
+                card.model = None;
+                card.view["decision"]["concerns"] = Value::Null;
+            }
+        }
         for profile in ready {
             if self.reviews.cards.len() >= 256 {
                 break;
@@ -505,6 +587,7 @@ impl Host {
             let mut claim = json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened});
             let model = self.model_for(profile).map(|m| {
                 claim["model"] = m.input();
+                claim["suggestions"] = json!(self.profiles.suggestions(profile));
                 m.revision
             });
             let reply = self.service()?.call(claim)?;
@@ -562,6 +645,8 @@ impl Host {
                     route: self.access.route_id(profile, revision),
                     owner,
                     model,
+                    activation: serde_json::from_value(reply["automatic"]["activation"].clone())
+                        .ok(),
                     deadline,
                     bound,
                     view,

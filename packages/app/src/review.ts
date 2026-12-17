@@ -34,7 +34,7 @@ export type Review = Pick<
   decision?: Finding | null;
   stop?: "pending" | "sent" | "error";
 };
-type Snapshot = { reviews: Review[]; ready: string[] };
+type Snapshot = { reviews: Review[]; ready: string[]; automatic?: string[] };
 export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,

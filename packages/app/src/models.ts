@@ -6,6 +6,7 @@ import { heading } from "./setup";
 export type Model = Omit<Adapter, "connect">;
 export type Catalog = {
   available: Model[];
+  automatic?: string[];
   policy: string;
   selected?: { model: string; revision: string; hasKey: boolean; thresholds: Scores | null };
 };
@@ -61,7 +62,7 @@ export async function models(
   close: () => void,
 ) {
   main.innerHTML = `<section class="sheet flow servicebox" aria-labelledby="heading">${heading("Settings", gearIcon)}
-  <div class="flowbody">${tabs("models")}<div class="model-fields"></div><p role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</p></div>
+  <div class="flowbody">${tabs("models")}<div class="model-fields"></div><div role="alert" hidden><p class="warning failure">Changes couldn’t be saved. Try again.</p></div></div>
   <footer><button type="button" class="plain test" disabled>Test connection</button><button type="button" class="plain cancel">Cancel</button><button type="button" class="btn approve write" disabled>Save</button></footer></section>`;
   const panel = main.querySelector<HTMLElement>(".model-fields")!;
   const button = (s: string) => main.querySelector<HTMLButtonElement>(s)!;

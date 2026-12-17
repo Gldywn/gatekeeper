@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   concerns,
@@ -13,6 +13,7 @@ import { jevAdapter } from "./jev.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
+const digest = (sql: string) => createHash("sha256").update(sql).digest("hex");
 const cutoffs = z
   .record(score)
   .refine(
@@ -53,6 +54,13 @@ type Check = {
   model: string;
   thresholds: Scores;
   result?: Evaluation;
+  automatic?: {
+    activation: string;
+    revision: string;
+    sqlDigest: string;
+    expires: number;
+    until: number;
+  };
 };
 
 export class ModelReviews {
@@ -92,6 +100,7 @@ export class ModelReviews {
         this.probe = test;
         void model
           .check(AbortSignal.any([test.controller.signal, AbortSignal.timeout(6000)]))
+          .catch(() => false)
           .then((connected) => {
             if (this.probe === test) this.probe.connected = connected;
           });
@@ -106,6 +115,7 @@ export class ModelReviews {
       leaseId: string | null;
       sql: string;
       expiresAt: number;
+      automatic?: { activation: string; revision: string };
     },
     config: unknown,
   ) {
@@ -121,6 +131,15 @@ export class ModelReviews {
       controller: new AbortController(),
       model: model.id,
       thresholds: settings.thresholds ?? adapter.defaults,
+      automatic:
+        row.automatic && row.automatic.revision === settings.revision
+          ? {
+              ...row.automatic,
+              sqlDigest: digest(row.sql),
+              expires: Date.now() + 30_000,
+              until: performance.now() + 30_000,
+            }
+          : undefined,
     };
     this.checks.set(row.leaseId, check);
     void evaluate(
@@ -131,6 +150,31 @@ export class ModelReviews {
     ).then((result) => {
       check.result = result;
     });
+  }
+
+  automatic(leaseId: string, sql: string) {
+    const check = this.checks.get(leaseId);
+    const authority = check?.automatic;
+    if (
+      !authority ||
+      !check ||
+      check.controller.signal.aborted ||
+      authority.expires <= Date.now() ||
+      authority.until <= performance.now() ||
+      authority.sqlDigest !== digest(sql) ||
+      check.result?.status !== "complete" ||
+      concernsFor(check.result, check.model, check.thresholds)?.length !== 0
+    )
+      throw Error();
+    return {
+      activation: authority.activation,
+      revision: authority.revision,
+      sqlDigest: authority.sqlDigest,
+      model: check.result.model,
+      policy: check.result.policy,
+      scores: check.result.scores,
+      thresholds: check.thresholds,
+    };
   }
 
   snapshot(active: Set<string>) {

@@ -5,6 +5,32 @@ transaction even if Gatekeeper mistakes a write for a read. For example, a
 function called by an approved `SELECT` cannot delete a row in that transaction.
 This protection works without a separate role.
 
+## Auto mode
+
+Auto mode starts off. Enabling it covers new proposals from every granted
+access on that connection, including future grants. It survives a temporary
+loss of the connection. Quitting the app, changing the destination or saving
+new model settings turns it off. A separate setting lets the model check
+manual reads without authorizing them.
+
+The model sees SQL structure and identifiers. Gatekeeper removes comments,
+replaces supported literals with parameters and parses the result again.
+It sends no rows, agent intent or catalog metadata. If removing a value
+loses necessary context, or the whole input cannot fit, the read stays
+manual. The result also stays manual if any question raises a concern,
+the model is unavailable or the answer is incomplete.
+
+Automatic approval requires named columns from one schema-qualified base
+table verified against the catalog. For example, a lookup by a unique key
+can qualify. An unfiltered read needs a constant limit within the preview
+cap. Expressions, unknown sources and column alerts keep the read manual.
+Catalog information can change between inspection and execution. A model
+can miss a disclosure even when the column names look harmless.
+
+Before dispatch the app checks the original SQL, lease, grant, destination
+revision, model and policy again. Both approval paths use the same execution
+controls below. The database receives the original SQL once.
+
 ## What enforces it
 
 Each approval gets a fresh PostgreSQL session. Before connecting can keep a

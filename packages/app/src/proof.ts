@@ -198,7 +198,7 @@ async function proveRead(mode: unknown) {
       if ((await press("launches")) !== "6") throw Error();
       return await invoke("captureSample", "finish");
     }
-    if (mode === "life" || mode === "desktop" || mode === "accept") {
+    if (mode === "life" || mode === "desktop" || mode === "accept" || mode === "model") {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -214,7 +214,7 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
-      if (mode === "accept") {
+      if (mode === "accept" || mode === "model") {
         check = "acceptance";
         const run = async (stage: string) => {
           const value = (await window.__TAURI__.core.invoke("shell", {
@@ -234,6 +234,48 @@ async function proveRead(mode: unknown) {
           if (button?.offsetWidth) button.click();
           await sleep(220);
         };
+        if (mode === "model") {
+          check = "settings";
+          await click(".gear:not([data-control])");
+          await click("[data-model]");
+          const secret = (await wait('.model-fields input[type="password"]')) as HTMLInputElement;
+          secret.value = crypto.randomUUID();
+          secret.dispatchEvent(new Event("input"));
+          await click(".flow .test:enabled");
+          await wait('.model-fields [role="status"]:not(:empty)');
+          await checkAgent('.model-fields [role="status"]', "Connected");
+          const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
+          for (const input of inputs) {
+            input.value = "0.5";
+            input.dispatchEvent(new Event("input"));
+          }
+          await click(".flow .approve:enabled");
+          await click(".gear:not([data-control])");
+          await snap("25", '[data-setting="automatic"]:enabled');
+          await click('[data-setting="automatic"]');
+          await snap("26", agree);
+          await click(agree);
+          await wait(".cell .auto");
+          await click(".preferences [data-close]");
+          check = "acceptance";
+          const [read, held] = await run("auto");
+          await wait(`#listQueue .done${row(read)}`);
+          await click(`#listQueue .pend${row(held)}`);
+          await snap("24", ".cs-auto:not(:empty)");
+          await run("delivered");
+          await click(".gear:not([data-control])");
+          await click("[data-model]");
+          await snap("Model", ".model-fields .replace");
+          if (document.querySelector<HTMLElement>('.flow [role="alert"]')?.offsetHeight)
+            throw Error();
+          await click(".model-fields summary");
+          await click(".model-fields .reset");
+          await click(".flow .approve:enabled");
+          await wait(".cell");
+          if (((await invoke("accesses")) as { automatic: string[] }).automatic.length)
+            throw Error();
+          return await invoke("captureSample", "finish");
+        }
         const [one, two, three] = await run("start");
         await snap("Three", "#listQueue .pend + .pend + .pend");
         await checkAgent(`#listQueue ${row(one)} .ix-who`, "Codex CLI");

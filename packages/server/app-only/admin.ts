@@ -50,6 +50,14 @@ const command = z.discriminatedUnion("command", [
     .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
   modelCommand,
+  z
+    .object({
+      command: z.literal("autoMode"),
+      ...destination,
+      activation: id.nullable(),
+      revision: id,
+    })
+    .strict(),
   z.object({ command: z.literal("attention") }).strict(),
   z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
@@ -67,6 +75,7 @@ const command = z.discriminatedUnion("command", [
       ...destination,
       opened: z.boolean().optional(),
       model: z.unknown().optional(),
+      suggestions: z.boolean().optional(),
     })
     .strict(),
   z
@@ -240,7 +249,21 @@ export async function serveAdmin(
       case "heartbeat":
         return host.heartbeat();
       case "model":
+        if (input.input.kind === "clear" && !input.input.profileId)
+          ctx.db.exec("DELETE FROM auto_modes");
         return models.settings(input.input);
+      case "autoMode":
+        return host.update(() => {
+          const scope = profileScope(input);
+          if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+          models.clear(input.profileId);
+          if (input.activation)
+            ctx.db
+              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?)")
+              .run(scope, input.activation, input.revision);
+          else ctx.db.prepare("DELETE FROM auto_modes WHERE scope=?").run(scope);
+          return {};
+        });
       case "setProfiles":
         return host.update(() => {
           setProfiles(ctx, identity.installationId, input.profiles);
@@ -252,7 +275,8 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim": {
         const row = host.update(() => claim(ctx, host.reviewer(), input));
-        if (row && input.model && host.parser) models.start(row, input.model);
+        if (row && input.model && host.parser && (input.suggestions || row.automatic))
+          models.start(row, input.model);
         return row;
       }
       case "opening":
@@ -301,9 +325,9 @@ export async function serveAdmin(
       }
       case "review": {
         const reply = host.update(() =>
-          decideReview(ctx, host.reviewer(), host.parser, input.action),
+          decideReview(ctx, host.reviewer(), host.parser, input.action, models),
         );
-        models.drop(input.action.leaseId);
+        if (input.action.kind !== "auto") models.drop(input.action.leaseId);
         return reply;
       }
       case "register": {

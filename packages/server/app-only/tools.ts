@@ -169,7 +169,7 @@ export function registerTools(
     "submit_targeted_query",
     {
       description:
-        "Propose one SQL statement for approval. Returns a requestId immediately. Pass it as request_id to get_query_result or cancel_query.",
+        "Propose one read on the target database. Auto mode may run eligible reads immediately. Pass the returned requestId as request_id to get_query_result or cancel_query.",
       inputSchema: z
         .object({
           target,

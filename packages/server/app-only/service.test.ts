@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
+import { createServer as httpServer } from "node:http";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +23,10 @@ import { claimNext, get, markExecuting, resolve, submit } from "../src/store/req
 import { getSession, listSessions } from "../src/store/sessions.js";
 import { SERVER_IDENTITY } from "../src/version.js";
 import { operations as supported } from "./admin.js";
+import { concerns, policy } from "./decision.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
+import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
@@ -203,6 +206,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
@@ -454,6 +458,167 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
+    const app = await labeled();
+    const revision = randomUUID(),
+      activation = randomUUID(),
+      key = randomUUID();
+    const model = {
+      model: jevId,
+      key,
+      thresholds: Object.fromEntries(concerns.map((id) => [id, 0.2])),
+      policy,
+      revision,
+    };
+    const target = { profileId: "a", destinationRevision: "1" };
+    const mode = { command: "autoMode", ...target, activation, revision };
+    const sql = "SELECT status FROM lab.orders WHERE id=42 /* private */";
+    const facts = [
+      {
+        schema: "lab",
+        name: "orders",
+        plain: true,
+        columns: ["id", "status"],
+        indexes: [{ unique: true, columns: ["id"] }],
+      },
+    ];
+    let score = 0.1,
+      status = 200;
+    const bodies: string[] = [];
+    const fake = httpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      bodies.push(body);
+      res.writeHead(status);
+      res.end(
+        JSON.stringify({
+          model: jevId,
+          answers: Object.fromEntries(concerns.map((id) => [id, { type: "noul", noul: score }])),
+        }),
+      );
+    });
+    fake.listen(0, "127.0.0.1");
+    await once(fake, "listening");
+    const { port } = fake.address() as AddressInfo;
+    cleanup.push(() => {
+      fake.closeAllConnections();
+      return new Promise<void>((resolve) => fake.close(() => resolve()));
+    });
+    const request = fetch;
+    vi.stubGlobal("fetch", (_: unknown, options: RequestInit) =>
+      request(`http://127.0.0.1:${port}/`, options),
+    );
+    const submit = (client: Client, text = sql) =>
+      call(client, propose, { ...proposal, sql: text, idempotency_key: randomUUID() });
+    const claim = () => app.send({ command: "claim", ...target, model });
+    const act = (action: object) => app.send({ command: "review", action });
+    await submit(app.client);
+    await app.answer("allow");
+    expect(await app.send(mode)).toEqual({});
+    expect((await claim()).automatic).toBeUndefined();
+    const next = await connect(app, app.accesses.register("relay").secret);
+    await next.client.callTool(label);
+    await submit(next.client);
+    expect(await claim()).toBeNull();
+    await app.answer("allow", (await app.grants()).find((g) => !g.allowed)!.generation);
+    const check = async (text = sql) => {
+      const { requestId, leaseId, generation, registrationId, automatic } = await claim();
+      expect(automatic).toEqual({ revision, activation });
+      const leases = [{ requestId, leaseId, attemptId: null }];
+      await vi.waitFor(async () =>
+        expect(
+          (await app.send({ command: "maintain", leases, reviews: true })).reviews,
+        ).toHaveLength(1),
+      );
+      return {
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        ...target,
+        sql: text,
+        kind: "auto",
+        source: "automatic",
+        facts,
+      };
+    };
+    const first = await check();
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]).state).toEqual({
+      sql: "SELECT status FROM lab . orders WHERE id = $1",
+    });
+    expect(bodies[0]).not.toContain("Check invoices");
+    for (const change of [
+      { facts: [] },
+      { sql: `${sql} ` },
+      { registrationId: randomUUID() },
+      { generation: randomUUID() },
+      { destinationRevision: "2" },
+      { leaseId: "stale" },
+    ]) {
+      expect(await act({ ...first, ...change })).toBeNull();
+    }
+    const { bound } = await act(first);
+    const dispatch = { ...bound, kind: "dispatch" };
+    expect(await act({ ...dispatch, source: "human" })).toBeNull();
+    expect(await act(dispatch)).toMatchObject({ attemptId: bound.attemptId });
+    expect(await act(dispatch)).toBeNull();
+    expect(
+      await act({
+        ...bound,
+        kind: "resolve",
+        outcome: { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false },
+      }),
+    ).toEqual({});
+    expect(get(app.ctx, first.requestId)?.policy).toMatchObject({
+      approval: {
+        source: "automatic",
+        decision: {
+          model: jevId,
+          policy,
+          thresholds: model.thresholds,
+          sqlDigest: createHash("sha256").update(sql).digest("hex"),
+        },
+      },
+    });
+    expect(JSON.stringify(get(app.ctx, first.requestId)?.policy)).not.toContain(key);
+    for (const text of [
+      "DELETE FROM lab.orders",
+      "SELECT * FROM lab.orders",
+      "SELECT status FROM lab.orders FOR UPDATE",
+    ]) {
+      await submit(app.client, text);
+      expect(await act(await check(text))).toBeNull();
+    }
+    expect(bodies).toHaveLength(1);
+    score = 0.2;
+    await submit(app.client);
+    expect(await act(await check())).toBeNull();
+    score = 0.1;
+    status = 503;
+    await submit(app.client);
+    expect(await act(await check())).toBeNull();
+    status = 200;
+    for (const change of ["disable", "model", "policy", "grant"]) {
+      await app.send(mode);
+      await submit(app.client);
+      const action = await check();
+      const { bound } = await act(action);
+      if (change === "grant") await app.answer("withdraw", action.generation);
+      else if (change === "policy")
+        app.ctx.db
+          .prepare(
+            "UPDATE requests SET policy_json=json_set(policy_json,'$.approval.decision.policy','stale') WHERE id=?",
+          )
+          .run(action.requestId);
+      else if (change === "model") await app.send({ command: "model", input: { kind: "clear" } });
+      else await app.send({ ...mode, activation: null });
+      expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+      expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+      if (change !== "grant") expect(get(app.ctx, action.requestId)?.state).toBe("leased");
+    }
+  });
 
   it("does not restart an interrupted setup for an old ticket after reattach", async () => {
     const dir = root();

@@ -2,6 +2,13 @@ SELECT pg_catalog.json_build_object(
   'name', q.name, 'schema', q.schema,
   'rows', CASE WHEN c.relkind='r' AND c.reltuples>=0 AND NOT c.relhassubclass THEN c.reltuples::bigint END,
   'rls', c.relrowsecurity,
+  'plain', c.relkind='r' AND NOT c.relhassubclass AND NOT c.relrowsecurity
+    AND NOT c.relhasrules AND c.relpersistence='p' AND $1::jsonb->'path'->>0='pg_catalog'
+    AND NOT EXISTS (
+      SELECT FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid
+      WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+        AND (t.typnamespace<>'pg_catalog'::pg_catalog.regnamespace OR t.typtype<>'b')
+    ),
   'kind', CASE c.relkind WHEN 'v' THEN 'view' WHEN 'f' THEN 'foreign' END,
   'columns', (
     SELECT pg_catalog.json_agg(a.attname ORDER BY a.attnum)

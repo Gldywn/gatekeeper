@@ -172,11 +172,31 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
         .finish(|_| panic!());
     assert!(host.profiles.suggestions(id));
     assert!(!edited.to_string().contains(&key));
+    let mut arm = json!({"action":"autoMode","profileId":id,"destinationRevision":profile["destinationRevision"],"revision":saved["selected"]["revision"],"enabled":true});
+    host.handle(&arm).unwrap();
+    let token = host.armed[&id].token;
+    host.restart().unwrap();
+    assert_eq!(host.armed[&id].token, token);
+    request["revision"] = saved["selected"]["revision"].clone();
+    request["thresholds"] = models["available"][0]["defaults"].clone();
+    request.as_object_mut().unwrap().remove("key");
+    let updated = host.model_command(&request).unwrap();
+    assert_eq!(updated["selected"]["hasKey"], true);
+    assert!(host.armed.is_empty());
+    assert!(host.handle(&arm).is_err());
+    arm["revision"] = updated["selected"]["revision"].clone();
+    host.handle(&arm).unwrap();
+    drop(host);
+    let mut host = start(&root);
+    assert!(host.armed.is_empty());
+    host.handle(&arm).unwrap();
     draft["editId"] = edited["profiles"][0]["editId"].clone();
     draft["fields"]["database"] = json!("changed");
     host.handle(&draft).unwrap();
     assert!(!host.profiles.suggestions(id));
-    request["revision"] = saved["selected"]["revision"].clone();
+    assert!(host.armed.is_empty());
+    assert!(host.handle(&arm).is_err());
+    request["revision"] = updated["selected"]["revision"].clone();
     request["key"] = json!("");
     assert_eq!(
         host.model_command(&request).unwrap()["selected"]["hasKey"],

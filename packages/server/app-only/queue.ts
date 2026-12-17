@@ -48,6 +48,7 @@ export function migrateTargets({ db }: StoreContext) {
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
     name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
   );
+  CREATE TEMP TABLE auto_modes (scope TEXT PRIMARY KEY, activation TEXT NOT NULL, revision TEXT NOT NULL);
   CREATE TEMP TABLE session_targets (
     session_id TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(session_id,generation)
   );
@@ -136,6 +137,7 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
       Number(!!p.schemaAccess),
     );
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
+  ctx.db.exec("DELETE FROM auto_modes WHERE scope NOT IN (SELECT scope FROM profiles)");
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
     (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
   invalidate(ctx, "reconcile");
@@ -311,6 +313,18 @@ export function claim(
     WHERE request_id = ? AND scope = ? AND allowed`)
     .get(request.id, scope) as { generation: string; registrationId: string } | undefined;
   if (!binding || request.expiresAt <= ctx.now()) throw new Error();
+  // Only the first lease can use the delegation in effect at submission.
+  // A reclaimed proposal must not trigger another evaluation or approval.
+  const activation = (request.policy as { activation?: string } | null)?.activation;
+  const automatic = activation
+    ? (ctx.db
+        .prepare("SELECT activation,revision FROM auto_modes WHERE scope=? AND activation=?")
+        .get(scope, activation) as { activation: string; revision: string } | undefined)
+    : undefined;
+  if (activation)
+    ctx.db
+      .prepare("UPDATE requests SET policy_json=json_remove(policy_json,'$.activation') WHERE id=?")
+      .run(request.id);
   // An existing route can claim a later request without a waiting preview.
   if (target.opened) markOpening(ctx, [request]);
   if (request.leaseExpiresAt! > request.expiresAt) {
@@ -333,6 +347,7 @@ export function claim(
   }
   return {
     requestId: request.id,
+    automatic,
     relations,
     leaseId: request.leaseId,
     leaseExpiresAt: request.leaseExpiresAt,
@@ -475,6 +490,11 @@ export function submitTargeted(
         generation,
       );
     if (!stamped.changes || !bound.changes || !ready()) throw new Error();
+    if (match)
+      ctx.db
+        .prepare(`UPDATE requests SET policy_json=json_set(COALESCE(policy_json,'{}'),'$.activation',activation)
+      FROM auto_modes WHERE auto_modes.scope=? AND requests.id=?`)
+        .run(match.scope, request.id);
     if (!match) reject(ctx, request.id, "pending", "unmatched");
     // Every new submission returns the reservation, even when already declined.
     return { request: { ...request, connection: scope }, created };

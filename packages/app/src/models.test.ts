@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { type Catalog, concernText, fields, type Model, selectedModel, tabs } from "./models";
+import { disclosure } from "./settings";
 
 const cloud: Model = {
   name: "Remote",
@@ -62,4 +63,13 @@ it("identifies each concern and distinguishes a missing verdict from an empty se
   expect(text).toContain("Action risk");
   expect(text).toContain("Unclear meaning");
   expect(text).not.toContain("Personal data");
+});
+it("discloses the selected destination on the connection and when arming", () => {
+  expect(disclosure(cloud, "sees")).toBe(
+    "Example sees the SQL structure and the schema names it reads, never result rows.",
+  );
+  expect(disclosure(cloud, "receives")).toBe(
+    "Example receives the SQL structure and the schema names it reads, never result rows.",
+  );
+  expect(disclosure(local, "receives")).toBe("On this Mac");
 });

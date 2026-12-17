@@ -98,6 +98,13 @@ service after dispatch, lease expiry and recovery of sealed exports.
 The host pauses heartbeats for 32 seconds to simulate sleep. No system
 power settings change. Destroy both disposable databases after the run.
 
+For the Auto mode proof use the same seeded databases with a fresh test root,
+`GATEKEEPER_TEST_ACCEPT=fresh` and `GATEKEEPER_TEST_MODEL=1`. The proof bundle
+redirects the model adapter to a loopback fake. It tests a synthetic credential,
+opts in through the connection settings, checks the result over the relay and
+verifies that a second request waits for review. Resetting thresholds must
+disarm Auto mode. Repeat with a new test root for each window size.
+
 ### Decision model calibration
 
 Run `pnpm --filter @gldywn/gatekeeper-mcp-server exec node --import tsx evals/app-jev.ts`

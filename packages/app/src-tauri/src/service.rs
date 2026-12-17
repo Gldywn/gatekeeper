@@ -1,4 +1,5 @@
 mod access;
+mod automatic;
 mod editor;
 mod lifecycle;
 mod models;
@@ -101,6 +102,7 @@ pub struct Host {
     login: lifecycle::Login,
     access: access::Access,
     reviews: review::Reviews,
+    armed: BTreeMap<Uuid, automatic::Activation>,
 }
 
 fn stale(path: &Path) -> Result<(), ()> {
@@ -166,6 +168,7 @@ impl Host {
             login: Default::default(),
             access: access::Access::default(),
             reviews: Default::default(),
+            armed: Default::default(),
         };
         #[cfg(any(test, feature = "proof"))]
         if host.profiles.registry().login_requested {
@@ -226,6 +229,7 @@ impl Host {
                 return Err(());
             }
         }
+        self.restore_modes(&mut process)?;
         self.service = Some(process);
         self.reconcile()?;
         // A registration error does not invalidate a healthy service. Leave
@@ -358,6 +362,7 @@ impl Host {
             return;
         }
         self.stopped = true;
+        self.armed.clear();
         self.reviews.reset();
         self.listener.take();
         self.reopen.take();
@@ -538,6 +543,9 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if body["action"] == "autoMode" {
+            return self.change_mode(body);
+        }
         if matches!(
             body["action"].as_str(),
             Some("models" | "saveModel" | "testModel" | "modelStatus")
@@ -555,7 +563,7 @@ impl Host {
         if self.service.is_none() {
             if body == &json!({"action":"accesses"}) {
                 return Ok(Response::Done(
-                    json!({"agents":[],"ready":[],"lost":[],"reviews":[]}),
+                    json!({"agents":[],"ready":[],"lost":[],"reviews":[],"automatic":self.armed.keys().collect::<Vec<_>>()}),
                 ));
             }
             if body["action"] == "setup" {
@@ -586,6 +594,8 @@ impl Host {
             }
         }
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
+            self.armed
+                .retain(|id, mode| self.profiles.revision(*id) == Some(mode.destination));
             for id in self.reviews.stale_models(&self.profiles) {
                 self.reviews.clear_model(Some(id));
                 self.clear_evaluations(Some(id));

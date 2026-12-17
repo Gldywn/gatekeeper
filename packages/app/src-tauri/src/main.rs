@@ -58,6 +58,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "quit"
                 | "saveModel"
                 | "testModel"
+                | "autoMode"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
@@ -205,7 +206,11 @@ fn main() {
                     let profiles = profiles::Profiles::open(&root, launch.installation_id)
                         .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
                     let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
-                    let entry = app.path().resource_dir()?.join("service.mjs");
+                    let entry = app.path().resource_dir()?.join(if cfg!(feature = "proof") {
+                        "proof-service.mjs"
+                    } else {
+                        "service.mjs"
+                    });
                     let host = Arc::new(Mutex::new(
                         Host::start(root, launch, profiles, relay, entry)
                             .map_err(|_| std::io::Error::other("service unavailable"))?,

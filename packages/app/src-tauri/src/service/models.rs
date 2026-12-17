@@ -87,7 +87,14 @@ impl Host {
         if let Command::ModelStatus { token } = command {
             return self.model_call(json!({"kind":"status","token":token}));
         }
-        let catalog = self.model_call(json!({"kind":"list"}))?;
+        let mut catalog = match self.model_call(json!({"kind":"list"})) {
+            Ok(catalog) => catalog,
+            Err(()) if matches!(command, Command::Models) => json!({"available":[],"policy":""}),
+            Err(()) => return Err(()),
+        };
+        if !self.armed.is_empty() && matches!(command, Command::Models) {
+            catalog["automatic"] = json!(self.armed.keys().collect::<Vec<_>>());
+        }
         let available = catalog["available"].as_array().ok_or(())?;
         let current = self.profiles.registry().selection.as_ref();
         match command {
@@ -99,7 +106,7 @@ impl Host {
                 key,
             } => {
                 let key = credential(current, revision, &model, key)?;
-                if cfg!(any(test, feature = "proof")) {
+                if cfg!(test) {
                     return Err(());
                 }
                 self.model_call(json!({"kind":"test","model":model,"key":key}))
@@ -141,6 +148,7 @@ impl Host {
                     thresholds,
                 });
                 self.profiles.save_registry(registry)?;
+                self.armed.clear();
                 self.reviews.clear_model(None);
                 self.clear_evaluations(None);
                 Ok(settings(
@@ -163,9 +171,9 @@ impl Host {
 
     pub(super) fn model_for(&self, profile: Uuid) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
-        (!cfg!(any(test, feature = "proof"))
+        (!cfg!(test)
             && model.configured()
-            && self.profiles.suggestions(profile))
+            && (self.armed.contains_key(&profile) || self.profiles.suggestions(profile)))
         .then_some(model)
     }
 }

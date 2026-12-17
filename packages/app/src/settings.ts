@@ -1,7 +1,8 @@
 import { escapeName } from "../../plugin/src/html";
 import { gearIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
-import type { Directory, Profile } from "./profile";
+import { getModels, type Model } from "./models";
+import { confirmChange, type Directory, type Profile } from "./profile";
 
 export type Settings = {
   suggestions?: boolean;
@@ -10,6 +11,12 @@ export type Settings = {
   clientFlagging: boolean;
   recentlyResolved: number;
 };
+
+export function disclosure(model: Model, verb: "sees" | "receives") {
+  return model.disclosure === "sql"
+    ? `${model.provider} ${verb} the SQL structure and the schema names it reads, never result rows.`
+    : "On this Mac";
+}
 
 export function settingsHtml(profile: Profile) {
   const s = profile.settings;
@@ -21,6 +28,7 @@ export function settingsHtml(profile: Profile) {
  <div class="panel-head"><span class="panel-head-ico">${gearIcon}</span><span class="panel-title" id="settingsTitle">Settings · ${escapeName(profile.name)}</span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
  <section class="set-group">${section("Access")}
  ${row("Execution mode", "Which statements can run once you approve.", "Read-only")}
+ ${row("Auto mode", 'Run eligible reads without your approval and return their results to your agent. <span data-recipient></span> <button class="plain" type="button" data-model>Change</button>', switchInput("automatic", "Auto mode", false))}
  ${row(`<span class="set-ico">${schemaIcon}</span>Schema access <span class="set-rec">recommended</span>`, 'Give connected agents your database structure (tables, columns, types, keys) so they write more accurate, valid SQL instead of guessing names. Never exposes any row data. <span class="set-note">Off by default.</span>', switchInput("schemaAccess", "Schema access", s.schemaAccess), "recommend")}
  </section>
  <section class="set-group">${section("Detection")}
@@ -34,7 +42,12 @@ export function settingsHtml(profile: Profile) {
  <div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div></div>`;
 }
 
-export function preferences(panel: HTMLElement, profile: Profile, changed: () => void) {
+export function preferences(
+  panel: HTMLElement,
+  profile: Profile,
+  changed: () => void,
+  models: () => void,
+) {
   const hint = panel.querySelector<HTMLElement>(".sa-hint-wrap")!;
   const gear = panel.querySelector<HTMLButtonElement>(".gear:not([data-control])")!;
   const schema = panel.querySelector<HTMLButtonElement>(".sa-hint")!;
@@ -49,7 +62,65 @@ export function preferences(panel: HTMLElement, profile: Profile, changed: () =>
     const close = view.querySelector<HTMLButtonElement>("[data-close]")!;
     panel.append(view);
     panel.classList.add("show-preferences");
-    const controls = view.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-setting]");
+    const controls = view.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      '[data-setting]:not([data-setting="automatic"])',
+    );
+    const automatic = view.querySelector<HTMLInputElement>('[data-setting="automatic"]')!;
+    const change = view.querySelector<HTMLButtonElement>("[data-model]")!;
+    const error = view.querySelector<HTMLElement>("[role=alert]")!;
+    change.onclick = models;
+    automatic.disabled = true;
+    void getModels()
+      .then((catalog) => {
+        if (!view.isConnected) return;
+        const selected = catalog.selected;
+        const model = catalog.available.find((m) => m.id === selected?.model);
+        let enabled = !!catalog.automatic?.includes(profile.profileId);
+        automatic.checked = enabled;
+        const available =
+          !!model && model.state === "available" && (!model.credential || selected?.hasKey);
+        automatic.disabled = !enabled && !available;
+        if (model) view.querySelector("[data-recipient]")!.textContent = disclosure(model, "sees");
+        automatic.onchange = async () => {
+          const next = automatic.checked;
+          automatic.checked = enabled;
+          if (!selected || (next && !model)) return;
+          error.hidden = true;
+          view.inert = true;
+          try {
+            if (
+              next &&
+              model &&
+              !(await confirmChange(
+                "Auto mode",
+                `Eligible SELECT reads run automatically and return their results to your agent. Everything else waits for you, and Write and Destructive always need your approval. ${disclosure(model, "receives")}`,
+                "Enable Auto mode",
+              ))
+            )
+              return;
+            if (!view.isConnected) return;
+            enabled =
+              (await window.__TAURI__.core.invoke("shell", {
+                action: "autoMode",
+                profileId: profile.profileId,
+                destinationRevision: profile.destinationRevision,
+                revision: selected.revision,
+                enabled: next,
+              })) === true;
+            automatic.checked = enabled;
+            automatic.disabled = !enabled && !available;
+          } catch {
+            automatic.closest(".set-row")!.after(error);
+            error.hidden = false;
+          } finally {
+            view.inert = false;
+            automatic.focus({ preventScroll: true });
+          }
+        };
+      })
+      .catch(() => {
+        view.querySelector("[data-recipient]")!.textContent = "Unavailable";
+      });
     close.onclick = () => {
       view.remove();
       panel.classList.remove("show-preferences");
@@ -61,7 +132,6 @@ export function preferences(panel: HTMLElement, profile: Profile, changed: () =>
       control.onchange = async () => {
         const flag = control.dataset.setting as keyof Settings;
         const value = control instanceof HTMLInputElement ? control.checked : Number(control.value);
-        const error = view.querySelector<HTMLElement>("[role=alert]")!;
         error.hidden = true;
         close.disabled = true;
         for (const input of controls) input.disabled = true;
