@@ -52,12 +52,18 @@ impl Host {
         };
         self.reviews.clear_model(Some(id));
         self.armed.remove(&id);
-        if self.service.is_some() {
-            if self.service()?.call(mode.command(id, change.enabled))? != json!({}) {
+        // Disarming takes effect in the host even if the child has just died.
+        // Never reuse a process whose copy of the delegation is uncertain.
+        if self
+            .service()
+            .and_then(|p| p.call(mode.command(id, change.enabled)))
+            .ok()
+            != Some(json!({}))
+        {
+            self.service.take();
+            if change.enabled {
                 return Err(());
             }
-        } else if change.enabled {
-            return Err(());
         }
         if change.enabled {
             self.armed.insert(id, mode);

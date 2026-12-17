@@ -303,7 +303,7 @@ export function opening(
 export function claim(
   ctx: StoreContext,
   child: string,
-  target: Destination & { opened?: boolean },
+  target: Destination & { opened?: boolean; suggestions?: boolean },
 ) {
   const scope = profileScope(target);
   const request = claimNext(ctx, child, LEASE_MS, scope);
@@ -315,15 +315,18 @@ export function claim(
   if (!binding || request.expiresAt <= ctx.now()) throw new Error();
   // Only the first lease can use the delegation in effect at submission.
   // A reclaimed proposal must not trigger another evaluation or approval.
-  const activation = (request.policy as { activation?: string } | null)?.activation;
+  const saved = request.policy as { activation?: string; modelChecked?: number } | null;
+  const activation = saved?.activation;
+  const suggest = target.suggestions && !saved?.modelChecked;
   const automatic = activation
     ? (ctx.db
         .prepare("SELECT activation,revision FROM auto_modes WHERE scope=? AND activation=?")
         .get(scope, activation) as { activation: string; revision: string } | undefined)
     : undefined;
-  if (activation)
+  if (activation || suggest)
     ctx.db
-      .prepare("UPDATE requests SET policy_json=json_remove(policy_json,'$.activation') WHERE id=?")
+      .prepare(`UPDATE requests SET policy_json=json_remove(
+        json_set(COALESCE(policy_json,'{}'),'$.modelChecked',1),'$.activation') WHERE id=?`)
       .run(request.id);
   // An existing route can claim a later request without a waiting preview.
   if (target.opened) markOpening(ctx, [request]);
@@ -348,6 +351,7 @@ export function claim(
   return {
     requestId: request.id,
     automatic,
+    suggest,
     relations,
     leaseId: request.leaseId,
     leaseExpiresAt: request.leaseExpiresAt,

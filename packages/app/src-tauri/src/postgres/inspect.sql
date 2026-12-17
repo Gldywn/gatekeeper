@@ -18,6 +18,19 @@ SELECT pg_catalog.json_build_object(
   'indexes', (
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
       'unique', i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL,
+      -- An integer literal can select a different equality operator from
+      -- the one that enforces uniqueness. Require an exact built-in match.
+      'integerLookup', i.indnkeyatts=1 AND EXISTS (
+        SELECT FROM pg_catalog.pg_attribute k
+        JOIN pg_catalog.pg_opclass oc ON oc.oid=i.indclass[0]
+        JOIN pg_catalog.pg_amop search ON search.amopfamily=oc.opcfamily
+        JOIN pg_catalog.pg_operator op ON op.oid=search.amopopr
+        WHERE k.attrelid=c.oid AND k.attnum=i.indkey[0] AND k.attcollation=i.indcollation[0]
+          AND oc.opcdefault AND oc.opcnamespace='pg_catalog'::pg_catalog.regnamespace
+          AND search.amoppurpose='s' AND op.oprnamespace='pg_catalog'::pg_catalog.regnamespace
+          AND op.oprname='=' AND op.oprleft=k.atttypid
+          AND op.oprright=pg_catalog.pg_typeof(1)::pg_catalog.oid
+      ),
       'columns', (
         SELECT pg_catalog.json_agg(a.attname ORDER BY key.pos)
         FROM pg_catalog.unnest(i.indkey) WITH ORDINALITY AS key(num,pos)

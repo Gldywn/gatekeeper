@@ -21,8 +21,9 @@ manual. The result also stays manual if any question raises a concern,
 the model is unavailable or the answer is incomplete.
 
 Automatic approval requires named columns from one schema-qualified base
-table verified against the catalog. For example, a lookup by a unique key
-can qualify. An unfiltered read needs a constant limit within the preview
+table verified against the catalog. A lookup by a unique key can qualify
+when the catalog confirms that the integer comparison uses the index's
+equality semantics. An unfiltered read needs a constant limit within the preview
 cap. Expressions, unknown sources and column alerts keep the read manual.
 Catalog information can change between inspection and execution. A model
 can miss a disclosure even when the column names look harmless.

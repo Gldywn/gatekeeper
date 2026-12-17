@@ -23,7 +23,7 @@ const equality = z.object({
       kind: z.literal("AEXPR_OP"),
       name: z.tuple([name.refine((x) => x.String.sval === "=")]),
       lexpr: column,
-      rexpr: z.object({ A_Const: z.object({}) }),
+      rexpr: z.object({ A_Const: z.object({ ival: z.object({}) }) }),
       location: z.number(),
     })
     .strict(),
@@ -59,7 +59,13 @@ const catalog = z.tuple([
     plain: z.literal(true),
     columns: z.array(z.string()),
     indexes: z
-      .array(z.object({ unique: z.boolean(), columns: z.array(z.string().nullable()) }))
+      .array(
+        z.object({
+          unique: z.boolean(),
+          integerLookup: z.boolean().optional(),
+          columns: z.array(z.string().nullable()),
+        }),
+      )
       .nullable(),
   }),
 ]);
@@ -97,8 +103,9 @@ export function eligiblePostgres(sql: string, facts: unknown): boolean {
     if (piiColumns(names).length || clientColumns(names).length) return false;
     if (key)
       return (
-        info.indexes?.some((i) => i.unique && i.columns.length === 1 && i.columns[0] === key) ===
-        true
+        info.indexes?.some(
+          (i) => i.unique && i.integerLookup && i.columns.length === 1 && i.columns[0] === key,
+        ) === true
       );
     return query.limitCount !== undefined;
   } catch {

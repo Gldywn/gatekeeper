@@ -10,7 +10,7 @@ const table = {
   name: "orders",
   plain: true,
   columns: ["id", "status", "email"],
-  indexes: [{ unique: true, columns: ["id"] }],
+  indexes: [{ unique: true, integerLookup: true, columns: ["id"] }],
 };
 const lookup = "SELECT o.status FROM lab.orders AS o WHERE o.id = 42";
 it("requires a bounded read of named columns known to the catalog", () => {
@@ -22,6 +22,8 @@ it("requires a bounded read of named columns known to the catalog", () => {
     { name: "other" },
     { schema: "else" },
     { indexes: null },
+    { indexes: [{ unique: true, columns: ["id"] }] },
+    { indexes: [{ unique: true, integerLookup: false, columns: ["id"] }] },
     { indexes: [{ unique: false, columns: ["id"] }] },
   ])
     expect(eligiblePostgres(lookup, [{ ...table, ...change }])).toBe(false);
@@ -34,6 +36,9 @@ it.each([
   "SELECT id FROM orders LIMIT 5",
   "SELECT id FROM lab.orders LIMIT 50000",
   "SELECT id FROM lab.orders WHERE status='ok'",
+  "SELECT status FROM lab.orders WHERE id='1' LIMIT 1",
+  "SELECT status FROM lab.orders WHERE id=1.5",
+  "SELECT status FROM lab.orders WHERE id=9999999999",
   "SELECT id FROM lab.orders WHERE id=2 OR id=3",
   "SELECT email AS status FROM lab.orders WHERE id=2",
   "SELECT id FROM lab.orders LIMIT 1 FOR SHARE",

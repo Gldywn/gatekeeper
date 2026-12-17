@@ -275,12 +275,15 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim": {
         const row = host.update(() => claim(ctx, host.reviewer(), input));
-        if (row && input.model && host.parser && (input.suggestions || row.automatic))
+        if (row && input.model && host.parser && (row.suggest || row.automatic))
           models.start(row, input.model);
         return row;
       }
-      case "opening":
-        return host.update(() => opening(ctx, input, input.end));
+      case "opening": {
+        const reply = host.update(() => opening(ctx, input, input.end));
+        if (input.end) models.clear(input.profileId);
+        return reply;
+      }
       case "collect":
         return host.update(() => collect(ctx, input.checking));
       case "collected":

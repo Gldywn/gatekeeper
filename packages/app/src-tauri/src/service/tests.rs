@@ -177,6 +177,13 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
     let token = host.armed[&id].token;
     host.restart().unwrap();
     assert_eq!(host.armed[&id].token, token);
+    process::check_interruptions(&mut host);
+    arm["enabled"] = json!(false);
+    assert_eq!(host.handle(&arm).unwrap().finish(|_| panic!()), false);
+    host.restart().unwrap();
+    assert!(host.armed.is_empty());
+    arm["enabled"] = json!(true);
+    host.handle(&arm).unwrap();
     request["revision"] = saved["selected"]["revision"].clone();
     request["thresholds"] = models["available"][0]["defaults"].clone();
     request.as_object_mut().unwrap().remove("key");

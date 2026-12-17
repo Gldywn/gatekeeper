@@ -480,7 +480,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         name: "orders",
         plain: true,
         columns: ["id", "status"],
-        indexes: [{ unique: true, columns: ["id"] }],
+        indexes: [{ unique: true, integerLookup: true, columns: ["id"] }],
       },
     ];
     let score = 0.1,
@@ -618,6 +618,51 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
       if (change !== "grant") expect(get(app.ctx, action.requestId)?.state).toBe("leased");
     }
+  });
+
+  it("does not repeat a paid check after reattachment and cancels it on disconnect", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
+    const claim = () => app.send({ command: "claim", ...target, model, suggestions: true });
+    const sql = "SELECT status FROM lab.orders LIMIT 1";
+    const submit = () =>
+      call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+    const requests: AbortSignal[] = [];
+    const fake = httpServer(() => {});
+    fake.listen(0, "127.0.0.1");
+    await once(fake, "listening");
+    const { port } = fake.address() as AddressInfo;
+    cleanup.push(() => {
+      fake.closeAllConnections();
+      return new Promise<void>((resolve) => fake.close(() => resolve()));
+    });
+    const request = fetch;
+    vi.stubGlobal("fetch", (_: unknown, options: RequestInit) => {
+      requests.push(options.signal!);
+      return request(`http://127.0.0.1:${port}/`, options);
+    });
+    await app.send({ command: "autoMode", ...target, revision, activation: randomUUID() });
+    await submit();
+    await app.answer("allow");
+    const first = await claim();
+    expect(first.automatic).toBeDefined();
+    expect(requests).toHaveLength(1);
+    vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).not.toBeNull();
+    expect(requests[0].aborted).toBe(true);
+    const recovered = await claim();
+    expect(recovered.requestId).toBe(first.requestId);
+    expect(recovered.automatic).toBeUndefined();
+    expect(requests).toHaveLength(1);
+    await submit();
+    await claim();
+    expect(requests[1].aborted).toBe(false);
+    expect(await app.send({ command: "opening", ...target, end: "cancelled" })).toEqual({});
+    expect(requests[1].aborted).toBe(true);
   });
 
   it("does not restart an interrupted setup for an old ticket after reattach", async () => {
