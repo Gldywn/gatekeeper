@@ -112,8 +112,14 @@ export function jev(key: string, request = fetch) {
     async check(signal: AbortSignal) {
       try {
         const response = await call("/models", signal);
-        await response.body?.cancel();
-        return !signal.aborted && response.ok;
+        if (!response.ok) {
+          await response.body?.cancel();
+          return false;
+        }
+        const list = z
+          .object({ models: z.array(z.object({ name: z.string() })) })
+          .parse(JSON.parse(await responseBody(response)));
+        return !signal.aborted && list.models.some((m) => m.name === jevId);
       } catch {
         return false;
       }

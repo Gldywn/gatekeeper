@@ -127,6 +127,67 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let load = json!({"action":"models"});
+    let models = host.model_command(&load).unwrap();
+    let model = &models["available"][0]["id"];
+    assert_eq!(model, "jev-1.13.0");
+    let key = Uuid::new_v4().to_string();
+    let mut request =
+        json!({"action":"saveModel","model":model,"key":key,"policy":models["policy"]});
+    for (field, bad) in [
+        ("model", json!("unknown")),
+        ("policy", json!("old")),
+        ("thresholds", json!({})),
+        ("key", json!("\r\n")),
+        ("endpoint", json!("other")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = bad;
+        assert!(host.model_command(&invalid).is_err());
+    }
+    let saved = host.model_command(&request).unwrap();
+    assert_eq!(saved["selected"]["hasKey"], true);
+    assert!(!saved.to_string().contains(&key));
+    assert!(host.model_command(&request).is_err());
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.model_command(&load).unwrap(), saved);
+    let mut draft = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":5432,"database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let first = host.handle(&draft).unwrap().finish(|_| panic!());
+    let profile = &first["profiles"][0];
+    let id = serde_json::from_value(profile["profileId"].clone()).unwrap();
+    assert!(host.profiles.suggestions(id).is_none());
+    let mut settings = profile["settings"].clone();
+    settings["suggestions"] = model.clone();
+    let edited = host
+        .handle(&json!({"action":"settings","editId":profile["editId"],"settings":settings}))
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(host.profiles.suggestions(id), model.as_str());
+    assert!(!edited.to_string().contains(&key));
+    draft["editId"] = edited["profiles"][0]["editId"].clone();
+    draft["fields"]["database"] = json!("changed");
+    host.handle(&draft).unwrap();
+    assert!(host.profiles.suggestions(id).is_none());
+    request["revision"] = saved["selected"]["revision"].clone();
+    request["key"] = json!("");
+    assert_eq!(
+        host.model_command(&request).unwrap()["selected"]["hasKey"],
+        false
+    );
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn relay_setup_and_relaunch() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

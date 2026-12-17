@@ -43,7 +43,11 @@ const result = z
   })
   .strict();
 export const maintain = z
-  .object({ command: z.literal("maintain"), leases: z.array(lease).max(256) })
+  .object({
+    command: z.literal("maintain"),
+    leases: z.array(lease).max(256),
+    reviews: z.boolean().optional(),
+  })
   .strict();
 export const review = z
   .object({

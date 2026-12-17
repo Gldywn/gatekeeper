@@ -49,7 +49,16 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     let host = window.state::<Arc<Mutex<Host>>>();
     if matches!(
         body["action"].as_str(),
-        Some("review" | "export" | "copy" | "settings" | "serviceAction" | "quit")
+        Some(
+            "review"
+                | "export"
+                | "copy"
+                | "settings"
+                | "serviceAction"
+                | "quit"
+                | "saveModel"
+                | "testModel"
+        )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());

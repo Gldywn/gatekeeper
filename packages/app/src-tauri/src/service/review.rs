@@ -77,6 +77,7 @@ struct Card {
     revision: Uuid,
     route: Option<Uuid>,
     owner: Uuid,
+    model: Option<Uuid>,
     deadline: u64,
     bound: Value,
     view: Value,
@@ -98,6 +99,7 @@ impl Reviews {
                 revision: Uuid::new_v4(),
                 route: None,
                 owner: Uuid::new_v4(),
+                model: None,
                 deadline: u64::MAX,
                 bound: Value::Null,
                 view: Value::Null,
@@ -134,6 +136,34 @@ impl Reviews {
 
     pub fn snapshot(&self) -> Vec<&Value> {
         self.cards.values().map(|card| &card.view).collect()
+    }
+
+    pub(super) fn stale_models(&self, profiles: &Profiles) -> BTreeSet<Uuid> {
+        self.cards
+            .values()
+            .filter(|card| {
+                card.model.is_some()
+                    && (profiles.current(card.profile, card.revision).is_none()
+                        || profiles.suggestions(card.profile)
+                            != profiles
+                                .registry()
+                                .selection
+                                .as_ref()
+                                .map(|s| s.model.as_str()))
+            })
+            .map(|c| c.profile)
+            .collect()
+    }
+
+    pub(super) fn clear_model(&mut self, profile: Option<Uuid>) {
+        for card in self
+            .cards
+            .values_mut()
+            .filter(|c| profile.is_none_or(|id| c.profile == id))
+        {
+            card.model = None;
+            card.view["decision"] = Value::Null;
+        }
     }
 }
 
@@ -446,14 +476,24 @@ impl Host {
         if !leases.is_empty() {
             let renewal = self
                 .service()?
-                .call(json!({"command":"maintain","leases":leases}))?;
-            let deadlines = renewal
+                .call(json!({"command":"maintain","leases":leases,"reviews":true}))?;
+            let updates = renewal["reviews"].as_array().ok_or(())?;
+            let deadlines = renewal["deadlines"]
                 .as_array()
                 .filter(|r| r.len() == self.reviews.cards.len())
                 .ok_or(())?;
             let mut deadlines = deadlines.iter();
             self.reviews.cards.retain(|_, card| {
                 card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
+                if card.model.is_some()
+                    && card.result.is_none()
+                    && let Some(update) = updates
+                        .iter()
+                        .find(|r| r["leaseId"] == card.bound["leaseId"])
+                {
+                    card.view["decision"] =
+                        json!({"model":update["model"],"concerns":update["concerns"]});
+                }
                 card.deadline > now()
             });
         }
@@ -467,9 +507,12 @@ impl Host {
             if opened && self.access.route_id(profile, revision).is_none() {
                 continue;
             }
-            let reply = self.service()?.call(
-                json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened}),
-            )?;
+            let mut claim = json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened});
+            let model = self.model_for(profile).map(|m| {
+                claim["model"] = json!(m);
+                m.revision
+            });
+            let reply = self.service()?.call(claim)?;
             if reply.is_null() {
                 continue;
             }
@@ -523,6 +566,7 @@ impl Host {
                     revision,
                     route: self.access.route_id(profile, revision),
                     owner,
+                    model,
                     deadline,
                     bound,
                     view,

@@ -46,7 +46,10 @@ export type Evaluation =
   | { status: "unavailable"; reason: "input" | "size" | "cancelled" | "provider" }
   | { status: "complete"; model: string; policy: string; scores: Scores };
 
-export function selectModel<T extends DecisionModel>(available: readonly T[], id: string) {
+export function selectModel<T extends Pick<DecisionModel, "id">>(
+  available: readonly T[],
+  id: string,
+) {
   return available.find((model) => model.id === id);
 }
 

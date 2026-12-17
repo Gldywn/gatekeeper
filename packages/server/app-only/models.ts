@@ -1,0 +1,141 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  concerns,
+  concernsFor,
+  type Evaluation,
+  evaluate,
+  policy,
+  type Scores,
+  selectModel,
+} from "./decision.js";
+import { jev, jevId } from "./jev.js";
+import { postgresInput } from "./postgres-input.js";
+
+const score = z.number().finite().min(0).max(1);
+const cutoffs = z
+  .record(score)
+  .refine(
+    (v): v is Scores =>
+      Object.keys(v).length === concerns.length && concerns.every((id) => Object.hasOwn(v, id)),
+  );
+const credentials = z
+  .object({ model: z.string(), key: z.string().regex(/^[!-~]{1,4096}$/) })
+  .strict();
+const selection = credentials.extend({
+  revision: z.string().uuid(),
+  policy: z.literal(policy),
+  thresholds: cutoffs.nullable(),
+});
+
+export const modelCommand = z
+  .object({
+    command: z.literal("model"),
+    input: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("list") }).strict(),
+      credentials.extend({ kind: z.literal("test") }),
+      z.object({ kind: z.literal("status"), token: z.string().uuid() }).strict(),
+      z.object({ kind: z.literal("clear"), profileId: z.string().optional() }).strict(),
+    ]),
+  })
+  .strict();
+
+// Until calibration is complete, no score can authorize an automatic read.
+const defaults: Scores = Object.fromEntries(concerns.map((id) => [id, 0])) as Scores;
+const adapters = [{ id: jevId, name: "Jev", provider: "TypeSafe", defaults, connect: jev }];
+
+type Check = {
+  profileId: string;
+  controller: AbortController;
+  model: string;
+  thresholds: Scores;
+  result?: Evaluation;
+};
+
+export class ModelReviews {
+  private checks = new Map<string, Check>();
+  private probe?: { token: string; controller: AbortController; connected?: boolean };
+
+  clear(profileId?: string) {
+    if (!profileId) {
+      this.probe?.controller.abort();
+      this.probe = undefined;
+    }
+    for (const [lease, check] of this.checks)
+      if (!profileId || check.profileId === profileId) this.drop(lease);
+  }
+
+  drop(lease: string) {
+    this.checks.get(lease)?.controller.abort();
+    this.checks.delete(lease);
+  }
+
+  settings(input: z.infer<typeof modelCommand>["input"]) {
+    switch (input.kind) {
+      case "list":
+        return { policy, available: adapters.map(({ connect: _, ...description }) => description) };
+      case "clear":
+        this.clear(input.profileId);
+        return {};
+      case "status":
+        if (input.token !== this.probe?.token) return null;
+        return { connected: this.probe.connected ?? null };
+      case "test": {
+        const adapter = selectModel(adapters, input.model);
+        if (!adapter) return null;
+        const model = adapter.connect(input.key);
+        this.probe?.controller.abort();
+        const test = { token: randomUUID(), controller: new AbortController() };
+        this.probe = test;
+        void model
+          .check(AbortSignal.any([test.controller.signal, AbortSignal.timeout(6000)]))
+          .then((connected) => {
+            if (this.probe === test) this.probe.connected = connected;
+          });
+        return { token: test.token };
+      }
+    }
+  }
+
+  start(
+    row: { profileId: string; leaseId: string | null; sql: string; expiresAt: number },
+    config: unknown,
+  ) {
+    if (!row.leaseId || this.checks.has(row.leaseId)) return;
+    const parsed = selection.safeParse(config);
+    if (!parsed.success) return;
+    const settings = parsed.data;
+    const adapter = selectModel(adapters, settings.model);
+    if (!adapter) return;
+    const model = adapter.connect(settings.key);
+    const check: Check = {
+      profileId: row.profileId,
+      controller: new AbortController(),
+      model: model.id,
+      thresholds: settings.thresholds ?? adapter.defaults,
+    };
+    this.checks.set(row.leaseId, check);
+    void evaluate(
+      model,
+      postgresInput(row.sql),
+      Math.min(row.expiresAt, Date.now() + 12_000),
+      check.controller.signal,
+    ).then((result) => {
+      check.result = result;
+    });
+  }
+
+  snapshot(active: Set<string>) {
+    const updates = [];
+    for (const [leaseId, check] of this.checks) {
+      if (!active.has(leaseId)) this.drop(leaseId);
+      else if (check.result)
+        updates.push({
+          leaseId,
+          model: check.model,
+          concerns: concernsFor(check.result, check.model, check.thresholds),
+        });
+    }
+    return updates;
+  }
+}

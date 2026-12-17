@@ -10,6 +10,7 @@ import { settleQueue } from "../src/store/requests.js";
 import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
+import { ModelReviews, modelCommand } from "./models.js";
 import { lines } from "./private.js";
 import {
   attention,
@@ -48,6 +49,7 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
+  modelCommand,
   z.object({ command: z.literal("attention") }).strict(),
   z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
@@ -60,7 +62,12 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z
-    .object({ command: z.literal("claim"), ...destination, opened: z.boolean().optional() })
+    .object({
+      command: z.literal("claim"),
+      ...destination,
+      opened: z.boolean().optional(),
+      model: z.unknown().optional(),
+    })
     .strict(),
   z
     .object({
@@ -214,8 +221,12 @@ export async function serveAdmin(
   testHttps?: typeof listenHttp,
 ) {
   let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
+  const models = new ModelReviews();
   async function run(input: z.infer<typeof command>) {
-    if (input.command === "attach") return host.attach(input);
+    if (input.command === "attach") {
+      models.clear();
+      return host.attach(input);
+    }
     if (!host.ready()) return null;
     const { ctx, identity } = host;
     switch (input.command) {
@@ -228,6 +239,8 @@ export async function serveAdmin(
       }
       case "heartbeat":
         return host.heartbeat();
+      case "model":
+        return models.settings(input.input);
       case "setProfiles":
         return host.update(() => {
           setProfiles(ctx, identity.installationId, input.profiles);
@@ -237,8 +250,11 @@ export async function serveAdmin(
         return host.update(() => listGrants(ctx, input.after));
       case "decide":
         return host.update(() => decide(ctx, input.generation, input.decision));
-      case "claim":
-        return host.update(() => claim(ctx, host.reviewer(), input));
+      case "claim": {
+        const row = host.update(() => claim(ctx, host.reviewer(), input));
+        if (row && input.model && host.parser) models.start(row, input.model);
+        return row;
+      }
       case "opening":
         return host.update(() => opening(ctx, input, input.end));
       case "collect":
@@ -277,10 +293,19 @@ export async function serveAdmin(
         }
         return { page, more: entries.length > page.length };
       }
-      case "maintain":
-        return host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
-      case "review":
-        return host.update(() => decideReview(ctx, host.reviewer(), host.parser, input.action));
+      case "maintain": {
+        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
+        const active = new Set(input.leases.filter((_, i) => deadlines[i]).map((l) => l.leaseId));
+        const reviews = models.snapshot(active);
+        return input.reviews ? { deadlines, reviews } : deadlines;
+      }
+      case "review": {
+        const reply = host.update(() =>
+          decideReview(ctx, host.reviewer(), host.parser, input.action),
+        );
+        models.drop(input.action.leaseId);
+        return reply;
+      }
       case "register": {
         const access = accesses.register(input.channel);
         if (input.agent) host.agents.set(access.registrationId, input.agent);
@@ -348,6 +373,7 @@ export async function serveAdmin(
   } catch {
     control.destroy();
   } finally {
+    models.clear();
     await https?.listener.close();
   }
 }

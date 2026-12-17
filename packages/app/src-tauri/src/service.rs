@@ -1,6 +1,7 @@
 mod access;
 mod editor;
 mod lifecycle;
+mod models;
 mod process;
 mod review;
 
@@ -37,6 +38,8 @@ struct Registration {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Registry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) selection: Option<models::Selection>,
     #[serde(default)]
     disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,6 +61,7 @@ impl Default for Registry {
         let mut seed = [0; 32];
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
+            selection: None,
             disabled: false,
             offline_grants: None,
             login_requested: false,
@@ -534,6 +538,12 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if matches!(
+            body["action"].as_str(),
+            Some("models" | "saveModel" | "testModel" | "modelStatus")
+        ) {
+            return self.model_command(body).map(Response::Done);
+        }
         if body == &json!({"action":"service"}) {
             return Ok(Response::Done(self.status()));
         }
@@ -576,6 +586,10 @@ impl Host {
             }
         }
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
+            for id in self.reviews.stale_models(&self.profiles) {
+                self.reviews.clear_model(Some(id));
+                self.clear_evaluations(Some(id));
+            }
             if body["action"] != "settings" {
                 self.access.edited(&self.profiles);
             }

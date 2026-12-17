@@ -15,6 +15,7 @@ import {
   selectModel,
 } from "./decision.js";
 import { jev, jevId } from "./jev.js";
+import { ModelReviews } from "./models.js";
 import { postgresInput } from "./postgres-input.js";
 
 beforeAll(async () => {
@@ -40,8 +41,9 @@ const server = createServer(async (req, res) => {
   });
   if (status === 302) res.setHeader("Location", "/redirect");
   res.writeHead(status);
-  if (!hang) res.end(content);
+  if (!hang) res.end(req.url === "/v1/models" ? metadata : content);
 });
+let metadata = JSON.stringify({ models: [{ name: jevId }] });
 let content = JSON.stringify(reply);
 let status = 200;
 let hang = false;
@@ -49,16 +51,21 @@ async function local() {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
-  return jev(key, (url, options) => {
+  const request = fetch;
+  const localFetch: typeof fetch = (url, options) => {
     const target = new URL(String(url));
     if (target.origin !== "https://api.typesafe.ai") throw Error();
-    return fetch(`http://127.0.0.1:${port}${target.pathname}`, options);
-  });
+    return request(`http://127.0.0.1:${port}${target.pathname}`, options);
+  };
+  vi.stubGlobal("fetch", localFetch);
+  return jev(key);
 }
 afterEach(async () => {
+  vi.unstubAllGlobals();
   server.closeAllConnections();
   if (server.listening) await new Promise<void>((done) => server.close(() => done()));
   requests.length = 0;
+  metadata = JSON.stringify({ models: [{ name: jevId }] });
   content = JSON.stringify(reply);
   status = 200;
   hang = false;
@@ -67,6 +74,70 @@ const sample = () =>
   postgresInput("SELECT count(*) FROM public.account WHERE email = 'marker' /* marker */");
 const deadline = () => Date.now() + 5000;
 const signal = () => new AbortController().signal;
+
+it("tests account metadata without SQL, ignores superseded tests and requires the pinned model", async () => {
+  await local();
+  const checks = new ModelReviews();
+  const settings = { kind: "test", model: jevId, key } as const;
+  expect(checks.settings({ ...settings, model: "unknown" })).toBeNull();
+  expect(requests).toHaveLength(0);
+  metadata = JSON.stringify({ models: [{ name: "other" }] });
+  const first = checks.settings(settings) as { token: string };
+  const status = (token: string) => checks.settings({ kind: "status", token });
+  await vi.waitFor(() => expect(status(first.token)).toEqual({ connected: false }));
+  metadata = JSON.stringify({ models: [{ name: jevId }] });
+  const second = checks.settings(settings) as { token: string };
+  expect(status(first.token)).toBeNull();
+  await vi.waitFor(() => expect(status(second.token)).toEqual({ connected: true }));
+  checks.clear();
+  expect(status(second.token)).toBeNull();
+  expect(requests).toEqual(
+    Array(2).fill({ method: "GET", url: "/v1/models", body: "", authorized: true }),
+  );
+});
+
+it("isolates pending suggestions by lease and drops invalidated or expired reviews", async () => {
+  await local();
+  const checks = new ModelReviews();
+  const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
+  const row = {
+    profileId: "a",
+    leaseId: "one",
+    sql: "SELECT id FROM lab.orders WHERE id=123 /* secret */",
+    expiresAt: deadline(),
+  };
+  const active = new Set(["one", "two", "three"]);
+  for (const invalid of [
+    { policy: "old" },
+    { model: "missing" },
+    { thresholds: {} },
+    { key: "" },
+    { endpoint: "other" },
+  ]) {
+    checks.start(row, { ...config, ...invalid });
+  }
+  expect(requests).toHaveLength(0);
+  checks.start(row, { ...config, thresholds: { ...thresholds, action_danger: 0.1 } });
+  checks.start(row, config);
+  checks.start({ ...row, profileId: "b", leaseId: "two", sql: "SELECT * FROM lab.orders" }, config);
+  await vi.waitFor(() =>
+    expect(checks.snapshot(active)).toEqual([
+      { leaseId: "one", model: jevId, concerns: ["action_danger"] },
+      { leaseId: "two", model: jevId, concerns: null },
+    ]),
+  );
+  expect(requests).toHaveLength(1);
+  expect(JSON.parse(requests[0].body).state).toEqual({
+    sql: "SELECT id FROM lab . orders WHERE id = $1",
+  });
+  checks.clear("a");
+  expect(checks.snapshot(active)).toHaveLength(1);
+  hang = true;
+  checks.start({ ...row, leaseId: "three" }, config);
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  expect(checks.snapshot(new Set())).toEqual([]);
+  expect(checks.snapshot(active)).toEqual([]);
+});
 
 it("sends the five named questions with only the sanitized SQL, and tests metadata separately", async () => {
   const model = await local();

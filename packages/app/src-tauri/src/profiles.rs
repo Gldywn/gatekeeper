@@ -77,6 +77,8 @@ struct Preference {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suggestions: Option<String>,
     schema_access: bool,
     pii_flagging: bool,
     client_flagging: bool,
@@ -88,6 +90,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            suggestions: None,
             schema_access: false,
             pii_flagging: true,
             client_flagging: true,
@@ -429,6 +432,16 @@ impl Profiles {
             .any(|pref| pref.id == id && pref.settings.schema_access)
     }
 
+    pub(crate) fn suggestions(&self, id: Uuid) -> Option<&str> {
+        self.directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)?
+            .settings
+            .suggestions
+            .as_deref()
+    }
+
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
             "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id)
@@ -497,6 +510,15 @@ impl Profiles {
                     return Err(());
                 }
                 let id = self.directory.lookup(edit_id)?;
+                if let Some(model) = &settings.suggestions
+                    && !self
+                        .registry()
+                        .selection
+                        .as_ref()
+                        .is_some_and(|s| s.model == *model)
+                {
+                    return Err(());
+                }
                 let mut next = self.directory.clone();
                 let prior = &mut next
                     .preferences
