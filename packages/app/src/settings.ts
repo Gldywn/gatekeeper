@@ -1,7 +1,7 @@
 import { escapeName } from "../../plugin/src/html";
 import { gearIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
-import { getModels, type Model } from "./models";
+import { disclosure, getModels } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";
 
 export type Settings = {
@@ -11,12 +11,6 @@ export type Settings = {
   clientFlagging: boolean;
   recentlyResolved: number;
 };
-
-export function disclosure(model: Model, verb: "sees" | "receives") {
-  return model.disclosure === "sql"
-    ? `${model.provider} ${verb} the SQL structure and the schema names it reads, never result rows.`
-    : "On this Mac";
-}
 
 export function settingsHtml(profile: Profile) {
   const s = profile.settings;
@@ -28,11 +22,11 @@ export function settingsHtml(profile: Profile) {
  <div class="panel-head"><span class="panel-head-ico">${gearIcon}</span><span class="panel-title" id="settingsTitle">Settings · ${escapeName(profile.name)}</span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
  <section class="set-group">${section("Access")}
  ${row("Execution mode", "Which statements can run once you approve.", "Read-only")}
- ${row("Auto mode", 'Run eligible reads without your approval and return their results to your agent. <span data-recipient></span> <button class="plain" type="button" data-model>Change</button>', switchInput("automatic", "Auto mode", false))}
+ ${row("Auto mode", 'Run eligible reads without your approval and return their results to your agents. <span data-recipient></span> <button class="plain" type="button" data-model>Change</button>', switchInput("automatic", "Auto mode", false))}
  ${row(`<span class="set-ico">${schemaIcon}</span>Schema access <span class="set-rec">recommended</span>`, 'Give connected agents your database structure (tables, columns, types, keys) so they write more accurate, valid SQL instead of guessing names. Never exposes any row data. <span class="set-note">Off by default.</span>', switchInput("schemaAccess", "Schema access", s.schemaAccess), "recommend")}
  </section>
  <section class="set-group">${section("Detection")}
- ${row("Check manual reads with the selected model", "Send the SQL structure to the selected model even when Auto mode is off.", switchInput("suggestions", "Check manual reads with the selected model", !!s.suggestions))}
+ ${row("Check manual reads", "<span data-manual-recipient></span>", switchInput("suggestions", "Check manual reads", !!s.suggestions))}
  ${row('PII flagging <span class="set-ex pii">email</span>', "Highlight person-data columns the agent will receive.", switchInput("piiFlagging", "PII flagging", s.piiFlagging))}
  ${row('Client-data flagging <span class="set-ex client">company</span>', "Highlight company and commercial columns the agent will receive.", switchInput("clientFlagging", "Client-data flagging", s.clientFlagging))}
  </section>
@@ -66,10 +60,14 @@ export function preferences(
       '[data-setting]:not([data-setting="automatic"])',
     );
     const automatic = view.querySelector<HTMLInputElement>('[data-setting="automatic"]')!;
+    const manual = view.querySelector<HTMLInputElement>('[data-setting="suggestions"]')!;
+    const recipient = view.querySelector<HTMLElement>("[data-manual-recipient]")!;
     const change = view.querySelector<HTMLButtonElement>("[data-model]")!;
     const error = view.querySelector<HTMLElement>("[role=alert]")!;
     change.onclick = models;
+    let hasModel = false;
     automatic.disabled = true;
+    manual.disabled = !manual.checked;
     void getModels()
       .then((catalog) => {
         if (!view.isConnected) return;
@@ -84,6 +82,9 @@ export function preferences(
           (!model.credential || selected?.hasKey);
         automatic.disabled = !enabled && !available;
         if (model) view.querySelector("[data-recipient]")!.textContent = disclosure(model, "sees");
+        recipient.textContent = model ? disclosure(model) : "Unavailable";
+        hasModel = !!model;
+        manual.disabled = !hasModel && !manual.checked;
         automatic.onchange = async () => {
           const next = automatic.checked;
           automatic.checked = enabled;
@@ -96,7 +97,7 @@ export function preferences(
               model &&
               !(await confirmChange(
                 "Auto mode",
-                `Eligible SELECT reads run automatically and return their results to your agent. Everything else waits for you, and Write and Destructive always need your approval. ${disclosure(model, "receives")}`,
+                `Eligible SELECT reads run automatically and return their results to your agents. Everything else waits for you, and Write and Destructive always need your approval. ${disclosure(model)}`,
                 "Enable Auto mode",
               ))
             )
@@ -123,6 +124,7 @@ export function preferences(
       })
       .catch(() => {
         view.querySelector("[data-recipient]")!.textContent = "Unavailable";
+        recipient.textContent = "Unavailable";
       });
     close.onclick = () => {
       view.remove();
@@ -155,6 +157,7 @@ export function preferences(
           error.hidden = false;
         } finally {
           for (const input of controls) input.disabled = false;
+          manual.disabled = !hasModel && !manual.checked;
           close.disabled = false;
           control.focus({ preventScroll: true });
         }

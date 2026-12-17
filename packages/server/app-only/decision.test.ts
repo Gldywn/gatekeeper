@@ -146,7 +146,7 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toEqual([
       { leaseId: "one", model: jevId, name: jevAdapter.name, concerns: ["action_danger"] },
-      { leaseId: "two", model: jevId, name: jevAdapter.name, concerns: null },
+      { leaseId: "two", model: jevId, name: jevAdapter.name, concerns: null, reason: "input" },
     ]),
   );
   expect(requests).toHaveLength(1);
@@ -155,6 +155,20 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   });
   checks.clear("a");
   expect(checks.snapshot(active)).toHaveLength(1);
+  const wide = `SELECT ${"id,".repeat(8000)}id FROM lab.orders`;
+  checks.plan({ ...row, leaseId: "wide", sql: wide }, config);
+  checks.inspect("wide", facts, true);
+  active.add("wide");
+  await vi.waitFor(() =>
+    expect(checks.snapshot(active)).toContainEqual({
+      leaseId: "wide",
+      model: jevId,
+      name: jevAdapter.name,
+      concerns: null,
+      reason: "size",
+    }),
+  );
+  expect(requests).toHaveLength(1);
   hang = true;
   checks.plan({ ...row, leaseId: "three" }, config);
   checks.inspect("three", facts, true);

@@ -252,10 +252,24 @@ async function proveRead(mode: unknown) {
           await click(".flow .approve:enabled");
           await click(".gear:not([data-control])");
           await snap("25", '[data-setting="automatic"]:enabled');
+          const consent = (await wait("[data-manual-recipient]")).textContent;
+          if (
+            !consent ||
+            !(await wait(".preferences")).textContent?.includes(
+              "return their results to your agents.",
+            )
+          )
+            throw Error();
           await click('[data-setting="suggestions"]');
           await wait('[data-setting="suggestions"]:checked:enabled');
           await click('[data-setting="automatic"]');
           await snap("26", agree);
+          const message = (await wait(".confirm-change p")).textContent;
+          if (
+            !message?.includes("return their results to your agents.") ||
+            !message.includes(consent)
+          )
+            throw Error();
           await click(agree);
           await wait(".cell .auto");
           await click(".preferences [data-close]");

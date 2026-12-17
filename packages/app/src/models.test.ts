@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
-import { type Catalog, concernText, fields, type Model, selectedModel, tabs } from "./models";
-import { disclosure } from "./settings";
+import {
+  type Catalog,
+  concernText,
+  disclosure,
+  fields,
+  type Model,
+  selectedModel,
+  tabs,
+} from "./models";
 
 const cloud: Model = {
   name: "Remote",
@@ -47,7 +54,7 @@ it("renders the selected declaration without sharing its key or overrides with a
   expect(tabs("agents")).toContain("Decision model");
   const remote = fields(catalog, cloud);
   expect(remote).toContain("API key saved");
-  expect(remote).toContain("Example receives the SQL structure");
+  expect(remote).toContain(disclosure(cloud));
   expect(remote).toContain('value="0.25"');
   const offline = fields(catalog, local);
   expect(offline).toContain("On this Mac");
@@ -74,7 +81,7 @@ it("discloses the selected destination on the connection and when arming", () =>
   expect(disclosure(cloud, "sees")).toBe(
     "Example sees the SQL structure and the schema names it reads, never result rows.",
   );
-  expect(disclosure(cloud, "receives")).toBe(
+  expect(disclosure(cloud)).toBe(
     "Example receives the SQL structure and the schema names it reads, never result rows.",
   );
   expect(disclosure(local, "receives")).toBe("On this Mac");

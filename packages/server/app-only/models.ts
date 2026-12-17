@@ -219,6 +219,7 @@ export class ModelReviews {
           model: check.model,
           name: selectModel(adapters, check.model)?.name,
           concerns: concernsFor(check.result, check.model, check.thresholds),
+          reason: check.result.status === "unavailable" ? check.result.reason : undefined,
         });
     }
     return updates;

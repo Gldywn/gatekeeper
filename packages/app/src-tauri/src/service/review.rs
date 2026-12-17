@@ -579,8 +579,8 @@ impl Host {
                         .iter()
                         .find(|r| r["leaseId"] == card.bound["leaseId"])
                 {
-                    card.view["decision"] =
-                        json!({"model":update["model"],"name":update["name"],"concerns":update["concerns"]});
+                    card.view["decision"] = json!({"model":update["model"],"name":update["name"],
+                        "concerns":update["concerns"],"reason":update["reason"]});
                 }
                 card.deadline > now()
             });
