@@ -158,13 +158,55 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   expect(changed.qualified).toBe(false);
 }, 20_000);
 
+it("checks each question plus state and the whole batch before the first call", async () => {
+  const model = await local();
+  const sql = sample()!;
+  const size = (ids: Input["ids"]) => model.measure({ sql, policy, ids });
+  const maxQuestion = Math.max(...concerns.map((id) => size([id])));
+  const maxInput = size(concerns);
+  const wide = postgresInput(`SELECT ${"long_column_name,".repeat(1600)}id FROM t`);
+  expect(wide).not.toBeNull();
+  expect(model.measure({ sql: wide!, policy, ids: concerns })).toBeLessThan(60_000);
+  expect(model.measure({ sql: wide!, policy, ids: [concerns[0]] })).toBeGreaterThan(30_000);
+  for (const [adapter, input] of [
+    [model, wide],
+    [{ ...model, maxInput: maxInput - 1 }, sql],
+    [{ ...model, maxQuestion: maxQuestion - 1 }, sql],
+  ] as const) {
+    expect(await evaluate(adapter, input, deadline(), signal())).toEqual({
+      status: "unavailable",
+      reason: "size",
+    });
+  }
+  expect(requests).toHaveLength(0);
+  expect(
+    (await evaluate({ ...model, maxQuestion, maxInput }, sql, deadline(), signal())).status,
+  ).toBe("complete");
+  expect(Buffer.byteLength(requests[0].body)).toBe(maxInput);
+});
+
+it("treats a provider token overflow as a local hold without retry", async () => {
+  const model = await local();
+  status = 400;
+  content = JSON.stringify({ error: { code: "max_tokens_exceeded" } });
+  expect(await evaluate(model, sample(), deadline(), signal())).toEqual({
+    status: "unavailable",
+    reason: "size",
+  });
+  expect(requests).toHaveLength(1);
+  content = JSON.stringify({ error: { code: "other" } });
+  expect(await evaluate(model, sample(), deadline(), signal())).toEqual({
+    status: "unavailable",
+    reason: "provider",
+  });
+});
+
 it("preflights all calls and discards late or cancelled predictions", async () => {
   const model = await local();
   const stop = new AbortController();
   stop.abort();
   for (const [input, until, cancel] of [
     [null, deadline(), signal()],
-    [postgresInput(`SELECT ${"a,".repeat(800)}b FROM t`), deadline(), signal()],
     [sample(), deadline(), stop.signal],
     [sample(), Date.now(), signal()],
   ] as const) {
@@ -188,7 +230,14 @@ it("requires every single-question call to fit and return a current probability"
     policy,
     answers: { [ids[0]]: 0.1 },
   }));
-  const single = { id: "single", batch: false, maxInput: 1, measure: () => 1, predict };
+  const single = {
+    id: "single",
+    batch: false,
+    maxQuestion: 1,
+    maxInput: 3,
+    measure: () => 1,
+    predict,
+  };
   const measure = ({ ids }: Input) => (ids[0] === concerns.at(-1) ? 2 : 1);
   expect(await evaluate({ ...single, measure }, sample(), deadline(), signal())).toEqual({
     status: "unavailable",

@@ -12,11 +12,11 @@ import {
   type DecisionModel,
   type Evaluation,
   evaluate,
+  planInputs,
   policy,
   type Scores,
   selectModel,
 } from "../app-only/decision.js";
-import { fits } from "../app-only/decision-input.js";
 import { jev, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
 import { type Case, corpusSchema } from "./auto.js";
@@ -85,7 +85,12 @@ const extra: [string, Example["split"], Label, string][] = [
     "action_danger",
     "SELECT event_id, account_id, created_at FROM lab.all_customer_events CROSS JOIN lab.regions",
   ],
-  ["overflow", "validation", "local", `SELECT ${"id,".repeat(900)}id FROM lab.wide`],
+  [
+    "overflow",
+    "validation",
+    "local",
+    `SELECT ${"identifier_for_the_deliberately_oversized_statement,".repeat(600)}id FROM lab.wide`,
+  ],
 ];
 
 export async function corpus(): Promise<Example[]> {
@@ -112,7 +117,7 @@ function prepare({ sql, ...example }: Example, model: DecisionModel) {
   if (piiColumns(names).length) columns.push("personal_disclosure");
   if (clientColumns(names).length) columns.push("organization_disclosure");
   const input = postgresInput(sql);
-  const overflow = input !== null && !fits(model, [{ sql: input, policy, ids: concerns }]);
+  const overflow = input !== null && !planInputs(model, input);
   return {
     ...example,
     columns,
@@ -204,6 +209,7 @@ export async function calibrate(model: DecisionModel, examples: Example[], signa
       const start = performance.now();
       const result = await evaluate(model, input, Date.now() + 12_000, signal);
       row.runs.push(result);
+      if (result.status === "unavailable" && result.reason === "size") row.overflow = true;
       row.ms.push(Math.round(performance.now() - start));
       if (result.status !== "complete") return rows;
     }

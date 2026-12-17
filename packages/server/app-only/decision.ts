@@ -20,6 +20,7 @@ export type Input = { sql: ModelSql; policy: string; ids: readonly Concern[] };
 export type DecisionModel = InputBudget<Input> & {
   id: string;
   batch: boolean;
+  maxQuestion: number;
   predict: (
     input: Input,
     signal: AbortSignal,
@@ -29,6 +30,17 @@ export type DecisionModel = InputBudget<Input> & {
     answers: Record<string, number>;
   }>;
 };
+
+export class InputOverflow extends Error {}
+
+export function planInputs(model: DecisionModel, sql: ModelSql): Input[] | null {
+  const singles = concerns.map((id) => ({ sql, policy, ids: [id] }));
+  const requests = model.batch ? [{ sql, policy, ids: concerns }] : singles;
+  return fits({ maxInput: model.maxQuestion, measure: model.measure }, singles) &&
+    fits(model, requests)
+    ? requests
+    : null;
+}
 
 export type Evaluation =
   | { status: "unavailable"; reason: "input" | "size" | "cancelled" | "provider" }
@@ -83,9 +95,8 @@ export async function evaluate(
   const timer = setTimeout(() => timeout.abort(), remaining);
   const expired = () => cancel.aborted || Date.now() >= deadline || performance.now() >= until;
   try {
-    const groups = model.batch ? [concerns] : concerns.map((id) => [id]);
-    const inputs = groups.map((ids) => ({ sql, policy, ids }));
-    if (!fits(model, inputs)) return { status: "unavailable", reason: "size" };
+    const inputs = planInputs(model, sql);
+    if (!inputs) return { status: "unavailable", reason: "size" };
 
     const aborted = new Promise<never>((_, reject) => {
       cancel.addEventListener("abort", () => reject(Error()), { once: true });
@@ -106,8 +117,11 @@ export async function evaluate(
       for (const id of input.ids) scores[id] = reply.answers[id];
     }
     return { status: "complete", model: returned, policy, scores };
-  } catch {
-    return { status: "unavailable", reason: expired() ? "cancelled" : "provider" };
+  } catch (error) {
+    return {
+      status: "unavailable",
+      reason: expired() ? "cancelled" : error instanceof InputOverflow ? "size" : "provider",
+    };
   } finally {
     clearTimeout(timer);
   }

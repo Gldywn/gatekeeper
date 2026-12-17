@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type DecisionModel, type Input, questions } from "./decision.js";
+import { type DecisionModel, type Input, InputOverflow, questions } from "./decision.js";
 
 const endpoint = "https://api.typesafe.ai/v1";
 export const jevId = "jev-1.13.0";
@@ -82,11 +82,20 @@ export function jev(key: string, request = fetch) {
   return {
     id: jevId,
     batch: true,
-    // Local byte ceiling on the whole wire payload, including every question.
-    maxInput: 4096,
+    // UTF-8 bytes bound tokens if each token consumes at least one byte.
+    // TypeSafe does not document that assumption. Leave framing room under
+    // 32k per question and 64k per request even if k means 1,000.
+    maxQuestion: 30_000,
+    maxInput: 60_000,
     measure: (input: Input) => Buffer.byteLength(body(input)),
     async predict(input, signal) {
       const response = await call("/systemone", signal, body(input));
+      if (response.status === 400) {
+        const failure = JSON.parse(await responseBody(response));
+        if ((failure?.error?.code ?? failure?.code) === "max_tokens_exceeded")
+          throw new InputOverflow();
+        throw Error();
+      }
       if (response.status !== 200) {
         await response.body?.cancel();
         throw Error();
