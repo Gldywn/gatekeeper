@@ -1,9 +1,9 @@
 # PostgreSQL reads in the Mac app
 
-PostgreSQL refuses ordinary writes to persistent local tables even if Gatekeeper
-mistakes a write for a read. For example, an approved `SELECT` that calls a
-function which deletes a row fails. The row stays in the table. This protection
-works with the connection's login alone.
+PostgreSQL refuses ordinary writes to persistent local tables inside the app's
+transaction even if Gatekeeper mistakes a write for a read. For example, a
+function called by an approved `SELECT` cannot delete a row in that transaction.
+This protection works without a separate role.
 
 ## What enforces it
 
@@ -34,12 +34,16 @@ next read.
 
 ## What can still happen
 
-Reads consume resources and take locks. A permitted command such as `ANALYZE`
-can update planner estimates that survive rollback. Code called by a query can
-affect files or other sessions if privileges allow it. An extension such as
+Reads consume resources and take locks. With enough privileges a statement can
+take an exclusive table lock that blocks other reads and writes. Some maintenance
+commands can run. For example, `ANALYZE` can update planner estimates that
+survive rollback.
+
+Local rollback cannot undo work outside the transaction. Code called by a query
+can affect files or other sessions if privileges allow it. An extension such as
 [`dblink`](https://www.postgresql.org/docs/current/contrib-dblink-exec.html)
-can commit changes over another connection. Local rollback cannot undo those
-changes. Result limits do not bound database work or protect sensitive columns.
+can commit changes through a separate connection, even to the same database.
+Result limits do not bound database work or protect sensitive columns.
 
 Use a login with only the table and routine privileges needed. Check inherited
 rights, `PUBLIC` grants and access to privileged functions and extensions.

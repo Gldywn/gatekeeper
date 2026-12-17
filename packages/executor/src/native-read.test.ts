@@ -32,9 +32,12 @@ async function run(port: number, req: RunRequest, lease?: number): Promise<RunOu
     await executor.close();
   }
 }
-function peer(options: FakeOptions) {
+const guard = "DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1";
+function peer(options: FakeOptions, rejectGuard = false) {
   return startFake({
     onSimple(sql, reply) {
+      if (rejectGuard && sql === guard)
+        return reply.send(backend.error("0A000", "unsupported"), backend.ready("E"));
       if (sql === "SELECT CURRENT_USER")
         reply.send(backend.rowDescription([["current_user", 19]]), backend.dataRow(["reader"]));
       reply.send(
@@ -188,6 +191,20 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
 });
 
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => {
+  it("does not dispatch when PostgreSQL rejects the cursor", async () => {
+    const server = await peer({}, true);
+    try {
+      expect(await run(server.port, request())).toMatchObject({
+        ok: false,
+        kind: "connection",
+        dispatched: false,
+      });
+      expect(server.connections[0]?.simple.at(-1)).toBe(guard);
+      expect(server.connections[0]?.parsed).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
   it("sends one unchanged extended statement, preserves text and stops on the first excess row", async () => {
     const columns: [string, number][] = [
       ["a", 20],
@@ -220,7 +237,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
         "BEGIN TRANSACTION READ ONLY",
         "SET LOCAL statement_timeout = 1000",
         "SELECT CURRENT_USER",
-        "DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1",
+        guard,
         "ROLLBACK",
       ]);
       expect(await run(server.port, request({ maxRows: 1 }))).toMatchObject({
