@@ -252,6 +252,8 @@ async function proveRead(mode: unknown) {
           await click(".flow .approve:enabled");
           await click(".gear:not([data-control])");
           await snap("25", '[data-setting="automatic"]:enabled');
+          await click('[data-setting="suggestions"]');
+          await wait('[data-setting="suggestions"]:checked:enabled');
           await click('[data-setting="automatic"]');
           await snap("26", agree);
           await click(agree);

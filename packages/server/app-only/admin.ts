@@ -240,7 +240,7 @@ export async function serveAdmin(
     const { ctx, identity } = host;
     switch (input.command) {
       case "attention":
-        return host.update(() => attention(ctx));
+        return host.update(() => attention(ctx, models));
       case "drain": {
         const status = host.stopAdmission(input.preparing);
         if ("drained" in status) await sessions.disconnect();
@@ -275,8 +275,8 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim": {
         const row = host.update(() => claim(ctx, host.reviewer(), input));
-        if (row && input.model && host.parser && (row.suggest || row.automatic))
-          models.start(row, input.model);
+        if (row && input.model && host.parser && models.plan(row, input.model))
+          return { ...row, planned: true };
         return row;
       }
       case "opening": {
@@ -330,7 +330,8 @@ export async function serveAdmin(
         const reply = host.update(() =>
           decideReview(ctx, host.reviewer(), host.parser, input.action, models),
         );
-        if (input.action.kind !== "auto") models.drop(input.action.leaseId);
+        if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
+          models.drop(input.action.leaseId);
         return reply;
       }
       case "register": {

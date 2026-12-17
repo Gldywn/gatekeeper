@@ -37,6 +37,7 @@ const catalog: Catalog = {
     model: "remote",
     revision: "one",
     hasKey: true,
+    needsUpdate: false,
     thresholds: { ...cloud.defaults, action_danger: 0.25 },
   },
 };

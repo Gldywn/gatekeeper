@@ -118,6 +118,7 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   const row = {
     profileId: "a",
     leaseId: "one",
+    suggest: true,
     sql: "SELECT id FROM lab.orders WHERE id=123 /* secret */",
     expiresAt: deadline(),
   };
@@ -129,12 +130,19 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
     { key: "" },
     { endpoint: "other" },
   ]) {
-    checks.start(row, { ...config, ...invalid });
+    expect(checks.plan(row, { ...config, ...invalid })).toBeUndefined();
   }
   expect(requests).toHaveLength(0);
-  checks.start(row, { ...config, thresholds: { ...thresholds, action_danger: 0.1 } });
-  checks.start(row, config);
-  checks.start({ ...row, profileId: "b", leaseId: "two", sql: "SELECT * FROM lab.orders" }, config);
+  checks.plan(row, { ...config, thresholds: { ...thresholds, action_danger: 0.1 } });
+  checks.plan(row, config);
+  checks.plan({ ...row, profileId: "b", leaseId: "two", sql: "SELECT * FROM lab.orders" }, config);
+  const facts = [{ schema: "lab", name: "orders", columns: ["id"] }];
+  expect(requests).toHaveLength(0);
+  expect(checks.inspect("one", facts, true)).toEqual({ started: true, automatic: false });
+  expect(checks.inspect("one", facts, true)).toBeNull();
+  checks.inspect("two", facts, true);
+  checks.plan({ ...row, leaseId: "disabled" }, config);
+  expect(checks.inspect("disabled", facts, false)).toEqual({ started: false, automatic: false });
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toEqual([
       { leaseId: "one", model: jevId, name: jevAdapter.name, concerns: ["action_danger"] },
@@ -148,7 +156,8 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   checks.clear("a");
   expect(checks.snapshot(active)).toHaveLength(1);
   hang = true;
-  checks.start({ ...row, leaseId: "three" }, config);
+  checks.plan({ ...row, leaseId: "three" }, config);
+  checks.inspect("three", facts, true);
   await vi.waitFor(() => expect(requests).toHaveLength(2));
   expect(checks.snapshot(new Set())).toEqual([]);
   expect(checks.snapshot(active)).toEqual([]);

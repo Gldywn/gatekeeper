@@ -61,6 +61,7 @@ export const review = z
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
       binding.extend({ kind: z.literal("approve"), flags: flags.optional() }),
+      binding.extend({ kind: z.literal("evaluate"), facts: z.unknown(), suggestions: z.boolean() }),
       binding.extend({
         kind: z.literal("auto"),
         source: z.literal("automatic"),
@@ -180,8 +181,15 @@ export function decideReview(
       throw Error();
     return decision;
   };
-  if (action.kind === "approve" || action.kind === "reject" || action.kind === "auto") {
+  if (
+    action.kind === "approve" ||
+    action.kind === "reject" ||
+    action.kind === "auto" ||
+    action.kind === "evaluate"
+  ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
+    if (action.kind === "evaluate")
+      return models.inspect(leaseId, action.facts, action.suggestions);
     if (action.kind === "reject") {
       resolve(ctx, id, leaseId, {
         status: "rejected",

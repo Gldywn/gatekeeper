@@ -11,10 +11,15 @@ Auto mode starts off. Enabling it covers new proposals from every granted
 access on that connection, including future grants. It survives a temporary
 loss of the connection. Quitting the app, changing the destination or saving
 new model settings turns it off. A separate setting lets the model check
-manual reads without authorizing them.
+manual reads without authorizing them. Without that setting, a read that
+fails local eligibility checks never goes to the model.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
 replaces supported literals with parameters and parses the result again.
+The app checks referenced column names against the local catalog before
+sending them. For example, an unknown column written in double quotes
+could be a mistaken string literal. It stays local. Identifiers such as
+aliases and function names may themselves reveal sensitive information.
 It sends no rows, agent intent or catalog metadata. If removing a value
 loses necessary context, or the whole input cannot fit, the read stays
 manual. The result also stays manual if any question raises a concern,
@@ -73,6 +78,8 @@ can commit changes through a separate connection, even to the same database.
 A view or a row security policy can call a function that never appears in
 the submitted SQL. A model that sees only the statement cannot see that call.
 Result limits do not bound database work or protect sensitive columns.
+Each decision covers one statement. Repeated lookups can retrieve many
+records even when each lookup returns just one row.
 
 Use a login with only the table and routine privileges needed. Check inherited
 rights, `PUBLIC` grants and access to privileged functions and extensions.

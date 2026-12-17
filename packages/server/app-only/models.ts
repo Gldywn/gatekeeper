@@ -10,6 +10,7 @@ import {
   selectModel,
 } from "./decision.js";
 import { jevAdapter } from "./jev.js";
+import { eligiblePostgres, knownPostgresNames } from "./postgres-auto.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -53,6 +54,7 @@ type Check = {
   controller: AbortController;
   model: string;
   thresholds: Scores;
+  begin?: (facts: unknown, suggestions: boolean) => boolean;
   result?: Evaluation;
   automatic?: {
     activation: string;
@@ -109,17 +111,18 @@ export class ModelReviews {
     }
   }
 
-  start(
+  plan(
     row: {
       profileId: string;
       leaseId: string | null;
       sql: string;
       expiresAt: number;
+      suggest?: boolean;
       automatic?: { activation: string; revision: string };
     },
     config: unknown,
   ) {
-    if (!row.leaseId || this.checks.has(row.leaseId)) return;
+    if (!row.leaseId || this.checks.has(row.leaseId) || (!row.suggest && !row.automatic)) return;
     const parsed = selection.safeParse(config);
     if (!parsed.success) return;
     const settings = parsed.data;
@@ -141,15 +144,44 @@ export class ModelReviews {
             }
           : undefined,
     };
+    if (!row.suggest && !check.automatic) return;
+    check.begin = (facts, suggestions) => {
+      if (!this.covers(row.leaseId!) || !eligiblePostgres(row.sql, facts))
+        check.automatic = undefined;
+      if (!check.automatic && (!row.suggest || !suggestions || !knownPostgresNames(row.sql, facts)))
+        return false;
+      void evaluate(
+        model,
+        postgresInput(row.sql),
+        Math.min(row.expiresAt, Date.now() + 12_000),
+        check.controller.signal,
+      ).then((result) => {
+        check.result = result;
+      });
+      return true;
+    };
     this.checks.set(row.leaseId, check);
-    void evaluate(
-      model,
-      postgresInput(row.sql),
-      Math.min(row.expiresAt, Date.now() + 12_000),
-      check.controller.signal,
-    ).then((result) => {
-      check.result = result;
-    });
+    return true;
+  }
+
+  inspect(lease: string, facts: unknown, suggestions: boolean) {
+    const check = this.checks.get(lease);
+    if (!check?.begin) return null;
+    const begin = check.begin;
+    delete check.begin;
+    const started = begin(facts, suggestions);
+    if (!started) this.drop(lease);
+    return { started, automatic: !!check.automatic };
+  }
+
+  covers(leaseId: string) {
+    const check = this.checks.get(leaseId);
+    return (
+      !!check?.automatic &&
+      check.automatic.expires > Date.now() &&
+      check.automatic.until > performance.now() &&
+      (!check.result || concernsFor(check.result, check.model, check.thresholds)?.length === 0)
+    );
   }
 
   automatic(leaseId: string, sql: string) {

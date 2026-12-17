@@ -78,7 +78,10 @@ export function preferences(
         let enabled = !!catalog.automatic?.includes(profile.profileId);
         automatic.checked = enabled;
         const available =
-          !!model && model.state === "available" && (!model.credential || selected?.hasKey);
+          !!model &&
+          model.state === "available" &&
+          !selected?.needsUpdate &&
+          (!model.credential || selected?.hasKey);
         automatic.disabled = !enabled && !available;
         if (model) view.querySelector("[data-recipient]")!.textContent = disclosure(model, "sees");
         automatic.onchange = async () => {

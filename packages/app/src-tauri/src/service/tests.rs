@@ -173,6 +173,24 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
     assert!(host.profiles.suggestions(id));
     assert!(!edited.to_string().contains(&key));
     let mut arm = json!({"action":"autoMode","profileId":id,"destinationRevision":profile["destinationRevision"],"revision":saved["selected"]["revision"],"enabled":true});
+    let original = host.profiles.registry().clone();
+    for (field, invalid) in [
+        ("policy", json!("old")),
+        ("thresholds", json!({})),
+        ("model", json!("removed")),
+    ] {
+        let mut stale = original.clone();
+        let mut selection = serde_json::to_value(&stale.selection).unwrap();
+        selection[field] = invalid;
+        stale.selection = serde_json::from_value(selection).unwrap();
+        host.profiles.save_registry(stale).unwrap();
+        let description = host.model_command(&load).unwrap();
+        assert_eq!(description["selected"]["needsUpdate"], true);
+        assert!(description["selected"]["thresholds"].is_null());
+        assert!(host.handle(&arm).is_err());
+        assert!(host.armed.is_empty());
+    }
+    host.profiles.save_registry(original).unwrap();
     host.handle(&arm).unwrap();
     let token = host.armed[&id].token;
     host.restart().unwrap();

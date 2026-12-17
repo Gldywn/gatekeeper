@@ -87,6 +87,27 @@ struct Card {
     stop: Option<Receiver<Value>>,
 }
 
+impl Card {
+    // The service withdrew this reservation before dispatch. A human
+    // approval must acquire a new attempt on the same proposal and lease.
+    fn return_to_review(&mut self) -> Result<(), ()> {
+        self.bound["source"] = json!("human");
+        let binding = self.bound.as_object_mut().ok_or(())?;
+        binding.remove("attemptId");
+        binding.remove("access");
+        let view = self.view.as_object_mut().ok_or(())?;
+        view.remove("startedAt");
+        view.remove("automatic");
+        view.remove("stop");
+        self.result = None;
+        self.stop = None;
+        self.activation = None;
+        self.model = None;
+        self.view["decision"] = Value::Null;
+        Ok(())
+    }
+}
+
 impl Reviews {
     #[cfg(test)]
     pub(super) fn with_read(profile: Uuid) -> Self {
@@ -444,6 +465,30 @@ impl Host {
         Ok(Value::Null)
     }
 
+    fn evaluate_card(&mut self, reference: Uuid) {
+        let Some(card) = self.reviews.cards.get(&reference) else {
+            return;
+        };
+        if card.model.is_none() || card.result.is_some() {
+            return;
+        }
+        let mut action = card.bound.clone();
+        action["facts"] = card.view["facts"].clone();
+        action["suggestions"] = json!(self.profiles.suggestions(card.profile));
+        let reply = self
+            .check(card)
+            .and_then(|_| self.review_call(action, "evaluate"))
+            .unwrap_or(Value::Null);
+        if let Some(card) = self.reviews.cards.get_mut(&reference) {
+            if reply["automatic"] != true {
+                card.activation = None;
+            }
+            if reply["started"] != true {
+                card.model = None;
+            }
+        }
+    }
+
     pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
         while let Some(i) = self
             .reviews
@@ -457,6 +502,7 @@ impl Host {
                 && card.result.is_none()
             {
                 card.view["facts"] = data.unwrap_or(Value::Null);
+                self.evaluate_card(reference);
             }
         }
         let mut finished = vec![];
@@ -478,19 +524,7 @@ impl Host {
                 && value["kind"] != "cancelled"
                 && self.review_call(card.bound.clone(), "withdraw")? == json!({})
             {
-                card.bound["source"] = json!("human");
-                let binding = card.bound.as_object_mut().ok_or(())?;
-                binding.remove("attemptId");
-                binding.remove("access");
-                let view = card.view.as_object_mut().ok_or(())?;
-                view.remove("startedAt");
-                view.remove("automatic");
-                view.remove("stop");
-                card.result = None;
-                card.stop = None;
-                card.activation = None;
-                card.model = None;
-                card.view["decision"] = Value::Null;
+                card.return_to_review()?;
                 self.reviews.cards.insert(reference, card);
                 continue;
             }
@@ -572,7 +606,6 @@ impl Host {
             {
                 card.activation = None;
                 card.model = None;
-                card.view["decision"]["concerns"] = Value::Null;
             }
         }
         for profile in ready {
@@ -632,9 +665,11 @@ impl Host {
                 .as_array()
                 .filter(|r| !r.is_empty())
                 .map(|r| json!(r));
-            if relations.is_none() {
+            let no_probe = relations.is_none();
+            if no_probe {
                 view["facts"] = Value::Null;
             }
+            let model = model.filter(|_| reply["planned"] == true);
             self.reviews.cards.insert(
                 reference,
                 Card {
@@ -645,8 +680,9 @@ impl Host {
                     route: self.access.route_id(profile, revision),
                     owner,
                     model,
-                    activation: serde_json::from_value(reply["automatic"]["activation"].clone())
-                        .ok(),
+                    activation: model.and_then(|_| {
+                        serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
+                    }),
                     deadline,
                     bound,
                     view,
@@ -655,6 +691,9 @@ impl Host {
                     stop: None,
                 },
             );
+            if no_probe {
+                self.evaluate_card(reference);
+            }
         }
         // Keep waiting work on its card. Removal or approval cancels a queued
         // inspection without dropping the next card's column information.
@@ -682,6 +721,27 @@ impl Host {
         }
         Ok(())
     }
+}
+
+#[test]
+fn withdrawn_auto_attempt_keeps_only_the_human_binding() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.activation = Some(Uuid::new_v4());
+    card.model = Some(Uuid::new_v4());
+    card.stop = Some(mpsc::channel().1);
+    card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
+        "source":"automatic","access":"read","attemptId":"old"});
+    card.view = json!({"id":"one","decision":{"concerns":[]},"automatic":true,
+        "startedAt":1,"stop":"pending"});
+    card.return_to_review().unwrap();
+    assert_eq!(
+        card.bound,
+        json!({"requestId":"one","leaseId":"same","sql":"SELECT 1","source":"human"})
+    );
+    assert_eq!(card.view, json!({"id":"one","decision":null}));
+    assert!(card.activation.is_none() && card.model.is_none());
+    assert!(card.stop.is_none() && card.result.is_none());
 }
 
 #[test]

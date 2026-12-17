@@ -41,6 +41,26 @@ impl Selection {
     pub(super) fn configured(&self) -> bool {
         self.no_credential || !self.key.is_empty()
     }
+
+    fn current(&self, catalog: &Value) -> bool {
+        let Some(adapter) = catalog["available"].as_array().and_then(|list| {
+            list.iter()
+                .find(|m| m["id"] == self.model && m["state"] == "available")
+        }) else {
+            return false;
+        };
+        let Some(defaults) = adapter["defaults"].as_object() else {
+            return false;
+        };
+        catalog["policy"] == self.policy
+            && self.no_credential == adapter["credential"].is_null()
+            && (!self.no_credential || self.key.is_empty())
+            && self.thresholds.as_ref().is_none_or(|t| {
+                t.len() == defaults.len()
+                    && t.iter()
+                        .all(|(id, value)| defaults.contains_key(id) && (0.0..=1.0).contains(value))
+            })
+    }
 }
 
 fn credential(
@@ -66,10 +86,12 @@ fn credential(
 
 fn settings(mut catalog: Value, current: Option<&Selection>) -> Value {
     if let Some(selected) = current {
+        let valid = selected.current(&catalog);
         catalog["selected"] = json!({
             "revision":selected.revision,
             "model":selected.model,
-            "thresholds":if catalog["policy"]==selected.policy {json!(selected.thresholds)} else {Value::Null},
+            "thresholds":if valid {json!(selected.thresholds)} else {Value::Null},
+            "needsUpdate":!valid,
             "hasKey":!selected.key.is_empty()
         });
     }
@@ -119,34 +141,21 @@ impl Host {
                 thresholds,
             } => {
                 let key = credential(current, revision, &model, key)?;
-                let adapter = available
-                    .iter()
-                    .find(|m| m["id"] == model && m["state"] == "available")
-                    .ok_or(())?;
-                let defaults = adapter["defaults"].as_object().ok_or(())?;
+                let adapter = available.iter().find(|m| m["id"] == model).ok_or(())?;
                 let no_credential = adapter["credential"].is_null();
-                if no_credential && !key.is_empty() {
-                    return Err(());
-                }
-                if catalog["policy"] != policy
-                    || thresholds.as_ref().is_some_and(|t| {
-                        t.len() != defaults.len()
-                            || t.iter().any(|(id, value)| {
-                                !defaults.contains_key(id) || !(0.0..=1.0).contains(value)
-                            })
-                    })
-                {
-                    return Err(());
-                }
-                let mut registry = self.profiles.registry().clone();
-                registry.selection = Some(Selection {
+                let selection = Selection {
                     revision: Uuid::new_v4(),
                     model,
                     policy,
                     key,
                     no_credential,
                     thresholds,
-                });
+                };
+                if !selection.current(&catalog) {
+                    return Err(());
+                }
+                let mut registry = self.profiles.registry().clone();
+                registry.selection = Some(selection);
                 self.profiles.save_registry(registry)?;
                 self.armed.clear();
                 self.reviews.clear_model(None);

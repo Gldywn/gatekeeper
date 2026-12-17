@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { analyzePg } from "../../plugin/src/sql/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "../src/config.js";
-import { releaseAlerts, remindAlerts } from "../src/store/alerts.js";
+import { handOffAlerts, remindAlerts } from "../src/store/alerts.js";
 import { logAudit } from "../src/store/audit.js";
 import {
   notifyDecision,
@@ -11,6 +11,7 @@ import {
 } from "../src/store/db.js";
 import { claimNext, submit } from "../src/store/requests.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
+import type { ModelReviews } from "./models.js";
 
 type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };
@@ -505,16 +506,31 @@ export function submitTargeted(
   });
 }
 
-// Only the app's native owner consumes these stages. Grant prompts become
-// eligible for the first alert when released to the human queue.
-export function attention(ctx: StoreContext) {
-  const count = ctx.db
-    .prepare(`SELECT count(*) FROM requests r JOIN current_targets t
-    ON t.request_id=r.id WHERE t.allowed AND r.state IN ('pending','leased') AND r.expires_at>?`)
-    .pluck()
-    .get(ctx.now());
+// A submitted activation covers the wait for a lease. Only that lease's
+// live review can keep it quiet afterwards, at most until half its lifetime.
+export function attention(ctx: StoreContext, models: ModelReviews) {
+  const rows = ctx.db
+    .prepare(`SELECT r.id, r.alert_stage, r.lease_id, m.activation,
+      r.created_at + r.expires_at <= 2 * @now AS halfway
+    FROM requests r JOIN current_targets t ON t.request_id=r.id
+    LEFT JOIN auto_modes m ON m.scope=t.scope AND m.activation=json_extract(r.policy_json, '$.activation')
+    WHERE t.allowed AND r.state IN ('pending','leased') AND r.expires_at>@now`)
+    .iterate({ now: ctx.now() }) as Iterable<{
+    id: string;
+    alert_stage: number;
+    lease_id: string | null;
+    activation: string | null;
+    halfway: number;
+  }>;
+  const due: string[] = [];
+  let count = 0;
+  for (const row of rows) {
+    if (!row.halfway && (row.activation || (row.lease_id && models.covers(row.lease_id)))) continue;
+    count++;
+    if (!row.alert_stage && due.length < 256) due.push(row.id);
+  }
   const alert =
     !!count &&
-    (releaseAlerts(ctx, NOTIFY_COOLDOWN_MS) !== null || remindAlerts(ctx, NOTIFY_COOLDOWN_MS));
+    (handOffAlerts(ctx, due, NOTIFY_COOLDOWN_MS) !== null || remindAlerts(ctx, NOTIFY_COOLDOWN_MS));
   return { count, alert };
 }

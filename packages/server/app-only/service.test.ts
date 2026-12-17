@@ -511,7 +511,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     );
     const submit = (client: Client, text = sql) =>
       call(client, propose, { ...proposal, sql: text, idempotency_key: randomUUID() });
-    const claim = () => app.send({ command: "claim", ...target, model });
+    const claim = (suggestions = false) =>
+      app.send({ command: "claim", ...target, model, suggestions });
     const act = (action: object) => app.send({ command: "review", action });
     await submit(app.client);
     await app.answer("allow");
@@ -522,15 +523,34 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(next.client);
     expect(await claim()).toBeNull();
     await app.answer("allow", (await app.grants()).find((g) => !g.allowed)!.generation);
-    const check = async (text = sql) => {
-      const { requestId, leaseId, generation, registrationId, automatic } = await claim();
+    const check = async (text = sql, suggestions = false) => {
+      const { requestId, leaseId, generation, registrationId, automatic, planned } =
+        await claim(suggestions);
       expect(automatic).toEqual({ revision, activation });
+      expect(planned).toBe(true);
+      const evaluation = {
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        ...target,
+        sql: text,
+        kind: "evaluate",
+        suggestions,
+        source: "human",
+        facts,
+      };
+      expect(await act({ ...evaluation, sql: `${text} ` })).toBeNull();
+      const started = text === sql || (suggestions && text === "SELECT status FROM lab.orders");
+      expect(await act(evaluation)).toEqual({ started, automatic: text === sql });
+      expect(await act(evaluation)).toBeNull();
       const leases = [{ requestId, leaseId, attemptId: null }];
-      await vi.waitFor(async () =>
-        expect(
-          (await app.send({ command: "maintain", leases, reviews: true })).reviews,
-        ).toHaveLength(1),
-      );
+      if (started)
+        await vi.waitFor(async () =>
+          expect(
+            (await app.send({ command: "maintain", leases, reviews: true })).reviews,
+          ).toHaveLength(1),
+        );
       return {
         requestId,
         leaseId,
@@ -587,11 +607,21 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       "DELETE FROM lab.orders",
       "SELECT * FROM lab.orders",
       "SELECT status FROM lab.orders FOR UPDATE",
+      "SELECT status FROM lab.orders",
+      "SELECT a.status FROM lab.orders a JOIN lab.orders b ON a.id=b.id",
+      "SELECT count(*) FROM lab.orders",
     ]) {
       await submit(app.client, text);
       expect(await act(await check(text))).toBeNull();
     }
+    const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
+    await submit(app.client, unknown);
+    expect(await act(await check(unknown, true))).toBeNull();
     expect(bodies).toHaveLength(1);
+    const manual = "SELECT status FROM lab.orders";
+    await submit(app.client, manual);
+    expect(await act(await check(manual, true))).toBeNull();
+    expect(bodies).toHaveLength(2);
     score = 0.2;
     await submit(app.client);
     expect(await act(await check())).toBeNull();
@@ -625,7 +655,28 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const target = { profileId: "a", destinationRevision: "1" };
     const revision = randomUUID();
     const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
-    const claim = () => app.send({ command: "claim", ...target, model, suggestions: true });
+    const claim = async () => {
+      const row = await app.send({ command: "claim", ...target, model, suggestions: true });
+      const { requestId, leaseId, generation, registrationId, sql } = row;
+      const facts = [{ schema: "lab", name: "orders", columns: ["status"] }];
+      const reply = await app.send({
+        command: "review",
+        action: {
+          kind: "evaluate",
+          source: "human",
+          suggestions: true,
+          requestId,
+          leaseId,
+          generation,
+          registrationId,
+          sql,
+          ...target,
+          facts,
+        },
+      });
+      expect(reply).toEqual(row.planned ? { started: true, automatic: false } : null);
+      return row;
+    };
     const sql = "SELECT status FROM lab.orders LIMIT 1";
     const submit = () =>
       call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
@@ -808,6 +859,53 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(get(again.ctx, waiting)?.state).toBe("rejected");
     expect(get(again.ctx, requestId)?.state).toBe("rejected");
     expect((await again.grants())[0].allowed).toBe(1);
+  });
+
+  it("waits for the automatic check unless a human is needed or half the lifetime passed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error()));
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
+    const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
+    const status = { command: "attention" };
+    const silent = { count: 0, alert: false };
+    await app.send(mode);
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    expect(await app.send(status)).toEqual(silent);
+    const { requestId, leaseId, generation, registrationId } = await app.send({
+      command: "claim",
+      ...target,
+      model,
+    });
+    expect(await app.send(status)).toEqual(silent);
+    expect(
+      await app.send({
+        command: "review",
+        action: {
+          kind: "evaluate",
+          source: "human",
+          suggestions: false,
+          sql: proposal.sql,
+          requestId,
+          leaseId,
+          generation,
+          registrationId,
+          ...target,
+          facts: null,
+        },
+      }),
+    ).toEqual({ started: false, automatic: false });
+    expect(await app.send(status)).toEqual({ count: 1, alert: true });
+    await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
+    expect(await app.send(status)).toEqual({ count: 1, alert: false });
+    app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
+    app.ctx.db
+      .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
+      .run(app.ctx.ttl + 1000);
+    expect(await app.send(status)).toEqual({ count: 2, alert: true });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("counts human decisions, coalesces bursts and remembers the halfway alert through restarts", async () => {

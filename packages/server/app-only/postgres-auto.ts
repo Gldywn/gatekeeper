@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PREVIEW_LIMIT } from "../../plugin/src/sql/load-plan.js";
+import { analyzePg } from "../../plugin/src/sql/pg/inspect.js";
 import { readPg } from "../../plugin/src/sql/pg/parse.js";
 import { clientColumns, piiColumns } from "../../plugin/src/sql/schema.js";
 
@@ -52,12 +53,14 @@ const statement = z
     op: z.literal("SETOP_NONE"),
   })
   .strict();
+const relation = z.object({
+  schema: z.string().nullable(),
+  name: z.string(),
+  columns: z.array(z.string()),
+});
 const catalog = z.tuple([
-  z.object({
-    schema: z.string(),
-    name: z.string(),
+  relation.extend({
     plain: z.literal(true),
-    columns: z.array(z.string()),
     indexes: z
       .array(
         z.object({
@@ -69,6 +72,26 @@ const catalog = z.tuple([
       .nullable(),
   }),
 ]);
+
+// A misspelled literal such as status = "active" parses as a column. Keep
+// unknown names local even when the person asks for manual suggestions.
+export function knownPostgresNames(sql: string, facts: unknown): boolean {
+  try {
+    const read = analyzePg(sql);
+    if (!read) return false;
+    const tables = z.array(relation).parse(facts ?? []);
+    if (tables.length !== read.tables.length) return false;
+    const fields = new Set<string>();
+    for (const { schema, name } of read.tables) {
+      const source = tables.find((t) => t.schema === schema && t.name === name);
+      if (!source) return false;
+      for (const field of source.columns) fields.add(field);
+    }
+    return read.columns.every((name) => fields.has(name));
+  } catch {
+    return false;
+  }
+}
 
 // Auto mode needs a bound on the rows returned even though the model cannot
 // see LIMIT values. Only direct fields of one verified base table qualify.

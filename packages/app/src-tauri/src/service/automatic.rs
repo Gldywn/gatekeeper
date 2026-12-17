@@ -41,7 +41,10 @@ impl Host {
         if change.action != "autoMode"
             || self.profiles.revision(id) != Some(change.destination_revision)
             || model.revision != change.revision
-            || change.enabled && !model.configured()
+            || change.enabled
+                && (!model.configured()
+                    || self.model_command(&json!({"action":"models"}))?["selected"]["needsUpdate"]
+                        != false)
         {
             return Err(());
         }

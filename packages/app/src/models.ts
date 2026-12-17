@@ -8,7 +8,13 @@ export type Catalog = {
   available: Model[];
   automatic?: string[];
   policy: string;
-  selected?: { model: string; revision: string; hasKey: boolean; thresholds: Scores | null };
+  selected?: {
+    model: string;
+    revision: string;
+    hasKey: boolean;
+    thresholds: Scores | null;
+    needsUpdate: boolean;
+  };
 };
 export type Finding = { model: string; name: string; concerns: Concern[] | null };
 const labels: Record<Concern, string> = {
@@ -108,7 +114,7 @@ export async function models(
       save.disabled =
         !available ||
         scores.some((s) => !s.validity.valid) ||
-        (current && !changed && key() === undefined) ||
+        (current && !catalog?.selected?.needsUpdate && !changed && key() === undefined) ||
         (!deleted && secret !== null && !secret.hidden && !secret.value);
     }
     for (const score of scores) score.oninput = refresh;

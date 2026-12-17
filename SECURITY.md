@@ -553,7 +553,21 @@ if the renderer is compromised. The view supplies no SQL or access class
 for execution. The private service must classify the stored text as a single,
 unblocked PostgreSQL read. It refuses approval when parsing is unavailable.
 There is no override. The reservation binds the statement, lease, owner,
-human approval, attempt, registration, grant generation, profile and revision.
+approval source, attempt, registration, grant generation, profile and revision.
+
+Auto mode delegates eligible reads for one connection to the app. It covers
+new proposals from all agents granted access, including agents allowed later.
+The host and service check the delegation and decision again before dispatch.
+Any concern or missing evidence requires a human decision. Quitting, changing
+the destination or saving the decision model settings ends the delegation.
+See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
+
+The app stores the model key in its Keychain vault and passes it to the private
+service for model access. The connection test requests model metadata only.
+Auto mode checks eligible reads. A separate setting allows checks on manual
+reads. A cloud provider receives SQL structure and identifiers, including
+aliases and routine names. Identifiers themselves can be sensitive. The app
+withholds literals, comments, intent, catalog metadata and result rows.
 
 The driver checks its signed parent and uses a fresh connection. It begins
 a read-only transaction, sets a statement timeout and assumes the configured

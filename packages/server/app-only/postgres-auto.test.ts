@@ -1,6 +1,6 @@
 import { beforeAll, expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
-import { eligiblePostgres } from "./postgres-auto.js";
+import { eligiblePostgres, knownPostgresNames } from "./postgres-auto.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
@@ -13,6 +13,21 @@ const table = {
   indexes: [{ unique: true, integerLookup: true, columns: ["id"] }],
 };
 const lookup = "SELECT o.status FROM lab.orders AS o WHERE o.id = 42";
+it("keeps unconfirmed column names local even for manual checks", () => {
+  expect(knownPostgresNames(lookup, [table])).toBe(true);
+  expect(
+    knownPostgresNames("SELECT count(*) FROM lab.orders WHERE \"email\" = 'internal'", [table]),
+  ).toBe(true);
+  expect(knownPostgresNames("SELECT now()", null)).toBe(true);
+  expect(knownPostgresNames(lookup, null)).toBe(false);
+  expect(knownPostgresNames(lookup, [{ ...table, name: "another" }])).toBe(false);
+  for (const id of ['"Dupont"', "active", '"STATUS"']) {
+    expect(knownPostgresNames(`SELECT id FROM lab.orders WHERE status = ${id}`, [table])).toBe(
+      false,
+    );
+    expect(knownPostgresNames(`SELECT ${id}`, null)).toBe(false);
+  }
+});
 it("requires a bounded read of named columns known to the catalog", () => {
   expect(eligiblePostgres(lookup, [table])).toBe(true);
   expect(eligiblePostgres("SELECT status FROM lab.orders LIMIT 5", [table])).toBe(true);
