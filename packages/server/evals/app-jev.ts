@@ -338,7 +338,11 @@ async function main() {
   }
   if (args.length !== 1 || args[0] !== "--live") throw Error();
   const key = process.env.JEV_API_KEY;
-  if (!key?.trim()) throw Error();
+  if (!key?.trim()) {
+    console.error("JEV_API_KEY is not set. Run the read line first.");
+    process.exitCode = 1;
+    return;
+  }
   await mkdir(dir, { recursive: true });
   const controller = new AbortController();
   process.once("SIGINT", () => controller.abort());
