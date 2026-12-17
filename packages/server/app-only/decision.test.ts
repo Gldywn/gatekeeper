@@ -322,6 +322,7 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
 }, 20_000);
 
 it("keeps the previous holdout as a fixed diagnostic", async () => {
+  expect(jevAdapter.defaults).toEqual({ ...fixed, action_danger: 0.505, function_call: 0.14 });
   const rows = await calibrate(await local(), holdout, signal());
   expect(rows).toHaveLength(100);
   expect(requests).toHaveLength(200);

@@ -1,12 +1,10 @@
 import { z } from "zod";
 import {
   type Adapter,
-  concerns,
   type DecisionModel,
   type Input,
   InputOverflow,
   questions,
-  type Scores,
 } from "./decision.js";
 
 const endpoint = "https://api.typesafe.ai/v1";
@@ -20,8 +18,16 @@ export const jevAdapter: Adapter = {
   credential: "apiKey",
   downloadBytes: null,
   state: "available",
-  // Until calibration is complete, no score passes the built-in cutoffs.
-  defaults: Object.fromEntries(concerns.map((id) => [id, 0])) as Scores,
+  // Calibrated on development cases only. The holdout can reject these
+  // cutoffs but must never contribute to their values.
+  defaults: {
+    personal_disclosure: 0.11,
+    organization_disclosure: 0.24,
+    action_danger: 0.505,
+    function_call: 0.14,
+    secret_disclosure: 0.28,
+    insufficient_context: 0.57,
+  },
   connect: jev,
 };
 const guidance =
