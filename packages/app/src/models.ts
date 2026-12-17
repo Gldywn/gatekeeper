@@ -15,13 +15,20 @@ const labels: Record<Concern, string> = {
   personal_disclosure: "Personal data",
   organization_disclosure: "Client data",
   action_danger: "Action risk",
+  function_call: "Function calls",
   secret_disclosure: "Access secrets",
   insufficient_context: "Unclear meaning",
 };
 
 export function concernText(finding?: Finding | null) {
   if (!finding || finding.concerns?.length === 0) return "";
-  const text = finding.concerns?.map((id) => labels[id]).join(", ") || "Evaluation unavailable.";
+  const text = finding.concerns
+    ? [
+        ...new Set(
+          finding.concerns.map((id) => labels[id === "function_call" ? "action_danger" : id]),
+        ),
+      ].join(", ")
+    : "Evaluation unavailable.";
   return `<b>${escapeName(finding.name)}</b> ${text}`;
 }
 

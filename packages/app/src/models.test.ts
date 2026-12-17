@@ -16,6 +16,7 @@ const cloud: Model = {
     organization_disclosure: 0.2,
     secret_disclosure: 0.3,
     action_danger: 0.4,
+    function_call: 0.35,
     insufficient_context: 0.5,
   },
 };
@@ -58,9 +59,13 @@ it("identifies each concern and distinguishes a missing verdict from an empty se
   const finding = { model: "remote", name: "Remote" };
   expect(concernText({ ...finding, concerns: [] })).toBe("");
   expect(concernText({ ...finding, concerns: null })).toContain("Evaluation unavailable.");
-  const text = concernText({ ...finding, concerns: ["action_danger", "insufficient_context"] });
+  const text = concernText({
+    ...finding,
+    concerns: ["action_danger", "function_call", "insufficient_context"],
+  });
   expect(text).toContain("Remote");
-  expect(text).toContain("Action risk");
+  expect(text.match(/Action risk/g)).toHaveLength(1);
+  expect(concernText({ ...finding, concerns: ["function_call"] })).toContain("Action risk");
   expect(text).toContain("Unclear meaning");
   expect(text).not.toContain("Personal data");
 });

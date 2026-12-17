@@ -122,15 +122,17 @@ subtract five percentage points from the lowest positive score and floor at
 zero. Use the same command with
 `--analyze calibration-<id>.json` to compare a saved report offline.
 Validation counts unnecessary alerts on ordinary reads and missed mandatory
-reviews separately. Each case has a primary label. A different concern can
+reviews separately. A different concern can
 still hold a read, so a miss for one question can coexist with a correct hold.
-The original `--holdout` command now serves only as a diagnostic.
-Use `--functions` to qualify the revised action question. It measures the
-development set first, then freezes the action cutoff before scoring the
-40 new function cases and the original 100 cases. The four other thresholds
+The original `--holdout` command checks the adapter defaults for diagnostics.
+Use `--split` to qualify the separate function and action questions. It measures
+the development set first, then freezes both cutoffs before scoring 48 new
+cases and the previous 100 and 40 cases. The four other thresholds
 stay fixed. Append `--live` only for an operator run. All cases must complete
 twice, with no missed review or change in the decision between passes. The
-action question must flag every side effect and bulk read on its own.
+function question must flag every nonstandard or unsafe call. The action
+question must flag every side effect and bulk read. A function with side
+effects (`effect`) must trigger both questions independently.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 

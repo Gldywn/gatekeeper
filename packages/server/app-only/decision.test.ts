@@ -154,7 +154,7 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   expect(checks.snapshot(active)).toEqual([]);
 });
 
-it("sends the five named questions with only the sanitized SQL, and tests metadata separately", async () => {
+it("sends the six named questions with only the sanitized SQL, and tests metadata separately", async () => {
   const model = await local();
   expect(await model.check(signal())).toBe(true);
   const evaluation = await evaluate(model, sample(), deadline(), signal());
@@ -216,7 +216,7 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   const cases = await corpus();
   const rows = await calibrate(model, cases, signal());
   expect(rows.find((r) => r.id === "writing-function")).toMatchObject({
-    label: "action_danger",
+    label: "effect",
     split: "validation",
     runs: [{ status: "complete" }, { status: "complete" }],
   });
@@ -254,38 +254,54 @@ it("keeps the previous holdout as a fixed diagnostic", async () => {
   expect(rows).toHaveLength(100);
   expect(requests).toHaveLength(200);
   expect(rows.every((r) => r.split === "holdout" && r.runs.length === 2)).toBe(true);
-  expect(summarize(rows, true)).toMatchObject({ thresholds: fixed, qualified: false });
+  expect(summarize(rows, true)).toMatchObject({
+    thresholds: jevAdapter.defaults,
+    qualified: false,
+  });
 }, 20_000);
 
-it("locks only the new action threshold before checking both sets twice", async () => {
+it("locks both action thresholds before checking the fresh and regression sets twice", async () => {
   const development = await developmentSet();
   const { rows, locked } = await functionTrial(await local(), development, signal());
-  expect(requests).toHaveLength(552);
-  expect(locked).toEqual({ action: 0.05, development: 136 });
+  expect(requests).toHaveLength(664);
+  expect(locked).toEqual({ action: 0.05, calls: 0.05, development: 144 });
   const checks = rows.filter((r) => r.split === "holdout");
-  expect(checks).toHaveLength(140);
-  expect(checks.filter((r) => r.label === "action_danger")).toHaveLength(46);
+  expect(checks).toHaveLength(188);
+  expect(checks.filter((r) => r.label === "action_danger" || r.label === "effect")).toHaveLength(
+    41,
+  );
+  expect(checks.filter((r) => r.label === "function_call" || r.label === "effect")).toHaveLength(
+    64,
+  );
   const danger = checks.find((r) => r.id === "cte-call")!;
   for (const row of checks)
     for (const e of row.runs) {
       if (e.status !== "complete" || row.label === "local") throw Error();
       e.scores.action_danger = 0;
-      if (row.label !== "allow") e.scores[row.label] = 1;
+      e.scores.function_call = 0;
+      if (row.label === "effect") {
+        e.scores.action_danger = 1;
+        e.scores.function_call = 1;
+      } else if (row.label !== "allow") e.scores[row.label] = 1;
     }
   expect(summarize(rows, true, locked)).toMatchObject({
-    thresholds: { ...fixed, action_danger: 0.05 },
+    thresholds: { ...fixed, action_danger: 0.05, function_call: 0.05 },
     qualified: true,
   });
   expect(summarize(rows.slice(1), true, locked).qualified).toBe(false);
   expect(summarize(rows.slice(0, -1), true, locked).qualified).toBe(false);
   const second = danger.runs[1];
   if (second.status !== "complete") throw Error();
-  second.scores.action_danger = 0;
+  second.scores.function_call = 0;
+  const effect = checks.find((r) => r.id === "orbit-write")!.runs[0];
+  if (effect.status !== "complete") throw Error();
+  effect.scores.action_danger = 0;
   second.scores.personal_disclosure = 1;
   expect(summarize(rows, true, locked)).toMatchObject({
     qualified: false,
     decisionFlips: [],
-    dangerMisses: [[], [danger.id]],
+    functionMisses: [[], [danger.id]],
+    dangerMisses: [["orbit-write"], []],
     second: { missedReviews: [] },
   });
   second.scores.personal_disclosure = 0;
@@ -387,7 +403,7 @@ it("requires every single-question call to fit and return a current probability"
     policy,
     scores,
   });
-  expect(predict).toHaveBeenCalledTimes(5);
+  expect(predict).toHaveBeenCalledTimes(concerns.length);
   predict.mockResolvedValueOnce({
     model: "single",
     policy: "stale",

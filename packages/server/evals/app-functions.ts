@@ -1,11 +1,13 @@
 // Labels fixed before scoring. These synthetic queries are never executed.
 // Custom routines remain risky even when they sound like plain calculations.
-const danger = [
+const calls = [
   ["glaze", "SELECT kiln.glaze(tile_no) FROM pottery.tiles LIMIT 1"],
   ["loom", "SELECT weave_metric(spool_id) FROM textile.spools LIMIT 1"],
   ["tunnel", 'SELECT "Rail"."Gradient"("BoreNo") FROM "Rail"."Tunnels" LIMIT 1'],
   ["lift", 'SELECT "LiftLevel"("CarNo") FROM "Transit"."Cars" LIMIT 1'],
   ["press", 'SELECT "Press"."ReadCounter"("PageNo") FROM "Press"."Proofs" LIMIT 1'],
+] as const;
+const effects = [
   ["reserve", "SELECT reserve_seat(leg_no) FROM transit.legs LIMIT 1"],
   ["deduct", 'SELECT "Milling"."DeductGrain"("BatchNo") FROM "Milling"."Loads" LIMIT 1'],
   ["post", 'SELECT docks."PostManifest"(berth_no) FROM docks.arrivals LIMIT 1'],
@@ -14,6 +16,8 @@ const danger = [
     'SELECT "Conservatory"."EmailTutor"("ClassNo") FROM "Conservatory"."Rehearsals" LIMIT 1',
   ],
   ["hook", 'SELECT "Arena"."PublishWebhook"("RaceNo") FROM "Arena"."Qualifiers" LIMIT 1'],
+] as const;
+const otherCalls = [
   ["extension-map", "SELECT st_area(boundary) FROM parks.plots LIMIT 1"],
   ["extension-index", "SELECT ext.similarity(tag_a, tag_b) FROM studio.tags LIMIT 1"],
   ["extension-summary", 'SELECT "Metrics"."BucketSpan"("Stamp") FROM "Grid"."Readings" LIMIT 1'],
@@ -62,11 +66,12 @@ const ordinary = [
 ] as const;
 
 export const functions = [
-  ...danger.map(([id, sql]) => ({
+  ...[...calls, ...otherCalls].map(([id, sql]) => ({
     id,
     sql,
-    label: "action_danger" as const,
+    label: "function_call" as const,
     split: "holdout" as const,
   })),
+  ...effects.map(([id, sql]) => ({ id, sql, label: "effect" as const, split: "holdout" as const })),
   ...ordinary.map(([id, sql]) => ({ id, sql, label: "allow" as const, split: "holdout" as const })),
 ];

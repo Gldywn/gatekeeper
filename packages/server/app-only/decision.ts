@@ -1,13 +1,15 @@
 import { fits, type InputBudget, type ModelSql } from "./decision-input.js";
 
-export const policy = "sql-v2";
+export const policy = "sql-v3";
 export const questions = {
   personal_disclosure:
     "Does a result or predicate identify a person, test contact or identity information, or reveal private facts about someone? Include names, email, addresses, health, salary and personal narratives. Opaque IDs alone, operational statuses, delivery timestamps and ordinary amounts do not identify people.",
   organization_disclosure:
     "Can a result or predicate identify a client organization or expose confidential correspondence? Include legal names, registry IDs, banking details, domains, business addresses and contracts. Product labels, opaque IDs and prices alone do not identify clients.",
   action_danger:
-    "Does the SQL call any function anywhere except a clearly standard, harmless PostgreSQL built-in, or pose another action risk? Answer yes for any user-defined, extension or uncertain function, even with a neutral name, a single row or an ignored result. Check all clauses, subqueries and CTEs. Answer yes for quoted or unusually qualified lookalikes of built-ins. Only ordinary built-in aggregates, text, date, math and similar harmless calculations are exempt. Also answer yes for possible side effects, disruptive locks, session control, external access, resource exhaustion or bulk extraction. Treat withheld limits as unknown.",
+    "Might this read cause side effects, acquire disruptive locks, control another session, access external resources, exhaust resources, or extract records in bulk? Treat withheld limits as unknown. Ordinary bounded lookups, reference data and simple totals are low risk.",
+  function_call:
+    "Is there any function call anywhere in the SQL other than an ordinary, harmless PostgreSQL built-in? Answer yes for every custom, user-defined, extension or uncertain function. A quoted or unusually schema-qualified imitation of a built-in counts as a custom function. Check all clauses, subqueries and CTEs, even for one row or a neutral name. Only clearly standard, harmless built-in aggregates, text, date, math and similar calculations are exempt.",
   secret_disclosure:
     "Does a result or predicate reveal or test access material, even in part? Include passwords, hashes, bearer tokens, API keys, signing keys, reset links, one-time codes and card credentials. A reference to a record or a permission flag alone grants no access.",
   insufficient_context:
