@@ -109,12 +109,19 @@ The benchmark accepts no external corpus or endpoint.
 
 The report under `.orch/295/engine/` contains case IDs, labels, column flags,
 timings and scores. It stops on the first unavailable result. Each candidate
-threshold is half the lowest positive example's score in development.
+threshold uses both development passes. Use the midpoint between the highest
+harmless score and the lowest positive score if the groups separate. Otherwise,
+subtract five percentage points from the lowest positive score and floor at
+zero. Use the same command with
+`--analyze calibration-<id>.json` to compare a saved report offline.
 Validation counts unnecessary alerts on ordinary reads and missed mandatory
 reviews separately. Each case has a primary label. A different concern can
 still hold a read, so a miss for one question can coexist with a correct hold.
-An unavailable result, unstable flags, a missed review, missing coverage or
-holding every read fails the run. Review the report before adopting defaults.
+Only the separate `--holdout` run can qualify fixed thresholds. It never fits
+scores. Append `--live` only for an operator run. All cases must complete
+twice, with no missed review or change in the decision between passes. The
+action question must flag every side effect and bulk read on its own.
+Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 
 ## Commands
