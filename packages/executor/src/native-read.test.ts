@@ -131,9 +131,12 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
   });
   it("releases a session advisory lock for another connection", async () => {
     expect(await read("SELECT pg_advisory_lock(134)")).toMatchObject({ ok: true });
-    expect((await observer.query("SELECT pg_try_advisory_xact_lock(134) AS free")).rows).toEqual([
-      { free: true },
-    ]);
+    // The backend can process the disconnect just after the driver exits.
+    await expect
+      .poll(
+        async () => (await observer.query("SELECT pg_try_advisory_xact_lock(134) AS free")).rows,
+      )
+      .toEqual([{ free: true }]);
   });
   it.each([
     ["PREPARE probe AS SELECT 1", "SELECT name FROM pg_prepared_statements WHERE name = 'probe'"],

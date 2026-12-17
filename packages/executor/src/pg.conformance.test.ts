@@ -21,7 +21,7 @@ const target: ExecutorConfig | undefined = port
 conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
-  conformance({ name: "libpq", create: native, target });
+  conformance({ name: "libpq", create: native, target, prepareCode: "0A000" });
   it("finds review columns in the original search path under the read role", () => {
     expect(nativeFacts(target, "products")).toMatchObject([
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
