@@ -9,7 +9,7 @@ use std::os::{
     unix::{fs::DirBuilderExt, net::UnixStream},
 };
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -111,13 +111,16 @@ impl Probes {
     }
 
     pub(crate) fn interrupt(&self) {
-        self.stop.lock().unwrap().closing = true;
+        self.stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closing = true;
     }
 
     pub fn close(&self) {
         self.interrupt();
         // Both explicit tests and background probes must reap their children before exit.
-        drop(self.active.write().unwrap());
+        drop(self.active.write().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -207,7 +210,7 @@ impl Executor {
     pub fn close(&mut self) {
         self.closed = true;
         for stop in self.used.values() {
-            stop.lock().unwrap().closing = true;
+            stop.lock().unwrap_or_else(PoisonError::into_inner).closing = true;
         }
         for worker in self.workers.drain(..) {
             let _ = worker.join();

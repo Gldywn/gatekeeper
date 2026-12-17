@@ -87,10 +87,11 @@ fn helper() {
         }
     }
     if kind == "loud" {
-        for _ in 0..64 {
+        for _ in 0..128 {
             println!("{}", "o".repeat(8192));
             eprintln!("{}", "e".repeat(8192));
         }
+        println!("last stdout");
         eprintln!("\x1b[31mfailed\x1b[0m\x1b]8;;data:hidden\x07");
         std::process::exit(4);
     }
@@ -265,15 +266,38 @@ fn failure_stops_the_list_and_only_retains_inert_bounded_output() {
         ("FIXTURE_KIND=route fixture", true),
     ]);
     let attempt = Attempt::start(root.clone(), list, conn, |_| panic!());
-    wait(|| matches!(stage(&attempt), Stage::Failed(_)));
+    wait(|| attempt.finished());
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
     assert!(!root.join("fixture home/route").exists());
-    let mut state = attempt.state.lock().unwrap();
-    assert_eq!(state.tail.as_ref().unwrap().len(), LIMIT);
-    let tail = state.output();
-    assert!(tail.contains("failed") && !tail.contains("hidden") && !tail.contains('\x1b'));
-    state.clear();
-    assert!(state.output().is_empty());
+    let (len, tail) = {
+        let state = attempt.state.lock().unwrap();
+        (state.tail.as_ref().map(Vec::len), state.output())
+    };
+    assert_eq!(len, Some(LIMIT));
+    assert!(tail.contains("last stdout\nfailed"));
+    assert!(!tail.contains("hidden") && !tail.contains('\x1b'));
+    attempt.clear_output();
+    assert!(attempt.state.lock().unwrap().output().is_empty());
+}
+
+#[test]
+fn poisoned_progress_still_stops_and_reaps_the_listener() {
+    let (root, conn) = fixture();
+    let addr = (conn.fields.host.clone(), conn.fields.port);
+    let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
+    let attempt = Attempt::start(root, list, conn, |_| Ok("fixture".into()));
+    wait(|| stage(&attempt) == Stage::Ready);
+    let state = attempt.state.clone();
+    let (pid, leader) = state.lock().unwrap().pids[0];
+    let panic = std::panic::catch_unwind(|| {
+        let _guard = state.lock().unwrap();
+        panic!("synthetic failure while reading progress");
+    });
+    assert!(panic.is_err());
+    attempt.clear_output();
+    drop(attempt);
+    assert!(TcpStream::connect(addr).is_err());
+    assert!(exited(pid).is_err() && exited(leader).is_err());
 }
 
 #[test]

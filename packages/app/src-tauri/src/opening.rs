@@ -13,7 +13,7 @@ use std::os::{
     unix::{fs::DirBuilderExt, net::UnixStream},
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -241,7 +241,7 @@ struct Group {
     pid: i32,
     leader: i32,
     _lifetime: UnixStream,
-    streams: [UnixStream; 2],
+    output: UnixStream,
     dir: PathBuf,
     stopping: Option<Instant>,
 }
@@ -302,12 +302,10 @@ impl Group {
             std::ptr::null(),
         ];
         let (lifetime, guard) = UnixStream::pair().map_err(|_| ())?;
-        let (out, stdout) = UnixStream::pair().map_err(|_| ())?;
-        let (err, stderr) = UnixStream::pair().map_err(|_| ())?;
-        for stream in [&out, &err] {
-            stream.set_nonblocking(true).map_err(|_| ())?;
-        }
-        if guard.as_raw_fd() <= 2 || stdout.as_raw_fd() <= 2 || stderr.as_raw_fd() <= 2 {
+        // A single queue preserves write order across stdout and stderr.
+        let (output, writer) = UnixStream::pair().map_err(|_| ())?;
+        output.set_nonblocking(true).map_err(|_| ())?;
+        if guard.as_raw_fd() <= 2 || writer.as_raw_fd() <= 2 {
             return Err(());
         }
         std::fs::DirBuilder::new()
@@ -336,8 +334,8 @@ impl Group {
                 pointers(&env).as_ptr(),
                 leader,
                 -1,
-                stdout.as_raw_fd(),
-                stderr.as_raw_fd(),
+                writer.as_raw_fd(),
+                writer.as_raw_fd(),
             )
         };
         if pid <= 1 {
@@ -353,7 +351,7 @@ impl Group {
             pid,
             leader,
             _lifetime: lifetime,
-            streams: [out, err],
+            output,
             dir,
             stopping: None,
         })
@@ -382,19 +380,44 @@ impl Group {
         until
     }
 
+    fn wait_for_output(&self) {
+        // A full socket stalls the command. Wake on writes, even between liveness checks.
+        let mut fd = libc::pollfd {
+            fd: self.output.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        unsafe { libc::poll(&mut fd, 1, TICK.as_millis() as i32) };
+        if fd.revents & libc::POLLHUP != 0 {
+            // A command may close both descriptors long before it exits.
+            thread::sleep(TICK);
+        }
+    }
+
     fn drain(&mut self, state: &Mutex<Progress>) {
-        // Bound each turn so a loud stream cannot starve the other one or cancellation.
+        // Drain everything already queued, including the final writes after exit.
+        // A descendant can keep writing, so never wait for EOF.
+        let mut queued = 0i32;
+        while unsafe { libc::ioctl(self.output.as_raw_fd(), libc::FIONREAD, &mut queued) } < 0 {
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        }
         let mut buf = [0; LIMIT];
-        for stream in &mut self.streams {
-            for _ in 0..16 {
-                let Ok(n) = stream.read(&mut buf) else { break };
-                if n == 0 {
-                    break;
-                }
-                if let Some(tail) = &mut state.lock().unwrap().tail {
-                    tail.drain(..(tail.len() + n).saturating_sub(LIMIT));
-                    tail.extend_from_slice(&buf[..n]);
-                }
+        while queued > 0 {
+            let n = match self.output.read(&mut buf[..LIMIT.min(queued as usize)]) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            queued -= n as i32;
+            let Ok(mut progress) = state.lock() else {
+                return;
+            };
+            if let Some(tail) = &mut progress.tail {
+                tail.drain(..(tail.len() + n).saturating_sub(LIMIT));
+                tail.extend_from_slice(&buf[..n]);
             }
         }
     }
@@ -470,7 +493,7 @@ impl Attempt {
         let worker = thread::spawn(move || {
             let result = run.open(&root, setup, conn, probe);
             if let Err(failure) = result {
-                let mut progress = run.state.lock().unwrap();
+                let mut progress = run.state.lock().unwrap_or_else(PoisonError::into_inner);
                 if progress.stage != Stage::Cancelled {
                     progress.stage = Stage::Failed(failure);
                 }
@@ -491,8 +514,15 @@ impl Attempt {
         }
     }
 
+    pub fn clear_output(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     pub fn cancel(&self) {
-        let mut progress = self.state.lock().unwrap();
+        let mut progress = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         progress.stage = Stage::Cancelled;
         progress.clear();
         drop(progress);
@@ -521,7 +551,7 @@ struct Run {
 
 impl Run {
     fn poll(&mut self) -> Result<(), Failure> {
-        if self.state.lock().unwrap().stage == Stage::Cancelled {
+        if self.state.lock().map_err(|_| Failure::Connection)?.stage == Stage::Cancelled {
             return Err(Failure::Connection);
         }
         for group in &mut self.retained {
@@ -536,7 +566,7 @@ impl Run {
 
     fn stage(&mut self, stage: Stage) -> Result<(), Failure> {
         self.poll()?;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().map_err(|_| Failure::Connection)?;
         if state.stage == Stage::Cancelled {
             return Err(Failure::Connection);
         }
@@ -589,7 +619,7 @@ impl Run {
             }
             self.poll()?;
             let mut group = {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock().map_err(|_| Failure::Connection)?;
                 if state.stage == Stage::Cancelled {
                     return Err(failure);
                 }
@@ -616,7 +646,7 @@ impl Run {
                     }
                     break;
                 }
-                thread::sleep(TICK);
+                group.wait_for_output();
             }
         }
         self.stage(Stage::Waiting)?;
@@ -657,7 +687,7 @@ impl Run {
         let role = worker.join().map_err(|_| Failure::Connection)??;
         self.poll()?;
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().map_err(|_| Failure::Connection)?;
             if state.stage == Stage::Cancelled {
                 return Err(Failure::Connection);
             }

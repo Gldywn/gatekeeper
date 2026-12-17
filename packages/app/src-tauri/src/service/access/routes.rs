@@ -38,7 +38,7 @@ impl Route {
     pub(super) fn close(&mut self) {
         self.waiting.clear();
         self.admission = Admission::Closing;
-        self.attempt.state.lock().unwrap().clear();
+        self.attempt.clear_output();
     }
 
     fn settled(&mut self, reply: Value, end: &str) -> bool {
@@ -270,7 +270,7 @@ impl Access {
             .map(|r| &r.attempt)
             .chain(self.draft.iter())
         {
-            attempt.state.lock().unwrap().clear();
+            attempt.clear_output();
         }
     }
 
