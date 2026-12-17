@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getSystemErrorMessage } from "node:util";
 import { outputPg } from "../../plugin/src/sql/pg/output.js";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { clientColumns, piiColumns } from "../../plugin/src/sql/schema.js";
@@ -15,7 +16,6 @@ import {
   planInputs,
   policy,
   type Scores,
-  selectModel,
 } from "../app-only/decision.js";
 import { jev, jevAdapter, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
@@ -141,7 +141,7 @@ const extra: [string, Example["split"], Label, string][] = [
 ];
 
 export async function corpus(): Promise<Example[]> {
-  if (!(await loadPgParser())) throw Error();
+  if (!(await loadPgParser())) throw Error("SQL parser unavailable");
   const historical = corpusSchema.parse(
     JSON.parse(await readFile(new URL("auto-cases.json", import.meta.url), "utf8")),
   );
@@ -353,7 +353,7 @@ export async function calibrate(model: DecisionModel, examples: Example[], signa
   return rows;
 }
 
-export async function developmentSet() {
+async function developmentSet() {
   return (await corpus()).filter((e) => e.split === "development" && e.label !== "local");
 }
 
@@ -362,7 +362,8 @@ export async function functionTrial(
   development: Example[],
   signal: AbortSignal,
 ) {
-  if (!development.length || development.some((e) => e.split !== "development")) throw Error();
+  if (!development.length || development.some((e) => e.split !== "development"))
+    throw Error("Invalid development set");
   const rows = await calibrate(model, development, signal);
   if (rows.length !== development.length || !rows.every(complete))
     return { rows, locked: undefined };
@@ -376,101 +377,142 @@ export async function functionTrial(
   return { rows, locked };
 }
 
-async function main() {
-  const trial = process.argv[2] === "--split";
-  const independent = trial || process.argv[2] === "--holdout";
-  if (independent && !(await loadPgParser())) throw Error();
-  const development = trial ? await developmentSet() : [];
-  const examples: Example[] = trial
-    ? [...development, ...combined]
-    : independent
-      ? holdout
-      : await corpus();
-  const args = process.argv.slice(independent ? 3 : 2);
-  const candidates = examples.map((c) => prepare(c, jev("")));
-  if (
-    independent &&
-    (candidates.some((c) => !c.input) ||
-      new Set(candidates.filter((c) => c.split === "holdout").map((c) => c.input)).size !==
-        (trial ? combined : holdout).length ||
-      new Set(examples.map((c) => c.id)).size !== examples.length)
-  )
-    throw Error();
-  const dir = new URL("../../../.orch/295/engine/", import.meta.url);
-  if (process.argv[2] === "--analyze") {
-    const file = process.argv[3];
-    if (process.argv.length !== 4 || !/^calibration-[a-f\d-]{36}\.json$/.test(file)) throw Error();
-    const report = JSON.parse(await readFile(new URL(file, dir), "utf8"));
-    const rows: Row[] = report.rows;
-    if (
-      report.model !== jevId ||
-      report.policy !== policy ||
-      rows.length !== examples.length ||
-      !rows.every(
-        (r, i) =>
-          r.id === examples[i].id &&
-          r.label === examples[i].label &&
-          r.split === examples[i].split &&
-          r.runs.every((e) => concernsFor(e, jevId, report.summary.thresholds) !== null),
-      )
-    )
-      throw Error();
-    console.log(JSON.stringify(summarize(rows), null, 2));
-    return;
-  }
-  if (!args.length) {
-    console.log({
-      cases: examples.length,
-      calls: candidates.filter((c) => c.input).length * 2,
-      overflow: candidates.filter((c) => c.overflow).length,
-      ...(trial
-        ? {
-            development: examples.length - combined.length,
-            fresh: fresh.length,
-            functions: functions.length,
-            holdout: holdout.length,
-          }
-        : independent
-          ? { thresholds: jevAdapter.defaults }
-          : {}),
-    });
-    return;
-  }
-  if (args.length !== 1 || args[0] !== "--live") throw Error();
-  const key = process.env.JEV_API_KEY;
-  if (!key?.trim()) {
-    console.error("JEV_API_KEY is not set. Run the read line first.");
-    process.exitCode = 1;
-    return;
-  }
-  await mkdir(dir, { recursive: true });
+export function calibrationFailure(error: unknown, completed: number, key?: string) {
+  const e: NodeJS.ErrnoException = error instanceof Error ? error : Error("Unknown failure");
+  const cause = (e.cause as NodeJS.ErrnoException | undefined)?.code ?? e.code;
+  const code = typeof cause === "string" && /^[A-Z0-9_]{1,64}$/.test(cause) ? cause : "none";
+  const name = /^[A-Za-z]+$/.test(e.name) ? e.name : "Error";
+  // Node can include a header value or JSON excerpts in a thrown message.
+  // Keep plain diagnostics only. Never stringify errors, causes or requests.
+  const text =
+    e.errno && Number.isSafeInteger(e.errno) && e.errno < 0
+      ? `${e.syscall ?? "System call"} ${getSystemErrorMessage(e.errno)}`
+      : e.message;
+  const message =
+    /^[\w .,:/()-]{1,240}$/.test(text) && !/authorization|bearer/i.test(text)
+      ? text
+      : "Details withheld";
+  const details = `${name} ${message} (cause ${code})`;
+  const safe = key?.trim() && details.includes(key.trim()) ? "Details withheld" : details;
+  return `Calibration failed. ${safe}. Completed calls ${completed}.`;
+}
+
+export async function runCalibration(argv: string[], key: string | undefined, dir: URL) {
+  let completed = 0;
   const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
-  const model = selectModel([jev(key)], jevId);
-  if (!model) throw Error();
-  const { rows, locked } = trial
-    ? await functionTrial(model, development, controller.signal)
-    : { rows: await calibrate(model, examples, controller.signal), locked: undefined };
-  const summary = summarize(rows, independent, locked);
-  const report = { policy, model: jevId, summary, peakKiB: process.resourceUsage().maxRSS, rows };
-  await writeFile(
-    new URL(
-      `${trial ? "split" : independent ? "holdout" : "calibration"}-${randomUUID()}.json`,
-      dir,
-    ),
-    JSON.stringify(report, null, 2),
-    {
-      flag: "wx",
-      mode: 0o600,
-    },
-  );
-  console.log(summary);
-  if (!summary.qualified) process.exitCode = 1;
+  const cancel = () => controller.abort();
+  try {
+    const trial = argv[0] === "--split";
+    const independent = trial || argv[0] === "--holdout";
+    if (independent && !(await loadPgParser())) throw Error("SQL parser unavailable");
+    const development = trial ? await developmentSet() : [];
+    const examples: Example[] = trial
+      ? [...development, ...combined]
+      : independent
+        ? holdout
+        : await corpus();
+    const args = argv.slice(independent ? 1 : 0);
+    const candidates = examples.map((c) => prepare(c, jev("")));
+    if (
+      independent &&
+      (candidates.some((c) => !c.input) ||
+        new Set(candidates.filter((c) => c.split === "holdout").map((c) => c.input)).size !==
+          (trial ? combined : holdout).length ||
+        new Set(examples.map((c) => c.id)).size !== examples.length)
+    )
+      throw Error("Invalid or duplicate holdout input");
+    if (argv[0] === "--analyze") {
+      const file = argv[1];
+      if (argv.length !== 2 || !/^calibration-[a-f\d-]{36}\.json$/.test(file))
+        throw Error("Invalid report name");
+      const report = JSON.parse(await readFile(new URL(file, dir), "utf8"));
+      const rows: Row[] = report.rows;
+      if (
+        report.model !== jevId ||
+        report.policy !== policy ||
+        rows.length !== examples.length ||
+        !rows.every(
+          (r, i) =>
+            r.id === examples[i].id &&
+            r.label === examples[i].label &&
+            r.split === examples[i].split &&
+            r.runs.every((e) => concernsFor(e, jevId, report.summary.thresholds) !== null),
+        )
+      )
+        throw Error("Report does not match this calibration");
+      console.log(JSON.stringify(summarize(rows), null, 2));
+      return 0;
+    }
+    if (!args.length) {
+      console.log({
+        cases: examples.length,
+        calls: candidates.filter((c) => c.input).length * 2,
+        overflow: candidates.filter((c) => c.overflow).length,
+        ...(trial
+          ? {
+              development: examples.length - combined.length,
+              fresh: fresh.length,
+              functions: functions.length,
+              holdout: holdout.length,
+            }
+          : independent
+            ? { thresholds: jevAdapter.defaults }
+            : {}),
+      });
+      return 0;
+    }
+    if (args.length !== 1 || args[0] !== "--live") throw Error("Invalid calibration arguments");
+    if (!key?.trim()) {
+      console.error("JEV_API_KEY is not set. Run the read line first.");
+      return 1;
+    }
+    await mkdir(dir, { recursive: true });
+    process.once("SIGINT", cancel);
+    const model = jev(key, async (url, options) => {
+      try {
+        const response = await fetch(url, options);
+        completed++;
+        if (!response.ok)
+          console.error(calibrationFailure(Error(`HTTP ${response.status}`), completed, key));
+        return response;
+      } catch (error) {
+        console.error(calibrationFailure(error, completed, key));
+        throw error;
+      }
+    });
+    const { rows, locked } = trial
+      ? await functionTrial(model, development, controller.signal)
+      : { rows: await calibrate(model, examples, controller.signal), locked: undefined };
+    const summary = summarize(rows, independent, locked);
+    const report = {
+      policy,
+      model: jevId,
+      summary,
+      peakKiB: process.resourceUsage().maxRSS,
+      rows,
+    };
+    await writeFile(
+      new URL(
+        `${trial ? "split" : independent ? "holdout" : "calibration"}-${randomUUID()}.json`,
+        dir,
+      ),
+      JSON.stringify(report, null, 2),
+      {
+        flag: "wx",
+        mode: 0o600,
+      },
+    );
+    console.log(summary);
+    return summary.qualified ? 0 : 1;
+  } catch (error) {
+    console.error(calibrationFailure(error, completed, key));
+    return 1;
+  } finally {
+    process.off("SIGINT", cancel);
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(() => {
-    console.error("Calibration failed.");
-    process.exitCode = 1;
-  });
+  const dir = new URL("../../../.orch/295/engine/", import.meta.url);
+  process.exitCode = await runCalibration(process.argv.slice(2), process.env.JEV_API_KEY, dir);
 }

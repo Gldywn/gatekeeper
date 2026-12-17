@@ -1,11 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { fixed, holdout } from "../evals/app-holdout.js";
-import { calibrate, corpus, developmentSet, functionTrial, summarize } from "../evals/app-jev.js";
+import {
+  calibrate,
+  calibrationFailure,
+  corpus,
+  type functionTrial,
+  runCalibration,
+  summarize,
+} from "../evals/app-jev.js";
 import {
   concerns,
   concernsFor,
@@ -321,10 +332,58 @@ it("keeps the previous holdout as a fixed diagnostic", async () => {
   });
 }, 20_000);
 
-it("locks both action thresholds before checking the fresh and regression sets twice", async () => {
-  const development = await developmentSet();
-  const { rows, locked } = await functionTrial(await local(), development, signal());
+it("reports one safe diagnostic even when an error quotes a request", () => {
+  const cause = { code: "ECONNREFUSED" };
+  expect(calibrationFailure(new TypeError("fetch failed", { cause }), 7, key)).toBe(
+    "Calibration failed. TypeError fetch failed (cause ECONNREFUSED). Completed calls 7.",
+  );
+  for (const text of [
+    key,
+    `Authorization: Bearer ${key}`,
+    JSON.stringify({ state: { sql: "SELECT marker" } }),
+    "first\nsecond",
+  ]) {
+    const line = calibrationFailure(new TypeError(text, { cause }), 3, key);
+    expect(line).not.toContain(key);
+    expect(line).not.toMatch(/Authorization|Bearer|marker|[\r\n]/);
+    expect(line).toContain("Completed calls 3.");
+  }
+});
+
+it("locks both action thresholds before checking the fresh and regression sets twice", async ({
+  onTestFinished,
+}) => {
+  await local();
+  const root = await mkdtemp(join(tmpdir(), "gk-"));
+  const dir = pathToFileURL(`${root}/`);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(async () => {
+    log.mockRestore();
+    error.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  });
+  const args = ["--split", "--live"];
+  expect(await runCalibration(args, key, dir)).toBe(0);
+  expect(error).not.toHaveBeenCalled();
+  const [file] = await readdir(root);
+  expect(file).toMatch(/^split-.*\.json$/);
+  const text = await readFile(new URL(file, dir), "utf8");
+  expect(text).not.toContain(key);
+  expect(text).not.toContain("SELECT");
+  const { rows, summary } = JSON.parse(text) as {
+    rows: Awaited<ReturnType<typeof functionTrial>>["rows"];
+    summary: ReturnType<typeof summarize>;
+  };
+  const locked = {
+    action: summary.thresholds.action_danger,
+    calls: summary.thresholds.function_call,
+    development: 144,
+  };
   expect(requests).toHaveLength(664);
+  expect(summary.first.falseAlerts).toBe(
+    rows.filter((r) => r.split === "holdout" && r.label === "allow").length,
+  );
   expect(locked).toEqual({ action: 0.05, calls: 0.05, development: 144 });
   const checks = rows.filter((r) => r.split === "holdout");
   expect(checks).toHaveLength(188);
@@ -370,6 +429,21 @@ it("locks both action thresholds before checking the fresh and regression sets t
     qualified: false,
     decisionFlips: [danger.id],
   });
+  status = 503;
+  expect(await runCalibration(args, key, dir)).toBe(1);
+  expect(error).toHaveBeenCalledWith(
+    "Calibration failed. Error HTTP 503 (cause none). Completed calls 1.",
+  );
+  expect(requests).toHaveLength(665);
+  expect(await readdir(root)).toHaveLength(2);
+  error.mockClear();
+  expect(await runCalibration(args, key, new URL(file, dir))).toBe(1);
+  expect(error).toHaveBeenCalledWith(
+    expect.stringMatching(
+      /^Calibration failed\. Error mkdir .* \(cause EEXIST\)\. Completed calls 0\.$/,
+    ),
+  );
+  expect(requests).toHaveLength(665);
 }, 20_000);
 
 it("checks each question plus state and the whole batch before the first call", async () => {
