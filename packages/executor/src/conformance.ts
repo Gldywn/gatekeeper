@@ -71,10 +71,11 @@ export function conformance({ name, create, target }: ConformanceOptions) {
         expect(await state()).toEqual(before);
       });
 
-      it("refuses PREPARE TRANSACTION on a server with prepared transactions off", async () => {
+      it("refuses PREPARE TRANSACTION", async () => {
         expectFailure(await run("prepare transaction 'conformance'"), {
           kind: "database",
-          code: "55000",
+          // The server disables preparation (55000) or the transaction itself prevents it (0A000).
+          code: expect.stringMatching(/^(55000|0A000)$/),
           dispatched: true,
         });
       });

@@ -65,10 +65,16 @@ the app exits. The capture feature refuses release builds.
 For the read proof, run a disposable loopback PostgreSQL instance with a
 synthetic `gatekeeper_test` login and database. Set `GATEKEEPER_TEST_PG_PORT`
 only for the proof process. It saves a test profile in isolated storage,
-approves one proposal and checks the relay result. Use the same port as
-`GATEKEEPER_DISPOSABLE_PG_PORT` for the executor's `native-read.test.ts`
-to verify the explicit role and server-side rejection of a misclassified
-write and a second statement. Build the `conformance` example first.
+approves one proposal and checks the relay result.
+
+To check the [read guarantees](APP-READS.md), build the `conformance` example
+first. Run `pnpm --filter @gatekeeper/executor test src/native-read.test.ts`
+with `GATEKEEPER_DISPOSABLE_PG_PORT` set to the port of a disposable PostgreSQL
+16 instance. The tests create a schema with synthetic data and routines.
+Set `max_prepared_transactions` above zero at server startup to exercise the
+guard on a server that supports prepared transactions. Destroy the instance
+after testing.
+
 Add `GATEKEEPER_TEST_LIFE=1` to the proof environment to exercise restart
 deferral, queue contention and disable. Tests and proof builds simulate
 login item status. The regular app registers itself with macOS at startup

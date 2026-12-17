@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
 import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
 import { native, nativeFacts } from "./native-adapter.ts";
@@ -47,24 +48,119 @@ function peer(options: FakeOptions) {
 const disposable = Number(process.env.GATEKEEPER_DISPOSABLE_PG_PORT);
 describe.runIf(!!disposable)("disposable PostgreSQL", () => {
   const config = { ...target(disposable), user: "gatekeeper_test", database: "gatekeeper_test" };
+  const schema = `read_${randomUUID().replaceAll("-", "")}`;
+  const table = `${schema}.items`;
+  let observer: pg.Client;
+  let executor: ReturnType<typeof native>;
+  beforeAll(async () => {
+    expect(
+      Number.isInteger(disposable) &&
+        disposable >= 10240 &&
+        disposable <= 65535 &&
+        disposable !== 54329,
+    ).toBe(true);
+    observer = new pg.Client({
+      connectionString: `postgres://gatekeeper_test@127.0.0.1:${disposable}/gatekeeper_test`,
+      connectionTimeoutMillis: 3000,
+    });
+    await observer.connect();
+    await observer.query(`
+      CREATE SCHEMA ${schema};
+      CREATE TABLE ${table} (id serial PRIMARY KEY, price int);
+      INSERT INTO ${table} (price) VALUES (10), (20);
+      CREATE FUNCTION ${schema}.change() RETURNS void LANGUAGE sql AS
+        $$ UPDATE ${table} SET price = 0 $$;
+      CREATE PROCEDURE ${schema}.remove() LANGUAGE sql AS
+        $$ DELETE FROM ${table} $$;
+    `);
+    executor = native(config);
+  });
+  afterAll(async () => {
+    await executor?.close();
+    await observer?.end();
+  });
+
+  const state = async () =>
+    (
+      await observer.query(`
+      SELECT (SELECT json_agg(i ORDER BY id) FROM ${table} i) AS items,
+             (SELECT last_value FROM ${table}_id_seq) AS sequence,
+             to_regclass('${schema}.extra') AS extra,
+             (SELECT count(*) FROM pg_prepared_xacts WHERE gid = '${schema}') AS prepared
+    `)
+    ).rows;
+  const read = (sql: string) => executor.run(request({ sql }));
   it.each([
-    ["CREATE TABLE must_not_exist (i int)", "25006"],
+    [`INSERT INTO ${table} (price) VALUES (30)`, "25006"],
+    [`UPDATE ${table} SET price = 0`, "25006"],
+    [`DELETE FROM ${table}`, "25006"],
+    [
+      `MERGE INTO ${table} USING (VALUES (1)) v(id) ON items.id = v.id WHEN MATCHED THEN DELETE`,
+      "25006",
+    ],
+    [`WITH gone AS (DELETE FROM ${table} RETURNING *) SELECT * FROM gone`, "25006"],
+    [`SELECT * FROM ${table} FOR UPDATE`, "25006"],
+    [`CREATE TABLE ${schema}.extra (i int)`, "25006"],
+    [`ALTER TABLE ${table} ADD COLUMN extra int`, "25006"],
+    [`DROP TABLE ${table}`, "25006"],
+    [`TRUNCATE ${table}`, "25006"],
+    [`SELECT nextval('${table}_id_seq')`, "25006"],
+    [`SELECT ${schema}.change()`, "25006"],
+    [`DO $$ BEGIN DELETE FROM ${table}; END $$`, "25006"],
+    [`CALL ${schema}.remove()`, "25006"],
+    ["SET TRANSACTION READ WRITE", "25001"],
+    [`VACUUM ${table}`, "25001"],
+    ["ALTER SYSTEM RESET application_name", "25001"],
+    [`PREPARE TRANSACTION '${schema}'`, "0A000"],
     ["SELECT 1; SELECT 2", "42601"],
   ])("rejects a misclassified read (%s)", async (sql, code) => {
-    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
-    const executor = native(config);
-    try {
-      expect(await executor.run(request({ sql }))).toMatchObject({
-        ok: false,
-        dispatched: true,
-        code,
-      });
-    } finally {
-      await executor.close();
-    }
+    const before = await state();
+    const result = await read(sql);
+    expect(await state()).toEqual(before);
+    expect(result).toMatchObject({ ok: false, kind: "database", dispatched: true, code });
+  });
+  it("applies both timeouts in a read-only transaction without a read role", async () => {
+    expect(
+      await read(`SELECT current_setting('transaction_read_only'),
+      current_setting('statement_timeout'), current_setting('idle_in_transaction_session_timeout')`),
+    ).toMatchObject({ ok: true, rows: [["on", "1s", "5s"]] });
+    expect(
+      await executor.run(request({ sql: "SELECT pg_sleep(10)", timeoutMs: 200 })),
+    ).toMatchObject({ ok: false, kind: "timeout", dispatched: true, code: "57014" });
+    expect(await read("SELECT 1")).toMatchObject({ ok: true, rows: [["1"]] });
+  });
+  it("releases a session advisory lock for another connection", async () => {
+    expect(await read("SELECT pg_advisory_lock(134)")).toMatchObject({ ok: true });
+    expect((await observer.query("SELECT pg_try_advisory_xact_lock(134) AS free")).rows).toEqual([
+      { free: true },
+    ]);
+  });
+  it.each([
+    ["PREPARE probe AS SELECT 1", "SELECT name FROM pg_prepared_statements WHERE name = 'probe'"],
+    [
+      "DECLARE probe CURSOR WITH HOLD FOR SELECT 1",
+      "SELECT name FROM pg_cursors WHERE name = 'probe'",
+    ],
+    ["LISTEN probe", "SELECT pg_listening_channels()"],
+    [
+      "SELECT set_config('probe.flag', 'yes', false)",
+      "SELECT 1 WHERE current_setting('probe.flag', true) IS NOT NULL",
+    ],
+  ])("leaves no session state after %s", async (sql, inspect) => {
+    expect(await read(sql)).toMatchObject({ ok: true });
+    expect(await read(inspect)).toMatchObject({ ok: true, rows: [] });
+  });
+  it("takes an ordinary table lock during a read", async () => {
+    expect(
+      await read(`SELECT EXISTS (SELECT FROM pg_locks WHERE pid = pg_backend_pid()
+      AND relation = '${table}'::regclass AND mode = 'AccessShareLock' AND granted)
+      FROM ${table} LIMIT 1`),
+    ).toMatchObject({ ok: true, rows: [["t"]] });
+  });
+  it("allows ANALYZE as the table owner", async () => {
+    expect(await read(`ANALYZE ${table}`)).toMatchObject({ ok: true });
   });
   it("uses the selected role for the approved statement", async () => {
-    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
     const executor = native(config, undefined, "pg_read_all_data");
     try {
       expect(await executor.run(request({ sql: "SELECT CURRENT_USER" }))).toMatchObject({
@@ -82,7 +178,6 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     }
   });
   it("inspects unqualified names in the original search path", () => {
-    expect(Number.isInteger(disposable) && disposable >= 10240 && disposable !== 54329).toBe(true);
     expect(nativeFacts(config, "pg_class")).toMatchObject([
       { name: "pg_class", columns: expect.arrayContaining(["relname"]) },
     ]);
@@ -122,6 +217,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
         "BEGIN TRANSACTION READ ONLY",
         "SET LOCAL statement_timeout = 1000",
         "SELECT CURRENT_USER",
+        "DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1",
         "ROLLBACK",
       ]);
       expect(await run(server.port, request({ maxRows: 1 }))).toMatchObject({
