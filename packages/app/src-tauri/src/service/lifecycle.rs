@@ -118,6 +118,20 @@ impl Host {
             "restart" | "retry" => false,
             _ => return Err(()),
         };
+        // Only this owner can grant access. It cannot grant between this
+        // snapshot and a successful drain while holding the host lock.
+        let offline_grants = if disable && self.service.is_some() {
+            Some(
+                self.grants()?
+                    .iter()
+                    .filter(|row| row["allowed"] == 1)
+                    .map(|row| serde_json::from_value(row["destinationRevision"].clone()))
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| ())?,
+            )
+        } else {
+            None
+        };
         if self.service.is_some() {
             let mut command = json!({"command":"drain"});
             if let Some(name) = self.running() {
@@ -140,6 +154,7 @@ impl Host {
         self.busy = false;
         let mut registry = self.profiles.registry().clone();
         if registry.disabled != disable {
+            registry.offline_grants = offline_grants;
             registry.disabled = disable;
             registry.login_requested = false;
             self.profiles.save_registry(registry)?;

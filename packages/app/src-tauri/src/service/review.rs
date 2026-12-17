@@ -75,6 +75,7 @@ struct Card {
     sent: bool,
     profile: Uuid,
     revision: Uuid,
+    route: Option<Uuid>,
     owner: Uuid,
     deadline: u64,
     bound: Value,
@@ -85,11 +86,45 @@ struct Card {
 }
 
 impl Reviews {
+    #[cfg(test)]
+    pub(super) fn with_read(profile: Uuid) -> Self {
+        let mut reviews = Self::default();
+        reviews.cards.insert(
+            Uuid::new_v4(),
+            Card {
+                #[cfg(feature = "proof")]
+                sent: true,
+                profile,
+                revision: Uuid::new_v4(),
+                route: None,
+                owner: Uuid::new_v4(),
+                deadline: u64::MAX,
+                bound: Value::Null,
+                view: Value::Null,
+                relations: None,
+                result: Some(mpsc::channel().1),
+                stop: None,
+            },
+        );
+        reviews
+    }
+
     pub(super) fn running(&self) -> Option<Uuid> {
         self.cards
             .values()
             .find(|c| c.result.is_some())
             .map(|c| c.profile)
+    }
+
+    pub(super) fn running_on(&self, id: Uuid) -> bool {
+        self.cards
+            .values()
+            .any(|c| c.profile == id && c.result.is_some())
+    }
+
+    pub(super) fn retire(&mut self, id: Uuid) {
+        self.cards
+            .retain(|_, card| card.profile != id || card.result.is_some());
     }
 
     pub fn reset(&mut self) {
@@ -179,6 +214,9 @@ impl Host {
         let registry = self.profiles.registry();
         let valid = lease == card.owner
             && self.profiles.current(card.profile, card.revision).is_some()
+            && (self.profiles.setup(card.profile).is_none()
+                || card.route.is_some()
+                    && card.route == self.access.route_id(card.profile, card.revision))
             && registry.revoking.is_empty()
             && registry.withdrawing.is_empty()
             && registry
@@ -284,10 +322,9 @@ impl Host {
                 .ok_or(());
         }
         let conn = self
-            .profiles
-            .current(card.profile, card.revision)
-            .ok_or(())?
-            .clone();
+            .access
+            .connection(&self.profiles, card.profile, card.revision)
+            .ok_or(())?;
         #[cfg(feature = "proof")]
         if !crate::executor::isolated_database(&conn) {
             return Err(());
@@ -426,8 +463,12 @@ impl Host {
                 break;
             }
             let revision = self.profiles.revision(profile).ok_or(())?;
+            let opened = self.profiles.setup(profile).is_some();
+            if opened && self.access.route_id(profile, revision).is_none() {
+                continue;
+            }
             let reply = self.service()?.call(
-                json!({"command":"claim","profileId":profile,"destinationRevision":revision}),
+                json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened}),
             )?;
             if reply.is_null() {
                 continue;
@@ -480,6 +521,7 @@ impl Host {
                     sent: false,
                     profile,
                     revision,
+                    route: self.access.route_id(profile, revision),
                     owner,
                     deadline,
                     bound,
@@ -501,7 +543,10 @@ impl Host {
                 continue;
             }
             if let Some(relations) = card.relations.take() {
-                let Some(conn) = self.profiles.current(card.profile, card.revision).cloned() else {
+                let Some(conn) =
+                    self.access
+                        .connection(&self.profiles, card.profile, card.revision)
+                else {
                     continue;
                 };
                 let probes = self.probes.clone();

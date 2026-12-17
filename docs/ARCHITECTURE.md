@@ -41,7 +41,22 @@ Test uses a disposable libpq process and returns the verified role when requeste
 The native host runs the local child service over a private socket pair. It
 provides connection names, IDs and revisions. It checks grants across all
 profiles and prompts once per new generation in a native alert. A granted
-profile with pending work gets a disposable readiness check. Rust claims work
+profile with pending work gets a disposable readiness check. With Before
+connecting, the native host first runs one ordered list for that profile
+and revision. AppKit owns the text of the commands and the output. The
+webview supplies layout and ordinary draft fields. The service receives
+only the destination identity and the outcomes for unsent requests.
+
+Each Wait command has five minutes. Keep commands stay under native
+supervision. After the last row starts or finishes as configured, the host
+waits up to 30 seconds for the saved address. It pins the answering address
+before checking TLS, the database and role with the disposable driver.
+A local test tears down its own groups. A live opening can serve multiple
+sessions until Disconnect, a destination change, route loss or shutdown.
+Pending requests keep their own deadlines. A failed opening settles only
+unsent work. Retry opens the connection without repeating any request.
+
+Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
 The focused local view sends a review reference and a decision. The service
 classifies its stored SQL with the PostgreSQL grammar and reserves a read

@@ -1,5 +1,6 @@
 use gatekeeper_app::{postgres, profiles};
 mod desktop;
+mod editor;
 #[cfg(feature = "proof")]
 mod proof;
 
@@ -53,6 +54,12 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     {
         return Err(());
     }
+    if matches!(
+        body["action"].as_str(),
+        Some("editor" | "layout" | "testProgress" | "cancelOpening")
+    ) {
+        return editor::layout(&window, body);
+    }
     if body == &serde_json::json!({"action":"quit","confirmed":true}) {
         host.lock().map_err(|_| ())?.shutdown();
         window.app_handle().exit(0);
@@ -92,7 +99,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
-        let mut host = host.lock().map_err(|_| ())?;
+        let mut host = Host::for_form(&host, body["action"] == "test")?;
         (host.handle(body)?, host.probes.clone())
     };
     Ok(response.finish(|connection| probes.test(connection)?.ok_or(())))
@@ -149,6 +156,18 @@ fn launch_fits_the_work_area_in_points() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--watch-group")) {
+        gatekeeper_app::watch_group();
+        std::process::exit(1);
+    }
+    #[cfg(feature = "proof")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--fixture")) {
+        std::process::exit(if proof::commands::helper().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read")) {
         std::process::exit(if postgres::read::from_host().is_ok() {
             0

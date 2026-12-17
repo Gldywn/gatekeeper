@@ -11,12 +11,14 @@ import {
   xCircleIcon,
 } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
+import { commandRows, layout, opening, type Reply, startEditor } from "./controls";
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
 
 type Fields = {
   name: string;
   host: string;
+  serverName?: string;
   port: number;
   database: string;
   user: string;
@@ -70,8 +72,8 @@ export function sheet(profile?: Profile, imported?: Imported) {
     <div class="formbody" spellcheck="false">
       ${fields ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">or enter the details</div>`}
       ${ignored?.length ? `<div class="warning">${alertTriangleIcon}<span>These URL options were left out. Check the fields before saving.<br><code>${escapeName(ignored.join(", "))}</code></span></div>` : ""}
-      ${input("name", "Name", "Connection name", fields?.name)}
-      <div class="formrow port">${input("host", "Host", "db.example.com", fields?.host)}${input("port", "Port", "", String(fields?.port ?? 5432))}</div>
+      <div class="formrow port">${input("name", "Name", "Connection name", fields?.name)}${input("host", "Host", "db.example.com", fields?.host)}${input("port", "Port", "", String(fields?.port ?? 5432))}</div>
+      <section class="before"><div class="toolrow"><div><b>Before connecting</b><div class="set-desc">Run setup commands automatically.</div></div><button type="button" class="plain" data-control="add"><span aria-hidden="true">＋</span>Add command</button></div><div class="commands"></div></section>
       <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
       <div class="credentials">${credentials(profile?.hasPassword ? "saved" : imported?.token ? "url" : "empty")}</div>
       <div class="formrow transport">
@@ -81,7 +83,8 @@ export function sheet(profile?: Profile, imported?: Imported) {
           <input type="file" hidden><button type="button" class="plain choose">${profile?.caName ? "Change…" : "Choose…"}</button>
         </div></div>
       </div>
-      <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption.</span></div>
+      ${input("serverName", "Server name", "Optional", fields?.serverName)}
+      <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", profile?.readOnly ?? true)}</div>
       ${input("role", "Read role", "Optional", fields?.role)}
       <div class="result" role="status"></div>
@@ -131,6 +134,24 @@ export function editProfile(
   const test = find(".test");
   const mode = find<HTMLSelectElement>("select");
   const { invoke } = window.__TAURI__.core;
+  let native = false,
+    complete = false;
+  let testing: string | undefined;
+  const body = find<HTMLElement>(".formbody");
+  const commands = find<HTMLElement>(".commands");
+  const reset = () => {
+    testing = undefined;
+    form.querySelector(".opening")?.remove();
+    body.inert = false;
+    update();
+  };
+  async function stop() {
+    if (!testing) return;
+    const attempt = testing;
+    testing = undefined;
+    await invoke("shell", { action: "cancelOpening", attempt }).catch(() => {});
+    if (form.isConnected) reset();
+  }
 
   function update() {
     result.replaceChildren();
@@ -139,6 +160,7 @@ export function editProfile(
       source &&
       password.querySelector(".saved") &&
       (field("host").value.trim() !== source.host ||
+        field("serverName").value.trim() !== (source.serverName ?? "") ||
         Number(field("port").value) !== source.port ||
         field("user").value !== source.user ||
         mode.value !== source.tls ||
@@ -155,8 +177,9 @@ export function editProfile(
       (!profile?.hasPassword || !field("password") || !!field("password").value);
     password.querySelector(".failure")?.remove();
     password.classList.remove("failed");
-    test.disabled = !valid;
-    save.disabled = !valid || !field("name").value.trim();
+    test.disabled = !valid || !complete || !!testing;
+    save.disabled = test.disabled || !field("name").value.trim();
+    if (native) void layout();
   }
 
   function replace() {
@@ -191,6 +214,7 @@ export function editProfile(
       });
   }
   find(".cancel").onclick = () => {
+    void stop();
     if (imported?.token) void invoke("shell", { action: "discard", token: imported.token });
     close();
   };
@@ -205,6 +229,8 @@ export function editProfile(
             profile,
             state.profiles.find((row) => row.profileId === profile.profileId),
           );
+          session.editId = profile.editId;
+          void startEditor(session);
           replace();
         };
       }, true);
@@ -238,28 +264,31 @@ export function editProfile(
     find(".choose").textContent = "Change…";
     update();
   };
+  async function read() {
+    const chosen = file.files?.[0];
+    if (chosen && chosen.size > 262144) throw Error();
+    return {
+      editId: profile?.editId,
+      token: imported?.token,
+      fields: {
+        name: field("name").value.trim(),
+        host: field("host").value.trim(),
+        serverName: mode.value === "verify-full" ? field("serverName").value.trim() : "",
+        port: Number(field("port").value),
+        database: field("database").value,
+        user: field("user").value,
+        tls: mode.value,
+        role: field("role").value,
+      },
+      readOnly: find<HTMLInputElement>(".switch").checked,
+      password: field("password")?.value,
+      ca: chosen ? { name: chosen.name, pem: await chosen.text() } : undefined,
+    };
+  }
   function submit(action: "test" | "save", confirmed = false) {
+    if (native) return;
     run(async () => {
-      const chosen = file.files?.[0];
-      if (chosen && chosen.size > 262144) throw Error();
-      const request = {
-        action,
-        confirmed,
-        editId: profile?.editId,
-        token: imported?.token,
-        fields: {
-          name: field("name").value.trim(),
-          host: field("host").value.trim(),
-          port: Number(field("port").value),
-          database: field("database").value,
-          user: field("user").value,
-          tls: mode.value,
-          role: field("role").value,
-        },
-        readOnly: find<HTMLInputElement>(".switch").checked,
-        password: field("password")?.value,
-        ca: chosen ? { name: chosen.name, pem: await chosen.text() } : undefined,
-      };
+      const request = { ...(await read()), action, confirmed };
       const reply = (await invoke("shell", request)) as
         | { weak: true }
         | { connected: boolean; role: string | null }
@@ -285,6 +314,73 @@ export function editProfile(
       };
     }, action === "save");
   }
+  async function finish(action: string, reply: Reply) {
+    if (!form.isConnected) return;
+    if ("error" in reply) {
+      reset();
+      run(async () => {
+        throw Error();
+      }, action === "save");
+      return;
+    }
+    if ("profiles" in reply) return close(reply);
+    if ("connected" in reply) {
+      reset();
+      if (!reply.connected) return failed();
+      result.innerHTML = testResult(reply.role);
+      result.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    testing = reply.attempt;
+    body.inert = true;
+    update();
+    const status = opening(form, reply, {
+      host: field("host").value.trim(),
+      port: Number(field("port").value),
+      serverName: field("serverName").value,
+    });
+    const cancel = status?.querySelector<HTMLButtonElement>(".stop-setup");
+    if (cancel) cancel.onclick = () => void stop();
+    if (!["running", "waiting", "checking", "connecting"].includes(reply.phase.state)) return;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (testing !== reply.attempt || !form.isConnected) return;
+    const next = await invoke("shell", { action: "testProgress", attempt: testing }).catch(() => ({
+      error: true,
+    }));
+    if (testing === reply.attempt) void finish(action, next as Reply);
+  }
+  const session = {
+    form,
+    session: crypto.randomUUID(),
+    editId: profile?.editId,
+    read,
+    finish,
+    rows: (value: Parameters<typeof commandRows>[0]) => {
+      native = !!value.choices.length || hadSetup;
+      complete = value.valid;
+      if (native) {
+        test.dataset.control = "test";
+        save.dataset.control = "save";
+      } else {
+        delete test.dataset.control;
+        delete save.dataset.control;
+      }
+      const html = commandRows(value);
+      if (commands.dataset.rows !== html) {
+        const added = value.choices.length > commands.childElementCount;
+        commands.dataset.rows = html;
+        commands.innerHTML = html;
+        if (added && previousCount !== undefined)
+          commands.lastElementChild?.scrollIntoView({ block: "nearest" });
+      }
+      hadSetup ||= previousCount === undefined && value.choices.length > 0;
+      previousCount = value.choices.length;
+      update();
+    },
+  };
+  let hadSetup = false,
+    previousCount: number | undefined;
+  void startEditor(session);
   save.onclick = () => submit("save");
   test.onclick = () => submit("test");
   form.oninput = update;

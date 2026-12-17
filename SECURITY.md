@@ -514,13 +514,38 @@ reach, and every tool answers `ISOLATED`.
 ## Unpublished Mac app
 
 The app stores connection details, profile identities, destination revisions,
-passwords and custom roots in Keychain. Renaming a profile preserves its
-identity. Changing the destination rotates its revision. Saved passwords
-cannot be reused to test a different endpoint. Test starts a fresh process
-with explicit parameters and an empty environment apart from the OpenSSL
-configuration override. TLS verifies the host and certificate by default.
+passwords, custom roots and Before connecting commands in Keychain.
+Renaming preserves access. Changing the destination or any command, its
+position or its wait choice rotates the revision and withdraws access. An
+older build cannot open a directory with setup or a separate TLS identity.
+Saved passwords cannot be reused to test a different endpoint. The database
+driver starts with explicit parameters and an empty environment apart from
+the OpenSSL configuration override. TLS verifies the certificate against
+Server name when set and Host otherwise. Host and Port determine the route.
 Disabling TLS exposes traffic to interception. Use a least-privileged login.
 The Read-only connection switch stores a preference. It cannot authorize writes.
+
+Only use commands you trust. When a granted request needs a closed
+connection, the app can run the saved list even with its window hidden.
+A new authorized request can start a new opening after failure or Disconnect.
+An agent can trigger these side effects repeatedly while it has access.
+It cannot supply or override any command, argument, path or environment
+variable. Native controls own the lines. Import and renderer IPC cannot
+supply them. Saving runs nothing. Test connection runs the current draft.
+
+Each row starts a fresh interactive login shell with closed input, a minimal
+environment and a private working directory. The configured zsh or bash,
+its startup files and the tools they load run with the person's privileges.
+Changing them can change what runs without withdrawing access. Avoid
+secrets in command lines. Other local processes may see arguments. Only a
+local action reveals the bounded in-memory output. The app never sends
+that output to the service, renderer, agents, logs or history.
+
+Disconnect blocks new work and waits for a sent read to settle. The app
+stops retained groups in reverse order. A separate process in each group
+watches a private socket for owner loss. Detached children, external
+browsers and provider logins can outlive the group. A loopback listener
+may be reachable by other local users. Check the expected server with TLS.
 
 The local view is trusted to display the original SQL and report the human
 gesture. IPC checks the focused window and document but cannot prove intent

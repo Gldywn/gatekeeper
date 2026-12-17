@@ -2,6 +2,7 @@ use crate::connection::{Connection, Tls};
 use pq_sys::{self as pq, ExecStatusType::*};
 use std::ffi::{CStr, CString};
 use std::io::{self, Read, Write};
+use std::net::ToSocketAddrs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
 
@@ -25,9 +26,13 @@ pub fn probe() -> Result<(), ()> {
         // A rejected login or role requires a profile change, not automatic retries.
         Err(ConnectError::Role(_)) => return rejection(),
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
+        Err(ConnectError::Mismatch) if structure == "opening" => {
+            return io::stdout().write_all(b"false").map_err(|_| ());
+        }
         Err(_) => return Err(()),
     };
     let value = match structure {
+        serde_json::Value::String(ref mode) if mode == "opening" => role.into(),
         // A catalog query can time out on a healthy connection. Keep that
         // distinct from a login rejection (null) and a failed connection (exit).
         serde_json::Value::Bool(include) => {
@@ -91,6 +96,7 @@ fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
 }
 
 enum ConnectError {
+    Mismatch,
     Failure(Option<String>),
     Role(Option<String>),
 }
@@ -133,9 +139,27 @@ impl Client {
             }
         };
         let port = fields.port.to_string();
+        // A certificate name must never select the route, even when DNS fails.
+        let (host, address) = if fields.server_name.is_empty() {
+            (fields.host.clone(), String::new())
+        } else {
+            let addresses: Vec<_> = (fields.host.as_str(), fields.port)
+                .to_socket_addrs()
+                .map_err(|_| ())?
+                .map(|addr| addr.ip().to_string())
+                .collect();
+            if addresses.is_empty() {
+                return Err(().into());
+            }
+            (
+                vec![fields.verified_name(); addresses.len()].join(","),
+                addresses.join(","),
+            )
+        };
         // Empty libpq parameters can consult per-user files even with an empty environment.
-        let params: [(&CStr, &str); 18] = [
-            (c"host", &fields.host),
+        let params: [(&CStr, &str); 19] = [
+            (c"host", &host),
+            (c"hostaddr", &address),
             (c"port", &port),
             (c"dbname", &fields.database),
             (c"user", &fields.user),
@@ -183,6 +207,17 @@ impl Client {
                 PGRES_POLLING_WRITING => libc::POLLOUT,
                 _ => {
                     let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
+                    // This local libpq diagnostic selects copy only. All errors fail closed.
+                    if fields.tls == Tls::VerifyFull
+                        && msg.to_str().is_ok_and(|s| {
+                            s.trim_end().ends_with(&format!(
+                                "does not match host name \"{}\"",
+                                fields.verified_name()
+                            ))
+                        })
+                    {
+                        return Err(ConnectError::Mismatch);
+                    }
                     return Err(ConnectError::Failure(
                         msg.to_str()
                             .ok()
@@ -233,6 +268,19 @@ impl Client {
         // A pooler may map the startup user to a different PostgreSQL identity.
         if actual.is_empty() || (!fields.role.is_empty() && actual != fields.role) {
             return Err(ConnectError::Role(None));
+        }
+        if config.pinned {
+            let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;
+            unsafe {
+                if pq::PQntuples(db.0) != 1
+                    || pq::PQnfields(db.0) != 1
+                    || pq::PQgetisnull(db.0, 0, 0) != 0
+                    || CStr::from_ptr(pq::PQgetvalue(db.0, 0, 0)).to_bytes()
+                        != fields.database.as_bytes()
+                {
+                    return Err(().into());
+                }
+            }
         }
         Ok((client, actual))
     }

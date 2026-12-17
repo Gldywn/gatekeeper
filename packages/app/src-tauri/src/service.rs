@@ -1,4 +1,5 @@
 mod access;
+mod editor;
 mod lifecycle;
 mod process;
 mod review;
@@ -38,6 +39,8 @@ struct Registration {
 pub(crate) struct Registry {
     #[serde(default)]
     disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_grants: Option<BTreeSet<Uuid>>,
     #[serde(default)]
     login_requested: bool,
     seed: [u8; 32],
@@ -56,6 +59,7 @@ impl Default for Registry {
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
             disabled: false,
+            offline_grants: None,
             login_requested: false,
             seed,
             public: None,
@@ -230,6 +234,8 @@ impl Host {
 
     fn service(&mut self) -> Result<&mut Process, ()> {
         let process = self.service.as_mut().ok_or(())?;
+        // A lease renewal on the same stream preserves sessions and live
+        // routes. Review authority is fenced by check() and maintain.
         process.tick(&self.profiles)?;
         Ok(process)
     }
@@ -281,6 +287,10 @@ impl Host {
                 if state.stopped {
                     break;
                 }
+                let Host {
+                    access, reviews, ..
+                } = &mut *state;
+                access.reap(reviews);
                 if state
                     .pending
                     .as_ref()
@@ -554,9 +564,20 @@ impl Host {
             return result.map(Response::Done);
         }
         let reply = self.profiles.prepare(body)?;
+        self.publish(body, reply)
+    }
+
+    fn publish(&mut self, body: &Value, reply: Response) -> Result<Response, ()> {
+        if matches!(&reply, Response::Probe(_)) && !body["editId"].is_null() {
+            let edit = serde_json::from_value(body["editId"].clone()).map_err(|_| ())?;
+            let profile = self.profiles.lookup(edit)?;
+            if self.access.closing().any(|id| id == profile) {
+                return Err(());
+            }
+        }
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
             if body["action"] != "settings" {
-                self.access.reset();
+                self.access.edited(&self.profiles);
             }
             let targets = self.profiles.targets();
             if self.service.is_some()

@@ -9,6 +9,7 @@ import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
+import { controls } from "./controls";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
@@ -244,6 +245,7 @@ async function start() {
     const [version, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }),
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
+      controls(),
       loadPgParser(wasmBytes),
       Promise.allSettled([
         document.fonts.load('13px "Gatekeeper Geist"'),

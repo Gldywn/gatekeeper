@@ -11,7 +11,17 @@ import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
 import { lines } from "./private.js";
-import { attention, claim, decide, drain, listGrants, profileScope, setProfiles } from "./queue.js";
+import {
+  attention,
+  claim,
+  decide,
+  drain,
+  interruptOpenings,
+  listGrants,
+  opening,
+  profileScope,
+  setProfiles,
+} from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 
@@ -49,8 +59,18 @@ const command = z.discriminatedUnion("command", [
       decision: z.enum(["allow", "decline", "withdraw"]),
     })
     .strict(),
-  z.object({ command: z.literal("claim"), ...destination }).strict(),
-  z.object({ command: z.literal("collect"), checking: z.array(value).max(4).optional() }).strict(),
+  z
+    .object({ command: z.literal("claim"), ...destination, opened: z.boolean().optional() })
+    .strict(),
+  z
+    .object({
+      command: z.literal("opening"),
+      ...destination,
+      after: z.string().optional(),
+      end: z.enum(["failed", "cancelled"]).optional(),
+    })
+    .strict(),
+  z.object({ command: z.literal("collect"), checking: z.array(value).optional() }).strict(),
   collected,
   maintain,
   review,
@@ -131,9 +151,10 @@ export function nativeHost(
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
-      ctx.db.exec("DELETE FROM metadata");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
+      ctx.db.exec("DELETE FROM metadata");
+      if (!ownerLease) interruptOpenings(ctx);
       // Older sessions only kept the MCP client name. Attribute them by access, never by session order.
       ctx.db
         .prepare(`UPDATE sessions SET harness=json_extract(a.value,'$.harness'),
@@ -218,6 +239,8 @@ export async function serveAdmin(
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
         return host.update(() => claim(ctx, host.reviewer(), input));
+      case "opening":
+        return host.update(() => opening(ctx, input, input.end));
       case "collect":
         return host.update(() => collect(ctx, input.checking));
       case "collected":

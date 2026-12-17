@@ -9,11 +9,59 @@ mod tests;
 
 use crate::connection::{Certificate, Connection, Fields, Tls};
 
-#[derive(Clone, Deserialize, Serialize)]
+// Only the native editor owns these values. Connection is also the driver payload.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Setup {
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Step {
+    pub line: String,
+    pub keep: bool,
+}
+
+impl Setup {
+    pub(crate) fn valid(&self) -> bool {
+        !self.steps.is_empty()
+            && self.steps.iter().all(|step| {
+                !step.line.trim().is_empty()
+                    && step.line.len() <= 65536
+                    && !step
+                        .line
+                        .contains(['\0', '\r', '\n', '\u{2028}', '\u{2029}'])
+            })
+    }
+}
+
+#[derive(Clone, Deserialize)]
 struct Profile {
     destination_revision: Uuid,
     edit_id: Uuid,
+    #[serde(alias = "prepared")]
     connection: Connection,
+    setup: Option<Setup>,
+}
+
+impl Serialize for Profile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        // An older reader requires "connection" and ignores unknown profile
+        // fields. It must not bypass setup on a protected destination.
+        let mut record =
+            serializer.serialize_struct("Profile", if self.setup.is_some() { 4 } else { 3 })?;
+        record.serialize_field("destination_revision", &self.destination_revision)?;
+        record.serialize_field("edit_id", &self.edit_id)?;
+        if let Some(setup) = &self.setup {
+            record.serialize_field("prepared", &self.connection)?;
+            record.serialize_field("setup", setup)?;
+        } else {
+            record.serialize_field("connection", &self.connection)?;
+        }
+        record.end()
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -189,6 +237,7 @@ impl Connection {
         let a = &self.fields;
         let b = &other.fields;
         a.host == b.host
+            && a.server_name == b.server_name
             && a.port == b.port
             && a.user == b.user
             && a.tls == b.tls
@@ -213,7 +262,10 @@ impl Directory {
             .map(|pref| {
                 let item = self.profiles.get(&pref.id).ok_or(())?;
                 let c = &item.connection;
-                if !seen.insert(pref.id) || !c.fields.valid() {
+                if !seen.insert(pref.id)
+                    || !c.fields.valid()
+                    || item.setup.as_ref().is_some_and(|setup| !setup.valid())
+                {
                     return Err(());
                 }
                 let mut view = serde_json::to_value(&c.fields).map_err(|_| ())?;
@@ -288,6 +340,7 @@ impl Profiles {
             name: database.clone(),
             database,
             host: host.to_owned(),
+            server_name: String::new(),
             port: url.port().unwrap_or(5432),
             user: decode(url.username())?,
             role: String::new(),
@@ -322,6 +375,7 @@ impl Profiles {
             (
                 Uuid::new_v4(),
                 Connection {
+                    pinned: false,
                     fields: fields.clone(),
                     password,
                     ca: None,
@@ -342,8 +396,23 @@ impl Profiles {
             .map(|p| &p.connection)
     }
 
+    pub(crate) fn lookup(&self, edit: Uuid) -> Result<Uuid, ()> {
+        self.directory.lookup(edit)
+    }
+
     pub(crate) fn edit_id(&self, id: Uuid) -> Option<Uuid> {
         self.directory.profiles.get(&id).map(|p| p.edit_id)
+    }
+
+    pub(crate) fn setup(&self, id: Uuid) -> Option<&Setup> {
+        self.directory.profiles.get(&id)?.setup.as_ref()
+    }
+
+    pub(crate) fn configured(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+        self.directory
+            .profiles
+            .iter()
+            .filter_map(|(&id, p)| p.setup.as_ref().map(|_| (id, p.destination_revision)))
     }
 
     pub(crate) fn revision(&self, id: Uuid) -> Option<Uuid> {
@@ -460,13 +529,30 @@ impl Profiles {
                 }
                 self.commit(next, None)
             }
-            Command::Test(draft) => return self.apply(draft, true),
-            Command::Save(draft) => return self.apply(draft, false),
+            Command::Test(draft) => return self.apply(draft, true, None),
+            Command::Save(draft) => return self.apply(draft, false, None),
         }
         .map(Response::Done)
     }
 
-    fn apply(&mut self, draft: Draft, test: bool) -> Result<Response, ()> {
+    pub(crate) fn prepare_editor(
+        &mut self,
+        body: &Value,
+        setup: Option<Setup>,
+    ) -> Result<Response, ()> {
+        match Command::deserialize(body).map_err(|_| ())? {
+            Command::Test(draft) => self.apply(draft, true, Some(setup)),
+            Command::Save(draft) => self.apply(draft, false, Some(setup)),
+            _ => Err(()),
+        }
+    }
+
+    fn apply(
+        &mut self,
+        draft: Draft,
+        test: bool,
+        native: Option<Option<Setup>>,
+    ) -> Result<Response, ()> {
         let Draft {
             fields,
             edit_id,
@@ -492,8 +578,17 @@ impl Profiles {
             .transpose()?
             .unwrap_or_else(Uuid::new_v4);
         let previous = self.directory.profiles.get(&id);
+        let setup = match native {
+            Some(setup) => setup,
+            None if previous.is_some_and(|p| p.setup.is_some()) => return Err(()),
+            None => None,
+        };
+        if setup.as_ref().is_some_and(|s| !s.valid()) {
+            return Err(());
+        }
         let old = previous.map(|p| &p.connection);
         let mut conn = Connection {
+            pinned: false,
             fields,
             password: String::new(),
             ca: ca.or_else(|| old.and_then(|c| c.ca.clone())),
@@ -538,7 +633,7 @@ impl Profiles {
             return Err(());
         }
         let revision = previous
-            .filter(|p| p.connection.same_destination(&conn))
+            .filter(|p| p.connection.same_destination(&conn) && p.setup == setup)
             .map(|p| p.destination_revision)
             .unwrap_or_else(Uuid::new_v4);
         let mut next = self.directory.clone();
@@ -546,6 +641,7 @@ impl Profiles {
             id,
             Profile {
                 connection: conn,
+                setup,
                 destination_revision: revision,
                 edit_id: Uuid::new_v4(),
             },

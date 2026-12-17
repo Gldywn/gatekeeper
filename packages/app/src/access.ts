@@ -6,6 +6,7 @@ import {
   chevronRight,
   gearIcon,
 } from "../../plugin/src/icons";
+import { opening, type Route } from "./controls";
 import { confirmChange, type Profile } from "./profile";
 import { revealTogether } from "./readiness";
 import { heading } from "./setup";
@@ -24,7 +25,11 @@ export type Agent = {
   sessions: Session[];
   allowed: { generation: string; profileId: string; destinationRevision: string }[];
 };
-export type Roster = { agents: Agent[]; lost: { id: string; seconds: number | null }[] };
+export type Roster = {
+  routes?: Route[];
+  agents: Agent[];
+  lost: { id: string; seconds: number | null }[];
+};
 const minutes = (time: number) => Math.max(0, Math.floor((Date.now() - time) / 60000));
 const status = (active: number) => (minutes(active) ? `Idle · ${minutes(active)} min` : "Active");
 const done = '<button type="button" class="plain done">Done</button>';
@@ -201,12 +206,14 @@ export function presence(
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
-  const active = roster.agents.flatMap((a) =>
-    activeSessions(a, profile).map(
-      (s) =>
-        `<span class="agent-chip${minutes(s.active) ? "" : " active"}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(s.active)}</span></span>`,
-    ),
-  );
+  const active = roster.agents.flatMap((a) => {
+    const sessions = activeSessions(a, profile);
+    if (!sessions.length) return [];
+    const latest = Math.max(...sessions.map((s) => s.active));
+    return [
+      `<span class="agent-chip${minutes(latest) ? "" : " active"}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(latest)}</span></span>`,
+    ];
+  });
   const label = roster.agents.length ? "Sessions" : "Agent setup";
   link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
@@ -224,6 +231,37 @@ export function presence(
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
   }
+  const route = roster.routes?.find(
+    (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,
+  );
+  const disconnect = main.querySelector<HTMLButtonElement>(".bar-right [data-control=disconnect]");
+  if (route?.phase.state === "ready") {
+    main.querySelector(".context")?.remove();
+    if (disconnect?.dataset.attempt !== route.attempt) {
+      disconnect?.remove();
+      main
+        .querySelector(".bar-right")
+        ?.insertAdjacentHTML(
+          "afterbegin",
+          `<button type="button" class="gear" data-control="disconnect" aria-label="Disconnect" title="Disconnect" data-attempt="${escapeName(route.attempt)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg></button>`,
+        );
+    }
+    return;
+  }
+  disconnect?.remove();
+  if (profile && route) {
+    main.querySelector(".context:not(.opening)")?.remove();
+    const bar = opening(main.querySelector(".gk")!, route, profile, edit);
+    const cancel = bar?.querySelector<HTMLButtonElement>(".stop-setup");
+    if (cancel)
+      cancel.onclick = () =>
+        void window.__TAURI__.core.invoke("shell", {
+          action: "cancelOpening",
+          attempt: route.attempt,
+        });
+    return;
+  }
+  main.querySelector(".opening")?.remove();
   const lost = roster.lost.find((p) => p.id === profile?.profileId);
   if (!lost) {
     main.querySelector(".context")?.remove();

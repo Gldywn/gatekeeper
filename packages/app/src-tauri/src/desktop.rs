@@ -2,7 +2,7 @@ use super::*;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, RunEvent, WindowEvent};
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
+pub(super) static APP: OnceLock<AppHandle> = OnceLock::new();
 #[cfg(feature = "proof")]
 pub static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

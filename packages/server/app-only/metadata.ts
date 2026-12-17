@@ -5,7 +5,7 @@ import { connectionScopeKey, sanitizeConnection } from "../src/connection.js";
 import { type SchemaFilter, schemaPayload } from "../src/mcp.js";
 import { sanitizeSchema } from "../src/schema.js";
 import { queueTransaction, type StoreContext } from "../src/store/db.js";
-import { bindTarget } from "./queue.js";
+import { bindTarget, expireMetadata } from "./queue.js";
 
 export const collected = z
   .object({
@@ -61,6 +61,7 @@ export function requestMetadata(
 }
 
 export function forget(ctx: StoreContext, id: string) {
+  expireMetadata(ctx);
   ctx.db.prepare("DELETE FROM metadata WHERE id=?").run(id);
 }
 
@@ -176,6 +177,7 @@ export function finishMetadata(
   forget(ctx, id);
   if (!row || (row.filter && !row.schema_access) || !row.answer) return null;
   const result = JSON.parse(row.answer);
+  if (result?.end) return result;
   return result && result.capturedAt <= ctx.now() && ctx.now() - result.capturedAt <= MAX_WAIT_MS
     ? result
     : null;

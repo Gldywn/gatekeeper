@@ -118,6 +118,7 @@ pub fn child() -> Result<(), ()> {
                 result
             }
         }
+        Err(ConnectError::Mismatch) => failure("connection", false, None),
         Err(ConnectError::Failure(code) | ConnectError::Role(code)) => {
             failure("connection", false, code)
         }

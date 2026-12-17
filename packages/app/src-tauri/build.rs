@@ -21,6 +21,7 @@ fn main() {
             "../../server/package.json",
             "peer.m",
             "desktop.h",
+            "editor.h",
             "archive.swift",
         ] {
             println!("cargo:rerun-if-changed={path}");

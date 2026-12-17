@@ -15,6 +15,7 @@ import { pollSession, submitTargeted, visible } from "./queue.js";
 
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
+  "A request can stay pending while Gatekeeper opens its connection. Keep waiting. When the connection fails, the request was not sent. Tell the person and do not propose it again until they ask. " +
   "Use submit_targeted_query with the exact saved database name. If the name is missing or the database is unavailable, ask the user. Never guess. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
   "If a reply is lost, ask the user to check the Audit Trail before proposing the query again.";
@@ -142,6 +143,11 @@ export function registerTools(
   }
   const ticket = (request: GatekeeperRequest) => {
     const reply = toTicket(request, ctx.now() - ctx.resultTtl + 1);
+    if (reply.terminal?.status === "cancelled")
+      return {
+        ...reply,
+        terminal: { ...reply.terminal, reason: "The request was cancelled before it was sent." },
+      };
     const sqlstate = (request.policy as { sqlstate?: string } | null)?.sqlstate;
     return reply.terminal?.status === "failed" && sqlstate
       ? { ...reply, terminal: { ...reply.terminal, sqlstate } }
@@ -289,6 +295,10 @@ export function registerTools(
       if (!authorized()) return fail("Session unavailable.");
       if (typeof meta.metadata === "string") {
         const answer = finishMetadata(ctx, meta.metadata, sessionId, registrationId);
+        if (answer?.end === "failed")
+          return fail("The connection failed. The request was not sent.");
+        if (answer?.end === "cancelled")
+          return fail("The request was cancelled before it was sent.");
         return answer && authorized() ? encode(answer) : fail("Database unavailable.");
       }
       if (meta.poll) return encode(pollSession(ctx, sessionId));

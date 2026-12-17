@@ -20,6 +20,10 @@ fn start(root: &Path) -> Host {
 }
 
 fn attach(host: &mut Host, reference: &str, accept: bool) {
+    attach_with_grant(host, reference, accept, false)
+}
+
+fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool) {
     let mut relay = Command::new(&host.relay)
         .env_clear()
         .current_dir(&host.root)
@@ -61,12 +65,59 @@ fn attach(host: &mut Host, reference: &str, accept: bool) {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+    if grant {
+        let mut output = BufReader::new(relay.stdout.as_mut().unwrap());
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+        )
+        .unwrap();
+        for (id, name, arguments) in [
+            (2, "set_session_label", json!({"label":"Local test"})),
+            (
+                3,
+                "submit_targeted_query",
+                json!({"target":"Billing","sql":"SELECT 1"}),
+            ),
+        ] {
+            let mut poll = libc::pollfd {
+                fd: output.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut poll, 1, 2000) } <= 0 {
+                break;
+            }
+            let mut frame = String::new();
+            if output.read_line(&mut frame).unwrap() == 0 {
+                break;
+            }
+            let response: Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(response["id"], id - 1);
+            assert_ne!(response["result"]["isError"], true);
+            writeln!(input,"{}",json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
+        }
+        while host.grants().unwrap().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     drop(input);
     if Instant::now() >= until {
         let _ = relay.kill();
     }
     let output = relay.wait_with_output().unwrap();
-    if accept {
+    if grant {
+        let generation = host.grants().unwrap()[0]["generation"].clone();
+        assert_eq!(
+            host.service()
+                .unwrap()
+                .call(json!({"command":"decide","generation":generation,"decision":"allow"}))
+                .unwrap(),
+            json!({})
+        );
+        assert_eq!(host.grants().unwrap()[0]["allowed"], 1);
+    } else if accept {
         let frame: Value = serde_json::from_slice(&output.stdout).expect("initialize reply");
         assert_eq!(frame["result"]["protocolVersion"], "2025-11-25");
     } else {
@@ -145,6 +196,13 @@ fn service_lifecycle() {
     assert_eq!(host.status()["state"], "unavailable");
     host.entry = entry;
     assert_eq!(host.change_service("restart").unwrap()["state"], "running");
+    let mut body = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":5432,"database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let saved = host.handle(&body).unwrap().finish(|_| panic!());
+    body["editId"] = saved["profiles"][0]["editId"].clone();
+    let access = host.setup("claude-code").unwrap();
+    attach_with_grant(&mut host, access["reference"].as_str().unwrap(), true, true);
     host.exercise_login(-1);
     assert!(host.change_service("disable").is_err());
     assert!(host.service.is_none() && host.profiles.registry().disabled);
@@ -155,6 +213,37 @@ fn service_lifecycle() {
     assert!(Host::show_existing(&root));
     host.reopen.as_ref().unwrap().accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
+    let edit = serde_json::from_value(body["editId"].clone()).unwrap();
+    let session = Uuid::new_v4();
+    assert_eq!(
+        host.editor_steps(Some(session), Some(edit)).unwrap(),
+        json!([])
+    );
+    let rows = json!([{"line":"fixture","keep":false}]);
+    assert!(host.local_edit(Uuid::new_v4(), &body, &rows, None).is_err());
+    let mut registry = host.profiles.registry().clone();
+    let known = registry.offline_grants.take();
+    host.profiles.save_registry(registry.clone()).unwrap();
+    assert!(host.local_edit(session, &body, &rows, None).is_err());
+    registry.offline_grants = known;
+    host.profiles.save_registry(registry).unwrap();
+    let warning = host
+        .local_edit(session, &body, &rows, None)
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(
+        warning["warning"],
+        json!({"access":true,"pending":false,"name":"Billing"})
+    );
+    let changed = host
+        .local_edit(session, &body, &rows, Some(&warning["warning"]))
+        .unwrap()
+        .finish(|_| panic!());
+    assert_ne!(
+        saved["profiles"][0]["destinationRevision"],
+        changed["profiles"][0]["destinationRevision"]
+    );
+    assert!(host.service.is_none() && host.access.draft.is_none());
     host.exercise_login(-1);
     assert_eq!(host.change_service("restart").unwrap()["state"], "login");
     assert!(host.service.is_some());

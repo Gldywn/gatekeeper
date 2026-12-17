@@ -67,6 +67,112 @@ fn no_test(_: Connection) -> Result<String, ()> {
 }
 
 #[test]
+fn certificate_identity_is_bound_to_the_password_and_revision() {
+    let mut store = store();
+    let mut request = draft();
+    request["fields"]["host"] = json!("127.0.0.1");
+    let first = store.handle(&request, no_test).unwrap();
+    let prior = &first["profiles"][0];
+    request["editId"] = prior["editId"].clone();
+    request["fields"]["serverName"] = json!("db.example.com");
+    request["password"] = Value::Null;
+    assert!(store.prepare(&request).is_err());
+    request["password"] = json!(Uuid::new_v4());
+    let next = store.handle(&request, no_test).unwrap();
+    assert_ne!(
+        prior["destinationRevision"],
+        next["profiles"][0]["destinationRevision"]
+    );
+    assert_eq!(next["profiles"][0]["serverName"], "db.example.com");
+    request["editId"] = next["profiles"][0]["editId"].clone();
+    request["fields"]["serverName"] = json!("server,other");
+    assert!(store.prepare(&request).is_err());
+}
+
+#[test]
+fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
+    let mut store = store();
+    let mut request = draft();
+    let saved = store.handle(&request, no_test).unwrap();
+    let mut prior = saved["profiles"][0].clone();
+    let record = |store: &Profiles| {
+        let data: Value = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+        data["profiles"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .clone()
+    };
+    assert!(
+        record(&store)["connection"]["fields"]
+            .get("serverName")
+            .is_none()
+    );
+    let mut setup = Setup {
+        steps: vec![Step {
+            line: "  sample  ".into(),
+            keep: false,
+        }],
+    };
+    request["editId"] = prior["editId"].clone();
+    request["setup"] = json!(setup);
+    assert!(store.prepare(&request).is_err());
+    request.as_object_mut().unwrap().remove("setup");
+    let parsed = |value: &Value| match Command::deserialize(value).unwrap() {
+        Command::Save(d) => d,
+        _ => unreachable!(),
+    };
+    for edit in 0..6 {
+        match edit {
+            0 => (),
+            1 => request["fields"]["name"] = json!("Invoices"),
+            2 => setup.steps[0].line.pop().map(drop).unwrap(),
+            3 => setup.steps[0].keep = true,
+            4 => setup.steps.push(Step {
+                line: "other".into(),
+                keep: false,
+            }),
+            _ => setup.steps.reverse(),
+        }
+        let next = store
+            .apply(parsed(&request), false, Some(Some(setup.clone())))
+            .unwrap()
+            .finish(no_test);
+        assert!(!next.to_string().contains("sample"));
+        assert!(!store.targets().to_string().contains("sample"));
+        let row = &next["profiles"][0];
+        assert_eq!(
+            prior["destinationRevision"] == row["destinationRevision"],
+            edit == 1
+        );
+        prior = row.clone();
+        request["editId"] = row["editId"].clone();
+        assert!(store.prepare(&request).is_err());
+        let dir: Directory = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+        assert!(dir.profiles.values().next().unwrap().setup.as_ref() == Some(&setup));
+        assert!(record(&store).get("connection").is_none());
+    }
+    for line in ["", " ", "a\0b", "a\nb", "a\rb", "a\u{2028}b"] {
+        setup.steps[0].line = line.into();
+        assert!(
+            store
+                .apply(parsed(&request), false, Some(Some(setup.clone())))
+                .is_err()
+        );
+    }
+    let cleared = store
+        .apply(parsed(&request), false, Some(None))
+        .unwrap()
+        .finish(no_test);
+    assert_ne!(
+        prior["destinationRevision"],
+        cleared["profiles"][0]["destinationRevision"]
+    );
+}
+
+#[test]
 fn import_hides_password_and_ignored_values_and_does_not_save() {
     let mut store = store();
     let secret = Uuid::new_v4().to_string();

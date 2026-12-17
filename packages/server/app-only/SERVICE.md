@@ -66,8 +66,9 @@ Use the exact saved name as `target` with `get_targeted_connection_info`
 or `get_targeted_schema`. Each can request access before the first query.
 The first returns the database, engine, default schema and read mode.
 The second also requires Schema access for this destination. Filter with
-an optional schema and up to 100 unqualified table names. Both waits end
-after 25 seconds. The session, grant generation, name and revision must
+an optional schema and up to 100 unqualified table names. Each call times
+out after 25 seconds without stopping an authorized opening, so another
+request can join it. The session, grant generation, name and revision must
 still match at delivery. No metadata survives a restart.
 
 ## Native control
@@ -100,8 +101,23 @@ Each profile supplies `profileId`, `destinationRevision` and `name`
 (off by default). IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
 An omitted profile loses its grants. Change the revision on every destination change, including
-host, port, user, database, role, TLS, CA and future before-connect commands.
-Keep it on rename and reorder. Serialize directory changes on the stream.
+host, port, user, database, role, TLS, verified server name, CA and the
+ordered Before connecting list with its wait choices. Keep it on rename
+and reordering profiles. Serialize directory changes on the stream.
+
+For a closed profile with commands, use `opening` to page through authorized
+requests before launch. The reply contains no SQL. Each page marks its pending
+tickets in the same transaction. Pass `opened: true` on claims for a route
+with commands so later arrivals get the same protection. If the stream is
+lost, the next child fails
+those tickets on attach after expiry and reconciliation. Reattaching the
+same stream after sleep preserves the native opening. Metadata calls are
+ephemeral. The native owner shares one opening per profile and revision.
+Wait for readiness before `claim` or `collect`. Send `end` on failure,
+Cancel or Disconnect. This settles live pending or leased tickets and
+unanswered metadata for that revision. Executing attempts keep their own
+settlement path. A fresh authorized submission can open the same revision
+again. No command, output or driver credential crosses the service channel.
 
 | `input.command` | Other input fields | Reply |
 | --- | --- | --- |
@@ -111,7 +127,8 @@ Keep it on rename and reorder. Serialize directory changes on the stream.
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
-| `claim` | `profileId`, `destinationRevision` | Proposal, registration, generation, lease and deadline or `null` |
+| `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` | Proposal, registration, generation, lease and deadline or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs | Deadlines in order, `null` for each lost lease |

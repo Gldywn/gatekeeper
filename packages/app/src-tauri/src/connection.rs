@@ -12,6 +12,12 @@ pub enum Tls {
 pub struct Fields {
     pub name: String,
     pub host: String,
+    #[serde(
+        default,
+        rename = "serverName",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub server_name: String,
     pub port: u16,
     pub user: String,
     pub database: String,
@@ -28,6 +34,8 @@ pub struct Certificate {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Connection {
+    #[serde(default)]
+    pub(crate) pinned: bool,
     pub fields: Fields,
     pub password: String,
     pub ca: Option<Certificate>,
@@ -50,8 +58,18 @@ fn tcp_host(host: &str) -> bool {
 }
 
 impl Fields {
+    pub fn verified_name(&self) -> &str {
+        if self.server_name.is_empty() {
+            &self.host
+        } else {
+            &self.server_name
+        }
+    }
+
     pub fn valid(&self) -> bool {
         tcp_host(&self.host)
+            && (self.server_name.is_empty()
+                || (self.tls == Tls::VerifyFull && tcp_host(&self.server_name)))
             && self.port > 0
             && !self.database.trim().is_empty()
             && !self.user.trim().is_empty()

@@ -14,7 +14,7 @@ import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
-import { invalidate, migrateTargets } from "./queue.js";
+import { expireMetadata, invalidate, migrateTargets } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
 import { instructions, registerTools } from "./tools.js";
@@ -70,6 +70,7 @@ function appSessions(
       try {
         markSessionLeft(ctx, sessionId);
         ctx.db.prepare("DELETE FROM session_targets WHERE session_id=?").run(sessionId);
+        expireMetadata(ctx);
         ctx.db.prepare("DELETE FROM metadata WHERE session_id=?").run(sessionId);
       } catch {
         console.error("[gatekeeper] session heartbeat failed");

@@ -28,6 +28,7 @@ export type Review = Pick<
   profileId: string;
   destinationRevision: string;
   startedAt?: number;
+  waiting?: boolean;
   facts?: TableFacts[] | null;
   stop?: "pending" | "sent" | "error";
 };
@@ -179,7 +180,11 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         : null;
       const open = rows
         .map((r) =>
-          queueRowHtml(proposal(r), classifyPg(r.sql)?.class ?? "unknown", selected === r.id),
+          queueRowHtml(
+            proposal(r),
+            r.waiting ? "read" : (classifyPg(r.sql)?.class ?? "unknown"),
+            selected === r.id,
+          ),
         )
         .join("");
       const recent = history.map((item) => recentRowHtml(item, selected === item.id)).join("");
@@ -189,12 +194,18 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
             (open || emptyListHtml("pending", profile.name)) +
             (recent ? groupHeadHtml("Recently resolved", 0) + recent : "")
           : emptyListHtml("queue", profile.name);
+      for (const row of rows) {
+        if (row.waiting)
+          list
+            .querySelector<HTMLButtonElement>(`[data-row="${CSS.escape(row.id)}"]`)
+            ?.setAttribute("disabled", "");
+      }
       if (focus)
         list
           .querySelector<HTMLElement>(`[data-row="${CSS.escape(focus)}"]`)
           ?.focus({ preventScroll: true });
     }
-    const row = rows.find((r) => r.id === selected);
+    const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
     const item = entry && auditItem(entry, profile.name);
     const next = row
@@ -219,6 +230,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
             })
           : initial;
       if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
+      empty.classList.toggle(
+        "awaiting",
+        audit.hidden && !!rows.length && rows.every((r) => r.waiting),
+      );
     }
     const draft =
       row &&
@@ -259,7 +274,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   list.onclick = audit.onclick = (event) => {
     if (!(event.target instanceof Element)) return;
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
-    if (!id) return;
+    if (!id || rows.some((r) => r.id === id && r.waiting)) return;
     selected = id;
     paint();
     if (back.offsetWidth) back.focus();

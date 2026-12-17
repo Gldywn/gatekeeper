@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 19] = [
+const OPERATIONS: [&str; 20] = [
     "attach",
     "heartbeat",
     "attention",
@@ -13,6 +13,7 @@ const OPERATIONS: [&str; 19] = [
     "grants",
     "decide",
     "claim",
+    "opening",
     "collect",
     "collected",
     "maintain",

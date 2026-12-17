@@ -24,6 +24,7 @@ import { SERVER_IDENTITY } from "../src/version.js";
 import { operations as supported } from "./admin.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
+import { forget, requestMetadata } from "./metadata.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
@@ -453,6 +454,105 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("does not restart an interrupted setup for an old ticket after reattach", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const opening = { command: "opening", profileId: "a", destinationRevision: "1" };
+    const first = await call(app.client, propose, proposal);
+    await app.answer("allow");
+    expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
+    vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).not.toBeNull();
+    expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
+    const claim = { command: "claim", profileId: "a", destinationRevision: "1", opened: true };
+    expect((await app.send(claim))?.requestId).toBe(first.requestId);
+    const late = await call(app.client, propose, { ...proposal, idempotency_key: "after-ready" });
+    expect((await app.send(claim))?.requestId).toBe(late.requestId);
+    const second = await call(app.client, propose, { ...proposal, idempotency_key: "fresh" });
+    app.peer.end();
+    await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
+    const next = await start(dir, undefined, [billing]);
+    expect(get(next.ctx, first.requestId)?.state).toBe("failed");
+    expect(get(next.ctx, late.requestId)?.state).toBe("failed");
+    expect((await next.send(opening)).pending.map((r: { id: string }) => r.id)).toEqual([
+      second.requestId,
+    ]);
+  });
+
+  it.each(["cancel", "timeout", "sweep", "reattach", "rename", "close"])(
+    "distinguishes metadata %s across the last refresh before the deadline",
+    async (reason) => {
+      const app = await start(root(), undefined, [billing]);
+      const { registrationId, secret } = app.accesses.register("relay");
+      const { client, sessionId } = await connect(app, secret);
+      const { ctx } = app;
+      const clock = vi.spyOn(ctx, "now").mockReturnValue(ctx.now());
+      const id = requestMetadata(ctx, sessionId, registrationId, billing.name);
+      await app.answer("allow");
+      const grant = async () => (await app.send({ command: "grants" })).grants[0];
+      const { metadataUntil } = await grant();
+      expect(metadataUntil).toBe(ctx.now() + 25_000);
+      clock.mockReturnValue(metadataUntil + (reason === "cancel" ? -100 : 100));
+      if (reason === "reattach") {
+        clock.mockReturnValue(metadataUntil + 6000);
+        expect(
+          await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+        ).not.toBeNull();
+      } else if (reason === "rename") {
+        expect(
+          await app.send({ command: "setProfiles", profiles: [{ ...billing, name: "Ledger" }] }),
+        ).toEqual({});
+      } else if (reason === "close") {
+        await client.close();
+        await vi.waitFor(() =>
+          expect(ctx.db.prepare("SELECT id FROM metadata").get()).toBeUndefined(),
+        );
+      } else if (reason !== "sweep") forget(ctx, id);
+      clock.mockReturnValue(ctx.now() + 300);
+      expect(await grant()).toMatchObject({
+        metadataUntil: null,
+        metadataExpired: reason === "cancel" ? null : metadataUntil,
+      });
+    },
+  );
+
+  it("keeps an opening unleased and settles only its live unsent waiters", async () => {
+    const app = await labeled();
+    const { client, send } = app;
+    const opening = { command: "opening", profileId: "a", destinationRevision: "1" };
+    const first = await call(client, propose, proposal);
+    expect(await send(opening)).toEqual({ pending: [], metadata: false });
+    await app.answer("allow");
+    const second = await call(client, propose, { ...proposal, idempotency_key: "second" });
+    const info = client.callTool({
+      name: "get_targeted_connection_info",
+      arguments: { target: billing.name },
+    });
+    await vi.waitFor(async () => expect((await send(opening)).metadata).toBe(true));
+    const { pending } = await send(opening);
+    expect(pending).toHaveLength(2);
+    expect(JSON.stringify(pending)).not.toContain(proposal.sql);
+    expect(get(app.ctx, first.requestId)?.leaseId).toBeNull();
+    await call(client, cancel, { request_id: first.requestId });
+    await send({ ...opening, destinationRevision: "2", end: "failed" });
+    expect((await send(opening)).pending).toHaveLength(1);
+    await send({ ...opening, end: "failed" });
+    expect((await info).isError).toBe(true);
+    expect(get(app.ctx, first.requestId)?.state).toBe("cancelled");
+    expect((await call(client, read, { request_id: second.requestId })).terminal).toEqual({
+      status: "failed",
+      error: "The connection failed. The request was not sent.",
+    });
+    expect((await call(client, propose, proposal)).state).toBe("cancelled");
+    expect(await send(opening)).toEqual({ pending: [], metadata: false });
+    const fresh = await call(client, propose, { ...proposal, idempotency_key: "fresh" });
+    await send({ ...opening, end: "cancelled" });
+    expect(get(app.ctx, fresh.requestId)?.state).toBe("cancelled");
+    expect(await app.claim(billing)).toBeNull();
+  });
 
   it("closes admission before committing refusals and only then disconnects live sessions", async () => {
     const dir = root();
