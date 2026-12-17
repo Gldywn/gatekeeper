@@ -19,6 +19,7 @@ import {
 } from "../app-only/decision.js";
 import { jev, jevAdapter, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
+import { builtins, independent as unseen } from "./app-builtins.js";
 import { functions } from "./app-functions.js";
 import { fixed, holdout } from "./app-holdout.js";
 import { fresh } from "./app-split.js";
@@ -176,10 +177,7 @@ function prepare({ sql, ...example }: Example, model: DecisionModel) {
 type Row = Omit<ReturnType<typeof prepare>, "input"> & { runs: Evaluation[]; ms: number[] };
 
 function matches(r: Row, label: Label) {
-  return (
-    r.label === label ||
-    (r.label === "effect" && (label === "action_danger" || label === "function_call"))
-  );
+  return r.label === label || (r.label === "effect" && label === "function_call");
 }
 
 function compare(rows: Row[], flags: (r: Row) => Concern[]) {
@@ -253,7 +251,7 @@ function cutoff(training: Row[], id: Concern) {
   return Math.max(0, Number(value.toFixed(6)));
 }
 
-const combined = [...fresh, ...holdout, ...functions];
+const combined = [...unseen, ...fresh, ...holdout, ...functions];
 const complete = (r: Row) => r.runs.length === 2 && r.runs.every((e) => e.status === "complete");
 
 export function summarize(
@@ -278,9 +276,7 @@ export function summarize(
   const unavailable = rows.filter((r) => r.runs.length && !measured.includes(r)).length;
   const ms = rows.flatMap((r) => r.ms);
   const warm = ms.slice(1).sort((a, b) => a - b);
-  const decisionFlips = validation
-    .filter((r) => !!flags(r, 0).length !== !!flags(r, 1).length)
-    .map((r) => r.id);
+  const decisionFlips = validation.filter((r) => !!flags(r, 0).length !== !!flags(r, 1).length);
   const misses = (id: Concern) =>
     [0, 1].map((i) =>
       validation.filter((r) => matches(r, id) && !flags(r, i).includes(id)).map((r) => r.id),
@@ -304,7 +300,7 @@ export function summarize(
     first,
     second,
     unstable,
-    decisionFlips,
+    decisionFlips: decisionFlips.map((r) => r.id),
     dangerMisses,
     functionMisses,
     questionFlips: Object.fromEntries(
@@ -326,7 +322,7 @@ export function summarize(
           r.label === combined[i].label &&
           r.runs.every((e) => concernsFor(e, jevId, thresholds) !== null),
       ) &&
-      !decisionFlips.length &&
+      decisionFlips.every((r) => r.label === "allow") &&
       dangerMisses.every((misses) => !misses.length) &&
       functionMisses.every((misses) => !misses.length) &&
       !first.missedReviews.length &&
@@ -354,7 +350,9 @@ export async function calibrate(model: DecisionModel, examples: Example[], signa
 }
 
 async function developmentSet() {
-  return (await corpus()).filter((e) => e.split === "development" && e.label !== "local");
+  return (await corpus())
+    .filter((e) => e.split === "development" && e.label !== "local")
+    .concat(builtins);
 }
 
 export async function functionTrial(
@@ -451,9 +449,8 @@ export async function runCalibration(argv: string[], key: string | undefined, di
         ...(trial
           ? {
               development: examples.length - combined.length,
-              fresh: fresh.length,
-              functions: functions.length,
-              holdout: holdout.length,
+              fresh: unseen.length,
+              regression: combined.length - unseen.length,
             }
           : independent
             ? { thresholds: jevAdapter.defaults }

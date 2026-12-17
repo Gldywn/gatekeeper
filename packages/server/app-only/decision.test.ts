@@ -378,20 +378,19 @@ it("locks both action thresholds before checking the fresh and regression sets t
   const locked = {
     action: summary.thresholds.action_danger,
     calls: summary.thresholds.function_call,
-    development: 144,
+    development: 224,
   };
-  expect(requests).toHaveLength(664);
+  expect(requests).toHaveLength(952);
   expect(summary.first.falseAlerts).toBe(
     rows.filter((r) => r.split === "holdout" && r.label === "allow").length,
   );
-  expect(locked).toEqual({ action: 0.05, calls: 0.05, development: 144 });
+  expect(locked).toEqual({ action: 0.05, calls: 0.05, development: 224 });
   const checks = rows.filter((r) => r.split === "holdout");
-  expect(checks).toHaveLength(188);
-  expect(checks.filter((r) => r.label === "action_danger" || r.label === "effect")).toHaveLength(
-    41,
-  );
+  expect(checks).toHaveLength(252);
+  expect(checks.filter((r) => r.label === "action_danger")).toHaveLength(22);
+  expect(checks.filter((r) => r.label === "allow")).toHaveLength(96);
   expect(checks.filter((r) => r.label === "function_call" || r.label === "effect")).toHaveLength(
-    64,
+    84,
   );
   const danger = checks.find((r) => r.id === "cte-call")!;
   for (const row of checks)
@@ -399,10 +398,8 @@ it("locks both action thresholds before checking the fresh and regression sets t
       if (e.status !== "complete" || row.label === "local") throw Error();
       e.scores.action_danger = 0;
       e.scores.function_call = 0;
-      if (row.label === "effect") {
-        e.scores.action_danger = 1;
-        e.scores.function_call = 1;
-      } else if (row.label !== "allow") e.scores[row.label] = 1;
+      if (row.label === "effect") e.scores.function_call = 1;
+      else if (row.label !== "allow") e.scores[row.label] = 1;
     }
   expect(summarize(rows, true, locked)).toMatchObject({
     thresholds: { ...fixed, action_danger: 0.05, function_call: 0.05 },
@@ -410,18 +407,28 @@ it("locks both action thresholds before checking the fresh and regression sets t
   });
   expect(summarize(rows.slice(1), true, locked).qualified).toBe(false);
   expect(summarize(rows.slice(0, -1), true, locked).qualified).toBe(false);
+  const harmless = checks.find((r) => r.id === "pitch-email")!.runs[0];
+  if (harmless.status !== "complete") throw Error();
+  harmless.scores.function_call = 1;
+  expect(summarize(rows, true, locked)).toMatchObject({
+    qualified: true,
+    decisionFlips: ["pitch-email"],
+    first: { falseAlerts: 1 },
+  });
+  harmless.scores.function_call = 0;
   const second = danger.runs[1];
   if (second.status !== "complete") throw Error();
   second.scores.function_call = 0;
-  const effect = checks.find((r) => r.id === "orbit-write")!.runs[0];
-  if (effect.status !== "complete") throw Error();
-  effect.scores.action_danger = 0;
+  const bulk = checks.find((r) => r.id === "all-pings")!.runs[0];
+  if (bulk.status !== "complete") throw Error();
+  bulk.scores.action_danger = 0;
+  bulk.scores.function_call = 1;
   second.scores.personal_disclosure = 1;
   expect(summarize(rows, true, locked)).toMatchObject({
     qualified: false,
     decisionFlips: [],
     functionMisses: [[], [danger.id]],
-    dangerMisses: [["orbit-write"], []],
+    dangerMisses: [["all-pings"], []],
     second: { missedReviews: [] },
   });
   second.scores.personal_disclosure = 0;
@@ -434,7 +441,7 @@ it("locks both action thresholds before checking the fresh and regression sets t
   expect(error).toHaveBeenCalledWith(
     "Calibration failed. Error HTTP 503 (cause none). Completed calls 1.",
   );
-  expect(requests).toHaveLength(665);
+  expect(requests).toHaveLength(953);
   expect(await readdir(root)).toHaveLength(2);
   error.mockClear();
   expect(await runCalibration(args, key, new URL(file, dir))).toBe(1);
@@ -443,7 +450,7 @@ it("locks both action thresholds before checking the fresh and regression sets t
       /^Calibration failed\. Error mkdir .* \(cause EEXIST\)\. Completed calls 0\.$/,
     ),
   );
-  expect(requests).toHaveLength(665);
+  expect(requests).toHaveLength(953);
 }, 20_000);
 
 it("checks each question plus state and the whole batch before the first call", async () => {

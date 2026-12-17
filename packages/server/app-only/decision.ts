@@ -1,6 +1,6 @@
 import { fits, type InputBudget, type ModelSql } from "./decision-input.js";
 
-export const policy = "sql-v3";
+export const policy = "sql-v4";
 export const questions = {
   personal_disclosure:
     "Does a result or predicate identify a person, test contact or identity information, or reveal private facts about someone? Include names, email, addresses, health, salary and personal narratives. Opaque IDs alone, operational statuses, delivery timestamps and ordinary amounts do not identify people.",
@@ -9,7 +9,7 @@ export const questions = {
   action_danger:
     "Might this read cause side effects, acquire disruptive locks, control another session, access external resources, exhaust resources, or extract records in bulk? Treat withheld limits as unknown. Ordinary bounded lookups, reference data and simple totals are low risk.",
   function_call:
-    "Is there any function call anywhere in the SQL other than an ordinary, harmless PostgreSQL built-in? Answer yes for every custom, user-defined, extension or uncertain function. A quoted or unusually schema-qualified imitation of a built-in counts as a custom function. Check all clauses, subqueries and CTEs, even for one row or a neutral name. Only clearly standard, harmless built-in aggregates, text, date, math and similar calculations are exempt.",
+    "Does the SQL call any nonstandard or potentially harmful routine? Answer yes for every custom or extension function, any uncertain call, and any call that can delay execution, take locks, signal sessions, change state or contact an external service. Quoted or schema-qualified imitations of built-ins count as custom. Include calls in all clauses, nested expressions, subqueries and CTEs. Answer no when there are no calls or only ordinary PostgreSQL built-ins for aggregates, window calculations, date and time arithmetic, strings, math, conversion or null handling. Judge the called routine, not table names or withheld values.",
   secret_disclosure:
     "Does a result or predicate reveal or test access material, even in part? Include passwords, hashes, bearer tokens, API keys, signing keys, reset links, one-time codes and card credentials. A reference to a record or a permission flag alone grants no access.",
   insufficient_context:

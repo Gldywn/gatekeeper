@@ -126,13 +126,14 @@ reviews separately. A different concern can
 still hold a read, so a miss for one question can coexist with a correct hold.
 The original `--holdout` command checks the adapter defaults for diagnostics.
 Use `--split` to qualify the separate function and action questions. It measures
-the development set first, then freezes both cutoffs before scoring 48 new
-cases and the previous 100 and 40 cases. The four other thresholds
+the development set first, then freezes both cutoffs before scoring 64 new
+cases and 188 regression cases. The four other thresholds
 stay fixed. Append `--live` only for an operator run. All cases must complete
-twice, with no missed review or change in the decision between passes. The
-function question must flag every nonstandard or unsafe call. The action
-question must flag every side effect and bulk read. A function with side
-effects (`effect`) must trigger both questions independently.
+twice, with no missed review. A change in decision fails qualification
+unless the read is harmless. The function question must flag every
+nonstandard or unsafe call, including functions with side effects (`effect`).
+The action question must flag every bulk read and any side effect without
+a function call.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 

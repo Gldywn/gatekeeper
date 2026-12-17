@@ -1,4 +1,4 @@
-// Each effect requires both questions independently. No query is executed.
+// The original split trial is kept for regression. No query is executed.
 const cases = {
   function_call: [
     ["tile-size", "SELECT st_perimeter(footprint) FROM zoning.parcels LIMIT 1"],
