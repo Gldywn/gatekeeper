@@ -84,7 +84,12 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
   expect(fields(inactive, cloud)).toContain("Use Example Remote");
   expect(fields({ ...catalog, selected: undefined }, cloud)).toContain('type="password"');
   expect(disclosure(cloud)).toBe(
-    "Example receives the SQL structure and the schema names it reads, never result rows.",
+    "<b>Example Remote is a cloud model.</b>Only the SQL structure with table and column names is sent. Rows and values are never sent.",
   );
-  expect(disclosure(local)).toBe("Offline checks reads on this Mac.");
+  expect(disclosure(local)).toBe(
+    "<b>Lab Offline is a local model that runs on this Mac.</b>All data stays on this Mac.",
+  );
+  expect(disclosure({ ...cloud, name: "<x>" })).toContain("Example &lt;x&gt;");
+  expect(content).toContain(disclosure(cloud));
+  expect(fields(catalog, local)).toContain(disclosure(local));
 });

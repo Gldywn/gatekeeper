@@ -115,8 +115,8 @@ export function recipient(model: Model) {
 }
 export function disclosure(model: Model) {
   return model.location === "cloud"
-    ? `${model.provider} receives the SQL structure and the schema names it reads, never result rows.`
-    : `${model.name} checks reads on this Mac.`;
+    ? `<b>${modelName(model)} is a cloud model.</b>${cloudData}`
+    : `<b>${modelName(model)} is a local model that runs on this Mac.</b>${localData}`;
 }
 export function library(catalog: Catalog) {
   const model = selectedModel(catalog);
@@ -169,7 +169,7 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
       : `<button class="plain edit">${pencilIcon}Edit</button>`;
   return `<section class="sheet flow model" aria-labelledby="heading">${heading(name, "Decision model", jevMark)}
  <div class="flowbody"><div class="bunch setup-group">${resource}
- <div class="use-row"><p class="privacy"><b>${name} is a cloud model.</b>${cloudData}</p>${use}</div></div>
+ <div class="use-row"><p class="privacy">${disclosure(model)}</p>${use}</div></div>
  <section class="cutoffs"><div class="titles"><b>Cutoffs</b>${change}</div>
  <p>Lower cutoffs flag more reads for review.</p><div class="bunch">${rows}
  ${editing ? `<div class="actions">${buttons}<button class="btn approve write save">Save cutoffs</button></div>` : ""}</div></section>

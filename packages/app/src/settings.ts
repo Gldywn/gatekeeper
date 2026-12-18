@@ -33,7 +33,7 @@ export function settingsHtml(profile: Profile) {
 
 function consent(model: Model) {
   const template = document.createElement("template");
-  template.innerHTML = `<p>Eligible <code>SELECT</code> reads run automatically and return their results to your agents. Everything else waits for you, and <b>Write and Destructive always need your approval</b>.</p><p>${escapeName(disclosure(model))}</p>`;
+  template.innerHTML = `<p>Eligible <code>SELECT</code> reads run automatically and return their results to your agents. <b>Write and Destructive always need your approval</b>.</p><p class="privacy">${disclosure(model)}</p>`;
   return template.content;
 }
 

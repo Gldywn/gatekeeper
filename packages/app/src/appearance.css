@@ -1213,7 +1213,7 @@ dialog.confirm-change form[method] button.danger {
   margin: 0 2px 10px;
   text-wrap: pretty;
 }
-.model .privacy b {
+:is(.model, .confirm-change) .privacy b {
   display: block;
   font-weight: 560;
   color: var(--ink);
