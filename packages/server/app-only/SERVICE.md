@@ -72,6 +72,11 @@ out after 25 seconds without stopping an authorized opening, so another
 request can join it. The session, grant generation, name and revision must
 still match at delivery. No metadata survives a restart.
 
+`propose_targeted_permissions` needs an existing grant to the exact saved
+name. It accepts a reason and up to 50 proposed changes to table or column
+settings. It never grants access or applies a change. Removing a grant drops
+its pending proposals.
+
 ## Native control
 
 Only the inherited stream accepts commands. The native peer is in-process in
@@ -101,7 +106,9 @@ Each profile supplies `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
 (off by default). IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
-An omitted profile loses its grants. Change the revision on every destination change, including
+Omitting a profile or changing its revision deletes its grants, pending
+permission proposals and saved permission settings. Change the revision on
+every destination change, including
 host, port, user, database, role, TLS, verified server name, CA and the
 ordered Before connecting list with its wait choices. Keep it on rename
 and reordering profiles. Serialize directory changes on the stream.
@@ -126,17 +133,18 @@ again. No command, output or driver credential crosses the service channel.
 | `heartbeat` | None | `deadline` |
 | `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert` |
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
+| `permissions` | `input` for `pending`, `get`, `save`, `accept` or `reject` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
-| `review` | Bound `action` | Evaluation status, reservation, dispatch deadline, acknowledgment or `null` |
+| `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
 | `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
 
@@ -146,12 +154,22 @@ optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 the number of rows sent and any cut alongside the decision. An unknown total
 stays unknown after the retained rows expire.
 
+For `permissions`, send the full destination except on `pending`. Include
+the current settings `revision` (initially null) on `save` and `accept`.
+Send `changes` on `save` and the proposal `id` on `accept` or `reject`.
+The host verifies the named targets in the catalog before applying any
+edit or accepting the entire batch. It must not start a connection command
+to display the catalog.
+
 The model credential travels only over the inherited stream and to the
 selected provider. The service keeps it in memory. A claim can plan a check
 once. Send `evaluate` with the original binding. Table annotations are independent.
-An automatic reservation returns `routineCheck` for the native driver.
-It must verify the references on the execution connection before requesting
-dispatch. On failure, withdraw the attempt and show the hold. Use `drop` with
+Before requesting automatic dispatch, the native driver must check
+`routineCheck` and resolve the claim's `permissionPlan` against the
+reservation's `marks` on the execution connection. If either check fails,
+a reference is unresolved or a mark applies, withdraw the attempt and
+show the hold for human review. The service rechecks the settings revision
+at dispatch. Use `drop` with
 lease IDs to release individual checks. Changing model settings requires
 `clear`, which also disarms every connection. See the [read guarantees](../../../docs/APP-READS.md).
 

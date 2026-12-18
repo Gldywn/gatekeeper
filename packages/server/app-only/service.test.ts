@@ -530,6 +530,64 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toEqual({ revision: null, marks: [] });
   });
 
+  it("keeps a retried proposal pending only once for a grant", async () => {
+    const app = await labeled();
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const request = {
+      target: billing.name,
+      reason: "Ask before sharing contact details.",
+      changes: [{ schema: "public", table: "contacts", property: "always_ask", value: true }],
+    };
+    const list = () => app.send({ command: "permissions", input: { kind: "pending" } });
+    for (let i = 0; i < 2; i++) await call(app.client, "propose_targeted_permissions", request);
+    const rows = await list();
+    expect(rows).toHaveLength(1);
+    await app.send({
+      command: "permissions",
+      input: { kind: "reject", id: rows[0].id, profileId: "a", destinationRevision: "1" },
+    });
+    expect(await list()).toEqual([]);
+  });
+
+  it.each([true, false])("forgets overrides once the default matches them (%s)", async (value) => {
+    const app = await labeled();
+    const table = { schema: "public", table: "contacts", property: "always_ask" };
+    const save = (revision: string | null, change: object) =>
+      app.send({
+        command: "permissions",
+        input: {
+          kind: "save",
+          profileId: "a",
+          destinationRevision: "1",
+          revision,
+          changes: [change],
+        },
+      });
+    const initial = value ? null : (await save(null, { ...table, value: true })).revision;
+    const column = await save(initial, { ...table, column: "email", value });
+    const same = await save(column.revision, { ...table, value });
+    const changed = await save(same.revision, { ...table, value: !value });
+    expect(changed.marks).toEqual(value ? [] : [{ ...table, value: true }]);
+  });
+
+  it("reports the grant limit consistently while allowing a pending retry", async () => {
+    const app = await labeled();
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const name = "propose_targeted_permissions";
+    const args = (table: string, value: boolean) => ({
+      target: billing.name,
+      reason: "Require individual approval.",
+      changes: [{ schema: "public", table, property: "always_ask", value }],
+    });
+    for (const table of ["a", "b", "c", "d"])
+      expect(await call(app.client, name, args(table, true))).toEqual({ ok: true });
+    expect(await call(app.client, name, args("b", true))).toEqual({ ok: true });
+    for (const value of [true, false])
+      expect((await app.client.callTool({ name, arguments: args("e", value) })).isError).toBe(true);
+  });
+
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
     const app = await labeled();
     const revision = randomUUID(),

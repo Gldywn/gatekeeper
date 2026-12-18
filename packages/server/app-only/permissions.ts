@@ -93,6 +93,14 @@ export function proposePermissions(
       )
       .get(registration, target, target) as { generation: string; scope: string } | undefined;
     if (!grant) return "Database unavailable.";
+    const delta = differences(rules(ctx, grant.scope), changes);
+    const json = JSON.stringify(delta);
+    if (
+      db
+        .prepare("SELECT 1 FROM permission_proposals WHERE generation=? AND reason=? AND changes=?")
+        .get(grant.generation, reason, json)
+    )
+      return { ok: true };
     if (
       (db.prepare("SELECT count(*) FROM permission_proposals").pluck().get() as number) >= 32 ||
       (db
@@ -101,14 +109,10 @@ export function proposePermissions(
         .get(grant.generation) as number) >= 4
     )
       return "Too many pending proposals.";
-    const delta = differences(rules(ctx, grant.scope), changes);
-    if (delta.length)
-      db.prepare("INSERT INTO permission_proposals VALUES(?,?,?,?)").run(
-        randomUUID(),
-        grant.generation,
-        reason,
-        JSON.stringify(delta),
-      );
+    if (!delta.length) return { ok: true };
+    db.prepare(
+      "INSERT INTO permission_proposals(id,generation,reason,changes) VALUES(?,?,?,?)",
+    ).run(randomUUID(), grant.generation, reason, json);
     return { ok: true };
   });
 }
@@ -155,18 +159,19 @@ export function editPermissions(
   if (input.revision !== current.revision) return null;
   const changes = input.kind === "accept" ? proposal!.changes : input.changes;
   const marks = new Map(current.marks.map((m) => [key(m, m.property), m]));
-  const read = permissions(current.marks);
-  for (const change of differences(current, changes)) {
-    const k = key(change, change.property);
-    const inherited =
-      change.column !== undefined && read({ ...change, column: undefined }, change.property);
-    if (change.value === inherited) marks.delete(k);
-    else marks.set(k, change);
-  }
-  const next = { revision: randomUUID(), marks: [...marks.values()] };
+  for (const change of changes) marks.set(key(change, change.property), change);
+  // A column shown as "Same as table" must follow future table edits too.
+  const overrides = [...marks.values()].filter((m) =>
+    m.column === undefined
+      ? m.value
+      : m.value !== (marks.get(key({ ...m, column: undefined }, m.property))?.value ?? false),
+  );
+  const next = { revision: randomUUID(), marks: overrides };
   const json = JSON.stringify(next.marks);
   if (Buffer.byteLength(json) > 256 * 1024) return null;
-  db.prepare("INSERT OR REPLACE INTO permissions VALUES(?,?,?)").run(scope, next.revision, json);
+  db.prepare(
+    "INSERT INTO permissions(scope,revision,marks) VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,marks=excluded.marks",
+  ).run(scope, next.revision, json);
   // Never let an old proposal reinstate a setting the person already settled.
   for (const row of batch) {
     const remaining = differences(next, row.changes);
