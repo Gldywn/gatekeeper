@@ -84,7 +84,10 @@ impl Host {
             return Err(());
         }
         if input["kind"] == "count" {
-            return tables.as_u64().map(Value::from).ok_or(());
+            // A null probe result means the login or role was rejected.
+            return (tables.is_null() || tables.is_u64())
+                .then_some(tables)
+                .ok_or(());
         }
         let rows = tables.as_array().ok_or(())?;
         if input["kind"] == "get" {

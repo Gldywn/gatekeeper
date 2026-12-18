@@ -58,8 +58,26 @@ const destination = ({ profileId, destinationRevision }: Profile) => ({
 });
 const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
-const load = (profile: Profile, targets?: Change[]) =>
-  invoke<Catalog>({ kind: "get", ...destination(profile), targets }).catch(() => null);
+// Leaving a screen does not cancel the native probe. Share identical reads
+// until they settle and skip queued requests for screens that have closed.
+const loading = new Map<string, Promise<Catalog | null>>();
+async function load(profile: Profile, view: HTMLElement, targets?: Change[]) {
+  const input = { kind: "get", ...destination(profile), targets };
+  const key = JSON.stringify(input);
+  while (view.isConnected) {
+    const active = loading.get(key);
+    if (active) return active;
+    if (loading.size < 2) {
+      const request = invoke<Catalog>(input)
+        .catch(() => null)
+        .finally(() => loading.delete(key));
+      loading.set(key, request);
+      return request;
+    }
+    await Promise.race(loading.values());
+  }
+  return null;
+}
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
 export type PermissionFinding = { unresolved: boolean; hits: (Target & { property: Property })[] };
@@ -141,8 +159,23 @@ export function permissionSettings(
       (row) => row.profileId === p.profileId && row.destinationRevision === p.destinationRevision,
     );
   function detail(p: Proposal, profile: Profile) {
-    void revealTogether(main, async () => {
-      const catalog = await load(profile, p.changes);
+    sheet(
+      "proposal-detail",
+      heading(
+        `Pending changes<small>${profileTitle(profile)}</small>`,
+        "Pending changes",
+        mark(tray),
+      ),
+      batch(p),
+      pending,
+    );
+    const accept = find(".commit .btn");
+    const missing = find(".missing");
+    accept.disabled = true;
+    missing.hidden = true;
+    // Rejecting a proposal never needs a database connection.
+    void load(profile, accept, p.changes).then((catalog) => {
+      if (!accept.isConnected) return;
       const valid =
         catalog?.revision === p.revision &&
         p.changes.every((c) =>
@@ -153,38 +186,26 @@ export function permissionSettings(
               (!c.column || t.columns.includes(c.column)),
           ),
         );
-      return () => {
-        sheet(
-          "proposal-detail",
-          heading(
-            `Pending changes<small>${profileTitle(profile)}</small>`,
-            "Pending changes",
-            mark(tray),
-          ),
-          batch(p),
-          pending,
-        );
-        find(".missing").hidden = valid;
-        find(".commit .btn").disabled = !valid;
-        const decide = async (accept: boolean) => {
-          await invoke({
-            kind: accept ? "accept" : "reject",
-            ...destination(profile),
-            id: p.id,
-            ...(accept ? { revision: p.revision } : {}),
-          });
-          return pending;
-        };
-        commit(
-          () => {
-            void revealTogether(main, () => decide(false)).catch(() => {
-              find("[role=alert]").hidden = false;
-            });
-          },
-          () => decide(true),
-        );
-      };
+      missing.hidden = valid;
+      accept.disabled = !valid;
     });
+    const decide = async (approve: boolean) => {
+      await invoke({
+        kind: approve ? "accept" : "reject",
+        ...destination(profile),
+        id: p.id,
+        ...(approve ? { revision: p.revision } : {}),
+      });
+      return pending;
+    };
+    commit(
+      () => {
+        void revealTogether(main, () => decide(false)).catch(() => {
+          find("[role=alert]").hidden = false;
+        });
+      },
+      () => decide(true),
+    );
   }
   function pending() {
     void revealTogether(main, async () => {
@@ -247,13 +268,12 @@ export function permissionSettings(
         const i = index++;
         const profile = profiles[i];
         if (!totals.has(profile))
-          totals.set(
-            profile,
-            invoke<number>({ kind: "count", ...destination(profile) }).catch(() => null),
-          );
+          totals.set(profile, invoke<number | null>({ kind: "count", ...destination(profile) }));
         const request = totals.get(profile)!;
-        const n = await request;
-        if (n === null && totals.get(profile) === request) totals.delete(profile);
+        const n = await request.catch(() => {
+          if (totals.get(profile) === request) totals.delete(profile);
+          return null;
+        });
         buttons[i].querySelector(".count")!.textContent =
           n === null ? "Unavailable" : count(n, "table");
       }
@@ -271,7 +291,7 @@ export function permissionSettings(
     sheet("tables", title(), "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
-      const catalog = await load(profile);
+      const catalog = await load(profile, body);
       return () => {
         if (catalog) totals.set(profile, Promise.resolve(catalog.tables.length));
         const top = title(catalog);
