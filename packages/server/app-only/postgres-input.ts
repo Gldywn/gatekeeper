@@ -47,7 +47,7 @@ type Reference = {
 // run a type input function. New expression forms need a dependency rule.
 export function postgresRoutines(
   sql: string,
-  visit?: (key: string, value: Node) => void,
+  visit?: (key: string, value: Node, joinKeys?: string[]) => void,
 ): Reference[] | null {
   const refs = new Map<string, Reference>();
   function add(kind: Reference["kind"], name: unknown, schema?: unknown) {
@@ -60,14 +60,18 @@ export function postgresRoutines(
     if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw Error();
     add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval);
   }
-  function walk(value: unknown, key = ""): void {
+  function walk(value: unknown, key = "", joinKeys?: string[]): void {
     if (Array.isArray(value)) {
-      for (const child of value) walk(child, key);
+      for (const child of value) walk(child, key, joinKeys);
       return;
     }
     if (!node(value)) return;
     if (key === "A_Const") return;
-    visit?.(key, value);
+    visit?.(key, value, joinKeys);
+    // A USING key belongs to both operands of this join. Do not attribute
+    // it to other branches of the FROM tree that happen to share the name.
+    if (visit && key === "JoinExpr" && Array.isArray(value.usingClause))
+      joinKeys = [...(joinKeys ?? []), ...value.usingClause.map((f) => f.String.sval)];
     if (key === "RangeVar" || key === "relation") {
       add("relation", value.relname, value.schemaname);
     }
@@ -94,7 +98,7 @@ export function postgresRoutines(
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
-      walk(child, k);
+      walk(child, k, joinKeys);
     }
   }
   try {
@@ -110,14 +114,33 @@ export function postgresRoutines(
 // ColumnRef occurs in predicates and join conditions as well as result expressions.
 // The flat namespace below cannot establish lineage through another query scope.
 export function postgresPermissions(sql: string) {
-  const sources: { name: string; schema?: string; alias?: string }[] = [];
-  const fields: { name?: string; qualifier?: string; schema?: string; using?: boolean }[] = [];
+  const sources: { name: string; schema?: string; alias?: string; keys?: string[] }[] = [];
+  const fields: {
+    name?: string;
+    qualifier?: string;
+    schema?: string;
+    using?: boolean;
+    output?: boolean;
+  }[] = [];
+  const outputs = new Set<Node>();
   let unresolved = false;
   let selects = 0;
   let read = false;
-  const refs = postgresRoutines(sql, (key, value) => {
-    if (!key && node(value.SelectStmt))
-      read = !value.SelectStmt.intoClause && !value.SelectStmt.lockingClause;
+  const refs = postgresRoutines(sql, (key, value, joinKeys) => {
+    if (!key && node(value.SelectStmt)) {
+      const select = value.SelectStmt;
+      read = !select.intoClause && !select.lockingClause;
+      // Bare ORDER BY and DISTINCT ON names prefer a result alias. Their
+      // source expressions are already covered by the select list.
+      const targets = Array.isArray(select.targetList) ? select.targetList : [];
+      const aliases = new Set(targets.map((t) => t.ResTarget?.name).filter(Boolean));
+      const sort = Array.isArray(select.sortClause) ? select.sortClause : [];
+      const distinct = Array.isArray(select.distinctClause) ? select.distinctClause : [];
+      for (const expr of [...sort.map((s) => s.SortBy?.node), ...distinct]) {
+        const ref = expr?.ColumnRef;
+        if (ref?.fields?.length === 1 && aliases.has(ref.fields[0].String?.sval)) outputs.add(ref);
+      }
+    }
     // Set operations contain unwrapped SELECTs in larg and rarg.
     if (key === "SelectStmt" && (++selects > 1 || value.larg || value.rarg)) unresolved = true;
     if (
@@ -136,6 +159,7 @@ export function postgresPermissions(sql: string) {
         name: value.relname as string,
         schema: value.schemaname as string | undefined,
         alias: alias?.aliasname as string | undefined,
+        keys: joinKeys,
       });
     }
     if (key === "ColumnRef") {
@@ -147,6 +171,7 @@ export function postgresPermissions(sql: string) {
         name: last.A_Star ? undefined : last.String.sval,
         qualifier: parts.at(-2)?.String.sval,
         schema: parts.at(-3)?.String.sval,
+        output: outputs.has(value) || undefined,
       });
     }
     if (key === "JoinExpr" && Array.isArray(value.usingClause))

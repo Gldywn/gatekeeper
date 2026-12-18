@@ -74,6 +74,10 @@ it("adds confirmed marks to recorded sensitivity and separates unresolved reads"
   expect(text).toContain("Client data");
   expect(text).not.toContain("<b>");
   expect(sensitivity({}, check)).toEqual({ pii: true, client: true, value: false });
+  const refreshing = permissionFinding({ ...check, refreshing: true });
+  expect(refreshing).toContain('aria-busy="true"');
+  expect(refreshing).toContain("Personal data");
+  expect(refreshing).toContain("Client data");
   expect(permissionFinding({ unresolved: true, hits: [] })).toContain("Review required.");
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
 });

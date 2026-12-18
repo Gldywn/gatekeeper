@@ -106,6 +106,23 @@ it("keeps qualified and unqualified references in every clause and flags extra s
     name: "id",
     using: true,
   });
+  expect(
+    postgresPermissions(
+      "SELECT DISTINCT ON (b) a AS b FROM t GROUP BY a,b ORDER BY b, t.b",
+    )?.fields.filter((f) => f.output),
+  ).toEqual([
+    { name: "b", output: true },
+    { name: "b", output: true },
+  ]);
+  expect(
+    postgresPermissions("SELECT a.id FROM a JOIN b USING(id) JOIN c USING(name) CROSS JOIN d")
+      ?.sources,
+  ).toEqual([
+    { name: "a", keys: ["name", "id"] },
+    { name: "b", keys: ["name", "id"] },
+    { name: "c", keys: ["name"] },
+    { name: "d" },
+  ]);
   expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);
   expect(postgresPermissions("SELECT * FROM t a(x)")?.unresolved).toBe(true);
   expect(postgresPermissions("SELECT a FROM t UNION SELECT b FROM u")?.unresolved).toBe(true);

@@ -174,6 +174,44 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await executor.close();
     }
   });
+  it("attributes a USING key to its join operands while checking every protected target", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const plan = postgresPermissions(
+      "SELECT u.id FROM users u JOIN products p USING (id) CROSS JOIN permission_fixtures.parent",
+    );
+    const mark = {
+      schema: "permission_fixtures",
+      table: "parent",
+      column: "id",
+      property: "always_ask",
+      value: true,
+    };
+    const { permissions } = nativeStructure(target, { plan, marks: [mark] });
+    expect(permissions.unresolved).toBe(false);
+    expect(permissions.hits).toMatchObject([{ table: "parent", property: "always_ask" }]);
+    expect(permissions.columns).toHaveLength(2);
+    for (const table of ["users", "products"])
+      expect(permissions.columns).toContainEqual({ schema: "public", table, column: "id" });
+  });
+  it("does not attribute a sort by output alias to a namesake input column", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const plan = postgresPermissions("SELECT id AS phone FROM users ORDER BY phone");
+    const mark = {
+      schema: "public",
+      table: "users",
+      column: "phone",
+      property: "personal_data",
+      value: true,
+    };
+    const { permissions } = nativeStructure(target, { plan, marks: [mark] });
+    expect(permissions.unresolved).toBe(false);
+    expect(permissions.hits).toMatchObject([{ column: "phone", property: "personal_data" }]);
+    expect(permissions.columns).toEqual([{ schema: "public", table: "users", column: "id" }]);
+  });
   it("counts, streams and validates the permission catalog under the read role", () => {
     const schema = "permission_fixtures";
     const table = { schema, table: "parent", column: "id" };

@@ -130,10 +130,13 @@ impl Card {
             && result["permissions"]["unresolved"] == false
     }
 
-    fn inspected(&mut self, mut check: Value) {
-        // An inspection alone is not a hold. After a refresh, only keep
-        // indirect marks still present in the original driver's evidence.
-        if let Some(columns) = check.get_mut("columns").and_then(Value::as_array_mut) {
+    fn restrict_indirect_marks(&mut self) {
+        // An inspection alone is not a hold. Keep only the indirect marks
+        // that are still present in the original driver's evidence.
+        if let Some(columns) = self.view["permissions"]
+            .get_mut("columns")
+            .and_then(Value::as_array_mut)
+        {
             columns.retain(|c| {
                 c.get("indirect").is_none()
                     || self
@@ -142,7 +145,6 @@ impl Card {
                         .is_some_and(|held| held.columns.contains(c))
             });
         }
-        self.view["permissions"] = check;
     }
 
     fn observe(&self, action: &mut Value, approval: bool) {
@@ -271,14 +273,26 @@ impl Reviews {
             let data = job.join().ok().and_then(Result::ok).unwrap_or(Value::Null);
             if let Some(card) = self.cards.get_mut(&reference)
                 && card.inspection["refresh"] != true
+                && !card.corrected
             {
-                card.view["facts"] = data["facts"].clone();
-                if card.view.get("permissions").is_none() {
-                    card.inspected(
-                        data.get("permissions")
-                            .cloned()
-                            .unwrap_or(json!({"unresolved":true,"hits":[]})),
-                    );
+                if !data["facts"].is_null() || card.view.get("facts").is_none() {
+                    card.view["facts"] = data["facts"].clone();
+                }
+                let check = &mut card.view["permissions"];
+                if check.is_null() || check["refreshing"] == true {
+                    // A failed refresh cannot disprove a previous sensitivity warning.
+                    let mut next = data
+                        .get("permissions")
+                        .cloned()
+                        .unwrap_or(json!({"unresolved":true,"hits":[]}));
+                    if next["unresolved"] == true
+                        && next["hits"] == json!([])
+                        && check["hits"].is_array()
+                    {
+                        next["hits"] = check["hits"].clone();
+                    }
+                    *check = next;
+                    card.restrict_indirect_marks();
                 }
             }
         }
@@ -297,12 +311,17 @@ impl Reviews {
             if Some(*reference) == corrected {
                 card.activation = None;
                 card.corrected = true;
+                card.inspection["refresh"] = json!(false);
+                if let Some(check) = card.view["permissions"].as_object_mut() {
+                    check.remove("refreshing");
+                }
             }
             if card.corrected {
                 continue;
             }
-            // A later inspection can add marks or resolve new columns. Only
-            // untouched evidence from the original hold can count for approval.
+            // The hold is evidence about this request, not a live preview of
+            // the settings. Keep the original findings even when another
+            // card saves an edit immediately before the human decides.
             if let Some(held) = &mut card.held {
                 held.columns.retain(|column| {
                     !changes.iter().any(|edit| {
@@ -311,11 +330,12 @@ impl Reviews {
                             && (edit.get("column").is_none() || edit["column"] == column["column"])
                     })
                 });
+                card.restrict_indirect_marks();
+                continue;
             }
             card.inspection["refresh"] = json!(true);
-            if let Some(view) = card.view.as_object_mut() {
-                view.remove("facts");
-                view.remove("permissions");
+            if card.view["permissions"].is_object() {
+                card.view["permissions"]["refreshing"] = json!(true);
             }
         }
     }
@@ -892,7 +912,10 @@ impl Host {
             if card.result.is_some() || !self.access.ready().any(|id| id == card.profile) {
                 continue;
             }
-            if card.view.get("facts").is_none() && !checks.iter().any(|(id, _)| *id == reference) {
+            if !card.corrected
+                && (card.view.get("facts").is_none() || card.inspection["refresh"] == true)
+                && !checks.iter().any(|(id, _)| *id == reference)
+            {
                 let Some(conn) =
                     self.access
                         .connection(&self.profiles, card.profile, card.revision)
@@ -977,14 +1000,15 @@ fn indirect_marks_require_a_hold_and_never_count_on_rejection() {
     let mut indirect = base.clone();
     indirect["indirect"] = json!(["personal_data"]);
     let check = json!({"unresolved":false,"columns":[direct,indirect]});
-    card.inspected(check.clone());
+    card.view["permissions"] = check.clone();
+    card.restrict_indirect_marks();
     assert_eq!(card.view["permissions"]["columns"], json!([direct]));
     let mut input = json!({"revision":"original","changes":[base]});
     input["changes"][0]["property"] = json!("personal_data");
     assert!(!card.begin_correction(profile, &input));
     card.return_to_review(&json!({"kind":"permissions","permissions":check}))
         .unwrap();
-    card.inspected(check);
+    card.restrict_indirect_marks();
     let mut reject = json!({});
     card.observe(&mut reject, false);
     assert_eq!(reject["observation"]["columns"], json!([direct]));
@@ -1018,12 +1042,22 @@ fn only_unchanged_columns_from_the_hold_count_across_edits() {
     card.return_to_review(&hold).unwrap();
     reviews.refresh_permissions(
         profile,
+        &json!({"revision":"other","marks":[]}),
+        &[json!({"schema":"public","table":"deliveries","column":"status"})],
+        None,
+    );
+    let card = reviews.cards.get(&reference).unwrap();
+    let mut immediate = json!({});
+    card.observe(&mut immediate, true);
+    assert_eq!(immediate["observation"]["columns"], json!([email, phone]));
+    assert_eq!(card.view["permissions"], check);
+    reviews.refresh_permissions(
+        profile,
         &json!({"revision":"updated","marks":[]}),
         &[phone],
         None,
     );
     let card = reviews.cards.get_mut(&reference).unwrap();
-    card.view["permissions"] = check;
     let mut action = json!({});
     card.observe(&mut action, true);
     assert_eq!(
@@ -1089,6 +1123,43 @@ fn a_closed_route_cannot_reopen_an_unsent_attempt() {
     assert!(!running.can_return_to_review(&refused, None));
     assert!(!running.can_return_to_review(&refused, Some(Uuid::new_v4())));
     assert_eq!(capped(refused).unwrap()["status"], "failed");
+}
+
+#[test]
+fn a_waiting_card_keeps_its_findings_until_the_new_inspection_finishes() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    card.result = None;
+    let hit =
+        json!({"schema":"public","table":"contacts","column":"email","property":"personal_data"});
+    let facts = json!([{"columns":["email"]}]);
+    card.view = json!({"facts":facts,"permissions":{"unresolved":false,"hits":[hit]}});
+    let refresh = |reviews: &mut Reviews, data: Value| {
+        reviews.refresh_permissions(profile, &json!({"marks":[]}), &[], None);
+        let view = &reviews.cards[&reference].view;
+        assert_eq!(view["facts"], facts);
+        assert_eq!(view["permissions"]["hits"], json!([hit]));
+        assert_eq!(view["permissions"]["refreshing"], true);
+        reviews.cards.get_mut(&reference).unwrap().inspection["refresh"] = json!(false);
+        reviews
+            .checks
+            .push((reference, std::thread::spawn(move || Ok(data))));
+        crate::opening::tests::wait(|| reviews.checks[0].1.is_finished());
+        reviews.collect_checks();
+        assert!(
+            reviews.cards[&reference].view["permissions"]
+                .get("refreshing")
+                .is_none()
+        );
+    };
+    refresh(&mut reviews, Value::Null);
+    let failed = &reviews.cards[&reference].view["permissions"];
+    assert_eq!(failed["unresolved"], true);
+    assert_eq!(failed["hits"], json!([hit]));
+    let latest = json!({"unresolved":false,"hits":[]});
+    refresh(&mut reviews, json!({"facts":facts,"permissions":latest}));
+    assert_eq!(reviews.cards[&reference].view["permissions"], latest);
 }
 
 #[test]

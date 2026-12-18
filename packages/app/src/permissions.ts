@@ -91,6 +91,7 @@ export type ReviewColumn = Column & { indirect?: ("personal_data" | "client_data
 export type PermissionFinding = {
   columns?: ReviewColumn[];
   unresolved: boolean;
+  refreshing?: boolean;
   hits: (Target & { property: Property })[];
 };
 export function permissionFinding(check?: PermissionFinding) {
@@ -102,8 +103,9 @@ export function permissionFinding(check?: PermissionFinding) {
       : `${labels[property]} ${name}`;
   });
   if (check.unresolved) lines.push("Review required.");
-  return lines.length
-    ? `<div class="cs-auto fn"><span class="source">${keyIcon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
+  const icon = check.refreshing ? '<span class="spin" aria-hidden="true"></span>' : keyIcon;
+  return lines.length || check.refreshing
+    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
     : "";
 }
 

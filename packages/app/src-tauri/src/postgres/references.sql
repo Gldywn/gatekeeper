@@ -1,7 +1,7 @@
 -- Resolve the original search path without planning the proposed statement.
 , sources AS (
   SELECT row_number() OVER () AS source_id, q.*, r.oid, r.nspname, coalesce(q.alias,q.name) AS label
-  FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text)
+  FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text, keys text[])
   LEFT JOIN LATERAL (
     SELECT c.oid, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     LEFT JOIN jsonb_array_elements_text($1::jsonb->'path') WITH ORDINALITY p(name,pos)
@@ -11,16 +11,19 @@
   ) r ON true
 ), fields AS (
   SELECT f.*, row_number() OVER () AS id
-  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" boolean)
+  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" boolean, output boolean)
 ), matches AS (
-  SELECT f.id,s.source_id,a.attname::text AS col
+  SELECT f.id,s.source_id,a.attname::text AS col,
+    NOT coalesce(f.output,false) AND (NOT coalesce(f."using",false) OR coalesce(f.name=ANY(s.keys),false)) AS referenced
   FROM fields f JOIN sources s ON (f.qualifier IS NULL OR f.qualifier=s.label)
     AND (f.schema IS NULL OR (s.alias IS NULL AND f.schema=s.nspname::text))
   JOIN pg_attribute a ON a.attrelid=s.oid AND a.attnum>0 AND NOT a.attisdropped
     AND (f.name IS NULL OR f.name=a.attname::text)
 ), direct AS (
   -- Keep an unqualified table target for each occurrence that supplies only rows.
-  SELECT DISTINCT s.oid, m.col FROM sources s LEFT JOIN matches m USING(source_id)
+  -- Keep the conservative matches on join keys and aliases for enforcement only.
+  SELECT s.oid, m.col, bool_or(m.referenced) AS referenced
+  FROM sources s LEFT JOIN matches m USING(source_id) GROUP BY s.oid,m.col
 ), touched(oid,col,direction) AS (
   SELECT oid,col,0 FROM direct
   UNION
@@ -44,7 +47,7 @@
   ) link
 ), targets AS (
   SELECT DISTINCT n.nspname AS schema,c.relname AS "table",t.col AS "column",
-    a.attnum IS NOT NULL AS editable, d.oid IS NOT NULL AS direct
+    a.attnum IS NOT NULL AND coalesce(d.referenced,true) AS editable, d.oid IS NOT NULL AS direct
   FROM touched t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
   LEFT JOIN direct d ON d.oid=t.oid AND d.col=t.col
   LEFT JOIN readable r ON r.oid=c.oid
