@@ -16,6 +16,7 @@ pub(crate) struct Selection {
 enum Command {
     Models,
     SaveModel {
+        activate: bool,
         revision: Option<Uuid>,
         model: String,
         policy: String,
@@ -84,14 +85,19 @@ fn credential(
     Ok(key)
 }
 
-fn settings(mut catalog: Value, current: Option<&Selection>) -> Value {
-    if let Some(selected) = current {
+fn settings(mut catalog: Value, registry: &Registry) -> Value {
+    if let Some(selected) = registry
+        .selection
+        .as_ref()
+        .or(registry.saved_model.as_ref())
+    {
         let valid = selected.current(&catalog);
         catalog["selected"] = json!({
             "revision":selected.revision,
             "model":selected.model,
             "thresholds":if valid {json!(selected.thresholds)} else {Value::Null},
             "needsUpdate":!valid,
+            "inUse":registry.selection.is_some() && valid && selected.configured(),
             "hasKey":!selected.key.is_empty()
         });
     }
@@ -118,9 +124,13 @@ impl Host {
             catalog["automatic"] = json!(self.armed.keys().collect::<Vec<_>>());
         }
         let available = catalog["available"].as_array().ok_or(())?;
-        let current = self.profiles.registry().selection.as_ref();
+        let registry = self.profiles.registry();
+        let current = registry
+            .selection
+            .as_ref()
+            .or(registry.saved_model.as_ref());
         match command {
-            Command::Models => Ok(settings(catalog, current)),
+            Command::Models => Ok(settings(catalog, registry)),
             Command::ModelStatus { .. } => Err(()),
             Command::TestModel {
                 revision,
@@ -134,6 +144,7 @@ impl Host {
                 self.model_call(json!({"kind":"test","model":model,"key":key}))
             }
             Command::SaveModel {
+                activate,
                 revision,
                 model,
                 policy,
@@ -151,19 +162,20 @@ impl Host {
                     no_credential,
                     thresholds,
                 };
-                if !selection.current(&catalog) {
+                if !selection.current(&catalog) || (activate && !selection.configured()) {
                     return Err(());
                 }
-                let mut registry = self.profiles.registry().clone();
-                registry.selection = Some(selection);
+                let mut registry = registry.clone();
+                (registry.selection, registry.saved_model) = if activate {
+                    (Some(selection), None)
+                } else {
+                    (None, Some(selection))
+                };
                 self.profiles.save_registry(registry)?;
                 self.armed.clear();
                 self.reviews.clear_model(None);
                 self.clear_evaluations(None);
-                Ok(settings(
-                    catalog,
-                    self.profiles.registry().selection.as_ref(),
-                ))
+                Ok(settings(catalog, self.profiles.registry()))
             }
         }
     }

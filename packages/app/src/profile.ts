@@ -100,12 +100,18 @@ export function testResult(role: string | null) {
     ${role ? `<dl><dt>Role</dt><dd>${escapeName(role)}</dd></dl>` : ""}</section>`;
 }
 
-export function confirmChange(heading: string, body: string, action: string, cancel = "Cancel") {
+export function confirmChange(
+  heading: string,
+  body: string | DocumentFragment,
+  action: string,
+  cancel = "Cancel",
+) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
   dialog.setAttribute("aria-labelledby", "question");
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
-    ${body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+    ${typeof body === "string" && body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+  if (typeof body !== "string") dialog.querySelector("form")!.before(body);
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {
     dialog.onclose = () => {

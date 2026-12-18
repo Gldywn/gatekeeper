@@ -91,6 +91,7 @@ struct Settings {
     #[serde(default)]
     color: Color,
     schema_access: bool,
+    // Older builds still require these fields when opening a saved directory.
     pii_flagging: bool,
     client_flagging: bool,
     recently_resolved: u8,

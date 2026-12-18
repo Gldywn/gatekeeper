@@ -305,7 +305,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const opening = generation;
     const card = proposal(row);
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
-    Object.assign(card, assessment(card.sql, row.facts, profile.settings));
+    Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card)}`;
     const note = queue.querySelector<HTMLElement>(".cs-auto");

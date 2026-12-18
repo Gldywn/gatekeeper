@@ -121,6 +121,30 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   );
 });
 
+it("sends the same SQL structure for different values and never includes rows or intent", async () => {
+  await local();
+  const checks = new ModelReviews();
+  const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
+  for (const [leaseId, value] of ["first-private", "second-private"].entries()) {
+    const row = {
+      profileId: "work",
+      leaseId: String(leaseId),
+      sql: `SELECT email FROM public.contacts WHERE name = '${value}' LIMIT ${leaseId + 1}`,
+      intent: value,
+      rows: [[value]],
+      expiresAt: deadline(),
+    };
+    checks.plan(row, config);
+    expect(checks.inspect(row.leaseId)).toMatchObject({ started: true });
+    await vi.waitFor(() => expect(requests).toHaveLength(leaseId + 1));
+    expect(JSON.parse(requests[leaseId].body).state).toEqual({
+      sql: "SELECT email FROM public . contacts WHERE name = $1 LIMIT $2",
+    });
+    expect(requests[leaseId].body).not.toContain(value);
+  }
+  expect(requests[0].body).toBe(requests[1].body);
+});
+
 it.each(reconciliation)("sends only the structure of %s to the model", async (_, sql, count) => {
   await local();
   const checks = new ModelReviews();

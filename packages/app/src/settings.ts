@@ -1,15 +1,13 @@
 import { escapeName } from "../../plugin/src/html";
-import { schemaIcon, xIcon } from "../../plugin/src/icons";
+import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
 import { brand, type Color, palette, selector } from "./appearance";
-import { disclosure, getModels } from "./models";
+import { disclosure, getModels, type Model, recipient } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";
 
 export type Settings = {
   color?: Color;
   schemaAccess: boolean;
-  piiFlagging: boolean;
-  clientFlagging: boolean;
   recentlyResolved: number;
 };
 
@@ -21,19 +19,22 @@ export function settingsHtml(profile: Profile) {
     `<div class="set-row ${style}"><div class="set-text"><span class="set-name">${name}</span><span class="set-desc">${description}</span></div><span class="set-control">${control}</span></div>`;
   return `<div class="detail-card settings-card" aria-labelledby="settingsTitle">
  <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${escapeName(profile.name)}</small></span>${selector}<button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
- <section class="set-group">${section("Access")}
+ <section class="set-group">${section(keyIcon + "Permissions")}
  ${row("Execution mode", "Which statements can run once you approve.", "Read-only")}
- ${row("Auto mode", 'Run eligible reads without your approval and return their results to your agents. <span data-recipient></span> <button class="plain" type="button" data-model>Change</button>', switchInput("automatic", "Auto mode", false))}
+ <button type="button" class="set-row model-link" data-model><span class="set-name">Decision model</span><span class="model-name" data-recipient></span><span class="set-control">Configure${chevronRight}</span></button>
+ ${row("Auto mode", "Run eligible reads without your approval and return their results to your agents.", switchInput("automatic", "Auto mode", false))}
  ${row(`<span class="set-ico">${schemaIcon}</span>Schema access <span class="set-rec">recommended</span>`, 'Give connected agents your database structure (tables, columns, types, keys) so they write more accurate, valid SQL instead of guessing names. Never exposes any row data. <span class="set-note">Off by default.</span>', switchInput("schemaAccess", "Schema access", s.schemaAccess), "recommend")}
  </section>
- <section class="set-group">${section("Detection")}
- ${row('PII flagging <span class="set-ex pii">email</span>', "Highlight person-data columns the agent will receive.", switchInput("piiFlagging", "PII flagging", s.piiFlagging))}
- ${row('Client-data flagging <span class="set-ex client">company</span>', "Highlight company and commercial columns the agent will receive.", switchInput("clientFlagging", "Client-data flagging", s.clientFlagging))}
- </section>
- <section class="set-group">${section("History")}
+ <section class="set-group">${section(historyIcon + "History")}
  ${row("Recently resolved", "How many of the latest decisions the Queue shows.", `<select class="set-select" data-setting="recentlyResolved" aria-label="Recently resolved count">${[10, 20, 50].map((n) => `<option value="${n}" ${n === s.recentlyResolved ? "selected" : ""}>${n}</option>`).join("")}</select>`)}
  </section>
  <div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div></div>`;
+}
+
+function consent(model: Model) {
+  const template = document.createElement("template");
+  template.innerHTML = `<p>Eligible <code>SELECT</code> reads run automatically and return their results to your agents. Everything else waits for you, and <b>Write and Destructive always need your approval</b>.</p><p>${escapeName(disclosure(model))}</p>`;
+  return template.content;
 }
 
 export function preferences(
@@ -74,10 +75,11 @@ export function preferences(
         const available =
           !!model &&
           model.state === "available" &&
-          !selected?.needsUpdate &&
+          selected?.inUse &&
           (!model.credential || selected?.hasKey);
         automatic.disabled = !enabled && !available;
-        if (model) view.querySelector("[data-recipient]")!.textContent = disclosure(model, "sees");
+        if (model && selected?.inUse)
+          view.querySelector("[data-recipient]")!.innerHTML = recipient(model);
         automatic.onchange = async () => {
           const next = automatic.checked;
           automatic.checked = enabled;
@@ -88,11 +90,7 @@ export function preferences(
             if (
               next &&
               model &&
-              !(await confirmChange(
-                "Auto mode",
-                `Eligible SELECT reads run automatically and return their results to your agents. Everything else waits for you, and Write and Destructive always need your approval. ${disclosure(model)}`,
-                "Enable Auto mode",
-              ))
+              !(await confirmChange("Auto mode", consent(model), "Enable Auto mode"))
             )
               return;
             if (!view.isConnected) return;

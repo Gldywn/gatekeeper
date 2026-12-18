@@ -42,7 +42,7 @@ it("follows a later arrival on success or decline, never on a failed or backgrou
   expect(afterDecision([], executing, "approved")).toBeUndefined();
 });
 
-it("uses the current profile's columns, estimates and detection options only", async () => {
+it("always flags personal and client columns independently of the load estimate", async () => {
   await loadPgParser();
   const relation = {
     name: "invoices",
@@ -53,31 +53,19 @@ it("uses the current profile's columns, estimates and detection options only", a
     rls: false,
     kind: null,
   };
-  const options = {
-    schemaAccess: false,
-    piiFlagging: true,
-    clientFlagging: false,
-    recentlyResolved: 20,
-  };
   const sql = "SELECT * FROM public.invoices";
-  const first = assessment(sql, [relation], options);
-  expect(first.schema).toMatchObject({ pii: ["email"], client: [] });
+  const first = assessment(sql, [relation]);
+  expect(first.schema).toMatchObject({ pii: ["email"], client: ["company"] });
   expect(first.loadResult.heavy).toBe(true);
-  const expression = assessment(
-    sql,
-    [{ ...relation, indexes: [{ columns: [null], unique: false }] }],
-    options,
-  );
+  const expression = assessment(sql, [
+    { ...relation, indexes: [{ columns: [null], unique: false }] },
+  ]);
   expect(expression.schema?.pii).toEqual(["email"]);
   expect(expression.loadResult.heavy).toBe(true);
-  const second = assessment(sql, [{ ...relation, rows: 2 }], {
-    ...options,
-    piiFlagging: false,
-    clientFlagging: true,
-  });
-  expect(second.schema).toMatchObject({ pii: [], client: ["company"] });
+  const second = assessment(sql, [{ ...relation, rows: 2 }]);
+  expect(second.schema).toMatchObject({ pii: ["email"], client: ["company"] });
   expect(second.loadResult.heavy).toBe(false);
-  expect(assessment(sql, null, options).schema?.complete).toBe(false);
+  expect(assessment(sql, null).schema?.complete).toBe(false);
 });
 
 it("keeps the active profile and revision separate", () => {

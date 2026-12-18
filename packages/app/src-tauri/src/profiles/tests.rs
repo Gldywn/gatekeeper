@@ -288,7 +288,7 @@ fn settings_follow_renames_but_never_a_new_destination() {
     let mut preference = first["profiles"][0]["settings"].clone();
     assert_eq!(preference["schemaAccess"], false);
     preference["schemaAccess"] = json!(true);
-    preference["piiFlagging"] = json!(false);
+    preference["recentlyResolved"] = json!(50);
     let change =
         json!({"action":"settings","editId":first["profiles"][0]["editId"],"settings":preference});
     let saved = store.handle(&change, no_test).unwrap();

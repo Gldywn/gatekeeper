@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import {
   type Catalog,
-  concernText,
   disclosure,
   fields,
+  library,
   type Model,
   selectedModel,
   tabs,
@@ -42,45 +42,32 @@ const catalog: Catalog = {
   selected: {
     model: "remote",
     revision: "one",
+    inUse: true,
     hasKey: true,
     needsUpdate: false,
     thresholds: { ...cloud.defaults, action_danger: 0.25 },
   },
 };
 
-it("renders the selected declaration without sharing its key or overrides with a different model", () => {
+it("keeps unavailable models out of the keyboard path and displays the selected cutoffs", () => {
   expect(selectedModel(catalog)).toBe(cloud);
   expect(tabs("agents")).toContain("Decision model");
-  const remote = fields(catalog, cloud);
-  expect(remote).toContain("API key saved");
-  expect(remote).toContain(disclosure(cloud));
-  expect(remote).toContain('value="0.25"');
-  const offline = fields(catalog, local);
-  expect(offline).toContain("On this Mac");
-  expect(offline).toContain("10 MB");
-  expect(offline).not.toContain("API key");
-  expect(offline).toContain('value="0.4"');
-  expect(offline).not.toContain('value="0.25"');
-});
-it("identifies each concern and distinguishes a missing verdict from an empty set", () => {
-  const finding = { model: "remote", name: "Remote" };
-  expect(concernText({ ...finding, concerns: [] })).toBe("");
-  expect(concernText({ ...finding, concerns: null })).toContain("Evaluation unavailable.");
-  const text = concernText({
-    ...finding,
-    concerns: ["action_danger", "insufficient_context"],
-  });
-  expect(text).toContain("Remote");
-  expect(text.match(/Action risk/g)).toHaveLength(1);
-  expect(text).toContain("Unclear meaning");
-  expect(text).not.toContain("Personal data");
-});
-it("discloses the selected destination on the connection and when arming", () => {
-  expect(disclosure(cloud, "sees")).toBe(
-    "Example sees the SQL structure and the schema names it reads, never result rows.",
-  );
+  const list = library(catalog);
+  expect(list.match(/Coming soon/g)).toHaveLength(3);
+  expect(list.match(/data-open/g)).toHaveLength(1);
+  expect(list).toContain("In use");
+  expect(list).toContain("Rows and values are never sent.");
+  const content = fields(catalog, cloud);
+  expect(content).toContain("Saved in Keychain");
+  expect(content).toContain("Example Remote is a cloud model.");
+  expect(content).toContain("25%");
+  expect(fields(catalog, cloud, "cutoffs")).toContain('value="25"');
+  const inactive = { ...catalog, selected: { ...catalog.selected!, inUse: false } };
+  expect(library(inactive)).not.toContain("In use");
+  expect(fields(inactive, cloud)).toContain("Use Example Remote");
+  expect(fields({ ...catalog, selected: undefined }, cloud)).toContain('type="password"');
   expect(disclosure(cloud)).toBe(
     "Example receives the SQL structure and the schema names it reads, never result rows.",
   );
-  expect(disclosure(local, "receives")).toBe("On this Mac");
+  expect(disclosure(local)).toBe("Offline checks reads on this Mac.");
 });

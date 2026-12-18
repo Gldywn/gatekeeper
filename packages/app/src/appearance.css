@@ -2440,6 +2440,22 @@ dialog.confirm-change form[method] button.danger {
 .confirm-change p {
   white-space: pre-line;
 }
+.model .percent input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.model .resource [role="status"]:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.model .resource .passed {
+  color: #94dbb3;
+}
+.model .actions [role="status"]:empty {
+  display: none;
+}
 [data-color="Graphite"] {
   --tone: #bdbfca;
 }

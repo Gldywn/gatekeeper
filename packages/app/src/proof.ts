@@ -238,18 +238,26 @@ async function proveRead(mode: unknown) {
           check = "settings";
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          const secret = (await wait('.model-fields input[type="password"]')) as HTMLInputElement;
+          await click(".library [data-open]");
+          const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
           secret.value = crypto.randomUUID();
           secret.dispatchEvent(new Event("input"));
           await click(".flow .test:enabled");
-          await wait('.model-fields [role="status"]:not(:empty)');
-          await checkAgent('.model-fields [role="status"]', "Connected");
+          await wait('.model [role="status"]:not(:empty)');
+          await checkAgent('.model [role="status"]', "Connected");
+          await click(".model .test:enabled");
+          await click(".model .use:enabled");
+          await wait(".model .using");
+          await click(".model .edit");
           const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
           for (const input of inputs) {
-            input.value = "0.5";
+            input.value = "50";
             input.dispatchEvent(new Event("input"));
           }
-          await click(".flow .approve:enabled");
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
+          await click(".model .close");
           await click(".gear:not([data-control])");
           await snap("25", '[data-setting="automatic"]:enabled');
           const consent = (await wait("[data-recipient]")).textContent;
@@ -262,10 +270,10 @@ async function proveRead(mode: unknown) {
             throw Error();
           await click('[data-setting="automatic"]');
           await snap("26", agree);
-          const message = (await wait(".confirm-change p")).textContent;
+          const message = (await wait(".confirm-change")).textContent;
           if (
             !message?.includes("return their results to your agents.") ||
-            !message.includes(consent.replace(" sees ", " receives "))
+            !message.includes("TypeSafe receives the SQL structure")
           )
             throw Error();
           await click(agree);
@@ -279,12 +287,16 @@ async function proveRead(mode: unknown) {
           await run("delivered");
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          await snap("Model", ".model-fields .replace");
+          await click(".library [data-open]");
+          await snap("Model", ".model .replace");
           if (document.querySelector<HTMLElement>('.flow [role="alert"]')?.offsetHeight)
             throw Error();
-          await click(".model-fields summary");
-          await click(".model-fields .reset");
-          await click(".flow .approve:enabled");
+          await click(".model .edit");
+          await click(".model .reset");
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
+          await click(".model .close");
           await wait(".cell");
           if (((await invoke("accesses")) as { automatic: string[] }).automatic.length)
             throw Error();
@@ -537,13 +549,15 @@ async function proveRead(mode: unknown) {
       throw Error();
     retry.value = "Test the connection";
     retry.setSelectionRange(2, 5);
-    for (const checked of [false, true]) {
+    for (const checked of [true, false]) {
       await focus();
       const gear = await wait(".gear");
       gear.click();
-      const setting = '[data-setting="piiFlagging"]';
+      const setting = '[data-setting="schemaAccess"]';
       (await wait(setting)).click();
-      await wait(`${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`);
+      await wait(
+        `.preferences:not([inert]) ${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`,
+      );
       (await wait(".preferences [data-close]")).click();
       const restored = (await wait("[data-deny-input]")) as HTMLInputElement;
       if (

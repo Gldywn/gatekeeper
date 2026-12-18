@@ -2,6 +2,9 @@ import { svg as claudeSvg } from "@thesvg/icons/claude-code";
 import { svg as codexSvg } from "@thesvg/icons/codex";
 import { svg as geminiSvg } from "@thesvg/icons/gemini";
 import { svg as kimiSvg } from "@thesvg/icons/kimi";
+
+export { svg as openaiIcon } from "@thesvg/icons/openai";
+
 import { svg as opencodeSvg } from "@thesvg/icons/opencode";
 
 // Neutral mark for an unrecognised harness. Every icon renders in currentColor

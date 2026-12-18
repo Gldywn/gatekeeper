@@ -137,8 +137,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     let model = &models["available"][0]["id"];
     assert!(model.is_string());
     let key = Uuid::new_v4().to_string();
-    let mut request =
-        json!({"action":"saveModel","model":model,"key":key,"policy":models["policy"]});
+    let mut request = json!({"action":"saveModel","activate":false,"model":model,"key":key,"policy":models["policy"]});
     for (field, bad) in [
         ("model", json!("unknown")),
         ("policy", json!("old")),
@@ -150,7 +149,19 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
         invalid[field] = bad;
         assert!(host.model_command(&invalid).is_err());
     }
+    let pending = host.model_command(&request).unwrap();
+    assert_eq!(pending["selected"]["inUse"], false);
+    assert_eq!(pending["selected"]["hasKey"], true);
+    assert!(host.profiles.registry().selection.is_none());
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.model_command(&load).unwrap(), pending);
+    assert!(host.profiles.registry().selection.is_none());
+    request["revision"] = pending["selected"]["revision"].clone();
+    request["activate"] = json!(true);
+    request.as_object_mut().unwrap().remove("key");
     let saved = host.model_command(&request).unwrap();
+    assert_eq!(saved["selected"]["inUse"], true);
     assert_eq!(saved["selected"]["hasKey"], true);
     assert!(!saved.to_string().contains(&key));
     assert!(host.model_command(&request).is_err());
@@ -214,6 +225,8 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     assert!(host.handle(&arm).is_err());
     request["revision"] = updated["selected"]["revision"].clone();
     request["key"] = json!("");
+    assert!(host.model_command(&request).is_err());
+    request["activate"] = json!(false);
     assert_eq!(
         host.model_command(&request).unwrap()["selected"]["hasKey"],
         false

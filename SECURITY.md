@@ -567,8 +567,9 @@ and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 
-The app stores the model key in its Keychain vault and passes it to the private
-service for model access. The connection test requests model metadata only.
+The app stores the model key in its Keychain vault. Saving the first key
+does not activate the model. Only selecting the model lets the private
+service send reads for evaluation. The connection test requests model metadata only.
 The selected model checks reads across connections, even when Auto mode is
 off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be

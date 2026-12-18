@@ -1,7 +1,17 @@
+import jev from "../../../landing/src/assets/typesafe-mark.svg?raw";
 import { escapeName } from "../../plugin/src/html";
-import { botIcon, shieldCheckIcon } from "../../plugin/src/icons";
+import {
+  botIcon,
+  checkIcon,
+  chevronRight,
+  keyIcon,
+  openaiIcon,
+  pencilIcon,
+  shieldCheckIcon,
+} from "../../plugin/src/icons";
 import type { Adapter, Concern, Scores } from "../../server/app-only/decision";
-import { heading } from "./appearance";
+import { heading, refreshIcon } from "./appearance";
+import { confirmChange } from "./profile";
 
 export type Model = Omit<Adapter, "connect">;
 export type Catalog = {
@@ -11,6 +21,7 @@ export type Catalog = {
   selected?: {
     model: string;
     revision: string;
+    inUse: boolean;
     hasKey: boolean;
     thresholds: Scores | null;
     needsUpdate: boolean;
@@ -20,9 +31,9 @@ export type Finding = { model: string; name: string; concerns: Concern[] | null 
 const labels: Record<Concern, string> = {
   personal_disclosure: "Personal data",
   organization_disclosure: "Client data",
-  action_danger: "Action risk",
-  secret_disclosure: "Access secrets",
-  insufficient_context: "Unclear meaning",
+  action_danger: "Risky actions",
+  secret_disclosure: "Credentials",
+  insufficient_context: "Unclear context",
 };
 
 export function concernText(finding?: Finding | null) {
@@ -36,7 +47,7 @@ export function concernText(finding?: Finding | null) {
 export function tabs(active: "service" | "agents" | "models", running = true) {
   const button = (key: string, name: string, icon: string) =>
     `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : !running ? "disabled" : ""}>${icon}${name}</button>`;
-  return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5"/></svg>')}</div>`;
+  return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", cube)}</div>`;
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
@@ -44,152 +55,263 @@ export const getModels = () => invoke({ action: "models" }) as Promise<Catalog>;
 export const selectedModel = (catalog: Catalog) =>
   catalog.available.find((m) => m.id === catalog.selected?.model) ?? catalog.available[0];
 
-export function disclosure(model: Model, verb: "sees" | "receives" = "receives") {
-  return model.disclosure === "sql"
-    ? `${model.provider} ${verb} the SQL structure and the schema names it reads, never result rows.`
-    : "On this Mac";
+const mac =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></svg>';
+const gem =
+  '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C11.3 6.5 6.5 11.3 0 12c6.5.7 11.3 5.5 12 12 .7-6.5 5.5-11.3 12-12C17.5 11.3 12.7 6.5 12 0"/></svg>';
+
+const glyph = (d: string) =>
+  '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+  d +
+  '"/></svg>';
+const cube = glyph("M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5");
+const cloud = glyph("M6 19a5 5 0 0 1-1-9.9A7 7 0 0 1 18.6 10 4.6 4.6 0 0 1 18 19Z");
+const wave = glyph("M3 11v3m4.5-8v13M12 3v18m4.5-14v10M21 10v4");
+const rowIcons = [
+  "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.5 21v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2",
+  "M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3m-3 4h3m-3 4h3",
+  "M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3ZM12 10v3m0 4h.01",
+  "M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+  "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01",
+  "M8 4H6Q4 4 4 6V10L2 12 4 14V18Q4 20 6 20H8M16 4H18Q20 4 20 6V10L22 12 20 14V18Q20 20 18 20H16M14 8l-4 8",
+].map(glyph);
+
+const cloudData =
+  "Only the SQL structure with table and column names is sent. Rows and values are never sent.";
+const localData = "All data stays on this Mac.";
+const mark = (icon: string, kind: string) =>
+  `<span class="model-mark ${kind}" aria-hidden="true">${icon}</span>`;
+const jevMark = mark(jev, "typesafe");
+export function modelName(model: Pick<Model, "name" | "provider">) {
+  return escapeName(`${model.provider} ${model.name}`);
+}
+export function recipient(model: Model) {
+  return jev + modelName(model);
+}
+export function disclosure(model: Model) {
+  return model.location === "cloud"
+    ? `${model.provider} receives the SQL structure and the schema names it reads, never result rows.`
+    : `${model.name} checks reads on this Mac.`;
+}
+export function library(catalog: Catalog) {
+  const model = selectedModel(catalog);
+  const soon = (icon: string, label: string) =>
+    `<div class="lined soon">${icon}<b>${label}</b><small>Coming soon</small></div>`;
+  const entry = model
+    ? `<button class="lined" data-open>${jevMark}<b>${modelName(model)}</b>${catalog.selected?.inUse ? '<small class="current">In use</small>' : ""}${chevronRight}</button>`
+    : "Unavailable";
+  return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
+ <div class="flowbody">${tabs("models")}
+ <div class="assurance">${shieldCheckIcon}<p><span>The decision model checks every read for personal and client data.</span><br>When Auto mode is on, it also decides which reads can run without your approval.</p></div>
+ <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entry}${soon(mark(gem, "gem"), "Gemini Decision")}${soon(mark(openaiIcon, "openai"), "OpenAI Decisions")}</div></section>
+ <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${soon(mark(wave, "laya"), "Laya")}</div></section>
+ </div></section>`;
 }
 
-export function fields(catalog: Catalog, model: Model) {
+const ids = Object.keys(labels) as Concern[];
+const percent = (value: number) => Number((value * 100).toFixed(10));
+type Edit = "key" | "cutoffs" | undefined;
+
+export function fields(catalog: Catalog, model: Model, edit?: Edit) {
   const saved = catalog.selected?.model === model.id ? catalog.selected : undefined;
-  const provider = escapeName(model.provider);
-  const values = saved?.thresholds ?? model.defaults;
-  const needKey = model.credential === "apiKey";
-  const available = model.state === "available";
-  return `<div class="bunch">
-  <div class="lined"><div><b>${provider}</b><small role="status">${!available ? "Unavailable" : needKey && !saved?.hasKey ? "API key required" : ""}</small></div>
-  <select class="set-select" aria-label="Model">${catalog.available.map((m, i) => `<option value="${i}" ${m.id === model.id ? "selected" : ""}>${escapeName(m.name)} · ${escapeName(m.id)}</option>`).join("")}</select></div>
-  ${needKey ? `<div class="lined">${saved?.hasKey ? '<b>API key saved</b><button type="button" class="plain replace">Replace</button><button type="button" class="plain danger delete">Delete</button>' : ""}<input aria-label="API key" class="confirm-input" type="password" placeholder="API key" autocomplete="off" ${saved?.hasKey ? "hidden" : ""}></div>` : ""}
-  </div>
-  <p>The model checks reads on every connection, even with Auto mode off. ${escapeName(disclosure(model))}</p>
-  ${model.downloadBytes === null ? "" : `<small>${Math.ceil(model.downloadBytes / 1_000_000)} MB</small>`}
-  <details><summary>Advanced</summary>
-  <p>Higher cutoffs let more reads run automatically. Changing a cutoff turns off Auto mode on all connections.</p>
-  <div class="bunch">${(Object.keys(labels) as Concern[]).map((id) => `<label class="lined">${labels[id]}<input class="confirm-input" type="number" data-score="${id}" required min="0" max="1" step="any" value="${values[id]}"></label>`).join("")}</div>
-  <button type="button" class="plain reset">Reset to defaults</button></details>`;
+  const scores = saved?.thresholds ?? model.defaults;
+  const name = modelName(model);
+  const key = edit === "key" || !saved?.hasKey;
+  const editing = edit === "cutoffs";
+  const buttons = `<button class="plain cancel">Cancel</button>`;
+  const use = saved?.inUse
+    ? `<span class="using">${checkIcon}In use</span>`
+    : `<button class="btn approve write use" ${key || editing ? "disabled" : ""}>Use ${name}</button>`;
+  const status = '<span role="status"></span>';
+  const resource = key
+    ? `<div class="key"><label class="field"><b>${saved?.hasKey ? "New API key" : "API key"}</b><input class="confirm-input" type="password" maxlength="4096" autocomplete="off"></label>
+ <div class="actions">${status}${buttons}<button class="btn approve write test" disabled>Test connection</button></div></div>`
+    : `<div class="resource"><div class="resource-name">${keyIcon}<div><b>API key</b><small>Saved in Keychain</small>${status}</div></div>
+ <div class="commands"><button class="plain test">Test connection</button><button class="link replace">Replace</button><button class="link destructive delete">Delete</button></div></div>`;
+  const rows = ids
+    .map((id, i) => {
+      const value = percent(scores[id]);
+      const control = editing
+        ? `<span class="percent"><input aria-label="${labels[id]} percent" inputmode="decimal" data-score="${id}" value="${value}">%</span>`
+        : `<span class="value">${value}%</span>`;
+      return `<label class="lined">${rowIcons[i]}<span>${labels[id]}</span><i class="meter" aria-hidden="true"></i>${control}</label>`;
+    })
+    .join("");
+  const change = editing
+    ? `<button class="plain reset">${refreshIcon}Reset to defaults</button>`
+    : key
+      ? ""
+      : `<button class="plain edit">${pencilIcon}Edit</button>`;
+  return `<section class="sheet flow model" aria-labelledby="heading">${heading(name, "Decision model", jevMark)}
+ <div class="flowbody"><div class="bunch setup-group">${resource}
+ <div class="use-row"><p class="privacy"><b>${name} is a cloud model.</b>${cloudData}</p>${use}</div></div>
+ <section class="cutoffs"><div class="titles"><b>Cutoffs</b>${change}</div>
+ <p>Lower cutoffs flag more reads for review.</p><div class="bunch">${rows}
+ ${editing ? `<div class="actions">${buttons}<button class="btn approve write save">Save cutoffs</button></div>` : ""}</div></section>
+ <div hidden role="alert" class="warning failure">Changes couldn’t be saved. Try again.</div></div></section>`;
 }
 
+async function testConnection(args: object, current: () => boolean) {
+  const { token } = (await invoke({ action: "testModel", ...args })) as { token: string };
+  for (let i = 0; i < 50; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (!current()) return false;
+    const { connected } = (await invoke({ action: "modelStatus", token })) as {
+      connected: boolean | null;
+    };
+    if (connected !== null) return connected;
+  }
+  return false;
+}
 export async function models(
   main: HTMLElement,
   service: () => void,
   agents: () => void,
   close: () => void,
 ) {
-  main.innerHTML = `<section class="sheet flow servicebox" aria-labelledby="heading">${heading("Settings")}
-  <div class="flowbody">${tabs("models")}<div class="model-fields"></div><div role="alert" hidden><p class="warning failure">Changes couldn’t be saved. Try again.</p></div></div>
-  <footer><button type="button" class="plain test" disabled>Test connection</button><button type="button" class="plain cancel">Cancel</button><button type="button" class="btn approve write" disabled>Save</button></footer></section>`;
-  const panel = main.querySelector<HTMLElement>(".model-fields")!;
-  const button = (s: string) => main.querySelector<HTMLButtonElement>(s)!;
-  button(".service").onclick = service;
-  button(".agents").onclick = agents;
-  button(".close").onclick = button(".cancel").onclick = close;
-  const error = main.querySelector<HTMLElement>('[role="alert"]')!;
-  const test = button(".test"),
-    save = button(".approve");
-  const catalog = await getModels().catch(() => null);
-  if (!panel.isConnected) return;
-  if (!catalog?.available.length) {
-    panel.textContent = "Unavailable";
-    return;
+  const find = <T extends HTMLElement = HTMLButtonElement>(s: string) => main.querySelector<T>(s)!;
+  main.innerHTML = `<section class="sheet flow library">${heading("Settings")}</section>`;
+  find(".close").onclick = close;
+  const initial = main.firstElementChild;
+  let catalog: Catalog = await getModels().catch(() => ({ available: [], policy: "" }));
+  if (main.firstElementChild !== initial) return;
+  const model = selectedModel(catalog);
+  function overview() {
+    main.innerHTML = library(catalog);
+    find(".service").onclick = service;
+    find(".agents").onclick = agents;
+    find(".close").onclick = close;
+    if (model) find("[data-open]").onclick = () => detail();
+    (find("[data-open]") ?? find(".close")).focus();
   }
-  function show(model: Model) {
-    if (!catalog) return;
-    panel.innerHTML = fields(catalog, model);
-    error.hidden = true;
-    const select = panel.querySelector("select")!;
-    select.onchange = () => show(catalog.available[select.selectedIndex]);
-    const status = panel.querySelector<HTMLElement>('[role="status"]')!;
-    const secret = panel.querySelector<HTMLInputElement>('input[type="password"]');
-    const scores = Array.from(panel.querySelectorAll<HTMLInputElement>("[data-score]"));
-    const current = catalog.selected?.model === model.id;
-    let deleted = false;
-    const key = () => (deleted ? "" : secret && !secret.hidden ? secret.value : undefined);
-    const payload = () => ({ model: model.id, revision: catalog.selected?.revision, key: key() });
-    const thresholds = () =>
-      Object.fromEntries(scores.map((s) => [s.dataset.score!, s.valueAsNumber])) as Scores;
-    function refresh() {
-      const available = model.state === "available";
-      const changed = scores.some((s) => s.value !== s.defaultValue);
-      test.disabled =
-        !available || (!!model.credential && !(key() ?? (current && catalog?.selected?.hasKey)));
-      save.disabled =
-        !available ||
-        scores.some((s) => !s.validity.valid) ||
-        (current && !catalog?.selected?.needsUpdate && !changed && key() === undefined) ||
-        (!deleted && secret !== null && !secret.hidden && !secret.value);
-    }
-    for (const score of scores) score.oninput = refresh;
-    button(".reset").onclick = () => {
-      for (const score of scores)
-        score.value = String(model.defaults[score.dataset.score as Concern]);
-      refresh();
-    };
-    if (secret) {
-      secret.oninput = () => {
-        status.textContent = "";
-        refresh();
-      };
-      if (secret.hidden) {
-        const replace = button(".replace"),
-          remove = button(".delete");
-        replace.onclick = remove.onclick = (e) => {
-          deleted = e.currentTarget === remove;
-          replace.parentElement!.replaceChildren(secret);
-          secret.hidden = deleted;
-          if (deleted) status.textContent = "API key required";
-          else secret.focus();
-          refresh();
-        };
-      }
-    }
-    refresh();
-    test.onclick = async () => {
-      const initial = key();
-      test.disabled = true;
-      status.textContent = "";
-      const active = () => status.isConnected && key() === initial;
-      try {
-        const { token } = (await invoke({ action: "testModel", ...payload() })) as {
-          token: string;
-        };
-        for (let i = 0; i < 50 && active(); i++) {
-          await new Promise((resolve) => setTimeout(resolve, 150));
-          if (!active()) return;
-          const { connected } = (await invoke({ action: "modelStatus", token })) as {
-            connected: boolean | null;
-          };
-          if (connected === null) continue;
-          if (active()) status.textContent = connected ? "Connected" : "Unavailable";
-          return;
-        }
-        throw Error();
-      } catch {
-        if (active()) status.textContent = "Unavailable";
-      } finally {
-        if (status.isConnected) refresh();
-      }
-    };
-    save.onclick = async () => {
-      if (save.disabled) return;
-      const custom = scores.some(
-        (s) => s.valueAsNumber !== model.defaults[s.dataset.score as Concern],
-      );
+  function detail(edit?: Edit) {
+    main.innerHTML = fields(catalog, model, edit);
+    find(".close").onclick = close;
+    find(".back").onclick = overview;
+    const saved = catalog.selected;
+    const inUse = saved?.inUse ?? false;
+    const args = { model: model.id, revision: saved?.revision };
+    const error = find("[role=alert]");
+    async function save(
+      key?: string,
+      activate = inUse,
+      thresholds: Scores | null = saved?.thresholds ?? null,
+    ) {
       main.inert = true;
       try {
-        await invoke({
+        catalog = (await invoke({
           action: "saveModel",
-          ...payload(),
+          ...args,
           policy: catalog.policy,
-          thresholds: custom ? thresholds() : null,
-        });
-        close();
+          key,
+          activate,
+          thresholds,
+        })) as Catalog;
+        detail();
       } catch {
+        (edit === "cutoffs" ? find(".cutoffs") : find(".setup-group")).after(error);
         error.hidden = false;
       } finally {
         main.inert = false;
       }
+    }
+    if (!inUse) find(".use").onclick = () => save(undefined, true);
+    const secret = find<HTMLInputElement>('input[type="password"]');
+    const test = find(".test");
+    const status = find("[role=status]");
+    let tested = false;
+    let attempt = 0;
+    if (secret) {
+      secret.oninput = () => {
+        ++attempt;
+        tested = false;
+        status.replaceChildren();
+        status.className = "";
+        test.textContent = "Test connection";
+        test.disabled = !/^[!-~]+$/.test(secret.value);
+      };
+    } else {
+      find(".replace").onclick = () => detail("key");
+      find(".delete").onclick = async () => {
+        if (
+          await confirmChange(
+            "Delete the saved API key?",
+            `This removes the key for ${model.provider} ${model.name} from Keychain. Auto mode will turn off on all connections.`,
+            "Delete key",
+          )
+        )
+          await save("", false);
+      };
+    }
+    test.onclick = async () => {
+      if (tested && secret) return save(secret.value);
+      test.disabled = true;
+      const token = ++attempt;
+      const current = () => test.isConnected && attempt === token;
+      status.replaceChildren();
+      const connected = await testConnection({ ...args, key: secret?.value }, current).catch(
+        () => false,
+      );
+      if (!current()) return;
+      test.disabled = false;
+      status.className = connected ? "passed" : "danger";
+      status.innerHTML = connected ? checkIcon + "Connected" : rowIcons[2] + "Connection failed";
+      if (connected && secret) {
+        tested = true;
+        test.textContent = "Save key";
+      }
     };
+    if (find(".cancel")) find(".cancel").onclick = () => (saved?.hasKey ? detail() : overview());
+    const inputs = Array.from(main.querySelectorAll<HTMLInputElement>("[data-score]"));
+    const meters = main.querySelectorAll<HTMLElement>(".meter");
+    const values = saved?.thresholds ?? model.defaults;
+    const scores = { ...values };
+    function update() {
+      ids.forEach((id, i) => {
+        const input = inputs[i];
+        if (input) {
+          const n = Number(input.value.replace(",", "."));
+          const valid = /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(input.value) && n <= 100;
+          input.setAttribute("aria-invalid", String(!valid));
+          scores[id] = valid ? n / 100 : Number.NaN;
+        }
+        meters[i].style.setProperty(
+          "--pct",
+          Number.isFinite(scores[id]) ? `${percent(scores[id])}%` : "0%",
+        );
+      });
+      if (inputs.length)
+        find(".save").disabled =
+          ids.some((id) => !Number.isFinite(scores[id])) ||
+          ids.every((id) => scores[id] === values[id]);
+    }
+    if (inputs.length) {
+      for (const input of inputs) input.oninput = update;
+      for (const button of main.querySelectorAll<HTMLButtonElement>(".resource button"))
+        button.disabled = true;
+      find(".reset").onclick = () => {
+        inputs.forEach((input, i) => {
+          input.value = String(percent(model.defaults[ids[i]]));
+        });
+        update();
+      };
+      find(".save").onclick = async () => {
+        if (
+          await confirmChange(
+            "Save cutoffs?",
+            "Changing a cutoff turns off Auto mode on all connections.",
+            "Save cutoffs",
+          )
+        )
+          await save(
+            undefined,
+            inUse,
+            ids.every((id) => scores[id] === model.defaults[id]) ? null : scores,
+          );
+      };
+    } else if (!secret) find(".edit").onclick = () => detail("cutoffs");
+    update();
+    (secret ?? inputs[0] ?? find(".back")).focus();
   }
-  show(selectedModel(catalog));
-  button(".close").focus();
+  overview();
 }

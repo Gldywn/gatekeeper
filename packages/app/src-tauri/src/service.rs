@@ -41,6 +41,9 @@ struct Registration {
 pub(crate) struct Registry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) selection: Option<models::Selection>,
+    // Older versions must never interpret a saved key as permission to share SQL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_model: Option<models::Selection>,
     #[serde(default)]
     disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +66,7 @@ impl Default for Registry {
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
             selection: None,
+            saved_model: None,
             disabled: false,
             offline_grants: None,
             login_requested: false,
