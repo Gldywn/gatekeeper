@@ -85,6 +85,7 @@ export function accesses(
   close: () => void,
   service: () => void,
   models: () => void,
+  permissions: () => void,
 ) {
   let roster: Roster = { agents: [], lost: [] };
   let selected: string | undefined;
@@ -127,6 +128,7 @@ export function accesses(
     } else {
       find(".service").onclick = () => exit(service);
       find(".models").onclick = () => exit(models);
+      find(".permissions").onclick = () => exit(permissions);
       find(".connect").onclick = () => exit(connect);
       main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
         button.onclick = () => {

@@ -68,10 +68,10 @@ export function routineFinding(text: string) {
   return `<div class="cs-auto fn"><span class="source">${rowIcons[5]}Functions</span><span class="finding">${escapeName(text)}</span></div>`;
 }
 
-export function tabs(active: "service" | "agents" | "models", running = true) {
+export function tabs(active: "service" | "agents" | "models" | "permissions", running = true) {
   const button = (key: string, name: string, icon: string) =>
     `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : !running ? "disabled" : ""}>${icon}${name}</button>`;
-  return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", cube)}</div>`;
+  return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("permissions", "Permissions", keyIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", cube)}</div>`;
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
@@ -84,14 +84,14 @@ const mac =
 const gem =
   '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C11.3 6.5 6.5 11.3 0 12c6.5.7 11.3 5.5 12 12 .7-6.5 5.5-11.3 12-12C17.5 11.3 12.7 6.5 12 0"/></svg>';
 
-const glyph = (d: string) =>
+export const glyph = (d: string) =>
   '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' +
   d +
   '"/></svg>';
 const cube = glyph("M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5");
 const cloud = glyph("M6 19a5 5 0 0 1-1-9.9A7 7 0 0 1 18.6 10 4.6 4.6 0 0 1 18 19Z");
 const wave = glyph("M3 11v3m4.5-8v13M12 3v18m4.5-14v10M21 10v4");
-const rowIcons = [
+export const rowIcons = [
   "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.5 21v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2",
   "M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3m-3 4h3m-3 4h3",
   "M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3ZM12 10v3m0 4h.01",
@@ -100,7 +100,8 @@ const rowIcons = [
   "M8 4H6Q4 4 4 6V10L2 12 4 14V18Q4 20 6 20H8M16 4H18Q20 4 20 6V10L22 12 20 14V18Q20 20 18 20H16M14 8l-4 8",
 ].map(glyph);
 
-export const columnSource = `<span class="source">${glyph("M3 4H21V20H3ZM3 9H21M9 9V20")}Column names</span>`;
+export const tableGrid = glyph("M3 4H21V20H3ZM3 9H21M9 9V20");
+export const columnSource = `<span class="source">${tableGrid}Column names</span>`;
 const cloudData =
   "Only the SQL structure with table and column names is sent. Rows and values are never sent.";
 const localData = "All data stays on this Mac.";
@@ -193,6 +194,7 @@ export async function models(
   service: () => void,
   agents: () => void,
   close: () => void,
+  permissions: () => void,
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(s: string) => main.querySelector<T>(s)!;
   main.innerHTML = `<section class="sheet flow library">${heading("Settings")}</section>`;
@@ -205,6 +207,7 @@ export async function models(
     main.innerHTML = library(catalog);
     find(".service").onclick = service;
     find(".agents").onclick = agents;
+    find(".permissions").onclick = permissions;
     find(".close").onclick = close;
     if (model) find("[data-open]").onclick = () => detail();
     (find("[data-open]") ?? find(".close")).focus();

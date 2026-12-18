@@ -41,6 +41,7 @@ export function service(
   agents: () => void,
   close: () => void,
   models: () => void,
+  permissions: () => void,
   restart = false,
 ) {
   let last = "",
@@ -111,6 +112,7 @@ export function service(
       find(".close").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
       find(".models").onclick = () => exit(models);
+      find(".permissions").onclick = () => exit(permissions);
       find(".control").onclick = () =>
         act(state === "permission" ? "permission" : state === "running" ? "restart" : "retry");
       if (find(".danger")) find(".danger").onclick = () => act("disable");
