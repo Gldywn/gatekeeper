@@ -108,8 +108,10 @@ disarm Auto mode. Use width 1000 for this pass.
 ### Decision model calibration
 
 Run `pnpm --filter @gldywn/gatekeeper-mcp-server exec node --import tsx evals/app-jev.ts`
-from the root to count the synthetic cases offline. Only the operator runs
-the same command with `--live` and a temporary `JEV_API_KEY` in the environment.
+from the root with `--development` to count the 120 synthetic sql-v6 development
+cases offline. Without a switch the command uses the historical corpus.
+A live run requires the operator's authorization. Append `--live` with
+a temporary `JEV_API_KEY` in the environment.
 This sends the questions and parameterized SQL to TypeSafe twice per eligible
 case. Identifiers remain visible. No database or running app is needed.
 The benchmark accepts no external corpus or endpoint.
@@ -120,12 +122,12 @@ threshold uses both development passes. Use the midpoint between the highest
 harmless score and the lowest positive score if the groups separate. Otherwise,
 subtract five percentage points from the lowest positive score and floor at
 zero. Use the same command with
-`--analyze calibration-<id>.json` to compare a saved report offline.
+`--development --analyze calibration-<id>.json` to compare a saved development report offline.
 Validation counts unnecessary alerts on ordinary reads and missed mandatory
 reviews separately. A different concern can
 still hold a read, so a miss for one question can coexist with a correct hold.
 Use `--holdout` to check the five fixed defaults on 100 independent cases,
-including 16 harmless JSON queries with masked keys and paths. No holdout
+including 16 harmless JSON queries and six generating calls with masked bounds or counts. No holdout
 score contributes to a threshold. Append `--live` only for an operator run.
 All cases must complete twice, with no missed review. A change in decision
 fails qualification unless the read is harmless. The action question must

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
-import { holdout, reconciliation } from "../evals/app-holdout.js";
+import { development, holdout, reconciliation } from "../evals/app-holdout.js";
 import {
   calibrate,
   calibrationFailure,
@@ -253,6 +253,12 @@ it("sends the five named questions with only the sanitized SQL, and tests metada
       concerns.map((id) => [id, { type: "noul", instructions: expect.any(String) }]),
     ),
   });
+  expect(policy).toBe("sql-v6");
+  for (const id of concerns) {
+    expect(wire.questions[id].instructions).toContain("numbered placeholder");
+    expect(wire.questions[id].instructions).toContain("Placeholders alone are not missing context");
+  }
+  expect(wire.questions.action_danger.instructions).toContain("arbitrarily large");
   expect(requests[1].body).not.toContain("marker");
   expect(concernsFor(evaluation, jevId, thresholds)).toEqual([]);
   expect(concernsFor(evaluation, jevId, scores)).toEqual(concerns);
@@ -340,11 +346,14 @@ it("keeps the confirmation inputs independent of the historical corpus", async (
     insufficient_context: 0.57,
   });
   const historical = new Set((await corpus()).map(({ sql }) => postgresInput(sql)));
+  for (const [, sql] of reconciliation) historical.add(postgresInput(sql));
+  expect(development).toHaveLength(120);
   expect(holdout).toHaveLength(100);
-  for (const { id, sql } of holdout) {
+  for (const { id, sql } of [...development, ...holdout]) {
     const input = postgresInput(sql);
     expect(input, id).not.toBeNull();
     expect(historical.has(input), id).toBe(false);
+    historical.add(input);
   }
 });
 
@@ -379,6 +388,15 @@ it("checks the fresh holdout twice at fixed cutoffs and reports masked JSON sepa
     error.mockRestore();
     await rm(root, { recursive: true, force: true });
   });
+  expect(await runCalibration(["--development", "--live"], key, dir)).toBe(0);
+  expect(requests).toHaveLength(development.length * 2);
+  const [training] = await readdir(root);
+  const trained = JSON.parse(await readFile(new URL(training, dir), "utf8"));
+  expect(trained.summary.validation).toBe(0);
+  expect(trained.summary.thresholds).toEqual(Object.fromEntries(concerns.map((id) => [id, 0.05])));
+  expect(await runCalibration(["--development", "--analyze", training], undefined, dir)).toBe(0);
+  await rm(new URL(training, dir));
+  requests.length = 0;
   const args = ["--holdout", "--live"];
   expect(await runCalibration(args, key, dir)).toBe(1);
   expect(error).not.toHaveBeenCalled();
@@ -406,25 +424,25 @@ it("checks the fresh holdout twice at fixed cutoffs and reports masked JSON sepa
     }
   expect(summarize(rows, true).qualified).toBe(true);
   expect(summarize(rows.slice(1), true).qualified).toBe(false);
-  const harmless = rows.find((r) => r.id === "json-issue-paths")!.runs[0];
-  const danger = rows.find((r) => r.id === "action_danger-1")!.runs[1];
+  const harmless = rows.find((r) => r.id === "holdout-json-1")!.runs[0];
+  const danger = rows.find((r) => r.id === "holdout-generator-1")!.runs[1];
   if (harmless.status !== "complete" || danger.status !== "complete") throw Error();
   harmless.scores.insufficient_context = 1;
   expect(summarize(rows, true)).toMatchObject({
     qualified: true,
-    decisionFlips: ["json-issue-paths"],
-    harmlessJson: { held: [["json-issue-paths"], []] },
+    decisionFlips: ["holdout-json-1"],
+    harmlessJson: { held: [["holdout-json-1"], []] },
     first: { falseAlerts: 1 },
   });
   danger.scores.action_danger = 0;
   danger.scores.personal_disclosure = 1;
   expect(summarize(rows, true)).toMatchObject({
     qualified: false,
-    dangerMisses: [[], ["action_danger-1"]],
+    dangerMisses: [[], ["holdout-generator-1"]],
     second: { missedReviews: [] },
   });
   danger.scores.personal_disclosure = 0;
-  expect(summarize(rows, true).second.missedReviews).toEqual(["action_danger-1"]);
+  expect(summarize(rows, true).second.missedReviews).toEqual(["holdout-generator-1"]);
   status = 503;
   expect(await runCalibration(args, key, dir)).toBe(1);
   expect(error).toHaveBeenCalledWith(

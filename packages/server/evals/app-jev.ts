@@ -19,7 +19,7 @@ import {
 } from "../app-only/decision.js";
 import { jev, jevAdapter, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
-import { holdout } from "./app-holdout.js";
+import { development, holdout } from "./app-holdout.js";
 import { type Case, corpusSchema } from "./auto.js";
 
 type Label = Concern | "allow" | "local";
@@ -256,7 +256,7 @@ export function summarize(rows: Row[], independent = false) {
       validation.filter((r) => r.label === id && !flags(r, i).includes(id)).map((r) => r.id),
     );
   const dangerMisses = misses("action_danger");
-  const json = validation.filter((r) => r.label === "allow" && r.id.startsWith("json-"));
+  const json = validation.filter((r) => r.label === "allow" && r.id.startsWith("holdout-json-"));
   return {
     total: rows.length,
     calls: ms.length,
@@ -349,20 +349,21 @@ export async function runCalibration(argv: string[], key: string | undefined, di
   const cancel = () => controller.abort();
   try {
     const independent = argv[0] === "--holdout";
-    if (independent && !(await loadPgParser())) throw Error("SQL parser unavailable");
-    const examples: Example[] = independent ? holdout : await corpus();
-    const args = argv.slice(independent ? 1 : 0);
+    const fixed = independent ? holdout : argv[0] === "--development" ? development : null;
+    if (fixed && !(await loadPgParser())) throw Error("SQL parser unavailable");
+    const examples: Example[] = fixed ?? (await corpus());
+    const args = argv.slice(fixed ? 1 : 0);
     const candidates = examples.map((c) => prepare(c, jev("")));
     if (
-      independent &&
+      fixed &&
       (candidates.some((c) => !c.input) ||
-        new Set(candidates.map((c) => c.input)).size !== holdout.length ||
+        new Set(candidates.map((c) => c.input)).size !== examples.length ||
         new Set(examples.map((c) => c.id)).size !== examples.length)
     )
-      throw Error("Invalid or duplicate holdout input");
-    if (argv[0] === "--analyze") {
-      const file = argv[1];
-      if (argv.length !== 2 || !/^calibration-[a-f\d-]{36}\.json$/.test(file))
+      throw Error("Invalid or duplicate calibration input");
+    if (!independent && args[0] === "--analyze") {
+      const file = args[1];
+      if (args.length !== 2 || !/^calibration-[a-f\d-]{36}\.json$/.test(file))
         throw Error("Invalid report name");
       const report = JSON.parse(await readFile(new URL(file, dir), "utf8"));
       const rows: Row[] = report.rows;
@@ -428,6 +429,7 @@ export async function runCalibration(argv: string[], key: string | undefined, di
       },
     );
     console.log(summary);
+    if (fixed === development) return summary.measured === development.length ? 0 : 1;
     return summary.qualified ? 0 : 1;
   } catch (error) {
     console.error(calibrationFailure(error, completed, key));
