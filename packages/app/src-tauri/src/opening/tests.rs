@@ -1,7 +1,29 @@
 use super::*;
 use crate::{connection::Fields, profiles::Step};
 use std::fs;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::symlink;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+fn fixture_port() -> u16 {
+    // Both vacancy checks need the port unbound until the child starts.
+    // Give parallel fixtures distinct ports below macOS's ephemeral range.
+    static NEXT: LazyLock<AtomicU16> =
+        LazyLock::new(|| AtomicU16::new(20_000 + (Uuid::new_v4().as_u128() % 20_000) as u16));
+    loop {
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert!(port < 49_152, "no free fixture port");
+        match vacant((Ipv4Addr::LOCALHOST, port).into()) {
+            Err(Failure::Taken) => continue,
+            Err(e) => panic!("{e:?}"),
+            Ok(()) => (),
+        }
+        if vacant((Ipv6Addr::LOCALHOST, port).into()) != Err(Failure::Taken) {
+            return port;
+        }
+    }
+}
 
 pub(crate) fn fixture() -> (PathBuf, Connection) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -21,11 +43,7 @@ pub(crate) fn fixture() -> (PathBuf, Connection) {
         "alias fixture='\"$HOME/helper\" --ignored --exact opening::tests::helper --nocapture'\n",
     )
     .unwrap();
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = fixture_port();
     fs::write(home.join("port"), port.to_string()).unwrap();
     let conn = Connection {
         pinned: false,
@@ -177,14 +195,23 @@ fn shell_contract_preserves_a_leading_sign_and_does_not_inherit_startup_state() 
 #[test]
 fn an_exited_leader_does_not_leave_its_listener_behind() {
     let (root, conn) = fixture();
+    let addr = format!("127.0.0.1:{}", conn.fields.port);
     let list = setup(&[(
-        r#"FIXTURE_KIND=route fixture & while [[ ! -s "$HOME/route" ]]; do sleep 0.02; done; exit 0"#,
+        r#"FIXTURE_KIND=route fixture & while [[ ! -e "$HOME/exit" ]]; do sleep 0.02; done; exit 0"#,
         true,
     )]);
     let attempt = Attempt::start(root.clone(), list, conn, |_| Ok("fixture".into()));
+    let home = root.join("fixture home");
+    wait(|| {
+        if let Stage::Failed(failure) = stage(&attempt) {
+            panic!("opening failed before the listener was ready ({failure:?})");
+        }
+        fs::read_to_string(home.join("route")).is_ok_and(|route| route == addr)
+    });
+    assert!(TcpStream::connect(&addr).is_ok());
+    fs::write(home.join("exit"), "").unwrap();
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
-    let addr = fs::read_to_string(root.join("fixture home/route")).unwrap();
     drop(attempt);
     wait(|| TcpStream::connect(&addr).is_err());
 }
