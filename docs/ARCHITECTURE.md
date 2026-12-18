@@ -33,8 +33,7 @@ when it exits. The Beekeeper plugin pairs by code.
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
-are disabled. On first launch it shows Add connection. Closing the sheet opens
-the empty queue. The native shell handles profile changes and connection tests.
+are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The profile stores a display color and capitalizes the first letter of the saved name without changing database identifiers. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
 Test uses a disposable libpq process and returns the verified role when requested.

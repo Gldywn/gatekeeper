@@ -67,6 +67,42 @@ fn no_test(_: Connection) -> Result<String, ()> {
 }
 
 #[test]
+fn capitalize_before_uniqueness_and_keep_color_out_of_the_destination() {
+    let mut store = store();
+    let mut request = draft();
+    request["fields"]["name"] = json!("équipe EU");
+    request["color"] = json!("Sky");
+    let first = store.handle(&request, no_test).unwrap();
+    let prior = &first["profiles"][0];
+    assert_eq!(prior["name"], "Équipe EU");
+    assert_eq!(prior["database"], "ledger");
+    assert_eq!(prior["settings"]["color"], "Sky");
+    request["fields"]["name"] = json!("Équipe EU");
+    assert!(store.prepare(&request).is_err());
+    request["editId"] = prior["editId"].clone();
+    request["color"] = json!("Blue");
+    assert!(store.prepare(&request).is_err());
+    request["color"] = json!("Honey");
+    let next = store.handle(&request, no_test).unwrap();
+    let next = &next["profiles"][0];
+    assert_eq!(prior["destinationRevision"], next["destinationRevision"]);
+    assert_eq!(next["settings"]["color"], "Honey");
+    let mut settings = next["settings"].clone();
+    settings["color"] = json!("Rose");
+    let updated = store
+        .handle(
+            &json!({"action":"settings","editId":next["editId"],"settings":settings}),
+            no_test,
+        )
+        .unwrap();
+    assert_eq!(updated["profiles"][0]["settings"]["color"], "Rose");
+    assert_eq!(
+        updated["profiles"][0]["destinationRevision"],
+        prior["destinationRevision"]
+    );
+}
+
+#[test]
 fn certificate_identity_is_bound_to_the_password_and_revision() {
     let mut store = store();
     let mut request = draft();

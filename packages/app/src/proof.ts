@@ -697,21 +697,11 @@ export async function prove() {
     await invoke("shell", { action }).catch(() => fail("snapshot"));
   }
   await snapshot("capture02");
-  document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
   if (
-    !document.querySelector("#listQueue") ||
-    document.querySelector(".agent-link, .cell") ||
-    document.activeElement !== document.querySelector(".add button")
+    document.querySelector(".sheet .close, #listQueue") ||
+    !document.querySelector(".sheet .btn:enabled")
   )
     throw Error("empty installation");
-  document.querySelector<HTMLButtonElement>(".add button")!.blur();
-  await snapshot("captureEmpty");
-  document.querySelector<HTMLButtonElement>(".add button")!.click();
-  if (
-    !document.querySelector(".sheet .btn:enabled") ||
-    document.activeElement !== document.querySelector(".sheet .plain")
-  )
-    throw Error("reopen");
   const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     document.querySelector<T>(selector)!;
   const set = (key: string, value: string) => {
@@ -738,7 +728,7 @@ export async function prove() {
   if (document.body.innerHTML.includes(canary)) return fail("snapshot");
   await snapshot("capture36");
   get(".cancel").click();
-  get(".add button").click();
+  if (get(".sheet .close")) return fail("snapshot");
   get(".sheet .btn").click();
   set("url", `postgres://analyst:${canary}@db.example.com/ledger`);
   await click(".import", ".saved");
@@ -769,10 +759,14 @@ export async function prove() {
     if (!!get(".testresult dd") !== role) return fail("snapshot");
     await snapshot(`capture${id}`);
   }
-  set("name", "Accounts");
+  set("name", "accounts");
+  get(".tone-selector").click();
+  get('#palette [data-color="Sky"]').click();
   set("role", "report_reader");
   get(".switch").click();
   await click(".btn", ".cell");
+  if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
+    return fail("snapshot");
   const id = get(".cell").dataset.profile;
   get(".cell .plain").click();
   set("name", "Billing");

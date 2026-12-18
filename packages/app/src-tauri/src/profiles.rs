@@ -74,9 +74,22 @@ struct Preference {
     extra: BTreeMap<String, Value>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+enum Color {
+    #[default]
+    Graphite,
+    Honey,
+    Rose,
+    Mint,
+    Sky,
+    Iris,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
+    #[serde(default)]
+    color: Color,
     schema_access: bool,
     pii_flagging: bool,
     client_flagging: bool,
@@ -88,6 +101,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            color: Color::default(),
             schema_access: false,
             pii_flagging: true,
             client_flagging: true,
@@ -192,6 +206,8 @@ impl Vault {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Draft {
     fields: Fields,
+    #[serde(default)]
+    color: Color,
     edit_id: Option<Uuid>,
     token: Option<Uuid>,
     password: Option<String>,
@@ -554,7 +570,8 @@ impl Profiles {
         native: Option<Option<Setup>>,
     ) -> Result<Response, ()> {
         let Draft {
-            fields,
+            mut fields,
+            color,
             edit_id,
             token,
             password,
@@ -562,6 +579,11 @@ impl Profiles {
             read_only,
             confirmed,
         } = draft;
+        if !test {
+            let mut chars = fields.name.trim().chars();
+            let first = chars.next().ok_or(())?;
+            fields.name = format!("{}{}", first.to_uppercase(), chars.as_str());
+        }
         if !fields.valid()
             || ca.as_ref().is_some_and(|cert| {
                 cert.pem.is_empty()
@@ -623,12 +645,11 @@ impl Profiles {
         if test {
             return Ok(Response::Probe(conn));
         }
-        if conn.fields.name.trim().is_empty()
-            || self
-                .directory
-                .profiles
-                .iter()
-                .any(|(key, p)| *key != id && p.connection.fields.name == conn.fields.name)
+        if self
+            .directory
+            .profiles
+            .iter()
+            .any(|(key, p)| *key != id && p.connection.fields.name == conn.fields.name)
         {
             return Err(());
         }
@@ -651,11 +672,15 @@ impl Profiles {
             if previous.is_none_or(|p| p.destination_revision != revision) {
                 pref.settings = Settings::default();
             }
+            pref.settings.color = color;
         } else {
             next.preferences.push(Preference {
                 id,
                 read_only,
-                settings: Settings::default(),
+                settings: Settings {
+                    color,
+                    ..Settings::default()
+                },
                 extra: BTreeMap::new(),
             });
         }

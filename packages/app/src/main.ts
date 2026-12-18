@@ -3,6 +3,7 @@ import "../../plugin/src/style.css";
 import "./style.css";
 import "./profile.css";
 import "./agents.css";
+import "./appearance.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
@@ -92,6 +93,7 @@ function mount(version: string, profiles: Profile[]) {
   }
   setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
+    if (!profiles.length) return showConnection(focus);
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
     const panel = main.querySelector<HTMLElement>(".gk")!;
@@ -137,7 +139,7 @@ function mount(version: string, profiles: Profile[]) {
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
   function showSettings(tab = "settings") {
-    if (document.querySelector("dialog[open], [inert], .flow, .profile")) return;
+    if (document.querySelector("dialog[open], [inert], .flow:not(.engine-list), .profile")) return;
     const current = profiles.find((p) => p.profileId === selected);
     title.querySelector(".setup-link")?.remove();
     active?.destroy();
@@ -176,7 +178,8 @@ function mount(version: string, profiles: Profile[]) {
     const close = main.querySelector("button")!;
     close.onclick = (event) => showQueue(event.detail === 0);
     main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
-    if (focus) close.focus();
+    if (!profiles.length) close.remove();
+    if (focus) main.querySelector("button")?.focus();
   }
   if (profiles.length) showQueue(false);
   else showConnection();
@@ -239,8 +242,8 @@ function mount(version: string, profiles: Profile[]) {
     if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
     if (prefs) return prefs.click();
-    if (main.querySelector(".flow"))
-      return main.querySelector<HTMLButtonElement>(".close")!.click();
+    if (main.querySelector(".flow:not(.profile)"))
+      return main.querySelector<HTMLButtonElement>(".close")?.click();
     if (main.querySelector(".profile"))
       return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();
