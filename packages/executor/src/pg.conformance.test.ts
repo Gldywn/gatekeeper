@@ -89,9 +89,14 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         try {
           await setup.query(`CREATE SCHEMA ${schema};
             CREATE VIEW ${schema}.visible AS SELECT id FROM public.users WHERE phone IS NOT NULL;
+            CREATE VIEW ${schema}.people AS SELECT u AS person FROM public.users u;
             CREATE TABLE ${schema}.parent (id int) PARTITION BY LIST (id);
             CREATE TABLE ${schema}.child PARTITION OF ${schema}.parent DEFAULT;`);
           expect(await auto(`SELECT id FROM ${schema}.visible`)).toMatchObject({
+            ...held,
+            permissions: { hits: [{ table: "users", column: "phone" }] },
+          });
+          expect(await auto(`SELECT person FROM ${schema}.people`)).toMatchObject({
             ...held,
             permissions: { hits: [{ table: "users", column: "phone" }] },
           });

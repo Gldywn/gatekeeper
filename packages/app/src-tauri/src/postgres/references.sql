@@ -37,7 +37,9 @@ WITH RECURSIVE sources AS (
     SELECT d.refobjid,a.attname::text,0 FROM pg_rewrite w
     JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid
       AND d.refclassid='pg_class'::regclass AND d.refobjid<>w.ev_class
-    LEFT JOIN pg_attribute a ON a.attrelid=d.refobjid AND a.attnum=d.refobjsubid AND NOT a.attisdropped
+    -- Dependency zero can mean a composite row. Any column may be read.
+    LEFT JOIN pg_attribute a ON a.attrelid=d.refobjid AND a.attnum>0 AND NOT a.attisdropped
+      AND (d.refobjsubid=0 OR a.attnum=d.refobjsubid)
     WHERE w.ev_class=t.oid AND w.ev_type='1'
   ) link
 ), targets AS (
