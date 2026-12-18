@@ -114,7 +114,10 @@ export function postgresPermissions(sql: string) {
   const fields: { name?: string; qualifier?: string; schema?: string; using?: boolean }[] = [];
   let unresolved = false;
   let selects = 0;
+  let read = false;
   const refs = postgresRoutines(sql, (key, value) => {
+    if (!key && node(value.SelectStmt))
+      read = !value.SelectStmt.intoClause && !value.SelectStmt.lockingClause;
     // Set operations contain unwrapped SELECTs in larg and rarg.
     if (key === "SelectStmt" && (++selects > 1 || value.larg || value.rarg)) unresolved = true;
     if (
@@ -150,7 +153,7 @@ export function postgresPermissions(sql: string) {
       for (const field of value.usingClause) fields.push({ name: field.String.sval, using: true });
   });
   if (!refs || sources.length > 16 || fields.length > 256) return null;
-  return { sources, fields, unresolved };
+  return { sources, fields, unresolved, read };
 }
 
 // Node tags in the raw tree. Unrecognised nodes can hide a call (for

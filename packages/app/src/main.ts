@@ -253,9 +253,7 @@ function mount(version: string, profiles: Profile[]) {
     }
     if (
       event.key !== "Escape" ||
-      document.querySelector(
-        "dialog[open], .memory-menu:popover-open, [inert]:not(.catalog.tables > .flowbody)",
-      )
+      document.querySelector("dialog[open], [inert]:not(.catalog.tables > .flowbody)")
     )
       return;
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");

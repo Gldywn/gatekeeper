@@ -296,11 +296,14 @@
   height: 15px;
   width: 15px;
 }
-body:has(.memory-menu:popover-open) .feedback.inline > button {
+body:has(.memory-menu[open]) .feedback.inline > button {
   background-color: #ffbf5517;
   box-shadow: inset 0 0 0 1px #ffcd7280;
 }
 
+.memory-menu::backdrop {
+  background: transparent;
+}
 .memory-menu {
   overflow-y: auto;
   max-width: calc(100vw - 16px);

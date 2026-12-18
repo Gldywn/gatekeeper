@@ -118,31 +118,45 @@ const badge = (p: Proposal) =>
     ? `<span class="toolmark remember">${historyIcon}</span>`
     : `<span class="toolmark agent">${agentBadge(p.harness)}</span>`;
 
-export function flyout(anchor: HTMLButtonElement, title: string, content: string) {
-  const panel = document.createElement("div");
+export function flyout(
+  anchor: HTMLButtonElement,
+  title: string,
+  content: string,
+  onOpen?: () => void,
+) {
+  const panel = document.createElement("dialog");
   panel.className = "memory-menu";
-  panel.popover = "auto";
-  panel.role = "dialog";
   panel.setAttribute("aria-label", title);
   panel.innerHTML = content;
   anchor.after(panel);
-  anchor.popoverTargetElement = panel;
   anchor.setAttribute("aria-haspopup", "dialog");
+  anchor.setAttribute("aria-expanded", "false");
   function position() {
     const box = anchor.getBoundingClientRect();
-    const below = anchor.matches(".reject-more") ? innerHeight - box.bottom > 110 : box.top < 245;
-    panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, anchor.matches(".reject-more") ? anchor.previousElementSibling!.getBoundingClientRect().left : box.right - 282))}px`;
+    const reject = anchor.matches(".reject-more");
+    const below = reject ? innerHeight - box.bottom > 110 : box.top < 245;
+    const left = reject
+      ? anchor.previousElementSibling!.getBoundingClientRect().left
+      : box.right - 282;
+    panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, left))}px`;
     panel.style.top = below ? `${box.bottom + 7}px` : "auto";
     panel.style.bottom = below ? "auto" : `${innerHeight - box.top + 7}px`;
     panel.style.maxHeight = `${(below ? innerHeight - box.bottom : box.top) - 18}px`;
   }
-  panel.addEventListener("beforetoggle", position);
-  panel.addEventListener("toggle", () => {
-    if (panel.matches(":popover-open")) {
-      window.addEventListener("resize", position);
-      panel.querySelector("button")?.focus({ preventScroll: true });
-    } else window.removeEventListener("resize", position);
-  });
+  anchor.onclick = () => {
+    position();
+    anchor.setAttribute("aria-expanded", "true");
+    panel.showModal();
+    window.addEventListener("resize", position);
+    onOpen?.();
+  };
+  panel.onclick = (event) => {
+    if (event.target === panel) panel.close();
+  };
+  panel.onclose = () => {
+    anchor.setAttribute("aria-expanded", "false");
+    window.removeEventListener("resize", position);
+  };
   return panel;
 }
 function groups(p: Proposal) {
@@ -272,7 +286,7 @@ export function permissionSettings(
       panel.classList.add("reject-menu");
       panel.querySelectorAll("button").forEach((button, i) => {
         button.onclick = () => {
-          panel.hidePopover();
+          panel.close();
           reject(i === 1);
         };
       });

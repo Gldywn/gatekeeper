@@ -97,7 +97,9 @@ immediately. Accept applies the displayed batch together, provided the
 grant, destination, settings revision and named targets are still current.
 Reject discards it. Removing access drops outstanding proposals for that grant.
 Older app versions without Permissions ignore the settings. Keep Auto
-mode off if you return to such a version.
+mode off if you return to such a version. Edits in a version without
+Remember mode do not reset its counts. After returning to this version,
+reject any outdated recommendations. Acceptance rechecks the setting.
 
 ## Remember mode
 
@@ -106,6 +108,9 @@ Undo restores the previous value, including a setting inherited from the
 table. The original findings stay on the card. The read still needs a decision.
 
 Gatekeeper counts separate requests on each saved destination and column.
+Only a resolved read can offer corrections or contribute to a count. Only
+columns available in Permissions can appear here. A view can still require
+approval because of a mark on a base table you cannot open directly.
 Three manual approvals after the driver held Auto mode on a data mark
 suggest turning off that mark for that column. Three manual rejections of
 reads touching an unmarked column suggest Always ask. A correction excludes

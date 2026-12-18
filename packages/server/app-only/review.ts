@@ -237,7 +237,7 @@ export function decideReview(
       action.observation &&
       policy?.permissionHold === leaseId &&
       policy.approval?.source === "automatic" &&
-      policy.approval.decision?.permissionRevision === action.observation.revision
+      policy.approval.decision?.permissionRevision === action.observation.heldRevision
     )
       learn(ctx, row.connection!, id, "approve", action.observation);
     ctx.db

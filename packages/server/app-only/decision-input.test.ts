@@ -95,7 +95,13 @@ it("keeps qualified and unqualified references in every clause and flags extra s
       { name: "cost", qualifier: "b" },
     ]),
     unresolved: false,
+    read: true,
   });
+  expect(postgresPermissions("DELETE FROM t WHERE id = 1")).toMatchObject({
+    read: false,
+    fields: [{ name: "id" }],
+  });
+  expect(postgresPermissions("INSERT INTO t SELECT id FROM u")?.read).toBe(false);
   expect(postgresPermissions("SELECT * FROM t JOIN u USING(id)")?.fields).toContainEqual({
     name: "id",
     using: true,

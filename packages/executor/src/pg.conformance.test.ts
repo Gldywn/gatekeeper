@@ -29,7 +29,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     const executor = native(target);
     const table = { schema: "public", table: "users", property: "always_ask", value: true };
     const phone = { ...table, column: "phone" };
-    const auto = (sql: string, marks: object[] = [phone]) => {
+    const auto = (sql: string, marks: object[] = [phone], runner = executor) => {
       const request = {
         attemptId: crypto.randomUUID(),
         access: "read" as const,
@@ -40,7 +40,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         maxBytes: 1000,
         permissionCheck: { plan: postgresPermissions(sql), marks },
       };
-      return executor.run(request);
+      return runner.run(request);
     };
     const held = { ok: false, dispatched: false, kind: "permissions" };
     try {
@@ -87,7 +87,38 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         permissions: { unresolved: true },
       });
       expect(await auto("SELECT tablename FROM pg_catalog.pg_tables")).toMatchObject(held);
+      expect
+        .soft(
+          await auto("SELECT relname FROM pg_catalog.pg_class", [
+            { ...table, schema: "pg_catalog", table: "pg_class", column: "relname" },
+          ]),
+        )
+        .toMatchObject({ ...held, permissions: { columns: [], unresolved: false } });
+      expect
+        .soft(
+          nativeStructure(target, {
+            plan: postgresPermissions("DELETE FROM users WHERE phone IS NOT NULL"),
+            marks: [phone],
+          }),
+        )
+        .toMatchObject({
+          permissions: { columns: [], hits: [{ column: "phone" }] },
+        });
       const schema = "permission_fixtures";
+      const limited = native(target, undefined, "permission_view_reader");
+      try {
+        expect
+          .soft(await auto(`SELECT id FROM ${schema}.visible`, [phone], limited))
+          .toMatchObject({
+            ...held,
+            permissions: {
+              hits: [{ table: "users", column: "phone" }],
+              columns: [{ schema, table: "visible", column: "id" }],
+            },
+          });
+      } finally {
+        await limited.close();
+      }
       for (const sql of [`SELECT id FROM ${schema}.visible`, `SELECT person FROM ${schema}.people`])
         expect(await auto(sql)).toMatchObject({
           ...held,

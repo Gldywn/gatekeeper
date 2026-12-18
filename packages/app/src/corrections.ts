@@ -16,7 +16,7 @@ const adjust =
   '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2 5.5h2.5m5 0H18M2 14.5h8.5m5 0H18"/><circle cx="7" cy="5.5" r="2.5"/><circle cx="13" cy="14.5" r="2.5"/></svg>';
 type Edit = Change & Column;
 const data = ["personal_data", "client_data"] as const;
-type Receipt = Edit & { prior: boolean };
+type Receipt = Edit & { prior: boolean; tableDefault: boolean };
 type State = { changes: Receipt[]; revision: string | null; busy: boolean; refresh?: () => void };
 const edits = new Map<string, State>();
 
@@ -28,6 +28,20 @@ export function undoValue(stack: Receipt[], edit: Receipt) {
   const same = stack.filter((c) => key(c, c.property) === key(edit, edit.property));
   const remaining = same.filter((c) => c !== edit);
   return remaining.at(-1)?.value ?? same[0].prior;
+}
+
+// An unrelated edit advances the connection revision too. Only retain Undo
+// while both the last edit and its inheritance baseline still match.
+export function currentReceipts(receipts: Receipt[], rules: Rules) {
+  const read = permissions(rules.marks);
+  const latest = new Map(receipts.map((c) => [key(c, c.property), c]));
+  return receipts.filter((c) => {
+    const target = key(c, c.property);
+    return (
+      read(c, c.property) === latest.get(target)!.value &&
+      read({ schema: c.schema, table: c.table }, c.property) === c.tableDefault
+    );
+  });
 }
 
 export function corrections(
@@ -59,6 +73,7 @@ export function corrections(
     button,
     "Column permissions",
     `<div class="memory-title">${keyIcon}Column permissions</div><p>Changes take effect immediately.</p><div class="choices"></div>`,
+    populate,
   );
   const choices = menu.querySelector<HTMLElement>(".choices")!;
   // SQL colouring uses names only. Never transfer an edit to a namesake in a join.
@@ -100,12 +115,16 @@ export function corrections(
   }
   async function save(change: Receipt, undo = false) {
     if (state.busy) return;
-    if (menu.matches(":popover-open")) menu.hidePopover();
+    if (menu.open) menu.close();
     error.hidden = true;
     state.busy = true;
     button.disabled = true;
-    const value = undo ? undoValue(state.changes, change) : change.value;
     try {
+      if (undo) {
+        reconcile(await invoke<Rules>({ kind: "rules", ...destination(profile) }));
+        if (!state.changes.includes(change)) return;
+      }
+      const value = undo ? undoValue(state.changes, change) : change.value;
       const last = [...state.changes]
         .reverse()
         .find((c) => key(c, c.property) === key(change, change.property));
@@ -143,17 +162,20 @@ export function corrections(
   }
   state.refresh = render;
   if (state.changes.length || state.busy) render();
-  menu.addEventListener("beforetoggle", (event) => {
-    if ((event as ToggleEvent).newState !== "open") return;
+  function reconcile(rules: Rules) {
+    if (state.revision !== rules.revision) {
+      state.changes = currentReceipts(state.changes, rules);
+      state.revision = rules.revision;
+    }
+  }
+  function populate() {
     choices.replaceChildren();
     void invoke<Rules>({ kind: "rules", ...destination(profile) })
       .then((rules) => {
-        if (!menu.matches(":popover-open")) return;
-        if (state.changes.length && state.revision !== rules.revision) {
-          state.changes = [];
-          render();
-        }
-        state.revision = rules.revision;
+        if (!menu.open || !menu.isConnected) return;
+        const before = state.changes.length;
+        reconcile(rules);
+        if (before !== state.changes.length) render();
         const read = permissions(rules.marks);
         const options: Receipt[] = [];
         choices.innerHTML = columns
@@ -164,7 +186,13 @@ export function corrections(
                 const original = state.changes.find(
                   (edit) => key(edit, edit.property) === key(c, property),
                 );
-                const change = { ...c, property, value, prior: original?.prior ?? !value };
+                const change = {
+                  ...c,
+                  property,
+                  value,
+                  prior: original?.prior ?? !value,
+                  tableDefault: read({ schema: c.schema, table: c.table }, property),
+                };
                 options.push(change);
                 const label = (value ? "Contains " : "Not ") + labels[property].toLowerCase();
                 return `<button aria-label="${label} (${escapeName(c.column)})">${symbol(change)}${label}</button>`;
@@ -181,10 +209,11 @@ export function corrections(
       .catch(() => {
         choices.textContent = "Unavailable";
       });
-  });
+  }
   return {
     busy: () => state.busy,
     release: () => {
+      if (menu.open) menu.close();
       state.refresh = undefined;
     },
   };

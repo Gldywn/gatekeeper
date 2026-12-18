@@ -21,6 +21,7 @@ const identifier = z
 export const observation = z
   .object({
     revision: z.string().uuid().nullable(),
+    heldRevision: z.string().uuid().nullable().optional(),
     columns: z
       .array(z.object({ schema: identifier, table: identifier, column: identifier }).strict())
       .max(32768),

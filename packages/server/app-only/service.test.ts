@@ -866,22 +866,45 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const table = { schema: "lab", table: "orders" };
     const column = { ...table, column: "status" };
     const mark = { ...table, property: "client_data", value: true };
-    const saved = await permission({ kind: "save", revision: null, changes: [mark] });
-    for (const held of [false, true, true, true]) {
+    const always = { ...column, column: "id" };
+    let saved = await permission({
+      kind: "save",
+      revision: null,
+      changes: [mark, { ...always, property: "always_ask", value: true }],
+    });
+    for (const scenario of ["no hold", "stale hold", "other lease", "first", "second", "third"]) {
       await submit(app.client);
       const automatic = await check();
       const { bound } = await act(automatic);
-      expect(await act({ ...bound, kind: "withdraw", permissionHold: held })).toEqual({});
+      expect(
+        await act({ ...bound, kind: "withdraw", permissionHold: scenario !== "no hold" }),
+      ).toEqual({});
+      if (scenario === "other lease")
+        app.ctx.db
+          .prepare(
+            "UPDATE requests SET policy_json=json_set(policy_json,'$.permissionHold',?) WHERE id=?",
+          )
+          .run(randomUUID(), automatic.requestId);
+      const heldRevision = scenario === "stale hold" ? randomUUID() : saved.revision;
+      if (scenario === "third") {
+        expect(await permission({ kind: "memory" })).toMatchObject([{ count: 2 }]);
+        saved = await permission({
+          kind: "save",
+          revision: saved.revision,
+          changes: [{ ...mark, table: "other" }],
+        });
+      }
       const approval = {
         ...automatic,
         source: "human",
         kind: "approve",
-        observation: { revision: saved.revision, columns: [column, column] },
+        observation: { revision: saved.revision, heldRevision, columns: [column, column, always] },
       };
       const human = await act(approval);
       expect(human.bound.source).toBe("human");
       expect(await act(approval)).toBeNull();
-      if (!held) expect(await permission({ kind: "memory" })).toEqual([]);
+      if (scenario !== "first" && scenario !== "second")
+        expect(await permission({ kind: "memory" })).toEqual([]);
     }
     const [item] = await app.send({ command: "permissions", input: { kind: "pending" } });
     expect(item).toMatchObject({
@@ -889,9 +912,36 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       changes: [{ ...mark, column: "status", value: false }],
     });
     expect(await permission({ kind: "get" })).toEqual(saved);
+    // Older builds can edit permissions without clearing this pending row.
+    const overwrite = app.ctx.db.prepare("UPDATE permissions SET marks=? WHERE revision=?");
+    for (const marks of [[], [mark, { ...column, property: "always_ask", value: true }]]) {
+      expect(overwrite.run(JSON.stringify(marks), saved.revision).changes).toBe(1);
+      expect(
+        await permission({ kind: "accept", id: item.id, revision: saved.revision }),
+      ).toBeNull();
+    }
+    overwrite.run(JSON.stringify(saved.marks), saved.revision);
     const accepted = await permission({ kind: "accept", id: item.id, revision: saved.revision });
-    expect(accepted.marks).toEqual([mark, ...item.changes]);
+    expect(accepted.marks).toEqual([...saved.marks, ...item.changes]);
     expect(await app.send({ command: "permissions", input: { kind: "pending" } })).toEqual([]);
+    await submit(app.client);
+    const corrected = await check();
+    const edited = await permission({
+      kind: "correct",
+      requestId: corrected.requestId,
+      leaseId: corrected.leaseId,
+      revision: accepted.revision,
+      changes: [{ ...column, property: "personal_data", value: true }],
+    });
+    expect(edited.marks).toContainEqual({ ...column, property: "personal_data", value: true });
+    expect(await act(corrected)).toBeNull();
+    expect(get(app.ctx, corrected.requestId)?.state).toBe("leased");
+    const manual = await act({ ...corrected, source: "human", kind: "approve" });
+    expect(manual.bound.source).toBe("human");
+    expect(await act({ ...manual.bound, source: "automatic", kind: "dispatch" })).toBeNull();
+    expect(await act({ ...manual.bound, kind: "dispatch" })).toMatchObject({
+      attemptId: manual.bound.attemptId,
+    });
     for (const change of ["disable", "model", "policy", "permissions", "grant"]) {
       await app.send(mode);
       await submit(app.client);
@@ -905,7 +955,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             input: {
               kind: "save",
               ...target,
-              revision: accepted.revision,
+              revision: edited.revision,
               changes: [{ schema: "lab", table: "orders", property: "always_ask", value: true }],
             },
           }),

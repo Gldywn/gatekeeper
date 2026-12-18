@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../server/app-only/marks";
-import { undoValue } from "./corrections";
+import { currentReceipts, undoValue } from "./corrections";
 import { tabs } from "./models";
 import { batch, countTables, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
@@ -78,10 +78,27 @@ it("adds confirmed marks to recorded sensitivity and separates unresolved reads"
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
 });
 it("keeps the direction and original setting for each receipt", () => {
-  const off = { ...phone, property: "personal_data" as const, value: false, prior: true };
-  const on = { ...phone, property: "client_data" as const, value: true, prior: false };
+  const off = {
+    ...phone,
+    property: "personal_data" as const,
+    value: false,
+    prior: true,
+    tableDefault: true,
+  };
+  const on = {
+    ...phone,
+    property: "client_data" as const,
+    value: true,
+    prior: false,
+    tableDefault: false,
+  };
   expect(undoValue([off, on], off)).toBe(true);
   expect(undoValue([off, on], on)).toBe(false);
+  const table = { schema: phone.schema, table: phone.table, property: off.property, value: true };
+  const rules = { revision: "next", marks: [table, off, on, { ...on, column: "email" }] };
+  expect(currentReceipts([off, on], rules)).toEqual([off, on]);
+  expect(currentReceipts([off, on], { ...rules, marks: [table, on] })).toEqual([on]);
+  expect(currentReceipts([off, on], { ...rules, marks: [on] })).toEqual([on]);
   const backOn = { ...off, value: true };
   expect(undoValue([off, backOn], off)).toBe(true);
   expect(undoValue([backOn], backOn)).toBe(true);

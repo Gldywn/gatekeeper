@@ -204,6 +204,7 @@ impl Host {
         state.reviews.refresh_permissions(
             profile,
             &next,
+            changes.as_array().ok_or(())?,
             correction.map(|(reference, _)| reference),
         );
         Ok(next)

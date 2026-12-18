@@ -1,5 +1,5 @@
 -- Resolve the original search path without planning the proposed statement.
-WITH RECURSIVE sources AS (
+, sources AS (
   SELECT row_number() OVER () AS source_id, q.*, r.oid, r.nspname, coalesce(q.alias,q.name) AS label
   FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text)
   LEFT JOIN LATERAL (
@@ -43,8 +43,11 @@ WITH RECURSIVE sources AS (
     WHERE w.ev_class=t.oid AND w.ev_type='1'
   ) link
 ), targets AS (
-  SELECT DISTINCT n.nspname AS schema,c.relname AS "table",t.col AS "column"
+  SELECT DISTINCT n.nspname AS schema,c.relname AS "table",t.col AS "column",
+    a.attnum IS NOT NULL AS editable
   FROM touched t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
+  LEFT JOIN readable r ON r.oid=c.oid
+  LEFT JOIN readable_columns a ON a.attrelid=r.oid AND a.attname::text=t.col
   LIMIT 32769
 )
 SELECT json_build_object(

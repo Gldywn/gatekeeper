@@ -165,7 +165,9 @@ For a correction the host verifies the review reference and column, then
 sends the request and lease IDs, revision and one column change. Only the
 driver can report a resolved permission hold on automatic withdrawal.
 A human decision may include an observation with the resolved columns and
-settings revision. The service counts it inside the decision transaction.
+settings revision. For an approval, include the original `heldRevision` and
+only the columns that were both resolved in the hold and unchanged since.
+The service counts it inside the decision transaction.
 The host pages local recommendations in groups of 128 by ID with `after`
 on `pending` and `memory`. Agent batches appear only on the first page.
 Use `mute` on rejection to suppress a recommendation. History actions
