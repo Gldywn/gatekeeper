@@ -534,15 +534,32 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await labeled();
     await call(app.client, propose, proposal);
     await app.answer("allow");
+    const first = { schema: "public", table: "contacts", property: "always_ask", value: true };
+    const second = { ...first, table: "orders" };
     const request = {
       target: billing.name,
       reason: "Ask before sharing contact details.",
-      changes: [{ schema: "public", table: "contacts", property: "always_ask", value: true }],
+      changes: [first, second],
     };
     const list = () => app.send({ command: "permissions", input: { kind: "pending" } });
     for (let i = 0; i < 2; i++) await call(app.client, "propose_targeted_permissions", request);
     const rows = await list();
     expect(rows).toHaveLength(1);
+    const save = (revision: string | null, value: boolean) =>
+      app.send({
+        command: "permissions",
+        input: {
+          kind: "save",
+          profileId: "a",
+          destinationRevision: "1",
+          revision,
+          changes: [{ ...first, value }],
+        },
+      });
+    const updated = await save(null, true);
+    await save(updated.revision, false);
+    await call(app.client, "propose_targeted_permissions", request);
+    expect(await list()).toMatchObject([{ id: rows[0].id, changes: [second] }]);
     await app.send({
       command: "permissions",
       input: { kind: "reject", id: rows[0].id, profileId: "a", destinationRevision: "1" },

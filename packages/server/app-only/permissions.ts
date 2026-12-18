@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import { queueTransaction, type StoreContext } from "../src/store/db.js";
@@ -93,12 +93,14 @@ export function proposePermissions(
       )
       .get(registration, target, target) as { generation: string; scope: string } | undefined;
     if (!grant) return "Database unavailable.";
-    const delta = differences(rules(ctx, grant.scope), changes);
-    const json = JSON.stringify(delta);
+    // The displayed differences can shrink when the person saves a setting.
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([reason, changes]))
+      .digest("hex");
     if (
       db
-        .prepare("SELECT 1 FROM permission_proposals WHERE generation=? AND reason=? AND changes=?")
-        .get(grant.generation, reason, json)
+        .prepare("SELECT 1 FROM permission_proposals WHERE generation=? AND fingerprint=?")
+        .get(grant.generation, fingerprint)
     )
       return { ok: true };
     if (
@@ -109,10 +111,11 @@ export function proposePermissions(
         .get(grant.generation) as number) >= 4
     )
       return "Too many pending proposals.";
+    const delta = differences(rules(ctx, grant.scope), changes);
     if (!delta.length) return { ok: true };
     db.prepare(
-      "INSERT INTO permission_proposals(id,generation,reason,changes) VALUES(?,?,?,?)",
-    ).run(randomUUID(), grant.generation, reason, json);
+      "INSERT INTO permission_proposals(id,generation,reason,changes,fingerprint) VALUES(?,?,?,?,?)",
+    ).run(randomUUID(), grant.generation, reason, JSON.stringify(delta), fingerprint);
     return { ok: true };
   });
 }

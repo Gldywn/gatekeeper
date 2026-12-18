@@ -51,7 +51,7 @@ export function migrateTargets({ db }: StoreContext) {
   );
   CREATE TABLE IF NOT EXISTS permission_proposals (
     id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
-    reason TEXT NOT NULL, changes TEXT NOT NULL
+    reason TEXT NOT NULL, changes TEXT NOT NULL, fingerprint TEXT
   );
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
@@ -80,6 +80,12 @@ export function migrateTargets({ db }: StoreContext) {
     JOIN requests r ON r.id = t.request_id
     WHERE (g.allowed AND r.connection = g.scope)
        OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('permission_proposals') WHERE name='fingerprint'")
+      .get()
+  )
+    db.exec("ALTER TABLE permission_proposals ADD COLUMN fingerprint TEXT");
 }
 
 const unavailable = { reason: "Database unavailable." };
