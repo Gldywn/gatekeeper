@@ -8,6 +8,7 @@ import {
 import { emptyListHtml } from "../../plugin/src/render/inbox";
 import type { ActivityEntry } from "../../plugin/src/types";
 import type { Profile } from "./profile";
+import { vignette } from "./queue";
 
 export type Entry = ActivityEntry & { sentCount: number | null; truncated: boolean };
 type Page = { page: Entry[]; more: boolean };
@@ -50,7 +51,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
       ? '<div class="act-tail-row act-tail-err" role="status">Unavailable</div>'
       : entries.length
         ? activityDaysHtml(entries, selected(), "postgresql")
-        : emptyListHtml("audit", profile.name);
+        : emptyListHtml("audit", profile.name, vignette);
     const tail = unavailable
       ? ""
       : failed
@@ -98,6 +99,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     paint,
     find: (id: string) => entries.find((e) => e.id === id),
     unavailable: () => unavailable,
+    empty: () => !unavailable && !entries.length,
     async refresh() {
       const result = await fetchPage().catch(() => null);
       unavailable = !result;

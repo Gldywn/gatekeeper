@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { assessment } from "./assessment";
 import { formatted, positional } from "./results";
-import { afterDecision, localReviews, nextWaiting, type Review, readable } from "./review";
+import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";
 
 const row = (id: string, changes: Partial<Review> = {}): Review => ({
   id,
@@ -42,7 +42,7 @@ it("follows a later arrival on success or decline, never on a failed or backgrou
   expect(afterDecision([], executing, "approved")).toBeUndefined();
 });
 
-it("uses the current profile's columns, estimates and detection options only", async () => {
+it("always flags personal and client columns independently of the load estimate", async () => {
   await loadPgParser();
   const relation = {
     name: "invoices",
@@ -53,31 +53,19 @@ it("uses the current profile's columns, estimates and detection options only", a
     rls: false,
     kind: null,
   };
-  const options = {
-    schemaAccess: false,
-    piiFlagging: true,
-    clientFlagging: false,
-    recentlyResolved: 20,
-  };
   const sql = "SELECT * FROM public.invoices";
-  const first = assessment(sql, [relation], options);
-  expect(first.schema).toMatchObject({ pii: ["email"], client: [] });
+  const first = assessment(sql, [relation]);
+  expect(first.schema).toMatchObject({ pii: ["email"], client: ["company"] });
   expect(first.loadResult.heavy).toBe(true);
-  const expression = assessment(
-    sql,
-    [{ ...relation, indexes: [{ columns: [null], unique: false }] }],
-    options,
-  );
+  const expression = assessment(sql, [
+    { ...relation, indexes: [{ columns: [null], unique: false }] },
+  ]);
   expect(expression.schema?.pii).toEqual(["email"]);
   expect(expression.loadResult.heavy).toBe(true);
-  const second = assessment(sql, [{ ...relation, rows: 2 }], {
-    ...options,
-    piiFlagging: false,
-    clientFlagging: true,
-  });
-  expect(second.schema).toMatchObject({ pii: [], client: ["company"] });
+  const second = assessment(sql, [{ ...relation, rows: 2 }]);
+  expect(second.schema).toMatchObject({ pii: ["email"], client: ["company"] });
   expect(second.loadResult.heavy).toBe(false);
-  expect(assessment(sql, null, options).schema?.complete).toBe(false);
+  expect(assessment(sql, null).schema?.complete).toBe(false);
 });
 
 it("keeps the active profile and revision separate", () => {
@@ -90,17 +78,18 @@ it("keeps the active profile and revision separate", () => {
   ).toEqual([a]);
 });
 
-it("only offers single unblocked reads", async () => {
+it("keeps the scroll check and leaves the read-only restriction to PostgreSQL", async () => {
   expect(await loadPgParser()).toBe(true);
-  expect(readable("SELECT 1")).toBe(true);
-  for (const sql of [
-    "SELECT (",
-    "SELECT 1; SELECT 1",
-    "DROP TABLE sample",
-    "UPDATE t SET i=0",
-    "SELECT 1\0",
-  ]) {
-    expect(readable(sql), sql).toBe(false);
+  for (const sql of ["SELECT 1", "SELECT (", "DELETE FROM sample", "UPDATE t SET i=0"]) {
+    const html = reviewCard({
+      ...row("a", { sql }),
+      state: "ready",
+      leaseId: "a",
+      leaseExpiresAt: 1,
+    });
+    expect(html).toContain("sql-frame");
+    expect(html).toContain("data-approve");
+    expect(html).not.toContain("mode is required");
   }
 });
 

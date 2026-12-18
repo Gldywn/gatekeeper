@@ -17,7 +17,7 @@ export function mountResultGrid(
   result: HistResult,
   maxHeight: number,
   // The result bar: Tabulator's pager mounts in `pager`, the position is written to `count`.
-  bar?: { pager: HTMLElement; count: HTMLElement },
+  bar?: { pager: HTMLElement; count: HTMLElement; separator?: string },
   labels?: string[],
 ): TabulatorFull {
   const names = resultColumns(result);
@@ -64,7 +64,10 @@ export function mountResultGrid(
       const from = total ? (page - 1) * size + 1 : 0;
       const to = Math.min(page * size, total);
       // A last page of one row reads "11 of 11", not "11–11 of 11".
-      const span = from === to ? formatCount(to) : `${formatCount(from)}–${formatCount(to)}`;
+      const span =
+        from === to
+          ? formatCount(to)
+          : `${formatCount(from)}${bar.separator ?? "–"}${formatCount(to)}`;
       bar.count.textContent = `${span} of ${formatCount(total)}`;
       // One page needs no page buttons; the size choice stays while a smaller size would page.
       bar.pager.toggleAttribute("data-single", total <= size);

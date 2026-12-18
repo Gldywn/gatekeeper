@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { classifyPg } from "../../plugin/src/sql/pg/classify.js";
 import { LEASE_MS } from "../src/config.js";
 import type { StoreContext } from "../src/store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "../src/store/requests.js";
+import type { ModelReviews } from "./models.js";
+import { postgresRoutines } from "./postgres-input.js";
 import { invalidate, profileScope } from "./queue.js";
 
 const lease = z
@@ -21,7 +23,11 @@ const binding = lease.omit({ attemptId: true }).extend({
   generation: z.string().uuid(),
   source: z.literal("human"),
 });
-const attempt = binding.extend({ attemptId: z.string(), access: z.literal("read") });
+const attempt = binding.extend({
+  source: z.enum(["human", "automatic"]),
+  attemptId: z.string(),
+  access: z.literal("read"),
+});
 const flags = z
   .object({
     sensitivity: z
@@ -43,13 +49,22 @@ const result = z
   })
   .strict();
 export const maintain = z
-  .object({ command: z.literal("maintain"), leases: z.array(lease).max(256) })
+  .object({
+    command: z.literal("maintain"),
+    leases: z.array(lease).max(256),
+    reviews: z.boolean().optional(),
+  })
   .strict();
 export const review = z
   .object({
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
       binding.extend({ kind: z.literal("approve"), flags: flags.optional() }),
+      binding.extend({ kind: z.literal("evaluate") }),
+      binding.extend({
+        kind: z.literal("auto"),
+        source: z.literal("automatic"),
+      }),
       binding.extend({ kind: z.literal("reject"), reason: z.string().max(2000).optional() }),
       attempt.extend({ kind: z.literal("dispatch") }),
       attempt.extend({ kind: z.literal("withdraw") }),
@@ -104,8 +119,8 @@ export function maintainLeases(
 export function decideReview(
   ctx: StoreContext,
   child: string,
-  parser: boolean,
   action: z.infer<typeof review>["action"],
+  models: ModelReviews,
 ) {
   const {
     requestId: id,
@@ -153,32 +168,50 @@ export function decideReview(
     row.leaseExpiresAt <= ctx.now()
   )
     throw Error();
-  if (action.kind === "approve" || action.kind === "reject") {
+  const automatic = () => {
+    const decision = models.automatic(leaseId, row.sql);
+    if (
+      !ctx.db
+        .prepare("SELECT 1 FROM auto_modes WHERE scope=? AND activation=? AND revision=?")
+        .get(row.connection, decision.activation, decision.revision)
+    )
+      throw Error();
+    return decision;
+  };
+  if (
+    action.kind === "approve" ||
+    action.kind === "reject" ||
+    action.kind === "auto" ||
+    action.kind === "evaluate"
+  ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
+    if (action.kind === "evaluate") return models.inspect(leaseId);
     if (action.kind === "reject") {
       resolve(ctx, id, leaseId, {
         status: "rejected",
         reason: action.reason,
         reasonTyped: !!action.reason,
-        declinedBy: source,
+        declinedBy: action.source,
       });
       return {};
     }
-    const verdict = parser && classifyPg(row.sql);
-    if (
-      !verdict ||
-      verdict.blocked ||
-      verdict.class !== "read" ||
-      row.leaseExpiresAt <= ctx.now() ||
-      row.expiresAt <= ctx.now()
-    )
-      throw Error();
-    const { kind: _, flags, ...bound } = action;
+    const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
+    const flags = action.kind === "approve" ? action.flags : undefined;
+    const bound = {
+      requestId: id,
+      leaseId,
+      sql,
+      registrationId,
+      generation,
+      profileId,
+      destinationRevision,
+      source,
+    };
     const { attemptId } = markExecuting(
       ctx,
       id,
       leaseId,
-      { source },
+      approval,
       flags?.sensitivity,
       flags?.heavy,
     );
@@ -187,7 +220,8 @@ export function decideReview(
         lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
       .run(fingerprint(attemptId), ctx.now() + LEASE_MS, id);
     return {
-      bound: { ...bound, attemptId, access: verdict.class },
+      bound: { ...bound, attemptId, access: "read" },
+      routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }
@@ -200,6 +234,14 @@ export function decideReview(
     throw Error();
   if (action.kind === "dispatch") {
     if (!live || handedOff || row.expiresAt <= ctx.now()) throw Error();
+    if (
+      source === "automatic" &&
+      !isDeepStrictEqual(
+        (row.policy as { approval?: { decision?: unknown } }).approval?.decision,
+        automatic(),
+      )
+    )
+      throw Error();
     ctx.db
       .prepare(
         "UPDATE requests SET policy_json=json_set(policy_json,'$.handedOff',json('true')) WHERE id=?",
@@ -210,6 +252,7 @@ export function decideReview(
   if (action.kind === "withdraw") {
     if (handedOff) throw Error();
     withdrawExecution(ctx, id, leaseId);
+    models.drop(leaseId);
     if (!live) invalidate(ctx, "withdraw");
     return {};
   }

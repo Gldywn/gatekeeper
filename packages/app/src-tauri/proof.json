@@ -1,5 +1,8 @@
 {
   "identifier": "dev.trygatekeeper.proof",
+  "bundle": {
+    "resources": { "proof-service.mjs": "proof-service.mjs" }
+  },
   "build": {
     "beforeBuildCommand": "pnpm run build --mode proof --outDir dist-proof",
     "frontendDist": "../dist-proof",

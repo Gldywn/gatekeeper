@@ -1,5 +1,5 @@
 import { escapeName } from "../../plugin/src/html";
-import { chevronDown, xCircleIcon } from "../../plugin/src/icons";
+import { chevronDown, terminalIcon, xCircleIcon } from "../../plugin/src/icons";
 import type { Directory, Profile } from "./profile";
 
 export type Route = {
@@ -181,7 +181,7 @@ export function commandRows({ choices, menu }: Rows) {
   return choices
     .map(
       (keep, i) => `<div class="command">
-    <span>${i + 1}</span><div class="terminal"><span>$</span><div data-control="line" data-index="${i}"></div></div>
+    <span>${i + 1}</span><div class="terminal">${terminalIcon}<div data-control="line" data-index="${i}"></div></div>
     <button type="button" class="choice" data-control="choice" data-index="${i}" aria-label="Command behavior">${keep ? "Keep running" : "Wait until it finishes"}${chevronDown}</button>
     <button type="button" class="plain more" data-control="menu" data-index="${i}" aria-label="Command actions" aria-expanded="${menu === i}">•••</button>
     ${menu === i ? `<div class="command-menu">${i ? button("up", i, "Move up", "↑") : ""}${i + 1 < choices.length ? button("down", i, "Move down", "↓") : ""}${button("remove", i, "Remove", "−")}</div>` : ""}
@@ -229,7 +229,9 @@ export function opening(parent: HTMLElement, route: Route, address: Address, edi
   if (!bar) {
     bar = document.createElement("section");
     bar.className = "context opening";
-    parent.prepend(bar);
+    const header = parent.querySelector(".bar");
+    if (header) header.after(bar);
+    else parent.prepend(bar);
   }
   bar.dataset.attempt = attempt;
   bar.dataset.state = state;

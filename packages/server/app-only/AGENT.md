@@ -6,6 +6,6 @@ A request can stay pending while Gatekeeper opens its connection. Keep waiting. 
 
 1. Call `set_session_label` with a short description of the task. Leave out personal data, secrets and connection details.
 2. Use the exact saved database name as `target`. If you don't know it, ask. Any targeted call may ask the user for access. You can start with the query. Use `get_targeted_connection_info` to check the engine, database and default schema. Use `get_targeted_schema` for structure when Schema access is on.
-3. Propose one PostgreSQL read with `submit_targeted_query`. Give the user a short reason in `intent`. The user reviews each statement. Never use your own database credentials.
+3. Propose one read with `submit_targeted_query`. Give the user a short reason in `intent`. Auto mode may run eligible reads immediately. Other reads wait for the user. Never ask for Auto mode or a model key, and never treat your intent as approval. Never use your own database credentials.
 4. Keep the returned `requestId`. While the request is pending, leased or executing, wait with `poll_results` or `get_query_result` using `wait_ms` up to 25000. Use `request_id` for a single ticket. A wait ending is not a decision. Read ordered fields and array cells by position. A missing row count means the total is unknown.
 5. On denial or connection loss, stop and tell the user. Never switch tools, servers or targets to get around a refusal. If a submission or execution is uncertain, never resubmit it. Ask the user to check the Audit Trail and the database.

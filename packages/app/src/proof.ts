@@ -198,7 +198,7 @@ async function proveRead(mode: unknown) {
       if ((await press("launches")) !== "6") throw Error();
       return await invoke("captureSample", "finish");
     }
-    if (mode === "life" || mode === "desktop" || mode === "accept") {
+    if (mode === "life" || mode === "desktop" || mode === "accept" || mode === "model") {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -214,7 +214,7 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
-      if (mode === "accept") {
+      if (mode === "accept" || mode === "model") {
         check = "acceptance";
         const run = async (stage: string) => {
           const value = (await window.__TAURI__.core.invoke("shell", {
@@ -234,6 +234,77 @@ async function proveRead(mode: unknown) {
           if (button?.offsetWidth) button.click();
           await sleep(220);
         };
+        if (mode === "model") {
+          check = "settings";
+          await click(".gear:not([data-control])");
+          await click("[data-model]");
+          await click(".library [data-open]");
+          const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
+          secret.value = crypto.randomUUID();
+          secret.dispatchEvent(new Event("input"));
+          await click(".flow .test:enabled");
+          await wait('.model [role="status"]:not(:empty)');
+          await checkAgent('.model [role="status"]', "Connected");
+          await click(".model .test:enabled");
+          await click(".model .use:enabled");
+          await wait(".model .using");
+          const disclosure = (await wait(".model .privacy")).textContent;
+          await click(".model .edit");
+          const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
+          for (const input of inputs) {
+            input.value = "50";
+            input.dispatchEvent(new Event("input"));
+          }
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
+          await click(".model .close");
+          await click(".gear:not([data-control])");
+          await snap("25", '[data-setting="automatic"]:enabled');
+          const consent = (await wait("[data-recipient]")).textContent;
+          if (
+            !consent ||
+            !(await wait(".preferences")).textContent?.includes(
+              "return their results to your agents.",
+            )
+          )
+            throw Error();
+          await click('[data-setting="automatic"]');
+          await snap("26", agree);
+          const message = (await wait(".confirm-change")).textContent;
+          if (
+            !message?.includes("return their results to your agents.") ||
+            !message.includes("Write and Destructive always need your approval.") ||
+            !disclosure ||
+            !message.includes(disclosure)
+          )
+            throw Error();
+          await click(agree);
+          await wait(".cell .auto");
+          await click(".preferences [data-close]");
+          check = "acceptance";
+          const [read, held] = await run("auto");
+          await wait(`#listQueue .done${row(read)}`);
+          await click(`#listQueue .pend${row(held)}`);
+          await snap("24", ".cs-auto:not(:empty)");
+          await run("delivered");
+          await click(".gear:not([data-control])");
+          await click("[data-model]");
+          await click(".library [data-open]");
+          await snap("Model", ".model .replace");
+          if (document.querySelector<HTMLElement>('.flow [role="alert"]')?.offsetHeight)
+            throw Error();
+          await click(".model .edit");
+          await click(".model .reset");
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
+          await click(".model .close");
+          await wait(".cell");
+          if (((await invoke("accesses")) as { automatic: string[] }).automatic.length)
+            throw Error();
+          return await invoke("captureSample", "finish");
+        }
         const [one, two, three] = await run("start");
         await snap("Three", "#listQueue .pend + .pend + .pend");
         await checkAgent(`#listQueue ${row(one)} .ix-who`, "Codex CLI");
@@ -323,7 +394,7 @@ async function proveRead(mode: unknown) {
         check = "about";
         await invoke("captureSample", "about");
         await snap("57", "dialog.about");
-        await click(".licenses");
+        await click("button.licenses");
         await snap("Licenses", "dialog pre:not([hidden])");
         await click(".dismiss");
         check = "quit";
@@ -348,7 +419,7 @@ async function proveRead(mode: unknown) {
       await snap("48", "dialog[open] button:only-child");
       if (!document.querySelector("dialog h2")?.textContent?.includes("Billing")) throw Error();
       await click(agree);
-      await click("main:not([inert]) .done");
+      await click("main:not([inert]) .servicebox .close");
       await wait(".ix-row.done");
       await invoke("captureSample", "verify");
       settings();
@@ -481,13 +552,15 @@ async function proveRead(mode: unknown) {
       throw Error();
     retry.value = "Test the connection";
     retry.setSelectionRange(2, 5);
-    for (const checked of [false, true]) {
+    for (const checked of [true, false]) {
       await focus();
       const gear = await wait(".gear");
       gear.click();
-      const setting = '[data-setting="piiFlagging"]';
+      const setting = '[data-setting="schemaAccess"]';
       (await wait(setting)).click();
-      await wait(`${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`);
+      await wait(
+        `.preferences:not([inert]) ${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`,
+      );
       (await wait(".preferences [data-close]")).click();
       const restored = (await wait("[data-deny-input]")) as HTMLInputElement;
       if (
@@ -641,21 +714,11 @@ export async function prove() {
     await invoke("shell", { action }).catch(() => fail("snapshot"));
   }
   await snapshot("capture02");
-  document.querySelector<HTMLButtonElement>(".sheet .plain")!.click();
   if (
-    !document.querySelector("#listQueue") ||
-    document.querySelector(".agent-link, .cell") ||
-    document.activeElement !== document.querySelector(".add button")
+    document.querySelector(".sheet .close, #listQueue") ||
+    !document.querySelector(".sheet .btn:enabled")
   )
     throw Error("empty installation");
-  document.querySelector<HTMLButtonElement>(".add button")!.blur();
-  await snapshot("captureEmpty");
-  document.querySelector<HTMLButtonElement>(".add button")!.click();
-  if (
-    !document.querySelector(".sheet .btn:enabled") ||
-    document.activeElement !== document.querySelector(".sheet .plain")
-  )
-    throw Error("reopen");
   const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     document.querySelector<T>(selector)!;
   const set = (key: string, value: string) => {
@@ -682,7 +745,7 @@ export async function prove() {
   if (document.body.innerHTML.includes(canary)) return fail("snapshot");
   await snapshot("capture36");
   get(".cancel").click();
-  get(".add button").click();
+  if (get(".sheet .close")) return fail("snapshot");
   get(".sheet .btn").click();
   set("url", `postgres://analyst:${canary}@db.example.com/ledger`);
   await click(".import", ".saved");
@@ -713,10 +776,14 @@ export async function prove() {
     if (!!get(".testresult dd") !== role) return fail("snapshot");
     await snapshot(`capture${id}`);
   }
-  set("name", "Accounts");
+  set("name", "accounts");
+  get(".tone-selector").click();
+  get('#palette [data-color="Sky"]').click();
   set("role", "report_reader");
   get(".switch").click();
   await click(".btn", ".cell");
+  if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
+    return fail("snapshot");
   const id = get(".cell").dataset.profile;
   get(".cell .plain").click();
   set("name", "Billing");
@@ -823,7 +890,7 @@ export async function prove() {
   await click('[data-agent="0"]', ".access");
   if (document.querySelectorAll(".grantrow").length !== 2) return fail("snapshot");
   await snapshot("capture15");
-  await click(".done", "[data-agent]");
+  await click(".back", "[data-agent]");
   if (document.activeElement !== get('[data-agent="0"]')) return fail("focus");
   await click('[data-agent="0"]', ".access");
   await sample("close");

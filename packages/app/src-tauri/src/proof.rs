@@ -149,7 +149,12 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
         if body == &serde_json::json!({"action":"captureRead"}) {
-            return Ok("accept".into());
+            return Ok(if env::var_os("GATEKEEPER_TEST_MODEL").is_some() {
+                "model"
+            } else {
+                "accept"
+            }
+            .into());
         }
         if let Some(stage) = body["stage"].as_str()
             && body == &serde_json::json!({"action":"captureAcceptance","stage":stage})
@@ -248,7 +253,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "25" | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55"
         | "57" | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
         | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"
-        | "Cancelled"),
+        | "Cancelled" | "24" | "26" | "Model" | "Concerns"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))

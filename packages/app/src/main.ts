@@ -3,6 +3,7 @@ import "../../plugin/src/style.css";
 import "./style.css";
 import "./profile.css";
 import "./agents.css";
+import "./appearance.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
@@ -10,6 +11,7 @@ import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
 import { controls } from "./controls";
+import { models } from "./models";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
@@ -41,7 +43,13 @@ function mount(version: string, profiles: Profile[]) {
     active?.destroy();
     panel.classList.remove("show-preferences");
     active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
-    if (profile) preferences(panel, profile, () => active?.preferences());
+    if (profile)
+      preferences(
+        panel,
+        profile,
+        () => active?.preferences(),
+        () => showSettings("models"),
+      );
     void refresh().catch(() => {});
   }
   function renderPresence() {
@@ -64,6 +72,7 @@ function mount(version: string, profiles: Profile[]) {
           profiles.map((p) => ({
             ...p,
             connected: state.ready.includes(p.profileId),
+            auto: state.automatic?.includes(p.profileId),
             pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
           })),
           selected,
@@ -84,6 +93,7 @@ function mount(version: string, profiles: Profile[]) {
   }
   setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
+    if (!profiles.length) return showConnection(focus);
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
     const panel = main.querySelector<HTMLElement>(".gk")!;
@@ -129,7 +139,7 @@ function mount(version: string, profiles: Profile[]) {
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
   function showSettings(tab = "settings") {
-    if (document.querySelector("dialog[open], [inert], .flow, .profile")) return;
+    if (document.querySelector("dialog[open], [inert], .flow:not(.engine-list), .profile")) return;
     const current = profiles.find((p) => p.profileId === selected);
     title.querySelector(".setup-link")?.remove();
     active?.destroy();
@@ -140,11 +150,13 @@ function mount(version: string, profiles: Profile[]) {
       title.querySelector<HTMLElement>(".setup-link")?.focus();
     };
     const connect = () => (current ? setup(main, current, back) : showConnection(true));
-    const agents = () => accesses(main, profiles, connect, back, settings);
-    const settings = () => service(main, version, agents, back);
+    const agents = () => accesses(main, profiles, connect, back, settings, decision);
+    const settings = () => service(main, version, agents, back, decision);
+    const decision = () => void models(main, settings, agents, back);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
-    else service(main, version, agents, back, tab === "restart");
+    else if (tab === "models") decision();
+    else service(main, version, agents, back, decision, tab === "restart");
   }
   function edit(profile?: Profile) {
     active?.destroy();
@@ -166,7 +178,8 @@ function mount(version: string, profiles: Profile[]) {
     const close = main.querySelector("button")!;
     close.onclick = (event) => showQueue(event.detail === 0);
     main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
-    if (focus) close.focus();
+    if (!profiles.length) close.remove();
+    if (focus) main.querySelector("button")?.focus();
   }
   if (profiles.length) showQueue(false);
   else showConnection();
@@ -229,8 +242,8 @@ function mount(version: string, profiles: Profile[]) {
     if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
     if (prefs) return prefs.click();
-    if (main.querySelector(".flow"))
-      return main.querySelector<HTMLButtonElement>(".close")!.click();
+    if (main.querySelector(".flow:not(.profile)"))
+      return main.querySelector<HTMLButtonElement>(".back, .close")?.click();
     if (main.querySelector(".profile"))
       return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();

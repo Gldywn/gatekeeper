@@ -33,8 +33,7 @@ when it exits. The Beekeeper plugin pairs by code.
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
-are disabled. On first launch it shows Add connection. Closing the sheet opens
-the empty queue. The native shell handles profile changes and connection tests.
+are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The profile stores a display color and capitalizes the first letter of the saved name without changing database identifiers. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
 Test uses a disposable libpq process and returns the verified role when requested.
@@ -59,8 +58,9 @@ unsent work. Retry opens the connection without repeating any request.
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
 The focused local view sends a review reference and a decision. The service
-classifies its stored SQL with the PostgreSQL grammar and reserves a read
-only on a live grant. Rust checks the returned statement and attempt against
+reserves the original SQL only on a live grant. PostgreSQL enforces the
+read-only restriction. Auto mode also requires a complete model decision
+and a catalog check of calls in the execution session. Rust checks the returned statement and attempt against
 the claim. It authorizes dispatch under the same lock as profile changes,
 withdrawal and Stop. A child process runs one statement on a fresh connection.
 See [PostgreSQL reads in the Mac app](APP-READS.md) for what the database enforces

@@ -319,8 +319,19 @@ export function cardHtml(
   connReadOnly = false,
   confirmWrites = true,
 ): string {
-  const evaluating = card.state === "ready" && card.autoStatus === AUTO_EVALUATING;
   const gate = cardGateFor(card, databaseType, mode, connReadOnly, confirmWrites);
+  return renderCard(card, databaseType, denyDrafts, gate, confirmWrites);
+}
+
+export function renderCard(
+  card: Card,
+  databaseType: string,
+  denyDrafts: Map<string, string>,
+  gate: CardGate,
+  confirmWrites: boolean,
+  parts?: (items: string[]) => string,
+): string {
+  const evaluating = card.state === "ready" && card.autoStatus === AUTO_EVALUATING;
   const run = card.state === "executing" ? card.run : undefined;
   let bar: string;
   if (run) {
@@ -347,12 +358,13 @@ export function cardHtml(
   const sqlBlock = evaluating ? `<div class="sql-ring">${sql}</div>` : sql;
   const load = { id: card.id, result: card.loadResult };
   const matrix = accessMatrix(card.sql, databaseType, gate.cls, card.schema, load);
+  const meta = [escapeHtml(card.id), `Requested ${relAge(card.createdAt)}`];
   return `
       <div class="card ${cardClassFor(gate)}${run ? runClass(run) : ""}" data-card="${card.id}">
         <div class="top">
           ${riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
         </div>
-        <div class="meta">${escapeHtml(card.id)} &middot; Requested ${relAge(card.createdAt)}</div>
+        ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
         ${unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
         ${sqlBlock}

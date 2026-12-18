@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
+import { createServer as httpServer } from "node:http";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +23,10 @@ import { claimNext, get, markExecuting, resolve, submit } from "../src/store/req
 import { getSession, listSessions } from "../src/store/sessions.js";
 import { SERVER_IDENTITY } from "../src/version.js";
 import { operations as supported } from "./admin.js";
+import { concerns, policy } from "./decision.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
+import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
@@ -203,6 +206,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
@@ -455,6 +459,273 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
+    const app = await labeled();
+    const revision = randomUUID(),
+      activation = randomUUID(),
+      key = randomUUID();
+    const model = {
+      model: jevId,
+      key,
+      thresholds: Object.fromEntries(concerns.map((id) => [id, 0.2])),
+      policy,
+      revision,
+    };
+    const target = { profileId: "a", destinationRevision: "1" };
+    const mode = { command: "autoMode", ...target, activation, revision };
+    const sql = "SELECT status FROM lab.orders WHERE id=42 /* private */";
+    let score = 0.1,
+      status = 200;
+    const bodies: string[] = [];
+    const fake = httpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      bodies.push(body);
+      res.writeHead(status);
+      res.end(
+        JSON.stringify({
+          model: jevId,
+          answers: Object.fromEntries(concerns.map((id) => [id, { type: "noul", noul: score }])),
+        }),
+      );
+    });
+    fake.listen(0, "127.0.0.1");
+    await once(fake, "listening");
+    const { port } = fake.address() as AddressInfo;
+    cleanup.push(() => {
+      fake.closeAllConnections();
+      return new Promise<void>((resolve) => fake.close(() => resolve()));
+    });
+    const request = fetch;
+    vi.stubGlobal("fetch", (_: unknown, options: RequestInit) =>
+      request(`http://127.0.0.1:${port}/`, options),
+    );
+    const submit = (client: Client, text = sql) =>
+      call(client, propose, { ...proposal, sql: text, idempotency_key: randomUUID() });
+    const claim = () => app.send({ command: "claim", ...target, model });
+    const act = (action: object) => app.send({ command: "review", action });
+    await submit(app.client);
+    await app.answer("allow");
+    expect(await app.send(mode)).toEqual({});
+    expect((await claim()).automatic).toBeUndefined();
+    const next = await connect(app, app.accesses.register("relay").secret);
+    await next.client.callTool(label);
+    await submit(next.client);
+    expect(await claim()).toBeNull();
+    await app.answer("allow", (await app.grants()).find((g) => !g.allowed)!.generation);
+    const check = async (text = sql) => {
+      const { requestId, leaseId, generation, registrationId, automatic, planned } = await claim();
+      expect(automatic).toEqual({ revision, activation });
+      expect(planned).toBe(true);
+      const evaluation = {
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        ...target,
+        sql: text,
+        kind: "evaluate",
+        source: "human",
+      };
+      expect(await act({ ...evaluation, sql: `${text} ` })).toBeNull();
+      expect(await act(evaluation)).toEqual({ started: true, automatic: true });
+      expect(await act(evaluation)).toBeNull();
+      const leases = [{ requestId, leaseId, attemptId: null }];
+      await vi.waitFor(async () =>
+        expect(
+          (await app.send({ command: "maintain", leases, reviews: true })).reviews,
+        ).toHaveLength(1),
+      );
+      return {
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        ...target,
+        sql: text,
+        kind: "auto",
+        source: "automatic",
+      };
+    };
+    const first = await check();
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]).state).toEqual({
+      sql: "SELECT status FROM lab . orders WHERE id = $1",
+    });
+    expect(bodies[0]).not.toContain("Check invoices");
+    for (const change of [
+      { sql: `${sql} ` },
+      { registrationId: randomUUID() },
+      { generation: randomUUID() },
+      { destinationRevision: "2" },
+      { leaseId: "stale" },
+    ]) {
+      expect(await act({ ...first, ...change })).toBeNull();
+    }
+    const { bound } = await act(first);
+    const dispatch = { ...bound, kind: "dispatch" };
+    expect(await act({ ...dispatch, source: "human" })).toBeNull();
+    expect(await act(dispatch)).toMatchObject({ attemptId: bound.attemptId });
+    expect(await act(dispatch)).toBeNull();
+    expect(
+      await act({
+        ...bound,
+        kind: "resolve",
+        outcome: { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false },
+      }),
+    ).toEqual({});
+    expect(get(app.ctx, first.requestId)?.policy).toMatchObject({
+      approval: {
+        source: "automatic",
+        decision: {
+          model: jevId,
+          policy,
+          thresholds: model.thresholds,
+          sqlDigest: createHash("sha256").update(sql).digest("hex"),
+        },
+      },
+    });
+    expect(JSON.stringify(get(app.ctx, first.requestId)?.policy)).not.toContain(key);
+    for (const text of [
+      "DELETE FROM lab.orders",
+      "SELECT * FROM lab.orders",
+      "SELECT status FROM lab.orders FOR UPDATE",
+      "SELECT status FROM lab.orders",
+      "SELECT a.status FROM lab.orders a JOIN lab.orders b ON a.id=b.id",
+      "SELECT count(*) FROM lab.orders",
+    ]) {
+      await submit(app.client, text);
+      const approved = await act(await check(text));
+      expect(approved.bound).toMatchObject({ access: "read", sql: text });
+      expect(approved.routineCheck).toBeInstanceOf(Array);
+    }
+    const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
+    await submit(app.client, unknown);
+    expect((await act(await check(unknown))).bound.sql).toEqual(unknown);
+    expect(bodies).toHaveLength(8);
+    expect(bodies.at(-1)).toContain("Dupont");
+    const literal = "SELECT email FROM lab.orders WHERE status='a;b'";
+    await submit(app.client, literal);
+    expect((await act(await check(literal))).bound.sql).toEqual(literal);
+    expect(bodies.at(-1)).not.toContain("a;b");
+    score = 0.2;
+    await submit(app.client);
+    expect(await act(await check())).toBeNull();
+    score = 0.1;
+    status = 503;
+    await submit(app.client);
+    expect(await act(await check())).toBeNull();
+    status = 200;
+    for (const change of ["disable", "model", "policy", "grant"]) {
+      await app.send(mode);
+      await submit(app.client);
+      const action = await check();
+      const { bound } = await act(action);
+      if (change === "grant") await app.answer("withdraw", action.generation);
+      else if (change === "policy")
+        app.ctx.db
+          .prepare(
+            "UPDATE requests SET policy_json=json_set(policy_json,'$.approval.decision.policy','stale') WHERE id=?",
+          )
+          .run(action.requestId);
+      else if (change === "model") await app.send({ command: "model", input: { kind: "clear" } });
+      else await app.send({ ...mode, activation: null });
+      expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+      expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+      if (change !== "grant") expect(get(app.ctx, action.requestId)?.state).toBe("leased");
+    }
+  });
+
+  it("does not repeat a paid check after reattachment and cancels it on disconnect", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
+    const claim = async () => {
+      const row = await app.send({ command: "claim", ...target, model });
+      const { requestId, leaseId, generation, registrationId, sql } = row;
+      const reply = await app.send({
+        command: "review",
+        action: {
+          kind: "evaluate",
+          source: "human",
+          requestId,
+          leaseId,
+          generation,
+          registrationId,
+          sql,
+          ...target,
+        },
+      });
+      expect(reply).toEqual(row.planned ? { started: true, automatic: !!row.automatic } : null);
+      return row;
+    };
+    const sql = "SELECT status FROM lab.orders LIMIT 1";
+    const submit = () =>
+      call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+    const requests: AbortSignal[] = [];
+    const fake = httpServer(() => {});
+    fake.listen(0, "127.0.0.1");
+    await once(fake, "listening");
+    const { port } = fake.address() as AddressInfo;
+    cleanup.push(() => {
+      fake.closeAllConnections();
+      return new Promise<void>((resolve) => fake.close(() => resolve()));
+    });
+    const request = fetch;
+    vi.stubGlobal("fetch", (_: unknown, options: RequestInit) => {
+      requests.push(options.signal!);
+      return request(`http://127.0.0.1:${port}/`, options);
+    });
+    await app.send({ command: "autoMode", ...target, revision, activation: randomUUID() });
+    await submit();
+    await app.answer("allow");
+    const first = await claim();
+    expect(first.automatic).toBeDefined();
+    expect(requests).toHaveLength(1);
+    vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).not.toBeNull();
+    expect(requests[0].aborted).toBe(true);
+    const recovered = await claim();
+    expect(recovered.requestId).toBe(first.requestId);
+    expect(recovered.automatic).toBeUndefined();
+    expect(requests).toHaveLength(1);
+    await app.send({ command: "autoMode", ...target, revision, activation: null });
+    await submit();
+    await claim();
+    expect(requests[1].aborted).toBe(false);
+    for (const activation of [randomUUID(), null]) {
+      expect(await app.send({ command: "autoMode", ...target, revision, activation })).toEqual({});
+      expect(requests[1].aborted).toBe(false);
+    }
+    expect(await app.send({ command: "opening", ...target, end: "cancelled" })).toEqual({});
+    expect(requests[1].aborted).toBe(true);
+  });
+
+  it("does not consume a manual check for an obsolete policy", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const model = {
+      model: jevId,
+      key: randomUUID(),
+      revision: randomUUID(),
+      policy,
+      thresholds: null,
+    };
+    const claim = { command: "claim", ...target, model };
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const stale = await app.send({ ...claim, model: { ...model, policy: "old" } });
+    expect(stale.planned).toBeUndefined();
+    vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    expect(
+      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
+    ).not.toBeNull();
+    expect(await app.send(claim)).toMatchObject({ requestId: stale.requestId, planned: true });
+  });
+
   it("does not restart an interrupted setup for an old ticket after reattach", async () => {
     const dir = root();
     const app = await labeled(dir);
@@ -599,6 +870,76 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(get(again.ctx, requestId)?.state).toBe("rejected");
     expect((await again.grants())[0].allowed).toBe(1);
   });
+
+  it("counts a write immediately when an armed connection cannot claim proposals", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    await app.send({
+      command: "autoMode",
+      ...target,
+      revision: randomUUID(),
+      activation: randomUUID(),
+    });
+    await call(app.client, propose, { ...proposal, sql: "DELETE FROM lab.orders WHERE id=3" });
+    await app.answer("allow");
+    expect(await app.send({ command: "attention", ready: [randomUUID()] })).toEqual({
+      count: 1,
+      alert: true,
+    });
+  });
+
+  it.each(["unavailable", "withdrawn"])(
+    "alerts on %s automatic checks and halfway through the wait",
+    async (reason) => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error()));
+      const app = await labeled();
+      const target = { profileId: "a", destinationRevision: "1" };
+      const revision = randomUUID();
+      const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
+      const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
+      const status = { command: "attention", ready: [mode.activation] };
+      const silent = { count: 0, alert: false };
+      await app.send(mode);
+      await call(app.client, propose, proposal);
+      await app.answer("allow");
+      expect(await app.send(status)).toEqual(silent);
+      const { requestId, leaseId, generation, registrationId } = await app.send({
+        command: "claim",
+        ...target,
+        model,
+      });
+      expect(await app.send(status)).toEqual(silent);
+      if (reason === "withdrawn") {
+        expect(
+          await app.send({ command: "model", input: { kind: "drop", leases: [leaseId] } }),
+        ).toEqual({});
+      } else
+        expect(
+          await app.send({
+            command: "review",
+            action: {
+              kind: "evaluate",
+              source: "human",
+              sql: proposal.sql,
+              requestId,
+              leaseId,
+              generation,
+              registrationId,
+              ...target,
+            },
+          }),
+        ).toEqual({ started: true, automatic: true });
+      expect(await app.send(status)).toEqual({ count: 1, alert: true });
+      await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
+      expect(await app.send(status)).toEqual({ count: 1, alert: false });
+      app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
+      app.ctx.db
+        .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
+        .run(app.ctx.ttl + 1000);
+      expect(await app.send(status)).toEqual({ count: 2, alert: true });
+      expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
+    },
+  );
 
   it("counts human decisions, coalesces bursts and remembers the halfway alert through restarts", async () => {
     const dir = root();
@@ -782,7 +1123,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     },
   );
 
-  it("refuses a stale or unsafe review and never reoffers an uncertain dispatch", async () => {
+  it("leaves SQL enforcement to the read-only backend, refuses a stale review and never reoffers an uncertain dispatch", async () => {
     const app = await labeled();
     const { send, ctx } = app;
     const act = (action: object) => send({ command: "review", action });
@@ -809,8 +1150,20 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       };
       const answer = await act(approve);
       if (sql !== "SELECT 1") {
-        expect(answer).toBeNull();
-        expect(await act({ ...approve, kind: "reject", reason: "Change the query." })).toEqual({});
+        expect(answer.bound).toMatchObject({ sql, source: "human", access: "read" });
+        expect(await act({ ...answer.bound, kind: "dispatch" })).toBeTruthy();
+        expect(
+          await act({
+            ...answer.bound,
+            kind: "resolve",
+            outcome: {
+              status: "failed",
+              error: "The query failed at execution.",
+              sqlstate: sql.startsWith("DELETE") ? "25006" : "42601",
+            },
+          }),
+        ).toEqual({});
+        expect(get(ctx, requestId)?.state).toBe("failed");
         continue;
       }
       const { bound } = answer;

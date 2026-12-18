@@ -1,6 +1,12 @@
 import { capitalize, clock, escapeHtml } from "../../plugin/src/html";
-import { agentBadge, checkIcon, xCircleIcon } from "../../plugin/src/icons";
-import { overflowCue } from "../../plugin/src/overflow-cue";
+import {
+  agentBadge,
+  checkIcon,
+  historyIcon,
+  terminalIcon,
+  xCircleIcon,
+} from "../../plugin/src/icons";
+import { overflowCue, SCROLL_NOTE } from "../../plugin/src/overflow-cue";
 import { detailHtml } from "../../plugin/src/render/detail";
 import {
   auditItem,
@@ -10,13 +16,14 @@ import {
   queueRowHtml,
   recentRowHtml,
 } from "../../plugin/src/render/inbox";
-import { cardHtml, denyField } from "../../plugin/src/render/queue";
-import { classifyPg } from "../../plugin/src/sql/pg/classify";
+import { denyField, renderCard } from "../../plugin/src/render/queue";
 import { recordedSensitivity } from "../../plugin/src/sql/schema";
 import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { type Entry, historyList } from "./history";
+import { columnSource, concernText, type Finding, routineFinding } from "./models";
 import type { Profile } from "./profile";
+import { tray, vignette } from "./queue";
 import { positional, type Result, showGrid } from "./results";
 
 const engine = "postgresql";
@@ -30,9 +37,11 @@ export type Review = Pick<
   startedAt?: number;
   waiting?: boolean;
   facts?: TableFacts[] | null;
+  decision?: Finding | null;
+  routineHold?: string;
   stop?: "pending" | "sent" | "error";
 };
-type Snapshot = { reviews: Review[]; ready: string[] };
+type Snapshot = { reviews: Review[]; ready: string[]; automatic?: string[] };
 export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,
@@ -44,13 +53,23 @@ export function localReviews(
     )
     .sort((a, b) => a.createdAt - b.createdAt);
 }
-export function readable(sql: string) {
-  try {
-    const verdict = classifyPg(sql);
-    return !!verdict && !verdict.blocked && verdict.class === "read";
-  } catch {
-    return false;
-  }
+function parts(items: string[], kind: "meta" | "dt-sub" = "meta") {
+  return `<div class="${kind} parts">${items.map((s, i) => (i === 0 && kind === "meta" ? `<code>${s}</code>` : `<span>${s}</span>`)).join("")}</div>`;
+}
+export function reviewCard(card: Card) {
+  return renderCard(
+    card,
+    engine,
+    new Map(),
+    {
+      cls: "read",
+      approveEnabled: false,
+      approveLabel: "Approve",
+      note: SCROLL_NOTE,
+    },
+    false,
+    parts,
+  );
 }
 export function nextWaiting(rows: Review[], current: Review, selected: string) {
   const i = rows.findIndex((r) => r.reference === current.reference);
@@ -123,6 +142,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     release = undefined;
     queue.replaceChildren();
     detail.replaceChildren();
+    if (!pane.contains(back)) {
+      pane.prepend(close, back);
+      panel.querySelector(".request-title")?.remove();
+    }
     pane.scrollTop = 0;
   }
   function exit() {
@@ -167,9 +190,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       badge.querySelector(".n")!.textContent = String(pending);
     }
     const key = JSON.stringify([
-      rows.map((r) => [r.reference, r.startedAt]),
+      rows.map((r) => [r.reference, r.startedAt, r.waiting]),
       history.map((h) => h.id),
       trail.unavailable(),
+      trail.empty(),
       selected,
     ]);
     if (previous !== key) {
@@ -178,22 +202,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const focus = list.contains(document.activeElement)
         ? (document.activeElement as HTMLElement)?.dataset.row
         : null;
-      const open = rows
-        .map((r) =>
-          queueRowHtml(
-            proposal(r),
-            r.waiting ? "read" : (classifyPg(r.sql)?.class ?? "unknown"),
-            selected === r.id,
-          ),
-        )
-        .join("");
+      const open = rows.map((r) => queueRowHtml(proposal(r), "read", selected === r.id)).join("");
       const recent = history.map((item) => recentRowHtml(item, selected === item.id)).join("");
       list.innerHTML =
         open || recent
           ? groupHeadHtml("Pending approval", pending, pending > 0) +
-            (open || emptyListHtml("pending", profile.name)) +
+            (open || emptyListHtml("pending", profile.name, vignette)) +
             (recent ? groupHeadHtml("Recently resolved", 0) + recent : "")
-          : emptyListHtml("queue", profile.name);
+          : emptyListHtml("queue", profile.name, vignette);
       for (const row of rows) {
         if (row.waiting)
           list
@@ -214,21 +230,28 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.startedAt,
           row.stop,
           row.facts !== undefined,
+          row.decision,
+          row.routineHold,
           profile.settings,
         ])
       : (item?.id ?? "");
     empty.hidden = !!next;
+    const noDecisions = !audit.hidden && trail.empty();
+    find(".inbox-panes").classList.toggle("no-decisions", noDecisions);
     if (!next) {
       const agents = panel.querySelectorAll(".agent-chip").length;
       const waiting =
-        !audit.hidden || pending || agents
+        !audit.hidden || pending
           ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
               connection: profile.name,
               agents,
-              active: !!panel.querySelector(".agent-chip.active"),
-              auditEmpty: false,
+              active: false,
+              auditEmpty: noDecisions,
+              illustration: vignette(audit.hidden ? tray : historyIcon),
             })
-          : initial;
+          : agents
+            ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
+            : initial;
       if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
       empty.classList.toggle(
         "awaiting",
@@ -303,9 +326,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const opening = generation;
     const card = proposal(row);
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
-    Object.assign(card, assessment(card.sql, row.facts, profile.settings));
+    Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
-    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${cardHtml(card, engine, new Map())}`;
+    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card)}`;
+    const note = find(".cs-auto");
+    const legend = find(".cs-legend");
+    if (legend.childElementCount) legend.insertAdjacentHTML("afterbegin", columnSource);
+    note.innerHTML = concernText(row.decision);
+    legend.before(note);
+    if (row.routineHold) note.insertAdjacentHTML("beforebegin", routineFinding(row.routineHold));
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");
@@ -320,11 +349,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         frame.inert
       )
         return;
-      if (
-        decision === "approve" &&
-        (!card.endSeen || !readable(card.sql) || Date.now() >= row.expiresAt)
-      )
-        return;
+      if (decision === "approve" && (!card.endSeen || Date.now() >= row.expiresAt)) return;
       busy = true;
       const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
       for (const b of controls) b.disabled = true;
@@ -353,23 +378,21 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (!approve) return;
     approve.disabled = true;
     const bar = find(".dbar");
-    if (readable(card.sql)) {
-      const note = bar.querySelector<HTMLElement>(".nb-msg");
-      release = overflowCue(
-        find(".sql-frame"),
-        find(".card .sql"),
-        () => {
-          card.endSeen = true;
-          approve.disabled = busy || Date.now() >= card.expiresAt;
-          approve.removeAttribute("aria-describedby");
-          if (note) note.style.visibility = "hidden";
-        },
-        { pane, bar, note, request: card },
-      );
-      approve.onclick = (e) => {
-        if (e.detail <= 1) void decide("approve");
-      };
-    }
+    const cue = bar.querySelector<HTMLElement>(".nb-msg");
+    release = overflowCue(
+      find(".sql-frame"),
+      find(".card .sql"),
+      () => {
+        card.endSeen = true;
+        approve.disabled = busy || Date.now() >= card.expiresAt;
+        approve.removeAttribute("aria-describedby");
+        if (cue) cue.style.visibility = "hidden";
+      },
+      { pane, bar, note: cue, request: card },
+    );
+    approve.onclick = (e) => {
+      if (e.detail <= 1) void decide("approve");
+    };
     button("[data-reject]")!.onclick = (e) => {
       if (e.detail <= 1) void decide("reject");
     };
@@ -418,7 +441,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       unknown: "Check the database before trying again.",
       missing: "These rows are not available.",
       sentCount: entry.sentCount,
+      parts,
     });
+    const title = document.createElement("h2");
+    title.className = "request-title";
+    const intent = find(".rq-intent");
+    title.append(...intent.childNodes, close);
+    intent.remove();
+    detail.querySelector(".rq-body .intent")?.remove();
+    pane.before(back, title);
     const toggle = find("[data-request-toggle]");
     toggle.onclick = () => {
       const block = find("#detail-rq");

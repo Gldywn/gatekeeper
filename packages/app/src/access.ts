@@ -1,15 +1,10 @@
 import { escapeName } from "../../plugin/src/html";
-import {
-  agentBadge,
-  alertTriangleIcon,
-  botIcon,
-  chevronRight,
-  gearIcon,
-} from "../../plugin/src/icons";
+import { agentBadge, alertTriangleIcon, botIcon, chevronRight } from "../../plugin/src/icons";
+import { heading } from "./appearance";
 import { opening, type Route } from "./controls";
+import { tabs } from "./models";
 import { confirmChange, type Profile } from "./profile";
 import { revealTogether } from "./readiness";
-import { heading } from "./setup";
 
 type Session = {
   label: string | null;
@@ -31,20 +26,24 @@ export type Roster = {
   lost: { id: string; seconds: number | null }[];
 };
 const minutes = (time: number) => Math.max(0, Math.floor((Date.now() - time) / 60000));
-const status = (active: number) => (minutes(active) ? `Idle · ${minutes(active)} min` : "Active");
-const done = '<button type="button" class="plain done">Done</button>';
+const signal =
+  '<svg class="signal" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path fill="var(--face-right,#4bbc8c)" d="M8.6 1.6q1.4-.8 2.8 0l5.2 3Q18 5.4 18 7v6q0 1.6-1.4 2.4l-5.2 3q-1.4.8-2.8 0l-5.2-3Q2 14.6 2 13V7q0-1.6 1.4-2.4Z"/><path fill="var(--face-left,#79deaa)" d="M2.4 5.6 10 10v8.8q-.7 0-1.4-.4l-5.2-3Q2 14.6 2 13V7q0-.8.4-1.4"/><path fill="var(--face-top,#aeefcc)" d="M2.4 5.6q.3-.6 1-1l5.2-3q1.4-.8 2.8 0l5.2 3q.7.4 1 1L10 10Z"/><path class="facet" fill="var(--reflex,#e1fff1)" d="M10 1.2 13.7 7.8 10 10 6.3 7.8Z"/><path class="glow" fill="var(--glimmer,#b3ffdb)" d="m10 10 3.7-2.2L10 18.8Z"/></svg>';
+function status(active: number, extra = "") {
+  const idle = minutes(active);
+  const label = idle ? `Idle for ${idle} min` : "Active";
+  return `<span class="activity ${extra}${idle ? " rest" : ""}" role="img" aria-label="${label}" title="${label}">${signal}${idle ? `<span>${idle} min</span>` : ""}</span>`;
+}
 
 export function list(agents: Agent[], canConnect = true) {
   const rows = agents
     .map(
       (agent, index) =>
-        `<button type="button" class="lined" data-agent="${index}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`,
+        `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`,
     )
     .join("");
-  return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings", gearIcon)}
-  <div class="flowbody"><div class="tabs"><button type="button" class="service">Service</button><button type="button" disabled aria-pressed="true">Agents</button></div>
-  <div class="bunch">${rows}</div></div>
-  <footer><button type="button" class="plain connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button>${done}</footer></section>`;
+  return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings")}
+  <div class="flowbody">${tabs("agents")}
+  <div class="bunch">${rows}<button type="button" class="lined add-row connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button></div></div></section>`;
 }
 
 function allowed(agent: Agent, profiles: Profile[]) {
@@ -70,14 +69,13 @@ export function detail(agent: Agent, profiles: Profile[]) {
   const sessions = agent.sessions
     .map(
       (s) =>
-        `<div class="lined"><b>${escapeName(s.label || agent.name)}</b><small>${status(s.active)}</small></div>`,
+        `<div class="lined"><b>${escapeName(s.label || agent.name)}</b>${status(s.active)}</div>`,
     )
     .join("");
-  return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access")}
- <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">· ${escapeName(version)}</span>` : ""}</b>
- <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></div>
- <b>Allowed connections</b>${rows}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div>
- <footer><button type="button" class="plain danger revoke">Revoke access…</button>${done}</footer></section>`;
+  return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", "Agents")}
+ <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
+ <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
+ <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
 }
 
 export function accesses(
@@ -86,6 +84,7 @@ export function accesses(
   connect: () => void,
   close: () => void,
   service: () => void,
+  models: () => void,
 ) {
   let roster: Roster = { agents: [], lost: [] };
   let selected: string | undefined;
@@ -116,8 +115,8 @@ export function accesses(
       selected = undefined;
       paint(`[data-agent="${roster.agents.findIndex((a) => a.id === agent.id)}"]`);
     };
-    find(".close").onclick = back;
-    find(".done").onclick = back;
+    find(".close").onclick = () => exit(close);
+    if (agent) find(".back").onclick = back;
     if (agent) {
       const revoke = find(".revoke");
       revoke.onclick = () => remove(revoke, agent);
@@ -127,11 +126,12 @@ export function accesses(
       });
     } else {
       find(".service").onclick = () => exit(service);
+      find(".models").onclick = () => exit(models);
       find(".connect").onclick = () => exit(connect);
       main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
         button.onclick = () => {
           selected = roster.agents[i].id;
-          paint(".done");
+          paint(selected ? ".back" : ".close");
         };
       });
     }
@@ -147,7 +147,7 @@ export function accesses(
     try {
       const accepted = await confirmChange(
         profile ? `Revoke access to ${profile.name}?` : `Revoke ${agent.name}?`,
-        profile ? `${agent.name} · ${profile.host}/${profile.database}` : "",
+        profile ? `${agent.name}\n${profile.host}/${profile.database}` : "",
         "Revoke",
       );
       if (!accepted || !live) return;
@@ -156,7 +156,7 @@ export function accesses(
         return () => {
           roster = next;
           if (!profile) selected = undefined;
-          paint(".done");
+          paint(selected ? ".back" : ".close");
         };
       });
     } catch {
@@ -176,7 +176,7 @@ export function accesses(
       const next = await invoke("accesses");
       if (!live || busy) return;
       roster = next;
-      paint(previous ? undefined : ".done");
+      paint(previous ? undefined : ".close");
     } finally {
       reading = false;
     }
@@ -211,7 +211,7 @@ export function presence(
     if (!sessions.length) return [];
     const latest = Math.max(...sessions.map((s) => s.active));
     return [
-      `<span class="agent-chip${minutes(latest) ? "" : " active"}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span><span class="ac-meta">${status(latest)}</span></span>`,
+      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
     ];
   });
   const label = roster.agents.length ? "Sessions" : "Agent setup";
@@ -226,7 +226,11 @@ export function presence(
       group.className = "agent-group";
       strip.append(group);
     }
-    if (group.innerHTML !== active.join("")) group.innerHTML = active.join("");
+    const html = active.join("");
+    if (group.dataset.html !== html) {
+      group.dataset.html = html;
+      group.innerHTML = html;
+    }
   } else {
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
@@ -269,9 +273,9 @@ export function presence(
   }
   if (!main.querySelector(".context")) {
     main
-      .querySelector(".gk")!
+      .querySelector(".bar")!
       .insertAdjacentHTML(
-        "afterbegin",
+        "afterend",
         `<div class="context">${alertTriangleIcon}Connection lost.<span role="timer"></span><button type="button" class="plain">Edit connection</button></div>`,
       );
     main.querySelector<HTMLButtonElement>(".context button")!.onclick = edit;

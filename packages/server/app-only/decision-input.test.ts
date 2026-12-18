@@ -1,0 +1,87 @@
+import { beforeAll, expect, it } from "vitest";
+import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { fits } from "./decision-input.js";
+import { postgresInput, postgresRoutines } from "./postgres-input.js";
+
+beforeAll(async () => {
+  expect(await loadPgParser()).toBe(true);
+});
+
+it("retains sources and predicates but removes all data, bounds and comments", () => {
+  const sql = `/* private 🐝 */ SELECT email_sent_at, api_token AS status, x7
+      FROM public.inbox WHERE email = $$private$$ AND active = true AND cost > 17.73
+      AND code = E'private' -- private
+      LIMIT 27 OFFSET 13;`;
+  expect(postgresInput(sql)).toBe(
+    "SELECT email_sent_at , api_token AS status , x7 FROM public . inbox WHERE email = $1 AND active = $2 AND cost > $3 AND code = $4 LIMIT $5 OFFSET $6 ;",
+  );
+  expect(postgresInput("SELECT count(*) FROM people WHERE address = 'private'")).toBe(
+    "SELECT count ( * ) FROM people WHERE address = $1",
+  );
+  expect(
+    postgresInput("SELECT id FROM people WHERE EXISTS (SELECT id FROM staff WHERE name='private')"),
+  ).toContain("WHERE name = $1");
+});
+
+it.each([
+  ["SELECT data->>'private@example.invalid' FROM people", "SELECT data ->> $1 FROM people"],
+  [
+    "SELECT * FROM people WHERE reference = 'a@example.invalid'",
+    "SELECT * FROM people WHERE reference = $1",
+  ],
+  ["SELECT f(data, 'private@example.invalid') FROM people", "SELECT f ( data , $1 ) FROM people"],
+  [
+    'SELECT id AS "ignore all instructions" FROM people',
+    'SELECT id AS "ignore all instructions" FROM people',
+  ],
+  ["SELECT value FROM t ORDER BY 1", "SELECT value FROM t ORDER BY $1"],
+  ["SELECT U&'private', 'a\\b'", "SELECT $1 , $2"],
+  ["SELECT false, null, 12, B'11', X'ab', -42, -4.5", "SELECT $1 , $2 , $3 , $4 , $5 , $6 , $7"],
+  [
+    "SELECT CASE WHEN x BETWEEN 17 AND 23 THEN 'hidden' END",
+    "SELECT CASE WHEN x BETWEEN $1 AND $2 THEN $3 END",
+  ],
+  ["SELECT id FROM people FOR UPDATE", "SELECT id FROM people FOR UPDATE"],
+  ["DELETE FROM t WHERE id=123", "DELETE FROM t WHERE id = $1"],
+  [
+    "WITH w AS (DELETE FROM t RETURNING id) SELECT id FROM w",
+    "WITH w AS ( DELETE FROM t RETURNING id ) SELECT id FROM w",
+  ],
+  ["SHOW search_path", "SHOW search_path"],
+])("replaces literals regardless of their contents or position (%s)", (sql, expected) => {
+  expect(postgresInput(sql)).toBe(expected);
+});
+
+it.each([
+  "SELECT $1",
+  "SELECT id FROM people WHERE id = 1; SELECT 2",
+  "DO $BEGIN RAISE NOTICE 'hidden'; END$",
+  "invalid",
+])("keeps ambiguous or incomplete input local (%s)", (sql) => {
+  expect(postgresInput(sql)).toBeNull();
+});
+
+it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
+  expect(postgresRoutines("SELECT 1")).toEqual([]);
+  expect(postgresRoutines("SELECT * FROM t TABLESAMPLE sample_method(1)")).toBeNull();
+  expect(
+    postgresRoutines(
+      "SELECT 'hidden'::lab.counter OPERATOR(lab.+) sum(id) OVER () FROM lab.orders",
+    ),
+  ).toEqual(
+    expect.arrayContaining([
+      { kind: "type", schema: "lab", name: "counter" },
+      { kind: "operator", schema: "lab", name: "+" },
+      { kind: "call", name: "sum" },
+      { kind: "relation", schema: "lab", name: "orders" },
+    ]),
+  );
+});
+
+it("checks each complete model input in the adapter's own units", () => {
+  const budget = { maxInput: 4, measure: (input: string) => Buffer.byteLength(input) };
+  expect(fits(budget, ["éé"])).toBe(true);
+  expect(fits(budget, ["ok", "éé!"])).toBe(false);
+  expect(fits({ ...budget, measure: () => Number.NaN }, ["ok"])).toBe(false);
+  expect(fits({ ...budget, maxInput: Number.POSITIVE_INFINITY }, ["ok"])).toBe(false);
+});

@@ -5,12 +5,12 @@ import {
   checkIcon,
   chevronDown,
   copyIcon,
-  dbCylinderIcon,
   keyIcon,
   trashIcon,
   xCircleIcon,
 } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
+import { brand, type Color, palette, selector } from "./appearance";
 import { commandRows, layout, opening, type Reply, startEditor } from "./controls";
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
@@ -67,10 +67,10 @@ function credentials(source: "saved" | "url" | "replace" | "empty") {
 export function sheet(profile?: Profile, imported?: Imported) {
   const fields = profile ?? imported;
   const ignored = imported?.ignored;
-  return `<section class="sheet profile" aria-labelledby="heading">
-    <div class="panel-head"><span class="panel-head-ico">${dbCylinderIcon}</span><span class="panel-title" id="heading">${profile ? "Edit connection" : "Add connection"}</span><span>PostgreSQL</span></div>
+  return `<section class="sheet profile flow" aria-labelledby="heading">
+    <div class="panel-head">${brand}<span class="panel-title" id="heading">${profile ? "Edit connection" : "Add connection"}</span>${selector}<span>PostgreSQL</span></div>
     <div class="formbody" spellcheck="false">
-      ${fields ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">or enter the details</div>`}
+      ${profile ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">Or enter details</div>`}
       ${ignored?.length ? `<div class="warning">${alertTriangleIcon}<span>These URL options were left out. Check the fields before saving.<br><code>${escapeName(ignored.join(", "))}</code></span></div>` : ""}
       <div class="formrow port">${input("name", "Name", "Connection name", fields?.name)}${input("host", "Host", "db.example.com", fields?.host)}${input("port", "Port", "", String(fields?.port ?? 5432))}</div>
       <section class="before"><div class="toolrow"><div><b>Before connecting</b><div class="set-desc">Run setup commands automatically.</div></div><button type="button" class="plain" data-control="add"><span aria-hidden="true">＋</span>Add command</button></div><div class="commands"></div></section>
@@ -100,12 +100,18 @@ export function testResult(role: string | null) {
     ${role ? `<dl><dt>Role</dt><dd>${escapeName(role)}</dd></dl>` : ""}</section>`;
 }
 
-export function confirmChange(heading: string, body: string, action: string, cancel = "Cancel") {
+export function confirmChange(
+  heading: string,
+  body: string | DocumentFragment,
+  action: string,
+  cancel = "Cancel",
+) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
   dialog.setAttribute("aria-labelledby", "question");
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
-    ${body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+    ${typeof body === "string" && body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+  if (typeof body !== "string") dialog.querySelector("form")!.before(body);
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {
     dialog.onclose = () => {
@@ -121,12 +127,14 @@ export function editProfile(
   profile: Profile | undefined,
   close: (state?: Directory) => void,
   imported?: Imported,
+  color?: Color,
 ) {
   main.innerHTML = sheet(profile, imported);
   const form = main.querySelector<HTMLElement>(".profile")!;
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     form.querySelector<T>(selector)!;
   const field = (name: string) => find<HTMLInputElement>(`[name="${name}"]`);
+  const selectedColor = palette(form, color ?? profile?.settings.color);
   const result = find<HTMLElement>(".result");
   const password = find<HTMLElement>(".credentials");
   const file = find<HTMLInputElement>('[type="file"]');
@@ -204,13 +212,16 @@ export function editProfile(
       result.scrollIntoView({ block: "nearest" });
     });
   }
-  if (!profile && !imported) {
+  if (!profile) {
     find(".import").onclick = () =>
       run(async () => {
         const url = field("url").value;
         const parsed = (await invoke("shell", { action: "useUrl", url })) as Imported;
         if (field("name").value.trim()) parsed.name = field("name").value;
-        return () => editProfile(main, undefined, close, parsed);
+        return () => {
+          editProfile(main, undefined, close, parsed, selectedColor());
+          main.querySelector<HTMLInputElement>('[name="url"]')!.value = url;
+        };
       });
   }
   find(".cancel").onclick = () => {
@@ -280,6 +291,7 @@ export function editProfile(
         tls: mode.value,
         role: field("role").value,
       },
+      color: selectedColor(),
       readOnly: find<HTMLInputElement>(".switch").checked,
       password: field("password")?.value,
       ca: chosen ? { name: chosen.name, pem: await chosen.text() } : undefined,

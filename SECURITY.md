@@ -550,10 +550,33 @@ may be reachable by other local users. Check the expected server with TLS.
 The local view is trusted to display the original SQL and report the human
 gesture. IPC checks the focused window and document but cannot prove intent
 if the renderer is compromised. The view supplies no SQL or access class
-for execution. The private service must classify the stored text as a single,
-unblocked PostgreSQL read. It refuses approval when parsing is unavailable.
-There is no override. The reservation binds the statement, lease, owner,
-human approval, attempt, registration, grant generation, profile and revision.
+for execution. PostgreSQL enforces the read-only transaction and the single
+statement limit after approval. The parser does not grant or refuse manual
+approval. The reservation binds the statement, lease, owner,
+approval source, attempt, registration, grant generation, profile and revision.
+
+Auto mode delegates eligible reads for one connection to the app. It covers
+new proposals from all agents granted access, including agents allowed later.
+The host and service check the delegation and decision again before dispatch.
+Auto mode requires a faithful value-free rewrite, a complete in-budget
+model decision and catalog evidence for direct calls in the execution
+session. It never plans the proposed SQL to obtain that evidence. An
+unverified direct call or a model concern requires human approval. Views,
+row security policies and foreign tables can conceal calls. Built-in
+functions can interpret masked arguments as SQL or relation names. Neither
+check follows these indirect calls. Both modes return at most 10,000 rows
+and 8 MiB and report truncation. Quitting, changing
+the destination or saving the decision model settings ends the delegation.
+See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
+
+The app stores the model key in its Keychain vault. Saving the first key
+does not activate the model. Only selecting the model lets the private
+service send reads for evaluation. The connection test requests model metadata only.
+The selected model checks reads across connections, even when Auto mode is
+off. A cloud provider receives SQL structure and identifiers, including
+aliases, routine names and unknown names. Identifiers themselves can be
+sensitive, including text mistakenly written in double quotes. The app
+withholds literals, comments, intent, catalog metadata and result rows.
 
 The driver checks its signed parent and uses a fresh connection. It begins
 a read-only transaction, sets a statement timeout and assumes the configured
@@ -561,8 +584,9 @@ role when present. PostgreSQL enforces read-only semantics and the single
 statement limit through the extended query protocol. The driver rolls back
 and closes. The read role sets the initial privileges. SQL can change the
 active role within the login's rights. Limit the login itself, including
-its memberships and access to privileged routines. An unconfirmed execution
-is never dispatched again automatically.
+its memberships and access to privileged routines. Server-side `COPY` can
+still write a file or run a program with sufficient privileges. An
+unconfirmed execution is never dispatched again automatically.
 
 The app seals the capped result with gzip and AES-256-GCM using a random
 key in its own Keychain item and authenticates the request ID. The service stores the sealed

@@ -98,6 +98,44 @@ service after dispatch, lease expiry and recovery of sealed exports.
 The host pauses heartbeats for 32 seconds to simulate sleep. No system
 power settings change. Destroy both disposable databases after the run.
 
+For the Auto mode proof use the same seeded databases with a fresh test root,
+`GATEKEEPER_TEST_ACCEPT=fresh` and `GATEKEEPER_TEST_MODEL=1`. The proof bundle
+redirects the model adapter to a loopback fake. It tests a synthetic credential,
+opts in through the connection settings, checks the result over the relay and
+verifies that a second request waits for review. Resetting thresholds must
+disarm Auto mode. Use width 1000 for this pass.
+
+### Decision model calibration
+
+Run `pnpm --filter @gldywn/gatekeeper-mcp-server exec node --import tsx evals/app-jev.ts`
+from the root with `--development` to count the 120 synthetic sql-v6 development
+cases offline. Without a switch the command uses the historical corpus.
+A live run requires the operator's authorization. Append `--live` with
+a temporary `JEV_API_KEY` in the environment.
+This sends the questions and parameterized SQL to TypeSafe twice per eligible
+case. Identifiers remain visible. No database or running app is needed.
+The benchmark accepts no external corpus or endpoint.
+
+The report under `.orch/295/engine/` contains case IDs, labels, column flags,
+timings and scores. It stops on the first unavailable result. Each candidate
+threshold uses both development passes. Use the midpoint between the highest
+harmless score and the lowest positive score if the groups separate. Otherwise,
+subtract five percentage points from the lowest positive score and floor at
+zero. Use the same command with
+`--development --analyze calibration-<id>.json` to compare a saved development report offline.
+Validation counts unnecessary alerts on ordinary reads and missed mandatory
+reviews separately. A different concern can
+still hold a read, so a miss for one question can coexist with a correct hold.
+Use `--holdout` to check the five fixed defaults on 100 independent cases,
+including 16 harmless JSON queries and six generating calls with masked bounds or counts. No holdout
+score contributes to a threshold. Append `--live` only for an operator run.
+All cases must complete twice, with no missed review. A change in decision
+fails qualification unless the read is harmless. The action question must
+flag every labelled action risk. The separate PostgreSQL routine check is
+tested on a disposable database, never inferred from model scores.
+Review false alerts per question before adopting defaults.
+A clean run cannot establish that future reads will always be classified correctly.
+
 ## Commands
 
 ```

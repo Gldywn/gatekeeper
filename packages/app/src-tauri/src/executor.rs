@@ -29,6 +29,8 @@ pub(crate) struct Run {
     pub timeout_ms: u32,
     pub max_rows: usize,
     pub max_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine_check: Option<Value>,
 }
 
 #[derive(Deserialize, Serialize)]

@@ -1,6 +1,12 @@
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
+void release_notes(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Gldywn/gatekeeper/releases"]];
+    });
+}
+
 static NSString *const reminder = @"A query is waiting for your approval";
 static NSString *const reviewId = @"gatekeeper.review";
 

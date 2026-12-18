@@ -1,6 +1,8 @@
 mod access;
+mod automatic;
 mod editor;
 mod lifecycle;
+mod models;
 mod process;
 mod review;
 
@@ -37,6 +39,11 @@ struct Registration {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Registry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) selection: Option<models::Selection>,
+    // Older versions must never interpret a saved key as permission to share SQL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_model: Option<models::Selection>,
     #[serde(default)]
     disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,6 +65,8 @@ impl Default for Registry {
         let mut seed = [0; 32];
         unsafe { libc::arc4random_buf(seed.as_mut_ptr().cast(), seed.len()) };
         Self {
+            selection: None,
+            saved_model: None,
             disabled: false,
             offline_grants: None,
             login_requested: false,
@@ -97,6 +106,7 @@ pub struct Host {
     login: lifecycle::Login,
     access: access::Access,
     reviews: review::Reviews,
+    armed: BTreeMap<Uuid, automatic::Activation>,
 }
 
 fn stale(path: &Path) -> Result<(), ()> {
@@ -162,6 +172,7 @@ impl Host {
             login: Default::default(),
             access: access::Access::default(),
             reviews: Default::default(),
+            armed: Default::default(),
         };
         #[cfg(any(test, feature = "proof"))]
         if host.profiles.registry().login_requested {
@@ -222,6 +233,7 @@ impl Host {
                 return Err(());
             }
         }
+        self.restore_modes(&mut process)?;
         self.service = Some(process);
         self.reconcile()?;
         // A registration error does not invalidate a healthy service. Leave
@@ -316,9 +328,14 @@ impl Host {
                     continue;
                 }
                 next = Instant::now() + Duration::from_millis(500);
+                let ready: Vec<_> = state
+                    .access
+                    .ready()
+                    .filter_map(|id| state.armed.get(&id).map(|mode| mode.token))
+                    .collect();
                 let attention = state
                     .service()
-                    .and_then(|p| p.call(json!({"command":"attention"})))
+                    .and_then(|p| p.call(json!({"command":"attention","ready":ready})))
                     .unwrap_or_default();
                 let count = attention["count"].as_u64().unwrap_or_default();
                 let alert = attention["alert"] == true;
@@ -354,6 +371,7 @@ impl Host {
             return;
         }
         self.stopped = true;
+        self.armed.clear();
         self.reviews.reset();
         self.listener.take();
         self.reopen.take();
@@ -412,7 +430,7 @@ impl Host {
     }
 
     fn setup(&mut self, client: &str) -> Result<Value, ()> {
-        if !matches!(client, "codex-cli" | "claude-code" | "opencode") {
+        if !matches!(client, "codex-cli" | "claude-code" | "opencode" | "other") {
             return Err(());
         }
         let reference = format!(
@@ -534,6 +552,15 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if body["action"] == "autoMode" {
+            return self.change_mode(body);
+        }
+        if matches!(
+            body["action"].as_str(),
+            Some("models" | "saveModel" | "testModel" | "modelStatus")
+        ) {
+            return self.model_command(body).map(Response::Done);
+        }
         if body == &json!({"action":"service"}) {
             return Ok(Response::Done(self.status()));
         }
@@ -545,7 +572,7 @@ impl Host {
         if self.service.is_none() {
             if body == &json!({"action":"accesses"}) {
                 return Ok(Response::Done(
-                    json!({"agents":[],"ready":[],"lost":[],"reviews":[]}),
+                    json!({"agents":[],"ready":[],"lost":[],"reviews":[],"automatic":self.armed.keys().collect::<Vec<_>>()}),
                 ));
             }
             if body["action"] == "setup" {
@@ -576,6 +603,10 @@ impl Host {
             }
         }
         if matches!(&reply, Response::Done(v) if v.get("profiles").is_some()) {
+            self.armed
+                .retain(|id, mode| self.profiles.revision(*id) == Some(mode.destination));
+            let stale = self.reviews.clear_stale(&self.profiles);
+            self.clear_evaluations(Some(stale));
             if body["action"] != "settings" {
                 self.access.edited(&self.profiles);
             }

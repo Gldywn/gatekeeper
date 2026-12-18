@@ -1,7 +1,8 @@
 import { escapeName } from "../../plugin/src/html";
-import { alertTriangleIcon, checkIcon, gearIcon, shieldCheckIcon } from "../../plugin/src/icons";
+import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../plugin/src/icons";
+import { heading, refreshIcon } from "./appearance";
+import { tabs } from "./models";
 import { confirmChange } from "./profile";
-import { heading } from "./setup";
 
 type Service = { state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable" };
 export const canManageAgents = (state: Service["state"]) =>
@@ -25,13 +26,13 @@ export function serviceSheet(state: Service["state"], version: string, failed = 
     : state === "busy"
       ? "The queue is busy."
       : "";
-  return `<section class="sheet flow servicebox" aria-labelledby="heading" data-state="${state}">${heading("Settings", gearIcon)}
-  <div class="flowbody"><div class="tabs"><button type="button" disabled aria-pressed="true">Service</button><button type="button" class="agents" ${active ? "" : "disabled"}>Agents</button></div>
+  return `<section class="sheet flow servicebox" aria-labelledby="heading" data-state="${state}">${heading("Settings")}
+  <div class="flowbody">${tabs("service", active)}
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>
-  <button type="button" class="plain control">${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button></div>
+  <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
   ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}</div>
-  <footer>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}<button type="button" class="plain done">Done</button></footer></section>`;
+</section>`;
 }
 
 export function service(
@@ -39,6 +40,7 @@ export function service(
   version: string,
   agents: () => void,
   close: () => void,
+  models: () => void,
   restart = false,
 ) {
   let last = "",
@@ -106,8 +108,9 @@ export function service(
       );
       last = html;
       main.innerHTML = html;
-      find(".close").onclick = find(".done").onclick = () => exit(close);
+      find(".close").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
+      find(".models").onclick = () => exit(models);
       find(".control").onclick = () =>
         act(state === "permission" ? "permission" : state === "running" ? "restart" : "retry");
       if (find(".danger")) find(".danger").onclick = () => act("disable");

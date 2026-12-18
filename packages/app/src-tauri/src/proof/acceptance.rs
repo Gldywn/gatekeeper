@@ -115,6 +115,9 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
     }
     let run = window.state::<Run>();
     let host = window.state::<Arc<Mutex<Host>>>();
+    if stage == "auto" {
+        sample(window, "codex-cli")?;
+    }
     if stage == "start" {
         for client in ["codex-cli", "codex-cli", "claude-code"] {
             sample(window, client)?;
@@ -128,6 +131,31 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
     let mut ids = run.tickets.lock().map_err(|_| ())?;
     let access = || request(&host, json!({"action":"accesses"}));
     match stage {
+        "auto" if ids.is_empty() && children.len() == 1 => {
+            for (id, sql) in [
+                (10, "SELECT marker FROM public.invoices WHERE id = 1"),
+                (12, "SELECT email FROM public.invoices WHERE id = 1"),
+            ] {
+                ids.push(submit(&mut children[0], id, "Billing", sql)?);
+            }
+        }
+        "delivered" if ids.len() == 2 && children.len() == 1 => {
+            let result = outcome(&mut children[0], 14, &ids[0])?;
+            check(result["terminal"]["rows"] == json!([["billing-only"]]))?;
+            let state = access()?;
+            check(
+                state["reviews"].as_array().ok_or(())?.len() == 1
+                    && state["reviews"][0]["id"] == ids[1]
+                    && state["reviews"][0]["decision"]["concerns"]
+                        == json!(["personal_disclosure"]),
+            )?;
+            let page = request(
+                &host,
+                json!({"action":"history","id":state["automatic"][0]}),
+            )?;
+            check(page["page"][0]["approval"]["source"] == "automatic")?;
+            println!("verified an automatic result, its attribution and a held read");
+        }
         "start" if ids.is_empty() && children.len() == 3 => {
             for (i, c) in children.iter_mut().enumerate() {
                 let sql = if i == 0 {

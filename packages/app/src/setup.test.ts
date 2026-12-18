@@ -12,6 +12,11 @@ it("copies the selected client, actual executable and profile as data", () => {
     `${command}\n\nInstall the gatekeeper skill for Codex CLI.\n${skill}\n\n${test}`,
   );
   expect(test).toBe("Run SELECT 1 through Gatekeeper on Billing.");
+  const [other] = instructions("other", { reference, relay }, "Sandbox");
+  expect(other).toContain(
+    `Use ${JSON.stringify(relay)} as the command and ["--access", "${reference}"] as its arguments.`,
+  );
+  expect(other).toContain("propose SELECT 1 on Sandbox.");
   const [claude] = instructions("claude-code", { reference: "claude-code-123", relay }, "Sales");
   expect(claude).toContain("claude mcp add gatekeeper --scope user -- ");
   expect(claude).toContain("for Claude Code.");

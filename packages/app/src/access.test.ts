@@ -54,7 +54,7 @@ it("keeps a single access selectable and shows stale grants nowhere", () => {
   ).not.toContain("data-withdraw");
   expect(detail(agent, [])).toContain("No active sessions");
   expect(detail(agent, [])).toContain("Revoke access");
-  expect(list([agent], false)).toContain('class="plain connect" disabled');
+  expect(list([agent], false)).toContain('class="lined add-row connect" disabled');
   expect(list([agent], false)).toContain('data-agent="0"');
 });
 it("escapes untrusted session text and preserves unknown clients and idle labels", () => {
@@ -71,7 +71,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
     [],
   );
   expect(html).toContain("Active");
-  expect(html).toContain("Idle · 8 min");
+  expect(html).toContain("Idle for 8 min");
   expect(html).not.toMatch(/<script>|<b>Work/);
   expect(html).toContain("polygon");
 });

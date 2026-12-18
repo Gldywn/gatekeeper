@@ -189,6 +189,7 @@ pub(super) fn agent_name(client: &str, number: u32) -> String {
         "codex-cli" => "Codex CLI",
         "claude-code" => "Claude Code",
         "opencode" => "OpenCode",
+        "other" => "Other",
         other => other,
     };
     if number == 1 {
@@ -204,6 +205,7 @@ fn access_numbers_qualify_the_client_name() {
         ("codex-cli", "Codex CLI"),
         ("claude-code", "Claude Code"),
         ("opencode", "OpenCode"),
+        ("other", "Other"),
     ] {
         assert_eq!(agent_name(client, 1), name);
         assert_eq!(agent_name(client, 2), format!("{name} 2"));
@@ -462,7 +464,8 @@ impl Host {
         agents.sort_by_key(|a| match a["client"].as_str() {
             Some("codex-cli") => 0,
             Some("claude-code") => 1,
-            _ => 2,
+            Some("opencode") => 2,
+            _ => 3,
         });
         let lost: Vec<_> = self
             .access
@@ -485,7 +488,7 @@ impl Host {
         let mut reviews = self.reviews.snapshot();
         let routes = self.access.snapshot(&mut reviews);
         Ok(
-            json!({"agents":agents,"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes}),
+            json!({"agents":agents,"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
         )
     }
 

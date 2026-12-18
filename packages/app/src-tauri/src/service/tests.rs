@@ -127,6 +127,116 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let load = json!({"action":"models"});
+    let models = host.model_command(&load).unwrap();
+    let model = &models["available"][0]["id"];
+    assert!(model.is_string());
+    let key = Uuid::new_v4().to_string();
+    let mut request = json!({"action":"saveModel","activate":false,"model":model,"key":key,"policy":models["policy"]});
+    for (field, bad) in [
+        ("model", json!("unknown")),
+        ("policy", json!("old")),
+        ("thresholds", json!({})),
+        ("key", json!("\r\n")),
+        ("endpoint", json!("other")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = bad;
+        assert!(host.model_command(&invalid).is_err());
+    }
+    let pending = host.model_command(&request).unwrap();
+    assert_eq!(pending["selected"]["inUse"], false);
+    assert_eq!(pending["selected"]["hasKey"], true);
+    assert!(host.profiles.registry().selection.is_none());
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.model_command(&load).unwrap(), pending);
+    assert!(host.profiles.registry().selection.is_none());
+    request["revision"] = pending["selected"]["revision"].clone();
+    request["activate"] = json!(true);
+    request.as_object_mut().unwrap().remove("key");
+    let saved = host.model_command(&request).unwrap();
+    assert_eq!(saved["selected"]["inUse"], true);
+    assert_eq!(saved["selected"]["hasKey"], true);
+    assert!(!saved.to_string().contains(&key));
+    assert!(host.model_command(&request).is_err());
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.model_command(&load).unwrap(), saved);
+    let mut draft = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":5432,"database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let first = host.handle(&draft).unwrap().finish(|_| panic!());
+    let profile = &first["profiles"][0];
+    let id = serde_json::from_value(profile["profileId"].clone()).unwrap();
+    assert!(profile["settings"].get("suggestions").is_none());
+    let mut arm = json!({"action":"autoMode","profileId":id,"destinationRevision":profile["destinationRevision"],"revision":saved["selected"]["revision"],"enabled":true});
+    let original = host.profiles.registry().clone();
+    for (field, invalid) in [
+        ("policy", json!("old")),
+        ("thresholds", json!({})),
+        ("model", json!("removed")),
+    ] {
+        let mut stale = original.clone();
+        let mut selection = serde_json::to_value(&stale.selection).unwrap();
+        selection[field] = invalid;
+        stale.selection = serde_json::from_value(selection).unwrap();
+        host.profiles.save_registry(stale).unwrap();
+        let description = host.model_command(&load).unwrap();
+        assert_eq!(description["selected"]["needsUpdate"], true);
+        assert!(description["selected"]["thresholds"].is_null());
+        assert!(host.handle(&arm).is_err());
+        assert!(host.armed.is_empty());
+    }
+    host.profiles.save_registry(original).unwrap();
+    host.handle(&arm).unwrap();
+    let token = host.armed[&id].token;
+    host.restart().unwrap();
+    assert_eq!(host.armed[&id].token, token);
+    process::check_interruptions(&mut host);
+    arm["enabled"] = json!(false);
+    assert_eq!(host.handle(&arm).unwrap().finish(|_| panic!()), false);
+    host.restart().unwrap();
+    assert!(host.armed.is_empty());
+    arm["enabled"] = json!(true);
+    host.handle(&arm).unwrap();
+    request["revision"] = saved["selected"]["revision"].clone();
+    request["thresholds"] = models["available"][0]["defaults"].clone();
+    request.as_object_mut().unwrap().remove("key");
+    let updated = host.model_command(&request).unwrap();
+    assert_eq!(updated["selected"]["hasKey"], true);
+    assert!(host.armed.is_empty());
+    assert!(host.handle(&arm).is_err());
+    arm["revision"] = updated["selected"]["revision"].clone();
+    host.handle(&arm).unwrap();
+    drop(host);
+    let mut host = start(&root);
+    assert!(host.armed.is_empty());
+    host.handle(&arm).unwrap();
+    draft["editId"] = profile["editId"].clone();
+    draft["fields"]["database"] = json!("changed");
+    host.handle(&draft).unwrap();
+    assert!(host.armed.is_empty());
+    assert!(host.handle(&arm).is_err());
+    request["revision"] = updated["selected"]["revision"].clone();
+    request["key"] = json!("");
+    assert!(host.model_command(&request).is_err());
+    request["activate"] = json!(false);
+    assert_eq!(
+        host.model_command(&request).unwrap()["selected"]["hasKey"],
+        false
+    );
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn relay_setup_and_relaunch() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
@@ -153,6 +263,9 @@ fn relay_setup_and_relaunch() {
     attach(&mut host, reference, true);
     assert_eq!(host.profiles.registry().registrations[reference].id, id);
     assert!(host.profiles.registry().public == registry.public);
+    let other = host.setup("other").unwrap();
+    attach(&mut host, other["reference"].as_str().unwrap(), true);
+    assert_eq!(host.profiles.registry().numbers["other"], 1);
     let next = host.setup("codex-cli").unwrap();
     attach(&mut host, next["reference"].as_str().unwrap(), true);
     let mut registry = host.profiles.registry().clone();

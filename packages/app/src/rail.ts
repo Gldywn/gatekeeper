@@ -2,7 +2,9 @@ import { escapeName } from "../../plugin/src/html";
 import { pencilIcon } from "../../plugin/src/icons";
 import { autoIcon } from "../../plugin/src/render/auto";
 
+import type { Color } from "./appearance";
 export type Connection = {
+  settings?: { color?: Color };
   profileId: string;
   name: string;
   connected?: boolean;
@@ -36,7 +38,7 @@ export function cells(rows: Connection[], selected?: string) {
   const reserved = new Set(labels);
   const used = new Set<string>();
   return rows
-    .map(({ profileId, name, connected, pending, write, auto }, i) => {
+    .map(({ profileId, name, connected, pending, write, auto, settings }, i) => {
       let label = labels[i];
       if (used.has(label)) {
         const [initial] = names[i];
@@ -49,7 +51,7 @@ export function cells(rows: Connection[], selected?: string) {
       const mode = write
         ? `<span class="write">${pencilIcon}<span>Write</span></span>`
         : "<span>Read-only</span>";
-      return `<div class="cell" data-profile="${escapeName(profileId)}">
+      return `<div class="cell" data-color="${settings?.color ?? "Graphite"}" data-profile="${escapeName(profileId)}">
       <button class="select" type="button"${selected === profileId ? ' aria-current="true"' : ""}>
       <span class="mark" aria-hidden="true">${escapeName(label)}</span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}

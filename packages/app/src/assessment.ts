@@ -1,6 +1,5 @@
 import { checkLoad, type Facts, planLoad, relKey } from "../../plugin/src/sql/load";
 import { analyzeOutput, outputSchema, textSchema } from "../../plugin/src/sql/output";
-import type { Settings } from "./settings";
 
 export type TableFacts = {
   name: string;
@@ -12,11 +11,7 @@ export type TableFacts = {
   indexes: { unique: boolean; columns: (string | null)[] }[] | null;
 };
 
-export function assessment(
-  sql: string,
-  tables: TableFacts[] | null | undefined,
-  settings: Settings,
-) {
+export function assessment(sql: string, tables: TableFacts[] | null | undefined) {
   const engine = "postgresql";
   const plan = planLoad(sql, engine);
   const facts: Facts = new Map();
@@ -47,10 +42,6 @@ export function assessment(
             (ref) => facts.get(relKey({ schema: ref.schema, table: ref.name }))?.columns ?? null,
           ),
         );
-  if (schema) {
-    if (!settings.piiFlagging) schema.pii = [];
-    if (!settings.clientFlagging) schema.client = [];
-  }
   const complete = plan.relations.every((r) => facts.has(relKey(r)));
   const loadResult = checkLoad(
     plan,

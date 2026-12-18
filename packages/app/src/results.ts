@@ -3,6 +3,7 @@ import { resultsDialogHtml } from "../../plugin/src/render/detail";
 import { mountResultGrid } from "../../plugin/src/render/grid";
 import { resultCsv, resultMarkdown } from "../../plugin/src/render/resultexport";
 import type { HistItem } from "../../plugin/src/types";
+import { relief } from "./appearance";
 
 export type Result = {
   fields: { name: string; typeOid: number }[];
@@ -41,7 +42,7 @@ export function showGrid(
     find("[data-result-grid]"),
     table,
     Math.max(150, pane.clientHeight - 225),
-    { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
+    { pager: find("[data-grid-pager]"), count: find("[data-grid-count]"), separator: "-" },
     data.fields.map((f) => f.name),
   );
   let trigger: HTMLElement | undefined;
@@ -80,6 +81,7 @@ export function showGrid(
     closeMenu();
     const count = pane.closest("#inbox")!.querySelector("#queueCount")!;
     overlay.innerHTML = resultsDialogHtml(item, Number(count.textContent), "postgresql");
+    overlay.querySelector(".panel-head")!.insertAdjacentHTML("afterbegin", relief);
     overlay.querySelector(".results-card")!.append(wrapper);
     overlay.querySelector<HTMLElement>("[data-results-close]")!.onclick = close;
     overlay.querySelector<HTMLElement>("[data-results-queue]")!.onclick = () => {

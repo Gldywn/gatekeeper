@@ -6,8 +6,8 @@ import {
   copyIcon,
   dbCylinderIcon,
   xCircleIcon,
-  xIcon,
 } from "../../plugin/src/icons";
+import { heading } from "./appearance";
 import type { Profile } from "./profile";
 import { revealTogether } from "./readiness";
 
@@ -15,6 +15,7 @@ export const clients = {
   "codex-cli": "Codex CLI",
   "claude-code": "Claude Code",
   opencode: "OpenCode",
+  other: "Other",
 };
 export type Client = keyof typeof clients;
 type Link = { reference: string; relay: string };
@@ -25,6 +26,11 @@ function shell(value: string) {
 
 const config = "~/.config/opencode/opencode.json";
 export function instructions(client: Client, { reference, relay }: Link, name: string) {
+  const target = /^[\p{Letter}\p{Number} _-]+$/u.test(name) ? name : JSON.stringify(name);
+  if (client === "other")
+    return [
+      `Add a local stdio MCP server named "gatekeeper" to this client's MCP settings. Use ${JSON.stringify(relay)} as the command and ["--access", ${JSON.stringify(reference)}] as its arguments. Preserve the other entries. Do not print the access reference. If you need a restart, tell me how to reconnect. Then use Gatekeeper to propose SELECT 1 on ${target}. Wait for my approval and confirm that it returns 1.`,
+    ];
   const command = `${shell(relay)} --access ${shell(reference)}`;
   const settings =
     client === "codex-cli"
@@ -37,17 +43,13 @@ export function instructions(client: Client, { reference, relay }: Link, name: s
   "enabled": true
 } } }`;
   const skill = "npx skills add Gldywn/gatekeeper";
-  const test = `Run SELECT 1 through Gatekeeper on ${/^[\p{Letter}\p{Number} _-]+$/u.test(name) ? name : JSON.stringify(name)}.`;
+  const test = `Run SELECT 1 through Gatekeeper on ${target}.`;
   const instruction =
     client === "opencode"
       ? `Merge this MCP entry into ${config}.`
       : "Run this command to add the MCP server.";
   const prompt = `${instruction}\n${settings}\n\nInstall the gatekeeper skill for ${clients[client]}.\n${skill}\n\n${test}`;
   return [prompt, settings, skill, test];
-}
-
-export function heading(name: string, icon = botIcon) {
-  return `<div class="panel-head"><span class="panel-head-ico">${icon}</span><span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
 }
 
 export function setup(main: HTMLElement, profile: Profile, close: () => void) {
@@ -59,22 +61,34 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
       })) as Link;
       const text = instructions(client, link, profile.name);
       const block = (heading: string, i: number) =>
-        `<section class="setup-step"><b>${heading}</b><div class="snippet"><pre>${escapeHtml(text[i])}</pre><button type="button" class="plain copy">${copyIcon}Copy</button></div></section>`;
+        `<section class="setup-step"><b>${heading}</b><div class="snippet"><pre>${text[i]
+          .split(/(\s+)/)
+          .map((word) =>
+            word.includes("-") ? `<span>${escapeHtml(word)}</span>` : escapeHtml(word),
+          )
+          .join(
+            "",
+          )}</pre><button type="button" class="plain copy">${copyIcon}Copy</button></div></section>`;
       const tabs = (Object.keys(clients) as Client[])
         .map(
           (id) =>
-            `<button type="button" data-client="${id}" aria-pressed="${client === id}">${agentBadge(id)}${clients[id]}</button>`,
+            `<button type="button" data-client="${id}" aria-pressed="${client === id}">${id === "other" ? botIcon : agentBadge(id)}${clients[id]}</button>`,
         )
         .join("");
       const html = `<section class="sheet flow setup" aria-labelledby="heading">${heading("Connect an agent")}
         <div class="flowbody">
         <div class="connected">${dbCylinderIcon}<b>${escapeName(profile.name)}</b><code>${escapeName(profile.database)}</code></div>
         <div class="tabs">${tabs}</div>
+        ${client === "other" ? `<section class="other-guide"><h2>Gatekeeper works with any client that supports MCP.</h2><p>Paste this prompt into your agent to connect it to Gatekeeper.</p></section>` : ""}
         <button type="button" class="sa-enable tonal ev-copy copy">${copyIcon}Copy prompt for your agent</button>
-        <div class="rule">or set up manually</div>
+        ${
+          client === "other"
+            ? ""
+            : `<div class="rule">or set up manually</div>
         ${block(`1. Add the MCP server${client === "opencode" ? ` <code>${config}</code>` : ""}`, 1)}
         ${block("2. Install the gatekeeper skill", 2)}
-        ${block("3. Ask your agent", 3)}
+        ${block("3. Ask your agent", 3)}`
+        }
         </div></section>`;
       return () => {
         main.innerHTML = html;

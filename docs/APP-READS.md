@@ -1,9 +1,54 @@
 # PostgreSQL reads in the Mac app
 
 PostgreSQL refuses ordinary writes to persistent local tables inside the app's
-transaction even if Gatekeeper mistakes a write for a read. For example, a
+transaction. Manual approval and Auto mode use this same restriction. For example, a
 function called by an approved `SELECT` cannot delete a row in that transaction.
 This protection works without a separate role.
+
+## Auto mode
+
+Auto mode starts off. Enabling it covers new proposals from every granted
+access on that connection, including future grants. It survives a temporary
+loss of the connection. Quitting the app, changing the destination or saving
+new model settings turns it off. The selected model checks reads on every
+connection, including reads that require manual approval.
+
+The model sees SQL structure and identifiers. Gatekeeper removes comments,
+replaces literals with parameters and parses the result again. This includes
+JSON keys and paths, limits, and every entry in a list. A provider can see
+aliases, routine names and even unknown identifiers. Text in double quotes
+is an identifier in PostgreSQL. Do not use double quotes for private values.
+Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
+cannot preserve the statement structure, or the whole input cannot fit,
+the request stays manual. The same applies if the model is unavailable,
+its answer is incomplete or any of its five questions raises a concern.
+Column alerts help human reviewers and have no vote in Auto mode.
+
+For a passing evaluation, the PostgreSQL driver checks direct calls in the
+same read-only session immediately before dispatch. It binds names from the
+raw parse tree to a fixed catalog query. It never submits the statement for
+planning or argument resolution. Even planning could execute user code.
+It records the effective search path and uses only pg_catalog for its own
+lookup. A savepoint restores the original path before execution.
+
+For each function (including aggregates and window functions), operator
+and cast target, the driver checks every matching candidate in scope.
+Qualified names use only their specified schema. It requires pg_catalog
+objects and implementations below PostgreSQL's first normal object ID
+(16384) and rejects extension routines. It checks column types for custom
+I/O and casts added between built-in types. A missing routine, a possible
+user overload, unknown call syntax or a failed check requires manual review.
+An unrelated overload of the same name can cause a hold. So can an
+expression such as `BETWEEN` when the raw grammar does not identify the
+underlying operators. Unknown columns and tables can still reach PostgreSQL
+and fail there. The model assesses the risks it can see in the rewritten SQL.
+Concurrent catalog changes between the lookup and dispatch remain possible.
+
+Before dispatch the app checks the original SQL, lease, grant, destination
+revision, model and policy again. Both approval paths use the same execution
+controls below. The database receives the original SQL once. PostgreSQL reports a refused
+write like any other failed statement. Both modes return up to 10,000 rows
+and 8 MiB, with `truncated` set when the app cuts the result.
 
 ## What enforces it
 
@@ -43,7 +88,21 @@ Local rollback cannot undo work outside the transaction. Code called by a query
 can affect files or other sessions if privileges allow it. An extension such as
 [`dblink`](https://www.postgresql.org/docs/current/contrib-dblink-exec.html)
 can commit changes through a separate connection, even to the same database.
+With sufficient privileges, server-side
+[`COPY`](https://www.postgresql.org/docs/16/sql-copy.html) can write a file
+or run a program even in a read-only transaction. Reading a
+[foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
+can run external code or contact another server.
+
+A view or a row security policy can call a function absent from the submitted
+SQL. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
+interpret arguments as queries or relation names. The model sees placeholders
+for literal arguments. The catalog check verifies only direct calls. Auto mode
+can therefore run a read without seeing what these indirect calls do.
+
 Result limits do not bound database work or protect sensitive columns.
+Each decision covers one statement. Repeated lookups can retrieve many
+records even when each lookup returns just one row.
 
 Use a login with only the table and routine privileges needed. Check inherited
 rights, `PUBLIC` grants and access to privileged functions and extensions.
