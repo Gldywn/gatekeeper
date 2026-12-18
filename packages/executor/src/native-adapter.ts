@@ -8,6 +8,9 @@ const binary = fileURLToPath(
   new URL("../../app/src-tauri/target/debug/examples/conformance", import.meta.url),
 );
 export function nativeFacts(config: ExecutorConfig, name: string) {
+  return nativeStructure(config, [{ schema: null, name }]);
+}
+export function nativeStructure(config: ExecutorConfig, structure: object) {
   const { host, port, user, database, tls, password } = config;
   const result = spawnSync(binary, ["--test-connection"], {
     env: { TMPDIR: process.env.TMPDIR },
@@ -17,7 +20,7 @@ export function nativeFacts(config: ExecutorConfig, name: string) {
       fields: { name: "test", host, port, user, database, tls: tls.mode, role: "pg_read_all_data" },
       password,
       ca: null,
-      structure: [{ schema: null, name }],
+      structure,
     }),
   });
   if (result.status !== 0) throw Error("Native inspection failed");

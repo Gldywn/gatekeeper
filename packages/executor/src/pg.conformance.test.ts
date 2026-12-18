@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
-import { native, nativeFacts } from "./native-adapter.ts";
+import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
 import { createPgExecutor } from "./pg.ts";
 
 // The synthetic database of test-db/compose.yaml; without a port the suite reports as skipped.
@@ -71,54 +71,55 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ).toMatchObject({ ...held, permissions: { hits: [{ property }] } });
       }
       expect(await auto("SELECT count(*) FROM users", [table])).toMatchObject(held);
+      expect(
+        await auto("SELECT a.id FROM users a CROSS JOIN users b LIMIT 1", [
+          table,
+          { ...table, column: "id", value: false },
+        ]),
+      ).toMatchObject({ ...held, permissions: { hits: [{ table: "users" }] } });
       expect(await auto("SELECT missing FROM users")).toMatchObject({
         ...held,
         permissions: { unresolved: true },
       });
       expect(await auto("SELECT id FROM missing")).toMatchObject(held);
+      expect(await auto("SELECT 1 UNION SELECT 2", [])).toMatchObject({
+        ...held,
+        permissions: { unresolved: true },
+      });
       expect(await auto("SELECT tablename FROM pg_catalog.pg_tables")).toMatchObject(held);
-      if (
-        process.env.GATEKEEPER_DISPOSABLE_PG_PORT === port &&
-        Number(port) >= 10240 &&
-        port !== "54329"
-      ) {
-        const { default: pg } = await import("pg");
-        const setup = new pg.Client({ ...target, connectionTimeoutMillis: 3000 });
-        const schema = `permissions_${crypto.randomUUID().replaceAll("-", "")}`;
-        await setup.connect();
-        try {
-          await setup.query(`CREATE SCHEMA ${schema};
-            CREATE VIEW ${schema}.visible AS SELECT id FROM public.users WHERE phone IS NOT NULL;
-            CREATE VIEW ${schema}.people AS SELECT u AS person FROM public.users u;
-            CREATE TABLE ${schema}.parent (id int) PARTITION BY LIST (id);
-            CREATE TABLE ${schema}.child PARTITION OF ${schema}.parent DEFAULT;`);
-          expect(await auto(`SELECT id FROM ${schema}.visible`)).toMatchObject({
-            ...held,
-            permissions: { hits: [{ table: "users", column: "phone" }] },
-          });
-          expect(await auto(`SELECT person FROM ${schema}.people`)).toMatchObject({
-            ...held,
-            permissions: { hits: [{ table: "users", column: "phone" }] },
-          });
-          for (const [from, protectedTable] of [
-            ["parent", "child"],
-            ["child", "parent"],
-          ]) {
-            expect(
-              await auto(`SELECT id FROM ${schema}.${from}`, [
-                { ...table, schema, table: protectedTable, column: "id" },
-              ]),
-            ).toMatchObject({ ...held, permissions: { hits: [{ table: protectedTable }] } });
-          }
-        } finally {
-          await setup.end();
-        }
+      const schema = "permission_fixtures";
+      for (const sql of [`SELECT id FROM ${schema}.visible`, `SELECT person FROM ${schema}.people`])
+        expect(await auto(sql)).toMatchObject({
+          ...held,
+          permissions: { hits: [{ table: "users", column: "phone" }] },
+        });
+      for (const [from, protectedTable] of [
+        ["parent", "child"],
+        ["child", "parent"],
+      ]) {
+        expect(
+          await auto(`SELECT id FROM ${schema}.${from}`, [
+            { ...table, schema, table: protectedTable, column: "id" },
+          ]),
+        ).toMatchObject({ ...held, permissions: { hits: [{ table: protectedTable }] } });
       }
       expect(await auto("SELECT 1")).toMatchObject({ ok: true });
       expect(await auto("SELECT phone FROM users", [])).toMatchObject({ ok: true });
     } finally {
       await executor.close();
     }
+  });
+  it("counts, pages and validates the permission catalog under the read role", () => {
+    const schema = "permission_fixtures";
+    const table = { schema, table: "parent", column: "id" };
+    const read = (catalog: object) => nativeStructure(target, { catalog });
+    expect(read({ count: true })).toBeGreaterThanOrEqual(4);
+    const page = read({ after: [schema, "child"] });
+    expect(page.tables).toContainEqual({ schema, table: "parent", columns: ["id"] });
+    expect(page.tables.some((t: { table: string }) => t.table === "child")).toBe(false);
+    expect(read({ targets: [table, { ...table, table: "absent" }] }).tables).toEqual([
+      { schema, table: "parent", columns: ["id"] },
+    ]);
   });
   it("finds review columns in the original search path under the read role", () => {
     expect(nativeFacts(target, "products")).toMatchObject([

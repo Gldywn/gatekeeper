@@ -55,9 +55,18 @@ impl Host {
                 .ok_or(())?["changes"]
                 .clone(),
             Some("save") => input["changes"].clone(),
-            Some("get") => Value::Null,
+            Some("get") => input["targets"].clone(),
+            Some("count") => Value::Null,
             _ => return Err(()),
         };
+        if !changes.is_null()
+            && !changes
+                .as_array()
+                .is_some_and(|a| (1..=50).contains(&a.len()))
+        {
+            return Err(());
+        }
+        state.service()?;
         // A settings visit must not start a saved command or block lease renewal.
         let connection = state
             .access
@@ -66,20 +75,28 @@ impl Host {
         let route = state.access.route_id(profile, revision);
         let probes = state.probes.clone();
         drop(state);
-        let tables = probes.probe(connection, json!("permissions"))?;
-        let rows = tables.as_array().ok_or(())?;
+        let query =
+            json!({"count":input["kind"]=="count","targets":changes,"after":input["after"]});
+        let mut page = probes.probe(connection, json!({"catalog":query}))?;
         let mut state = Self::for_form(host, false)?;
         if state.profiles.revision(profile) != Some(revision)
             || state.access.route_id(profile, revision) != route
         {
             return Err(());
         }
+        if input["kind"] == "count" {
+            return page.as_u64().map(Value::from).ok_or(());
+        }
+        let rows = page["tables"].as_array().ok_or(())?;
         if input["kind"] == "get" {
-            let mut reply = state.permission_call(input)?;
-            reply["tables"] = tables;
+            let mut reply = state.permission_call(&json!({
+                "kind":"get","profileId":profile,"destinationRevision":revision
+            }))?;
+            reply["tables"] = page["tables"].take();
+            reply["next"] = page["next"].take();
             return Ok(reply);
         }
-        for change in changes.as_array().filter(|a| a.len() <= 50).ok_or(())? {
+        for change in changes.as_array().ok_or(())? {
             if !rows.iter().any(|t| {
                 t["schema"] == change["schema"]
                     && t["table"] == change["table"]

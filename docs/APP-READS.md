@@ -56,6 +56,16 @@ future columns too. A column can override each setting separately. For
 example, if a table has Always ask and Personal data, clearing Always ask
 on one column still leaves Personal data on. Either data mark requires
 approval in Auto mode. Clearing a mark never cancels a model finding.
+When a column setting matches its table again, it follows future changes
+to the table.
+
+Permissions uses the saved login to count the readable tables and views
+on each connection, independently of Schema access. It reuses counts
+while you browse. If the connection needs Before connecting commands,
+it shows Unavailable until the route is open. Visiting Settings never
+starts those commands. Browsing fetches up to 64 pages of 1,000 tables
+or 8 MiB each. Larger catalogs show Unavailable instead of a partial
+list. Reviewing and applying proposals looks up only the named targets.
 
 The app checks references throughout the statement, including filters,
 joins, grouping and sorting. The driver resolves names and expands stars
@@ -65,8 +75,9 @@ checks dependencies of the whole definition, including filters. A partition
 read checks its ancestors and a parent read checks its descendants. This can
 hold more reads than the query plan would actually need.
 
-An unresolved reference requires review. This includes ambiguous names,
-extra query scopes, unsupported syntax and checks beyond the lookup limits
+An unresolved reference requires review even without saved marks.
+This includes ambiguous names, extra query scopes, unsupported syntax
+and checks beyond the lookup limits
 (16 relations, 256 column references or 32,768 resolved targets). A person
 can still approve the original statement once. Rules follow exact schema,
 table and column names. Review them after renaming or replacing database
@@ -78,6 +89,8 @@ shows the differences that remain. Save applies a person's own changes
 immediately. Accept applies the displayed batch together, provided the
 grant, destination, settings revision and named targets are still current.
 Reject discards it. Removing access drops outstanding proposals for that grant.
+Older app versions without Permissions ignore the settings. Keep Auto
+mode off if you return to such a version.
 
 ## What enforces it
 

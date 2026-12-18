@@ -115,7 +115,8 @@ export function postgresPermissions(sql: string) {
   let unresolved = false;
   let selects = 0;
   const refs = postgresRoutines(sql, (key, value) => {
-    if (key === "SelectStmt" && ++selects > 1) unresolved = true;
+    // Set operations contain unwrapped SELECTs in larg and rarg.
+    if (key === "SelectStmt" && (++selects > 1 || value.larg || value.rarg)) unresolved = true;
     if (
       key === "RangeSubselect" ||
       key === "CommonTableExpr" ||

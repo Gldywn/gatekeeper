@@ -1,6 +1,6 @@
 -- Resolve the original search path without planning the proposed statement.
 WITH RECURSIVE sources AS (
-  SELECT q.*, r.oid, r.nspname, coalesce(q.alias,q.name) AS label
+  SELECT row_number() OVER () AS source_id, q.*, r.oid, r.nspname, coalesce(q.alias,q.name) AS label
   FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text)
   LEFT JOIN LATERAL (
     SELECT c.oid, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -13,14 +13,14 @@ WITH RECURSIVE sources AS (
   SELECT f.*, row_number() OVER () AS id
   FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" boolean)
 ), matches AS (
-  SELECT f.id,s.oid,a.attname::text AS col
+  SELECT f.id,s.source_id,a.attname::text AS col
   FROM fields f JOIN sources s ON (f.qualifier IS NULL OR f.qualifier=s.label)
     AND (f.schema IS NULL OR (s.alias IS NULL AND f.schema=s.nspname::text))
   JOIN pg_attribute a ON a.attrelid=s.oid AND a.attnum>0 AND NOT a.attisdropped
     AND (f.name IS NULL OR f.name=a.attname::text)
 ), direct AS (
-  -- A count or constant projection may refer to a table without naming a column.
-  SELECT DISTINCT s.oid, m.col FROM sources s LEFT JOIN matches m ON m.oid=s.oid
+  -- Keep an unqualified table target for each occurrence that supplies only rows.
+  SELECT DISTINCT s.oid, m.col FROM sources s LEFT JOIN matches m USING(source_id)
 ), touched(oid,col,direction) AS (
   SELECT oid,col,0 FROM direct
   UNION
@@ -55,7 +55,7 @@ SELECT json_build_object(
         AND d.classid='pg_rewrite'::regclass AND d.refclassid='pg_class'::regclass
         WHERE w.ev_class=c.oid AND w.ev_type='1' AND d.refobjid<>c.oid))
     OR EXISTS (SELECT FROM fields f LEFT JOIN matches m ON f.id=m.id
-      GROUP BY f.id,f.name,f."using" HAVING count(m.oid)=0 OR
-      (f.name IS NOT NULL AND NOT coalesce(f."using",false) AND count(m.oid)<>1)),
+      GROUP BY f.id,f.name,f."using" HAVING count(m.source_id)=0 OR
+      (f.name IS NOT NULL AND NOT coalesce(f."using",false) AND count(m.source_id)<>1)),
   'targets',coalesce((SELECT json_agg(t) FROM targets t),'[]'::json)
 )

@@ -23,6 +23,7 @@ import { revealTogether } from "./readiness";
 
 type Table = { schema: string; table: string; columns: string[] };
 type Catalog = Rules & { tables: Table[] };
+type Page = Catalog & { next?: [string, string] };
 type Action = () => void;
 const labels = {
   always_ask: "Always ask",
@@ -58,8 +59,25 @@ const destination = ({ profileId, destinationRevision }: Profile) => ({
 });
 const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
-const load = (profile: Profile) =>
-  invoke<Catalog>({ kind: "get", ...destination(profile) }).catch(() => null);
+async function load(profile: Profile, targets?: Change[]): Promise<Catalog | null> {
+  const page = (after?: Page["next"]) =>
+    invoke<Page>({ kind: "get", ...destination(profile), after, targets });
+  try {
+    const catalog = await page();
+    let after = catalog.next;
+    for (let pages = 1; after; pages++) {
+      // Do not chase an unbounded or continuously changing catalog.
+      if (pages >= 64) return null;
+      const more = await page(after);
+      if (more.revision !== catalog.revision) return null;
+      catalog.tables.push(...more.tables);
+      after = more.next;
+    }
+    return catalog;
+  } catch {
+    return null;
+  }
+}
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
 export type PermissionFinding = { unresolved: boolean; hits: (Target & { property: Property })[] };
@@ -142,7 +160,7 @@ export function permissionSettings(
     );
   function detail(p: Proposal, profile: Profile) {
     void revealTogether(main, async () => {
-      const catalog = await load(profile);
+      const catalog = await load(profile, p.changes);
       const valid =
         catalog?.revision === p.revision &&
         p.changes.every((c) =>
@@ -212,6 +230,7 @@ export function permissionSettings(
       };
     });
   }
+  const totals = new Map<Profile, Promise<number | null>>();
   function overview() {
     const link = (icon: string, name: string, desc: string) =>
       `<button class="lined">${mark(icon)}${stack(name, desc)}<span class="count"></span>${chevronRight}</button>`;
@@ -244,10 +263,15 @@ export function permissionSettings(
     async function counts() {
       while (mailbox.isConnected && index < buttons.length) {
         const i = index++;
-        const data = await load(profiles[i]);
-        buttons[i].querySelector(".count")!.textContent = data
-          ? count(data.tables.length, "table")
-          : "Unavailable";
+        const profile = profiles[i];
+        if (!totals.has(profile))
+          totals.set(
+            profile,
+            invoke<number>({ kind: "count", ...destination(profile) }).catch(() => null),
+          );
+        const n = await totals.get(profile)!;
+        buttons[i].querySelector(".count")!.textContent =
+          n === null ? "Unavailable" : count(n, "table");
       }
     }
     void counts();
@@ -256,6 +280,7 @@ export function permissionSettings(
   function open(profile: Profile, back: Action) {
     void revealTogether(main, async () => {
       const catalog = await load(profile);
+      totals.set(profile, Promise.resolve(catalog?.tables.length ?? null));
       return () => {
         const top = heading(
           `${escapeName(profile.name)}<small>${code(profile.database)}${catalog ? `<span class="n-tables">${count(catalog.tables.length, "table")}</span>` : ""}</small>`,

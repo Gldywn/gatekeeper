@@ -146,23 +146,27 @@ pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()
     Ok(Value::Array(result))
 }
 
-pub(super) fn tables(client: &mut Client) -> Result<Value, ()> {
-    client
-        .command("SET LOCAL search_path = pg_catalog")
-        .map_err(|_| ())?;
-    let rows = client
-        .query(include_str!("tables.sql"), PGRES_TUPLES_OK)
-        .map_err(|_| ())?;
-    let mut result = Vec::new();
+pub(super) fn tables(client: &mut Client, input: &Value) -> Result<Value, ()> {
+    let rows = catalog(client, include_str!("tables.sql"), input.clone())?;
+    let count = unsafe { pq::PQntuples(rows.0) };
+    if input["count"] == true {
+        return if count == 0 {
+            Ok(json!(0))
+        } else {
+            rows.record(0)
+        };
+    }
+    let mut result: Vec<Value> = Vec::new();
     let mut bytes = 0;
-    for i in 0..unsafe { pq::PQntuples(rows.0) } {
+    for i in 0..count {
         bytes += unsafe { pq::PQgetlength(rows.0, i, 0) } as usize + 1;
-        if bytes > 8 * 1024 * 1024 || i >= 5000 {
-            return Err(());
+        if bytes > 8 * 1024 * 1024 || i >= 1000 {
+            let last = result.last().ok_or(())?;
+            return Ok(json!({"tables":result,"next":[last["schema"],last["table"]]}));
         }
         result.push(rows.record(i)?);
     }
-    Ok(Value::Array(result))
+    Ok(json!({"tables":result}))
 }
 
 pub(super) fn describe(client: &mut Client, include: bool) -> Result<Value, ()> {

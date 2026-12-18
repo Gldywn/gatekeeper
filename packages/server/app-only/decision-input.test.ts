@@ -102,6 +102,7 @@ it("keeps qualified and unqualified references in every clause and flags extra s
   });
   expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);
   expect(postgresPermissions("SELECT * FROM t a(x)")?.unresolved).toBe(true);
+  expect(postgresPermissions("SELECT a FROM t UNION SELECT b FROM u")?.unresolved).toBe(true);
 });
 
 it("checks each complete model input in the adapter's own units", () => {
