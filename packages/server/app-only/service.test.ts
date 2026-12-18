@@ -28,6 +28,7 @@ import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
+import { ModelReviews } from "./models.js";
 import * as postgres from "./postgres-input.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
@@ -466,7 +467,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const target = { profileId: "a", destinationRevision: "1" };
     const activation = randomUUID();
     const revision = randomUUID();
-    const model = { model: jevId, key: randomUUID(), policy, revision };
+    const model = { model: jevId, key: randomUUID(), policy, revision, thresholds: null };
+    const drop = vi.spyOn(ModelReviews.prototype, "drop");
     expect(await app.send({ command: "autoMode", ...target, activation, revision })).toEqual({});
     const sql = "SELECT email FROM contacts";
     const { requestId } = await call(app.client, propose, { ...proposal, sql });
@@ -488,6 +490,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(row.automatic).toBeUndefined();
     expect(row.planned).toBeUndefined();
+    expect(drop).toHaveBeenCalledWith(row.leaseId);
     expect(await app.send({ command: "heartbeat" })).not.toBeNull();
   });
 
