@@ -147,26 +147,56 @@ pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()
 }
 
 pub(super) fn tables(client: &mut Client, input: &Value) -> Result<Value, ()> {
-    let rows = catalog(client, include_str!("tables.sql"), input.clone())?;
-    let count = unsafe { pq::PQntuples(rows.0) };
-    if input["count"] == true {
-        return if count == 0 {
-            Ok(json!(0))
-        } else {
-            rows.record(0)
-        };
-    }
-    let mut result: Vec<Value> = Vec::new();
-    let mut bytes = 0;
-    for i in 0..count {
-        bytes += unsafe { pq::PQgetlength(rows.0, i, 0) } as usize + 1;
-        if bytes > 8 * 1024 * 1024 || i >= 1000 {
-            let last = result.last().ok_or(())?;
-            return Ok(json!({"tables":result,"next":[last["schema"],last["table"]]}));
+    client
+        .command("SET LOCAL search_path = pg_catalog")
+        .map_err(|_| ())?;
+    let sql = CString::new(include_str!("tables.sql")).map_err(|_| ())?;
+    let value = CString::new(input.to_string()).map_err(|_| ())?;
+    // One snapshot and one login even for a large catalog. Bound memory before
+    // libpq can buffer every column name of every relation at once.
+    unsafe {
+        if pq::PQsendQueryParams(
+            client.0,
+            sql.as_ptr(),
+            1,
+            ptr::null(),
+            [value.as_ptr()].as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            0,
+        ) != 1
+            || pq::PQsetSingleRowMode(client.0) != 1
+        {
+            return Err(());
         }
-        result.push(rows.record(i)?);
     }
-    Ok(json!({"tables":result}))
+    let mut result = Vec::new();
+    let mut bytes = 0;
+    loop {
+        let row = Rows(unsafe { pq::PQgetResult(client.0) });
+        if row.0.is_null() || !client.utf8() {
+            return Err(());
+        }
+        match unsafe { pq::PQresultStatus(row.0) } {
+            PGRES_TUPLES_OK => break,
+            PGRES_SINGLE_TUPLE => {
+                bytes += unsafe { pq::PQgetlength(row.0, 0, 0) } as usize + 1;
+                if bytes > 16 * 1024 * 1024 || result.len() >= 64000 {
+                    return Err(());
+                }
+                result.push(row.record(0)?);
+            }
+            _ => return Err(()),
+        }
+    }
+    if !Rows(unsafe { pq::PQgetResult(client.0) }).0.is_null() {
+        return Err(());
+    }
+    if input["count"] == true {
+        Ok(result.pop().unwrap_or(json!(0)))
+    } else {
+        Ok(Value::Array(result))
+    }
 }
 
 pub(super) fn describe(client: &mut Client, include: bool) -> Result<Value, ()> {

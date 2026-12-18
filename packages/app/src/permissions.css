@@ -92,6 +92,9 @@
 .catalog .flowbody {
   grid-auto-rows: max-content;
 }
+.catalog.tables .flowbody[aria-busy="true"] {
+  min-height: 180px;
+}
 .catalog .warning {
   margin: 8px 12px;
   padding: 10px;

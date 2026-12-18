@@ -75,9 +75,8 @@ impl Host {
         let route = state.access.route_id(profile, revision);
         let probes = state.probes.clone();
         drop(state);
-        let query =
-            json!({"count":input["kind"]=="count","targets":changes,"after":input["after"]});
-        let mut page = probes.probe(connection, json!({"catalog":query}))?;
+        let query = json!({"count":input["kind"]=="count","targets":changes});
+        let tables = probes.probe(connection, json!({"catalog":query}))?;
         let mut state = Self::for_form(host, false)?;
         if state.profiles.revision(profile) != Some(revision)
             || state.access.route_id(profile, revision) != route
@@ -85,15 +84,14 @@ impl Host {
             return Err(());
         }
         if input["kind"] == "count" {
-            return page.as_u64().map(Value::from).ok_or(());
+            return tables.as_u64().map(Value::from).ok_or(());
         }
-        let rows = page["tables"].as_array().ok_or(())?;
+        let rows = tables.as_array().ok_or(())?;
         if input["kind"] == "get" {
             let mut reply = state.permission_call(&json!({
                 "kind":"get","profileId":profile,"destinationRevision":revision
             }))?;
-            reply["tables"] = page["tables"].take();
-            reply["next"] = page["next"].take();
+            reply["tables"] = tables;
             return Ok(reply);
         }
         for change in changes.as_array().ok_or(())? {

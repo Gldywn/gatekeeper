@@ -23,7 +23,6 @@ import { revealTogether } from "./readiness";
 
 type Table = { schema: string; table: string; columns: string[] };
 type Catalog = Rules & { tables: Table[] };
-type Page = Catalog & { next?: [string, string] };
 type Action = () => void;
 const labels = {
   always_ask: "Always ask",
@@ -49,8 +48,8 @@ const identifier = (name: string) =>
 const qualified = ({ schema, table }: Target) =>
   `<code>${identifier(schema)}.<strong>${identifier(table)}</strong></code>`;
 const profileTitle = (p: Profile) => `<span>${escapeName(p.name)}</span>${code(p.database)}`;
-const search = (text: string, value = "") =>
-  `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}" value="${escapeName(value)}"></label>`;
+const search = (text: string) =>
+  `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
 const actions = (cancel: string, save: string) =>
   `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div><div class="commit"><button class="plain">${cancel}</button><button class="btn approve write">${save}</button></div>`;
 const destination = ({ profileId, destinationRevision }: Profile) => ({
@@ -59,25 +58,8 @@ const destination = ({ profileId, destinationRevision }: Profile) => ({
 });
 const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
-async function load(profile: Profile, targets?: Change[]): Promise<Catalog | null> {
-  const page = (after?: Page["next"]) =>
-    invoke<Page>({ kind: "get", ...destination(profile), after, targets });
-  try {
-    const catalog = await page();
-    let after = catalog.next;
-    for (let pages = 1; after; pages++) {
-      // Do not chase an unbounded or continuously changing catalog.
-      if (pages >= 64) return null;
-      const more = await page(after);
-      if (more.revision !== catalog.revision) return null;
-      catalog.tables.push(...more.tables);
-      after = more.next;
-    }
-    return catalog;
-  } catch {
-    return null;
-  }
-}
+const load = (profile: Profile, targets?: Change[]) =>
+  invoke<Catalog>({ kind: "get", ...destination(profile), targets }).catch(() => null);
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
 export type PermissionFinding = { unresolved: boolean; hits: (Target & { property: Property })[] };
@@ -269,7 +251,9 @@ export function permissionSettings(
             profile,
             invoke<number>({ kind: "count", ...destination(profile) }).catch(() => null),
           );
-        const n = await totals.get(profile)!;
+        const request = totals.get(profile)!;
+        const n = await request;
+        if (n === null && totals.get(profile) === request) totals.delete(profile);
         buttons[i].querySelector(".count")!.textContent =
           n === null ? "Unavailable" : count(n, "table");
       }
@@ -278,72 +262,100 @@ export function permissionSettings(
     void counts();
   }
   function open(profile: Profile, back: Action) {
-    void revealTogether(main, async () => {
+    const title = (catalog?: Catalog | null) =>
+      heading(
+        `${escapeName(profile.name)}<small>${code(profile.database)}${catalog ? `<span class="n-tables">${count(catalog.tables.length, "table")}</span>` : ""}</small>`,
+        direct ? "Settings" : "Permissions",
+        mark(dbCylinderIcon),
+      );
+    sheet("tables", title(), "", back);
+    const body = find<HTMLElement>(".flowbody");
+    void revealTogether(body, async () => {
       const catalog = await load(profile);
-      totals.set(profile, Promise.resolve(catalog?.tables.length ?? null));
       return () => {
-        const top = heading(
-          `${escapeName(profile.name)}<small>${code(profile.database)}${catalog ? `<span class="n-tables">${count(catalog.tables.length, "table")}</span>` : ""}</small>`,
-          direct ? "Settings" : "Permissions",
-          mark(dbCylinderIcon),
-        );
+        if (catalog) totals.set(profile, Promise.resolve(catalog.tables.length));
+        const top = title(catalog);
         if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
         let read = permissions(catalog.marks);
         const schemas = [...new Set(catalog.tables.map((t) => t.schema))];
-        let query = "",
-          schema = "",
-          scroll = 0;
-        function tables(focus?: number) {
+        function tables() {
           const filter =
             schemas.length > 1
-              ? `<select class="plain" aria-label="All schemas"><option value="">All schemas</option>${schemas.map((s, i) => `<option value="${i}" ${s === schema ? "selected" : ""}>${escapeName(s)}</option>`).join("")}</select>`
+              ? `<select class="plain" aria-label="All schemas"><option value="">All schemas</option>${schemas.map((s, i) => `<option value="${i}">${escapeName(s)}</option>`).join("")}</select>`
               : "";
           sheet(
             "tables",
             top,
-            `<div class="tools">${search("Search tables or columns", query)}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
+            `<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
             back,
           );
           const input = find<HTMLInputElement>("input");
           const select = find<HTMLSelectElement>("select");
+          const viewport = find<HTMLElement>(".flowbody");
+          const group = find<HTMLElement>(".bunch");
           function update() {
-            query = input.value;
-            schema = select?.value ? schemas[Number(select.value)] : "";
+            const query = input.value;
+            const schema = select?.value ? schemas[Number(select.value)] : "";
+            const needle = query.toLowerCase();
             const rows = catalog!.tables.filter(
               (t) =>
                 (!schema || schema === t.schema) &&
-                [`${t.schema}.${t.table}`, ...t.columns].some((s) =>
-                  s.toLowerCase().includes(query.toLowerCase()),
-                ),
+                (!needle ||
+                  `${t.schema}.${t.table}`.toLowerCase().includes(needle) ||
+                  t.columns.some((s) => s.toLowerCase().includes(needle))),
             );
             find("h2").textContent =
               query || schema || !rows.length
                 ? count(rows.length, query || schema ? "matching table" : "table")
                 : "Table settings";
-            const group = find(".bunch");
             group.hidden = !rows.length;
-            group.innerHTML = rows
-              .map(
-                (t) =>
-                  `<button class="lined database-table">${tableGrid}${stack(qualified(t), summary(t))}${chevronRight}</button>`,
-              )
-              .join("");
-            group.querySelectorAll("button").forEach((button, i) => {
-              button.onclick = () => {
-                scroll = find(".flowbody").scrollTop;
-                columns(rows[i], () => tables(i));
-              };
-            });
+            group.replaceChildren();
+            function append() {
+              const start = group.childElementCount;
+              if (start >= rows.length) return;
+              group.insertAdjacentHTML(
+                "beforeend",
+                rows
+                  .slice(start, start + 100)
+                  .map(
+                    (t, i) =>
+                      `<button class="lined database-table" data-index="${start + i}">${tableGrid}${stack(qualified(t), summary(t))}${chevronRight}</button>`,
+                  )
+                  .join(""),
+              );
+              const last = group.lastElementChild!;
+              last.addEventListener(
+                "focus",
+                () => {
+                  if (last === group.lastElementChild) append();
+                },
+                { once: true },
+              );
+            }
+            append();
+            viewport.onscroll = () => {
+              if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 360)
+                append();
+            };
+            group.onclick = (event) => {
+              const button = (event.target as Element).closest<HTMLButtonElement>(
+                ".database-table",
+              );
+              if (!button) return;
+              const table = rows[Number(button.dataset.index)];
+              const page = main.firstElementChild!;
+              const scroll = viewport.scrollTop;
+              columns(table, () => {
+                button.querySelector("small")!.innerHTML = summary(table);
+                main.replaceChildren(page);
+                viewport.scrollTop = scroll;
+                button.focus({ preventScroll: true });
+              });
+            };
           }
           input.oninput = update;
           if (select) select.onchange = update;
           update();
-          if (focus !== undefined) {
-            find(".flowbody").scrollTop = scroll;
-            main
-              .querySelectorAll<HTMLButtonElement>(".database-table")
-              [focus]?.focus({ preventScroll: true });
-          }
         }
         function summary(t: Target) {
           return `<span class="meanings">${meaning(read(t, "always_ask") ? 1 : 0)}${read(t, "personal_data") ? meaning(2) : ""}${read(t, "client_data") ? meaning(3) : ""}</span>`;

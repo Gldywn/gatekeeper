@@ -249,7 +249,11 @@ function mount(version: string, profiles: Profile[]) {
       event.preventDefault();
       return showSettings();
     }
-    if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
+    if (
+      event.key !== "Escape" ||
+      document.querySelector("dialog[open], [inert]:not(.catalog.tables > .flowbody)")
+    )
+      return;
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
     if (prefs) return prefs.click();
     if (main.querySelector(".flow:not(.profile)"))

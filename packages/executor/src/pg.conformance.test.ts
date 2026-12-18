@@ -109,15 +109,15 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await executor.close();
     }
   });
-  it("counts, pages and validates the permission catalog under the read role", () => {
+  it("counts, streams and validates the permission catalog under the read role", () => {
     const schema = "permission_fixtures";
     const table = { schema, table: "parent", column: "id" };
     const read = (catalog: object) => nativeStructure(target, { catalog });
-    expect(read({ count: true })).toBeGreaterThanOrEqual(4);
-    const page = read({ after: [schema, "child"] });
-    expect(page.tables).toContainEqual({ schema, table: "parent", columns: ["id"] });
-    expect(page.tables.some((t: { table: string }) => t.table === "child")).toBe(false);
-    expect(read({ targets: [table, { ...table, table: "absent" }] }).tables).toEqual([
+    const tables = read({ count: false, targets: null });
+    expect(tables).toHaveLength(read({ count: true, targets: null }));
+    for (const name of ["parent", "child", "visible"])
+      expect(tables).toContainEqual({ schema, table: name, columns: ["id"] });
+    expect(read({ targets: [table, { ...table, table: "absent" }] })).toEqual([
       { schema, table: "parent", columns: ["id"] },
     ]);
   });

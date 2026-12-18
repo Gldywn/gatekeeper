@@ -63,9 +63,10 @@ Permissions uses the saved login to count the readable tables and views
 on each connection, independently of Schema access. It reuses counts
 while you browse. If the connection needs Before connecting commands,
 it shows Unavailable until the route is open. Visiting Settings never
-starts those commands. Browsing fetches up to 64 pages of 1,000 tables
-or 8 MiB each. Larger catalogs show Unavailable instead of a partial
-list. Reviewing and applying proposals looks up only the named targets.
+starts those commands. The app streams the catalog in one session and
+displays more rows as you scroll. Catalogs over 64,000 tables or 16 MiB
+show Unavailable instead of a partial list. Reviewing or applying a
+proposal checks only its named targets.
 
 The app checks references throughout the statement, including filters,
 joins, grouping and sorting. The driver resolves names and expands stars
