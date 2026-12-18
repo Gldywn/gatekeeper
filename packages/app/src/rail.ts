@@ -1,5 +1,5 @@
 import { escapeName } from "../../plugin/src/html";
-import { pencilIcon } from "../../plugin/src/icons";
+import { dbCylinderIcon, pencilIcon } from "../../plugin/src/icons";
 import { autoIcon } from "../../plugin/src/render/auto";
 
 import type { Color } from "./appearance";
@@ -32,22 +32,28 @@ function mark(name: string, names: string[]) {
   return initial + (different ?? letters.slice(-2).join(""));
 }
 
-export function cells(rows: Connection[], selected?: string) {
+export function labeled<T extends Connection>(rows: T[]) {
   const names = rows.map((row) => row.name.trim().toUpperCase().normalize());
   const labels = names.map((name) => mark(name, names));
   const reserved = new Set(labels);
   const used = new Set<string>();
-  return rows
-    .map(({ profileId, name, connected, pending, write, auto, settings }, i) => {
-      let label = labels[i];
-      if (used.has(label)) {
-        const [initial] = names[i];
-        let n = 1;
-        do {
-          label = initial + (n++).toString(36).toUpperCase();
-        } while (reserved.has(label) || used.has(label));
-      }
-      used.add(label);
+  return rows.map((row, i) => {
+    let label = labels[i];
+    if (used.has(label)) {
+      const [initial] = names[i];
+      let n = 1;
+      do {
+        label = initial + (n++).toString(36).toUpperCase();
+      } while (reserved.has(label) || used.has(label));
+    }
+    used.add(label);
+    return { ...row, label };
+  });
+}
+
+export function cells(rows: Connection[], selected?: string) {
+  return labeled(rows)
+    .map(({ profileId, name, connected, pending, write, auto, settings, label }, i) => {
       const mode = write
         ? `<span class="write">${pencilIcon}<span>Write</span></span>`
         : "<span>Read-only</span>";
@@ -63,4 +69,10 @@ export function cells(rows: Connection[], selected?: string) {
     </div>`;
     })
     .join("");
+}
+
+type Identity = Pick<Connection, "name" | "settings"> & { database: string; label?: string };
+export function identity({ name, database, settings, label }: Identity) {
+  const letters = label ?? Array.from(name.toUpperCase())[0] ?? "";
+  return `<span class="destination"><span class="mini-cell" aria-hidden="true" data-color="${settings?.color ?? "Graphite"}"><svg viewBox="0 0 36 40"><path d="M15 1.8q3-1.6 6 0l11 6.1q3 1.7 3 5.2v13.8q0 3.5-3 5.2l-11 6.1q-3 1.6-6 0l-11-6.1q-3-1.7-3-5.2V13.1q0-3.5 3-5.2Z"/></svg><span>${escapeName(letters)}</span></span><span class="name-text"><b class="chip-name" title="${escapeName(name)}">${escapeName(name)}</b><span class="technical" aria-label="Database">${dbCylinderIcon}<code title="${escapeName(database)}">${escapeName(database)}</code></span></span></span>`;
 }

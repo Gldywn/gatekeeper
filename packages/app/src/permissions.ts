@@ -1,11 +1,5 @@
 import { escapeName } from "../../plugin/src/html";
-import {
-  agentBadge,
-  chevronDown,
-  chevronRight,
-  dbCylinderIcon,
-  keyIcon,
-} from "../../plugin/src/icons";
+import { agentBadge, chevronDown, chevronRight, keyIcon } from "../../plugin/src/icons";
 import {
   type Change,
   type Property,
@@ -19,6 +13,7 @@ import { heading } from "./appearance";
 import { glyph, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
+import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Table = { schema: string; table: string; columns: string[] };
@@ -47,7 +42,6 @@ const identifier = (name: string) =>
   escapeName(/^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
 const qualified = ({ schema, table }: Target) =>
   `<code>${identifier(schema)}.<strong>${identifier(table)}</strong></code>`;
-const profileTitle = (p: Profile) => `<span>${escapeName(p.name)}</span>${code(p.database)}`;
 const search = (text: string) =>
   `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
 const actions = (cancel: string, save: string) =>
@@ -165,11 +159,7 @@ export function permissionSettings(
   function detail(p: Proposal, profile: Profile) {
     sheet(
       "proposal-detail",
-      heading(
-        `Pending changes<small>${profileTitle(profile)}</small>`,
-        "Pending changes",
-        mark(tray),
-      ),
+      heading(`Pending changes<small>${identity(profile)}</small>`, "Pending changes", mark(tray)),
       batch(p),
       pending,
     );
@@ -219,7 +209,7 @@ export function permissionSettings(
           ?.map((p, i) => {
             const profile = lookup(p);
             if (!profile) return "";
-            return `<button class="lined suggestion" data-index="${i}">${badge(p)}<span class="proposal"><span class="proposer"><b>${escapeName(profile.name)}</b></span><span class="target">${count(groups(p).length, "table")}</span><span class="why">Your agent ${escapeName(p.agent)} recommends ${p.changes.length === 1 ? "this change" : "these changes"}.</span><span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
+            return `<button class="lined suggestion" data-index="${i}"><span class="proposal"><span class="rec-source">${identity(profile)}<span>${escapeName(p.agent)}</span>${badge(p)}</span><span class="target">${count(groups(p).length, "table")}</span><span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
           })
           .join("");
         sheet(
@@ -244,7 +234,7 @@ export function permissionSettings(
     sheet(
       "permissions",
       heading("Settings"),
-      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns</h2><div class="bunch">${profiles.map((p) => link(dbCylinderIcon, escapeName(p.name), code(p.database))).join("")}</div></section>`,
+      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
     );
     find(".service").onclick = service;
     find(".agents").onclick = agents;
@@ -282,19 +272,13 @@ export function permissionSettings(
     void counts();
   }
   function open(profile: Profile, back: Action) {
-    const title = (catalog?: Catalog | null) =>
-      heading(
-        `${escapeName(profile.name)}<small>${code(profile.database)}${catalog ? `<span class="n-tables">${count(catalog.tables.length, "table")}</span>` : ""}</small>`,
-        direct ? "Settings" : "Permissions",
-        mark(dbCylinderIcon),
-      );
-    sheet("tables", title(), "", back);
+    const top = heading(identity(profile), direct ? "Settings" : "Permissions");
+    sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
       const catalog = await load(profile, body);
       return () => {
         if (catalog) totals.set(profile, catalog.tables.length);
-        const top = title(catalog);
         if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
         let read = permissions(catalog.marks);
         const schemas = [...new Set(catalog.tables.map((t) => t.schema))];
@@ -384,7 +368,7 @@ export function permissionSettings(
           sheet(
             "columns",
             heading(
-              `${qualified(table)}<small>${profileTitle(profile)}</small>`,
+              `${qualified(table)}<small>${identity(profile)}</small>`,
               escapeName(profile.name),
               mark(tableGrid),
             ),

@@ -1,14 +1,8 @@
-import { escapeHtml, escapeName } from "../../plugin/src/html";
-import {
-  agentBadge,
-  botIcon,
-  checkIcon,
-  copyIcon,
-  dbCylinderIcon,
-  xCircleIcon,
-} from "../../plugin/src/icons";
+import { escapeHtml } from "../../plugin/src/html";
+import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../plugin/src/icons";
 import { heading } from "./appearance";
 import type { Profile } from "./profile";
+import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 export const clients = {
@@ -77,7 +71,7 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
         .join("");
       const html = `<section class="sheet flow setup" aria-labelledby="heading">${heading("Connect an agent")}
         <div class="flowbody">
-        <div class="connected">${dbCylinderIcon}<b>${escapeName(profile.name)}</b><code>${escapeName(profile.database)}</code></div>
+        <div class="connected">${identity(profile)}</div>
         <div class="tabs">${tabs}</div>
         ${client === "other" ? `<section class="other-guide"><h2>Gatekeeper works with any client that supports MCP.</h2><p>Paste this prompt into your agent to connect it to Gatekeeper.</p></section>` : ""}
         <button type="button" class="sa-enable tonal ev-copy copy">${copyIcon}Copy prompt for your agent</button>
