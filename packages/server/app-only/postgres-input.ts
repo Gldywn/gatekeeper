@@ -9,16 +9,15 @@ function node(value: unknown): value is Node {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-// A path, function argument or ordinal can decide which data leaves the database.
-// Only hide a comparison operand against a named column or a row bound. The
-// model must judge the unbounded read even when the query carries a limit.
+// The grammar cannot tell a JSON key from a value passed to a user overload.
+// Parameterize both, even when the spelling looks like a column name.
 function mask(value: unknown, parameters: Map<number, Node>, replace = false): void {
   if (Array.isArray(value)) {
-    for (const child of value) mask(child, parameters);
+    for (const child of value) mask(child, parameters, replace);
     return;
   }
   if (!node(value)) return;
-  if (value.A_Star || value.ParamRef || value.BooleanTest) throw Error();
+  if (value.ParamRef || value.BooleanTest) throw Error();
   if (node(value.A_Const)) {
     // A neutral column name may leave the literal as the only sign of identity.
     const text = value.A_Const.sval;
@@ -28,19 +27,18 @@ function mask(value: unknown, parameters: Map<number, Node>, replace = false): v
     parameters.set(at, value);
     return;
   }
-  const comparison =
-    value.kind === "AEXPR_OP" &&
-    Array.isArray(value.name) &&
-    value.name.length === 1 &&
-    /^(=|<>|<|>|<=|>=)$/.test(value.name[0]?.String?.sval);
   for (const [key, child] of Object.entries(value)) {
-    const operand = key === "lexpr" ? value.rexpr : key === "rexpr" ? value.lexpr : null;
     mask(
       child,
       parameters,
       key === "limitCount" ||
         key === "limitOffset" ||
-        (comparison && node(operand) && node(operand.ColumnRef)),
+        key === "valuesLists" ||
+        (replace && (key === "List" || key === "items")) ||
+        (key === "args" && Array.isArray(value.funcname)) ||
+        (key === "arg" && node(value.typeName)) ||
+        ((key === "lexpr" || key === "rexpr") &&
+          (value.kind === "AEXPR_OP" || value.kind === "AEXPR_IN")),
     );
   }
 }
@@ -84,7 +82,7 @@ export function postgresInput(sql: string): ModelSql | null {
         words.push(`$${number}`);
       } else if (
         t === "str" ||
-        !/^(?:[a-z_][a-z_0-9$]{0,62}|"[a-z_][a-z_0-9$]{0,62}"|[(),.;:+*/<>=!%^-]+)$/i.test(v)
+        !/^(?:[a-z_][a-z_0-9$]{0,62}|"[a-z_][a-z_0-9$]{0,62}"|[(),.;:+*/<>=!%^#-]+)$/i.test(v)
       )
         return null;
       else words.push(v);

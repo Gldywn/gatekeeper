@@ -73,17 +73,38 @@ const catalog = z.tuple([
 ]);
 
 const visibleTable = source.shape.RangeVar.partial({ schemaname: true });
+const star = z.object({ A_Star: z.object({}) });
+const reference = z.object({
+  fields: z.union([z.tuple([star]), z.tuple([name, star]), column.shape.ColumnRef.shape.fields]),
+});
+const namedColumns = z
+  .array(name)
+  .min(1)
+  .transform((names) => names.map((n) => n.String.sval));
+const valuesCte = z.object({
+  CommonTableExpr: z.object({
+    ctename: z.string(),
+    aliascolnames: namedColumns,
+    ctequery: z.object({
+      SelectStmt: z
+        .object({
+          valuesLists: z.array(z.object({ List: z.object({ items: z.array(z.unknown()) }) })),
+        })
+        .passthrough(),
+    }),
+  }),
+});
 type Scope = { alias: string; columns: Set<string> }[];
 
 // A misspelled literal such as status = "active" parses as a column. A
 // matching name on a different table or in another SELECT proves nothing.
-// Derived sources, column renames and correlated references stay local.
+// Only explicitly named columns can be bound on derived sources.
 export function knownPostgresNames(sql: string, facts: unknown): boolean {
   try {
     const read = readPg(sql);
     if (!read || read === "ambiguous" || read.tree.stmts?.length !== 1) return false;
     const tables = z.array(relation).parse(facts ?? []);
-    function bind(item: unknown): Scope {
+    function bind(item: unknown, ctes: Map<string, string[]>, preceding: Scope): Scope {
       if (!item || typeof item !== "object") throw Error();
       if ("JoinExpr" in item) {
         const join = item.JoinExpr;
@@ -97,42 +118,70 @@ export function knownPostgresNames(sql: string, facts: unknown): boolean {
           "isNatural" in join
         )
           throw Error();
-        const sources = [...bind(join.larg), ...bind(join.rarg)];
+        const left = bind(join.larg, ctes, preceding);
+        const sources = [...left, ...bind(join.rarg, ctes, [...preceding, ...left])];
         if ("quals" in join && !known(join.quals, sources)) throw Error();
         return sources;
       }
+      if ("RangeFunction" in item) {
+        const { alias } = z
+          .object({ alias: z.object({ aliasname: z.string(), colnames: namedColumns }) })
+          .parse(item.RangeFunction);
+        if (!known(item.RangeFunction, preceding)) throw Error();
+        return [{ alias: alias.aliasname, columns: new Set(alias.colnames) }];
+      }
       if (!("RangeVar" in item)) throw Error();
       const table = visibleTable.parse(item.RangeVar);
+      const alias = table.alias?.aliasname ?? table.relname;
+      const derived = !table.schemaname && ctes.get(table.relname);
+      if (derived) return [{ alias, columns: new Set(derived) }];
       const info = tables.find(
         (t) => t.schema === (table.schemaname ?? null) && t.name === table.relname,
       );
       if (!info) throw Error();
-      return [{ alias: table.alias?.aliasname ?? table.relname, columns: new Set(info.columns) }];
+      return [{ alias, columns: new Set(info.columns) }];
     }
     function known(value: unknown, scope: Scope): boolean {
       if (!value || typeof value !== "object") return true;
       if ("SelectStmt" in value) {
         const query = value.SelectStmt;
-        if (
-          !query ||
-          typeof query !== "object" ||
-          "withClause" in query ||
-          !("op" in query) ||
-          query.op !== "SETOP_NONE"
-        )
+        if (!query || typeof query !== "object" || !("op" in query) || query.op !== "SETOP_NONE")
           return false;
-        const { fromClause = [], ...rest } = query as Record<string, unknown>;
+        const { fromClause = [], withClause, ...rest } = query as Record<string, unknown>;
         if (!Array.isArray(fromClause)) return false;
-        const local = fromClause.flatMap(bind);
+        const ctes = new Map<string, string[]>();
+        if (withClause) {
+          const { ctes: definitions } = z
+            .object({ ctes: z.array(valuesCte), recursive: z.literal(false).optional() })
+            .parse(withClause);
+          for (const {
+            CommonTableExpr: { ctename, aliascolnames, ctequery },
+          } of definitions) {
+            if (
+              ctes.has(ctename) ||
+              ctequery.SelectStmt.valuesLists.some(
+                (row) => row.List.items.length !== aliascolnames.length,
+              ) ||
+              !known(ctequery, [])
+            )
+              return false;
+            ctes.set(ctename, aliascolnames);
+          }
+        }
+        const local: Scope = [];
+        for (const item of fromClause) local.push(...bind(item, ctes, local));
         return new Set(local.map((t) => t.alias)).size === local.length && known(rest, local);
       }
       if ("A_Indirection" in value) return false;
       if ("ColumnRef" in value) {
-        const parts = column.parse(value).ColumnRef.fields.map((f) => f.String.sval);
+        const { fields } = reference.parse(value.ColumnRef);
+        if ("A_Star" in fields[0]) return scope.length > 0;
+        const first = fields[0].String.sval;
+        if (fields[1] && "A_Star" in fields[1]) return scope.some((t) => t.alias === first);
+        const col = fields[1]?.String.sval ?? first;
         return (
-          scope.filter(
-            (t) => (parts.length === 1 || t.alias === parts[0]) && t.columns.has(parts.at(-1)!),
-          ).length === 1
+          scope.filter((t) => (fields.length === 1 || t.alias === first) && t.columns.has(col))
+            .length === 1
         );
       }
       return Object.values(value).every((child) => known(child, scope));

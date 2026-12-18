@@ -122,6 +122,58 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   );
 });
 
+it.each([
+  [
+    "values",
+    "WITH wanted(expected_status, archive_id) AS (VALUES ('BOOKED', 'archive-example-1'), ('REJECTED', 'archive-example-2')) SELECT wanted.expected_status, request.id, request.status, request.created_at FROM wanted LEFT JOIN example.provider_requests AS request ON request.id = wanted.archive_id",
+    4,
+  ],
+  [
+    "paths",
+    "SELECT request.id, transfer.value ->> 'externalReference' AS order_reference, transfer.value #>> '{amount,value}' AS amount_value FROM example.provider_requests AS request CROSS JOIN LATERAL jsonb_array_elements(request.body #> '{variables,input,creditTransfers}') AS transfer(value) WHERE request.id IN ('archive-example-1', 'archive-example-2')",
+    5,
+  ],
+  [
+    "object",
+    "SELECT json_build_object('rows', COALESCE(json_agg(json_build_object('id', request.id, 'status', request.status)), '[]'::json)) FROM example.provider_requests AS request WHERE request.id IN ('archive-example-1', 'archive-example-2')",
+    6,
+  ],
+  [
+    "large list",
+    `SELECT * FROM example.provider_requests WHERE id IN (${Array(700).fill("'archive-example-1'").join(",")})`,
+    700,
+  ],
+] as const)("sends only the structure of %s to the model", async (_, sql, count) => {
+  await local();
+  const checks = new ModelReviews();
+  const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
+  const row = {
+    profileId: "a",
+    leaseId: "check",
+    sql,
+    expiresAt: deadline(),
+    suggest: true,
+    automatic: { activation: randomUUID(), revision: config.revision },
+  };
+  const facts = [
+    {
+      schema: "example",
+      name: "provider_requests",
+      columns: ["id", "status", "created_at", "body"],
+    },
+  ];
+  checks.plan(row, config);
+  expect(checks.inspect(row.leaseId, facts, true)).toEqual({ started: true, automatic: false });
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  expect(JSON.parse(requests[0].body).state.sql).toEqual(postgresInput(sql));
+  expect(() => checks.automatic(row.leaseId, sql)).toThrow();
+  const copy = postgresInput(sql);
+  expect(copy).not.toBeNull();
+  expect(copy).not.toMatch(/archive-example|BOOKED|REJECTED|'/);
+  expect(copy?.match(/\$\d+/g)).toHaveLength(count);
+  expect(postgresInput(sql.replace("archive-example-1", "private@example.invalid"))).toBeNull();
+});
+
 it("isolates pending suggestions by lease and drops invalidated or expired reviews", async () => {
   await local();
   const checks = new ModelReviews();
@@ -146,7 +198,7 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   expect(requests).toHaveLength(0);
   checks.plan(row, { ...config, thresholds: { ...thresholds, action_danger: 0.1 } });
   checks.plan(row, config);
-  checks.plan({ ...row, profileId: "b", leaseId: "two", sql: "SELECT * FROM lab.orders" }, config);
+  checks.plan({ ...row, profileId: "b", leaseId: "two", sql: "SELECT $1 FROM lab.orders" }, config);
   const facts = [{ schema: "lab", name: "orders", columns: ["id"] }];
   const mismatch =
     'SELECT o.id FROM lab.orders o JOIN lab.products p ON o.id=p.id WHERE o.id=o."active"';
