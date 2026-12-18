@@ -1,7 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { classifyPg } from "../../plugin/src/sql/pg/classify.js";
-import { ordinaryBackslash, readPg, scanPg } from "../../plugin/src/sql/pg/parse.js";
-import { sensitiveShape } from "../../plugin/src/sql/schema.js";
+import { readPg, scanPg } from "../../plugin/src/sql/pg/parse.js";
 import type { ModelSql } from "./decision-input.js";
 
 type Node = Record<string, unknown>;
@@ -11,36 +9,20 @@ function node(value: unknown): value is Node {
 
 // The grammar cannot tell a JSON key from a value passed to a user overload.
 // Parameterize both, even when the spelling looks like a column name.
-function mask(value: unknown, parameters: Map<number, Node>, replace = false): void {
+function mask(value: unknown, parameters: Map<number, Node>): void {
   if (Array.isArray(value)) {
-    for (const child of value) mask(child, parameters, replace);
+    for (const child of value) mask(child, parameters);
     return;
   }
   if (!node(value)) return;
-  if (value.ParamRef || value.BooleanTest) throw Error();
+  if (value.ParamRef) throw Error();
   if (node(value.A_Const)) {
-    // A neutral column name may leave the literal as the only sign of identity.
-    const text = value.A_Const.sval;
-    if (node(text) && typeof text.sval === "string" && sensitiveShape(text.sval)) throw Error();
     const at = value.A_Const.location;
-    if (!replace || typeof at !== "number" || parameters.has(at)) throw Error();
+    if (typeof at !== "number" || parameters.has(at)) throw Error();
     parameters.set(at, value);
     return;
   }
-  for (const [key, child] of Object.entries(value)) {
-    mask(
-      child,
-      parameters,
-      key === "limitCount" ||
-        key === "limitOffset" ||
-        key === "valuesLists" ||
-        (replace && (key === "List" || key === "items")) ||
-        (key === "args" && Array.isArray(value.funcname)) ||
-        (key === "arg" && node(value.typeName)) ||
-        ((key === "lexpr" || key === "rexpr") &&
-          (value.kind === "AEXPR_OP" || value.kind === "AEXPR_IN")),
-    );
-  }
+  for (const child of Object.values(value)) mask(child, parameters);
 }
 
 function structure(tree: unknown): unknown {
@@ -57,12 +39,10 @@ function structure(tree: unknown): unknown {
 
 export function postgresInput(sql: string): ModelSql | null {
   try {
-    const verdict = classifyPg(sql);
-    if (!verdict || verdict.blocked || verdict.class !== "read") return null;
     const parsed = readPg(sql);
-    if (!parsed || parsed === "ambiguous" || ordinaryBackslash(parsed.tokens)) return null;
+    if (!parsed || parsed === "ambiguous") return null;
     const original = parsed.tree.stmts;
-    if (!original?.[0].stmt || !("SelectStmt" in original[0].stmt)) return null;
+    if (original?.length !== 1 || !original[0].stmt) return null;
     const parameters = new Map<number, Node>();
     mask(original, parameters);
 
@@ -72,22 +52,26 @@ export function postgresInput(sql: string): ModelSql | null {
     const words: string[] = [];
     let offset = 0;
     let number = 0;
-    for (const { t, v } of tokens) {
+    let negative = false;
+    for (const { t, v, k } of tokens) {
       const parameter = parameters.get(offset);
       offset += Buffer.byteLength(v);
       if (t === "ws" || t === "comment") continue;
-      if (parameter) {
+      // PostgreSQL folds a leading minus into a numeric constant. Its
+      // location points at the sign, but the scanner emits two tokens.
+      const numeric = k === 260 || k === 266; // FCONST, ICONST
+      if (negative) {
+        if (!numeric || parameter) return null;
+        negative = false;
+      } else if (parameter) {
+        negative = v === "-";
         delete parameter.A_Const;
         parameter.ParamRef = { number: ++number };
         words.push(`$${number}`);
-      } else if (
-        t === "str" ||
-        !/^(?:[a-z_][a-z_0-9$]{0,62}|"[a-z_][a-z_0-9$]{0,62}"|[(),.;:+*/<>=!%^#-]+)$/i.test(v)
-      )
-        return null;
+      } else if (t === "str" || numeric) return null;
       else words.push(v);
     }
-    if (number !== parameters.size) return null;
+    if (negative || number !== parameters.size) return null;
     const copy = words.join(" ");
     const back = readPg(copy);
     if (

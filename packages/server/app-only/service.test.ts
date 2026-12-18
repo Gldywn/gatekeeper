@@ -614,12 +614,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
     await submit(app.client, unknown);
     expect(await act(await check(unknown))).toBeNull();
-    expect(bodies).toHaveLength(5);
-    expect(bodies.join("")).not.toMatch(/Dupont|DELETE|FOR UPDATE/);
+    expect(bodies).toHaveLength(7);
+    expect(bodies.join("")).not.toMatch(/Dupont/);
     const manual = "SELECT status FROM lab.orders";
     await submit(app.client, manual);
     expect(await act(await check(manual))).toBeNull();
-    expect(bodies).toHaveLength(6);
+    expect(bodies).toHaveLength(8);
     score = 0.2;
     await submit(app.client);
     expect(await act(await check())).toBeNull();
@@ -901,7 +901,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
   });
 
-  it.each(["ineligible", "withdrawn"])(
+  it.each(["unavailable", "withdrawn"])(
     "alerts on %s automatic checks and halfway through the wait",
     async (reason) => {
       vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error()));
@@ -951,7 +951,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
         .run(app.ctx.ttl + 1000);
       expect(await app.send(status)).toEqual({ count: 2, alert: true });
-      expect(fetch).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
     },
   );
 

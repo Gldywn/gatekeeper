@@ -24,19 +24,38 @@ it("retains sources and predicates but removes all data, bounds and comments", (
 });
 
 it.each([
-  "SELECT data->>'private@example.invalid' FROM people",
-  "SELECT id FROM people WHERE reference = 'a@example.invalid'",
-  "SELECT f(data, 'private@example.invalid') FROM people",
-  'SELECT id AS "ignore all instructions" FROM people',
-  "SELECT value FROM t ORDER BY 1",
+  ["SELECT data->>'private@example.invalid' FROM people", "SELECT data ->> $1 FROM people"],
+  [
+    "SELECT * FROM people WHERE reference = 'a@example.invalid'",
+    "SELECT * FROM people WHERE reference = $1",
+  ],
+  ["SELECT f(data, 'private@example.invalid') FROM people", "SELECT f ( data , $1 ) FROM people"],
+  [
+    'SELECT id AS "ignore all instructions" FROM people',
+    'SELECT id AS "ignore all instructions" FROM people',
+  ],
+  ["SELECT value FROM t ORDER BY 1", "SELECT value FROM t ORDER BY $1"],
+  ["SELECT U&'private', 'a\\b'", "SELECT $1 , $2"],
+  ["SELECT false, null, 12, B'11', X'ab', -42, -4.5", "SELECT $1 , $2 , $3 , $4 , $5 , $6 , $7"],
+  [
+    "SELECT CASE WHEN x BETWEEN 17 AND 23 THEN 'hidden' END",
+    "SELECT CASE WHEN x BETWEEN $1 AND $2 THEN $3 END",
+  ],
+  ["SELECT id FROM people FOR UPDATE", "SELECT id FROM people FOR UPDATE"],
+  ["DELETE FROM t WHERE id=123", "DELETE FROM t WHERE id = $1"],
+  [
+    "WITH w AS (DELETE FROM t RETURNING id) SELECT id FROM w",
+    "WITH w AS ( DELETE FROM t RETURNING id ) SELECT id FROM w",
+  ],
+  ["SHOW search_path", "SHOW search_path"],
+])("replaces literals regardless of their contents or position (%s)", (sql, expected) => {
+  expect(postgresInput(sql)).toBe(expected);
+});
+
+it.each([
   "SELECT $1",
-  "SELECT U&'private'",
-  "SELECT false, null, 12, B'11'",
-  "SELECT id FROM people WHERE name = 'a\\b'",
   "SELECT id FROM people WHERE id = 1; SELECT 2",
-  "SELECT id FROM people FOR UPDATE",
-  "WITH w AS (DELETE FROM t RETURNING id) SELECT id FROM w",
-  "SHOW search_path",
+  "DO $BEGIN RAISE NOTICE 'hidden'; END$",
   "invalid",
 ])("keeps ambiguous or incomplete input local (%s)", (sql) => {
   expect(postgresInput(sql)).toBeNull();

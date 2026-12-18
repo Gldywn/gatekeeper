@@ -170,7 +170,8 @@ it.each([
   expect(copy).not.toBeNull();
   expect(copy).not.toMatch(/archive-example|BOOKED|REJECTED|'/);
   expect(copy?.match(/\$\d+/g)).toHaveLength(count);
-  expect(postgresInput(sql.replace("archive-example-1", "private@example.invalid"))).toBeNull();
+  expect(postgresInput(sql.replace("archive-example-1", "private@example.invalid"))).toBe(copy);
+  expect(copy).not.toMatch(/externalReference|creditTransfers|amount,value|\[\]/);
 });
 
 it("isolates pending evaluations by lease and drops invalidated or expired reviews", async () => {
