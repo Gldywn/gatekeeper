@@ -24,7 +24,6 @@ export const jevAdapter: Adapter = {
     personal_disclosure: 0.11,
     organization_disclosure: 0.24,
     action_danger: 0.505,
-    function_call: 0.14,
     secret_disclosure: 0.28,
     insufficient_context: 0.57,
   },

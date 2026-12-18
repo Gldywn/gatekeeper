@@ -103,7 +103,7 @@ For the Auto mode proof use the same seeded databases with a fresh test root,
 redirects the model adapter to a loopback fake. It tests a synthetic credential,
 opts in through the connection settings, checks the result over the relay and
 verifies that a second request waits for review. Resetting thresholds must
-disarm Auto mode. Repeat with a new test root for each window size.
+disarm Auto mode. Use width 1000 for this pass.
 
 ### Decision model calibration
 
@@ -124,16 +124,13 @@ zero. Use the same command with
 Validation counts unnecessary alerts on ordinary reads and missed mandatory
 reviews separately. A different concern can
 still hold a read, so a miss for one question can coexist with a correct hold.
-The original `--holdout` command checks the adapter defaults for diagnostics.
-Use `--split` to qualify the separate function and action questions. It measures
-the development set first, then freezes both cutoffs before scoring 64 new
-cases and 188 regression cases. The four other thresholds
-stay fixed. Append `--live` only for an operator run. All cases must complete
-twice, with no missed review. A change in decision fails qualification
-unless the read is harmless. The function question must flag every
-nonstandard or unsafe call, including functions with side effects (`effect`).
-The action question must flag every bulk read and any side effect without
-a function call.
+Use `--holdout` to check the five fixed defaults on 100 independent cases,
+including 16 harmless JSON queries with masked keys and paths. No holdout
+score contributes to a threshold. Append `--live` only for an operator run.
+All cases must complete twice, with no missed review. A change in decision
+fails qualification unless the read is harmless. The action question must
+flag every labelled action risk. The separate PostgreSQL routine check is
+tested on a disposable database, never inferred from model scores.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 

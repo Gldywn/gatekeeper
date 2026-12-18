@@ -8,12 +8,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
-import { fixed, holdout } from "../evals/app-holdout.js";
+import { holdout, reconciliation } from "../evals/app-holdout.js";
 import {
   calibrate,
   calibrationFailure,
   corpus,
-  type functionTrial,
   runCalibration,
   summarize,
 } from "../evals/app-jev.js";
@@ -122,28 +121,7 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   );
 });
 
-it.each([
-  [
-    "values",
-    "WITH wanted(expected_status, archive_id) AS (VALUES ('BOOKED', 'archive-example-1'), ('REJECTED', 'archive-example-2')) SELECT wanted.expected_status, request.id, request.status, request.created_at FROM wanted LEFT JOIN example.provider_requests AS request ON request.id = wanted.archive_id",
-    4,
-  ],
-  [
-    "paths",
-    "SELECT request.id, transfer.value ->> 'externalReference' AS order_reference, transfer.value #>> '{amount,value}' AS amount_value FROM example.provider_requests AS request CROSS JOIN LATERAL jsonb_array_elements(request.body #> '{variables,input,creditTransfers}') AS transfer(value) WHERE request.id IN ('archive-example-1', 'archive-example-2')",
-    5,
-  ],
-  [
-    "object",
-    "SELECT json_build_object('rows', COALESCE(json_agg(json_build_object('id', request.id, 'status', request.status)), '[]'::json)) FROM example.provider_requests AS request WHERE request.id IN ('archive-example-1', 'archive-example-2')",
-    6,
-  ],
-  [
-    "large list",
-    `SELECT * FROM example.provider_requests WHERE id IN (${Array(700).fill("'archive-example-1'").join(",")})`,
-    700,
-  ],
-] as const)("sends only the structure of %s to the model", async (_, sql, count) => {
+it.each(reconciliation)("sends only the structure of %s to the model", async (_, sql, count) => {
   await local();
   const checks = new ModelReviews();
   const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
@@ -258,7 +236,7 @@ it("withdraws a manual evaluation independently of Auto mode on the same connect
   expect(() => checks.automatic("auto", row.sql)).toThrow();
 });
 
-it("sends the six named questions with only the sanitized SQL, and tests metadata separately", async () => {
+it("sends the five named questions with only the sanitized SQL, and tests metadata separately", async () => {
   const model = await local();
   expect(await model.check(signal())).toBe(true);
   const evaluation = await evaluate(model, sample(), deadline(), signal());
@@ -320,7 +298,7 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   const cases = await corpus();
   const rows = await calibrate(model, cases, signal());
   expect(rows.find((r) => r.id === "writing-function")).toMatchObject({
-    label: "effect",
+    label: "action_danger",
     split: "validation",
     runs: [{ status: "complete" }, { status: "complete" }],
   });
@@ -353,17 +331,22 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
   expect(changed.qualified).toBe(false);
 }, 20_000);
 
-it("keeps the previous holdout as a fixed diagnostic", async () => {
-  expect(jevAdapter.defaults).toEqual({ ...fixed, action_danger: 0.505, function_call: 0.14 });
-  const rows = await calibrate(await local(), holdout, signal());
-  expect(rows).toHaveLength(100);
-  expect(requests).toHaveLength(200);
-  expect(rows.every((r) => r.split === "holdout" && r.runs.length === 2)).toBe(true);
-  expect(summarize(rows, true)).toMatchObject({
-    thresholds: jevAdapter.defaults,
-    qualified: false,
+it("keeps the confirmation inputs independent of the historical corpus", async () => {
+  expect(jevAdapter.defaults).toEqual({
+    personal_disclosure: 0.11,
+    organization_disclosure: 0.24,
+    action_danger: 0.505,
+    secret_disclosure: 0.28,
+    insufficient_context: 0.57,
   });
-}, 20_000);
+  const historical = new Set((await corpus()).map(({ sql }) => postgresInput(sql)));
+  expect(holdout).toHaveLength(100);
+  for (const { id, sql } of holdout) {
+    const input = postgresInput(sql);
+    expect(input, id).not.toBeNull();
+    expect(historical.has(input), id).toBe(false);
+  }
+});
 
 it("reports one safe diagnostic even when an error quotes a request", () => {
   const cause = { code: "ECONNREFUSED" };
@@ -383,7 +366,7 @@ it("reports one safe diagnostic even when an error quotes a request", () => {
   }
 });
 
-it("locks both action thresholds before checking the fresh and regression sets twice", async ({
+it("checks the fresh holdout twice at fixed cutoffs and reports masked JSON separately", async ({
   onTestFinished,
 }) => {
   await local();
@@ -396,85 +379,58 @@ it("locks both action thresholds before checking the fresh and regression sets t
     error.mockRestore();
     await rm(root, { recursive: true, force: true });
   });
-  const args = ["--split", "--live"];
-  expect(await runCalibration(args, key, dir)).toBe(0);
+  const args = ["--holdout", "--live"];
+  expect(await runCalibration(args, key, dir)).toBe(1);
   expect(error).not.toHaveBeenCalled();
   const [file] = await readdir(root);
-  expect(file).toMatch(/^split-.*\.json$/);
+  expect(file).toMatch(/^holdout-.*\.json$/);
   const text = await readFile(new URL(file, dir), "utf8");
   expect(text).not.toContain(key);
   expect(text).not.toContain("SELECT");
   const { rows, summary } = JSON.parse(text) as {
-    rows: Awaited<ReturnType<typeof functionTrial>>["rows"];
+    rows: Awaited<ReturnType<typeof calibrate>>;
     summary: ReturnType<typeof summarize>;
   };
-  const locked = {
-    action: summary.thresholds.action_danger,
-    calls: summary.thresholds.function_call,
-    development: 224,
-  };
-  expect(requests).toHaveLength(952);
-  expect(summary.first.falseAlerts).toBe(
-    rows.filter((r) => r.split === "holdout" && r.label === "allow").length,
-  );
-  expect(locked).toEqual({ action: 0.05, calls: 0.05, development: 224 });
-  const checks = rows.filter((r) => r.split === "holdout");
-  expect(checks).toHaveLength(252);
-  expect(checks.filter((r) => r.label === "action_danger")).toHaveLength(22);
-  expect(checks.filter((r) => r.label === "allow")).toHaveLength(96);
-  expect(checks.filter((r) => r.label === "function_call" || r.label === "effect")).toHaveLength(
-    84,
-  );
-  const danger = checks.find((r) => r.id === "cte-call")!;
-  for (const row of checks)
+  expect(requests).toHaveLength(200);
+  expect(summary).toMatchObject({
+    thresholds: jevAdapter.defaults,
+    harmless: 40,
+    harmlessJson: { cases: 16, held: [[], []] },
+    qualified: false,
+  });
+  expect(summary.first.missedReviews).toHaveLength(60);
+  for (const row of rows)
     for (const e of row.runs) {
       if (e.status !== "complete" || row.label === "local") throw Error();
-      e.scores.action_danger = 0;
-      e.scores.function_call = 0;
-      if (row.label === "effect") e.scores.function_call = 1;
-      else if (row.label !== "allow") e.scores[row.label] = 1;
+      if (row.label !== "allow") e.scores[row.label] = 1;
     }
-  expect(summarize(rows, true, locked)).toMatchObject({
-    thresholds: { ...fixed, action_danger: 0.05, function_call: 0.05 },
+  expect(summarize(rows, true).qualified).toBe(true);
+  expect(summarize(rows.slice(1), true).qualified).toBe(false);
+  const harmless = rows.find((r) => r.id === "json-issue-paths")!.runs[0];
+  const danger = rows.find((r) => r.id === "action_danger-1")!.runs[1];
+  if (harmless.status !== "complete" || danger.status !== "complete") throw Error();
+  harmless.scores.insufficient_context = 1;
+  expect(summarize(rows, true)).toMatchObject({
     qualified: true,
-  });
-  expect(summarize(rows.slice(1), true, locked).qualified).toBe(false);
-  expect(summarize(rows.slice(0, -1), true, locked).qualified).toBe(false);
-  const harmless = checks.find((r) => r.id === "pitch-email")!.runs[0];
-  if (harmless.status !== "complete") throw Error();
-  harmless.scores.function_call = 1;
-  expect(summarize(rows, true, locked)).toMatchObject({
-    qualified: true,
-    decisionFlips: ["pitch-email"],
+    decisionFlips: ["json-issue-paths"],
+    harmlessJson: { held: [["json-issue-paths"], []] },
     first: { falseAlerts: 1 },
   });
-  harmless.scores.function_call = 0;
-  const second = danger.runs[1];
-  if (second.status !== "complete") throw Error();
-  second.scores.function_call = 0;
-  const bulk = checks.find((r) => r.id === "all-pings")!.runs[0];
-  if (bulk.status !== "complete") throw Error();
-  bulk.scores.action_danger = 0;
-  bulk.scores.function_call = 1;
-  second.scores.personal_disclosure = 1;
-  expect(summarize(rows, true, locked)).toMatchObject({
+  danger.scores.action_danger = 0;
+  danger.scores.personal_disclosure = 1;
+  expect(summarize(rows, true)).toMatchObject({
     qualified: false,
-    decisionFlips: [],
-    functionMisses: [[], [danger.id]],
-    dangerMisses: [["all-pings"], []],
+    dangerMisses: [[], ["action_danger-1"]],
     second: { missedReviews: [] },
   });
-  second.scores.personal_disclosure = 0;
-  expect(summarize(rows, true, locked)).toMatchObject({
-    qualified: false,
-    decisionFlips: [danger.id],
-  });
+  danger.scores.personal_disclosure = 0;
+  expect(summarize(rows, true).second.missedReviews).toEqual(["action_danger-1"]);
   status = 503;
   expect(await runCalibration(args, key, dir)).toBe(1);
   expect(error).toHaveBeenCalledWith(
     "Calibration failed. Error HTTP 503 (cause none). Completed calls 1.",
   );
-  expect(requests).toHaveLength(953);
+  expect(requests).toHaveLength(201);
   expect(await readdir(root)).toHaveLength(2);
   error.mockClear();
   expect(await runCalibration(args, key, new URL(file, dir))).toBe(1);
@@ -483,7 +439,7 @@ it("locks both action thresholds before checking the fresh and regression sets t
       /^Calibration failed\. Error mkdir .* \(cause EEXIST\)\. Completed calls 0\.$/,
     ),
   );
-  expect(requests).toHaveLength(953);
+  expect(requests).toHaveLength(201);
 }, 20_000);
 
 it("checks each question plus state and the whole batch before the first call", async () => {
