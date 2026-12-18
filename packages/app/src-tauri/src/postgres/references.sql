@@ -1,7 +1,7 @@
 -- Resolve the original search path without planning the proposed statement.
 , sources AS (
   SELECT row_number() OVER () AS source_id, q.*, r.oid, r.nspname, coalesce(q.alias,q.name) AS label
-  FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text, keys text[])
+  FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text, joins integer[])
   LEFT JOIN LATERAL (
     SELECT c.oid, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     LEFT JOIN jsonb_array_elements_text($1::jsonb->'path') WITH ORDINALITY p(name,pos)
@@ -11,10 +11,10 @@
   ) r ON true
 ), fields AS (
   SELECT f.*, row_number() OVER () AS id
-  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" boolean, output boolean)
+  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" integer, output boolean)
 ), matches AS (
   SELECT f.id,s.source_id,a.attname::text AS col,
-    NOT coalesce(f.output,false) AND (NOT coalesce(f."using",false) OR coalesce(f.name=ANY(s.keys),false)) AS referenced
+    NOT coalesce(f.output,false) AND (f."using" IS NULL OR coalesce(f."using"=ANY(s.joins),false)) AS referenced
   FROM fields f JOIN sources s ON (f.qualifier IS NULL OR f.qualifier=s.label)
     AND (f.schema IS NULL OR (s.alias IS NULL AND f.schema=s.nspname::text))
   JOIN pg_attribute a ON a.attrelid=s.oid AND a.attnum>0 AND NOT a.attisdropped
@@ -24,10 +24,12 @@
   -- Keep the conservative matches on join keys and aliases for enforcement only.
   SELECT s.oid, m.col, bool_or(m.referenced) AS referenced
   FROM sources s LEFT JOIN matches m USING(source_id) GROUP BY s.oid,m.col
-), touched(oid,col,direction) AS (
-  SELECT oid,col,0 FROM direct
+), touched(oid,col,direction,referenced) AS (
+  SELECT oid,col,0,coalesce(referenced,true) FROM direct
   UNION
-  SELECT link.oid, link.col, link.direction FROM touched t
+  -- Inheritance preserves column identity. View dependencies come from
+  -- the whole definition and can hold a read even for a row-only source.
+  SELECT link.oid, link.col, link.direction, link.direction=0 OR t.referenced FROM touched t
   CROSS JOIN LATERAL (
     -- Follow inheritance in either direction without walking into siblings.
     SELECT i.inhrelid AS oid, t.col, 1 AS direction FROM pg_inherits i
@@ -45,10 +47,12 @@
       AND (d.refobjsubid=0 OR a.attnum=d.refobjsubid)
     WHERE w.ev_class=t.oid AND w.ev_type='1'
   ) link
+), resolved AS (
+  SELECT oid,col,bool_or(referenced) AS referenced FROM touched GROUP BY oid,col
 ), targets AS (
-  SELECT DISTINCT n.nspname AS schema,c.relname AS "table",t.col AS "column",
-    a.attnum IS NOT NULL AND coalesce(d.referenced,true) AS editable, d.oid IS NOT NULL AS direct
-  FROM touched t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
+  SELECT n.nspname AS schema,c.relname AS "table",t.col AS "column",
+    a.attnum IS NOT NULL AND t.referenced AS editable, coalesce(d.referenced,false) AS direct
+  FROM resolved t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
   LEFT JOIN direct d ON d.oid=t.oid AND d.col=t.col
   LEFT JOIN readable r ON r.oid=c.oid
   LEFT JOIN readable_columns a ON a.attrelid=r.oid AND a.attname::text=t.col
@@ -63,6 +67,6 @@ SELECT json_build_object(
         WHERE w.ev_class=c.oid AND w.ev_type='1' AND d.refobjid<>c.oid))
     OR EXISTS (SELECT FROM fields f LEFT JOIN matches m ON f.id=m.id
       GROUP BY f.id,f.name,f."using" HAVING count(m.source_id)=0 OR
-      (f.name IS NOT NULL AND NOT coalesce(f."using",false) AND count(m.source_id)<>1)),
+      (f.name IS NOT NULL AND f."using" IS NULL AND count(m.source_id)<>1)),
   'targets',coalesce((SELECT json_agg(t) FROM targets t),'[]'::json)
 )

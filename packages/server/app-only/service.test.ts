@@ -28,6 +28,7 @@ import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
+import * as postgres from "./postgres-input.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
@@ -459,6 +460,36 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("keeps an oversized permission plan out of the claim and requires manual review", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const activation = randomUUID();
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), policy, revision };
+    expect(await app.send({ command: "autoMode", ...target, activation, revision })).toEqual({});
+    const sql = "SELECT email FROM contacts";
+    const { requestId } = await call(app.client, propose, { ...proposal, sql });
+    await app.answer("allow");
+    vi.spyOn(postgres, "postgresPermissions").mockReturnValueOnce({
+      read: true,
+      sources: [],
+      fields: [{ name: "\u0001".repeat(180_000) }],
+      unresolved: false,
+    });
+    const row = await app.send({ command: "claim", ...target, model });
+    expect(Buffer.byteLength(JSON.stringify(row))).toBeLessThanOrEqual(1024 * 1024);
+    expect(row).toMatchObject({
+      requestId,
+      sql,
+      permissionPlan: null,
+      marks: [],
+      relations: [{ name: "contacts" }],
+    });
+    expect(row.automatic).toBeUndefined();
+    expect(row.planned).toBeUndefined();
+    expect(await app.send({ command: "heartbeat" })).not.toBeNull();
+  });
 
   it("remembers distinct uncorrected rejections per destination and resets dismissed proposals", async () => {
     const app = await labeled(root(), [billing, warehouse]);

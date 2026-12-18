@@ -13,6 +13,7 @@ import { collect, collected, complete } from "./metadata.js";
 import { ModelReviews, modelCommand } from "./models.js";
 import { editPermissions, permissionCommand, rules } from "./permissions.js";
 import { lines } from "./private.js";
+import { MAX_INPUT } from "./protocol.js";
 import {
   attention,
   claim,
@@ -278,7 +279,17 @@ export async function serveAdmin(
       case "claim":
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
-          return row && { ...row, ...rules(ctx, profileScope(input)) };
+          if (!row) return null;
+          const reply = { ...row, ...rules(ctx, profileScope(input)) };
+          // SQL, intent, relations and marks fit the host frame even when
+          // escaped. The derived plan can repeat identifiers from the SQL.
+          if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
+            if (row.leaseId && row.planned) models.drop(row.leaseId);
+            reply.permissionPlan = null;
+            reply.automatic = undefined;
+            reply.planned = undefined;
+          }
+          return reply;
         });
       case "opening": {
         const reply = host.update(() => opening(ctx, input, input.end));

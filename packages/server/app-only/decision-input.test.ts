@@ -104,7 +104,7 @@ it("keeps qualified and unqualified references in every clause and flags extra s
   expect(postgresPermissions("INSERT INTO t SELECT id FROM u")?.read).toBe(false);
   expect(postgresPermissions("SELECT * FROM t JOIN u USING(id)")?.fields).toContainEqual({
     name: "id",
-    using: true,
+    using: 1,
   });
   expect(
     postgresPermissions(
@@ -118,9 +118,9 @@ it("keeps qualified and unqualified references in every clause and flags extra s
     postgresPermissions("SELECT a.id FROM a JOIN b USING(id) JOIN c USING(name) CROSS JOIN d")
       ?.sources,
   ).toEqual([
-    { name: "a", keys: ["name", "id"] },
-    { name: "b", keys: ["name", "id"] },
-    { name: "c", keys: ["name"] },
+    { name: "a", joins: [1, 2] },
+    { name: "b", joins: [1, 2] },
+    { name: "c", joins: [1] },
     { name: "d" },
   ]);
   expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);

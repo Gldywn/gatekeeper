@@ -188,12 +188,26 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       property: "always_ask",
       value: true,
     };
-    const { permissions } = nativeStructure(target, { plan, marks: [mark] });
+    const child = { ...mark, table: "child", property: "personal_data" };
+    const { permissions } = nativeStructure(target, { plan, marks: [mark, child] });
     expect(permissions.unresolved).toBe(false);
-    expect(permissions.hits).toMatchObject([{ table: "parent", property: "always_ask" }]);
+    expect(permissions.hits).toMatchObject([
+      { table: "child", property: "personal_data" },
+      { table: "parent", property: "always_ask" },
+    ]);
     expect(permissions.columns).toHaveLength(2);
     for (const table of ["users", "products"])
       expect(permissions.columns).toContainEqual({ schema: "public", table, column: "id" });
+    const actual = nativeStructure(target, {
+      plan: postgresPermissions("SELECT id FROM permission_fixtures.parent"),
+      marks: [child],
+    });
+    expect(actual.permissions.columns).toContainEqual({
+      schema: "permission_fixtures",
+      table: "child",
+      column: "id",
+      indirect: ["personal_data"],
+    });
   });
   it("does not attribute a sort by output alias to a namesake input column", async () => {
     const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");

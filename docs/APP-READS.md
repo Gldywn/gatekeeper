@@ -105,7 +105,9 @@ reject any outdated recommendations. Acceptance rechecks the setting.
 
 Adjust changes Personal data or Client data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
-table. The original findings stay on the card. The read still needs a decision.
+table. The read still needs a decision. While a held read waits, Gatekeeper
+keeps the warnings that held it and adds warnings from later checks.
+Once you make a correction, the findings stay on the card.
 
 Gatekeeper counts separate requests on each saved destination and column.
 Only a resolved read can offer corrections or contribute to a count.

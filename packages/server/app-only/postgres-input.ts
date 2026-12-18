@@ -47,9 +47,10 @@ type Reference = {
 // run a type input function. New expression forms need a dependency rule.
 export function postgresRoutines(
   sql: string,
-  visit?: (key: string, value: Node, joinKeys?: string[]) => void,
+  visit?: (key: string, value: Node, joins?: number[]) => void,
 ): Reference[] | null {
   const refs = new Map<string, Reference>();
+  let joinId = 0;
   function add(kind: Reference["kind"], name: unknown, schema?: unknown) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
       throw Error();
@@ -60,18 +61,18 @@ export function postgresRoutines(
     if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw Error();
     add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval);
   }
-  function walk(value: unknown, key = "", joinKeys?: string[]): void {
+  function walk(value: unknown, key = "", joins?: number[]): void {
     if (Array.isArray(value)) {
-      for (const child of value) walk(child, key, joinKeys);
+      for (const child of value) walk(child, key, joins);
       return;
     }
     if (!node(value)) return;
     if (key === "A_Const") return;
-    visit?.(key, value, joinKeys);
     // A USING key belongs to both operands of this join. Do not attribute
-    // it to other branches of the FROM tree that happen to share the name.
+    // it to other branches or repeat its name on each source in the plan.
     if (visit && key === "JoinExpr" && Array.isArray(value.usingClause))
-      joinKeys = [...(joinKeys ?? []), ...value.usingClause.map((f) => f.String.sval)];
+      joins = [...(joins ?? []), ++joinId];
+    visit?.(key, value, joins);
     if (key === "RangeVar" || key === "relation") {
       add("relation", value.relname, value.schemaname);
     }
@@ -98,7 +99,7 @@ export function postgresRoutines(
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
-      walk(child, k, joinKeys);
+      walk(child, k, joins);
     }
   }
   try {
@@ -114,19 +115,19 @@ export function postgresRoutines(
 // ColumnRef occurs in predicates and join conditions as well as result expressions.
 // The flat namespace below cannot establish lineage through another query scope.
 export function postgresPermissions(sql: string) {
-  const sources: { name: string; schema?: string; alias?: string; keys?: string[] }[] = [];
+  const sources: { name: string; schema?: string; alias?: string; joins?: number[] }[] = [];
   const fields: {
     name?: string;
     qualifier?: string;
     schema?: string;
-    using?: boolean;
+    using?: number;
     output?: boolean;
   }[] = [];
   const outputs = new Set<Node>();
   let unresolved = false;
   let selects = 0;
   let read = false;
-  const refs = postgresRoutines(sql, (key, value, joinKeys) => {
+  const refs = postgresRoutines(sql, (key, value, joins) => {
     if (!key && node(value.SelectStmt)) {
       const select = value.SelectStmt;
       read = !select.intoClause && !select.lockingClause;
@@ -159,7 +160,7 @@ export function postgresPermissions(sql: string) {
         name: value.relname as string,
         schema: value.schemaname as string | undefined,
         alias: alias?.aliasname as string | undefined,
-        keys: joinKeys,
+        joins,
       });
     }
     if (key === "ColumnRef") {
@@ -175,7 +176,8 @@ export function postgresPermissions(sql: string) {
       });
     }
     if (key === "JoinExpr" && Array.isArray(value.usingClause))
-      for (const field of value.usingClause) fields.push({ name: field.String.sval, using: true });
+      for (const field of value.usingClause)
+        fields.push({ name: field.String.sval, using: joins?.at(-1) });
   });
   if (!refs || sources.length > 16 || fields.length > 256) return null;
   return { sources, fields, unresolved, read };

@@ -154,6 +154,11 @@ optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 the number of rows sent and any cut alongside the decision. An unknown total
 stays unknown after the retained rows expire.
 
+If the permission plan would take a claim over the reply limit, the
+service sends the original proposal and marks with a null plan. It drops
+the evaluation and automatic activation for that lease. The read requires
+manual review and cannot contribute to Remember mode.
+
 For `permissions`, send the full destination except on `pending`. Include
 the current settings `revision` (initially null) on `save` and `accept`.
 Send `changes` on `save` and the proposal `id` on `accept` or `reject`.
