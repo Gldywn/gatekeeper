@@ -511,8 +511,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     );
     const submit = (client: Client, text = sql) =>
       call(client, propose, { ...proposal, sql: text, idempotency_key: randomUUID() });
-    const claim = (suggestions = false) =>
-      app.send({ command: "claim", ...target, model, suggestions });
+    const claim = () => app.send({ command: "claim", ...target, model });
     const act = (action: object) => app.send({ command: "review", action });
     await submit(app.client);
     await app.answer("allow");
@@ -523,9 +522,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(next.client);
     expect(await claim()).toBeNull();
     await app.answer("allow", (await app.grants()).find((g) => !g.allowed)!.generation);
-    const check = async (text = sql, suggestions = false) => {
-      const { requestId, leaseId, generation, registrationId, automatic, planned } =
-        await claim(suggestions);
+    const check = async (text = sql) => {
+      const { requestId, leaseId, generation, registrationId, automatic, planned } = await claim();
       expect(automatic).toEqual({ revision, activation });
       expect(planned).toBe(true);
       const evaluation = {
@@ -536,12 +534,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         ...target,
         sql: text,
         kind: "evaluate",
-        suggestions,
         source: "human",
         facts,
       };
       expect(await act({ ...evaluation, sql: `${text} ` })).toBeNull();
-      const started = text === sql || (suggestions && text === "SELECT status FROM lab.orders");
+      const started = !text.includes('"Dupont"');
       expect(await act(evaluation)).toEqual({ started, automatic: text === sql });
       expect(await act(evaluation)).toBeNull();
       const leases = [{ requestId, leaseId, attemptId: null }];
@@ -616,12 +613,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
     await submit(app.client, unknown);
-    expect(await act(await check(unknown, true))).toBeNull();
-    expect(bodies).toHaveLength(1);
+    expect(await act(await check(unknown))).toBeNull();
+    expect(bodies).toHaveLength(5);
+    expect(bodies.join("")).not.toMatch(/Dupont|DELETE|FOR UPDATE/);
     const manual = "SELECT status FROM lab.orders";
     await submit(app.client, manual);
-    expect(await act(await check(manual, true))).toBeNull();
-    expect(bodies).toHaveLength(2);
+    expect(await act(await check(manual))).toBeNull();
+    expect(bodies).toHaveLength(6);
     score = 0.2;
     await submit(app.client);
     expect(await act(await check())).toBeNull();
@@ -656,7 +654,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const revision = randomUUID();
     const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
     const claim = async () => {
-      const row = await app.send({ command: "claim", ...target, model, suggestions: true });
+      const row = await app.send({ command: "claim", ...target, model });
       const { requestId, leaseId, generation, registrationId, sql } = row;
       const facts = [{ schema: "lab", name: "orders", columns: ["status"] }];
       const reply = await app.send({
@@ -664,7 +662,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         action: {
           kind: "evaluate",
           source: "human",
-          suggestions: true,
           requestId,
           leaseId,
           generation,
@@ -730,7 +727,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       policy,
       thresholds: null,
     };
-    const claim = { command: "claim", ...target, model, suggestions: true };
+    const claim = { command: "claim", ...target, model };
     await call(app.client, propose, proposal);
     await app.answer("allow");
     const stale = await app.send({ ...claim, model: { ...model, policy: "old" } });
@@ -936,7 +933,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             action: {
               kind: "evaluate",
               source: "human",
-              suggestions: false,
               sql: proposal.sql,
               requestId,
               leaseId,
@@ -946,7 +942,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
               facts: null,
             },
           }),
-        ).toEqual({ started: false, automatic: false });
+        ).toEqual({ started: true, automatic: false });
       expect(await app.send(status)).toEqual({ count: 1, alert: true });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
       expect(await app.send(status)).toEqual({ count: 1, alert: false });

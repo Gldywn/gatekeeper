@@ -77,8 +77,6 @@ struct Preference {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
-    #[serde(default)]
-    suggestions: bool,
     schema_access: bool,
     pii_flagging: bool,
     client_flagging: bool,
@@ -90,7 +88,6 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            suggestions: false,
             schema_access: false,
             pii_flagging: true,
             client_flagging: true,
@@ -430,13 +427,6 @@ impl Profiles {
             .preferences
             .iter()
             .any(|pref| pref.id == id && pref.settings.schema_access)
-    }
-
-    pub(crate) fn suggestions(&self, id: Uuid) -> bool {
-        self.directory
-            .preferences
-            .iter()
-            .any(|p| p.id == id && p.settings.suggestions)
     }
 
     pub(crate) fn targets(&self) -> Value {

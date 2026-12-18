@@ -75,7 +75,6 @@ const command = z.discriminatedUnion("command", [
       ...destination,
       opened: z.boolean().optional(),
       model: z.unknown().optional(),
-      suggestions: z.boolean().optional(),
     })
     .strict(),
   z

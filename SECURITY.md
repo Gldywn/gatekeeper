@@ -564,8 +564,8 @@ See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 
 The app stores the model key in its Keychain vault and passes it to the private
 service for model access. The connection test requests model metadata only.
-Auto mode checks eligible reads. A separate setting allows checks on manual
-reads. A cloud provider receives SQL structure and identifiers, including
+The selected model checks reads across connections, even when Auto mode is
+off. A cloud provider receives SQL structure and identifiers, including
 aliases and routine names. Identifiers themselves can be sensitive. The app
 withholds literals, comments, intent, catalog metadata and result rows.
 

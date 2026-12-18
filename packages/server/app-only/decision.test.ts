@@ -152,7 +152,6 @@ it.each([
     leaseId: "check",
     sql,
     expiresAt: deadline(),
-    suggest: true,
     automatic: { activation: randomUUID(), revision: config.revision },
   };
   const facts = [
@@ -163,7 +162,7 @@ it.each([
     },
   ];
   checks.plan(row, config);
-  expect(checks.inspect(row.leaseId, facts, true)).toEqual({ started: true, automatic: false });
+  expect(checks.inspect(row.leaseId, facts)).toEqual({ started: true, automatic: false });
   await vi.waitFor(() => expect(requests).toHaveLength(1));
   expect(JSON.parse(requests[0].body).state.sql).toEqual(postgresInput(sql));
   expect(() => checks.automatic(row.leaseId, sql)).toThrow();
@@ -174,14 +173,13 @@ it.each([
   expect(postgresInput(sql.replace("archive-example-1", "private@example.invalid"))).toBeNull();
 });
 
-it("isolates pending suggestions by lease and drops invalidated or expired reviews", async () => {
+it("isolates pending evaluations by lease and drops invalidated or expired reviews", async () => {
   await local();
   const checks = new ModelReviews();
   const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
   const row = {
     profileId: "a",
     leaseId: "one",
-    suggest: true,
     sql: "SELECT id FROM lab.orders WHERE id=123 /* secret */",
     expiresAt: deadline(),
   };
@@ -204,18 +202,15 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
     'SELECT o.id FROM lab.orders o JOIN lab.products p ON o.id=p.id WHERE o.id=o."active"';
   checks.plan({ ...row, leaseId: "mismatch", sql: mismatch }, config);
   expect(
-    checks.inspect(
-      "mismatch",
-      [...facts, { schema: "lab", name: "products", columns: ["id", "active"] }],
-      true,
-    ),
+    checks.inspect("mismatch", [
+      ...facts,
+      { schema: "lab", name: "products", columns: ["id", "active"] },
+    ]),
   ).toEqual({ started: false, automatic: false });
   expect(requests).toHaveLength(0);
-  expect(checks.inspect("one", facts, true)).toEqual({ started: true, automatic: false });
-  expect(checks.inspect("one", facts, true)).toBeNull();
-  checks.inspect("two", facts, true);
-  checks.plan({ ...row, leaseId: "disabled" }, config);
-  expect(checks.inspect("disabled", facts, false)).toEqual({ started: false, automatic: false });
+  expect(checks.inspect("one", facts)).toEqual({ started: true, automatic: false });
+  expect(checks.inspect("one", facts)).toBeNull();
+  checks.inspect("two", facts);
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toEqual([
       { leaseId: "one", model: jevId, name: jevAdapter.name, concerns: ["action_danger"] },
@@ -230,7 +225,7 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   expect(checks.snapshot(active)).toHaveLength(1);
   const wide = `SELECT ${"id,".repeat(8000)}id FROM lab.orders`;
   checks.plan({ ...row, leaseId: "wide", sql: wide }, config);
-  checks.inspect("wide", facts, true);
+  checks.inspect("wide", facts);
   active.add("wide");
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toContainEqual({
@@ -244,13 +239,13 @@ it("isolates pending suggestions by lease and drops invalidated or expired revie
   expect(requests).toHaveLength(1);
   hang = true;
   checks.plan({ ...row, leaseId: "three" }, config);
-  checks.inspect("three", facts, true);
+  checks.inspect("three", facts);
   await vi.waitFor(() => expect(requests).toHaveLength(2));
   expect(checks.snapshot(new Set())).toEqual([]);
   expect(checks.snapshot(active)).toEqual([]);
 });
 
-it("withdraws a manual suggestion independently of Auto mode on the same connection", async () => {
+it("withdraws a manual evaluation independently of Auto mode on the same connection", async () => {
   await local();
   const checks = new ModelReviews();
   const revision = randomUUID();
@@ -259,15 +254,14 @@ it("withdraws a manual suggestion independently of Auto mode on the same connect
     profileId: "a",
     leaseId: "auto",
     automatic: { activation: randomUUID(), revision },
-    suggest: true,
     sql: "SELECT id FROM lab.orders LIMIT 5",
     expiresAt: deadline(),
   };
   const facts = [{ schema: "lab", name: "orders", columns: ["id"], plain: true, indexes: null }];
   checks.plan(row, config);
   checks.plan({ ...row, leaseId: "manual", sql: "SELECT id FROM lab.orders" }, config);
-  expect(checks.inspect("auto", facts, true)).toEqual({ started: true, automatic: true });
-  expect(checks.inspect("manual", facts, true)).toEqual({ started: true, automatic: false });
+  expect(checks.inspect("auto", facts)).toEqual({ started: true, automatic: true });
+  expect(checks.inspect("manual", facts)).toEqual({ started: true, automatic: false });
   checks.settings({ kind: "drop", leases: ["manual"] });
   await vi.waitFor(() =>
     expect(checks.snapshot(new Set(["auto", "manual"]))).toMatchObject([{ leaseId: "auto" }]),

@@ -66,7 +66,7 @@ export function fields(catalog: Catalog, model: Model) {
   <select class="set-select" aria-label="Model">${catalog.available.map((m, i) => `<option value="${i}" ${m.id === model.id ? "selected" : ""}>${escapeName(m.name)} · ${escapeName(m.id)}</option>`).join("")}</select></div>
   ${needKey ? `<div class="lined">${saved?.hasKey ? '<b>API key saved</b><button type="button" class="plain replace">Replace</button><button type="button" class="plain danger delete">Delete</button>' : ""}<input aria-label="API key" class="confirm-input" type="password" placeholder="API key" autocomplete="off" ${saved?.hasKey ? "hidden" : ""}></div>` : ""}
   </div>
-  <p>${escapeName(disclosure(model))}</p>
+  <p>The model checks reads on every connection, even with Auto mode off. ${escapeName(disclosure(model))}</p>
   ${model.downloadBytes === null ? "" : `<small>${Math.ceil(model.downloadBytes / 1_000_000)} MB</small>`}
   <details><summary>Advanced</summary>
   <p>Higher cutoffs let more reads run automatically. Changing a cutoff turns off Auto mode on all connections.</p>

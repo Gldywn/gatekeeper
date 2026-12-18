@@ -55,7 +55,7 @@ type Check = {
   controller: AbortController;
   model: string;
   thresholds: Scores;
-  begin?: (facts: unknown, suggestions: boolean) => boolean;
+  begin?: (facts: unknown) => boolean;
   result?: Evaluation;
   automatic?: {
     activation: string;
@@ -126,12 +126,11 @@ export class ModelReviews {
       leaseId: string | null;
       sql: string;
       expiresAt: number;
-      suggest?: boolean;
       automatic?: { activation: string; revision: string };
     },
     config: unknown,
   ) {
-    if (!row.leaseId || this.checks.has(row.leaseId) || (!row.suggest && !row.automatic)) return;
+    if (!row.leaseId || this.checks.has(row.leaseId)) return;
     const parsed = selection.safeParse(config);
     if (!parsed.success) return;
     const settings = parsed.data;
@@ -153,11 +152,9 @@ export class ModelReviews {
             }
           : undefined,
     };
-    if (!row.suggest && !check.automatic) return;
-    check.begin = (facts, suggestions) => {
+    check.begin = (facts) => {
       if (!this.covers(row.leaseId!) || !eligiblePostgres(row.sql, facts))
         check.automatic = undefined;
-      if (!check.automatic && (!row.suggest || !suggestions)) return false;
       const input = postgresInput(row.sql);
       if (input && !check.automatic && !knownPostgresNames(row.sql, facts)) return false;
       void evaluate(
@@ -174,12 +171,12 @@ export class ModelReviews {
     return true;
   }
 
-  inspect(lease: string, facts: unknown, suggestions: boolean) {
+  inspect(lease: string, facts: unknown) {
     const check = this.checks.get(lease);
     if (!check?.begin) return null;
     const begin = check.begin;
     delete check.begin;
-    const started = begin(facts, suggestions);
+    const started = begin(facts);
     if (!started) this.drop(lease);
     return { started, automatic: !!check.automatic };
   }

@@ -127,7 +127,7 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
-fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination() {
+fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
     let root = path.canonicalize().unwrap();
@@ -163,15 +163,7 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
     let first = host.handle(&draft).unwrap().finish(|_| panic!());
     let profile = &first["profiles"][0];
     let id = serde_json::from_value(profile["profileId"].clone()).unwrap();
-    assert!(!host.profiles.suggestions(id));
-    let mut settings = profile["settings"].clone();
-    settings["suggestions"] = json!(true);
-    let edited = host
-        .handle(&json!({"action":"settings","editId":profile["editId"],"settings":settings}))
-        .unwrap()
-        .finish(|_| panic!());
-    assert!(host.profiles.suggestions(id));
-    assert!(!edited.to_string().contains(&key));
+    assert!(profile["settings"].get("suggestions").is_none());
     let mut arm = json!({"action":"autoMode","profileId":id,"destinationRevision":profile["destinationRevision"],"revision":saved["selected"]["revision"],"enabled":true});
     let original = host.profiles.registry().clone();
     for (field, invalid) in [
@@ -215,10 +207,9 @@ fn credentials_stay_in_the_vault_and_suggestions_are_scoped_to_the_destination()
     let mut host = start(&root);
     assert!(host.armed.is_empty());
     host.handle(&arm).unwrap();
-    draft["editId"] = edited["profiles"][0]["editId"].clone();
+    draft["editId"] = profile["editId"].clone();
     draft["fields"]["database"] = json!("changed");
     host.handle(&draft).unwrap();
-    assert!(!host.profiles.suggestions(id));
     assert!(host.armed.is_empty());
     assert!(host.handle(&arm).is_err());
     request["revision"] = updated["selected"]["revision"].clone();

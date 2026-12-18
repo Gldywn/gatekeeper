@@ -304,7 +304,7 @@ export function opening(
 export function claim(
   ctx: StoreContext,
   child: string,
-  target: Destination & { opened?: boolean; suggestions?: boolean; model?: unknown },
+  target: Destination & { opened?: boolean; model?: unknown },
   models?: ModelReviews,
 ) {
   const scope = profileScope(target);
@@ -319,7 +319,6 @@ export function claim(
   // A reclaimed proposal must not trigger another evaluation or approval.
   const saved = request.policy as { activation?: string; modelChecked?: number } | null;
   const activation = saved?.activation;
-  const suggest = target.suggestions && !saved?.modelChecked;
   const automatic = activation
     ? (ctx.db
         .prepare("SELECT activation,revision FROM auto_modes WHERE scope=? AND activation=?")
@@ -348,7 +347,6 @@ export function claim(
   const row = {
     requestId: request.id,
     automatic,
-    suggest,
     relations,
     leaseId: request.leaseId,
     leaseExpiresAt: request.leaseExpiresAt,
@@ -367,7 +365,7 @@ export function claim(
   };
   // A stale selection consumes no paid check. Never transfer an activation
   // to a later lease, even if the current selection cannot be used.
-  const planned = models?.plan(row, target.model);
+  const planned = saved?.modelChecked ? undefined : models?.plan(row, target.model);
   if (activation || planned)
     ctx.db
       .prepare(

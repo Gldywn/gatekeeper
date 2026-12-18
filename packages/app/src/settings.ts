@@ -5,7 +5,6 @@ import { disclosure, getModels } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";
 
 export type Settings = {
-  suggestions?: boolean;
   schemaAccess: boolean;
   piiFlagging: boolean;
   clientFlagging: boolean;
@@ -26,7 +25,6 @@ export function settingsHtml(profile: Profile) {
  ${row(`<span class="set-ico">${schemaIcon}</span>Schema access <span class="set-rec">recommended</span>`, 'Give connected agents your database structure (tables, columns, types, keys) so they write more accurate, valid SQL instead of guessing names. Never exposes any row data. <span class="set-note">Off by default.</span>', switchInput("schemaAccess", "Schema access", s.schemaAccess), "recommend")}
  </section>
  <section class="set-group">${section("Detection")}
- ${row("Check manual reads", "<span data-manual-recipient></span>", switchInput("suggestions", "Check manual reads", !!s.suggestions))}
  ${row('PII flagging <span class="set-ex pii">email</span>', "Highlight person-data columns the agent will receive.", switchInput("piiFlagging", "PII flagging", s.piiFlagging))}
  ${row('Client-data flagging <span class="set-ex client">company</span>', "Highlight company and commercial columns the agent will receive.", switchInput("clientFlagging", "Client-data flagging", s.clientFlagging))}
  </section>
@@ -60,14 +58,10 @@ export function preferences(
       '[data-setting]:not([data-setting="automatic"])',
     );
     const automatic = view.querySelector<HTMLInputElement>('[data-setting="automatic"]')!;
-    const manual = view.querySelector<HTMLInputElement>('[data-setting="suggestions"]')!;
-    const recipient = view.querySelector<HTMLElement>("[data-manual-recipient]")!;
     const change = view.querySelector<HTMLButtonElement>("[data-model]")!;
     const error = view.querySelector<HTMLElement>("[role=alert]")!;
     change.onclick = models;
-    let hasModel = false;
     automatic.disabled = true;
-    manual.disabled = !manual.checked;
     void getModels()
       .then((catalog) => {
         if (!view.isConnected) return;
@@ -82,9 +76,6 @@ export function preferences(
           (!model.credential || selected?.hasKey);
         automatic.disabled = !enabled && !available;
         if (model) view.querySelector("[data-recipient]")!.textContent = disclosure(model, "sees");
-        recipient.textContent = available && model ? disclosure(model) : "Unavailable";
-        hasModel = !!available;
-        manual.disabled = !hasModel && !manual.checked;
         automatic.onchange = async () => {
           const next = automatic.checked;
           automatic.checked = enabled;
@@ -124,7 +115,6 @@ export function preferences(
       })
       .catch(() => {
         view.querySelector("[data-recipient]")!.textContent = "Unavailable";
-        recipient.textContent = "Unavailable";
       });
     close.onclick = () => {
       view.remove();
@@ -157,7 +147,6 @@ export function preferences(
           error.hidden = false;
         } finally {
           for (const input of controls) input.disabled = false;
-          manual.disabled = !hasModel && !manual.checked;
           close.disabled = false;
           control.focus({ preventScroll: true });
         }

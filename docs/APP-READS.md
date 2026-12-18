@@ -10,9 +10,8 @@ This protection works without a separate role.
 Auto mode starts off. Enabling it covers new proposals from every granted
 access on that connection, including future grants. It survives a temporary
 loss of the connection. Quitting the app, changing the destination or saving
-new model settings turns it off. A separate setting lets the model check
-manual reads without authorizing them. Without that setting, a read that
-fails local eligibility checks never goes to the model.
+new model settings turns it off. The selected model checks reads on every
+connection, including reads that require manual approval.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
 replaces supported literals with parameters and parses the result again.

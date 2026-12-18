@@ -169,9 +169,7 @@ impl Reviews {
         self.cards
             .values_mut()
             .filter(|card| {
-                card.model.is_some()
-                    && (profiles.current(card.profile, card.revision).is_none()
-                        || card.activation.is_none() && !profiles.suggestions(card.profile))
+                card.model.is_some() && profiles.current(card.profile, card.revision).is_none()
             })
             .map(|card| {
                 card.clear_model();
@@ -289,9 +287,7 @@ impl Host {
             Some(mode.token) == card.activation
                 && mode.destination == card.revision
                 && Some(mode.model) == card.model
-                && self
-                    .model_for(card.profile)
-                    .is_some_and(|m| m.revision == mode.model)
+                && self.model_for().is_some_and(|m| m.revision == mode.model)
                 && self.access.ready().any(|id| id == card.profile)
         })
     }
@@ -479,7 +475,6 @@ impl Host {
         }
         let mut action = card.bound.clone();
         action["facts"] = card.view["facts"].clone();
-        action["suggestions"] = json!(self.profiles.suggestions(card.profile));
         let reply = self
             .check(card)
             .and_then(|_| self.review_call(action, "evaluate"))
@@ -632,9 +627,8 @@ impl Host {
                 continue;
             }
             let mut claim = json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened});
-            let model = self.model_for(profile).map(|m| {
+            let model = self.model_for().map(|m| {
                 claim["model"] = m.input();
-                claim["suggestions"] = json!(self.profiles.suggestions(profile));
                 m.revision
             });
             let reply = self.service()?.call(claim)?;
@@ -738,7 +732,7 @@ impl Host {
 }
 
 #[test]
-fn turning_off_suggestions_keeps_an_automatic_check_on_the_same_profile() {
+fn disarming_keeps_manual_checks_on_the_same_profile() {
     let (root, conn) = crate::opening::tests::fixture();
     let mut profiles = Profiles::open(&root, Uuid::new_v4()).unwrap();
     let saved = profiles
@@ -747,7 +741,6 @@ fn turning_off_suggestions_keeps_an_automatic_check_on_the_same_profile() {
         .unwrap()
         .finish(|_| panic!());
     let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();
-    assert!(!profiles.suggestions(profile));
     let mut reviews = Reviews::default();
     let activation = Uuid::new_v4();
     let model = Uuid::new_v4();
@@ -761,26 +754,13 @@ fn turning_off_suggestions_keeps_an_automatic_check_on_the_same_profile() {
         card.view = json!({"decision":{"concerns":[]}});
         reviews.cards.insert(Uuid::new_v4(), card);
     }
-    assert_eq!(reviews.clear_stale(&profiles), vec![json!("manual")]);
-    for card in reviews.cards.values_mut() {
-        let auto = card.bound["leaseId"] == "auto";
-        assert_eq!(card.activation, auto.then_some(activation));
-        assert_eq!(card.model, auto.then_some(model));
-        assert_eq!(card.view["decision"].is_null(), !auto);
-        if !auto {
-            card.model = Some(model);
-            card.view["decision"] = json!({"concerns":["personal_disclosure"]});
-        }
-    }
+    assert!(reviews.clear_stale(&profiles).is_empty());
     reviews.clear_model(Some(profile));
     for card in reviews.cards.values() {
         assert!(card.activation.is_none());
         if card.bound["leaseId"] == "manual" {
             assert_eq!(card.model, Some(model));
-            assert_eq!(
-                card.view["decision"]["concerns"],
-                json!(["personal_disclosure"])
-            );
+            assert_eq!(card.view["decision"]["concerns"], json!([]));
         }
     }
 }

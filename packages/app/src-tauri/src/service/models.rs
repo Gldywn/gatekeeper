@@ -179,11 +179,8 @@ impl Host {
         }
     }
 
-    pub(super) fn model_for(&self, profile: Uuid) -> Option<&Selection> {
+    pub(super) fn model_for(&self) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
-        (!cfg!(test)
-            && model.configured()
-            && (self.armed.contains_key(&profile) || self.profiles.suggestions(profile)))
-        .then_some(model)
+        (!cfg!(test) && model.configured()).then_some(model)
     }
 }
