@@ -1,6 +1,7 @@
 use super::*;
 use crate::{connection::Fields, profiles::Step};
 use std::fs;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::symlink;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -13,10 +14,13 @@ fn fixture_port() -> u16 {
     loop {
         let port = NEXT.fetch_add(1, Ordering::Relaxed);
         assert!(port < 49_152, "no free fixture port");
-        match TcpListener::bind(("127.0.0.1", port)) {
-            Ok(_) => return port,
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse => continue,
-            Err(e) => panic!("{e}"),
+        match vacant((Ipv4Addr::LOCALHOST, port).into()) {
+            Err(Failure::Taken) => continue,
+            Err(e) => panic!("{e:?}"),
+            Ok(()) => (),
+        }
+        if vacant((Ipv6Addr::LOCALHOST, port).into()) != Err(Failure::Taken) {
+            return port;
         }
     }
 }
@@ -198,7 +202,12 @@ fn an_exited_leader_does_not_leave_its_listener_behind() {
     )]);
     let attempt = Attempt::start(root.clone(), list, conn, |_| Ok("fixture".into()));
     let home = root.join("fixture home");
-    wait(|| fs::read_to_string(home.join("route")).as_ref().ok() == Some(&addr));
+    wait(|| {
+        if let Stage::Failed(failure) = stage(&attempt) {
+            panic!("opening failed before the listener was ready ({failure:?})");
+        }
+        fs::read_to_string(home.join("route")).is_ok_and(|route| route == addr)
+    });
     assert!(TcpStream::connect(&addr).is_ok());
     fs::write(home.join("exit"), "").unwrap();
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
