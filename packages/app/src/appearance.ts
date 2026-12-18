@@ -26,6 +26,8 @@ export function heading(name: string, back?: string, mark = "") {
   return `<div class="panel-head">${back ? `${relief}<button class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>${mark}` : brand}<span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
 }
 
+export const refreshIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v6h6M3 11a9 9 0 1 1 1.6 6"/></svg>';
 const colors = ["Graphite", "Honey", "Rose", "Mint", "Sky", "Iris"] as const;
 export type Color = (typeof colors)[number];
 export const selector = `<button type="button" class="tone-selector" aria-haspopup="dialog"><i></i>${chevronDown}</button>`;

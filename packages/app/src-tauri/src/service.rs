@@ -426,7 +426,7 @@ impl Host {
     }
 
     fn setup(&mut self, client: &str) -> Result<Value, ()> {
-        if !matches!(client, "codex-cli" | "claude-code" | "opencode") {
+        if !matches!(client, "codex-cli" | "claude-code" | "opencode" | "other") {
             return Err(());
         }
         let reference = format!(

@@ -1,7 +1,7 @@
 import { escapeName } from "../../plugin/src/html";
-import { gearIcon } from "../../plugin/src/icons";
+import { botIcon, shieldCheckIcon } from "../../plugin/src/icons";
 import type { Adapter, Concern, Scores } from "../../server/app-only/decision";
-import { heading } from "./setup";
+import { heading } from "./appearance";
 
 export type Model = Omit<Adapter, "connect">;
 export type Catalog = {
@@ -34,9 +34,9 @@ export function concernText(finding?: Finding | null) {
 }
 
 export function tabs(active: "service" | "agents" | "models", running = true) {
-  const button = (key: string, name: string) =>
-    `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : !running ? "disabled" : ""}>${name}</button>`;
-  return `<div class="tabs">${button("service", "Service")}${button("agents", "Agents")}${button("models", "Decision model")}</div>`;
+  const button = (key: string, name: string, icon: string) =>
+    `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : !running ? "disabled" : ""}>${icon}${name}</button>`;
+  return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5"/></svg>')}</div>`;
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
@@ -75,7 +75,7 @@ export async function models(
   agents: () => void,
   close: () => void,
 ) {
-  main.innerHTML = `<section class="sheet flow servicebox" aria-labelledby="heading">${heading("Settings", gearIcon)}
+  main.innerHTML = `<section class="sheet flow servicebox" aria-labelledby="heading">${heading("Settings")}
   <div class="flowbody">${tabs("models")}<div class="model-fields"></div><div role="alert" hidden><p class="warning failure">Changes couldn’t be saved. Try again.</p></div></div>
   <footer><button type="button" class="plain test" disabled>Test connection</button><button type="button" class="plain cancel">Cancel</button><button type="button" class="btn approve write" disabled>Save</button></footer></section>`;
   const panel = main.querySelector<HTMLElement>(".model-fields")!;

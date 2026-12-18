@@ -379,7 +379,7 @@ async function proveRead(mode: unknown) {
         check = "about";
         await invoke("captureSample", "about");
         await snap("57", "dialog.about");
-        await click(".licenses");
+        await click("button.licenses");
         await snap("Licenses", "dialog pre:not([hidden])");
         await click(".dismiss");
         check = "quit";
@@ -404,7 +404,7 @@ async function proveRead(mode: unknown) {
       await snap("48", "dialog[open] button:only-child");
       if (!document.querySelector("dialog h2")?.textContent?.includes("Billing")) throw Error();
       await click(agree);
-      await click("main:not([inert]) .done");
+      await click("main:not([inert]) .servicebox .close");
       await wait(".ix-row.done");
       await invoke("captureSample", "verify");
       settings();
@@ -873,7 +873,7 @@ export async function prove() {
   await click('[data-agent="0"]', ".access");
   if (document.querySelectorAll(".grantrow").length !== 2) return fail("snapshot");
   await snapshot("capture15");
-  await click(".done", "[data-agent]");
+  await click(".back", "[data-agent]");
   if (document.activeElement !== get('[data-agent="0"]')) return fail("focus");
   await click('[data-agent="0"]', ".access");
   await sample("close");

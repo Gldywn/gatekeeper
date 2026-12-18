@@ -59,6 +59,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "saveModel"
                 | "testModel"
                 | "autoMode"
+                | "releaseNotes"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
@@ -69,6 +70,16 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
     ) {
         return editor::layout(&window, body);
+    }
+    if body == &serde_json::json!({"action":"releaseNotes"}) {
+        #[cfg(not(feature = "proof"))]
+        unsafe {
+            unsafe extern "C" {
+                fn release_notes();
+            }
+            release_notes();
+        }
+        return Ok(true.into());
     }
     if body == &serde_json::json!({"action":"quit","confirmed":true}) {
         host.lock().map_err(|_| ())?.shutdown();

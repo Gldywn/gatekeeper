@@ -250,6 +250,9 @@ fn relay_setup_and_relaunch() {
     attach(&mut host, reference, true);
     assert_eq!(host.profiles.registry().registrations[reference].id, id);
     assert!(host.profiles.registry().public == registry.public);
+    let other = host.setup("other").unwrap();
+    attach(&mut host, other["reference"].as_str().unwrap(), true);
+    assert_eq!(host.profiles.registry().numbers["other"], 1);
     let next = host.setup("codex-cli").unwrap();
     attach(&mut host, next["reference"].as_str().unwrap(), true);
     let mut registry = host.profiles.registry().clone();

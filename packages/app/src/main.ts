@@ -243,7 +243,7 @@ function mount(version: string, profiles: Profile[]) {
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
     if (prefs) return prefs.click();
     if (main.querySelector(".flow:not(.profile)"))
-      return main.querySelector<HTMLButtonElement>(".close")?.click();
+      return main.querySelector<HTMLButtonElement>(".back, .close")?.click();
     if (main.querySelector(".profile"))
       return main.querySelector<HTMLButtonElement>(".cancel")!.click();
     if (main.querySelector(".sheet")) showQueue();
