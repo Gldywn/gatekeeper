@@ -248,6 +248,7 @@ async function proveRead(mode: unknown) {
           await click(".model .test:enabled");
           await click(".model .use:enabled");
           await wait(".model .using");
+          const disclosure = (await wait(".model .privacy")).textContent;
           await click(".model .edit");
           const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
           for (const input of inputs) {
@@ -273,7 +274,9 @@ async function proveRead(mode: unknown) {
           const message = (await wait(".confirm-change")).textContent;
           if (
             !message?.includes("return their results to your agents.") ||
-            !message.includes("TypeSafe receives the SQL structure")
+            !message.includes("Write and Destructive always need your approval.") ||
+            !disclosure ||
+            !message.includes(disclosure)
           )
             throw Error();
           await click(agree);
