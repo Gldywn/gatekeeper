@@ -94,6 +94,13 @@ impl Card {
         self.view["decision"] = Value::Null;
     }
 
+    fn can_return_to_review(&self, result: &Value, route: Option<Uuid>) -> bool {
+        self.route == route
+            && self.bound["source"] == "automatic"
+            && result["dispatched"] == false
+            && result["kind"] != "cancelled"
+    }
+
     // The service withdrew this reservation before dispatch. A human
     // approval must acquire a new attempt on the same proposal and lease.
     fn return_to_review(&mut self, result: &Value) -> Result<(), ()> {
@@ -112,8 +119,6 @@ impl Card {
         if result["kind"] == "routines" {
             self.view["routineHold"] =
                 json!(result["finding"].as_str().unwrap_or("Review required."));
-        } else {
-            self.view["decision"] = Value::Null;
         }
         Ok(())
     }
@@ -158,6 +163,16 @@ impl Reviews {
             .any(|c| c.profile == id && c.result.is_some())
     }
 
+    fn collect_checks(&mut self) {
+        while let Some(i) = self.checks.iter().position(|(_, job)| job.is_finished()) {
+            let (reference, job) = self.checks.swap_remove(i);
+            let data = job.join().ok().and_then(Result::ok);
+            if let Some(card) = self.cards.get_mut(&reference) {
+                card.view["facts"] = data.unwrap_or(Value::Null);
+            }
+        }
+    }
+
     pub(super) fn retire(&mut self, id: Uuid) {
         self.cards
             .retain(|_, card| card.profile != id || card.result.is_some());
@@ -185,12 +200,14 @@ impl Reviews {
             .collect()
     }
 
-    pub(super) fn clear_model(&mut self, automatic_for: Option<Uuid>) {
-        for card in self
-            .cards
-            .values_mut()
-            .filter(|c| automatic_for.is_none_or(|id| c.profile == id && c.activation.is_some()))
-        {
+    pub(super) fn disarm(&mut self, profile: Uuid) {
+        for card in self.cards.values_mut().filter(|c| c.profile == profile) {
+            card.activation = None;
+        }
+    }
+
+    pub(super) fn clear_model(&mut self) {
+        for card in self.cards.values_mut() {
             card.clear_model();
         }
     }
@@ -507,20 +524,7 @@ impl Host {
     }
 
     pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
-        while let Some(i) = self
-            .reviews
-            .checks
-            .iter()
-            .position(|(_, job)| job.is_finished())
-        {
-            let (reference, job) = self.reviews.checks.swap_remove(i);
-            let data = job.join().ok().and_then(Result::ok);
-            if let Some(card) = self.reviews.cards.get_mut(&reference)
-                && card.result.is_none()
-            {
-                card.view["facts"] = data.unwrap_or(Value::Null);
-            }
-        }
+        self.reviews.collect_checks();
         let mut finished = vec![];
         for (reference, card) in &mut self.reviews.cards {
             if let Some(Ok(stop)) = card.stop.as_ref().map(Receiver::try_recv) {
@@ -535,9 +539,7 @@ impl Host {
         }
         for (reference, value) in finished {
             let mut card = self.reviews.cards.remove(&reference).unwrap();
-            if card.bound["source"] == "automatic"
-                && value["dispatched"] == false
-                && value["kind"] != "cancelled"
+            if card.can_return_to_review(&value, self.access.route_id(card.profile, card.revision))
                 && self.review_call(card.bound.clone(), "withdraw")? == json!({})
             {
                 card.return_to_review(&value)?;
@@ -764,14 +766,52 @@ fn disarming_keeps_manual_checks_on_the_same_profile() {
         reviews.cards.insert(Uuid::new_v4(), card);
     }
     assert!(reviews.clear_stale(&profiles).is_empty());
-    reviews.clear_model(Some(profile));
+    reviews.disarm(profile);
     for card in reviews.cards.values() {
         assert!(card.activation.is_none());
-        if card.bound["leaseId"] == "manual" {
-            assert_eq!(card.model, Some(model));
-            assert_eq!(card.view["decision"]["concerns"], json!([]));
-        }
+        assert_eq!(card.model, Some(model));
+        assert_eq!(card.view["decision"]["concerns"], json!([]));
     }
+}
+
+#[test]
+fn a_closed_route_cannot_reopen_an_unsent_attempt() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let route = Uuid::new_v4();
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.bound = json!({"source":"automatic"});
+    card.route = Some(route);
+    let refused = json!({"kind":"connection","dispatched":false});
+    assert!(card.can_return_to_review(&refused, Some(route)));
+    assert!(
+        !card.can_return_to_review(&json!({"kind":"cancelled","dispatched":false}), Some(route))
+    );
+    assert!(
+        !card.can_return_to_review(&json!({"kind":"connection","dispatched":true}), Some(route))
+    );
+    reviews.retire(profile);
+    let running = reviews.cards.values().next().unwrap();
+    assert!(!running.can_return_to_review(&refused, None));
+    assert!(!running.can_return_to_review(&refused, Some(Uuid::new_v4())));
+    assert_eq!(capped(refused).unwrap()["status"], "failed");
+}
+
+#[test]
+fn facts_arriving_during_a_reservation_survive_a_routine_hold() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    card.bound = json!({"source":"automatic","attemptId":"old","access":"read"});
+    card.view = json!({"decision":{"concerns":[]},"automatic":true});
+    reviews.checks.push((
+        reference,
+        std::thread::spawn(|| Ok(json!([{"columns":["email"]}]))),
+    ));
+    crate::opening::tests::wait(|| reviews.checks[0].1.is_finished());
+    reviews.collect_checks();
+    let card = reviews.cards.get_mut(&reference).unwrap();
+    card.return_to_review(&json!({"kind":"routines"})).unwrap();
+    assert_eq!(card.view["facts"][0]["columns"][0], "email");
 }
 
 #[test]

@@ -84,8 +84,8 @@ export class ModelReviews {
   }
 
   disarm(profileId: string) {
-    for (const [lease, check] of this.checks)
-      if (check.profileId === profileId && check.automatic) this.drop(lease);
+    for (const check of this.checks.values())
+      if (check.profileId === profileId) check.automatic = undefined;
   }
 
   settings(input: z.infer<typeof modelCommand>["input"]) {

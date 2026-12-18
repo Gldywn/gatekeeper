@@ -170,6 +170,38 @@ it.each(reconciliation)("sends only the structure of %s to the model", async (_,
   expect(copy).not.toMatch(/externalReference|creditTransfers|amount,value|\[\]/);
 });
 
+it("keeps the result of an automatic check for review after disarming", async () => {
+  await local();
+  const checks = new ModelReviews();
+  const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
+  const automatic = { activation: randomUUID(), revision: config.revision };
+  const sql = "SELECT id FROM lab.orders";
+  const leases = new Set(["flagged", "pending"]);
+  for (const leaseId of leases) {
+    const row = { profileId: "a", leaseId, sql, expiresAt: deadline(), automatic };
+    checks.plan(
+      row,
+      leaseId === "flagged"
+        ? { ...config, thresholds: { ...thresholds, action_danger: 0.1 } }
+        : config,
+    );
+    expect(checks.inspect(leaseId)).toEqual({ started: true, automatic: true });
+    if (leaseId === "flagged")
+      await vi.waitFor(() => expect(checks.snapshot(leases)).toHaveLength(1));
+  }
+  expect(checks.covers("pending")).toBe(true);
+  checks.disarm("a");
+  expect(checks.covers("pending")).toBe(false);
+  await vi.waitFor(() =>
+    expect(checks.snapshot(leases)).toMatchObject([
+      { leaseId: "flagged", concerns: ["action_danger"] },
+      { leaseId: "pending", concerns: [] },
+    ]),
+  );
+  expect(() => checks.automatic("pending", sql)).toThrow();
+  expect(requests).toHaveLength(2);
+});
+
 it("isolates pending evaluations by lease and drops invalidated or expired reviews", async () => {
   await local();
   const checks = new ModelReviews();

@@ -173,7 +173,7 @@ impl Host {
                 };
                 self.profiles.save_registry(registry)?;
                 self.armed.clear();
-                self.reviews.clear_model(None);
+                self.reviews.clear_model();
                 self.clear_evaluations(None);
                 Ok(settings(catalog, self.profiles.registry()))
             }

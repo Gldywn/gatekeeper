@@ -53,7 +53,7 @@ impl Host {
             model: change.revision,
             token: Uuid::new_v4(),
         };
-        self.reviews.clear_model(Some(id));
+        self.reviews.disarm(id);
         self.armed.remove(&id);
         // Disarming takes effect in the host even if the child has just died.
         // Never reuse a process whose copy of the delegation is uncertain.
