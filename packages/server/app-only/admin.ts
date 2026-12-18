@@ -278,7 +278,7 @@ export async function serveAdmin(
       case "claim":
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
-          return row && { ...row, marks: rules(ctx, profileScope(input)).marks };
+          return row && { ...row, ...rules(ctx, profileScope(input)) };
         });
       case "opening": {
         const reply = host.update(() => opening(ctx, input, input.end));

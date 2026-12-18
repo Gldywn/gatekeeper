@@ -579,6 +579,13 @@ person even with Schema access off. It sends neither that catalog nor the
 settings to agents through the proposal tool. Only the focused local view
 can accept a batch. Withdrawing the grant removes its pending proposals.
 
+Remember mode keeps local destination and column identifiers, the setting
+and its count or mute state. A marker on the request prevents repeat
+counting after a correction or a repeated decision. Only the native host
+reports resolved targets and whether the driver held automatic execution.
+The model receives no feedback. A correction changes one setting, leaves
+the request pending and prevents automatic dispatch on that request.
+
 The app stores the model key in its Keychain vault. Saving the first key
 does not activate the model. Only selecting the model lets the private
 service send reads for evaluation. The connection test requests model metadata only.

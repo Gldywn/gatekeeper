@@ -452,13 +452,112 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
   });
 
-  async function labeled(dir = root()) {
-    const app = await start(dir, undefined, [billing]);
+  async function labeled(dir = root(), profiles = [billing]) {
+    const app = await start(dir, undefined, profiles);
     const { secret, registrationId } = app.accesses.register("relay");
     const { client } = await connect(app, secret);
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("remembers distinct uncorrected rejections per destination and resets dismissed proposals", async () => {
+    const app = await labeled(root(), [billing, warehouse]);
+    const target = { profileId: "a", destinationRevision: "1" };
+    const column = { schema: "public", table: "contacts", column: "email" };
+    const sql = "SELECT email FROM contacts";
+    const invoke = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    const memory = () => invoke({ kind: "memory" });
+    const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
+    let allowed = false;
+    const request = async () => {
+      const { requestId } = await call(app.client, propose, {
+        ...proposal,
+        sql,
+        idempotency_key: randomUUID(),
+      });
+      if (!allowed) await app.answer("allow");
+      allowed = true;
+      const { leaseId, generation, registrationId, revision } = await app.claim(billing);
+      return {
+        ...target,
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        source: "human",
+        kind: "reject",
+        observation: { revision, columns: [column, column] },
+      };
+    };
+    const act = (action: object) => app.send({ command: "review", action });
+    const reject = async () => expect(await act(await request())).toEqual({});
+    const first = await request();
+    const change = { ...column, property: "personal_data", value: true };
+    const correct = {
+      kind: "correct",
+      requestId: first.requestId,
+      leaseId: first.leaseId,
+      changes: [change],
+      revision: null,
+    };
+    expect(await invoke({ ...correct, leaseId: "expired" })).toBeNull();
+    const saved = await invoke(correct);
+    expect(saved.marks).toEqual([change]);
+    const undone = await invoke({
+      ...correct,
+      revision: saved.revision,
+      changes: [{ ...change, value: false }],
+    });
+    expect(undone.marks).toEqual([]);
+    expect(get(app.ctx, first.requestId)?.state).toBe("leased");
+    expect(
+      await act({ ...first, observation: { ...first.observation, revision: undone.revision } }),
+    ).toEqual({});
+    expect(await act({ ...(await request()), reason: "Limit the result" })).toEqual({});
+    expect(await memory()).toEqual([]);
+    const second = await request();
+    expect(await act(second)).toEqual({});
+    expect(await act(second)).toBeNull();
+    expect(await invoke({ kind: "memory", profileId: "b" })).toEqual([]);
+    const [one] = await memory();
+    expect(one).toMatchObject({
+      count: 1,
+      change: { ...column, property: "always_ask", value: true },
+    });
+    expect(await invoke({ kind: "forget", id: one.id })).toEqual({});
+    expect(await memory()).toEqual([]);
+    expect(await invoke({ kind: "undo", id: one.id })).toEqual({});
+    expect(await memory()).toEqual([one]);
+    await reject();
+    expect(await invoke({ kind: "forget", id: one.id })).toBeNull();
+    expect(await pending()).toEqual([]);
+    await reject();
+    const [item] = await pending();
+    expect(item).toMatchObject({ ...target, remember: true, changes: [one.change] });
+    await reject();
+    expect(await pending()).toEqual([item]);
+    expect(await memory()).toEqual([]);
+    expect(await invoke({ kind: "reject", id: item.id, mute: true })).toEqual({});
+    await reject();
+    expect(await memory()).toMatchObject([{ count: -1 }]);
+    for (const kind of ["resume", "undo", "resume"])
+      expect(await invoke({ kind, id: item.id })).toEqual({});
+    expect(await memory()).toEqual([]);
+    await reject();
+    expect(await memory()).toMatchObject([{ count: 1 }]);
+    await reject();
+    await reject();
+    expect(await invoke({ kind: "reject", id: (await pending())[0].id })).toEqual({});
+    expect(await memory()).toEqual([]);
+    for (let i = 0; i < 3; i++) await reject();
+    const [stale] = await pending();
+    const edited = await invoke({ kind: "save", revision: undone.revision, changes: [change] });
+    expect(await pending()).toEqual([]);
+    expect(await invoke({ kind: "accept", id: stale.id, revision: edited.revision })).toBeNull();
+    expect((await invoke({ kind: "get" })).marks).toEqual([change]);
+  });
 
   it("only lets the owner apply the reviewed batch on its granted destination", async () => {
     const dir = root();
@@ -762,6 +861,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(app.client);
     expect(await act(await check())).toBeNull();
     status = 200;
+    const permission = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    const table = { schema: "lab", table: "orders" };
+    const column = { ...table, column: "status" };
+    const mark = { ...table, property: "client_data", value: true };
+    const saved = await permission({ kind: "save", revision: null, changes: [mark] });
+    for (const held of [false, true, true, true]) {
+      await submit(app.client);
+      const automatic = await check();
+      const { bound } = await act(automatic);
+      expect(await act({ ...bound, kind: "withdraw", permissionHold: held })).toEqual({});
+      const approval = {
+        ...automatic,
+        source: "human",
+        kind: "approve",
+        observation: { revision: saved.revision, columns: [column, column] },
+      };
+      const human = await act(approval);
+      expect(human.bound.source).toBe("human");
+      expect(await act(approval)).toBeNull();
+      if (!held) expect(await permission({ kind: "memory" })).toEqual([]);
+    }
+    const [item] = await app.send({ command: "permissions", input: { kind: "pending" } });
+    expect(item).toMatchObject({
+      remember: true,
+      changes: [{ ...mark, column: "status", value: false }],
+    });
+    expect(await permission({ kind: "get" })).toEqual(saved);
+    const accepted = await permission({ kind: "accept", id: item.id, revision: saved.revision });
+    expect(accepted.marks).toEqual([mark, ...item.changes]);
+    expect(await app.send({ command: "permissions", input: { kind: "pending" } })).toEqual([]);
     for (const change of ["disable", "model", "policy", "permissions", "grant"]) {
       await app.send(mode);
       await submit(app.client);
@@ -775,7 +905,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             input: {
               kind: "save",
               ...target,
-              revision: null,
+              revision: accepted.revision,
               changes: [{ schema: "lab", table: "orders", property: "always_ask", value: true }],
             },
           }),

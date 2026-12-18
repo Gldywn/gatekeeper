@@ -2,7 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import { queueTransaction, type StoreContext } from "../src/store/db.js";
-import { type Change, key, permissions, properties, type Rules } from "./marks.js";
+import {
+  type Change,
+  type Column,
+  key,
+  permissions,
+  properties,
+  type Recommendation,
+  type Rules,
+} from "./marks.js";
 import { profileScope } from "./queue.js";
 
 const identifier = z
@@ -10,6 +18,14 @@ const identifier = z
   .min(1)
   .max(512)
   .refine((s) => toUSVString(s) === s && !s.includes("\0"));
+export const observation = z
+  .object({
+    revision: z.string().uuid().nullable(),
+    columns: z
+      .array(z.object({ schema: identifier, table: identifier, column: identifier }).strict())
+      .max(32768),
+  })
+  .strict();
 const changes = z
   .array(
     z
@@ -55,11 +71,25 @@ export const permissionCommand = z
   .object({
     command: z.literal("permissions"),
     input: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("pending") }).strict(),
+      z.object({ kind: z.literal("pending"), after: id.optional() }).strict(),
+      z.object({ kind: z.literal("memory"), ...destination, after: id.optional() }).strict(),
+      z.object({ kind: z.enum(["forget", "resume", "undo"]), ...destination, id }).strict(),
+      z
+        .object({
+          kind: z.literal("correct"),
+          ...destination,
+          revision,
+          changes,
+          requestId: identifier,
+          leaseId: identifier,
+        })
+        .strict(),
       z.object({ kind: z.literal("get"), ...destination }).strict(),
       z.object({ kind: z.literal("save"), ...destination, revision, changes }).strict(),
       z.object({ kind: z.literal("accept"), ...destination, revision, id }).strict(),
-      z.object({ kind: z.literal("reject"), ...destination, id }).strict(),
+      z
+        .object({ kind: z.literal("reject"), ...destination, id, mute: z.boolean().optional() })
+        .strict(),
     ]),
   })
   .strict();
@@ -137,30 +167,146 @@ function pending({ db }: StoreContext, scope?: string) {
   return rows.map((row) => ({ ...row, changes: JSON.parse(row.changes) as Change[] }));
 }
 
+// A negative tally mutes just this direction on this column. Three is the
+// proposal itself, so no second copy can survive dismissal or a direct edit.
+function recommendations(
+  { db }: StoreContext,
+  pending: boolean,
+  scope?: string,
+  after = "",
+  id?: string,
+) {
+  const rows = db
+    .prepare(`SELECT r.id, r.scope, p.profile_id AS profileId, p.destination_revision AS destinationRevision,
+  r.schema_name AS "schema", r.table_name AS "table", r.column_name AS "column", r.property,
+  r.tally AS count, s.revision FROM recommendations r JOIN profiles p USING(scope)
+  LEFT JOIN permissions s USING(scope)
+  WHERE r.tally ${pending ? "=" : "<>"} 3 AND r.id>? AND (? IS NULL OR r.scope=?) AND (? IS NULL OR r.id=?)
+  ORDER BY r.id LIMIT 128`)
+    .all(after, scope ?? null, scope ?? null, id ?? null, id ?? null) as (Column & {
+    property: Change["property"];
+    count: number;
+    id: string;
+    scope: string;
+    profileId: string;
+    destinationRevision: string;
+    revision: string | null;
+  })[];
+  return rows.map(({ schema, table, column, property, ...row }) => ({
+    ...row,
+    change: { schema, table, column, property, value: property === "always_ask" },
+  }));
+}
+
+export function learn(
+  ctx: StoreContext,
+  scope: string,
+  requestId: string,
+  decision: "approve" | "reject",
+  observed: z.infer<typeof observation>,
+) {
+  const current = rules(ctx, scope);
+  if (observed.revision !== current.revision) return;
+  const { db } = ctx;
+  // A withdrawn reservation can return to review with the same request ID.
+  if (
+    !db
+      .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory',?)
+   WHERE id=? AND connection=? AND json_extract(policy_json,'$.memory') IS NULL`)
+      .run(decision, requestId, scope).changes
+  )
+    return;
+  const read = permissions(current.marks);
+  const add =
+    db.prepare(`INSERT INTO recommendations(id,scope,schema_name,table_name,column_name,property,tally)
+ VALUES(?,?,?,?,?,?,1) ON CONFLICT(scope,schema_name,table_name,column_name,property)
+ DO UPDATE SET tally=tally+1,id=excluded.id WHERE tally BETWEEN 1 AND 2`);
+  const seen = new Set<string>();
+  for (const column of observed.columns) {
+    const { schema, table, column: name } = column;
+    const target = JSON.stringify([schema, table, name]);
+    if (seen.has(target) || read(column, "always_ask")) continue;
+    seen.add(target);
+    const marks = properties.filter((p) => read(column, p));
+    if (decision === "approve") {
+      for (const mark of marks) add.run(randomUUID(), scope, schema, table, name, mark);
+    } else if (!marks.length) add.run(randomUUID(), scope, schema, table, name, "always_ask");
+  }
+}
+
+function dismiss(
+  { db }: StoreContext,
+  scope: string,
+  id: string,
+  kind: "forget" | "resume" | "undo",
+) {
+  const from = kind === "undo" ? "dismissed" : "recommendations";
+  const into = kind === "undo" ? "recommendations" : "dismissed";
+  const valid = kind === "forget" ? "tally BETWEEN 1 AND 2" : kind === "resume" ? "tally=-1" : "1";
+  const copied = db
+    .prepare(
+      `INSERT OR IGNORE INTO ${into} SELECT * FROM ${from} WHERE scope=? AND id=? AND ${valid}`,
+    )
+    .run(scope, id);
+  if (!copied.changes) return null;
+  db.prepare(`DELETE FROM ${from} WHERE scope=? AND id=?`).run(scope, id);
+  return {};
+}
+
 export function editPermissions(
   ctx: StoreContext,
   input: z.infer<typeof permissionCommand>["input"],
 ) {
   const { db } = ctx;
-  if (input.kind === "pending")
-    return pending(ctx).map(({ scope, ...row }) => ({
-      ...row,
-      revision: rules(ctx, scope).revision,
-    }));
+  if (input.kind === "pending") {
+    const agents = input.after
+      ? []
+      : pending(ctx).map(({ scope, ...row }) => ({ ...row, revision: rules(ctx, scope).revision }));
+    const items = recommendations(ctx, true, undefined, input.after).map(
+      ({ change, count, scope, ...row }) => ({ ...row, remember: true, changes: [change] }),
+    );
+    return [...items, ...agents];
+  }
   const scope = profileScope(input);
   if (!db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+  if (input.kind === "memory")
+    return recommendations(ctx, false, scope, input.after).map(
+      ({ id, change, count }): Recommendation => ({ id, change, count }),
+    );
+  if (input.kind === "forget" || input.kind === "resume" || input.kind === "undo")
+    return dismiss(ctx, scope, input.id, input.kind);
   const current = rules(ctx, scope);
   if (input.kind === "get") return current;
   const batch = pending(ctx, scope);
   const proposal = "id" in input ? batch.find((p) => p.id === input.id) : undefined;
-  if ("id" in input && !proposal) return null;
+  const memory =
+    "id" in input && !proposal ? recommendations(ctx, true, scope, "", input.id)[0] : undefined;
+  if ("id" in input && !proposal && !memory) return null;
   const discard = db.prepare("DELETE FROM permission_proposals WHERE id=?");
   if (input.kind === "reject") {
-    discard.run(input.id);
+    if (memory)
+      db.prepare(
+        input.mute
+          ? "UPDATE recommendations SET tally=-1 WHERE id=?"
+          : "DELETE FROM recommendations WHERE id=?",
+      ).run(input.id);
+    else if (input.mute) return null;
+    else discard.run(input.id);
     return {};
   }
-  if (input.revision !== current.revision) return null;
-  const changes = input.kind === "accept" ? proposal!.changes : input.changes;
+  if (!("revision" in input) || input.revision !== current.revision) return null;
+  const changes =
+    input.kind === "accept" ? (memory ? [memory.change] : proposal!.changes) : input.changes;
+  if (memory) {
+    const read = permissions(current.marks);
+    const change = memory.change;
+    if (
+      read(change, change.property) === change.value ||
+      read(change, "always_ask") ||
+      (change.value && properties.some((p) => read(change, p)))
+    )
+      return null;
+  }
   const marks = new Map(current.marks.map((m) => [key(m, m.property), m]));
   for (const change of changes) marks.set(key(change, change.property), change);
   // A column shown as "Same as table" must follow future table edits too.
@@ -172,6 +318,39 @@ export function editPermissions(
   const next = { revision: randomUUID(), marks: overrides };
   const json = JSON.stringify(next.marks);
   if (Buffer.byteLength(json) > 256 * 1024) return null;
+  if (input.kind === "correct") {
+    const [c] = changes;
+    if (
+      changes.length !== 1 ||
+      !c.column ||
+      c.property === "always_ask" ||
+      !differences(current, changes).length
+    )
+      return null;
+    if (
+      !db
+        .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory','corrected')
+     WHERE id=? AND connection=? AND lease_id=? AND state='leased' AND lease_expires_at>? AND expires_at>?
+     AND EXISTS(SELECT 1 FROM current_targets WHERE request_id=requests.id AND allowed)`)
+        .run(input.requestId, scope, input.leaseId, ctx.now(), ctx.now()).changes
+    )
+      return null;
+  }
+  for (const table of ["recommendations", "dismissed"]) {
+    const clear = db.prepare(
+      `DELETE FROM ${table} WHERE scope=? AND schema_name=? AND table_name=? AND (? IS NULL OR column_name=?) AND tally>0 AND (? IS NULL OR property=?)`,
+    );
+    for (const c of changes)
+      clear.run(
+        scope,
+        c.schema,
+        c.table,
+        c.column ?? null,
+        c.column ?? null,
+        memory?.change.property ?? null,
+        memory?.change.property ?? null,
+      );
+  }
   db.prepare(
     "INSERT INTO permissions(scope,revision,marks) VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,marks=excluded.marks",
   ).run(scope, next.revision, json);

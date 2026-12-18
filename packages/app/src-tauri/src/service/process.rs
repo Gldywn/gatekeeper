@@ -150,7 +150,8 @@ impl Process {
     fn exchange(&mut self, value: Value) -> Result<Value, ()> {
         let archive = value["input"]["command"] == "archive";
         let structure = value["input"]["command"] == "collected";
-        let decision = value["input"]["action"]["kind"] == "resolve";
+        let decision = value["input"]["action"]["kind"] == "resolve"
+            || value["input"]["action"]["observation"].is_object();
         if self.child.try_wait().map_err(|_| ())?.is_some() {
             return Err(());
         }

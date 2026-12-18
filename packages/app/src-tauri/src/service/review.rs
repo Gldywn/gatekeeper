@@ -88,6 +88,16 @@ struct Card {
 }
 
 impl Card {
+    fn observe(&self, action: &mut Value) {
+        let check = &self.view["permissions"];
+        if check["unresolved"] == false
+            && check["columns"].as_array().is_some_and(|c| !c.is_empty())
+        {
+            action["observation"] =
+                json!({"columns":check["columns"],"revision":self.view["permissionRevision"]});
+        }
+    }
+
     fn clear_model(&mut self) {
         self.activation = None;
         self.model = None;
@@ -184,9 +194,14 @@ impl Reviews {
         }
     }
 
-    pub(super) fn refresh_permissions(&mut self, id: Uuid, marks: &Value) {
-        for card in self.cards.values_mut().filter(|c| c.profile == id) {
-            card.inspection["marks"] = marks.clone();
+    pub(super) fn refresh_permissions(&mut self, id: Uuid, rules: &Value, corrected: Option<Uuid>) {
+        for (reference, card) in self.cards.iter_mut().filter(|(_, c)| c.profile == id) {
+            card.inspection["marks"] = rules["marks"].clone();
+            card.view["permissionRevision"] = rules["revision"].clone();
+            if Some(*reference) == corrected {
+                card.activation = None;
+                continue;
+            }
             card.inspection["refresh"] = json!(true);
             if let Some(view) = card.view.as_object_mut() {
                 view.remove("facts");
@@ -338,6 +353,36 @@ impl Host {
         })
     }
 
+    pub(super) fn correction(
+        &mut self,
+        profile: Uuid,
+        reference: Uuid,
+        mut input: Value,
+    ) -> Result<Value, ()> {
+        let card = self.reviews.cards.get(&reference).ok_or(())?;
+        self.check(card)?;
+        let change = &input["changes"][0];
+        let column =
+            json!({"schema":change["schema"],"table":change["table"],"column":change["column"]});
+        if card.profile != profile
+            || card.result.is_some()
+            || card.view["permissionRevision"] != input["revision"]
+            || !card.view["permissions"]["columns"]
+                .as_array()
+                .is_some_and(|list| list.contains(&column))
+        {
+            return Err(());
+        }
+        // The catalog probe releases the host lock. A passing model result
+        // during that wait must not dispatch the read being corrected.
+        self.reviews.cards.get_mut(&reference).ok_or(())?.activation = None;
+        let card = self.reviews.cards.get(&reference).ok_or(())?;
+        input.as_object_mut().ok_or(())?.remove("reference");
+        input["requestId"] = card.bound["requestId"].clone();
+        input["leaseId"] = card.bound["leaseId"].clone();
+        Ok(input)
+    }
+
     fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
         if card.bound != *bound || card.stop.is_some() {
@@ -421,12 +466,14 @@ impl Host {
             return Err(());
         }
         if decision == "reject" {
-            let mut card = self.reviews.cards.remove(&reference).unwrap();
+            let card = self.reviews.cards.remove(&reference).unwrap();
             self.check(&card)?;
+            let mut action = card.bound.clone();
+            card.observe(&mut action);
             if let Some(reason) = body.get("reason") {
-                card.bound["reason"] = reason.clone();
+                action["reason"] = reason.clone();
             }
-            return (self.review_call(card.bound, "reject")? == json!({}))
+            return (self.review_call(action, "reject")? == json!({}))
                 .then_some(Value::Null)
                 .ok_or(());
         }
@@ -455,8 +502,11 @@ impl Host {
         let mut approval = card.bound.clone();
         if automatic {
             approval["source"] = json!("automatic");
-        } else if let Some(flags) = flags {
-            approval["flags"] = flags.clone();
+        } else {
+            card.observe(&mut approval);
+            if let Some(flags) = flags {
+                approval["flags"] = flags.clone();
+            }
         }
         let reply = self.review_call(approval, if automatic { "auto" } else { "approve" })?;
         let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
@@ -563,8 +613,16 @@ impl Host {
         for (reference, value) in finished {
             let mut card = self.reviews.cards.remove(&reference).unwrap();
             if card.can_return_to_review(&value, self.access.route_id(card.profile, card.revision))
-                && self.review_call(card.bound.clone(), "withdraw")? == json!({})
             {
+                let mut withdrawal = card.bound.clone();
+                withdrawal["permissionHold"] = json!(
+                    value["kind"] == "permissions"
+                        && card.inspection["refresh"] != true
+                        && value["permissions"]["unresolved"] == false
+                );
+                if self.review_call(withdrawal, "withdraw")? != json!({}) {
+                    return Err(());
+                }
                 card.return_to_review(&value)?;
                 self.reviews.cards.insert(reference, card);
                 continue;
@@ -697,7 +755,7 @@ impl Host {
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
             let view = json!({
-                "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
+                "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
                 "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
                 "sessionId":reply["sessionId"], "session":{
@@ -757,6 +815,36 @@ impl Host {
         }
         Ok(())
     }
+}
+
+#[test]
+fn corrections_keep_the_review_and_disarm_only_this_request() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    let profile = card.profile;
+    card.activation = Some(Uuid::new_v4());
+    card.result = None;
+    card.view = json!({"decision":{"concerns":[]},"permissions":{"hits":[{"property":"personal_data"}],"unresolved":false,"columns":[{"schema":"public","table":"contacts","column":"email"}]}});
+    let before = card.view.clone();
+    reviews.refresh_permissions(
+        profile,
+        &json!({"revision":"edited","marks":[]}),
+        Some(reference),
+    );
+    let card = reviews.cards.get_mut(&reference).unwrap();
+    assert!(card.result.is_none() && card.activation.is_none());
+    assert_eq!(card.view["decision"], before["decision"]);
+    assert_eq!(card.view["permissions"], before["permissions"]);
+    let mut action = json!({});
+    card.observe(&mut action);
+    assert_eq!(
+        action["observation"]["columns"],
+        before["permissions"]["columns"]
+    );
+    card.view["permissions"]["unresolved"] = json!(true);
+    let mut unresolved = json!({});
+    card.observe(&mut unresolved);
+    assert_eq!(unresolved, json!({}));
 }
 
 #[test]

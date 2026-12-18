@@ -5,7 +5,7 @@ import { LEASE_MS } from "../src/config.js";
 import type { StoreContext } from "../src/store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "../src/store/requests.js";
 import type { ModelReviews } from "./models.js";
-import { rules } from "./permissions.js";
+import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines } from "./postgres-input.js";
 import { invalidate, profileScope } from "./queue.js";
 
@@ -60,15 +60,23 @@ export const review = z
   .object({
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
-      binding.extend({ kind: z.literal("approve"), flags: flags.optional() }),
+      binding.extend({
+        kind: z.literal("approve"),
+        flags: flags.optional(),
+        observation: observation.optional(),
+      }),
       binding.extend({ kind: z.literal("evaluate") }),
       binding.extend({
         kind: z.literal("auto"),
         source: z.literal("automatic"),
       }),
-      binding.extend({ kind: z.literal("reject"), reason: z.string().max(2000).optional() }),
+      binding.extend({
+        kind: z.literal("reject"),
+        reason: z.string().max(2000).optional(),
+        observation: observation.optional(),
+      }),
       attempt.extend({ kind: z.literal("dispatch") }),
-      attempt.extend({ kind: z.literal("withdraw") }),
+      attempt.extend({ kind: z.literal("withdraw"), permissionHold: z.boolean().optional() }),
       attempt.extend({
         kind: z.literal("resolve"),
         archive: z
@@ -169,7 +177,13 @@ export function decideReview(
     row.leaseExpiresAt <= ctx.now()
   )
     throw Error();
+  const policy = row.policy as {
+    memory?: string;
+    permissionHold?: string;
+    approval?: { source: string; decision?: { permissionRevision: string | null } };
+  } | null;
   const automatic = () => {
+    if (policy?.memory === "corrected") throw Error();
     const decision = models.automatic(leaseId, row.sql);
     if (
       !ctx.db
@@ -194,6 +208,8 @@ export function decideReview(
         reasonTyped: !!action.reason,
         declinedBy: action.source,
       });
+      if (action.observation && action.reason === undefined)
+        learn(ctx, row.connection!, id, "reject", action.observation);
       return {};
     }
     const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
@@ -216,6 +232,14 @@ export function decideReview(
       flags?.sensitivity,
       flags?.heavy,
     );
+    if (
+      action.kind === "approve" &&
+      action.observation &&
+      policy?.permissionHold === leaseId &&
+      policy.approval?.source === "automatic" &&
+      policy.approval.decision?.permissionRevision === action.observation.revision
+    )
+      learn(ctx, row.connection!, id, "approve", action.observation);
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
         lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
@@ -254,6 +278,12 @@ export function decideReview(
   if (action.kind === "withdraw") {
     if (handedOff) throw Error();
     withdrawExecution(ctx, id, leaseId);
+    if (source === "automatic" && action.permissionHold)
+      ctx.db
+        .prepare(
+          "UPDATE requests SET policy_json=json_set(policy_json,'$.permissionHold',?) WHERE id=?",
+        )
+        .run(leaseId, id);
     models.drop(leaseId);
     if (!live) invalidate(ctx, "withdraw");
     return {};

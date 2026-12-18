@@ -99,6 +99,27 @@ Reject discards it. Removing access drops outstanding proposals for that grant.
 Older app versions without Permissions ignore the settings. Keep Auto
 mode off if you return to such a version.
 
+## Remember mode
+
+Adjust changes Personal data or Client data immediately in Permissions.
+Undo restores the previous value, including a setting inherited from the
+table. The original findings stay on the card. The read still needs a decision.
+
+Gatekeeper counts separate requests on each saved destination and column.
+Three manual approvals after the driver held Auto mode on a data mark
+suggest turning off that mark for that column. Three manual rejections of
+reads touching an unmarked column suggest Always ask. A correction excludes
+the entire request, even after Undo. Automatic decisions, Request changes
+and unresolved references add nothing. The card omits correction and
+counting when the resolved column list exceeds 512 KiB.
+
+Only Accept change in Pending changes applies a recommendation. Reject
+proposal starts the count again. You can mute that recommendation for the
+column. In Permissions, open the connection and choose Remember mode to
+forget a partial count or resume a muted recommendation from zero.
+Editing the column resets its counts and removes pending recommendations.
+These suggestions never bypass a read check or change a model decision.
+
 ## What enforces it
 
 Each approval gets a fresh PostgreSQL session. Before connecting can keep a

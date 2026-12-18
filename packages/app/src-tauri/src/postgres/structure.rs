@@ -101,7 +101,7 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
         );
     }
     let mut hits = BTreeMap::new();
-    for target in targets {
+    for target in targets.iter() {
         let schema = target["schema"].as_str().ok_or(())?;
         let table = target["table"].as_str().ok_or(())?;
         let column = target["column"].as_str();
@@ -125,7 +125,14 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
             }
         }
     }
-    Ok(json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>()}))
+    // Never offer a correction or learn from a partial resolution.
+    targets.retain(|t| t["column"].is_string());
+    if unresolved || serde_json::to_vec(targets).map_err(|_| ())?.len() > 512 * 1024 {
+        targets.clear();
+    }
+    Ok(
+        json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>(),"columns":targets}),
+    )
 }
 
 pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {

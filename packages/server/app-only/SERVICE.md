@@ -133,14 +133,14 @@ again. No command, output or driver credential crosses the service channel.
 | `heartbeat` | None | `deadline` |
 | `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert` |
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
-| `permissions` | `input` for `pending`, `get`, `save`, `accept` or `reject` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
+| `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
@@ -160,6 +160,16 @@ Send `changes` on `save` and the proposal `id` on `accept` or `reject`.
 The host verifies the named targets in the catalog before applying any
 edit or accepting the entire batch. It must not start a connection command
 to display the catalog.
+
+For a correction the host verifies the review reference and column, then
+sends the request and lease IDs, revision and one column change. Only the
+driver can report a resolved permission hold on automatic withdrawal.
+A human decision may include an observation with the resolved columns and
+settings revision. The service counts it inside the decision transaction.
+The host pages local recommendations in groups of 128 by ID with `after`
+on `pending` and `memory`. Agent batches appear only on the first page.
+Use `mute` on rejection to suppress a recommendation. History actions
+`forget`, `resume` and `undo` use the entry ID.
 
 The model credential travels only over the inherited stream and to the
 selected provider. The service keeps it in memory. A claim can plan a check
