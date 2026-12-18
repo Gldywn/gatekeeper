@@ -1,5 +1,30 @@
 import { expect, it } from "vitest";
-import { sheet, testResult } from "./profile";
+import { type Profile, sheet, testResult } from "./profile";
+import { cells } from "./rail";
+import { settingsHtml } from "./settings";
+
+it("keeps the color picker in the connection forms and the saved color on the rail", () => {
+  const profile: Profile = {
+    profileId: "a",
+    editId: "edit",
+    destinationRevision: "1",
+    name: "Billing",
+    host: "db.example.com",
+    port: 5432,
+    database: "ledger",
+    user: "analyst",
+    role: "",
+    tls: "verify-full",
+    readOnly: true,
+    hasPassword: false,
+    caName: null,
+    settings: { color: "Sky", schemaAccess: false, recentlyResolved: 10 },
+  };
+  expect(sheet()).toContain("tone-selector");
+  expect(sheet(profile)).toContain("tone-selector");
+  expect(settingsHtml(profile)).not.toContain("tone-selector");
+  expect(cells([profile])).toContain('data-color="Sky"');
+});
 
 it("keeps the password out of the editor and escapes imported names and ignored keys", () => {
   const html = sheet(undefined, {

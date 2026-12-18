@@ -1,7 +1,7 @@
 import { escapeName } from "../../plugin/src/html";
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
-import { brand, type Color, palette, selector } from "./appearance";
+import { brand, type Color } from "./appearance";
 import { disclosure, getModels, type Model, recipient } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";
 
@@ -18,7 +18,7 @@ export function settingsHtml(profile: Profile) {
   const row = (name: string, description: string, control: string, style = "") =>
     `<div class="set-row ${style}"><div class="set-text"><span class="set-name">${name}</span><span class="set-desc">${description}</span></div><span class="set-control">${control}</span></div>`;
   return `<div class="detail-card settings-card" aria-labelledby="settingsTitle">
- <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${escapeName(profile.name)}</small></span>${selector}<button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
+ <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${escapeName(profile.name)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
  <section class="set-group">${section(keyIcon + "Permissions")}
  ${row("Execution mode", "Which statements can run once you approve.", "Read-only")}
  <button type="button" class="set-row model-link" data-permissions><span class="set-name">Tables and columns</span><span class="set-control">Edit permissions${chevronRight}</span></button>
@@ -126,11 +126,9 @@ export function preferences(
       changed();
     };
     (opener === schema ? controls[0] : close).focus();
-    async function save(
-      flag: keyof Settings,
-      value: Settings[keyof Settings],
-      control?: HTMLInputElement | HTMLSelectElement,
-    ) {
+    async function save(control: HTMLInputElement | HTMLSelectElement) {
+      const flag = control.dataset.setting as keyof Settings;
+      const value = control instanceof HTMLInputElement ? control.checked : Number(control.value);
       error.hidden = true;
       view.inert = true;
       try {
@@ -143,34 +141,17 @@ export function preferences(
         if (!saved) throw Error();
         Object.assign(profile, saved);
         sync();
-        if (!control)
-          panel.parentElement
-            ?.querySelector<HTMLElement>(".select[aria-current]")
-            ?.closest<HTMLElement>(".cell")
-            ?.setAttribute("data-color", saved.settings.color ?? "Graphite");
-        return true;
       } catch {
         if (control instanceof HTMLInputElement) control.checked = !!profile.settings[flag];
-        else if (control) control.value = String(profile.settings[flag]);
-        (control?.closest(".set-row") ?? view.querySelector(".panel-head"))?.after(error);
+        else control.value = String(profile.settings[flag]);
+        control.closest(".set-row")?.after(error);
         error.hidden = false;
-        return false;
       } finally {
         view.inert = false;
-        (control ?? view.querySelector<HTMLElement>(".tone-selector"))?.focus({
-          preventScroll: true,
-        });
+        control.focus({ preventScroll: true });
       }
     }
-    palette(view, profile.settings.color, (color) => save("color", color));
-    for (const control of controls) {
-      control.onchange = () =>
-        save(
-          control.dataset.setting as keyof Settings,
-          control instanceof HTMLInputElement ? control.checked : Number(control.value),
-          control,
-        );
-    }
+    for (const control of controls) control.onchange = () => save(control);
   }
   gear.onclick = () => open(gear);
   schema.onclick = () => open(schema);
