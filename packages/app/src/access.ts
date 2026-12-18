@@ -246,7 +246,7 @@ export function presence(
       main
         .querySelector(".bar-right")
         ?.insertAdjacentHTML(
-          "afterend",
+          "afterbegin",
           `<button type="button" class="gear" data-control="disconnect" aria-label="Disconnect" title="Disconnect" data-attempt="${escapeName(route.attempt)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg></button>`,
         );
     }
@@ -275,7 +275,7 @@ export function presence(
     main
       .querySelector(".bar")!
       .insertAdjacentHTML(
-        "afterbegin",
+        "afterend",
         `<div class="context">${alertTriangleIcon}Connection lost.<span role="timer"></span><button type="button" class="plain">Edit connection</button></div>`,
       );
     main.querySelector<HTMLButtonElement>(".context button")!.onclick = edit;

@@ -47,9 +47,9 @@ body:has(.flow) {
     radial-gradient(ellipse at 48% 25%, #262429 0, transparent 58%),
     linear-gradient(145deg, #191a1d, #0c0d10 60%);
 }
-body:has(.flow) header {
-  background: #17181b;
+.mac header {
   color: #c5c6cb;
+  background: #17181b;
   border-color: #ffffff0b;
 }
 .sheet.flow,
@@ -377,6 +377,13 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   font-size: 15px;
   letter-spacing: -0.025em;
 }
+.mac header .plain {
+  background: #ffffff08;
+  border: 1px solid #ffffff0e;
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: #d9d9df;
+}
 .model .titles .plain,
 .model .titles .btn {
   margin-left: auto;
@@ -385,10 +392,6 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .model .actions svg {
   width: 15px;
   height: 15px;
-}
-.model .titles span {
-  color: var(--sub);
-  font: 12.5px var(--font-mono);
 }
 .model .field input {
   margin-top: 9px;
@@ -417,7 +420,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   margin: 0;
 }
 .model .actions p,
-.model .actions [role="alert"] {
+.model .actions .danger {
   margin-right: auto;
   flex: 1;
   font-size: 12.5px;
@@ -1041,11 +1044,11 @@ dialog.confirm-change form[method] button.danger {
   width: 21px;
   height: 21px;
 }
-.resource b {
+.model .resource b {
   font-weight: 570;
   font-size: 14px;
 }
-.resource small {
+.model .resource small {
   display: block;
   color: var(--sub);
   font-size: 12.5px;
@@ -1229,6 +1232,10 @@ dialog.confirm-change form[method] button.danger {
     line-height: 1.44;
   }
 }
+.mac .cell .mark {
+  font-size: 17px;
+  letter-spacing: -0.03em;
+}
 .mac aside .cell[data-color] .mark {
   color: var(--tone);
 }
@@ -1360,11 +1367,6 @@ dialog.confirm-change form[method] button.danger {
 .profile .toolrow {
   padding-top: 10px;
 }
-.mac header {
-  color: #c5c6cb;
-  background: #17181b;
-  border-color: #ffffff0b;
-}
 .mac {
   --amber: var(--honey);
   --muted: var(--sub);
@@ -1390,13 +1392,6 @@ dialog.confirm-change form[method] button.danger {
   --faint: #a5a6b0;
   background: var(--bg);
 }
-.mac header .plain {
-  background: #ffffff08;
-  border: 1px solid #ffffff0e;
-  border-radius: 8px;
-  padding: 5px 10px;
-  color: #d9d9df;
-}
 .mac aside {
   --base: #17181d;
   background: linear-gradient(180deg, #1d1e23, #15161a);
@@ -1405,10 +1400,6 @@ dialog.confirm-change form[method] button.danger {
 }
 .mac aside:is(:hover, :focus-within) {
   box-shadow: 12px 0 40px #0007;
-}
-.mac .cell .mark {
-  font-size: 17px;
-  letter-spacing: -0.03em;
 }
 .mac .cell .modes {
   font-size: 12px;
@@ -1447,9 +1438,6 @@ dialog.confirm-change form[method] button.danger {
   font-size: 17px;
   letter-spacing: -0.035em;
   color: var(--ink);
-}
-.mac .bar .chip-db {
-  color: var(--honey);
 }
 .mac .bar .chip-path {
   font-size: 12.5px;
@@ -1989,8 +1977,9 @@ dialog.confirm-change form[method] button.danger {
   border: 0;
   background: none;
 }
-.access .lined small {
-  white-space: nowrap;
+.access .lined .activity {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .setup .flowbody {
   gap: 17px;
