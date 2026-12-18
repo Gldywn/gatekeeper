@@ -177,6 +177,8 @@ indirect column only for an editable data mark that held the read.
 The service counts it inside the decision transaction.
 The host pages local recommendations in groups of 128 by ID with `after`
 on `pending` and `memory`. Agent batches appear only on the first page.
+The `get` and `save` replies include `hasMemory` so the tables list can
+show the history link when there are partial counts or mutes.
 Use `mute` on rejection to suppress a recommendation. History actions
 `forget`, `resume` and `undo` use the entry ID.
 

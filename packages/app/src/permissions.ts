@@ -25,7 +25,8 @@ import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Table = { schema: string; table: string; columns: string[] };
-type Catalog = Rules & { tables: Table[] };
+type Settings = Rules & { hasMemory: boolean };
+type Catalog = Settings & { tables: Table[] };
 type Action = () => void;
 export const labels = {
   always_ask: "Always ask",
@@ -365,16 +366,19 @@ export function permissionSettings(
     void counts();
     void counts();
   }
-  function memory(profile: Profile, back: Action) {
+  function memory(profile: Profile, back: (hasMemory: boolean) => void) {
     void revealTogether(main, async () => {
       const rows = await invoke<Recommendation[]>({
         kind: "memory",
         ...destination(profile),
       }).catch(() => null);
       return () => {
+        if (rows?.length === 0) return back(false);
+        let remaining = rows?.length ?? 0;
         const group = (title: string, muted: boolean) => {
           const items = rows?.flatMap((r, i) => (r.count < 0 === muted ? [i] : [])) ?? [];
-          return `<section><h2>${title}</h2><div class="bunch">${items.map((i) => `<div class="memory-item" data-index="${i}"></div>`).join("") || '<span class="memory-item">0</span>'}</div></section>`;
+          if (!items.length) return "";
+          return `<section><h2>${title}</h2><div class="bunch">${items.map((i) => `<div class="memory-item" data-index="${i}"></div>`).join("")}</div></section>`;
         };
         sheet(
           "memories",
@@ -386,7 +390,7 @@ export function permissionSettings(
           rows
             ? group("Possible recommendations", false) + group("Muted recommendations", true)
             : "<p>Unavailable</p>",
-          back,
+          () => back(!rows || remaining > 0),
         );
         main.querySelectorAll<HTMLElement>(".memory-item[data-index]").forEach((el) => {
           const { id, change, count } = rows![Number(el.dataset.index)];
@@ -400,13 +404,18 @@ export function permissionSettings(
             button.onclick = async () => {
               button.disabled = true;
               try {
-                await invoke({
-                  kind: undo ? "undo" : muted ? "resume" : "forget",
-                  ...destination(profile),
-                  id,
+                await revealTogether(main, async () => {
+                  await invoke({
+                    kind: undo ? "undo" : muted ? "resume" : "forget",
+                    ...destination(profile),
+                    id,
+                  });
+                  return () => {
+                    remaining += undo ? 1 : -1;
+                    render(!undo);
+                    el.querySelector("button")!.focus();
+                  };
                 });
-                render(!undo);
-                el.querySelector("button")!.focus();
               } catch {
                 button.disabled = false;
                 el.querySelector<HTMLElement>(".failure")!.hidden = false;
@@ -459,7 +468,7 @@ export function permissionSettings(
               query || schema || !rows.length
                 ? count(rows.length, query || schema ? "matching table" : "table")
                 : "Table settings";
-            if (!query && !schema) {
+            if (!query && !schema && catalog!.hasMemory) {
               const h = find("h2");
               h.insertAdjacentHTML(
                 "beforeend",
@@ -469,10 +478,12 @@ export function permissionSettings(
               button.onclick = () => {
                 const page = main.firstElementChild!;
                 const scroll = viewport.scrollTop;
-                memory(profile, () => {
+                memory(profile, (hasMemory) => {
+                  catalog!.hasMemory = hasMemory;
+                  if (!hasMemory) button.remove();
                   main.replaceChildren(page);
                   viewport.scrollTop = scroll;
-                  button.focus({ preventScroll: true });
+                  (hasMemory ? button : input).focus({ preventScroll: true });
                 });
               };
             }
@@ -515,6 +526,7 @@ export function permissionSettings(
               const scroll = viewport.scrollTop;
               columns(table, () => {
                 button.querySelector("small")!.innerHTML = summary(table);
+                if (!catalog!.hasMemory) page.querySelector(".memory-link")?.remove();
                 main.replaceChildren(page);
                 viewport.scrollTop = scroll;
                 button.focus({ preventScroll: true });
@@ -593,13 +605,14 @@ export function permissionSettings(
                 (input, i) => ({ ...target, property: properties[i], value: input.checked }),
               ).filter((c) => read(c, c.property) !== c.value);
               if (changes.length) {
-                const rules = await invoke<Rules>({
+                const rules = await invoke<Settings>({
                   kind: "save",
                   ...destination(profile),
                   revision: catalog!.revision,
                   changes,
                 });
                 catalog!.revision = rules.revision;
+                catalog!.hasMemory = rules.hasMemory;
                 read = permissions(rules.marks);
               }
               return collapse;

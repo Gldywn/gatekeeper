@@ -277,7 +277,14 @@ export function editPermissions(
   if (input.kind === "forget" || input.kind === "resume" || input.kind === "undo")
     return dismiss(ctx, scope, input.id, input.kind);
   const current = rules(ctx, scope);
-  if (input.kind === "get") return current;
+  // The tables list only needs to know whether the history can be opened.
+  const settings = (row: Rules) => ({
+    ...row,
+    hasMemory: !!db
+      .prepare("SELECT 1 FROM recommendations WHERE scope=? AND tally<>3 LIMIT 1")
+      .get(scope),
+  });
+  if (input.kind === "get") return settings(current);
   const batch = pending(ctx, scope);
   const proposal = "id" in input ? batch.find((p) => p.id === input.id) : undefined;
   const memory =
@@ -365,5 +372,5 @@ export function editPermissions(
         row.id,
       );
   }
-  return next;
+  return settings(next);
 }

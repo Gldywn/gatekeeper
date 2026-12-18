@@ -501,6 +501,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const invoke = (input: object) =>
       app.send({ command: "permissions", input: { ...target, ...input } });
     const memory = () => invoke({ kind: "memory" });
+    const hasMemory = async () => (await invoke({ kind: "get" })).hasMemory;
     const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
     let allowed = false;
     const request = async (sql = "SELECT email FROM contacts") => {
@@ -550,10 +551,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toEqual({});
     expect(await act({ ...(await request()), reason: "Limit the result" })).toEqual({});
     expect(await memory()).toEqual([]);
+    expect(await hasMemory()).toBe(false);
     const second = await request();
     expect(await act(second)).toEqual({});
     expect(await act(second)).toBeNull();
     expect(await invoke({ kind: "memory", profileId: "b" })).toEqual([]);
+    expect((await invoke({ kind: "get", profileId: "b" })).hasMemory).toBe(false);
+    expect(await hasMemory()).toBe(true);
     const [one] = await memory();
     expect(one).toMatchObject({
       count: 1,
@@ -561,6 +565,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(await invoke({ kind: "forget", id: one.id })).toEqual({});
     expect(await memory()).toEqual([]);
+    expect(await hasMemory()).toBe(false);
     expect(await invoke({ kind: "undo", id: one.id })).toEqual({});
     expect(await memory()).toEqual([one]);
     await reject();
@@ -572,9 +577,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await reject();
     expect(await pending()).toEqual([item]);
     expect(await memory()).toEqual([]);
+    expect(await hasMemory()).toBe(false);
     expect(await invoke({ kind: "reject", id: item.id, mute: true })).toEqual({});
     await reject();
     expect(await memory()).toMatchObject([{ count: -1 }]);
+    expect(await hasMemory()).toBe(true);
     for (const kind of ["resume", "undo", "resume"])
       expect(await invoke({ kind, id: item.id })).toEqual({});
     expect(await memory()).toEqual([]);
@@ -587,6 +594,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     for (let i = 0; i < 3; i++) await reject();
     const [stale] = await pending();
     const edited = await invoke({ kind: "save", revision: undone.revision, changes: [change] });
+    expect(edited.hasMemory).toBe(false);
     expect(await pending()).toEqual([]);
     expect(await invoke({ kind: "accept", id: stale.id, revision: edited.revision })).toBeNull();
     expect((await invoke({ kind: "get" })).marks).toEqual([change]);
@@ -642,7 +650,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       changes,
       reason: args.reason,
     });
-    expect(await get()).toEqual({ revision: null, marks: [] });
+    expect(await get()).toEqual({ revision: null, marks: [], hasMemory: false });
     const accept = { kind: "accept", ...target, id: item.id, revision: null };
     expect(await invoke({ ...accept, destinationRevision: "2" })).toBeNull();
     expect(await invoke({ ...accept, revision: randomUUID() })).toBeNull();
@@ -675,7 +683,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         command: "permissions",
         input: { kind: "get", ...target, destinationRevision: "2" },
       }),
-    ).toEqual({ revision: null, marks: [] });
+    ).toEqual({ revision: null, marks: [], hasMemory: false });
   });
 
   it("keeps a retried proposal pending only once for a grant", async () => {
@@ -960,7 +968,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       remember: true,
       changes: [{ ...mark, column: "status", value: false }],
     });
-    expect(await permission({ kind: "get" })).toEqual(saved);
+    expect(saved.hasMemory).toBe(true);
+    expect(await permission({ kind: "get" })).toEqual({ ...saved, hasMemory: false });
     // Older builds can edit permissions without clearing this pending row.
     const overwrite = app.ctx.db.prepare("UPDATE permissions SET marks=? WHERE revision=?");
     for (const marks of [[], [mark, { ...column, property: "always_ask", value: true }]]) {

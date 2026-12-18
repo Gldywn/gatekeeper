@@ -139,6 +139,8 @@ Only Accept change in Pending changes applies a recommendation. Reject
 proposal starts the count again. You can mute that recommendation for the
 column. In Permissions, open the connection and choose Remember mode to
 forget a partial count or resume a muted recommendation from zero.
+The link appears only when there is a partial count or a mute. The sheet
+shows only groups with entries. You can undo each action until you leave the sheet.
 Editing the column resets its counts and removes pending recommendations.
 Undoing a correction also resets the column's counts. Partial counts
 have no expiry or eviction limit, so decisions about other columns never
