@@ -60,24 +60,28 @@ const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
 // Leaving a screen does not cancel the native probe. Share identical reads
 // until they settle and skip queued requests for screens that have closed.
-const loading = new Map<string, Promise<Catalog | null>>();
-async function load(profile: Profile, view: HTMLElement, targets?: Change[]) {
-  const input = { kind: "get", ...destination(profile), targets };
-  const key = JSON.stringify(input);
-  while (view.isConnected) {
-    const active = loading.get(key);
-    if (active) return active;
-    if (loading.size < 2) {
-      const request = invoke<Catalog>(input)
-        .catch(() => null)
-        .finally(() => loading.delete(key));
-      loading.set(key, request);
-      return request;
+function catalogReader<T>(kind: "get" | "count") {
+  const loading = new Map<string, Promise<T | null | undefined>>();
+  return async (profile: Profile, view: HTMLElement, targets?: Change[]) => {
+    const input = { kind, ...destination(profile), targets };
+    const key = JSON.stringify([profile.editId, input]);
+    while (view.isConnected) {
+      const active = loading.get(key);
+      if (active) return active;
+      if (loading.size < 2) {
+        const request = invoke<T | null>(input)
+          .catch(() => undefined)
+          .finally(() => loading.delete(key));
+        loading.set(key, request);
+        return request;
+      }
+      await Promise.race(loading.values());
     }
-    await Promise.race(loading.values());
-  }
-  return null;
+  };
 }
+// Slow background counts must not occupy the slots for a selected profile.
+const load = catalogReader<Catalog>("get");
+export const countTables = catalogReader<number>("count");
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
 export type PermissionFinding = { unresolved: boolean; hits: (Target & { property: Property })[] };
@@ -233,7 +237,7 @@ export function permissionSettings(
       };
     });
   }
-  const totals = new Map<Profile, Promise<number | null>>();
+  const totals = new Map<Profile, number | null>();
   function overview() {
     const link = (icon: string, name: string, desc: string) =>
       `<button class="lined">${mark(icon)}${stack(name, desc)}<span class="count"></span>${chevronRight}</button>`;
@@ -267,15 +271,11 @@ export function permissionSettings(
       while (mailbox.isConnected && index < buttons.length) {
         const i = index++;
         const profile = profiles[i];
-        if (!totals.has(profile))
-          totals.set(profile, invoke<number | null>({ kind: "count", ...destination(profile) }));
-        const request = totals.get(profile)!;
-        const n = await request.catch(() => {
-          if (totals.get(profile) === request) totals.delete(profile);
-          return null;
-        });
+        const n = totals.has(profile) ? totals.get(profile) : await countTables(profile, mailbox);
+        // A rejected login is null. A transient failure can retry on return.
+        if (n !== undefined && !totals.has(profile)) totals.set(profile, n);
         buttons[i].querySelector(".count")!.textContent =
-          n === null ? "Unavailable" : count(n, "table");
+          typeof n === "number" ? count(n, "table") : "Unavailable";
       }
     }
     void counts();
@@ -293,7 +293,7 @@ export function permissionSettings(
     void revealTogether(body, async () => {
       const catalog = await load(profile, body);
       return () => {
-        if (catalog) totals.set(profile, Promise.resolve(catalog.tables.length));
+        if (catalog) totals.set(profile, catalog.tables.length);
         const top = title(catalog);
         if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
         let read = permissions(catalog.marks);

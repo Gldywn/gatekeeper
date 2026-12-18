@@ -61,10 +61,12 @@ to the table.
 
 Permissions uses the saved login to count the readable tables and views
 on each connection, independently of Schema access. It reuses counts
-while you browse. If the database rejects a login or role, returning to
-the list does not retry that count. A connection with Before connecting
-commands shows Unavailable until its route opens. Visiting Settings
-never starts those commands. The app streams the catalog in one session and
+while you browse. If the database rejects a login or role, Permissions
+stops retrying until you edit that profile or restart the app.
+A connection with Before connecting commands shows Unavailable until
+its route opens. Visiting Settings never starts those commands.
+
+The app streams the catalog in one session and
 displays more rows as you scroll. A catalog query has five seconds to
 finish. The whole check, including connection and login, has twelve
 seconds. If either deadline expires or the result exceeds 64,000 tables

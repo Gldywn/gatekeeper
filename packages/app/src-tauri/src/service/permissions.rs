@@ -1,5 +1,46 @@
 use super::*;
 
+fn catalog_result(
+    access: &mut access::Access,
+    key: (Uuid, Uuid),
+    count: bool,
+    tables: Value,
+) -> Result<Value, ()> {
+    if tables.is_null() {
+        access.reject(key);
+    }
+    if access.rejected(key) {
+        return count.then_some(Value::Null).ok_or(());
+    }
+    match (count, &tables) {
+        (true, n) if n.is_u64() => Ok(tables),
+        (false, Value::Array(_)) => Ok(tables),
+        _ => Err(()),
+    }
+}
+
+#[test]
+fn catalog_rejections_apply_only_to_the_current_edit() {
+    let mut access = access::Access::default();
+    let key = (Uuid::new_v4(), Uuid::new_v4());
+    assert!(catalog_result(&mut access, key, true, json!(false)).is_err());
+    assert!(!access.rejected(key));
+    assert_eq!(
+        catalog_result(&mut access, key, true, Value::Null),
+        Ok(Value::Null)
+    );
+    access.reset();
+    assert!(access.rejected(key));
+    assert!(catalog_result(&mut access, key, false, json!([])).is_err());
+    let edited = (key.0, Uuid::new_v4());
+    assert_eq!(
+        catalog_result(&mut access, edited, true, json!(0)),
+        Ok(json!(0))
+    );
+    assert!(catalog_result(&mut access, edited, false, Value::Null).is_err());
+    assert!(access.rejected(edited));
+}
+
 impl Host {
     fn permission_call(&mut self, input: &Value) -> Result<Value, ()> {
         let reply = self
@@ -66,6 +107,11 @@ impl Host {
         {
             return Err(());
         }
+        let count = input["kind"] == "count";
+        let key = (profile, state.profiles.edit_id(profile).ok_or(())?);
+        if state.access.rejected(key) {
+            return catalog_result(&mut state.access, key, count, Value::Null);
+        }
         state.service()?;
         // A settings visit must not start a saved command or block lease renewal.
         let connection = state
@@ -75,19 +121,18 @@ impl Host {
         let route = state.access.route_id(profile, revision);
         let probes = state.probes.clone();
         drop(state);
-        let query = json!({"count":input["kind"]=="count","targets":changes});
+        let query = json!({"count":count,"targets":changes});
         let tables = probes.probe(connection, json!({"catalog":query}))?;
         let mut state = Self::for_form(host, false)?;
         if state.profiles.revision(profile) != Some(revision)
+            || state.profiles.edit_id(profile) != Some(key.1)
             || state.access.route_id(profile, revision) != route
         {
             return Err(());
         }
-        if input["kind"] == "count" {
-            // A null probe result means the login or role was rejected.
-            return (tables.is_null() || tables.is_u64())
-                .then_some(tables)
-                .ok_or(());
+        let tables = catalog_result(&mut state.access, key, count, tables)?;
+        if count {
+            return Ok(tables);
         }
         let rows = tables.as_array().ok_or(())?;
         if input["kind"] == "get" {

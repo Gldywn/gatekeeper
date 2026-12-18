@@ -1,8 +1,36 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../server/app-only/marks";
 import { tabs } from "./models";
-import { batch, permissionFinding } from "./permissions";
+import { batch, countTables, permissionFinding } from "./permissions";
+import type { Profile } from "./profile";
 import { sensitivity } from "./review";
+
+it("shares active counts across visits and skips queued work after leaving", async () => {
+  const invoke = vi.fn().mockResolvedValue(3);
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  try {
+    const profile = { profileId: "a", destinationRevision: "1" } as Profile;
+    const first = { isConnected: true };
+    const next = { isConnected: true } as HTMLElement;
+    const starts = [
+      countTables(profile, first as HTMLElement),
+      countTables({ ...profile }, next),
+      countTables({ ...profile, destinationRevision: "2" }, next),
+      countTables({ ...profile, profileId: "b" }, first as HTMLElement),
+    ];
+    first.isConnected = false;
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(await Promise.all(starts)).toEqual([3, 3, 3, undefined]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(await countTables(profile, next)).toBe(3);
+    expect(invoke).toHaveBeenCalledTimes(3);
+    invoke.mockResolvedValueOnce(null).mockRejectedValueOnce(Error());
+    expect(await countTables(profile, next)).toBeNull();
+    expect(await countTables(profile, next)).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 const phone = { schema: "public", table: "contacts", column: "phone" };
 const item: Proposal = {
