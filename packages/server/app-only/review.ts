@@ -5,6 +5,7 @@ import { LEASE_MS } from "../src/config.js";
 import type { StoreContext } from "../src/store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "../src/store/requests.js";
 import type { ModelReviews } from "./models.js";
+import { rules } from "./permissions.js";
 import { postgresRoutines } from "./postgres-input.js";
 import { invalidate, profileScope } from "./queue.js";
 
@@ -176,7 +177,7 @@ export function decideReview(
         .get(row.connection, decision.activation, decision.revision)
     )
       throw Error();
-    return decision;
+    return { ...decision, permissionRevision: rules(ctx, row.connection!).revision };
   };
   if (
     action.kind === "approve" ||
@@ -222,6 +223,7 @@ export function decideReview(
     return {
       bound: { ...bound, attemptId, access: "read" },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
+      marks: action.kind === "auto" ? rules(ctx, row.connection!).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }

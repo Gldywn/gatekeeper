@@ -51,14 +51,11 @@ fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()>
     Ok(rows)
 }
 
-pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, ()> {
-    if !refs.is_array() {
-        return Err(());
-    }
+fn check(client: &mut Client, query: &str, input: Value) -> Result<Value, ()> {
     // Restore the exact search path (including "$user") without interpolating
     // it into SQL. Use this same backend and role for the actual statement.
     client.command("SAVEPOINT routine_check").map_err(|_| ())?;
-    let rows = catalog(client, include_str!("routines.sql"), json!({"refs":refs}))?;
+    let rows = catalog(client, query, input)?;
     if unsafe { pq::PQntuples(rows.0) } != 1 {
         return Err(());
     }
@@ -70,6 +67,65 @@ pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, 
         .command("RELEASE SAVEPOINT routine_check")
         .map_err(|_| ())?;
     Ok(check)
+}
+
+pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, ()> {
+    if !refs.is_array() {
+        return Err(());
+    }
+    check(client, include_str!("routines.sql"), json!({"refs":refs}))
+}
+
+pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, ()> {
+    use std::collections::BTreeMap;
+    let plan = &input["plan"];
+    if !plan["sources"].is_array() || !plan["fields"].is_array() {
+        return Err(());
+    }
+    let mut resolved = check(client, include_str!("references.sql"), plan.clone())?;
+    let mut unresolved = plan["unresolved"] != false || resolved["unresolved"] != false;
+    let targets = resolved["targets"].as_array_mut().ok_or(())?;
+    if targets.len() > 32768 {
+        return Err(());
+    }
+    let mut rules = BTreeMap::new();
+    for mark in input["marks"].as_array().ok_or(())? {
+        rules.insert(
+            (
+                mark["schema"].as_str().ok_or(())?,
+                mark["table"].as_str().ok_or(())?,
+                mark["column"].as_str(),
+                mark["property"].as_str().ok_or(())?,
+            ),
+            mark["value"].as_bool().ok_or(())?,
+        );
+    }
+    let mut hits = BTreeMap::new();
+    for target in targets {
+        let schema = target["schema"].as_str().ok_or(())?;
+        let table = target["table"].as_str().ok_or(())?;
+        let column = target["column"].as_str();
+        for property in ["always_ask", "personal_data", "client_data"] {
+            let explicit = rules.get(&(schema, table, column, property));
+            if explicit.or_else(|| rules.get(&(schema, table, None, property))) == Some(&true) {
+                let source = if explicit.is_some() { column } else { None };
+                if hits.len() >= 64 {
+                    unresolved = true;
+                    break;
+                }
+                hits.insert(
+                    (
+                        schema.to_owned(),
+                        table.to_owned(),
+                        source.map(str::to_owned),
+                        property,
+                    ),
+                    json!({"schema":schema,"table":table,"column":source,"property":property}),
+                );
+            }
+        }
+    }
+    Ok(json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>()}))
 }
 
 pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {
@@ -88,6 +144,59 @@ pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()
         result.push(rows.record(i)?);
     }
     Ok(Value::Array(result))
+}
+
+pub(super) fn tables(client: &mut Client, input: &Value) -> Result<Value, ()> {
+    client
+        .command("SET LOCAL search_path = pg_catalog")
+        .map_err(|_| ())?;
+    let sql = CString::new(include_str!("tables.sql")).map_err(|_| ())?;
+    let value = CString::new(input.to_string()).map_err(|_| ())?;
+    // One snapshot and one login even for a large catalog. Bound memory before
+    // libpq can buffer every column name of every relation at once.
+    unsafe {
+        if pq::PQsendQueryParams(
+            client.0,
+            sql.as_ptr(),
+            1,
+            ptr::null(),
+            [value.as_ptr()].as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            0,
+        ) != 1
+            || pq::PQsetSingleRowMode(client.0) != 1
+        {
+            return Err(());
+        }
+    }
+    let mut result = Vec::new();
+    let mut bytes = 0;
+    loop {
+        let row = Rows(unsafe { pq::PQgetResult(client.0) });
+        if row.0.is_null() || !client.utf8() {
+            return Err(());
+        }
+        match unsafe { pq::PQresultStatus(row.0) } {
+            PGRES_TUPLES_OK => break,
+            PGRES_SINGLE_TUPLE => {
+                bytes += unsafe { pq::PQgetlength(row.0, 0, 0) } as usize + 1;
+                if bytes > 16 * 1024 * 1024 || result.len() >= 64000 {
+                    return Err(());
+                }
+                result.push(row.record(0)?);
+            }
+            _ => return Err(()),
+        }
+    }
+    if !Rows(unsafe { pq::PQgetResult(client.0) }).0.is_null() {
+        return Err(());
+    }
+    if input["count"] == true {
+        Ok(result.pop().unwrap_or(json!(0)))
+    } else {
+        Ok(Value::Array(result))
+    }
 }
 
 pub(super) fn describe(client: &mut Client, include: bool) -> Result<Value, ()> {

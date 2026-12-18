@@ -22,6 +22,7 @@ import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { type Entry, historyList } from "./history";
 import { columnSource, concernText, type Finding, routineFinding } from "./models";
+import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
 import { positional, type Result, showGrid } from "./results";
@@ -39,6 +40,7 @@ export type Review = Pick<
   facts?: TableFacts[] | null;
   decision?: Finding | null;
   routineHold?: string;
+  permissions?: PermissionFinding;
   stop?: "pending" | "sent" | "error";
 };
 type Snapshot = { reviews: Review[]; ready: string[]; automatic?: string[] };
@@ -232,6 +234,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.facts !== undefined,
           row.decision,
           row.routineHold,
+          row.permissions,
           profile.settings,
         ])
       : (item?.id ?? "");
@@ -334,6 +337,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (legend.childElementCount) legend.insertAdjacentHTML("afterbegin", columnSource);
     note.innerHTML = concernText(row.decision);
     legend.before(note);
+    note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
     if (row.routineHold) note.insertAdjacentHTML("beforebegin", routineFinding(row.routineHold));
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
@@ -357,7 +361,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         const flags =
           decision === "approve"
             ? {
-                sensitivity: recordedSensitivity(card.schema),
+                sensitivity: sensitivity(card, row.permissions),
                 heavy: card.loadResult?.heavy === true,
               }
             : undefined;
@@ -500,3 +504,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   };
 }
 export type { Snapshot };
+
+export function sensitivity(card: Pick<Card, "schema">, check?: PermissionFinding) {
+  const result = recordedSensitivity(card.schema);
+  const pii = check?.hits.some((hit) => hit.property === "personal_data");
+  const client = check?.hits.some((hit) => hit.property === "client_data");
+  return pii || client
+    ? { pii: !!(pii || result?.pii), client: !!(client || result?.client), value: false }
+    : result;
+}

@@ -39,7 +39,9 @@ struct Collection {
     worker: std::thread::JoinHandle<Result<Value, ()>>,
 }
 enum Opening {
-    Checking(Probe, u64),
+    // Keep a superseded worker joinable. None means a concurrent catalog
+    // probe rejected this edit and the worker cannot make it ready again.
+    Checking(Probe, Option<u64>),
     Ready,
     Lost(Instant, u64),
     Rejected,
@@ -81,6 +83,21 @@ pub(super) struct Access {
 }
 
 impl Access {
+    pub(super) fn rejected(&self, key: (Uuid, Uuid)) -> bool {
+        matches!(
+            self.openings.get(&key),
+            Some(Opening::Rejected | Opening::Checking(_, None))
+        )
+    }
+
+    pub(super) fn reject(&mut self, key: (Uuid, Uuid)) {
+        if let Some(Opening::Checking(_, delay)) = self.openings.get_mut(&key) {
+            *delay = None;
+        } else {
+            self.openings.insert(key, Opening::Rejected);
+        }
+    }
+
     pub(super) fn ready(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.openings
             .iter()
@@ -142,7 +159,10 @@ impl Access {
                     unreachable!()
                 };
                 let result = worker.join().unwrap_or(Err(())).map(|v| v.is_some());
-                *state = Opening::after_probe(now, delay, result);
+                *state = match delay {
+                    Some(delay) => Opening::after_probe(now, delay, result),
+                    None => Opening::Rejected,
+                };
             }
         }
     }
@@ -173,7 +193,8 @@ impl Access {
             .count()
             < 4
         {
-            self.openings.insert(key, Opening::Checking(start(), delay));
+            self.openings
+                .insert(key, Opening::Checking(start(), Some(delay)));
         }
     }
 }
@@ -296,7 +317,8 @@ impl Host {
                 worker,
             } = self.access.collections.swap_remove(i);
             let (state, data) = Opening::metadata(now, delay, worker.join().unwrap_or(Err(())));
-            let current = self.profiles.edit_id(key.0) == Some(key.1)
+            let current = !self.access.rejected(key)
+                && self.profiles.edit_id(key.0) == Some(key.1)
                 && self
                     .profiles
                     .revision(key.0)
@@ -478,8 +500,10 @@ impl Host {
                         .saturating_duration_since(Instant::now())
                         .as_secs_f64()
                         .ceil() as u64,
-                    Opening::Checking(_, delay) if *delay > 0 => 0,
-                    Opening::Rejected => return Some(json!({"id":id,"seconds":null})),
+                    Opening::Checking(_, Some(delay)) if *delay > 0 => 0,
+                    Opening::Rejected | Opening::Checking(_, None) => {
+                        return Some(json!({"id":id,"seconds":null}));
+                    }
                     _ => return None,
                 };
                 Some(json!({"id":id,"seconds":seconds}))
@@ -567,6 +591,25 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
     }
     access.open((key.0, Uuid::new_v4()), now, || panic!("fifth worker"));
     access.shutdown();
+}
+
+#[test]
+fn a_catalog_rejection_survives_a_concurrent_readiness_result() {
+    let mut access = Access::default();
+    let now = Instant::now();
+    let key = (Uuid::new_v4(), Uuid::new_v4());
+    access.open(key, now, || {
+        std::thread::spawn(|| Ok(Some("reader".into())))
+    });
+    access.reject(key);
+    assert!(access.rejected(key));
+    while matches!(access.openings.get(&key), Some(Opening::Checking(..))) {
+        access.collect(now);
+        std::thread::yield_now();
+    }
+    assert!(access.rejected(key));
+    assert_eq!(access.probe_delay(key, now), None);
+    assert_eq!(access.ready().count(), 0);
 }
 
 #[test]

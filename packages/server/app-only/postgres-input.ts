@@ -45,7 +45,10 @@ type Reference = {
 
 // Raw grammar only. Even asking PostgreSQL to describe the proposed SQL can
 // run a type input function. New expression forms need a dependency rule.
-export function postgresRoutines(sql: string): Reference[] | null {
+export function postgresRoutines(
+  sql: string,
+  visit?: (key: string, value: Node) => void,
+): Reference[] | null {
   const refs = new Map<string, Reference>();
   function add(kind: Reference["kind"], name: unknown, schema?: unknown) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
@@ -64,6 +67,7 @@ export function postgresRoutines(sql: string): Reference[] | null {
     }
     if (!node(value)) return;
     if (key === "A_Const") return;
+    visit?.(key, value);
     if (key === "RangeVar" || key === "relation") {
       add("relation", value.relname, value.schemaname);
     }
@@ -101,6 +105,52 @@ export function postgresRoutines(sql: string): Reference[] | null {
   } catch {
     return null;
   }
+}
+
+// ColumnRef occurs in predicates and join conditions as well as result expressions.
+// The flat namespace below cannot establish lineage through another query scope.
+export function postgresPermissions(sql: string) {
+  const sources: { name: string; schema?: string; alias?: string }[] = [];
+  const fields: { name?: string; qualifier?: string; schema?: string; using?: boolean }[] = [];
+  let unresolved = false;
+  let selects = 0;
+  const refs = postgresRoutines(sql, (key, value) => {
+    // Set operations contain unwrapped SELECTs in larg and rarg.
+    if (key === "SelectStmt" && (++selects > 1 || value.larg || value.rarg)) unresolved = true;
+    if (
+      key === "RangeSubselect" ||
+      key === "CommonTableExpr" ||
+      key === "RangeFunction" ||
+      value.isNatural ||
+      value.join_using_alias ||
+      (key === "JoinExpr" && value.alias)
+    )
+      unresolved = true;
+    if (key === "RangeVar" || key === "relation") {
+      const alias = node(value.alias) ? value.alias : undefined;
+      if (value.catalogname || alias?.colnames) unresolved = true;
+      sources.push({
+        name: value.relname as string,
+        schema: value.schemaname as string | undefined,
+        alias: alias?.aliasname as string | undefined,
+      });
+    }
+    if (key === "ColumnRef") {
+      if (!Array.isArray(value.fields) || value.fields.length > 3 || !value.fields.length)
+        throw Error();
+      const parts = value.fields;
+      const last = parts.at(-1);
+      fields.push({
+        name: last.A_Star ? undefined : last.String.sval,
+        qualifier: parts.at(-2)?.String.sval,
+        schema: parts.at(-3)?.String.sval,
+      });
+    }
+    if (key === "JoinExpr" && Array.isArray(value.usingClause))
+      for (const field of value.usingClause) fields.push({ name: field.String.sval, using: true });
+  });
+  if (!refs || sources.length > 16 || fields.length > 256) return null;
+  return { sources, fields, unresolved };
 }
 
 // Node tags in the raw tree. Unrecognised nodes can hide a call (for

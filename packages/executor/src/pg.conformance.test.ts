@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
-import { native, nativeFacts } from "./native-adapter.ts";
+import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
 import { createPgExecutor } from "./pg.ts";
 
 // The synthetic database of test-db/compose.yaml; without a port the suite reports as skipped.
@@ -22,6 +22,105 @@ conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
   conformance({ name: "libpq", create: native, target, prepareCode: "0A000" });
+  it("holds protected references before dispatch and honors independent column exceptions", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const executor = native(target);
+    const table = { schema: "public", table: "users", property: "always_ask", value: true };
+    const phone = { ...table, column: "phone" };
+    const auto = (sql: string, marks: object[] = [phone]) => {
+      const request = {
+        attemptId: crypto.randomUUID(),
+        access: "read" as const,
+        sql,
+        deadline: Date.now() + 10000,
+        timeoutMs: 5000,
+        maxRows: 10,
+        maxBytes: 1000,
+        permissionCheck: { plan: postgresPermissions(sql), marks },
+      };
+      return executor.run(request);
+    };
+    const held = { ok: false, dispatched: false, kind: "permissions" };
+    try {
+      for (const sql of [
+        "SELECT id FROM users WHERE phone IS NOT NULL",
+        "SELECT u.id FROM public.users u JOIN users v ON u.phone=v.email",
+        "SELECT id FROM users ORDER BY phone",
+        "SELECT count(*) FROM users GROUP BY phone",
+        "SELECT * FROM users",
+        "SELECT u.* FROM users u",
+        "SELECT u.id FROM users u JOIN users v USING(phone)",
+      ])
+        expect(await auto(sql), sql).toMatchObject({
+          ...held,
+          permissions: { hits: [{ table: "users", column: "phone", property: "always_ask" }] },
+        });
+      expect(await auto("SELECT id FROM users")).toMatchObject({ ok: true });
+      expect(
+        await auto("SELECT id FROM users", [table, { ...table, column: "id", value: false }]),
+      ).toMatchObject({ ok: true });
+      for (const property of ["client_data", "personal_data"]) {
+        expect(
+          await auto("SELECT id FROM users", [
+            table,
+            { ...table, column: "id", value: false },
+            { ...table, property },
+          ]),
+        ).toMatchObject({ ...held, permissions: { hits: [{ property }] } });
+      }
+      expect(await auto("SELECT count(*) FROM users", [table])).toMatchObject(held);
+      expect(
+        await auto("SELECT a.id FROM users a CROSS JOIN users b LIMIT 1", [
+          table,
+          { ...table, column: "id", value: false },
+        ]),
+      ).toMatchObject({ ...held, permissions: { hits: [{ table: "users" }] } });
+      expect(await auto("SELECT missing FROM users")).toMatchObject({
+        ...held,
+        permissions: { unresolved: true },
+      });
+      expect(await auto("SELECT id FROM missing")).toMatchObject(held);
+      expect(await auto("SELECT 1 UNION SELECT 2", [])).toMatchObject({
+        ...held,
+        permissions: { unresolved: true },
+      });
+      expect(await auto("SELECT tablename FROM pg_catalog.pg_tables")).toMatchObject(held);
+      const schema = "permission_fixtures";
+      for (const sql of [`SELECT id FROM ${schema}.visible`, `SELECT person FROM ${schema}.people`])
+        expect(await auto(sql)).toMatchObject({
+          ...held,
+          permissions: { hits: [{ table: "users", column: "phone" }] },
+        });
+      for (const [from, protectedTable] of [
+        ["parent", "child"],
+        ["child", "parent"],
+      ]) {
+        expect(
+          await auto(`SELECT id FROM ${schema}.${from}`, [
+            { ...table, schema, table: protectedTable, column: "id" },
+          ]),
+        ).toMatchObject({ ...held, permissions: { hits: [{ table: protectedTable }] } });
+      }
+      expect(await auto("SELECT 1")).toMatchObject({ ok: true });
+      expect(await auto("SELECT phone FROM users", [])).toMatchObject({ ok: true });
+    } finally {
+      await executor.close();
+    }
+  });
+  it("counts, streams and validates the permission catalog under the read role", () => {
+    const schema = "permission_fixtures";
+    const table = { schema, table: "parent", column: "id" };
+    const read = (catalog: object) => nativeStructure(target, { catalog });
+    const tables = read({ count: false, targets: null });
+    expect(tables).toHaveLength(read({ count: true, targets: null }));
+    for (const name of ["parent", "child", "visible"])
+      expect(tables).toContainEqual({ schema, table: name, columns: ["id"] });
+    expect(read({ targets: [table, { ...table, table: "absent" }] })).toEqual([
+      { schema, table: "parent", columns: ["id"] },
+    ]);
+  });
   it("finds review columns in the original search path under the read role", () => {
     expect(nativeFacts(target, "products")).toMatchObject([
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },

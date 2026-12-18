@@ -12,6 +12,7 @@ import {
 import { claimNext, submit } from "../src/store/requests.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
 import type { ModelReviews } from "./models.js";
+import { postgresPermissions } from "./postgres-input.js";
 
 type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };
@@ -45,6 +46,13 @@ export function migrateTargets({ db }: StoreContext) {
     UNIQUE(installation_id, registration_id, profile_id, destination_revision)
   );
   CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
+  CREATE TABLE IF NOT EXISTS permissions (
+    scope TEXT PRIMARY KEY, revision TEXT NOT NULL, marks TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS permission_proposals (
+    id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
+    reason TEXT NOT NULL, changes TEXT NOT NULL, fingerprint TEXT
+  );
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
     name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
@@ -72,6 +80,12 @@ export function migrateTargets({ db }: StoreContext) {
     JOIN requests r ON r.id = t.request_id
     WHERE (g.allowed AND r.connection = g.scope)
        OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('permission_proposals') WHERE name='fingerprint'")
+      .get()
+  )
+    db.exec("ALTER TABLE permission_proposals ADD COLUMN fingerprint TEXT");
 }
 
 const unavailable = { reason: "Database unavailable." };
@@ -139,6 +153,7 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
     );
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
   ctx.db.exec("DELETE FROM auto_modes WHERE scope NOT IN (SELECT scope FROM profiles)");
+  ctx.db.exec("DELETE FROM permissions WHERE scope NOT IN (SELECT scope FROM profiles)");
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
     (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
   invalidate(ctx, "reconcile");
@@ -346,6 +361,7 @@ export function claim(
   }
   const row = {
     requestId: request.id,
+    permissionPlan: postgresPermissions(request.sql),
     automatic,
     relations,
     leaseId: request.leaseId,

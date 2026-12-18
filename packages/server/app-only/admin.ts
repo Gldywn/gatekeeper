@@ -11,6 +11,7 @@ import type { AccessRegistry } from "./access.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
 import { ModelReviews, modelCommand } from "./models.js";
+import { editPermissions, permissionCommand, rules } from "./permissions.js";
 import { lines } from "./private.js";
 import {
   attention,
@@ -50,6 +51,7 @@ const command = z.discriminatedUnion("command", [
     .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
   modelCommand,
+  permissionCommand,
   z
     .object({
       command: z.literal("autoMode"),
@@ -238,6 +240,8 @@ export async function serveAdmin(
     if (!host.ready()) return null;
     const { ctx, identity } = host;
     switch (input.command) {
+      case "permissions":
+        return host.update(() => editPermissions(ctx, input.input));
       case "attention":
         return host.update(() => attention(ctx, models, new Set(input.ready)));
       case "drain": {
@@ -272,9 +276,10 @@ export async function serveAdmin(
       case "decide":
         return host.update(() => decide(ctx, input.generation, input.decision));
       case "claim":
-        return host.update(() =>
-          claim(ctx, host.reviewer(), input, host.parser ? models : undefined),
-        );
+        return host.update(() => {
+          const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
+          return row && { ...row, marks: rules(ctx, profileScope(input)).marks };
+        });
       case "opening": {
         const reply = host.update(() => opening(ctx, input, input.end));
         if (input.end) models.clear(input.profileId);

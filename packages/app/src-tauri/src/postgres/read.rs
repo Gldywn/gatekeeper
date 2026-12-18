@@ -106,6 +106,18 @@ pub fn child() -> Result<(), ()> {
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
+            if let Some(input) = &job.request.permission_check {
+                let check = structure::permissions(&mut client, input)
+                    .unwrap_or(json!({"unresolved":true,"hits":[]}));
+                if check["unresolved"] != false || check["hits"] != json!([]) {
+                    let mut held = failure("permissions", false, None);
+                    held["permissions"] = check;
+                    serde_json::to_writer(io::stdout().lock(), &held).map_err(|_| ())?;
+                    io::stdout().write_all(b"\n").map_err(|_| ())?;
+                    let _ = client.command("ROLLBACK");
+                    return Ok(());
+                }
+            }
             if let Some(check) = job
                 .request
                 .routine_check

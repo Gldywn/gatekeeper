@@ -33,12 +33,24 @@ pub fn probe() -> Result<(), ()> {
     };
     let value = match structure {
         serde_json::Value::String(ref mode) if mode == "opening" => role.into(),
+        serde_json::Value::Object(_) if structure.get("catalog").is_some() => {
+            structure::tables(&mut client, &structure["catalog"])?
+        }
         // A catalog query can time out on a healthy connection. Keep that
         // distinct from a login rejection (null) and a failed connection (exit).
         serde_json::Value::Bool(include) => {
             structure::describe(&mut client, include).unwrap_or(serde_json::Value::Bool(false))
         }
         serde_json::Value::Null => serde_json::Value::String(role),
+        serde_json::Value::Object(_) => {
+            let permissions = structure::permissions(&mut client, &structure)
+                .unwrap_or(serde_json::json!({"unresolved":true,"hits":[]}));
+            let facts = structure["relations"]
+                .as_array()
+                .filter(|r| !r.is_empty() && r.len() <= 16)
+                .and_then(|r| structure::inspect(&mut client, serde_json::json!(r)).ok());
+            serde_json::json!({"permissions":permissions,"facts":facts})
+        }
         serde_json::Value::Array(ref items) if items.len() <= 16 => {
             structure::inspect(&mut client, structure)?
         }

@@ -19,6 +19,7 @@ pub(super) struct Route {
     admission: Admission,
     waiting: Vec<Value>,
     metadata: BTreeMap<Uuid, u64>,
+    catalog_rejection: Option<Uuid>,
 }
 
 impl Route {
@@ -87,6 +88,7 @@ fn routes_require_admission_and_close_before_reaping() {
             admission: Admission::Waiting,
             waiting: vec![json!({"id":"ticket"})],
             metadata: BTreeMap::new(),
+            catalog_rejection: None,
         },
     );
     wait(|| access.routes[&key].attempt.state.lock().unwrap().ready());
@@ -125,6 +127,11 @@ fn routes_require_admission_and_close_before_reaping() {
     assert!(!keep(route, &grant));
     route.admission = Admission::Open;
     assert_eq!(access.route_id(key.0, key.1), Some(id));
+    let edit = (profile, profiles.edit_id(profile).unwrap());
+    access.reject_catalog(edit, key.1);
+    assert!(access.catalog_rejected(edit, key.1));
+    assert!(!access.catalog_rejected((profile, Uuid::new_v4()), key.1));
+    assert_eq!(access.probe_delay(edit, Instant::now()), Some(0));
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
     let route = access.routes.get_mut(&key).unwrap();
     route.close();
@@ -151,6 +158,7 @@ fn routes_require_admission_and_close_before_reaping() {
         access.routes.is_empty()
     });
     assert!(access.connection(&profiles, profile, plain).is_some());
+    assert!(!access.catalog_rejected(edit, key.1));
 }
 
 #[test]
@@ -197,6 +205,22 @@ impl Attempt {
 }
 
 impl Access {
+    // A setup route owns its login. A refusal on this attempt must not
+    // block metadata or follow the profile into the next connection.
+    pub(in crate::service) fn catalog_rejected(&self, key: (Uuid, Uuid), revision: Uuid) -> bool {
+        match self.routes.get(&(key.0, revision)) {
+            Some(route) => route.catalog_rejection == Some(key.1),
+            None => self.rejected(key),
+        }
+    }
+
+    pub(in crate::service) fn reject_catalog(&mut self, key: (Uuid, Uuid), revision: Uuid) {
+        match self.routes.get_mut(&(key.0, revision)) {
+            Some(route) => route.catalog_rejection = Some(key.1),
+            None => self.reject(key),
+        }
+    }
+
     pub(in crate::service) fn test_stopping(&self) -> bool {
         self.stopping.iter().any(|test| !test.finished())
     }
@@ -372,6 +396,7 @@ impl Host {
                 admission,
                 waiting,
                 metadata,
+                catalog_rejection: None,
             },
         );
         Ok(())

@@ -149,6 +149,7 @@ async function checkTools(client: Client) {
     poll,
     read,
     cancel,
+    "propose_targeted_permissions",
     "get_targeted_connection_info",
     "get_targeted_schema",
   ]);
@@ -459,6 +460,151 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  it("only lets the owner apply the reviewed batch on its granted destination", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const target = { profileId: "a", destinationRevision: "1" };
+    const invoke = (input: object) => app.send({ command: "permissions", input });
+    const list = () => invoke({ kind: "pending" });
+    const get = () => invoke({ kind: "get", ...target });
+    const name = "propose_targeted_permissions";
+    const table = { schema: "public", table: "contacts", property: "always_ask", value: true };
+    const changes = [table, { ...table, property: "personal_data", column: "email" }];
+    const args = { target: billing.name, reason: "<message>", changes };
+    const send = (extra: object = {}) =>
+      app.client.callTool({ name, arguments: { ...args, ...extra } });
+    expect((await send()).isError).toBe(true);
+    expect(await app.grants()).toEqual([]);
+    await call(app.client, propose, proposal);
+    expect((await send()).isError).toBe(true);
+    await app.answer("allow");
+    for (const invalid of [
+      { reason: "x".repeat(501) },
+      { changes: Array(51).fill(table) },
+      { changes: [table, table] },
+      { changes: [table, { ...table, column: "x" }] },
+      { agent: "me" },
+    ])
+      expect((await send(invalid)).isError).toBe(true);
+    expect(await call(app.client, name, args)).toEqual({ ok: true });
+    const [item] = await list();
+    expect(item).toMatchObject({
+      ...target,
+      registrationId: app.registrationId,
+      changes,
+      reason: args.reason,
+    });
+    expect(await get()).toEqual({ revision: null, marks: [] });
+    const accept = { kind: "accept", ...target, id: item.id, revision: null };
+    expect(await invoke({ ...accept, destinationRevision: "2" })).toBeNull();
+    expect(await invoke({ ...accept, revision: randomUUID() })).toBeNull();
+    expect((await invoke(accept)).marks).toEqual(changes);
+    expect(await list()).toEqual([]);
+    expect(await invoke(accept)).toBeNull();
+    const clear = { ...table, column: "email", value: false };
+    const save = { kind: "save", ...target, revision: (await get()).revision, changes: [clear] };
+    const updated = await invoke(save);
+    expect(updated.marks).toEqual([...changes, clear]);
+    expect(await invoke(save)).toBeNull();
+    await call(app.client, name, { ...args, changes: [{ ...clear, value: true }] });
+    const reject = { kind: "reject", ...target, id: (await list())[0].id };
+    expect(await invoke(reject)).toEqual({});
+    expect(await get()).toEqual(updated);
+    await call(app.client, name, { ...args, changes: [{ ...table, value: false }] });
+    await app.answer("withdraw");
+    expect(await list()).toEqual([]);
+    await app.close();
+    const again = await start(dir, undefined, [{ ...billing, name: "Renamed" }, warehouse]);
+    expect(await again.send({ command: "permissions", input: { kind: "get", ...target } })).toEqual(
+      updated,
+    );
+    await again.send({
+      command: "setProfiles",
+      profiles: [{ ...billing, destinationRevision: "2" }],
+    });
+    expect(
+      await again.send({
+        command: "permissions",
+        input: { kind: "get", ...target, destinationRevision: "2" },
+      }),
+    ).toEqual({ revision: null, marks: [] });
+  });
+
+  it("keeps a retried proposal pending only once for a grant", async () => {
+    const app = await labeled();
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const first = { schema: "public", table: "contacts", property: "always_ask", value: true };
+    const second = { ...first, table: "orders" };
+    const request = {
+      target: billing.name,
+      reason: "Ask before sharing contact details.",
+      changes: [first, second],
+    };
+    const list = () => app.send({ command: "permissions", input: { kind: "pending" } });
+    for (let i = 0; i < 2; i++) await call(app.client, "propose_targeted_permissions", request);
+    const rows = await list();
+    expect(rows).toHaveLength(1);
+    const save = (revision: string | null, value: boolean) =>
+      app.send({
+        command: "permissions",
+        input: {
+          kind: "save",
+          profileId: "a",
+          destinationRevision: "1",
+          revision,
+          changes: [{ ...first, value }],
+        },
+      });
+    const updated = await save(null, true);
+    await save(updated.revision, false);
+    await call(app.client, "propose_targeted_permissions", request);
+    expect(await list()).toMatchObject([{ id: rows[0].id, changes: [second] }]);
+    await app.send({
+      command: "permissions",
+      input: { kind: "reject", id: rows[0].id, profileId: "a", destinationRevision: "1" },
+    });
+    expect(await list()).toEqual([]);
+  });
+
+  it.each([true, false])("forgets overrides once the default matches them (%s)", async (value) => {
+    const app = await labeled();
+    const table = { schema: "public", table: "contacts", property: "always_ask" };
+    const save = (revision: string | null, change: object) =>
+      app.send({
+        command: "permissions",
+        input: {
+          kind: "save",
+          profileId: "a",
+          destinationRevision: "1",
+          revision,
+          changes: [change],
+        },
+      });
+    const initial = value ? null : (await save(null, { ...table, value: true })).revision;
+    const column = await save(initial, { ...table, column: "email", value });
+    const same = await save(column.revision, { ...table, value });
+    const changed = await save(same.revision, { ...table, value: !value });
+    expect(changed.marks).toEqual(value ? [] : [{ ...table, value: true }]);
+  });
+
+  it("reports the grant limit consistently while allowing a pending retry", async () => {
+    const app = await labeled();
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const name = "propose_targeted_permissions";
+    const args = (table: string, value: boolean) => ({
+      target: billing.name,
+      reason: "Require individual approval.",
+      changes: [{ schema: "public", table, property: "always_ask", value }],
+    });
+    for (const table of ["a", "b", "c", "d"])
+      expect(await call(app.client, name, args(table, true))).toEqual({ ok: true });
+    expect(await call(app.client, name, args("b", true))).toEqual({ ok: true });
+    for (const value of [true, false])
+      expect((await app.client.callTool({ name, arguments: args("e", value) })).isError).toBe(true);
+  });
+
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
     const app = await labeled();
     const revision = randomUUID(),
@@ -616,12 +762,24 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(app.client);
     expect(await act(await check())).toBeNull();
     status = 200;
-    for (const change of ["disable", "model", "policy", "grant"]) {
+    for (const change of ["disable", "model", "policy", "permissions", "grant"]) {
       await app.send(mode);
       await submit(app.client);
       const action = await check();
       const { bound } = await act(action);
       if (change === "grant") await app.answer("withdraw", action.generation);
+      else if (change === "permissions")
+        expect(
+          await app.send({
+            command: "permissions",
+            input: {
+              kind: "save",
+              ...target,
+              revision: null,
+              changes: [{ schema: "lab", table: "orders", property: "always_ask", value: true }],
+            },
+          }),
+        ).toHaveProperty("revision");
       else if (change === "policy")
         app.ctx.db
           .prepare(

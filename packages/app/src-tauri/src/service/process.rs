@@ -4,10 +4,11 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 22] = [
+const OPERATIONS: [&str; 23] = [
     "attach",
     "heartbeat",
     "model",
+    "permissions",
     "autoMode",
     "attention",
     "drain",

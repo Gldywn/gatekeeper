@@ -32,11 +32,7 @@ const colors = ["Graphite", "Honey", "Rose", "Mint", "Sky", "Iris"] as const;
 export type Color = (typeof colors)[number];
 export const selector = `<button type="button" class="tone-selector" aria-haspopup="dialog"><i></i>${chevronDown}</button>`;
 
-export function palette(
-  root: HTMLElement,
-  initial: Color = "Graphite",
-  save?: (value: Color) => Promise<boolean>,
-) {
+export function palette(root: HTMLElement, initial: Color = "Graphite") {
   const trigger = root.querySelector<HTMLButtonElement>(".tone-selector")!;
   let color = initial;
   function show(next: Color) {
@@ -61,17 +57,15 @@ export function palette(
       window.removeEventListener("resize", position);
       dialog.remove();
     };
-    dialog.onclick = async (e) => {
+    dialog.onclick = (e) => {
       if (e.target === dialog) {
         dialog.close();
         return;
       }
       const button = e.target instanceof Element && e.target.closest("button");
       if (!button) return;
-      const next = button.dataset.color as Color;
       dialog.close();
-      if (next === color) return;
-      if (!save || (await save(next))) show(next);
+      show(button.dataset.color as Color);
     };
     position();
     window.addEventListener("resize", position);

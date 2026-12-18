@@ -4,6 +4,7 @@ import "./style.css";
 import "./profile.css";
 import "./agents.css";
 import "./appearance.css";
+import "./permissions.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
@@ -12,6 +13,7 @@ import { accesses, presence, type Roster } from "./access";
 import { connection } from "./connection";
 import { controls } from "./controls";
 import { models } from "./models";
+import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells } from "./rail";
@@ -49,6 +51,7 @@ function mount(version: string, profiles: Profile[]) {
         profile,
         () => active?.preferences(),
         () => showSettings("models"),
+        () => showSettings("tables"),
       );
     void refresh().catch(() => {});
   }
@@ -150,13 +153,20 @@ function mount(version: string, profiles: Profile[]) {
       title.querySelector<HTMLElement>(".setup-link")?.focus();
     };
     const connect = () => (current ? setup(main, current, back) : showConnection(true));
-    const agents = () => accesses(main, profiles, connect, back, settings, decision);
-    const settings = () => service(main, version, agents, back, decision);
-    const decision = () => void models(main, settings, agents, back);
+    const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
+    const settings = () => service(main, version, agents, back, decision, permissions);
+    const decision = () => void models(main, settings, agents, back, permissions);
+    const permissions = () => permissionSettings(main, profiles, settings, agents, decision, back);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
     else if (tab === "models") decision();
-    else service(main, version, agents, back, decision, tab === "restart");
+    else if (tab === "tables" && current)
+      permissionSettings(main, profiles, settings, agents, decision, back, current, () => {
+        back();
+        main.querySelector<HTMLButtonElement>(".gear:not([data-control])")?.click();
+        main.querySelector<HTMLButtonElement>("[data-permissions]")?.focus();
+      });
+    else service(main, version, agents, back, decision, permissions, tab === "restart");
   }
   function edit(profile?: Profile) {
     active?.destroy();
@@ -239,7 +249,11 @@ function mount(version: string, profiles: Profile[]) {
       event.preventDefault();
       return showSettings();
     }
-    if (event.key !== "Escape" || document.querySelector("dialog[open], [inert]")) return;
+    if (
+      event.key !== "Escape" ||
+      document.querySelector("dialog[open], [inert]:not(.catalog.tables > .flowbody)")
+    )
+      return;
     const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
     if (prefs) return prefs.click();
     if (main.querySelector(".flow:not(.profile)"))
