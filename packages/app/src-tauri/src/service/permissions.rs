@@ -3,13 +3,14 @@ use super::*;
 fn catalog_result(
     access: &mut access::Access,
     key: (Uuid, Uuid),
+    revision: Uuid,
     count: bool,
     tables: Value,
 ) -> Result<Value, ()> {
     if tables.is_null() {
-        access.reject(key);
+        access.reject_catalog(key, revision);
     }
-    if access.rejected(key) {
+    if access.catalog_rejected(key, revision) {
         return count.then_some(Value::Null).ok_or(());
     }
     match (count, &tables) {
@@ -23,21 +24,22 @@ fn catalog_result(
 fn catalog_rejections_apply_only_to_the_current_edit() {
     let mut access = access::Access::default();
     let key = (Uuid::new_v4(), Uuid::new_v4());
-    assert!(catalog_result(&mut access, key, true, json!(false)).is_err());
+    let revision = Uuid::new_v4();
+    assert!(catalog_result(&mut access, key, revision, true, json!(false)).is_err());
     assert!(!access.rejected(key));
     assert_eq!(
-        catalog_result(&mut access, key, true, Value::Null),
+        catalog_result(&mut access, key, revision, true, Value::Null),
         Ok(Value::Null)
     );
     access.reset();
     assert!(access.rejected(key));
-    assert!(catalog_result(&mut access, key, false, json!([])).is_err());
+    assert!(catalog_result(&mut access, key, revision, false, json!([])).is_err());
     let edited = (key.0, Uuid::new_v4());
     assert_eq!(
-        catalog_result(&mut access, edited, true, json!(0)),
+        catalog_result(&mut access, edited, revision, true, json!(0)),
         Ok(json!(0))
     );
-    assert!(catalog_result(&mut access, edited, false, Value::Null).is_err());
+    assert!(catalog_result(&mut access, edited, revision, false, Value::Null).is_err());
     assert!(access.rejected(edited));
 }
 
@@ -109,8 +111,8 @@ impl Host {
         }
         let count = input["kind"] == "count";
         let key = (profile, state.profiles.edit_id(profile).ok_or(())?);
-        if state.access.rejected(key) {
-            return catalog_result(&mut state.access, key, count, Value::Null);
+        if state.access.catalog_rejected(key, revision) {
+            return catalog_result(&mut state.access, key, revision, count, Value::Null);
         }
         state.service()?;
         // A settings visit must not start a saved command or block lease renewal.
@@ -119,6 +121,9 @@ impl Host {
             .connection(&state.profiles, profile, revision)
             .ok_or(())?;
         let route = state.access.route_id(profile, revision);
+        if route.is_none() && state.profiles.setup(profile).is_some() {
+            return Err(());
+        }
         let probes = state.probes.clone();
         drop(state);
         let query = json!({"count":count,"targets":changes});
@@ -130,7 +135,7 @@ impl Host {
         {
             return Err(());
         }
-        let tables = catalog_result(&mut state.access, key, count, tables)?;
+        let tables = catalog_result(&mut state.access, key, revision, count, tables)?;
         if count {
             return Ok(tables);
         }
