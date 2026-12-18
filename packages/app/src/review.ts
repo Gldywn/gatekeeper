@@ -20,6 +20,7 @@ import { denyField, renderCard } from "../../plugin/src/render/queue";
 import { recordedSensitivity } from "../../plugin/src/sql/schema";
 import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
+import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import { columnSource, concernText, type Finding, routineFinding } from "./models";
 import { type PermissionFinding, permissionFinding } from "./permissions";
@@ -334,7 +335,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card)}`;
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
-    if (legend.childElementCount) legend.insertAdjacentHTML("afterbegin", columnSource);
+    const columns =
+      !row.startedAt && !row.permissions?.unresolved ? row.permissions?.columns : undefined;
+    if (legend.childElementCount || columns?.length)
+      legend.insertAdjacentHTML("afterbegin", columnSource);
+    const personal = legend.querySelector(".lg.pii .sw");
+    if (personal) personal.textContent = "Personal data";
+    const correcting = columns?.length
+      ? corrections(legend, card, profile, columns, row.reference)
+      : undefined;
     note.innerHTML = concernText(row.decision);
     legend.before(note);
     note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
@@ -346,6 +355,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     async function decide(decision: string, reason?: string) {
       if (
         busy ||
+        correcting?.busy() ||
         opening !== generation ||
         !live ||
         !queue.isConnected ||
@@ -383,7 +393,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     approve.disabled = true;
     const bar = find(".dbar");
     const cue = bar.querySelector<HTMLElement>(".nb-msg");
-    release = overflowCue(
+    const releaseCue = overflowCue(
       find(".sql-frame"),
       find(".card .sql"),
       () => {
@@ -394,6 +404,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       },
       { pane, bar, note: cue, request: card },
     );
+    release = () => {
+      correcting?.release();
+      releaseCue();
+    };
     approve.onclick = (e) => {
       if (e.detail <= 1) void decide("approve");
     };
@@ -484,6 +498,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const recent = await trail.refresh();
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
+      forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
       rows = localReviews(snapshot.reviews, profile);
       history = recent.map((entry) => ({
         ...auditItem(entry, profile.name),

@@ -101,7 +101,7 @@ export const rowIcons = [
 ].map(glyph);
 
 export const tableGrid = glyph("M3 4H21V20H3ZM3 9H21M9 9V20");
-export const columnSource = `<span class="source">${tableGrid}Column names</span>`;
+export const columnSource = `<span class="source">${tableGrid}Columns</span>`;
 const cloudData =
   "Only the SQL structure with table and column names is sent. Rows and values are never sent.";
 const localData = "All data stays on this Mac.";

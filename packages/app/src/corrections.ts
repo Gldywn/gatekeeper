@@ -1,0 +1,191 @@
+import { escapeName } from "../../plugin/src/html";
+import { keyIcon } from "../../plugin/src/icons";
+import { sqlBody } from "../../plugin/src/render/queue";
+import type { Card } from "../../plugin/src/types";
+import {
+  type Change,
+  type Column,
+  key,
+  permissions,
+  type Rules,
+} from "../../server/app-only/marks";
+import { destination, failure, flyout, invoke, labels, qualified, symbol } from "./permissions";
+import type { Profile } from "./profile";
+
+const adjust =
+  '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2 5.5h2.5m5 0H18M2 14.5h8.5m5 0H18"/><circle cx="7" cy="5.5" r="2.5"/><circle cx="13" cy="14.5" r="2.5"/></svg>';
+type Edit = Change & Column;
+const data = ["personal_data", "client_data"] as const;
+type Receipt = Edit & { prior: boolean };
+type State = { changes: Receipt[]; revision: string | null; busy: boolean; refresh?: () => void };
+const edits = new Map<string, State>();
+
+export function forgetClosed(references: Set<string>) {
+  for (const reference of edits.keys()) if (!references.has(reference)) edits.delete(reference);
+}
+
+export function undoValue(stack: Receipt[], edit: Receipt) {
+  const same = stack.filter((c) => key(c, c.property) === key(edit, edit.property));
+  const remaining = same.filter((c) => c !== edit);
+  return remaining.at(-1)?.value ?? same[0].prior;
+}
+
+export function corrections(
+  legend: HTMLElement,
+  card: Card,
+  profile: Profile,
+  columns: Column[],
+  reference: string,
+) {
+  const state: State = edits.get(reference) ?? { changes: [], busy: false, revision: null };
+  edits.set(reference, state);
+  const counts = new Map<string, number>();
+  for (const c of columns) {
+    const name = c.column.toLowerCase();
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const nameOf = (c: Column) =>
+    counts.get(c.column.toLowerCase()) === 1
+      ? `<code>${escapeName(c.column)}</code>`
+      : qualified(c);
+  legend.insertAdjacentHTML(
+    "beforeend",
+    `<span class="feedback inline"><button class="correct" aria-label="Adjust column marks">${adjust}Adjust</button></span><span class="receipts" aria-live="polite"></span>${failure}`,
+  );
+  const button = legend.querySelector<HTMLButtonElement>(".correct")!;
+  const receipts = legend.querySelector<HTMLElement>(".receipts")!;
+  const error = legend.querySelector<HTMLElement>(".failure")!;
+  const menu = flyout(
+    button,
+    "Column permissions",
+    `<div class="memory-title">${keyIcon}Column permissions</div><p>Changes take effect immediately.</p><div class="choices"></div>`,
+  );
+  const choices = menu.querySelector<HTMLElement>(".choices")!;
+  // SQL colouring uses names only. Never transfer an edit to a namesake in a join.
+  function highlight() {
+    const marks = {
+      ...card.schema,
+      tables: card.schema?.tables ?? [],
+      complete: card.schema?.complete ?? false,
+      pii: new Set(card.schema?.pii),
+      client: new Set(card.schema?.client),
+    };
+    for (const c of state.changes) {
+      if (counts.get(c.column.toLowerCase()) !== 1) continue;
+      const group = c.property === "personal_data" ? marks.pii : marks.client;
+      if (c.value) group.add(c.column);
+      else
+        for (const name of group)
+          if (name.toLowerCase() === c.column.toLowerCase()) group.delete(name);
+    }
+    const code = legend.closest(".card")!.querySelector<HTMLElement>(".sql-body")!;
+    code.innerHTML = sqlBody(card.sql, false, "postgresql", {
+      ...marks,
+      pii: [...marks.pii],
+      client: [...marks.client],
+    });
+  }
+  function render() {
+    button.disabled = state.busy;
+    receipts.innerHTML = state.changes
+      .map((c) => {
+        const name = nameOf(c);
+        return `<span class="receipt"><span>${symbol(c)}${name}<span>${labels[c.property]} turned ${c.value ? "on" : "off"}</span></span><button aria-label="Undo change to ${labels[c.property]} for ${escapeName(c.column)}" ${state.busy ? "disabled" : ""}>Undo</button></span>`;
+      })
+      .join("");
+    receipts.querySelectorAll("button").forEach((undo, i) => {
+      undo.onclick = () => void save(state.changes[i], true);
+    });
+    highlight();
+  }
+  async function save(change: Receipt, undo = false) {
+    if (state.busy) return;
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    error.hidden = true;
+    state.busy = true;
+    button.disabled = true;
+    const value = undo ? undoValue(state.changes, change) : change.value;
+    try {
+      const last = [...state.changes]
+        .reverse()
+        .find((c) => key(c, c.property) === key(change, change.property));
+      if (!undo || last?.value !== value) {
+        const result = await invoke<Rules>({
+          kind: "correct",
+          reference,
+          ...destination(profile),
+          revision: state.revision,
+          changes: [
+            {
+              schema: change.schema,
+              table: change.table,
+              column: change.column,
+              property: change.property,
+              value,
+            },
+          ],
+        });
+        state.revision = result.revision;
+      }
+      if (undo) state.changes = state.changes.filter((c) => c !== change);
+      else state.changes.push(change);
+    } catch {
+      error.hidden = false;
+    } finally {
+      state.busy = false;
+      state.refresh?.();
+      if (button.isConnected)
+        (undo
+          ? button
+          : (receipts.querySelector<HTMLButtonElement>(".receipt:last-child button") ?? button)
+        ).focus({ preventScroll: true });
+    }
+  }
+  state.refresh = render;
+  if (state.changes.length || state.busy) render();
+  menu.addEventListener("beforetoggle", (event) => {
+    if ((event as ToggleEvent).newState !== "open") return;
+    choices.replaceChildren();
+    void invoke<Rules>({ kind: "rules", ...destination(profile) })
+      .then((rules) => {
+        if (!menu.matches(":popover-open")) return;
+        if (state.changes.length && state.revision !== rules.revision) {
+          state.changes = [];
+          render();
+        }
+        state.revision = rules.revision;
+        const read = permissions(rules.marks);
+        const options: Receipt[] = [];
+        choices.innerHTML = columns
+          .map((c) => {
+            const actions = data
+              .map((property) => {
+                const value = !read(c, property);
+                const original = state.changes.find(
+                  (edit) => key(edit, edit.property) === key(c, property),
+                );
+                const change = { ...c, property, value, prior: original?.prior ?? !value };
+                options.push(change);
+                const label = (value ? "Contains " : "Not ") + labels[property].toLowerCase();
+                return `<button aria-label="${label} (${escapeName(c.column)})">${symbol(change)}${label}</button>`;
+              })
+              .join("");
+            return `<div class="feedback-target">${qualified(c)}${actions}</div>`;
+          })
+          .join("");
+        choices.querySelectorAll("button").forEach((choice, i) => {
+          choice.onclick = () => void save(options[i]);
+        });
+        choices.querySelector("button")?.focus({ preventScroll: true });
+      })
+      .catch(() => {
+        choices.textContent = "Unavailable";
+      });
+  });
+  return {
+    busy: () => state.busy,
+    release: () => {
+      state.refresh = undefined;
+    },
+  };
+}

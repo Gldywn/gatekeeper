@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../server/app-only/marks";
+import { undoValue } from "./corrections";
 import { tabs } from "./models";
 import { batch, countTables, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
@@ -75,4 +76,26 @@ it("adds confirmed marks to recorded sensitivity and separates unresolved reads"
   expect(sensitivity({}, check)).toEqual({ pii: true, client: true, value: false });
   expect(permissionFinding({ unresolved: true, hits: [] })).toContain("Review required.");
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
+});
+it("keeps the direction and original setting for each receipt", () => {
+  const off = { ...phone, property: "personal_data" as const, value: false, prior: true };
+  const on = { ...phone, property: "client_data" as const, value: true, prior: false };
+  expect(undoValue([off, on], off)).toBe(true);
+  expect(undoValue([off, on], on)).toBe(false);
+  const backOn = { ...off, value: true };
+  expect(undoValue([off, backOn], off)).toBe(true);
+  expect(undoValue([backOn], backOn)).toBe(true);
+  const item = {
+    id: "one",
+    profileId: "sandbox",
+    destinationRevision: "now",
+    revision: null,
+  };
+  const html = batch({ ...item, remember: true, changes: [off] });
+  expect(html).toContain("#ff646d");
+  expect(html).toContain("You approved 3 reads held because");
+  expect(html).toContain("More rejection options");
+  const ask = batch({ ...item, remember: true, changes: [{ ...on, property: "always_ask" }] });
+  expect(ask).toContain("#6de5a4");
+  expect(ask).toContain("You rejected 3 reads");
 });

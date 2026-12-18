@@ -10,9 +10,8 @@ export type Proposal = {
   profileId: string;
   destinationRevision: string;
   revision: string | null;
-  changes: Change[];
 } & (
-  | { remember?: false; reason: string; agent: string; harness: string }
+  | { remember?: false; changes: Change[]; reason: string; agent: string; harness: string }
   | { remember: true; changes: [Change & Column] }
 );
 

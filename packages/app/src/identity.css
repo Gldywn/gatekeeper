@@ -157,7 +157,7 @@
 .flow.tables .panel-head {
   height: 106px;
 }
-.flow.catalog .panel-head:has(small .destination),
+.flow.columns .panel-head:has(small .destination),
 .detail.preferences > .settings-card:not(.results-card) > .panel-head:has(.destination) {
   height: 78px;
 }
@@ -196,43 +196,43 @@
     font-size: 14px;
   }
 }
-.panel-head:has(small .destination) .panel-title small .destination {
+:is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .destination {
   padding: 5px 11px 5px 8px;
   gap: 7px;
   border-radius: 10px;
   background: #1a1b20dc;
   box-shadow: inset 0 0 0 1px #ffffff18;
 }
-.panel-head:has(small .destination) .panel-title small .mini-cell {
+:is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .mini-cell {
   width: 21px;
   height: 24px;
   padding: 0;
   font-size: 11px;
 }
-.panel-head:has(small .destination) .panel-title small .mini-cell svg {
+:is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .mini-cell svg {
   width: 100%;
   left: 0;
 }
-.panel-head:has(small .destination) .panel-title small .name-text {
+:is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .name-text {
   display: flex;
   align-items: center;
   gap: 14px;
 }
-.panel-head:has(small .destination) .relief {
+:is(.columns, .preferences) .panel-head:has(small .destination) .relief {
   transform: translate(-114px, -8px);
   opacity: 0.55;
 }
-.panel-head:has(small .destination) .panel-title > code {
+:is(.columns, .preferences) .panel-head:has(small .destination) .panel-title > code {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 600px) {
-  .panel-head:has(small .destination) .relief {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .relief {
     transform: translateY(-13px);
     opacity: 0.4;
   }
-  .flow.catalog .panel-head:has(small .destination),
+  .flow.columns .panel-head:has(small .destination),
   .detail.preferences > .settings-card:not(.results-card) > .panel-head:has(small .destination) {
     height: 68px;
     column-gap: 6px;
@@ -240,38 +240,38 @@
   .detail.preferences > .settings-card:not(.results-card) > .panel-head:has(small .destination) {
     column-gap: 10px;
   }
-  .flow.catalog .panel-head:has(small .destination) {
+  .flow.columns .panel-head:has(small .destination) {
     grid-template-columns: auto 26px minmax(0, 1fr) auto auto;
     padding-inline: 13px 17px;
   }
-  .panel-head:has(.panel-title small .destination) .toolmark {
+  .columns .panel-head:has(.panel-title small .destination) .toolmark {
     width: 26px;
     height: 26px;
     border-radius: 8px;
   }
-  .panel-head:has(.panel-title small .destination) .toolmark svg {
+  .columns .panel-head:has(.panel-title small .destination) .toolmark svg {
     width: 16px;
     height: 16px;
   }
-  .panel-head:has(small .destination) .panel-title small .destination {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .destination {
     padding: 5px 8px;
     gap: 5px;
   }
-  .panel-head:has(small .destination) .panel-title small .mini-cell {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .mini-cell {
     width: 18px;
     height: 20px;
     font-size: 10px;
   }
-  .panel-head:has(small .destination) .panel-title small .name-text b {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .name-text b {
     font-size: 12px;
   }
-  .panel-head:has(small .destination) .panel-title small .name-text {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .panel-title small .name-text {
     gap: 9px;
   }
-  .panel-head:has(small .destination) .technical {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .technical {
     gap: 4px;
   }
-  .panel-head:has(small .destination) .panel-title > code {
+  :is(.columns, .preferences) .panel-head:has(small .destination) .panel-title > code {
     font-size: 14.5px;
   }
 }
@@ -297,4 +297,24 @@
   .suggestions .proposal :is(.target, .why, .review-link) {
     margin-left: 42px;
   }
+}
+.catalog:is(.memories, .proposal-detail) .panel-head {
+  height: 106px;
+  grid-template-columns: auto 32px minmax(0, 1fr) auto;
+  grid-template-rows: 32px 31px;
+  row-gap: 9px;
+}
+.catalog:is(.memories, .proposal-detail) .panel-title small {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  margin: 0;
+  max-width: none;
+}
+.catalog:is(.memories, .proposal-detail) .mini-cell svg {
+  width: 26px;
+  left: 3px;
+}
+.catalog:is(.memories, .proposal-detail) .panel-head .close {
+  grid-column: 4;
+  grid-row: 1;
 }
