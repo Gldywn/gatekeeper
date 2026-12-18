@@ -59,6 +59,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "saveModel"
                 | "testModel"
                 | "autoMode"
+                | "permissions"
                 | "releaseNotes"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
@@ -117,6 +118,9 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 _ => Err(()),
             };
         }
+    }
+    if body["action"] == "permissions" {
+        return Host::permissions(&host, &body["input"]);
     }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {

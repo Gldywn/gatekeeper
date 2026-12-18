@@ -33,6 +33,9 @@ pub fn probe() -> Result<(), ()> {
     };
     let value = match structure {
         serde_json::Value::String(ref mode) if mode == "opening" => role.into(),
+        serde_json::Value::String(ref mode) if mode == "permissions" => {
+            structure::tables(&mut client)?
+        }
         // A catalog query can time out on a healthy connection. Keep that
         // distinct from a login rejection (null) and a failed connection (exit).
         serde_json::Value::Bool(include) => {

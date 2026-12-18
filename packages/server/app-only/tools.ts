@@ -11,6 +11,7 @@ import { cancel, getForSession, settleQueue } from "../src/store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "../src/store/sessions.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
+import { proposalFields, proposePermissions } from "./permissions.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
 
 export const instructions =
@@ -270,6 +271,16 @@ export function registerTools(
     if (id && ctx.db.open) forget(ctx, id);
     return fail("Database unavailable.");
   }
+  server.registerTool(
+    "propose_targeted_permissions",
+    {
+      description:
+        "Propose up to 50 table or column settings on a database you can access. Use exact names. The user must accept the changes in Pending changes.",
+      inputSchema: z.object({ target, ...proposalFields }).strict(),
+    },
+    ({ target, reason, changes }) =>
+      call(() => proposePermissions(ctx, registrationId, target, reason, changes)),
+  );
   server.registerTool(
     "get_targeted_connection_info",
     {

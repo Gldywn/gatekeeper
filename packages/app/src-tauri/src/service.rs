@@ -3,6 +3,7 @@ mod automatic;
 mod editor;
 mod lifecycle;
 mod models;
+mod permissions;
 mod process;
 mod review;
 

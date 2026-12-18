@@ -45,6 +45,13 @@ export function migrateTargets({ db }: StoreContext) {
     UNIQUE(installation_id, registration_id, profile_id, destination_revision)
   );
   CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
+  CREATE TABLE IF NOT EXISTS permissions (
+    scope TEXT PRIMARY KEY, revision TEXT NOT NULL, marks TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS permission_proposals (
+    id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
+    reason TEXT NOT NULL, changes TEXT NOT NULL
+  );
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
     name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
@@ -139,6 +146,7 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
     );
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
   ctx.db.exec("DELETE FROM auto_modes WHERE scope NOT IN (SELECT scope FROM profiles)");
+  ctx.db.exec("DELETE FROM permissions WHERE scope NOT IN (SELECT scope FROM profiles)");
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
     (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
   invalidate(ctx, "reconcile");

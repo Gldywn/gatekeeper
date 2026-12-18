@@ -149,6 +149,7 @@ async function checkTools(client: Client) {
     poll,
     read,
     cancel,
+    "propose_targeted_permissions",
     "get_targeted_connection_info",
     "get_targeted_schema",
   ]);
@@ -458,6 +459,76 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("only lets the owner apply the reviewed batch on its granted destination", async () => {
+    const dir = root();
+    const app = await labeled(dir);
+    const target = { profileId: "a", destinationRevision: "1" };
+    const invoke = (input: object) => app.send({ command: "permissions", input });
+    const list = () => invoke({ kind: "pending" });
+    const get = () => invoke({ kind: "get", ...target });
+    const name = "propose_targeted_permissions";
+    const table = { schema: "public", table: "contacts", property: "always_ask", value: true };
+    const changes = [table, { ...table, property: "personal_data", column: "email" }];
+    const args = { target: billing.name, reason: "<message>", changes };
+    const send = (extra: object = {}) =>
+      app.client.callTool({ name, arguments: { ...args, ...extra } });
+    expect((await send()).isError).toBe(true);
+    expect(await app.grants()).toEqual([]);
+    await call(app.client, propose, proposal);
+    expect((await send()).isError).toBe(true);
+    await app.answer("allow");
+    for (const invalid of [
+      { reason: "x".repeat(501) },
+      { changes: Array(51).fill(table) },
+      { changes: [table, table] },
+      { changes: [table, { ...table, column: "x" }] },
+      { agent: "me" },
+    ])
+      expect((await send(invalid)).isError).toBe(true);
+    expect(await call(app.client, name, args)).toEqual({ ok: true });
+    const [item] = await list();
+    expect(item).toMatchObject({
+      ...target,
+      registrationId: app.registrationId,
+      changes,
+      reason: args.reason,
+    });
+    expect(await get()).toEqual({ revision: null, marks: [] });
+    const accept = { kind: "accept", ...target, id: item.id, revision: null };
+    expect(await invoke({ ...accept, destinationRevision: "2" })).toBeNull();
+    expect(await invoke({ ...accept, revision: randomUUID() })).toBeNull();
+    expect((await invoke(accept)).marks).toEqual(changes);
+    expect(await list()).toEqual([]);
+    expect(await invoke(accept)).toBeNull();
+    const clear = { ...table, column: "email", value: false };
+    const save = { kind: "save", ...target, revision: (await get()).revision, changes: [clear] };
+    const updated = await invoke(save);
+    expect(updated.marks).toEqual([...changes, clear]);
+    expect(await invoke(save)).toBeNull();
+    await call(app.client, name, { ...args, changes: [{ ...clear, value: true }] });
+    const reject = { kind: "reject", ...target, id: (await list())[0].id };
+    expect(await invoke(reject)).toEqual({});
+    expect(await get()).toEqual(updated);
+    await call(app.client, name, { ...args, changes: [{ ...table, value: false }] });
+    await app.answer("withdraw");
+    expect(await list()).toEqual([]);
+    await app.close();
+    const again = await start(dir, undefined, [{ ...billing, name: "Renamed" }, warehouse]);
+    expect(await again.send({ command: "permissions", input: { kind: "get", ...target } })).toEqual(
+      updated,
+    );
+    await again.send({
+      command: "setProfiles",
+      profiles: [{ ...billing, destinationRevision: "2" }],
+    });
+    expect(
+      await again.send({
+        command: "permissions",
+        input: { kind: "get", ...target, destinationRevision: "2" },
+      }),
+    ).toEqual({ revision: null, marks: [] });
+  });
 
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
     const app = await labeled();
