@@ -82,7 +82,7 @@ struct Card {
     deadline: u64,
     bound: Value,
     view: Value,
-    relations: Option<Value>,
+    inspection: Value,
     result: Option<Receiver<Value>>,
     stop: Option<Receiver<Value>>,
 }
@@ -120,6 +120,9 @@ impl Card {
             self.view["routineHold"] =
                 json!(result["finding"].as_str().unwrap_or("Review required."));
         }
+        if result["kind"] == "permissions" && self.inspection["refresh"] != true {
+            self.view["permissions"] = result["permissions"].clone();
+        }
         Ok(())
     }
 }
@@ -142,7 +145,7 @@ impl Reviews {
                 deadline: u64::MAX,
                 bound: Value::Null,
                 view: Value::Null,
-                relations: None,
+                inspection: json!({}),
                 result: Some(mpsc::channel().1),
                 stop: None,
             },
@@ -166,9 +169,28 @@ impl Reviews {
     fn collect_checks(&mut self) {
         while let Some(i) = self.checks.iter().position(|(_, job)| job.is_finished()) {
             let (reference, job) = self.checks.swap_remove(i);
-            let data = job.join().ok().and_then(Result::ok);
-            if let Some(card) = self.cards.get_mut(&reference) {
-                card.view["facts"] = data.unwrap_or(Value::Null);
+            let data = job.join().ok().and_then(Result::ok).unwrap_or(Value::Null);
+            if let Some(card) = self.cards.get_mut(&reference)
+                && card.inspection["refresh"] != true
+            {
+                card.view["facts"] = data["facts"].clone();
+                if card.view.get("permissions").is_none() {
+                    card.view["permissions"] = data
+                        .get("permissions")
+                        .cloned()
+                        .unwrap_or(json!({"unresolved":true,"hits":[]}));
+                }
+            }
+        }
+    }
+
+    pub(super) fn refresh_permissions(&mut self, id: Uuid, marks: &Value) {
+        for card in self.cards.values_mut().filter(|c| c.profile == id) {
+            card.inspection["marks"] = marks.clone();
+            card.inspection["refresh"] = json!(true);
+            if let Some(view) = card.view.as_object_mut() {
+                view.remove("facts");
+                view.remove("permissions");
             }
         }
     }
@@ -460,6 +482,7 @@ impl Host {
                 .filter(|v| v.is_array())
                 .cloned()
                 .unwrap_or(json!(false));
+            job["permissionCheck"] = json!({"plan":card.inspection["plan"],"marks":reply["marks"]});
         }
         let weak = self.reviews.host.clone();
         let bound = card.bound.clone();
@@ -673,7 +696,7 @@ impl Host {
                 .values()
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
-            let mut view = json!({
+            let view = json!({
                 "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
                 "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
@@ -682,14 +705,6 @@ impl Host {
                     "project":agent.name(), "harness":agent.client, "harnessVersion":null,
                 }
             });
-            let relations = reply["relations"]
-                .as_array()
-                .filter(|r| !r.is_empty())
-                .map(|r| json!(r));
-            let no_probe = relations.is_none();
-            if no_probe {
-                view["facts"] = Value::Null;
-            }
             let model = model.filter(|_| reply["planned"] == true);
             self.reviews.cards.insert(
                 reference,
@@ -707,7 +722,7 @@ impl Host {
                     deadline,
                     bound,
                     view,
-                    relations,
+                    inspection: json!({"relations":reply["relations"],"plan":reply["permissionPlan"],"marks":reply["marks"]}),
                     result: None,
                     stop: None,
                 },
@@ -724,7 +739,7 @@ impl Host {
             if card.result.is_some() || !self.access.ready().any(|id| id == card.profile) {
                 continue;
             }
-            if let Some(relations) = card.relations.take() {
+            if card.view.get("facts").is_none() && !checks.iter().any(|(id, _)| *id == reference) {
                 let Some(conn) =
                     self.access
                         .connection(&self.profiles, card.profile, card.revision)
@@ -732,6 +747,8 @@ impl Host {
                     continue;
                 };
                 let probes = self.probes.clone();
+                card.inspection["refresh"] = json!(false);
+                let relations = card.inspection.clone();
                 checks.push((
                     reference,
                     std::thread::spawn(move || probes.probe(conn, relations)),
@@ -805,7 +822,7 @@ fn facts_arriving_during_a_reservation_survive_a_routine_hold() {
     card.view = json!({"decision":{"concerns":[]},"automatic":true});
     reviews.checks.push((
         reference,
-        std::thread::spawn(|| Ok(json!([{"columns":["email"]}]))),
+        std::thread::spawn(|| Ok(json!({"facts":[{"columns":["email"]}]}))),
     ));
     crate::opening::tests::wait(|| reviews.checks[0].1.is_finished());
     reviews.collect_checks();

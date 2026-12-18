@@ -564,10 +564,20 @@ session. It never plans the proposed SQL to obtain that evidence. An
 unverified direct call or a model concern requires human approval. Views,
 row security policies and foreign tables can conceal calls. Built-in
 functions can interpret masked arguments as SQL or relation names. Neither
-check follows these indirect calls. Both modes return at most 10,000 rows
+check follows these indirect calls. A read hidden in a literal argument can
+also escape Always ask or a data mark. For direct references the driver
+checks names in the same session before automatic dispatch. An unresolved
+reference or a matching permission requires human review. The service
+rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
+
+The private service database stores permission settings and pending proposals,
+including the agent's reason. The app reads table and column names for the
+person even with Schema access off. It sends neither that catalog nor the
+settings to agents through the proposal tool. Only the focused local view
+can accept a batch. Withdrawing the grant removes its pending proposals.
 
 The app stores the model key in its Keychain vault. Saving the first key
 does not activate the model. Only selecting the model lets the private

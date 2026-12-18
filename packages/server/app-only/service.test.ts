@@ -687,12 +687,24 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(app.client);
     expect(await act(await check())).toBeNull();
     status = 200;
-    for (const change of ["disable", "model", "policy", "grant"]) {
+    for (const change of ["disable", "model", "policy", "permissions", "grant"]) {
       await app.send(mode);
       await submit(app.client);
       const action = await check();
       const { bound } = await act(action);
       if (change === "grant") await app.answer("withdraw", action.generation);
+      else if (change === "permissions")
+        expect(
+          await app.send({
+            command: "permissions",
+            input: {
+              kind: "save",
+              ...target,
+              revision: null,
+              changes: [{ schema: "lab", table: "orders", property: "always_ask", value: true }],
+            },
+          }),
+        ).toHaveProperty("revision");
       else if (change === "policy")
         app.ctx.db
           .prepare(

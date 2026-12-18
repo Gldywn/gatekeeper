@@ -12,6 +12,7 @@ import {
 import { claimNext, submit } from "../src/store/requests.js";
 import { type GatekeeperRequest, StoreError } from "../src/store/types.js";
 import type { ModelReviews } from "./models.js";
+import { postgresPermissions } from "./postgres-input.js";
 
 type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };
@@ -354,6 +355,7 @@ export function claim(
   }
   const row = {
     requestId: request.id,
+    permissionPlan: postgresPermissions(request.sql),
     automatic,
     relations,
     leaseId: request.leaseId,

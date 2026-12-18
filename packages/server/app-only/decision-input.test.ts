@@ -1,7 +1,7 @@
 import { beforeAll, expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { fits } from "./decision-input.js";
-import { postgresInput, postgresRoutines } from "./postgres-input.js";
+import { postgresInput, postgresPermissions, postgresRoutines } from "./postgres-input.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
@@ -76,6 +76,32 @@ it("collects direct dependencies without interpreting values or guessing unknown
       { kind: "relation", schema: "lab", name: "orders" },
     ]),
   );
+});
+
+it("keeps qualified and unqualified references in every clause and flags extra scopes", () => {
+  expect(
+    postgresPermissions(
+      "SELECT a.* FROM lab.t a JOIN other b ON b.id=a.id WHERE phone IS NOT NULL GROUP BY a.id ORDER BY b.cost",
+    ),
+  ).toEqual({
+    sources: [
+      { name: "t", schema: "lab", alias: "a" },
+      { name: "other", alias: "b" },
+    ],
+    fields: expect.arrayContaining([
+      { qualifier: "a" },
+      { qualifier: "b", name: "id" },
+      { name: "phone" },
+      { name: "cost", qualifier: "b" },
+    ]),
+    unresolved: false,
+  });
+  expect(postgresPermissions("SELECT * FROM t JOIN u USING(id)")?.fields).toContainEqual({
+    name: "id",
+    using: true,
+  });
+  expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);
+  expect(postgresPermissions("SELECT * FROM t a(x)")?.unresolved).toBe(true);
 });
 
 it("checks each complete model input in the adapter's own units", () => {

@@ -1,0 +1,59 @@
+-- Resolve the original search path without planning the proposed statement.
+WITH RECURSIVE sources AS (
+  SELECT q.*, r.oid, r.nspname, coalesce(q.alias,q.name) AS label
+  FROM jsonb_to_recordset($1::jsonb->'sources') q(name text, schema text, alias text)
+  LEFT JOIN LATERAL (
+    SELECT c.oid, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    LEFT JOIN jsonb_array_elements_text($1::jsonb->'path') WITH ORDINALITY p(name,pos)
+      ON p.name=n.nspname::text
+    WHERE c.relname::text=q.name AND (q.schema=n.nspname::text OR q.schema IS NULL AND p.pos IS NOT NULL)
+    ORDER BY p.pos LIMIT 1
+  ) r ON true
+), fields AS (
+  SELECT f.*, row_number() OVER () AS id
+  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" boolean)
+), matches AS (
+  SELECT f.id,s.oid,a.attname::text AS col
+  FROM fields f JOIN sources s ON (f.qualifier IS NULL OR f.qualifier=s.label)
+    AND (f.schema IS NULL OR (s.alias IS NULL AND f.schema=s.nspname::text))
+  JOIN pg_attribute a ON a.attrelid=s.oid AND a.attnum>0 AND NOT a.attisdropped
+    AND (f.name IS NULL OR f.name=a.attname::text)
+), direct AS (
+  -- A count or constant projection may refer to a table without naming a column.
+  SELECT DISTINCT s.oid, m.col FROM sources s LEFT JOIN matches m ON m.oid=s.oid
+), touched(oid,col,direction) AS (
+  SELECT oid,col,0 FROM direct
+  UNION
+  SELECT link.oid, link.col, link.direction FROM touched t
+  CROSS JOIN LATERAL (
+    -- Follow inheritance in either direction without walking into siblings.
+    SELECT i.inhrelid AS oid, t.col, 1 AS direction FROM pg_inherits i
+      WHERE i.inhparent=t.oid AND t.direction>=0
+    UNION ALL
+    SELECT i.inhparent,t.col,-1 FROM pg_inherits i WHERE i.inhrelid=t.oid AND t.direction<=0
+    UNION ALL
+    -- PostgreSQL records view dependencies for the whole definition. Include
+    -- its predicates even when only one output column was requested.
+    SELECT d.refobjid,a.attname::text,0 FROM pg_rewrite w
+    JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid
+      AND d.refclassid='pg_class'::regclass AND d.refobjid<>w.ev_class
+    LEFT JOIN pg_attribute a ON a.attrelid=d.refobjid AND a.attnum=d.refobjsubid AND NOT a.attisdropped
+    WHERE w.ev_class=t.oid AND w.ev_type='1'
+  ) link
+), targets AS (
+  SELECT DISTINCT n.nspname AS schema,c.relname AS "table",t.col AS "column"
+  FROM touched t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
+  LIMIT 32769
+)
+SELECT json_build_object(
+  'unresolved', EXISTS (SELECT FROM sources WHERE oid IS NULL)
+    -- Some system views have no recorded dependencies on pinned objects.
+    OR EXISTS (SELECT FROM touched t JOIN pg_class c ON c.oid=t.oid WHERE c.relkind='v'
+      AND NOT EXISTS (SELECT FROM pg_rewrite w JOIN pg_depend d ON d.objid=w.oid
+        AND d.classid='pg_rewrite'::regclass AND d.refclassid='pg_class'::regclass
+        WHERE w.ev_class=c.oid AND w.ev_type='1' AND d.refobjid<>c.oid))
+    OR EXISTS (SELECT FROM fields f LEFT JOIN matches m ON f.id=m.id
+      GROUP BY f.id,f.name,f."using" HAVING count(m.oid)=0 OR
+      (f.name IS NOT NULL AND NOT coalesce(f."using",false) AND count(m.oid)<>1)),
+  'targets',coalesce((SELECT json_agg(t) FROM targets t),'[]'::json)
+)

@@ -40,8 +40,7 @@ I/O and casts added between built-in types. A missing routine, a possible
 user overload, unknown call syntax or a failed check requires manual review.
 An unrelated overload of the same name can cause a hold. So can an
 expression such as `BETWEEN` when the raw grammar does not identify the
-underlying operators. Unknown columns and tables can still reach PostgreSQL
-and fail there. The model assesses the risks it can see in the rewritten SQL.
+underlying operators. The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
 
 Before dispatch the app checks the original SQL, lease, grant, destination
@@ -49,6 +48,36 @@ revision, model and policy again. Both approval paths use the same execution
 controls below. The database receives the original SQL once. PostgreSQL reports a refused
 write like any other failed statement. Both modes return up to 10,000 rows
 and 8 MiB, with `truncated` set when the app cuts the result.
+
+## Permissions
+
+Each saved destination has independent settings. A table setting covers
+future columns too. A column can override each setting separately. For
+example, if a table has Always ask and Personal data, clearing Always ask
+on one column still leaves Personal data on. Either data mark requires
+approval in Auto mode. Clearing a mark never cancels a model finding.
+
+The app checks references throughout the statement, including filters,
+joins, grouping and sorting. The driver resolves names and expands stars
+against the catalog in the read transaction. A read such as `count(*)`
+without a column reference uses the table settings. Reading through a view
+checks dependencies of the whole definition, including filters. A partition
+read checks its ancestors and a parent read checks its descendants. This can
+hold more reads than the query plan would actually need.
+
+An unresolved reference requires review. This includes ambiguous names,
+extra query scopes, unsupported syntax and checks beyond the lookup limits
+(16 relations, 256 column references or 32,768 resolved targets). A person
+can still approve the original statement once. Rules follow exact schema,
+table and column names. Review them after renaming or replacing database
+objects. Renaming a saved connection preserves its rules. Changing its
+destination resets them.
+
+An agent with access can propose up to 50 settings at once. Pending changes
+shows the differences that remain. Save applies a person's own changes
+immediately. Accept applies the displayed batch together, provided the
+grant, destination, settings revision and named targets are still current.
+Reject discards it. Removing access drops outstanding proposals for that grant.
 
 ## What enforces it
 
@@ -99,6 +128,8 @@ SQL. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.
 interpret arguments as queries or relation names. The model sees placeholders
 for literal arguments. The catalog check verifies only direct calls. Auto mode
 can therefore run a read without seeing what these indirect calls do.
+Always ask and the two data marks cannot guarantee a pause for reads hidden
+inside those arguments.
 
 Result limits do not bound database work or protect sensitive columns.
 Each decision covers one statement. Repeated lookups can retrieve many

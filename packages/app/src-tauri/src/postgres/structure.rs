@@ -51,14 +51,11 @@ fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()>
     Ok(rows)
 }
 
-pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, ()> {
-    if !refs.is_array() {
-        return Err(());
-    }
+fn check(client: &mut Client, query: &str, input: Value) -> Result<Value, ()> {
     // Restore the exact search path (including "$user") without interpolating
     // it into SQL. Use this same backend and role for the actual statement.
     client.command("SAVEPOINT routine_check").map_err(|_| ())?;
-    let rows = catalog(client, include_str!("routines.sql"), json!({"refs":refs}))?;
+    let rows = catalog(client, query, input)?;
     if unsafe { pq::PQntuples(rows.0) } != 1 {
         return Err(());
     }
@@ -70,6 +67,65 @@ pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, 
         .command("RELEASE SAVEPOINT routine_check")
         .map_err(|_| ())?;
     Ok(check)
+}
+
+pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, ()> {
+    if !refs.is_array() {
+        return Err(());
+    }
+    check(client, include_str!("routines.sql"), json!({"refs":refs}))
+}
+
+pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, ()> {
+    use std::collections::BTreeMap;
+    let plan = &input["plan"];
+    if !plan["sources"].is_array() || !plan["fields"].is_array() {
+        return Err(());
+    }
+    let mut resolved = check(client, include_str!("references.sql"), plan.clone())?;
+    let mut unresolved = plan["unresolved"] != false || resolved["unresolved"] != false;
+    let targets = resolved["targets"].as_array_mut().ok_or(())?;
+    if targets.len() > 32768 {
+        return Err(());
+    }
+    let mut rules = BTreeMap::new();
+    for mark in input["marks"].as_array().ok_or(())? {
+        rules.insert(
+            (
+                mark["schema"].as_str().ok_or(())?,
+                mark["table"].as_str().ok_or(())?,
+                mark["column"].as_str(),
+                mark["property"].as_str().ok_or(())?,
+            ),
+            mark["value"].as_bool().ok_or(())?,
+        );
+    }
+    let mut hits = BTreeMap::new();
+    for target in targets {
+        let schema = target["schema"].as_str().ok_or(())?;
+        let table = target["table"].as_str().ok_or(())?;
+        let column = target["column"].as_str();
+        for property in ["always_ask", "personal_data", "client_data"] {
+            let explicit = rules.get(&(schema, table, column, property));
+            if explicit.or_else(|| rules.get(&(schema, table, None, property))) == Some(&true) {
+                let source = if explicit.is_some() { column } else { None };
+                if hits.len() >= 64 {
+                    unresolved = true;
+                    break;
+                }
+                hits.insert(
+                    (
+                        schema.to_owned(),
+                        table.to_owned(),
+                        source.map(str::to_owned),
+                        property,
+                    ),
+                    json!({"schema":schema,"table":table,"column":source,"property":property}),
+                );
+            }
+        }
+    }
+    Ok(json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>()}))
 }
 
 pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {

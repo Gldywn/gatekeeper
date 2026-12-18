@@ -11,6 +11,9 @@ impl Host {
     fn proposals(&mut self) -> Result<Value, ()> {
         let mut rows = self.permission_call(&json!({"kind":"pending"}))?;
         let registry = self.profiles.registry();
+        if !registry.withdrawing.is_empty() {
+            return Err(());
+        }
         for row in rows.as_array_mut().ok_or(())? {
             let agent = registry
                 .registrations
@@ -88,6 +91,12 @@ impl Host {
                 return Err(());
             }
         }
-        state.permission_call(input)
+        let registry = state.profiles.registry();
+        if !registry.revoking.is_empty() || !registry.withdrawing.is_empty() {
+            return Err(());
+        }
+        let next = state.permission_call(input)?;
+        state.reviews.refresh_permissions(profile, &next["marks"]);
+        Ok(next)
     }
 }

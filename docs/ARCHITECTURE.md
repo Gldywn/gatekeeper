@@ -74,6 +74,13 @@ with relation names bound separately. The service rechecks the grant
 and Schema access before returning structure. A destination change resets
 the settings and revokes existing grants.
 See [service control](../packages/server/app-only/SERVICE.md).
+The app-only service stores permission settings under the profile and
+destination revision. Agent proposals reference an existing grant generation.
+The host supplies the agent label and rechecks the catalog outside its
+lease lock before saving. The driver resolves references for the review
+card and repeats the check for Auto mode on the execution connection.
+Only reference names go into the catalog query. The driver matches rules
+locally. See [Permissions](APP-READS.md#permissions).
 The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
 stylesheets and keeps Tauri's nonce protection.
