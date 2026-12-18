@@ -234,6 +234,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       for (const sql of [
         `SELECT ${schema}.lower('ABC')`,
         "SELECT 2+3",
+        "SELECT 2 BETWEEN 1 AND 3",
         `SELECT 2 OPERATOR(${schema}.+) 3`,
         "SELECT total(price) OVER () FROM items",
         "SELECT total(price) FROM items",

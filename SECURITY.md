@@ -561,8 +561,10 @@ The host and service check the delegation and decision again before dispatch.
 Auto mode requires a faithful value-free rewrite, a complete in-budget
 model decision and catalog evidence for direct calls in the execution
 session. It never plans the proposed SQL to obtain that evidence. An
-unverified call or a model concern requires human approval. A view or row
-security policy can conceal a call. Both modes return at most 10,000 rows
+unverified direct call or a model concern requires human approval. Views,
+row security policies and foreign tables can conceal calls. Built-in
+functions can interpret masked arguments as SQL or relation names. Neither
+check follows these indirect calls. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
@@ -582,8 +584,9 @@ role when present. PostgreSQL enforces read-only semantics and the single
 statement limit through the extended query protocol. The driver rolls back
 and closes. The read role sets the initial privileges. SQL can change the
 active role within the login's rights. Limit the login itself, including
-its memberships and access to privileged routines. An unconfirmed execution
-is never dispatched again automatically.
+its memberships and access to privileged routines. Server-side `COPY` can
+still write a file or run a program with sufficient privileges. An
+unconfirmed execution is never dispatched again automatically.
 
 The app seals the capped result with gzip and AES-256-GCM using a random
 key in its own Keychain item and authenticates the request ID. The service stores the sealed

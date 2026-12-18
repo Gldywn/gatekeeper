@@ -38,9 +38,10 @@ objects and implementations below PostgreSQL's first normal object ID
 (16384) and rejects extension routines. It checks column types for custom
 I/O and casts added between built-in types. A missing routine, a possible
 user overload, unknown call syntax or a failed check requires manual review.
-Even an unrelated overload of the same name can cause a hold. Unknown
-columns and tables can still reach PostgreSQL and fail there. A built-in
-function can have effects of its own. The model assesses that risk.
+An unrelated overload of the same name can cause a hold. So can an
+expression such as `BETWEEN` when the raw grammar does not identify the
+underlying operators. Unknown columns and tables can still reach PostgreSQL
+and fail there. The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
 
 Before dispatch the app checks the original SQL, lease, grant, destination
@@ -87,10 +88,18 @@ Local rollback cannot undo work outside the transaction. Code called by a query
 can affect files or other sessions if privileges allow it. An extension such as
 [`dblink`](https://www.postgresql.org/docs/current/contrib-dblink-exec.html)
 can commit changes through a separate connection, even to the same database.
-A view or a row security policy can call a function that never appears in
-the submitted SQL. Neither the catalog check nor the model follows these
-indirect calls. Auto mode does not hold a read simply because it uses a view
-or a table with a row security policy.
+With sufficient privileges, server-side
+[`COPY`](https://www.postgresql.org/docs/16/sql-copy.html) can write a file
+or run a program even in a read-only transaction. Reading a
+[foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
+can run external code or contact another server.
+
+A view or a row security policy can call a function absent from the submitted
+SQL. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
+interpret arguments as queries or relation names. The model sees placeholders
+for literal arguments. The catalog check verifies only direct calls. Auto mode
+can therefore run a read without seeing what these indirect calls do.
+
 Result limits do not bound database work or protect sensitive columns.
 Each decision covers one statement. Repeated lookups can retrieve many
 records even when each lookup returns just one row.
