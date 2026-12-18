@@ -35,6 +35,7 @@ export const NO_ENCRYPTION =
 // Which list a decided request was opened from: the Queue's Recently resolved says when it was
 // resolved, the Audit Trail when it was recorded.
 export type DetailSource = "hist" | "audit";
+type Parts = (items: string[], kind?: "meta" | "dt-sub") => string;
 
 // The decided request, result first: what happened and who decided, what the query did (and
 // its rows, once opened), then what was asked, folded, as the pending card showed it.
@@ -44,14 +45,14 @@ export function detailHtml(
   databaseType: string,
   requestOpen = false,
   loadingRows = false,
-  messages?: { unknown: string; missing: string; sentCount?: number | null },
+  messages?: { unknown: string; missing: string; sentCount?: number | null; parts?: Parts },
 ): string {
   const cls = classifyQuery(item.sql, databaseType).class;
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
-        ${statusHtml(item, source, messages?.unknown)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing, messages?.sentCount)}
+        ${statusHtml(item, source, messages?.unknown, messages?.parts)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing, messages?.sentCount)}
         ${requestFoldHtml(item, requestOpen, databaseType)}
-        <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls)}</div>
+        <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls, messages?.parts)}</div>
       </div>`;
 }
 
@@ -176,7 +177,7 @@ function failed(label: string, attr: string, message: Outcome["message"]): Outco
   return { cls: "fail", icon: xCircleIcon, label, attr, message };
 }
 
-function statusHtml(item: HistItem, source: DetailSource, unknown?: string): string {
+function statusHtml(item: HistItem, source: DetailSource, unknown?: string, parts?: Parts): string {
   const o = outcome(item, unknown);
   const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(
     new Date(item.resolvedAt).toLocaleString(undefined, {
@@ -186,7 +187,7 @@ function statusHtml(item: HistItem, source: DetailSource, unknown?: string): str
       minute: "2-digit",
     }),
   )}`;
-  const sub = [o.attr, when].filter(Boolean).join(" &middot; ");
+  const sub = [o.attr, when].filter(Boolean);
   const message = o.message
     ? `<div class="dt-msg${o.message.tone ? ` ${o.message.tone}` : ""}"><span class="q">Message</span>${escapeHtml(o.message.text)}</div>`
     : "";
@@ -195,7 +196,7 @@ function statusHtml(item: HistItem, source: DetailSource, unknown?: string): str
     item.heavy && !item.autoDenied
       ? `<div class="dt-sub dt-heavy">${gaugeIcon}<span>Flagged heavy by the load check</span></div>`
       : "";
-  return `<div class="dt-status ${o.cls}"><span class="dt-st">${o.icon}${o.label}</span></div><div class="dt-sub">${sub}</div>${heavy}${o.line ? `<div class="dt-sub">${escapeHtml(o.line)}</div>` : ""}${message}`;
+  return `<div class="dt-status ${o.cls}"><span class="dt-st">${o.icon}${o.label}</span></div>${parts ? parts(sub, "dt-sub") : `<div class="dt-sub">${sub.join(" &middot; ")}</div>`}${heavy}${o.line ? `<div class="dt-sub">${escapeHtml(o.line)}</div>` : ""}${message}`;
 }
 
 const rowsHtml = (n: number) => `<b>${formatCount(n)}</b> ${n === 1 ? "row" : "rows"}`;
@@ -291,7 +292,7 @@ export function resultsDialogHtml(item: HistItem, pending: number, databaseType:
   return `<div class="detail-card results-card" role="dialog" aria-modal="true" aria-labelledby="resultsTitle"><div class="panel-head"><span class="panel-head-ico">${tableIcon}</span><span class="panel-title" id="resultsTitle">${what}</span><button class="results-queue" type="button" data-results-queue${pending ? "" : " hidden"}>Queue<span class="n">${pending}</span></button><button class="detail-close" type="button" data-results-close aria-label="Close" title="Close">${xIcon}</button></div></div>`;
 }
 
-function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): string {
+function requestHtml(item: HistItem, databaseType: string, cls: RiskClass, parts?: Parts): string {
   const harness = item.session?.harness?.trim() || null;
   const task = item.session?.sessionLabel?.trim();
   const meta = [
@@ -301,7 +302,7 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): stri
   ].filter(Boolean);
   return `<div class="pd-who">${agentBadge(harness)}<span class="pd-name">${escapeHtml(sessionDisplayName(item.session, item.id))}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>
         <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${requestTitle(item, databaseType)}</span></div>
-        <div class="meta">${meta.join(" &middot; ")}</div>
+        ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
         <div class="cs-legend" id="detail-cs"></div>
         ${sqlBlockHtml(item.sql, cls === "unknown", databaseType, null, { bodyId: "detail-sqlbody" })}

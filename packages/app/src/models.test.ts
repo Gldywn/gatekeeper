@@ -1,13 +1,30 @@
 import { expect, it } from "vitest";
 import {
   type Catalog,
+  concernText,
   disclosure,
   fields,
   library,
   type Model,
+  routineFinding,
   selectedModel,
   tabs,
 } from "./models";
+
+it("keeps the catalog hold separate from the model and escapes identifiers", () => {
+  const model = { model: "jev", name: "TypeSafe Jev" };
+  expect(concernText()).toBe("");
+  expect(concernText({ ...model, concerns: [] })).toContain("No concerns flagged");
+  expect(concernText({ ...model, concerns: null })).toContain("Unavailable");
+  expect(concernText({ ...model, concerns: null, reason: "size" })).toContain("Too long to check");
+  const finding = concernText({
+    ...model,
+    concerns: ["personal_disclosure", "organization_disclosure", "secret_disclosure"],
+  });
+  expect(finding).toContain("May identify people or companies.");
+  expect(finding).toContain("Credentials");
+  expect(routineFinding("public.<x>")).toContain("public.&lt;x&gt;");
+});
 
 const cloud: Model = {
   name: "Remote",

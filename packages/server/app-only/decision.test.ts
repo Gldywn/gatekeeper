@@ -199,8 +199,8 @@ it("isolates pending evaluations by lease and drops invalidated or expired revie
   checks.inspect("two");
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toEqual([
-      { leaseId: "one", model: jevId, name: jevAdapter.name, concerns: ["action_danger"] },
-      { leaseId: "two", model: jevId, name: jevAdapter.name, concerns: null, reason: "input" },
+      { leaseId: "one", model: jevId, name: "TypeSafe Jev", concerns: ["action_danger"] },
+      { leaseId: "two", model: jevId, name: "TypeSafe Jev", concerns: null, reason: "input" },
     ]),
   );
   expect(requests).toHaveLength(1);
@@ -217,7 +217,7 @@ it("isolates pending evaluations by lease and drops invalidated or expired revie
     expect(checks.snapshot(active)).toContainEqual({
       leaseId: "wide",
       model: jevId,
-      name: jevAdapter.name,
+      name: "TypeSafe Jev",
       concerns: null,
       reason: "size",
     }),

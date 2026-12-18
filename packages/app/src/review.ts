@@ -1,5 +1,11 @@
 import { capitalize, clock, escapeHtml } from "../../plugin/src/html";
-import { agentBadge, checkIcon, xCircleIcon } from "../../plugin/src/icons";
+import {
+  agentBadge,
+  checkIcon,
+  historyIcon,
+  terminalIcon,
+  xCircleIcon,
+} from "../../plugin/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../plugin/src/overflow-cue";
 import { detailHtml } from "../../plugin/src/render/detail";
 import {
@@ -15,8 +21,9 @@ import { recordedSensitivity } from "../../plugin/src/sql/schema";
 import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { type Entry, historyList } from "./history";
-import { concernText, type Finding } from "./models";
+import { columnSource, concernText, type Finding, routineFinding } from "./models";
 import type { Profile } from "./profile";
+import { tray, vignette } from "./queue";
 import { positional, type Result, showGrid } from "./results";
 
 const engine = "postgresql";
@@ -31,7 +38,7 @@ export type Review = Pick<
   waiting?: boolean;
   facts?: TableFacts[] | null;
   decision?: Finding | null;
-  routineHold?: boolean;
+  routineHold?: string;
   stop?: "pending" | "sent" | "error";
 };
 type Snapshot = { reviews: Review[]; ready: string[]; automatic?: string[] };
@@ -46,6 +53,9 @@ export function localReviews(
     )
     .sort((a, b) => a.createdAt - b.createdAt);
 }
+function parts(items: string[], kind: "meta" | "dt-sub" = "meta") {
+  return `<div class="${kind} parts">${items.map((s, i) => (i === 0 && kind === "meta" ? `<code>${s}</code>` : `<span>${s}</span>`)).join("")}</div>`;
+}
 export function reviewCard(card: Card) {
   return renderCard(
     card,
@@ -58,6 +68,7 @@ export function reviewCard(card: Card) {
       note: SCROLL_NOTE,
     },
     false,
+    parts,
   );
 }
 export function nextWaiting(rows: Review[], current: Review, selected: string) {
@@ -131,6 +142,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     release = undefined;
     queue.replaceChildren();
     detail.replaceChildren();
+    if (!pane.contains(back)) {
+      pane.prepend(close, back);
+      panel.querySelector(".request-title")?.remove();
+    }
     pane.scrollTop = 0;
   }
   function exit() {
@@ -175,9 +190,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       badge.querySelector(".n")!.textContent = String(pending);
     }
     const key = JSON.stringify([
-      rows.map((r) => [r.reference, r.startedAt]),
+      rows.map((r) => [r.reference, r.startedAt, r.waiting]),
       history.map((h) => h.id),
       trail.unavailable(),
+      trail.empty(),
       selected,
     ]);
     if (previous !== key) {
@@ -191,9 +207,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       list.innerHTML =
         open || recent
           ? groupHeadHtml("Pending approval", pending, pending > 0) +
-            (open || emptyListHtml("pending", profile.name)) +
+            (open || emptyListHtml("pending", profile.name, vignette)) +
             (recent ? groupHeadHtml("Recently resolved", 0) + recent : "")
-          : emptyListHtml("queue", profile.name);
+          : emptyListHtml("queue", profile.name, vignette);
       for (const row of rows) {
         if (row.waiting)
           list
@@ -220,17 +236,22 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         ])
       : (item?.id ?? "");
     empty.hidden = !!next;
+    const noDecisions = !audit.hidden && trail.empty();
+    find(".inbox-panes").classList.toggle("no-decisions", noDecisions);
     if (!next) {
       const agents = panel.querySelectorAll(".agent-chip").length;
       const waiting =
-        !audit.hidden || pending || agents
+        !audit.hidden || pending
           ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
               connection: profile.name,
               agents,
-              active: !!panel.querySelector(".agent-chip.active"),
-              auditEmpty: false,
+              active: false,
+              auditEmpty: noDecisions,
+              illustration: vignette(audit.hidden ? tray : historyIcon),
             })
-          : initial;
+          : agents
+            ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
+            : initial;
       if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
       empty.classList.toggle(
         "awaiting",
@@ -308,12 +329,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card)}`;
-    const note = queue.querySelector<HTMLElement>(".cs-auto");
-    if (note) {
-      if (row.routineHold)
-        note.textContent = "PostgreSQL couldn’t confirm that all functions are built in.";
-      else note.innerHTML = concernText(row.decision);
-    }
+    const note = find(".cs-auto");
+    const legend = find(".cs-legend");
+    if (legend.childElementCount) legend.insertAdjacentHTML("afterbegin", columnSource);
+    note.innerHTML = concernText(row.decision);
+    legend.before(note);
+    if (row.routineHold) note.insertAdjacentHTML("beforebegin", routineFinding(row.routineHold));
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");
@@ -420,7 +441,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       unknown: "Check the database before trying again.",
       missing: "These rows are not available.",
       sentCount: entry.sentCount,
+      parts,
     });
+    const title = document.createElement("h2");
+    title.className = "request-title";
+    const intent = find(".rq-intent");
+    title.append(...intent.childNodes, close);
+    intent.remove();
+    detail.querySelector(".rq-body .intent")?.remove();
+    pane.before(back, title);
     const toggle = find("[data-request-toggle]");
     toggle.onclick = () => {
       const block = find("#detail-rq");

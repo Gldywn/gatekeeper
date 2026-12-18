@@ -27,7 +27,12 @@ export type Catalog = {
     needsUpdate: boolean;
   };
 };
-export type Finding = { model: string; name: string; concerns: Concern[] | null };
+export type Finding = {
+  model: string;
+  name: string;
+  concerns: Concern[] | null;
+  reason?: string | null;
+};
 const labels: Record<Concern, string> = {
   personal_disclosure: "Personal data",
   organization_disclosure: "Client data",
@@ -37,11 +42,30 @@ const labels: Record<Concern, string> = {
 };
 
 export function concernText(finding?: Finding | null) {
-  if (!finding || finding.concerns?.length === 0) return "";
-  const text = finding.concerns
-    ? finding.concerns.map((id) => labels[id]).join(", ")
-    : "Evaluation unavailable.";
-  return `<b>${escapeName(finding.name)}</b> ${text}`;
+  if (!finding) return "";
+  const { concerns, reason } = finding;
+  const both =
+    concerns?.includes("personal_disclosure") && concerns.includes("organization_disclosure");
+  const text = !concerns
+    ? reason === "size"
+      ? "Too long to check"
+      : "Unavailable"
+    : !concerns.length
+      ? "No concerns flagged"
+      : concerns
+          .flatMap((id) =>
+            both && id === "organization_disclosure"
+              ? []
+              : both && id === "personal_disclosure"
+                ? ["May identify people or companies."]
+                : [labels[id]],
+          )
+          .join(" ");
+  return `<span class="source">${jev}${escapeName(finding.name)}</span><span class="${concerns?.length ? "finding" : ""}">${text}</span>`;
+}
+
+export function routineFinding(text: string) {
+  return `<div class="cs-auto fn"><span class="source">${rowIcons[5]}Functions</span><span class="finding">${escapeName(text)}</span></div>`;
 }
 
 export function tabs(active: "service" | "agents" | "models", running = true) {
@@ -76,6 +100,7 @@ const rowIcons = [
   "M8 4H6Q4 4 4 6V10L2 12 4 14V18Q4 20 6 20H8M16 4H18Q20 4 20 6V10L22 12 20 14V18Q20 20 18 20H16M14 8l-4 8",
 ].map(glyph);
 
+export const columnSource = `<span class="source">${glyph("M3 4H21V20H3ZM3 9H21M9 9V20")}Column names</span>`;
 const cloudData =
   "Only the SQL structure with table and column names is sent. Rows and values are never sent.";
 const localData = "All data stays on this Mac.";

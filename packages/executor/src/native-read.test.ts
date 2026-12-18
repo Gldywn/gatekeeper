@@ -227,8 +227,11 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     expect(await auto("SELECT lower('ABC'), 2+3")).toMatchObject({ rows: [["abc", "5"]] });
     await observer.query(`ALTER ROLE gatekeeper_test SET search_path = ${schema}, pg_catalog`);
     try {
+      expect(await auto("SELECT lower('ABC')")).toMatchObject({
+        ...held,
+        finding: `${schema}.lower isn’t built into PostgreSQL. Review required.`,
+      });
       for (const sql of [
-        "SELECT lower('ABC')",
         `SELECT ${schema}.lower('ABC')`,
         "SELECT 2+3",
         `SELECT 2 OPERATOR(${schema}.+) 3`,

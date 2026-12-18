@@ -106,14 +106,20 @@ pub fn child() -> Result<(), ()> {
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
-            if job
+            if let Some(check) = job
                 .request
                 .routine_check
                 .as_ref()
-                .is_some_and(|refs| structure::builtins(&mut client, refs) != Ok(true))
+                .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
+                .filter(|check| check["safe"] != true)
             {
-                serde_json::to_writer(io::stdout().lock(), &failure("routines", false, None))
-                    .map_err(|_| ())?;
+                let mut held = failure("routines", false, None);
+                if let Some(name) = check["routine"].as_str() {
+                    held["finding"] = json!(format!(
+                        "{name} isn’t built into PostgreSQL. Review required."
+                    ));
+                }
+                serde_json::to_writer(io::stdout().lock(), &held).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;
                 let _ = client.command("ROLLBACK");
                 return Ok(());

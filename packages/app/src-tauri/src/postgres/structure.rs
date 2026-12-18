@@ -51,26 +51,25 @@ fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()>
     Ok(rows)
 }
 
-pub(super) fn builtins(client: &mut Client, refs: &Value) -> Result<bool, ()> {
+pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, ()> {
     if !refs.is_array() {
-        return Ok(false);
+        return Err(());
     }
     // Restore the exact search path (including "$user") without interpolating
     // it into SQL. Use this same backend and role for the actual statement.
     client.command("SAVEPOINT routine_check").map_err(|_| ())?;
     let rows = catalog(client, include_str!("routines.sql"), json!({"refs":refs}))?;
-    let safe = unsafe {
-        pq::PQntuples(rows.0) == 1
-            && pq::PQnfields(rows.0) == 1
-            && CStr::from_ptr(pq::PQgetvalue(rows.0, 0, 0)).to_bytes() == b"t"
-    };
+    if unsafe { pq::PQntuples(rows.0) } != 1 {
+        return Err(());
+    }
+    let check = rows.record(0)?;
     client
         .command("ROLLBACK TO SAVEPOINT routine_check")
         .map_err(|_| ())?;
     client
         .command("RELEASE SAVEPOINT routine_check")
         .map_err(|_| ())?;
-    Ok(safe)
+    Ok(check)
 }
 
 pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {

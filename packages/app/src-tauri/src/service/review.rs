@@ -96,7 +96,7 @@ impl Card {
 
     // The service withdrew this reservation before dispatch. A human
     // approval must acquire a new attempt on the same proposal and lease.
-    fn return_to_review(&mut self) -> Result<(), ()> {
+    fn return_to_review(&mut self, result: &Value) -> Result<(), ()> {
         self.bound["source"] = json!("human");
         let binding = self.bound.as_object_mut().ok_or(())?;
         binding.remove("attemptId");
@@ -107,7 +107,14 @@ impl Card {
         view.remove("stop");
         self.result = None;
         self.stop = None;
-        self.clear_model();
+        self.activation = None;
+        self.model = None;
+        if result["kind"] == "routines" {
+            self.view["routineHold"] =
+                json!(result["finding"].as_str().unwrap_or("Review required."));
+        } else {
+            self.view["decision"] = Value::Null;
+        }
         Ok(())
     }
 }
@@ -533,10 +540,7 @@ impl Host {
                 && value["kind"] != "cancelled"
                 && self.review_call(card.bound.clone(), "withdraw")? == json!({})
             {
-                card.return_to_review()?;
-                if value["kind"] == "routines" {
-                    card.view["routineHold"] = json!(true);
-                }
+                card.return_to_review(&value)?;
                 self.reviews.cards.insert(reference, card);
                 continue;
             }
@@ -781,12 +785,16 @@ fn withdrawn_auto_attempt_keeps_only_the_human_binding() {
         "source":"automatic","access":"read","attemptId":"old"});
     card.view = json!({"id":"one","decision":{"concerns":[]},"automatic":true,
         "startedAt":1,"stop":"pending"});
-    card.return_to_review().unwrap();
+    card.return_to_review(&json!({"kind":"routines","finding":"Review required."}))
+        .unwrap();
     assert_eq!(
         card.bound,
         json!({"requestId":"one","leaseId":"same","sql":"SELECT 1","source":"human"})
     );
-    assert_eq!(card.view, json!({"id":"one","decision":null}));
+    assert_eq!(
+        card.view,
+        json!({"id":"one","decision":{"concerns":[]},"routineHold":"Review required."})
+    );
     assert!(card.activation.is_none() && card.model.is_none());
     assert!(card.stop.is_none() && card.result.is_none());
 }

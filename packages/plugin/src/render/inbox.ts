@@ -335,7 +335,11 @@ export function connTag(name: string): string {
 
 // An empty list is one composition on the header's honeycomb; its group heads arrive with the
 // first row. With decisions below it, an empty Pending approval keeps its head over a smaller one.
-export function emptyListHtml(list: "queue" | "pending" | "audit", connection: string): string {
+export function emptyListHtml(
+  list: "queue" | "pending" | "audit",
+  connection: string,
+  illustration?: (icon: string) => string,
+): string {
   const [icon, title, sub] =
     list === "audit"
       ? [
@@ -345,7 +349,7 @@ export function emptyListHtml(list: "queue" | "pending" | "audit", connection: s
         ]
       : [clockIcon, "Queue is empty", "Proposals waiting for your review<br>show up here."];
   return `<div class="em-hive-wrap${list === "pending" ? " compact" : ""}">
-      <div class="em-hive" aria-hidden="true"><span class="hx a"></span><span class="hx b"></span><span class="hx c">${icon}</span><span class="hx d"></span><span class="hx e"></span></div>
+      ${illustration ? illustration(icon) : `<div class="em-hive" aria-hidden="true"><span class="hx a"></span><span class="hx b"></span><span class="hx c">${icon}</span><span class="hx d"></span><span class="hx e"></span></div>`}
       <div class="em-center"><b>${title}</b><span>${sub}</span></div>
     </div>`;
 }
@@ -374,6 +378,7 @@ export interface PaneEmptyContext {
   // The Audit Trail loaded and holds no decision for this connection.
   auditEmpty: boolean;
   connection: string;
+  illustration?: string;
 }
 
 // What the right pane shows with nothing selected. With no agent, how a first proposal travels;
@@ -395,11 +400,11 @@ export function paneEmptyHtml(
             "completed, declined, failed, cancelled or expired, with the rows it returned.",
           ],
         ])
-      : `<div class="pane-empty"><span class="pe-title">Select an entry</span><span class="pe-sub">Its query, its outcome and who asked appear here.</span></div>`;
+      : `<div class="pane-empty">${ctx.illustration ?? ""}<span class="pe-title">Select an entry</span><span class="pe-sub">Its query, its outcome and who asked appear here.</span></div>`;
   }
   if (waiting) {
     const what = waiting === 1 ? "1 proposal waits for you" : `${waiting} proposals wait for you`;
-    return `<div class="pane-empty"><span class="pe-title">${what}</span><span class="pe-sub">Select one on the left to review it.</span></div>`;
+    return `<div class="pane-empty">${ctx.illustration ?? ""}<span class="pe-title">${what}</span><span class="pe-sub">Select one on the left to review it.</span></div>`;
   }
   if (!ctx.agents) {
     return stepsHtml(
