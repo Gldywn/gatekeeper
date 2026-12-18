@@ -55,7 +55,12 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       ])
         expect(await auto(sql), sql).toMatchObject({
           ...held,
-          permissions: { hits: [{ table: "users", column: "phone", property: "always_ask" }] },
+          permissions: {
+            hits: [{ table: "users", column: "phone", property: "always_ask" }],
+            columns: expect.arrayContaining([
+              { schema: "public", table: "users", column: "phone" },
+            ]),
+          },
         });
       expect(await auto("SELECT id FROM users")).toMatchObject({ ok: true });
       expect(
@@ -108,7 +113,13 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       const limited = native(target, undefined, "permission_view_reader");
       try {
         expect
-          .soft(await auto(`SELECT id FROM ${schema}.visible`, [phone], limited))
+          .soft(
+            await auto(
+              `SELECT id FROM ${schema}.visible`,
+              [{ ...phone, property: "personal_data" }],
+              limited,
+            ),
+          )
           .toMatchObject({
             ...held,
             permissions: {
@@ -119,11 +130,28 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       } finally {
         await limited.close();
       }
-      for (const sql of [`SELECT id FROM ${schema}.visible`, `SELECT person FROM ${schema}.people`])
-        expect(await auto(sql)).toMatchObject({
+      for (const [view, column] of [
+        ["visible", "id"],
+        ["people", "person"],
+      ])
+        expect(await auto(`SELECT ${column} FROM ${schema}.${view}`)).toMatchObject({
           ...held,
-          permissions: { hits: [{ table: "users", column: "phone" }] },
+          permissions: {
+            hits: [{ table: "users", column: "phone" }],
+            columns: [{ schema, table: view, column }],
+          },
         });
+      expect(
+        await auto(`SELECT * FROM ${schema}.visible`, [{ ...phone, property: "personal_data" }]),
+      ).toMatchObject({
+        ...held,
+        permissions: {
+          columns: expect.arrayContaining([
+            { schema, table: "visible", column: "id" },
+            { schema: "public", table: "users", column: "phone", indirect: ["personal_data"] },
+          ]),
+        },
+      });
       for (const [from, protectedTable] of [
         ["parent", "child"],
         ["child", "parent"],
@@ -132,7 +160,13 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           await auto(`SELECT id FROM ${schema}.${from}`, [
             { ...table, schema, table: protectedTable, column: "id" },
           ]),
-        ).toMatchObject({ ...held, permissions: { hits: [{ table: protectedTable }] } });
+        ).toMatchObject({
+          ...held,
+          permissions: {
+            hits: [{ table: protectedTable }],
+            columns: [{ schema, table: from, column: "id" }],
+          },
+        });
       }
       expect(await auto("SELECT 1")).toMatchObject({ ok: true });
       expect(await auto("SELECT phone FROM users", [])).toMatchObject({ ok: true });

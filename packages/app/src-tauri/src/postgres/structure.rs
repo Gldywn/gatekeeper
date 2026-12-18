@@ -81,18 +81,18 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
         return Err(());
     }
-    let mut resolved = check(
+    let resolved = check(
         client,
         concat!(include_str!("readable.sql"), include_str!("references.sql")),
         plan.clone(),
     )?;
-    evaluate_permissions(&mut resolved, plan, &input["marks"])
+    evaluate_permissions(&resolved, plan, &input["marks"])
 }
 
-fn evaluate_permissions(resolved: &mut Value, plan: &Value, marks: &Value) -> Result<Value, ()> {
+fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result<Value, ()> {
     use std::collections::BTreeMap;
     let mut unresolved = plan["unresolved"] != false || resolved["unresolved"] != false;
-    let targets = resolved["targets"].as_array_mut().ok_or(())?;
+    let targets = resolved["targets"].as_array().ok_or(())?;
     if targets.len() > 32768 {
         return Err(());
     }
@@ -109,10 +109,12 @@ fn evaluate_permissions(resolved: &mut Value, plan: &Value, marks: &Value) -> Re
         );
     }
     let mut hits = BTreeMap::new();
-    for target in targets.iter() {
+    let mut columns = Vec::new();
+    for target in targets {
         let schema = target["schema"].as_str().ok_or(())?;
         let table = target["table"].as_str().ok_or(())?;
         let column = target["column"].as_str();
+        let mut indirect = Vec::new();
         for property in ["always_ask", "personal_data", "client_data"] {
             let explicit = rules.get(&(schema, table, column, property));
             if explicit.or_else(|| rules.get(&(schema, table, None, property))) == Some(&true) {
@@ -120,6 +122,9 @@ fn evaluate_permissions(resolved: &mut Value, plan: &Value, marks: &Value) -> Re
                 if hits.len() >= 64 {
                     unresolved = true;
                     break;
+                }
+                if property != "always_ask" && target["direct"] != true {
+                    indirect.push(property);
                 }
                 hits.insert(
                     (
@@ -132,30 +137,37 @@ fn evaluate_permissions(resolved: &mut Value, plan: &Value, marks: &Value) -> Re
                 );
             }
         }
+        // A view or partition may have many possible dependencies. Only
+        // matching data marks can be offered after an actual permission hold.
+        if plan["read"] == true && column.is_some() && target["editable"] == true {
+            if target["direct"] == true {
+                columns.push(json!({"schema":schema,"table":table,"column":column}));
+            } else if !indirect.is_empty() {
+                columns.push(
+                    json!({"schema":schema,"table":table,"column":column,"indirect":indirect}),
+                );
+            }
+        }
     }
     // Never offer a correction or learn from a partial resolution.
-    targets.retain_mut(|t| {
-        plan["read"] == true
-            && t["column"].is_string()
-            && t.as_object_mut().and_then(|v| v.remove("editable")) == Some(Value::Bool(true))
-    });
-    if unresolved || serde_json::to_vec(targets).map_err(|_| ())?.len() > 512 * 1024 {
-        targets.clear();
+    if unresolved || serde_json::to_vec(&columns).map_err(|_| ())?.len() > 512 * 1024 {
+        columns.clear();
     }
     Ok(
-        json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>(),"columns":targets}),
+        json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>(),"columns":columns}),
     )
 }
 
 #[test]
 fn incomplete_or_oversized_lists_never_offer_partial_corrections() {
     let plan = json!({"read":true,"unresolved":false});
-    let target = json!({"schema":"public","table":"orders","column":"email","editable":true});
+    let target =
+        json!({"schema":"public","table":"orders","column":"email","editable":true,"direct":true});
     let marks =
         json!([{"schema":"public","table":"orders","property":"personal_data","value":true}]);
     let check = |targets: Vec<Value>, unresolved: bool| {
         evaluate_permissions(
-            &mut json!({"targets":targets,"unresolved":unresolved}),
+            &json!({"targets":targets,"unresolved":unresolved}),
             &plan,
             &marks,
         )
@@ -183,7 +195,7 @@ fn incomplete_or_oversized_lists_never_offer_partial_corrections() {
         marks.push(field);
     }
     let many = evaluate_permissions(
-        &mut json!({"targets":targets,"unresolved":false}),
+        &json!({"targets":targets,"unresolved":false}),
         &plan,
         &json!(marks),
     )

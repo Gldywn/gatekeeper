@@ -464,13 +464,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await labeled(root(), [billing, warehouse]);
     const target = { profileId: "a", destinationRevision: "1" };
     const column = { schema: "public", table: "contacts", column: "email" };
-    const sql = "SELECT email FROM contacts";
     const invoke = (input: object) =>
       app.send({ command: "permissions", input: { ...target, ...input } });
     const memory = () => invoke({ kind: "memory" });
     const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
     let allowed = false;
-    const request = async () => {
+    const request = async (sql = "SELECT email FROM contacts") => {
       const { requestId } = await call(app.client, propose, {
         ...proposal,
         sql,
@@ -557,6 +556,22 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await pending()).toEqual([]);
     expect(await invoke({ kind: "accept", id: stale.id, revision: edited.revision })).toBeNull();
     expect((await invoke({ kind: "get" })).marks).toEqual([change]);
+    const rejectColumns = async (...names: string[]) => {
+      const read = await request(`SELECT ${names.join(", ")} FROM contacts`);
+      read.observation.columns = names.map((name) => ({ ...column, column: name }));
+      expect(await act(read)).toEqual({});
+    };
+    await rejectColumns("phone", "address");
+    await rejectColumns("phone");
+    await rejectColumns("phone");
+    expect(await invoke({ kind: "reject", id: (await pending())[0].id, mute: true })).toEqual({});
+    const before = await memory();
+    expect(before.map((r: { count: number }) => r.count).sort()).toEqual([-1, 1]);
+    expect(await app.send({ command: "setProfiles", profiles: [billing, warehouse] })).toEqual({});
+    expect(await memory()).toEqual(before);
+    expect(await app.send({ command: "setProfiles", profiles: [warehouse] })).toEqual({});
+    expect(await app.send({ command: "setProfiles", profiles: [billing, warehouse] })).toEqual({});
+    expect(await memory()).toEqual([]);
   });
 
   it("only lets the owner apply the reviewed batch on its granted destination", async () => {

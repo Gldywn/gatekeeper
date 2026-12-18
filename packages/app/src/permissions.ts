@@ -87,8 +87,9 @@ const load = catalogReader<Catalog>("get");
 export const countTables = catalogReader<number>("count");
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
+export type ReviewColumn = Column & { indirect?: ("personal_data" | "client_data")[] };
 export type PermissionFinding = {
-  columns?: Column[];
+  columns?: ReviewColumn[];
   unresolved: boolean;
   hits: (Target & { property: Property })[];
 };

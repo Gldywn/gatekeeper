@@ -108,21 +108,35 @@ Undo restores the previous value, including a setting inherited from the
 table. The original findings stay on the card. The read still needs a decision.
 
 Gatekeeper counts separate requests on each saved destination and column.
-Only a resolved read can offer corrections or contribute to a count. Only
-columns available in Permissions can appear here. A view can still require
+Only a resolved read can offer corrections or contribute to a count.
+Adjust and rejection counts use the columns the read references directly
+in its select list, filters, joins, sorting and grouping. A star includes
+the columns of the referenced table. Three manual rejections on an
+unmarked column suggest Always ask.
+
+The driver checks every partition and view dependency described above.
+Those checks can cover columns the read never uses. Counting all of them
+could turn three rejections into a recommendation for every partition.
+An indirect mark is available in Adjust and counts towards a recommendation
+only if that mark held the read in Auto mode. Three manual approvals of
+reads held by the same data mark suggest turning it off for that column.
+Only columns available in Permissions qualify. A view can still require
 approval because of a mark on a base table you cannot open directly.
-Three manual approvals after the driver held Auto mode on a data mark
-suggest turning off that mark for that column. Three manual rejections of
-reads touching an unmarked column suggest Always ask. A correction excludes
-the entire request, even after Undo. Automatic decisions, Request changes
-and unresolved references add nothing. The card omits correction and
-counting when the resolved column list exceeds 512 KiB.
+
+A correction excludes the entire request, even after Undo. Automatic
+decisions, Request changes and unresolved references add nothing. The
+card omits correction and counting when the resolved column list exceeds
+512 KiB.
 
 Only Accept change in Pending changes applies a recommendation. Reject
 proposal starts the count again. You can mute that recommendation for the
 column. In Permissions, open the connection and choose Remember mode to
 forget a partial count or resume a muted recommendation from zero.
 Editing the column resets its counts and removes pending recommendations.
+Undoing a correction also resets the column's counts. Partial counts
+have no expiry or eviction limit, so decisions about other columns never
+erase that progress. Removing a saved connection deletes its counts and
+muted recommendations.
 These suggestions never bypass a read check or change a model decision.
 
 ## What enforces it

@@ -44,8 +44,9 @@
   ) link
 ), targets AS (
   SELECT DISTINCT n.nspname AS schema,c.relname AS "table",t.col AS "column",
-    a.attnum IS NOT NULL AS editable
+    a.attnum IS NOT NULL AS editable, d.oid IS NOT NULL AS direct
   FROM touched t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
+  LEFT JOIN direct d ON d.oid=t.oid AND d.col=t.col
   LEFT JOIN readable r ON r.oid=c.oid
   LEFT JOIN readable_columns a ON a.attrelid=r.oid AND a.attname::text=t.col
   LIMIT 32769

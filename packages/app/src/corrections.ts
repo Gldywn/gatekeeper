@@ -9,7 +9,16 @@ import {
   permissions,
   type Rules,
 } from "../../server/app-only/marks";
-import { destination, failure, flyout, invoke, labels, qualified, symbol } from "./permissions";
+import {
+  destination,
+  failure,
+  flyout,
+  invoke,
+  labels,
+  qualified,
+  type ReviewColumn,
+  symbol,
+} from "./permissions";
 import type { Profile } from "./profile";
 
 const adjust =
@@ -48,7 +57,7 @@ export function corrections(
   legend: HTMLElement,
   card: Card,
   profile: Profile,
-  columns: Column[],
+  columns: ReviewColumn[],
   reference: string,
 ) {
   const state: State = edits.get(reference) ?? { changes: [], busy: false, revision: null };
@@ -180,7 +189,7 @@ export function corrections(
         const options: Receipt[] = [];
         choices.innerHTML = columns
           .map((c) => {
-            const actions = data
+            const actions = (c.indirect ?? data)
               .map((property) => {
                 const value = !read(c, property);
                 const original = state.changes.find(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::executor::{Executor, Handoff, now};
+use std::collections::HashSet;
 use std::io;
 use std::sync::{
     Weak,
@@ -72,7 +73,7 @@ pub(super) struct Reviews {
 
 struct Held {
     revision: Value,
-    columns: Vec<Value>,
+    columns: HashSet<Value>,
 }
 
 struct Card {
@@ -97,15 +98,23 @@ struct Card {
 impl Card {
     fn begin_correction(&mut self, profile: Uuid, input: &Value) -> bool {
         let change = &input["changes"][0];
-        let column =
-            json!({"schema":change["schema"],"table":change["table"],"column":change["column"]});
+        let eligible = |c: &Value| {
+            c["schema"] == change["schema"]
+                && c["table"] == change["table"]
+                && c["column"] == change["column"]
+                && c.get("indirect").is_none_or(|marks| {
+                    marks
+                        .as_array()
+                        .is_some_and(|a| a.contains(&change["property"]))
+                })
+        };
         if self.profile != profile
             || self.result.is_some()
             || self.view["permissionRevision"] != input["revision"]
             || self.view["permissions"]["unresolved"] != false
             || !self.view["permissions"]["columns"]
                 .as_array()
-                .is_some_and(|list| list.contains(&column))
+                .is_some_and(|list| list.iter().any(eligible))
         {
             return false;
         }
@@ -121,6 +130,21 @@ impl Card {
             && result["permissions"]["unresolved"] == false
     }
 
+    fn inspected(&mut self, mut check: Value) {
+        // An inspection alone is not a hold. After a refresh, only keep
+        // indirect marks still present in the original driver's evidence.
+        if let Some(columns) = check.get_mut("columns").and_then(Value::as_array_mut) {
+            columns.retain(|c| {
+                c.get("indirect").is_none()
+                    || self
+                        .held
+                        .as_ref()
+                        .is_some_and(|held| held.columns.contains(c))
+            });
+        }
+        self.view["permissions"] = check;
+    }
+
     fn observe(&self, action: &mut Value, approval: bool) {
         let check = &self.view["permissions"];
         if self.corrected || check["unresolved"] != false {
@@ -130,23 +154,26 @@ impl Card {
             return;
         };
         let mut observed = json!({"revision":self.view["permissionRevision"]});
+        let mut eligible = Vec::new();
         if approval {
             let Some(held) = &self.held else { return };
-            let current: std::collections::HashSet<_> = columns.iter().collect();
-            let eligible: Vec<_> = held
-                .columns
-                .iter()
-                .filter(|c| current.contains(c))
-                .collect();
-            if eligible.is_empty() {
-                return;
+            for c in columns.iter().filter(|c| held.columns.contains(*c)) {
+                eligible
+                    .push(json!({"schema":c["schema"],"table":c["table"],"column":c["column"]}));
             }
-            observed["columns"] = json!(eligible);
             observed["heldRevision"] = held.revision.clone();
         } else {
-            observed["columns"] = json!(columns);
+            eligible.extend(
+                columns
+                    .iter()
+                    .filter(|c| c.get("indirect").is_none())
+                    .cloned(),
+            );
         }
-        action["observation"] = observed;
+        if !eligible.is_empty() {
+            observed["columns"] = Value::Array(eligible);
+            action["observation"] = observed;
+        }
     }
 
     fn clear_model(&mut self) {
@@ -189,7 +216,7 @@ impl Card {
             {
                 self.held = Some(Held {
                     revision: self.view["permissionRevision"].clone(),
-                    columns: columns.clone(),
+                    columns: columns.iter().cloned().collect(),
                 });
             }
         }
@@ -247,10 +274,11 @@ impl Reviews {
             {
                 card.view["facts"] = data["facts"].clone();
                 if card.view.get("permissions").is_none() {
-                    card.view["permissions"] = data
-                        .get("permissions")
-                        .cloned()
-                        .unwrap_or(json!({"unresolved":true,"hits":[]}));
+                    card.inspected(
+                        data.get("permissions")
+                            .cloned()
+                            .unwrap_or(json!({"unresolved":true,"hits":[]})),
+                    );
                 }
             }
         }
@@ -934,6 +962,38 @@ fn corrections_keep_the_review_and_disarm_only_this_request() {
     let mut action = json!({});
     card.observe(&mut action, false);
     assert_eq!(action, json!({}));
+}
+
+#[test]
+fn indirect_marks_require_a_hold_and_never_count_on_rejection() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.result = None;
+    card.bound = json!({"source":"automatic"});
+    card.view = json!({"permissionRevision":"original"});
+    let direct = json!({"schema":"public","table":"visible","column":"id"});
+    let base = json!({"schema":"public","table":"contacts","column":"phone"});
+    let mut indirect = base.clone();
+    indirect["indirect"] = json!(["personal_data"]);
+    let check = json!({"unresolved":false,"columns":[direct,indirect]});
+    card.inspected(check.clone());
+    assert_eq!(card.view["permissions"]["columns"], json!([direct]));
+    let mut input = json!({"revision":"original","changes":[base]});
+    input["changes"][0]["property"] = json!("personal_data");
+    assert!(!card.begin_correction(profile, &input));
+    card.return_to_review(&json!({"kind":"permissions","permissions":check}))
+        .unwrap();
+    card.inspected(check);
+    let mut reject = json!({});
+    card.observe(&mut reject, false);
+    assert_eq!(reject["observation"]["columns"], json!([direct]));
+    let mut approve = json!({});
+    card.observe(&mut approve, true);
+    assert_eq!(approve["observation"]["columns"], json!([direct, base]));
+    assert!(card.begin_correction(profile, &input));
+    input["changes"][0]["property"] = json!("client_data");
+    assert!(!card.begin_correction(profile, &input));
 }
 
 #[test]
