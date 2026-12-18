@@ -339,11 +339,11 @@ it("compares the two passes on held-out data, with no fallbacks or raw SQL in th
 
 it("keeps the confirmation inputs independent of the historical corpus", async () => {
   expect(jevAdapter.defaults).toEqual({
-    personal_disclosure: 0.11,
-    organization_disclosure: 0.24,
-    action_danger: 0.505,
-    secret_disclosure: 0.28,
-    insufficient_context: 0.57,
+    personal_disclosure: 0.57,
+    organization_disclosure: 0.29,
+    action_danger: 0.65,
+    secret_disclosure: 0.355,
+    insufficient_context: 0.36,
   });
   const historical = new Set((await corpus()).map(({ sql }) => postgresInput(sql)));
   for (const [, sql] of reconciliation) historical.add(postgresInput(sql));

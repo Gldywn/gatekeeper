@@ -21,11 +21,11 @@ export const jevAdapter: Adapter = {
   // Calibrated on development cases only. The holdout can reject these
   // cutoffs but must never contribute to their values.
   defaults: {
-    personal_disclosure: 0.11,
-    organization_disclosure: 0.24,
-    action_danger: 0.505,
-    secret_disclosure: 0.28,
-    insufficient_context: 0.57,
+    personal_disclosure: 0.57,
+    organization_disclosure: 0.29,
+    action_danger: 0.65,
+    secret_disclosure: 0.355,
+    insufficient_context: 0.36,
   },
   connect: jev,
 };
