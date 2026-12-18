@@ -182,9 +182,10 @@ export function postgresPermissions(sql: string) {
       });
     }
     if (join && Array.isArray(value.usingClause)) {
-      for (const field of value.usingClause) {
-        if (fields.length >= 256) throw Error();
-        const name = field.String.sval;
+      if (fields.length + value.usingClause.length > 256) throw Error();
+      const keys = new Set(value.usingClause.map((field) => field.String.sval));
+      if (keys.size !== value.usingClause.length) unresolved = true;
+      for (const name of keys) {
         // Each side must expose one output with this name. A nested
         // USING combines two inputs into one, so expect one extra match.
         for (const outer of fields) {

@@ -123,6 +123,10 @@ it("keeps qualified and unqualified references in every clause and flags extra s
     { name: "c", joins: [-1] },
     { name: "d" },
   ]);
+  expect(postgresPermissions("SELECT 1 FROM a JOIN b USING(id,id)")).toMatchObject({
+    unresolved: true,
+    fields: [{ name: "id", using: 1 }],
+  });
   expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);
   expect(postgresPermissions("SELECT * FROM t a(x)")?.unresolved).toBe(true);
   expect(postgresPermissions("SELECT a FROM t UNION SELECT b FROM u")?.unresolved).toBe(true);

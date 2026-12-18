@@ -222,6 +222,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       "users a JOIN products b USING(phone) CROSS JOIN users c",
       "products a JOIN users b USING(phone)",
       "(users a CROSS JOIN products b) JOIN users c USING(id)",
+      "((users a JOIN products b USING(id, id)) CROSS JOIN users c) JOIN products d USING(id)",
     ])
       expect(resolve(from)).toMatchObject({ unresolved: true, columns: [] });
     for (const from of [
