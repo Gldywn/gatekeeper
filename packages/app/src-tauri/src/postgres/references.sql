@@ -11,10 +11,11 @@
   ) r ON true
 ), fields AS (
   SELECT f.*, row_number() OVER () AS id
-  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text, "using" integer, output boolean)
+  FROM jsonb_to_recordset($1::jsonb->'fields') f(name text, qualifier text, schema text,
+    "using" integer, lhs integer, rhs integer, output boolean)
 ), matches AS (
-  SELECT f.id,s.source_id,a.attname::text AS col,
-    NOT coalesce(f.output,false) AND (f."using" IS NULL OR coalesce(f."using"=ANY(s.joins),false)) AS referenced
+  SELECT f.id,s.source_id,a.attname::text AS col, f.output, f."using",
+    f."using"=ANY(s.joins) AS lhs, -f."using"=ANY(s.joins) AS rhs
   FROM fields f JOIN sources s ON (f.qualifier IS NULL OR f.qualifier=s.label)
     AND (f.schema IS NULL OR (s.alias IS NULL AND f.schema=s.nspname::text))
   JOIN pg_attribute a ON a.attrelid=s.oid AND a.attnum>0 AND NOT a.attisdropped
@@ -22,7 +23,8 @@
 ), direct AS (
   -- Keep an unqualified table target for each occurrence that supplies only rows.
   -- Keep the conservative matches on join keys and aliases for enforcement only.
-  SELECT s.oid, m.col, bool_or(m.referenced) AS referenced
+  SELECT s.oid, m.col, bool_or(NOT coalesce(m.output,false) AND
+    (m."using" IS NULL OR coalesce(m.lhs OR m.rhs,false))) AS referenced
   FROM sources s LEFT JOIN matches m USING(source_id) GROUP BY s.oid,m.col
 ), touched(oid,col,direction,referenced) AS (
   SELECT oid,col,0,coalesce(referenced,true) FROM direct
@@ -66,7 +68,9 @@ SELECT json_build_object(
         AND d.classid='pg_rewrite'::regclass AND d.refclassid='pg_class'::regclass
         WHERE w.ev_class=c.oid AND w.ev_type='1' AND d.refobjid<>c.oid))
     OR EXISTS (SELECT FROM fields f LEFT JOIN matches m ON f.id=m.id
-      GROUP BY f.id,f.name,f."using" HAVING count(m.source_id)=0 OR
-      (f.name IS NOT NULL AND f."using" IS NULL AND count(m.source_id)<>1)),
+      GROUP BY f.id,f.name,f."using",f.lhs,f.rhs HAVING count(m.source_id)=0 OR
+      (f.name IS NOT NULL AND f."using" IS NULL AND count(m.source_id)<>1) OR
+      (f."using" IS NOT NULL AND (count(*) FILTER (WHERE m.lhs)<>coalesce(f.lhs,1)
+        OR count(*) FILTER (WHERE m.rhs)<>coalesce(f.rhs,1)))),
   'targets',coalesce((SELECT json_agg(t) FROM targets t),'[]'::json)
 )

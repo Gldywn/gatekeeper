@@ -119,8 +119,8 @@ it("keeps qualified and unqualified references in every clause and flags extra s
       ?.sources,
   ).toEqual([
     { name: "a", joins: [1, 2] },
-    { name: "b", joins: [1, 2] },
-    { name: "c", joins: [1] },
+    { name: "b", joins: [1, -2] },
+    { name: "c", joins: [-1] },
     { name: "d" },
   ]);
   expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);

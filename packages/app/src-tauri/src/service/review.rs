@@ -114,6 +114,7 @@ impl Card {
         if self.profile != profile
             || self.result.is_some()
             || self.view["permissionRevision"] != input["revision"]
+            || self.view["permissions"]["refreshing"] == true
             || self.view["permissions"]["unresolved"] != false
             || !self.view["permissions"]["columns"]
                 .as_array()
@@ -168,22 +169,22 @@ impl Card {
 
     fn update_permissions(&mut self, mut next: Value) {
         let check = &mut self.view["permissions"];
-        // Keep the last complete set. During repeated partial results keep
-        // evidence of each additional category without unbounded growth.
+        // While unresolved, keep distinct targets. Reserve a full driver
+        // result per category so repeated partial probes stay bounded and
+        // one category cannot crowd out another.
         if next["unresolved"] == false {
             self.prior_hits.clear();
         } else if let Some(previous) = check["hits"].as_array() {
-            if check["unresolved"] == false || self.prior_hits.is_empty() {
-                self.prior_hits.clone_from(previous);
-            } else {
-                for hit in previous {
-                    if !self
+            for hit in previous {
+                if !self.prior_hits.contains(hit)
+                    && self
                         .prior_hits
                         .iter()
-                        .any(|h| h["property"] == hit["property"])
-                    {
-                        self.prior_hits.push(hit.clone());
-                    }
+                        .filter(|h| h["property"] == hit["property"])
+                        .count()
+                        < crate::postgres::MAX_PERMISSION_HITS
+                {
+                    self.prior_hits.push(hit.clone());
                 }
             }
         }
@@ -997,6 +998,10 @@ fn corrections_require_the_current_waiting_card_and_one_of_its_columns() {
     assert!(!card.begin_correction(profile, &input));
     card.result = None;
     card.activation = Some(Uuid::new_v4());
+    card.view["permissions"]["refreshing"] = json!(true);
+    assert!(!card.begin_correction(profile, &input));
+    assert!(card.activation.is_some());
+    card.view["permissions"]["refreshing"] = json!(false);
     assert!(card.begin_correction(profile, &input));
     assert!(card.activation.is_none());
     assert!(!card.begin_correction(Uuid::new_v4(), &input));
@@ -1276,9 +1281,11 @@ fn a_waiting_card_keeps_its_findings_until_the_new_inspection_finishes() {
     assert_eq!(failed["hits"], json!([hit]));
     let partial =
         json!({"schema":"public","table":"contacts","column":"company","property":"client_data"});
+    let another =
+        json!({"schema":"public","table":"contacts","column":"phone","property":"personal_data"});
     refresh(
         &mut reviews,
-        json!({"permissions":{"unresolved":true,"hits":[partial]}}),
+        json!({"permissions":{"unresolved":true,"hits":[partial,another]}}),
     );
     let hits = reviews.cards[&reference].view["permissions"]["hits"]
         .as_array()
@@ -1288,7 +1295,7 @@ fn a_waiting_card_keeps_its_findings_until_the_new_inspection_finishes() {
     let hits = reviews.cards[&reference].view["permissions"]["hits"]
         .as_array()
         .unwrap();
-    assert!(hits.contains(&hit) && hits.contains(&partial));
+    assert!(hits.contains(&hit) && hits.contains(&partial) && hits.contains(&another));
     let latest = json!({"unresolved":false,"hits":[]});
     refresh(&mut reviews, json!({"facts":facts,"permissions":latest}));
     assert_eq!(reviews.cards[&reference].view["permissions"], latest);

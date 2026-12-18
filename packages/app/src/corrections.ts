@@ -59,6 +59,7 @@ export function corrections(
   profile: Profile,
   columns: ReviewColumn[],
   reference: string,
+  refreshing = false,
 ) {
   const state: State = edits.get(reference) ?? { changes: [], busy: false, revision: null };
   edits.set(reference, state);
@@ -76,6 +77,7 @@ export function corrections(
     `<span class="feedback inline"><button class="correct" aria-label="Adjust column marks">${adjust}Adjust</button></span><span class="receipts" aria-live="polite"></span>${failure}`,
   );
   const button = legend.querySelector<HTMLButtonElement>(".correct")!;
+  button.disabled = refreshing;
   const receipts = legend.querySelector<HTMLElement>(".receipts")!;
   const error = legend.querySelector<HTMLElement>(".failure")!;
   const menu = flyout(
@@ -110,7 +112,7 @@ export function corrections(
     });
   }
   function render() {
-    button.disabled = state.busy;
+    button.disabled = state.busy || refreshing;
     receipts.innerHTML = state.changes
       .map((c) => {
         const name = nameOf(c);

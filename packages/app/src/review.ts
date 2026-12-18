@@ -342,7 +342,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const personal = legend.querySelector(".lg.pii .sw");
     if (personal) personal.textContent = "Personal data";
     const correcting = columns?.length
-      ? corrections(legend, card, profile, columns, row.reference)
+      ? corrections(legend, card, profile, columns, row.reference, row.permissions?.refreshing)
       : undefined;
     note.innerHTML = concernText(row.decision);
     legend.before(note);

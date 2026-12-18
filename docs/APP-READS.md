@@ -91,6 +91,9 @@ table and column names. Review them after renaming or replacing database
 objects. Renaming a saved connection preserves its rules. Changing its
 destination resets them.
 
+Each side of a USING join must supply one output for each join key.
+Nested joins can merge several matching columns into one output.
+
 An agent with access can propose up to 50 settings at once. Pending changes
 shows the differences that remain. Save applies a person's own changes
 immediately. Accept applies the displayed batch together, provided the
@@ -107,6 +110,8 @@ Adjust changes Personal data or Client data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
 table. The read still needs a decision. While a held read waits, Gatekeeper
 keeps the warnings that held it and adds warnings from later checks.
+During incomplete checks the card shows Review required. It retains up
+to 64 previous warnings per category until a complete check replaces them.
 Once you make a correction, the findings stay on the card.
 
 Gatekeeper counts separate requests on each saved destination and column.

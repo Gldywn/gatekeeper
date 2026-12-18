@@ -9,6 +9,8 @@ use std::ptr;
 pub mod read;
 mod structure;
 
+pub(crate) const MAX_PERMISSION_HITS: usize = 64;
+
 pub fn probe() -> Result<(), ()> {
     #[derive(serde::Deserialize)]
     struct Probe {

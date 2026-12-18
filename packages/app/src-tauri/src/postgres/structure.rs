@@ -119,7 +119,7 @@ fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result
             let explicit = rules.get(&(schema, table, column, property));
             if explicit.or_else(|| rules.get(&(schema, table, None, property))) == Some(&true) {
                 let source = if explicit.is_some() { column } else { None };
-                if hits.len() >= 64 {
+                if hits.len() >= MAX_PERMISSION_HITS {
                     unresolved = true;
                     break;
                 }

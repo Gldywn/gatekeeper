@@ -209,6 +209,30 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       indirect: ["personal_data"],
     });
   });
+  it("resolves a USING key on both operands, including nested joins", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const resolve = (from: string) =>
+      nativeStructure(target, {
+        plan: postgresPermissions(`SELECT a.id FROM ${from}`),
+        marks: [],
+      }).permissions;
+    for (const from of [
+      "users a JOIN products b USING(phone) CROSS JOIN users c",
+      "products a JOIN users b USING(phone)",
+      "(users a CROSS JOIN products b) JOIN users c USING(id)",
+    ])
+      expect(resolve(from)).toMatchObject({ unresolved: true, columns: [] });
+    for (const from of [
+      "users a JOIN products b USING(id) JOIN permission_fixtures.parent c USING(id)",
+      "users a JOIN (products b JOIN permission_fixtures.parent c USING(id)) USING(id)",
+    ]) {
+      const permissions = resolve(from);
+      expect(permissions.unresolved).toBe(false);
+      expect(permissions.columns).toHaveLength(3);
+    }
+  });
   it("does not attribute a sort by output alias to a namesake input column", async () => {
     const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
     const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");

@@ -47,7 +47,7 @@ type Reference = {
 // run a type input function. New expression forms need a dependency rule.
 export function postgresRoutines(
   sql: string,
-  visit?: (key: string, value: Node, joins?: number[]) => void,
+  visit?: (key: string, value: Node, joins?: number[], join?: number) => void,
 ): Reference[] | null {
   const refs = new Map<string, Reference>();
   let joinId = 0;
@@ -68,11 +68,9 @@ export function postgresRoutines(
     }
     if (!node(value)) return;
     if (key === "A_Const") return;
-    // A USING key belongs to both operands of this join. Do not attribute
-    // it to other branches or repeat its name on each source in the plan.
-    if (visit && key === "JoinExpr" && Array.isArray(value.usingClause))
-      joins = [...(joins ?? []), ++joinId];
-    visit?.(key, value, joins);
+    const join =
+      visit && key === "JoinExpr" && Array.isArray(value.usingClause) ? ++joinId : undefined;
+    visit?.(key, value, joins, join);
     if (key === "RangeVar" || key === "relation") {
       add("relation", value.relname, value.schemaname);
     }
@@ -99,7 +97,13 @@ export function postgresRoutines(
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
-      walk(child, k, joins);
+      // Positive IDs denote left operands and negative IDs right operands.
+      // The scope travels without repeating the key names on each source.
+      const branch =
+        join && (k === "larg" || k === "rarg")
+          ? [...(joins ?? []), k === "larg" ? join : -join]
+          : joins;
+      walk(child, k, branch);
     }
   }
   try {
@@ -121,13 +125,15 @@ export function postgresPermissions(sql: string) {
     qualifier?: string;
     schema?: string;
     using?: number;
+    lhs?: number;
+    rhs?: number;
     output?: boolean;
   }[] = [];
   const outputs = new Set<Node>();
   let unresolved = false;
   let selects = 0;
   let read = false;
-  const refs = postgresRoutines(sql, (key, value, joins) => {
+  const refs = postgresRoutines(sql, (key, value, joins, join) => {
     if (!key && node(value.SelectStmt)) {
       const select = value.SelectStmt;
       read = !select.intoClause && !select.lockingClause;
@@ -175,9 +181,20 @@ export function postgresPermissions(sql: string) {
         output: outputs.has(value) || undefined,
       });
     }
-    if (key === "JoinExpr" && Array.isArray(value.usingClause))
-      for (const field of value.usingClause)
-        fields.push({ name: field.String.sval, using: joins?.at(-1) });
+    if (join && Array.isArray(value.usingClause)) {
+      for (const field of value.usingClause) {
+        if (fields.length >= 256) throw Error();
+        const name = field.String.sval;
+        // Each side must expose one output with this name. A nested
+        // USING combines two inputs into one, so expect one extra match.
+        for (const outer of fields) {
+          if (!outer.using || outer.name !== name) continue;
+          if (joins?.includes(outer.using)) outer.lhs = (outer.lhs ?? 1) + 1;
+          if (joins?.includes(-outer.using)) outer.rhs = (outer.rhs ?? 1) + 1;
+        }
+        fields.push({ name, using: join });
+      }
+    }
   });
   if (!refs || sources.length > 16 || fields.length > 256) return null;
   return { sources, fields, unresolved, read };
