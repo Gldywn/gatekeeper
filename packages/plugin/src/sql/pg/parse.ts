@@ -1,5 +1,5 @@
 import { loadModule, type ParseResult, parseSync, type ScanToken, scanSync } from "libpg-query";
-import type { Tok } from "../format";
+import type { Tok } from "../format.js";
 
 // PostgreSQL's grammar ships as WASM and compiles once, asynchronously; every parse after that
 // is synchronous, so callers in rendering stay synchronous too. Until it loads, a parse throws.

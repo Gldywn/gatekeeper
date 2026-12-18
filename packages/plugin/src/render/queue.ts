@@ -319,8 +319,18 @@ export function cardHtml(
   connReadOnly = false,
   confirmWrites = true,
 ): string {
-  const evaluating = card.state === "ready" && card.autoStatus === AUTO_EVALUATING;
   const gate = cardGateFor(card, databaseType, mode, connReadOnly, confirmWrites);
+  return renderCard(card, databaseType, denyDrafts, gate, confirmWrites);
+}
+
+export function renderCard(
+  card: Card,
+  databaseType: string,
+  denyDrafts: Map<string, string>,
+  gate: CardGate,
+  confirmWrites: boolean,
+): string {
+  const evaluating = card.state === "ready" && card.autoStatus === AUTO_EVALUATING;
   const run = card.state === "executing" ? card.run : undefined;
   let bar: string;
   if (run) {

@@ -2,9 +2,9 @@ import { toUSVString } from "node:util";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Result } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { scanPg } from "../../plugin/src/sql/pg/parse.js";
 import { MAX_WAIT_MS, POLL_MS } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
-import { classifyRisk } from "../src/policy.js";
 import { toTicket } from "../src/service.js";
 import { OPEN_STATES, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { cancel, getForSession, settleQueue } from "../src/store/requests.js";
@@ -196,15 +196,23 @@ export function registerTools(
       call(() => {
         if (!getSession(ctx, sessionId)?.sessionLabel)
           return "Set a session label with set_session_label before proposing a query.";
-        const risk = classifyRisk(sql);
-        if (!risk.ok) return "Provide one SQL statement.";
+        // A semicolon inside a literal is data. If scanning fails, PostgreSQL
+        // still enforces the single statement limit on the extended protocol.
+        const tokens = scanPg(sql)?.filter(({ t }) => t !== "ws" && t !== "comment");
+        if (
+          !sql.trim() ||
+          (tokens &&
+            (!tokens.length ||
+              tokens[0].v === ";" ||
+              tokens.slice(0, -1).some(({ v }) => v === ";")))
+        )
+          return "Provide one SQL statement.";
         const { request, created } = submitTargeted(ctx, registrationId, authorized, {
           sessionId,
           target,
           sql,
           intent,
           idempotencyKey: idempotency_key,
-          policy: risk,
         });
         return created ? ticket(request) : { _meta: { ticket: request.id } };
       }),

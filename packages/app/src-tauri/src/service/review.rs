@@ -409,7 +409,6 @@ impl Host {
         let mut approval = card.bound.clone();
         if automatic {
             approval["source"] = json!("automatic");
-            approval["facts"] = card.view["facts"].clone();
         } else if let Some(flags) = flags {
             approval["flags"] = flags.clone();
         }
@@ -429,7 +428,15 @@ impl Host {
             .check(&card)
             .unwrap_or_default()
             .min(reply["deadline"].as_u64().ok_or(())?);
-        let job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let mut job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        if automatic {
+            // A missing plan must never turn an automatic job into a manual one.
+            job["routineCheck"] = reply
+                .get("routineCheck")
+                .filter(|v| v.is_array())
+                .cloned()
+                .unwrap_or(json!(false));
+        }
         let weak = self.reviews.host.clone();
         let bound = card.bound.clone();
         let handoff: Handoff = Box::new(move |send| {
@@ -473,8 +480,7 @@ impl Host {
         if card.model.is_none() || card.result.is_some() {
             return;
         }
-        let mut action = card.bound.clone();
-        action["facts"] = card.view["facts"].clone();
+        let action = card.bound.clone();
         let reply = self
             .check(card)
             .and_then(|_| self.review_call(action, "evaluate"))
@@ -506,7 +512,6 @@ impl Host {
                 && card.result.is_none()
             {
                 card.view["facts"] = data.unwrap_or(Value::Null);
-                self.evaluate_card(reference);
             }
         }
         let mut finished = vec![];
@@ -529,6 +534,9 @@ impl Host {
                 && self.review_call(card.bound.clone(), "withdraw")? == json!({})
             {
                 card.return_to_review()?;
+                if value["kind"] == "routines" {
+                    card.view["routineHold"] = json!(true);
+                }
                 self.reviews.cards.insert(reference, card);
                 continue;
             }
@@ -597,7 +605,6 @@ impl Host {
             .filter_map(|(&reference, c)| {
                 (c.activation.is_some()
                     && c.result.is_none()
-                    && c.view.get("facts").is_some()
                     && c.view["decision"]["concerns"]
                         .as_array()
                         .is_some_and(Vec::is_empty))
@@ -699,9 +706,7 @@ impl Host {
                     stop: None,
                 },
             );
-            if no_probe {
-                self.evaluate_card(reference);
-            }
+            self.evaluate_card(reference);
         }
         // Keep waiting work on its card. Removal or approval cancels a queued
         // inspection without dropping the next card's column information.

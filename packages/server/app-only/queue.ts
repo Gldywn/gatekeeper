@@ -342,7 +342,7 @@ export function claim(
     )
       relations = tables;
   } catch {
-    // Classification at reservation is mandatory even if annotations are unavailable.
+    // Missing annotations do not prevent review.
   }
   const row = {
     requestId: request.id,

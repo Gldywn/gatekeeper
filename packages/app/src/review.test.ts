@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { assessment } from "./assessment";
 import { formatted, positional } from "./results";
-import { afterDecision, localReviews, nextWaiting, type Review, readable } from "./review";
+import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";
 
 const row = (id: string, changes: Partial<Review> = {}): Review => ({
   id,
@@ -90,17 +90,18 @@ it("keeps the active profile and revision separate", () => {
   ).toEqual([a]);
 });
 
-it("only offers single unblocked reads", async () => {
+it("keeps the scroll check and leaves the read-only restriction to PostgreSQL", async () => {
   expect(await loadPgParser()).toBe(true);
-  expect(readable("SELECT 1")).toBe(true);
-  for (const sql of [
-    "SELECT (",
-    "SELECT 1; SELECT 1",
-    "DROP TABLE sample",
-    "UPDATE t SET i=0",
-    "SELECT 1\0",
-  ]) {
-    expect(readable(sql), sql).toBe(false);
+  for (const sql of ["SELECT 1", "SELECT (", "DELETE FROM sample", "UPDATE t SET i=0"]) {
+    const html = reviewCard({
+      ...row("a", { sql }),
+      state: "ready",
+      leaseId: "a",
+      leaseExpiresAt: 1,
+    });
+    expect(html).toContain("sql-frame");
+    expect(html).toContain("data-approve");
+    expect(html).not.toContain("mode is required");
   }
 });
 

@@ -28,7 +28,7 @@ import {
 } from "./decision.js";
 import { jev, jevAdapter, jevId } from "./jev.js";
 import { ModelReviews } from "./models.js";
-import { postgresInput } from "./postgres-input.js";
+import { postgresInput, postgresRoutines } from "./postgres-input.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
@@ -154,19 +154,13 @@ it.each([
     expiresAt: deadline(),
     automatic: { activation: randomUUID(), revision: config.revision },
   };
-  const facts = [
-    {
-      schema: "example",
-      name: "provider_requests",
-      columns: ["id", "status", "created_at", "body"],
-    },
-  ];
   checks.plan(row, config);
-  expect(checks.inspect(row.leaseId, facts)).toEqual({ started: true, automatic: false });
+  expect(checks.inspect(row.leaseId)).toEqual({ started: true, automatic: true });
   await vi.waitFor(() => expect(requests).toHaveLength(1));
   expect(JSON.parse(requests[0].body).state.sql).toEqual(postgresInput(sql));
-  expect(() => checks.automatic(row.leaseId, sql)).toThrow();
+  await vi.waitFor(() => expect(checks.automatic(row.leaseId, sql)).toMatchObject(row.automatic));
   const copy = postgresInput(sql);
+  expect(postgresRoutines(sql)).not.toBeNull();
   expect(copy).not.toBeNull();
   expect(copy).not.toMatch(/archive-example|BOOKED|REJECTED|'/);
   expect(copy?.match(/\$\d+/g)).toHaveLength(count);
@@ -198,20 +192,9 @@ it("isolates pending evaluations by lease and drops invalidated or expired revie
   checks.plan(row, { ...config, thresholds: { ...thresholds, action_danger: 0.1 } });
   checks.plan(row, config);
   checks.plan({ ...row, profileId: "b", leaseId: "two", sql: "SELECT $1 FROM lab.orders" }, config);
-  const facts = [{ schema: "lab", name: "orders", columns: ["id"] }];
-  const mismatch =
-    'SELECT o.id FROM lab.orders o JOIN lab.products p ON o.id=p.id WHERE o.id=o."active"';
-  checks.plan({ ...row, leaseId: "mismatch", sql: mismatch }, config);
-  expect(
-    checks.inspect("mismatch", [
-      ...facts,
-      { schema: "lab", name: "products", columns: ["id", "active"] },
-    ]),
-  ).toEqual({ started: false, automatic: false });
-  expect(requests).toHaveLength(0);
-  expect(checks.inspect("one", facts)).toEqual({ started: true, automatic: false });
-  expect(checks.inspect("one", facts)).toBeNull();
-  checks.inspect("two", facts);
+  expect(checks.inspect("one")).toEqual({ started: true, automatic: false });
+  expect(checks.inspect("one")).toBeNull();
+  checks.inspect("two");
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toEqual([
       { leaseId: "one", model: jevId, name: jevAdapter.name, concerns: ["action_danger"] },
@@ -226,7 +209,7 @@ it("isolates pending evaluations by lease and drops invalidated or expired revie
   expect(checks.snapshot(active)).toHaveLength(1);
   const wide = `SELECT ${"id,".repeat(8000)}id FROM lab.orders`;
   checks.plan({ ...row, leaseId: "wide", sql: wide }, config);
-  checks.inspect("wide", facts);
+  checks.inspect("wide");
   active.add("wide");
   await vi.waitFor(() =>
     expect(checks.snapshot(active)).toContainEqual({
@@ -240,7 +223,7 @@ it("isolates pending evaluations by lease and drops invalidated or expired revie
   expect(requests).toHaveLength(1);
   hang = true;
   checks.plan({ ...row, leaseId: "three" }, config);
-  checks.inspect("three", facts);
+  checks.inspect("three");
   await vi.waitFor(() => expect(requests).toHaveLength(2));
   expect(checks.snapshot(new Set())).toEqual([]);
   expect(checks.snapshot(active)).toEqual([]);
@@ -258,11 +241,13 @@ it("withdraws a manual evaluation independently of Auto mode on the same connect
     sql: "SELECT id FROM lab.orders LIMIT 5",
     expiresAt: deadline(),
   };
-  const facts = [{ schema: "lab", name: "orders", columns: ["id"], plain: true, indexes: null }];
   checks.plan(row, config);
-  checks.plan({ ...row, leaseId: "manual", sql: "SELECT id FROM lab.orders" }, config);
-  expect(checks.inspect("auto", facts)).toEqual({ started: true, automatic: true });
-  expect(checks.inspect("manual", facts)).toEqual({ started: true, automatic: false });
+  checks.plan(
+    { ...row, automatic: undefined, leaseId: "manual", sql: "SELECT id FROM lab.orders" },
+    config,
+  );
+  expect(checks.inspect("auto")).toEqual({ started: true, automatic: true });
+  expect(checks.inspect("manual")).toEqual({ started: true, automatic: false });
   checks.settings({ kind: "drop", leases: ["manual"] });
   await vi.waitFor(() =>
     expect(checks.snapshot(new Set(["auto", "manual"]))).toMatchObject([{ leaseId: "auto" }]),

@@ -14,7 +14,7 @@ impl Rows {
     }
 }
 
-pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {
+fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()> {
     // Keep unqualified relation lookup in the original order, but resolve every
     // operator of our pre-approval query in pg_catalog.
     let path = client
@@ -27,9 +27,9 @@ pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()
     client
         .command("SET LOCAL search_path = pg_catalog")
         .map_err(|_| ())?;
-    let sql = CString::new(include_str!("inspect.sql")).map_err(|_| ())?;
-    let value =
-        CString::new(json!({"relations":relations,"path":path}).to_string()).map_err(|_| ())?;
+    let sql = CString::new(sql).map_err(|_| ())?;
+    input["path"] = path;
+    let value = CString::new(input.to_string()).map_err(|_| ())?;
     let rows = unsafe {
         Rows(pq::PQexecParams(
             client.0,
@@ -48,6 +48,37 @@ pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()
     {
         return Err(());
     }
+    Ok(rows)
+}
+
+pub(super) fn builtins(client: &mut Client, refs: &Value) -> Result<bool, ()> {
+    if !refs.is_array() {
+        return Ok(false);
+    }
+    // Restore the exact search path (including "$user") without interpolating
+    // it into SQL. Use this same backend and role for the actual statement.
+    client.command("SAVEPOINT routine_check").map_err(|_| ())?;
+    let rows = catalog(client, include_str!("routines.sql"), json!({"refs":refs}))?;
+    let safe = unsafe {
+        pq::PQntuples(rows.0) == 1
+            && pq::PQnfields(rows.0) == 1
+            && CStr::from_ptr(pq::PQgetvalue(rows.0, 0, 0)).to_bytes() == b"t"
+    };
+    client
+        .command("ROLLBACK TO SAVEPOINT routine_check")
+        .map_err(|_| ())?;
+    client
+        .command("RELEASE SAVEPOINT routine_check")
+        .map_err(|_| ())?;
+    Ok(safe)
+}
+
+pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {
+    let rows = catalog(
+        client,
+        include_str!("inspect.sql"),
+        json!({"relations":relations}),
+    )?;
     let mut result = Vec::new();
     let mut size = 0;
     for i in 0..unsafe { pq::PQntuples(rows.0) } {

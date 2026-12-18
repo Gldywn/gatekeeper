@@ -474,15 +474,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const target = { profileId: "a", destinationRevision: "1" };
     const mode = { command: "autoMode", ...target, activation, revision };
     const sql = "SELECT status FROM lab.orders WHERE id=42 /* private */";
-    const facts = [
-      {
-        schema: "lab",
-        name: "orders",
-        plain: true,
-        columns: ["id", "status"],
-        indexes: [{ unique: true, integerLookup: true, columns: ["id"] }],
-      },
-    ];
     let score = 0.1,
       status = 200;
     const bodies: string[] = [];
@@ -535,19 +526,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         sql: text,
         kind: "evaluate",
         source: "human",
-        facts,
       };
       expect(await act({ ...evaluation, sql: `${text} ` })).toBeNull();
-      const started = !text.includes('"Dupont"');
-      expect(await act(evaluation)).toEqual({ started, automatic: text === sql });
+      expect(await act(evaluation)).toEqual({ started: true, automatic: true });
       expect(await act(evaluation)).toBeNull();
       const leases = [{ requestId, leaseId, attemptId: null }];
-      if (started)
-        await vi.waitFor(async () =>
-          expect(
-            (await app.send({ command: "maintain", leases, reviews: true })).reviews,
-          ).toHaveLength(1),
-        );
+      await vi.waitFor(async () =>
+        expect(
+          (await app.send({ command: "maintain", leases, reviews: true })).reviews,
+        ).toHaveLength(1),
+      );
       return {
         requestId,
         leaseId,
@@ -557,7 +545,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         sql: text,
         kind: "auto",
         source: "automatic",
-        facts,
       };
     };
     const first = await check();
@@ -567,7 +554,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(bodies[0]).not.toContain("Check invoices");
     for (const change of [
-      { facts: [] },
       { sql: `${sql} ` },
       { registrationId: randomUUID() },
       { generation: randomUUID() },
@@ -609,17 +595,19 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       "SELECT count(*) FROM lab.orders",
     ]) {
       await submit(app.client, text);
-      expect(await act(await check(text))).toBeNull();
+      const approved = await act(await check(text));
+      expect(approved.bound).toMatchObject({ access: "read", sql: text });
+      expect(approved.routineCheck).toBeInstanceOf(Array);
     }
     const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
     await submit(app.client, unknown);
-    expect(await act(await check(unknown))).toBeNull();
-    expect(bodies).toHaveLength(7);
-    expect(bodies.join("")).not.toMatch(/Dupont/);
-    const manual = "SELECT status FROM lab.orders";
-    await submit(app.client, manual);
-    expect(await act(await check(manual))).toBeNull();
+    expect((await act(await check(unknown))).bound.sql).toEqual(unknown);
     expect(bodies).toHaveLength(8);
+    expect(bodies.at(-1)).toContain("Dupont");
+    const literal = "SELECT email FROM lab.orders WHERE status='a;b'";
+    await submit(app.client, literal);
+    expect((await act(await check(literal))).bound.sql).toEqual(literal);
+    expect(bodies.at(-1)).not.toContain("a;b");
     score = 0.2;
     await submit(app.client);
     expect(await act(await check())).toBeNull();
@@ -656,7 +644,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const claim = async () => {
       const row = await app.send({ command: "claim", ...target, model });
       const { requestId, leaseId, generation, registrationId, sql } = row;
-      const facts = [{ schema: "lab", name: "orders", columns: ["status"] }];
       const reply = await app.send({
         command: "review",
         action: {
@@ -668,10 +655,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           registrationId,
           sql,
           ...target,
-          facts,
         },
       });
-      expect(reply).toEqual(row.planned ? { started: true, automatic: false } : null);
+      expect(reply).toEqual(row.planned ? { started: true, automatic: !!row.automatic } : null);
       return row;
     };
     const sql = "SELECT status FROM lab.orders LIMIT 1";
@@ -706,6 +692,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(recovered.requestId).toBe(first.requestId);
     expect(recovered.automatic).toBeUndefined();
     expect(requests).toHaveLength(1);
+    await app.send({ command: "autoMode", ...target, revision, activation: null });
     await submit();
     await claim();
     expect(requests[1].aborted).toBe(false);
@@ -939,10 +926,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
               generation,
               registrationId,
               ...target,
-              facts: null,
             },
           }),
-        ).toEqual({ started: true, automatic: false });
+        ).toEqual({ started: true, automatic: true });
       expect(await app.send(status)).toEqual({ count: 1, alert: true });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
       expect(await app.send(status)).toEqual({ count: 1, alert: false });
@@ -1137,7 +1123,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     },
   );
 
-  it("refuses a stale or unsafe review and never reoffers an uncertain dispatch", async () => {
+  it("leaves SQL enforcement to the read-only backend, refuses a stale review and never reoffers an uncertain dispatch", async () => {
     const app = await labeled();
     const { send, ctx } = app;
     const act = (action: object) => send({ command: "review", action });
@@ -1164,8 +1150,20 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       };
       const answer = await act(approve);
       if (sql !== "SELECT 1") {
-        expect(answer).toBeNull();
-        expect(await act({ ...approve, kind: "reject", reason: "Change the query." })).toEqual({});
+        expect(answer.bound).toMatchObject({ sql, source: "human", access: "read" });
+        expect(await act({ ...answer.bound, kind: "dispatch" })).toBeTruthy();
+        expect(
+          await act({
+            ...answer.bound,
+            kind: "resolve",
+            outcome: {
+              status: "failed",
+              error: "The query failed at execution.",
+              sqlstate: sql.startsWith("DELETE") ? "25006" : "42601",
+            },
+          }),
+        ).toEqual({});
+        expect(get(ctx, requestId)?.state).toBe("failed");
         continue;
       }
       const { bound } = answer;

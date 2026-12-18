@@ -1,7 +1,7 @@
 # PostgreSQL reads in the Mac app
 
 PostgreSQL refuses ordinary writes to persistent local tables inside the app's
-transaction even if Gatekeeper mistakes a write for a read. For example, a
+transaction. Manual approval and Auto mode use this same restriction. For example, a
 function called by an approved `SELECT` cannot delete a row in that transaction.
 This protection works without a separate role.
 
@@ -14,28 +14,40 @@ new model settings turns it off. The selected model checks reads on every
 connection, including reads that require manual approval.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
-replaces supported literals with parameters and parses the result again.
-The app checks each column against its source in the local catalog before
-sending it. A match in a different table or subquery does not count.
-For example, an unknown column written in double quotes
-could be a mistaken string literal. It stays local. Identifiers such as
-aliases and function names may themselves reveal sensitive information.
-It sends no rows, agent intent or catalog metadata. If removing a value
-loses necessary context, or the whole input cannot fit, the read stays
-manual. The result also stays manual if any question raises a concern,
-the model is unavailable or the answer is incomplete.
+replaces literals with parameters and parses the result again. This includes
+JSON keys and paths, limits, and every entry in a list. A provider can see
+aliases, routine names and even unknown identifiers. Text in double quotes
+is an identifier in PostgreSQL. Do not use double quotes for private values.
+Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
+cannot preserve the statement structure, or the whole input cannot fit,
+the request stays manual. The same applies if the model is unavailable,
+its answer is incomplete or any of its five questions raises a concern.
+Column alerts help human reviewers and have no vote in Auto mode.
 
-Automatic approval requires named columns from one schema-qualified base
-table verified against the catalog. A lookup by a unique key can qualify
-when the catalog confirms that the integer comparison uses the index's
-equality semantics. An unfiltered read needs a constant limit within the preview
-cap. Expressions, unknown sources and column alerts keep the read manual.
-Catalog information can change between inspection and execution. A model
-can miss a disclosure even when the column names look harmless.
+For a passing evaluation, the PostgreSQL driver checks direct calls in the
+same read-only session immediately before dispatch. It binds names from the
+raw parse tree to a fixed catalog query. It never submits the statement for
+planning or argument resolution. Even planning could execute user code.
+It records the effective search path and uses only pg_catalog for its own
+lookup. A savepoint restores the original path before execution.
+
+For each function (including aggregates and window functions), operator
+and cast target, the driver checks every matching candidate in scope.
+Qualified names use only their specified schema. It requires pg_catalog
+objects and implementations below PostgreSQL's first normal object ID
+(16384) and rejects extension routines. It checks column types for custom
+I/O and casts added between built-in types. A missing routine, a possible
+user overload, unknown call syntax or a failed check requires manual review.
+Even an unrelated overload of the same name can cause a hold. Unknown
+columns and tables can still reach PostgreSQL and fail there. A built-in
+function can have effects of its own. The model assesses that risk.
+Concurrent catalog changes between the lookup and dispatch remain possible.
 
 Before dispatch the app checks the original SQL, lease, grant, destination
 revision, model and policy again. Both approval paths use the same execution
-controls below. The database receives the original SQL once.
+controls below. The database receives the original SQL once. PostgreSQL reports a refused
+write like any other failed statement. Both modes return up to 10,000 rows
+and 8 MiB, with `truncated` set when the app cuts the result.
 
 ## What enforces it
 
@@ -76,7 +88,9 @@ can affect files or other sessions if privileges allow it. An extension such as
 [`dblink`](https://www.postgresql.org/docs/current/contrib-dblink-exec.html)
 can commit changes through a separate connection, even to the same database.
 A view or a row security policy can call a function that never appears in
-the submitted SQL. A model that sees only the statement cannot see that call.
+the submitted SQL. Neither the catalog check nor the model follows these
+indirect calls. Auto mode does not hold a read simply because it uses a view
+or a table with a row security policy.
 Result limits do not bound database work or protect sensitive columns.
 Each decision covers one statement. Repeated lookups can retrieve many
 records even when each lookup returns just one row.

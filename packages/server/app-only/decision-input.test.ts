@@ -1,7 +1,7 @@
 import { beforeAll, expect, it } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { fits } from "./decision-input.js";
-import { postgresInput } from "./postgres-input.js";
+import { postgresInput, postgresRoutines } from "./postgres-input.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
@@ -59,6 +59,23 @@ it.each([
   "invalid",
 ])("keeps ambiguous or incomplete input local (%s)", (sql) => {
   expect(postgresInput(sql)).toBeNull();
+});
+
+it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
+  expect(postgresRoutines("SELECT 1")).toEqual([]);
+  expect(postgresRoutines("SELECT * FROM t TABLESAMPLE sample_method(1)")).toBeNull();
+  expect(
+    postgresRoutines(
+      "SELECT 'hidden'::lab.counter OPERATOR(lab.+) sum(id) OVER () FROM lab.orders",
+    ),
+  ).toEqual(
+    expect.arrayContaining([
+      { kind: "type", schema: "lab", name: "counter" },
+      { kind: "operator", schema: "lab", name: "+" },
+      { kind: "call", name: "sum" },
+      { kind: "relation", schema: "lab", name: "orders" },
+    ]),
+  );
 });
 
 it("checks each complete model input in the adapter's own units", () => {

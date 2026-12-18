@@ -106,6 +106,18 @@ pub fn child() -> Result<(), ()> {
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
+            if job
+                .request
+                .routine_check
+                .as_ref()
+                .is_some_and(|refs| structure::builtins(&mut client, refs) != Ok(true))
+            {
+                serde_json::to_writer(io::stdout().lock(), &failure("routines", false, None))
+                    .map_err(|_| ())?;
+                io::stdout().write_all(b"\n").map_err(|_| ())?;
+                let _ = client.command("ROLLBACK");
+                return Ok(());
+            }
             let sql = CString::new(job.request.sql.as_str()).map_err(|_| ())?;
             io::stdout().write_all(b"ready\n").map_err(|_| ())?;
             let mut action = [0];

@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { classifyPg } from "../../plugin/src/sql/pg/classify.js";
 import { LEASE_MS } from "../src/config.js";
 import type { StoreContext } from "../src/store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "../src/store/requests.js";
 import type { ModelReviews } from "./models.js";
-import { eligiblePostgres } from "./postgres-auto.js";
+import { postgresRoutines } from "./postgres-input.js";
 import { invalidate, profileScope } from "./queue.js";
 
 const lease = z
@@ -61,11 +60,10 @@ export const review = z
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
       binding.extend({ kind: z.literal("approve"), flags: flags.optional() }),
-      binding.extend({ kind: z.literal("evaluate"), facts: z.unknown() }),
+      binding.extend({ kind: z.literal("evaluate") }),
       binding.extend({
         kind: z.literal("auto"),
         source: z.literal("automatic"),
-        facts: z.unknown(),
       }),
       binding.extend({ kind: z.literal("reject"), reason: z.string().max(2000).optional() }),
       attempt.extend({ kind: z.literal("dispatch") }),
@@ -121,7 +119,6 @@ export function maintainLeases(
 export function decideReview(
   ctx: StoreContext,
   child: string,
-  parser: boolean,
   action: z.infer<typeof review>["action"],
   models: ModelReviews,
 ) {
@@ -188,7 +185,7 @@ export function decideReview(
     action.kind === "evaluate"
   ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
-    if (action.kind === "evaluate") return models.inspect(leaseId, action.facts);
+    if (action.kind === "evaluate") return models.inspect(leaseId);
     if (action.kind === "reject") {
       resolve(ctx, id, leaseId, {
         status: "rejected",
@@ -198,17 +195,7 @@ export function decideReview(
       });
       return {};
     }
-    const verdict = parser && classifyPg(row.sql);
-    if (
-      !verdict ||
-      verdict.blocked ||
-      verdict.class !== "read" ||
-      row.leaseExpiresAt <= ctx.now() ||
-      row.expiresAt <= ctx.now()
-    )
-      throw Error();
     const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
-    if (action.kind === "auto" && !eligiblePostgres(sql, action.facts)) throw Error();
     const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
       requestId: id,
@@ -233,7 +220,8 @@ export function decideReview(
         lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
       .run(fingerprint(attemptId), ctx.now() + LEASE_MS, id);
     return {
-      bound: { ...bound, attemptId, access: verdict.class },
+      bound: { ...bound, attemptId, access: "read" },
+      routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }
@@ -264,6 +252,7 @@ export function decideReview(
   if (action.kind === "withdraw") {
     if (handedOff) throw Error();
     withdrawExecution(ctx, id, leaseId);
+    models.drop(leaseId);
     if (!live) invalidate(ctx, "withdraw");
     return {};
   }

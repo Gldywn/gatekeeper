@@ -148,7 +148,10 @@ stays unknown after the retained rows expire.
 
 The model credential travels only over the inherited stream and to the
 selected provider. The service keeps it in memory. A claim can plan a check
-once. Send `evaluate` after inspecting the tables locally. Use `drop` with
+once. Send `evaluate` with the original binding. Table annotations are independent.
+An automatic reservation returns `routineCheck` for the native driver.
+It must verify the references on the execution connection before requesting
+dispatch. On failure, withdraw the attempt and show the hold. Use `drop` with
 lease IDs to release individual checks. Changing model settings requires
 `clear`, which also disarms every connection. See the [read guarantees](../../../docs/APP-READS.md).
 

@@ -1,6 +1,6 @@
 import { capitalize, clock, escapeHtml } from "../../plugin/src/html";
 import { agentBadge, checkIcon, xCircleIcon } from "../../plugin/src/icons";
-import { overflowCue } from "../../plugin/src/overflow-cue";
+import { overflowCue, SCROLL_NOTE } from "../../plugin/src/overflow-cue";
 import { detailHtml } from "../../plugin/src/render/detail";
 import {
   auditItem,
@@ -10,8 +10,7 @@ import {
   queueRowHtml,
   recentRowHtml,
 } from "../../plugin/src/render/inbox";
-import { cardHtml, denyField } from "../../plugin/src/render/queue";
-import { classifyPg } from "../../plugin/src/sql/pg/classify";
+import { denyField, renderCard } from "../../plugin/src/render/queue";
 import { recordedSensitivity } from "../../plugin/src/sql/schema";
 import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
@@ -32,6 +31,7 @@ export type Review = Pick<
   waiting?: boolean;
   facts?: TableFacts[] | null;
   decision?: Finding | null;
+  routineHold?: boolean;
   stop?: "pending" | "sent" | "error";
 };
 type Snapshot = { reviews: Review[]; ready: string[]; automatic?: string[] };
@@ -46,13 +46,19 @@ export function localReviews(
     )
     .sort((a, b) => a.createdAt - b.createdAt);
 }
-export function readable(sql: string) {
-  try {
-    const verdict = classifyPg(sql);
-    return !!verdict && !verdict.blocked && verdict.class === "read";
-  } catch {
-    return false;
-  }
+export function reviewCard(card: Card) {
+  return renderCard(
+    card,
+    engine,
+    new Map(),
+    {
+      cls: "read",
+      approveEnabled: false,
+      approveLabel: "Approve",
+      note: SCROLL_NOTE,
+    },
+    false,
+  );
 }
 export function nextWaiting(rows: Review[], current: Review, selected: string) {
   const i = rows.findIndex((r) => r.reference === current.reference);
@@ -180,15 +186,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const focus = list.contains(document.activeElement)
         ? (document.activeElement as HTMLElement)?.dataset.row
         : null;
-      const open = rows
-        .map((r) =>
-          queueRowHtml(
-            proposal(r),
-            r.waiting ? "read" : (classifyPg(r.sql)?.class ?? "unknown"),
-            selected === r.id,
-          ),
-        )
-        .join("");
+      const open = rows.map((r) => queueRowHtml(proposal(r), "read", selected === r.id)).join("");
       const recent = history.map((item) => recentRowHtml(item, selected === item.id)).join("");
       list.innerHTML =
         open || recent
@@ -217,6 +215,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.stop,
           row.facts !== undefined,
           row.decision,
+          row.routineHold,
           profile.settings,
         ])
       : (item?.id ?? "");
@@ -308,9 +307,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
     Object.assign(card, assessment(card.sql, row.facts, profile.settings));
     const who = card.session;
-    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${cardHtml(card, engine, new Map())}`;
+    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card)}`;
     const note = queue.querySelector<HTMLElement>(".cs-auto");
-    if (note) note.innerHTML = concernText(row.decision);
+    if (note) {
+      if (row.routineHold)
+        note.textContent = "PostgreSQL couldn’t confirm that all functions are built in.";
+      else note.innerHTML = concernText(row.decision);
+    }
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");
@@ -325,11 +328,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         frame.inert
       )
         return;
-      if (
-        decision === "approve" &&
-        (!card.endSeen || !readable(card.sql) || Date.now() >= row.expiresAt)
-      )
-        return;
+      if (decision === "approve" && (!card.endSeen || Date.now() >= row.expiresAt)) return;
       busy = true;
       const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
       for (const b of controls) b.disabled = true;
@@ -358,23 +357,21 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (!approve) return;
     approve.disabled = true;
     const bar = find(".dbar");
-    if (readable(card.sql)) {
-      const note = bar.querySelector<HTMLElement>(".nb-msg");
-      release = overflowCue(
-        find(".sql-frame"),
-        find(".card .sql"),
-        () => {
-          card.endSeen = true;
-          approve.disabled = busy || Date.now() >= card.expiresAt;
-          approve.removeAttribute("aria-describedby");
-          if (note) note.style.visibility = "hidden";
-        },
-        { pane, bar, note, request: card },
-      );
-      approve.onclick = (e) => {
-        if (e.detail <= 1) void decide("approve");
-      };
-    }
+    const cue = bar.querySelector<HTMLElement>(".nb-msg");
+    release = overflowCue(
+      find(".sql-frame"),
+      find(".card .sql"),
+      () => {
+        card.endSeen = true;
+        approve.disabled = busy || Date.now() >= card.expiresAt;
+        approve.removeAttribute("aria-describedby");
+        if (cue) cue.style.visibility = "hidden";
+      },
+      { pane, bar, note: cue, request: card },
+    );
+    approve.onclick = (e) => {
+      if (e.detail <= 1) void decide("approve");
+    };
     button("[data-reject]")!.onclick = (e) => {
       if (e.detail <= 1) void decide("reject");
     };

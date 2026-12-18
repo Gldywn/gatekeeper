@@ -183,6 +183,92 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       await executor.close();
     }
   });
+  it("resolves routine candidates on the execution backend before handing off any SQL", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresRoutines } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const auto = (sql: string) => {
+      const routineCheck = postgresRoutines(sql);
+      expect(routineCheck, sql).not.toBeNull();
+      const job = { ...request({ sql }), routineCheck };
+      return executor.run(job);
+    };
+    await observer.query(`
+      CREATE FUNCTION ${schema}.lower(text) RETURNS text IMMUTABLE LANGUAGE plpgsql
+        AS $$ BEGIN RAISE EXCEPTION 'must not plan'; END $$;
+      CREATE FUNCTION ${schema}.plus(int,int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT $1 + $2';
+      CREATE OPERATOR ${schema}.+ (FUNCTION=${schema}.plus, LEFTARG=int, RIGHTARG=int);
+      CREATE AGGREGATE ${schema}.total(int) (SFUNC=int4pl, STYPE=int);
+      CREATE DOMAIN ${schema}.counter AS int CHECK (VALUE > 0);
+      CREATE TABLE ${schema}.custom (v ${schema}.counter);
+      CREATE SCHEMA IF NOT EXISTS routine_ext;
+      CREATE EXTENSION IF NOT EXISTS hstore WITH SCHEMA routine_ext;
+    `);
+    expect(
+      (
+        await observer.query(
+          "SELECT bool_and(oid>=16384) AS added FROM pg_proc WHERE pronamespace='routine_ext'::regnamespace",
+        )
+      ).rows[0].added,
+    ).toBe(true);
+    expect(
+      (
+        await observer.query(`SELECT bool_and(oid<16384) AS builtin FROM pg_proc
+      WHERE proname IN ('lower','count','row_number','current_setting') AND pronamespace='pg_catalog'::regnamespace`)
+      ).rows[0].builtin,
+    ).toBe(true);
+    expect(
+      (
+        await observer.query(`SELECT bool_and(oid>=16384) AS added FROM pg_proc
+      WHERE pronamespace='${schema}'::regnamespace`)
+      ).rows[0].added,
+    ).toBe(true);
+    const held = { ok: false, dispatched: false, kind: "routines" };
+    expect(await auto("SELECT lower('ABC'), 2+3")).toMatchObject({ rows: [["abc", "5"]] });
+    await observer.query(`ALTER ROLE gatekeeper_test SET search_path = ${schema}, pg_catalog`);
+    try {
+      for (const sql of [
+        "SELECT lower('ABC')",
+        `SELECT ${schema}.lower('ABC')`,
+        "SELECT 2+3",
+        `SELECT 2 OPERATOR(${schema}.+) 3`,
+        "SELECT total(price) OVER () FROM items",
+        "SELECT total(price) FROM items",
+        "SELECT '1'::counter",
+        "SELECT counter('1')",
+        "SELECT * FROM custom",
+        "SELECT routine_ext.hstore('key','data')",
+        "SELECT unknown_routine(1)",
+        "SELECT 1 WHERE EXISTS (SELECT lower('x'))",
+      ])
+        expect(await auto(sql), sql).toMatchObject(held);
+      for (const sql of [
+        "SELECT pg_catalog.lower('ABC')",
+        "SELECT 2 OPERATOR(pg_catalog.+) 3",
+        "SELECT current_setting('transaction_read_only')",
+        "SELECT count(*), row_number() OVER () FROM items",
+        "WITH wanted(id) AS (VALUES (1),(2)) SELECT * FROM wanted WHERE id IN (1,2)",
+        "SELECT json_build_object('rows',COALESCE(json_agg(json_build_object('id',id)),'[]'::json)) FROM items",
+        "SELECT a.v ->> 'ref' FROM items CROSS JOIN LATERAL jsonb_array_elements('[{}]'::jsonb) a(v)",
+      ])
+        expect(await auto(sql), sql).toMatchObject({ ok: true });
+      expect(await auto("SELECT missing FROM items")).toMatchObject({
+        dispatched: true,
+        code: "42703",
+      });
+      expect(await auto("DELETE FROM items")).toMatchObject({ dispatched: true, code: "25006" });
+      await observer.query(`CREATE FUNCTION ${schema}.convert_id(int) RETURNS uuid IMMUTABLE LANGUAGE sql AS 'SELECT NULL::uuid';
+        CREATE CAST (int AS uuid) WITH FUNCTION ${schema}.convert_id(int)`);
+      try {
+        expect(await auto("SELECT 1::uuid")).toMatchObject(held);
+      } finally {
+        await observer.query("DROP CAST (int AS uuid)");
+      }
+    } finally {
+      await observer.query("ALTER ROLE gatekeeper_test RESET search_path");
+    }
+  }, 20000);
+
   it("inspects unqualified names in the original search path", () => {
     expect(nativeFacts(config, "pg_class")).toMatchObject([
       { name: "pg_class", columns: expect.arrayContaining(["relname"]) },

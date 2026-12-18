@@ -323,9 +323,7 @@ export async function serveAdmin(
         return input.reviews ? { deadlines, reviews } : deadlines;
       }
       case "review": {
-        const reply = host.update(() =>
-          decideReview(ctx, host.reviewer(), host.parser, input.action, models),
-        );
+        const reply = host.update(() => decideReview(ctx, host.reviewer(), input.action, models));
         if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
           models.drop(input.action.leaseId);
         return reply;

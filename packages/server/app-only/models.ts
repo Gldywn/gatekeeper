@@ -10,7 +10,6 @@ import {
   selectModel,
 } from "./decision.js";
 import { jevAdapter } from "./jev.js";
-import { eligiblePostgres, knownPostgresNames } from "./postgres-auto.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -55,7 +54,7 @@ type Check = {
   controller: AbortController;
   model: string;
   thresholds: Scores;
-  begin?: (facts: unknown) => boolean;
+  begin?: () => void;
   result?: Evaluation;
   automatic?: {
     activation: string;
@@ -152,33 +151,28 @@ export class ModelReviews {
             }
           : undefined,
     };
-    check.begin = (facts) => {
-      if (!this.covers(row.leaseId!) || !eligiblePostgres(row.sql, facts))
-        check.automatic = undefined;
-      const input = postgresInput(row.sql);
-      if (input && !check.automatic && !knownPostgresNames(row.sql, facts)) return false;
+    check.begin = () => {
+      if (!this.covers(row.leaseId!)) check.automatic = undefined;
       void evaluate(
         model,
-        input,
+        postgresInput(row.sql),
         Math.min(row.expiresAt, Date.now() + 12_000),
         check.controller.signal,
       ).then((result) => {
         check.result = result;
       });
-      return true;
     };
     this.checks.set(row.leaseId, check);
     return true;
   }
 
-  inspect(lease: string, facts: unknown) {
+  inspect(lease: string) {
     const check = this.checks.get(lease);
     if (!check?.begin) return null;
     const begin = check.begin;
     delete check.begin;
-    const started = begin(facts);
-    if (!started) this.drop(lease);
-    return { started, automatic: !!check.automatic };
+    begin();
+    return { started: true, automatic: !!check.automatic };
   }
 
   covers(leaseId: string, ready?: Set<string>) {
