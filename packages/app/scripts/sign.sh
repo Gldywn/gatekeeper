@@ -41,9 +41,11 @@ if [[ ${2:-} != --verify ]]; then
     codesign --force --sign "$identity" "$stamp" --identifier "$identifier" \
       ${options:+--options "$options"} "$@" "$path"
   }
+  sign_service() {
+    sign "$1" "$id.service" "$2" --entitlements "$(dirname "$0")/../src-tauri/service.entitlements"
+  }
   sign "$contents/Frameworks/better_sqlite3.node" "$id.sqlite" ""
-  sign "$contents/MacOS/$service" "$id.service" "$service_runtime" \
-    --entitlements "$(dirname "$0")/../src-tauri/service.entitlements"
+  sign_service "$contents/MacOS/$service" "$service_runtime"
   sign "$contents/MacOS/gatekeeper-relay" "$id.relay" runtime
   # Signing the bundle signs its main executable.
   sign "$app" "$id" runtime
@@ -61,7 +63,7 @@ check() {
   local path=$1 identifier=$2 hardened=$3 entitlements=$4 file="$contents/$1"
   local info runtime=no xml
   info=$(codesign -dvv "$file" 2>&1)
-  grep -qx "Identifier=$identifier" <<<"$info" || fail "$path: identifier"
+  grep -Fqx "Identifier=$identifier" <<<"$info" || fail "$path: identifier"
   if [[ $team == "not set" ]]; then
     grep -qx Signature=adhoc <<<"$info" || fail "$path: mixed signatures"
   else
@@ -78,15 +80,26 @@ check() {
 }
 hardened=yes
 [[ $team != "not set" ]] || hardened=no
+jit='{"com.apple.security.cs.allow-jit":true}'
 check Frameworks/better_sqlite3.node "$id.sqlite" no '{}'
-check "MacOS/$service" "$id.service" "$hardened" '{"com.apple.security.cs.allow-jit":true}'
+check "MacOS/$service" "$id.service" "$hardened" "$jit"
 check MacOS/gatekeeper-relay "$id.relay" yes '{}'
 check "MacOS/$main" "$id" yes '{}'
 if [[ $team == "not set" ]]; then
   # Keep the Developer ID requirement checked in ad hoc builds: exit 3 means it parsed
   # and failed, while a syntax error returns 1.
   status=0
-  codesign --verify --strict -R="$(developer_id XXXXXXXXXX)" "$contents/MacOS/$main" \
-    2>/dev/null || status=$?
+  codesign --verify --strict -R="$(developer_id XXXXXXXXXX) and identifier \"$id\"" \
+    "$contents/MacOS/$main" 2>/dev/null || status=$?
   [[ $status == 3 ]] || fail "Developer ID requirement: exit $status"
+fi
+if [[ $team == "not set" && ${2:-} != --verify ]]; then
+  # The ad hoc service runs unhardened, so sign a copy the way a Developer ID build does.
+  copy=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-sign.XXXXXX")
+  trap 'rm -rf "$copy"' EXIT
+  mkdir "$copy/MacOS"
+  cp "$contents/MacOS/$service" "$copy/MacOS/"
+  sign_service "$copy/MacOS/$service" runtime
+  echo "Copy of the service signed with hardened runtime:"
+  contents=$copy check "MacOS/$service" "$id.service" yes "$jit"
 fi

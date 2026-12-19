@@ -39,8 +39,8 @@ With `GATEKEEPER_SIGNING_IDENTITY` set to a Developer ID Application identity, e
 executable gets hardened runtime and a secure timestamp. Without it the build is
 signed ad hoc, for tests only. Ad hoc signatures have no Team ID, so library
 validation would stop a hardened service from loading the addon: the ad hoc service
-runs without hardened runtime and keeps its entitlement for the checks. CI builds
-ad hoc.
+runs without hardened runtime, and the script also signs a copy of it the way a
+Developer ID build does and checks that copy. CI builds ad hoc.
 
 A Developer ID build also checks the relay that asks for a credential and the parent of
 the read driver against the team in the app's own signature. Ad hoc builds compare code

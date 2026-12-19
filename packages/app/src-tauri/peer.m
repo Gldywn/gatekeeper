@@ -3,13 +3,28 @@
 
 // The app's own signature, or nil if it cannot be read. A Developer ID build pins
 // the code it trusts to the team found here, so no Team ID lives in the source.
+// The information comes from the file on disk: it counts only if the running code
+// validates as that exact file, or a swapped main executable could drop the team.
 static NSDictionary *own_signature(void) {
     SecCodeRef code = NULL;
     CFDictionaryRef info = NULL;
-    if (SecCodeCopySelf(0, &code) == errSecSuccess)
-        SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info);
+    SecRequirementRef running = NULL;
+    NSDictionary *own = nil;
+    if (SecCodeCopySelf(0, &code) == errSecSuccess &&
+        SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) == errSecSuccess) {
+        own = CFBridgingRelease(info);
+        NSData *hash = own[(__bridge NSString *)kSecCodeInfoUnique];
+        NSMutableString *rule = [NSMutableString stringWithString:@"cdhash H\""];
+        for (NSUInteger i = 0; i < hash.length; i++)
+            [rule appendFormat:@"%02x", ((const uint8_t *)hash.bytes)[i]];
+        [rule appendString:@"\""];
+        if (!hash.length || SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &running) ||
+            SecCodeCheckValidity(code, 0, running))
+            own = nil;
+    }
+    if (running) CFRelease(running);
     if (code) CFRelease(code);
-    return CFBridgingRelease(info);
+    return own;
 }
 
 // Without a team, as in an ad hoc build, only the identifier is required.
