@@ -520,7 +520,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=b4167b582b2f75f9a1be75495c41b765344fd03c",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["MIT"]
     },
     {
       "crate": "dispatch2",
@@ -530,7 +532,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=8852b424193ca41602281b3d7540d7c8ed51e49a",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["Zlib", "Apache-2.0", "MIT"]
     },
     {
       "crate": "objc2",
@@ -540,7 +544,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=8852b424193ca41602281b3d7540d7c8ed51e49a",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["MIT"]
     },
     {
       "crate": "objc2-core-foundation",
@@ -550,7 +556,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["Zlib", "Apache-2.0", "MIT"]
     },
     {
       "crate": "objc2-encode",
@@ -560,7 +568,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=8d214f5477365ffcbcbb7de058c86ed9a518efb7",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["MIT"]
     },
     {
       "crate": "objc2-foundation",
@@ -570,7 +580,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["MIT"]
     },
     {
       "crate": "objc2-io-kit",
@@ -580,7 +592,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["Zlib", "Apache-2.0", "MIT"]
     },
     {
       "crate": "objc2-metal",
@@ -590,7 +604,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["Zlib", "Apache-2.0", "MIT"]
     },
     {
       "crate": "objc2-system-configuration",
@@ -600,7 +616,9 @@
       "path": "LICENSE.md",
       "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
       "size": 1339,
-      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "gap": "LICENSE.md names the licence and links to its text. Upstream publishes no copyright line. licenses/spdx holds the text of each licence it names, unaltered from SPDX.",
+      "texts": ["Zlib", "Apache-2.0", "MIT"]
     },
     {
       "crate": "defmt-parser",
@@ -652,5 +670,32 @@
       "size": 1023,
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
     }
-  ]
+  ],
+  "spdx": {
+    "repository": "spdx/license-list-data",
+    "revision": "31ba1a50e5397e00a304dbadc76531740e89ee48",
+    "files": [
+      {
+        "id": "MIT",
+        "path": "text/MIT.txt",
+        "url": "https://api.github.com/repos/spdx/license-list-data/contents/text/MIT.txt?ref=31ba1a50e5397e00a304dbadc76531740e89ee48",
+        "size": 1078,
+        "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+      },
+      {
+        "id": "Zlib",
+        "path": "text/Zlib.txt",
+        "url": "https://api.github.com/repos/spdx/license-list-data/contents/text/Zlib.txt?ref=31ba1a50e5397e00a304dbadc76531740e89ee48",
+        "size": 838,
+        "sha256": "bfb1112d49db5b1daecdfef24bd7e2f3ea0bafb33aa67aa0ab51e2bf8407c03d"
+      },
+      {
+        "id": "Apache-2.0",
+        "path": "text/Apache-2.0.txt",
+        "url": "https://api.github.com/repos/spdx/license-list-data/contents/text/Apache-2.0.txt?ref=31ba1a50e5397e00a304dbadc76531740e89ee48",
+        "size": 10280,
+        "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+      }
+    ]
+  }
 }

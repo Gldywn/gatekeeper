@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { crates, licenceFiles, provenance } from "./crates.mjs";
+import { crates, licenceFiles, licenceIds, provenance } from "./crates.mjs";
 import { BUILD, bundleFiles, INPUTS, inputs, KEV, matches, ROOT, walk } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -380,6 +380,17 @@ function crateNotices(archives) {
         files.push(
           write(name, readFileSync(join(STAGE, "licenses/crates", `${c.name}-${c.version}`, name))),
         );
+        // Upstream may only name its licence: ship the pinned SPDX text of each one it names.
+        for (const id of pin.texts ?? []) {
+          if (!licenceIds(c.license).has(id))
+            throw Error(`${c.name} ${c.version} is not licensed under ${id}`);
+          const text = manifest.spdx.files.find((f) => f.id === id);
+          if (!text) throw Error(`no pinned SPDX text for ${id}`);
+          const dest = join(RESOURCES, "licenses/spdx", `${id}.txt`);
+          mkdirSync(dirname(dest), { recursive: true });
+          copyFileSync(join(STAGE, "spdx", text.path), dest);
+          files.push(relative(RESOURCES, dest));
+        }
       }
     }
     if (!files.length) missing.push(`${c.name} ${c.version}`);

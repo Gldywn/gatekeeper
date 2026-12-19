@@ -83,3 +83,10 @@ export function provenance(files, crate) {
     throw Error(`${crate.name} ${crate.version} records no GitHub repository and commit`);
   return { repository, revision: commit };
 }
+
+// The licence identifiers an SPDX expression names, operators and parentheses left out.
+export function licenceIds(expression) {
+  return new Set(
+    (expression ?? "").split(/[\s()]+/).filter((t) => t && !["AND", "OR", "WITH"].includes(t)),
+  );
+}

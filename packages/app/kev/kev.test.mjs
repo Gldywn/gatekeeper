@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { licenceFiles, provenance, sbomCrates } from "./crates.mjs";
+import { licenceFiles, licenceIds, provenance, sbomCrates } from "./crates.mjs";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -19,6 +19,7 @@ describe("helper manifest", () => {
     expect(list).toHaveLength(
       3 +
         manifest.python.sources.files.length +
+        manifest.spdx.files.length +
         manifest.kev.files.length +
         manifest.wheels.length +
         manifest.licenses.length +
@@ -36,6 +37,23 @@ describe("helper manifest", () => {
       expect(l.url).toBe(
         `https://api.github.com/repos/${l.repository}/contents/${l.path}?ref=${l.revision}`,
       );
+    const spdx = manifest.spdx;
+    for (const f of spdx.files) {
+      expect(f.path).toBe(`text/${f.id}.txt`);
+      expect(f.url).toBe(
+        `https://api.github.com/repos/${spdx.repository}/contents/${f.path}?ref=${spdx.revision}`,
+      );
+    }
+  });
+
+  it("names SPDX licences only from the expression, never its operators", () => {
+    expect([...licenceIds("(MIT OR Apache-2.0) AND Unicode-3.0")]).toEqual([
+      "MIT",
+      "Apache-2.0",
+      "Unicode-3.0",
+    ]);
+    expect(licenceIds("Apache-2.0 WITH LLVM-exception OR MIT").has("MIT")).toBe(true);
+    expect(licenceIds("MIT-0").has("MIT")).toBe(false);
   });
 
   it("refuses an entry that could escape the input folder or skip its digest", () => {

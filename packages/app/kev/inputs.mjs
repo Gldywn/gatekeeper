@@ -14,6 +14,7 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
     { file: base(manifest.python.url), ...manifest.python },
     { file: base(manifest.python.notices.url), ...manifest.python.notices },
     ...manifest.python.sources.files.map((f) => ({ file: `cpython/${f.path}`, ...f })),
+    ...manifest.spdx.files.map((f) => ({ file: `spdx/${f.path}`, ...f })),
     { file: base(manifest.uv.url), ...manifest.uv },
     ...manifest.kev.files.map((f) => ({ file: `kev/${f.path}`, ...f })),
     ...manifest.wheels.map((w) => ({ file: `wheels/${base(w.url)}`, ...w })),

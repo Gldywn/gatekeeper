@@ -260,7 +260,11 @@ build fails when one is missing:
   `crateLicenses` in `helper.json` pins the files from the repository and commit that the
   archive's own `Cargo.toml` and `.cargo_vcs_info.json` record, and the build checks both.
   It fails on a crate left without a licence file, and refuses a pin for a crate that ships
-  its own. No notice is generated from crate metadata.
+  its own. When upstream only names its licence, the pin lists those licences under `texts`
+  and records the gap under `gap`: the build then ships each named licence's text unaltered
+  from SPDX's licence list, pinned under `spdx`, refuses a licence the crate's own expression
+  does not name, and copies the gap note into the index. No notice is generated from crate
+  metadata.
 
 ## Commands
 
