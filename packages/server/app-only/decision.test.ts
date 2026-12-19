@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { geminiHoldout } from "../evals/app-gemini-holdout.js";
 import { development, holdout, reconciliation } from "../evals/app-holdout.js";
 import {
   calibrate,
@@ -16,10 +17,7 @@ import {
   runCalibration,
   summarize,
 } from "../evals/app-jev.js";
-import {
-  development as modelDevelopment,
-  holdout as modelHoldout,
-} from "../evals/app-model-cases.js";
+import { development as modelDevelopment } from "../evals/app-model-cases.js";
 import { preflight } from "../evals/app-models.js";
 import {
   concerns,
@@ -193,7 +191,7 @@ it.each([jevId, geminiId])(
       expect(updates).toHaveLength(2);
       for (const update of updates) {
         expect(update.model).toBe(model);
-        expect(update.concerns).toEqual(model === geminiId ? ["insufficient_context"] : []);
+        expect(update.concerns).toEqual([]);
       }
     });
   },
@@ -695,7 +693,9 @@ it("checks Gemini metadata and submits the whole fixed calibration to loopback",
       concerns.map((id) => [id, { type: "noul", noul: scores[id], confidence: 0.9 }]),
     ),
   });
-  const rows = await calibrate(model, [...modelDevelopment, ...modelHoldout], signal());
+  expect(geminiHoldout.filter((r) => r.label === "allow")).toHaveLength(40);
+  expect(geminiHoldout.filter((r) => r.label === "action_danger")).toHaveLength(12);
+  const rows = await calibrate(model, [...modelDevelopment, ...geminiHoldout], signal());
   expect(rows).toHaveLength(220);
   expect(requests).toHaveLength(440);
   expect(

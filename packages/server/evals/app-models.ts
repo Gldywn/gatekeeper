@@ -5,18 +5,21 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { type DecisionModel, planInputs, policy, type Scores } from "../app-only/decision.js";
-import { gemini, geminiDefaults } from "../app-only/gemini.js";
+import { gemini, geminiDefaults, geminiId } from "../app-only/gemini.js";
 import { laya, layaDefaults } from "../app-only/laya.js";
 import { postgresInput } from "../app-only/postgres-input.js";
+import { geminiHoldout } from "./app-gemini-holdout.js";
 import { calibrate, summarizeModel } from "./app-jev.js";
-import { development, holdout } from "./app-model-cases.js";
+import { development, holdout as layaHoldout } from "./app-model-cases.js";
 
 export async function preflight(model: DecisionModel) {
   if (!(await loadPgParser())) throw Error();
   const inputs = new Set<string>();
-  for (const { sql } of [...development, ...holdout]) {
+  const cases = [...development, ...layaHoldout];
+  if (model.id === geminiId) cases.push(...geminiHoldout);
+  for (const { id, sql } of cases) {
     const input = postgresInput(sql);
-    if (!input || !(await planInputs(model, input)) || inputs.has(input)) throw Error();
+    if (!input || !(await planInputs(model, input)) || inputs.has(input)) throw Error(id);
     inputs.add(input);
   }
 }
@@ -27,6 +30,7 @@ export async function measure(
   defaults?: Scores,
   pace?: (signal: AbortSignal) => Promise<void>,
 ) {
+  const holdout = model.id === geminiId ? geminiHoldout : layaHoldout;
   const cases = defaults ? holdout : development;
   await preflight(model);
   await mkdir(dir, { recursive: true });
@@ -59,7 +63,7 @@ async function run(args: string[]) {
     try {
       if (args.length === 1) {
         await preflight(model);
-        console.log({ development: development.length, holdout: holdout.length });
+        console.log({ development: development.length, holdout: layaHoldout.length });
         return true;
       }
       if (args.length !== 2 || !["--development", "--holdout"].includes(args[1])) throw Error();
@@ -74,7 +78,7 @@ async function run(args: string[]) {
   }
   await preflight(gemini(""));
   if (args.length === 0) {
-    console.log({ development: development.length, holdout: holdout.length });
+    console.log({ development: development.length, holdout: geminiHoldout.length });
     return true;
   }
   if (
