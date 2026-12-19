@@ -216,16 +216,18 @@ export function showGrid(
     grid.redraw();
     zoom.focus({ preventScroll: true });
   };
-  // Escape should close just the reader even if the browser's cancel event isn't cancelable.
-  overlay.onkeydown = (e) => {
-    if (e.key !== "Escape" || !selected) return;
+  // With no focused control Escape targets the body. The dialog's cancel event may be too late.
+  const escapeRow = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !selected || e.defaultPrevented) return;
+    if (e.target !== document.body && !overlay.contains(e.target as Node)) return;
     e.preventDefault();
-    e.stopPropagation();
     closeRow();
   };
+  document.addEventListener("keydown", escapeRow);
   overlay.oncancel = (e) => {
     e.preventDefault();
-    close();
+    if (selected && e.cancelable) closeRow();
+    else close();
   };
   zoom.onclick = enlarge;
   function enlarge() {
@@ -292,6 +294,7 @@ export function showGrid(
   return () => {
     document.removeEventListener("pointerdown", outside);
     document.removeEventListener("focusin", outside);
+    document.removeEventListener("keydown", escapeRow);
     if (overlay.open) overlay.close();
     overlay.remove();
     grid.destroy();
