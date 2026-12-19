@@ -56,6 +56,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut busy,
+            self.laya.clone(),
         )
         .is_ok()
             || !busy

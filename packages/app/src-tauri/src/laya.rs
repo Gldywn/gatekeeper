@@ -193,8 +193,7 @@ struct Question {
 }
 
 impl Model {
-    fn load(root: &Path) -> Option<Self> {
-        verify(root, FILES).ok()?;
+    fn load_verified(root: &Path) -> Option<Self> {
         let mut tokenizer = Tokenizer::from_file(root.join("tokenizer.json")).ok()?;
         tokenizer.with_truncation(None).ok()?.with_padding(None);
         // Treat special token spellings in identifiers as text. Only this
@@ -287,14 +286,15 @@ impl Installation {
             let started = std::time::Instant::now();
             let generation = self.generation(&path);
             if generation != loaded {
-                loaded = generation;
                 model = generation.and_then(|id| {
-                    let result = Model::load(&path);
-                    if result.is_none() {
+                    if verify(&path, FILES).is_err() {
                         self.rejected.store(id, Ordering::Relaxed);
+                        return None;
                     }
-                    result
+                    // A transient Core ML failure does not invalidate a verified bundle.
+                    Model::load_verified(&path)
                 });
+                loaded = model.as_ref().and(generation);
             }
             let answer = model.as_ref().and_then(|model| model.answer(&question));
             #[cfg(feature = "proof")]

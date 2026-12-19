@@ -111,6 +111,7 @@ pub struct Host {
     access: access::Access,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
+    laya: Arc<crate::laya::Installation>,
     download: Option<models::Download>,
 }
 
@@ -180,6 +181,7 @@ impl Host {
             access: access::Access::default(),
             reviews: Default::default(),
             armed: Default::default(),
+            laya: Arc::default(),
             download: None,
         };
         #[cfg(any(test, feature = "proof"))]
@@ -206,6 +208,7 @@ impl Host {
         self.reviews.reset();
         self.service.take();
         self.access.reset();
+        self.check_installation()?;
         if self.listener.is_none() {
             let path = self.sockets.join("access.sock");
             stale(&path)?;
@@ -223,6 +226,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut self.busy,
+            self.laya.clone(),
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
@@ -358,6 +362,7 @@ impl Host {
 
     fn tick(&mut self) -> Result<(), ()> {
         if self.service.is_some() {
+            self.check_installation()?;
             self.service()?;
         } else {
             self.restart()?;

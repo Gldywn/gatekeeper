@@ -248,11 +248,23 @@ impl Host {
     }
 
     fn local_ready(&self) -> bool {
-        laya::supported()
-            && self
-                .service
-                .as_ref()
-                .is_some_and(|p| p.laya.ready(&self.root))
+        laya::supported() && self.laya.ready(&self.root)
+    }
+
+    // A restore or removal outside Settings must invalidate consent before
+    // the service restores delegations or claims the next read.
+    pub(super) fn check_installation(&mut self) -> Result<(), ()> {
+        if self
+            .profiles
+            .registry()
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.model == laya::ID)
+            && !self.local_ready()
+        {
+            self.deactivate_local()?;
+        }
+        Ok(())
     }
 
     fn deactivate_local(&mut self) -> Result<(), ()> {
@@ -296,17 +308,7 @@ impl Host {
         if self.local_ready() {
             return Ok(());
         }
-        // A restored registry can still name an installation that went missing.
-        // Publishing a replacement must never restore consent or Auto mode.
-        if self
-            .profiles
-            .registry()
-            .selection
-            .as_ref()
-            .is_some_and(|s| s.model == laya::ID)
-        {
-            self.deactivate_local()?;
-        }
+        self.check_installation()?;
         if self.root.join(laya::DIRECTORY).symlink_metadata().is_ok() {
             item["state"] = json!("unavailable");
             item["failed"] = json!(true);
