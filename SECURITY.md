@@ -623,6 +623,15 @@ before publishing a generation and again before loading. A helper must have
 the pinned identifier and a Developer ID signature from the app's team.
 Only the embedded test fixture accepts ad hoc signing. It is never executed.
 
+The Kev helper, which the app does not start yet, is signed to run in the App Sandbox with no
+network entitlement. It shares one application group with the app, prefixed with the signing
+team and meant for model files only. macOS starts its executables only from code signed as the
+app with a Developer ID of the same team, so a copied launcher cannot run other Python code
+under this signature. The app passes it one end of a private socket on descriptor 3.
+`kev:check --signed` proves on a signed build that the helper answers over that socket and
+reads the group, that it cannot read the host's files, connect, send or listen, and that macOS
+refuses to start it from another parent.
+
 One atomic record names both directories. Missing or invalid files never
 trigger a transfer. Activation requires a separate choice after initialization.
 The test service and calibration example exercise Laya's Core ML adapter. The private service
@@ -671,12 +680,15 @@ in the system save panel.
   Studio by its fixed bundle identifier, interpreting nothing from the notification.
 - **The Kev helper.** Every input is pinned by URL, size and SHA-256 in
   `packages/app/kev/helper.json`: CPython, uv, Kev's sources at a fixed commit, each wheel and
-  missing licence texts. Wheel versions come from Kev's lockfile and respect the seven-day
+  missing licence texts. The Rust crate archives that supply licence files, and nothing else,
+  are pinned by the digests in the SBOMs of the wheels that link them. Wheel versions come
+  from Kev's lockfile and respect the seven-day
   minimum age. The build installs only binary wheels with required hashes, offline, without
   resolution or source builds, and fails on any unlisted input. The launcher starts an
   isolated interpreter that refuses arguments and ignores Python environment variables, user
   site directories and the working directory. Review every `helper.json` change like a
-  `Cargo.lock` change, including the native libraries each new wheel carries.
+  `Cargo.lock` change, including the native libraries each new wheel carries and the `code`
+  list of Mach-O files that the build and the signing script accept.
 
 ## Reporting a vulnerability
 

@@ -13,6 +13,7 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
   const list = [
     { file: base(manifest.python.url), ...manifest.python },
     { file: base(manifest.python.notices.url), ...manifest.python.notices },
+    ...manifest.python.sources.files.map((f) => ({ file: `cpython/${f.path}`, ...f })),
     { file: base(manifest.uv.url), ...manifest.uv },
     ...manifest.kev.files.map((f) => ({ file: `kev/${f.path}`, ...f })),
     ...manifest.wheels.map((w) => ({ file: `wheels/${base(w.url)}`, ...w })),
@@ -67,7 +68,7 @@ export async function digest(path) {
 export async function matches(path, input) {
   try {
     const { size, sha256 } = await digest(path);
-    return size === input.size && sha256 === input.sha256;
+    return (input.size == null || size === input.size) && sha256 === input.sha256;
   } catch (error) {
     if (error.code === "ENOENT") return false;
     throw error;

@@ -8,6 +8,24 @@
       "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-pgo%2Blto-full.tar.zst",
       "size": 53456161,
       "sha256": "7fd2e4d0fee46ba2d4d4d26aae9259fb3934a6da412c6e8bb4978eec3fea486b"
+    },
+    "sources": {
+      "repository": "python/cpython",
+      "revision": "0d4bd512fc429e3d4eacdd113c975e161f21644d",
+      "files": [
+        {
+          "path": "Doc/license.rst",
+          "url": "https://api.github.com/repos/python/cpython/contents/Doc/license.rst?ref=0d4bd512fc429e3d4eacdd113c975e161f21644d",
+          "size": 58181,
+          "sha256": "952ac05720d7f1dcb63589b35eb0931b1442eb250230a4ad31198eddf0ad6abc"
+        },
+        {
+          "path": "Modules/_hacl/Hacl_Hash_SHA2.h",
+          "url": "https://api.github.com/repos/python/cpython/contents/Modules/_hacl/Hacl_Hash_SHA2.h?ref=0d4bd512fc429e3d4eacdd113c975e161f21644d",
+          "size": 6903,
+          "sha256": "093d7693084af0999d2a13d207311d74b5bdfdc9c08447ed4a979e3f7505ae6b"
+        }
+      ]
     }
   },
   "uv": {

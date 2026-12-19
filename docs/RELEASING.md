@@ -51,6 +51,30 @@ on the signed app. It verifies every signature and entitlement, then starts the
 hardened service to load SQLite and the PostgreSQL grammar together. Stop the
 release on any failure.
 
+### Kev helper
+
+The same script signs the Kev helper, `GatekeeperKev.app`, built separately (see
+[DEVELOPMENT.md](DEVELOPMENT.md#kev-helper)). It signs exactly the Mach-O files that
+`packages/app/kev/helper.json` lists under `code`, libraries first, each with an identifier
+derived from its path, then the bundle, which signs the launcher. A Developer ID build hardens
+every executable and adds three things nothing else in the bundle gets:
+
+- The App Sandbox on the launcher, from `packages/app/kev/helper.entitlements`, with no network,
+  JIT, unsigned memory or library validation exception.
+- One application group, `<team>.dev.trygatekeeper.desktop.models`, which the script prefixes
+  with the team of the signing identity, so no Team ID is stored in the repository. It is for
+  model files only.
+- A parent launch constraint on every executable: macOS starts it only from code signed as
+  `dev.trygatekeeper.desktop` with a Developer ID of that same team, so a copied launcher
+  cannot run another script under this signature.
+
+An ad hoc helper gets none of these: a sandboxed ad hoc run would create the helper's container
+for a signature no release carries, and library validation stops hardened ad hoc code.
+
+After signing, `kev:archive` rewrites the inventory for the signed bundle and writes the ZIP in
+that order, then `kev:check --signed` proves the boundary on this Mac. Stapling adds a file, so
+run `kev:archive` again on the stapled bundle before publishing its ZIP.
+
 ## The pipeline
 
 ```
