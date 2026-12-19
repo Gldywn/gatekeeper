@@ -1,6 +1,6 @@
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
-import { brand, type Color } from "./appearance";
+import { brand, type Color, failure } from "./appearance";
 import { disclosure, getModels, type Model, recipient } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";
 import { identity } from "./rail";
@@ -10,6 +10,19 @@ export type Settings = {
   schemaAccess: boolean;
   recentlyResolved: number;
 };
+
+// Each save rotates the edit id, so every view keeps the saved copy in the shared profile.
+export async function saveSettings(profile: Profile, change: Partial<Settings>) {
+  const response = (await window.__TAURI__.core.invoke("shell", {
+    action: "settings",
+    editId: profile.editId,
+    settings: { ...profile.settings, ...change },
+  })) as Directory;
+  const saved = response.profiles.find((p) => p.profileId === profile.profileId);
+  if (!saved) throw Error("missing profile");
+  Object.assign(profile, saved);
+  return saved;
+}
 
 export function settingsHtml(profile: Profile) {
   const s = profile.settings;
@@ -29,7 +42,7 @@ export function settingsHtml(profile: Profile) {
  <section class="set-group">${section(historyIcon + "History")}
  ${row("Recently resolved", "How many of the latest decisions the Queue shows.", `<select class="set-select" data-setting="recentlyResolved" aria-label="Recently resolved count">${[10, 20, 50].map((n) => `<option value="${n}" ${n === s.recentlyResolved ? "selected" : ""}>${n}</option>`).join("")}</select>`)}
  </section>
- <div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div></div>`;
+ ${failure}</div>`;
 }
 
 function consent(model: Model) {
@@ -132,14 +145,7 @@ export function preferences(
       error.hidden = true;
       view.inert = true;
       try {
-        const response = (await window.__TAURI__.core.invoke("shell", {
-          action: "settings",
-          editId: profile.editId,
-          settings: { ...profile.settings, [flag]: value },
-        })) as Directory;
-        const saved = response.profiles.find((p) => p.profileId === profile.profileId);
-        if (!saved) throw Error();
-        Object.assign(profile, saved);
+        await saveSettings(profile, { [flag]: value });
         sync();
       } catch {
         if (control instanceof HTMLInputElement) control.checked = !!profile.settings[flag];

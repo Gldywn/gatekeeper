@@ -3,7 +3,7 @@ import type { Proposal } from "../../server/app-only/marks";
 import { firstConnection, missing, permissionPrompt, switchSchemaAccess } from "./ask";
 import { batch } from "./permissions";
 import type { Directory, Profile } from "./profile";
-import { setupIntro } from "./setup";
+import { connectAgent, instructions, setupIntro } from "./setup";
 
 const profile = (id: string, schemaAccess = false) =>
   ({
@@ -117,4 +117,35 @@ it("titles an agent proposal with its short name and quotes its reason verbatim"
     "<figcaption>Your agent says</figcaption><blockquote><p>Contact details found.\n\nAsk before reading &lt;cost&gt; &amp; `id`.</p></blockquote>",
   );
   expect(html).not.toContain("“");
+});
+
+it("sends the person to the service controls when setup cannot load", async () => {
+  const invoke = vi.fn().mockResolvedValue({ state: "stopped" });
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  const page = {};
+  const main = { childNodes: [page], firstChild: page } as unknown as HTMLElement;
+  const unavailable = vi.fn();
+  const reopen = vi.fn();
+  await connectAgent(main, unavailable)(profile("a"), reopen);
+  expect(unavailable).toHaveBeenCalledOnce();
+  expect(reopen).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("shell", { action: "service" });
+
+  // The person left the screen while the status was read: nothing opens.
+  invoke.mockImplementationOnce(async () => {
+    (main as unknown as { firstChild: object }).firstChild = {};
+    return { state: "stopped" };
+  });
+  await connectAgent(main, unavailable)(profile("a"), reopen);
+  expect(unavailable).toHaveBeenCalledOnce();
+});
+
+it("shows hidden and bidirectional characters of a name as escapes in every prompt", () => {
+  const name = "Sales‮esrever⁦";
+  expect(permissionPrompt(name)).toContain('For target "Sales\\u202eesrever\\u2066", read');
+  expect(permissionPrompt(name)).not.toMatch(/[‮⁦]/);
+  const [setupPrompt] = instructions("other", { relay: "relay", reference: "ref" }, name);
+  expect(setupPrompt).toContain('on "Sales\\u202eesrever\\u2066".');
+  expect(setupPrompt).not.toMatch(/[‮⁦]/);
 });

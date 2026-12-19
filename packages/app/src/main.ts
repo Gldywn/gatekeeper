@@ -145,6 +145,15 @@ function mount(version: string, profiles: Profile[]) {
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
+  function routes(current: Profile | undefined, back: () => void) {
+    const connect = () => (current ? setup(main, current, back) : showConnection(true));
+    const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
+    const settings = () => service(main, version, agents, back, decision, permissions);
+    const decision = () => void models(main, settings, agents, back, permissions);
+    const permissions = () =>
+      permissionSettings(main, profiles, settings, agents, decision, back, current);
+    return { connect, agents, settings, decision, permissions };
+  }
   function showSettings(tab = "settings") {
     if (document.querySelector("dialog[open], [inert], .flow:not(.engine-list), .profile")) return;
     const current = profiles.find((p) => p.profileId === selected);
@@ -156,12 +165,7 @@ function mount(version: string, profiles: Profile[]) {
       showQueue(false);
       title.querySelector<HTMLElement>(".setup-link")?.focus();
     };
-    const connect = () => (current ? setup(main, current, back) : showConnection(true));
-    const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
-    const settings = () => service(main, version, agents, back, decision, permissions);
-    const decision = () => void models(main, settings, agents, back, permissions);
-    const permissions = () =>
-      permissionSettings(main, profiles, settings, agents, decision, back, current);
+    const { connect, agents, settings, decision, permissions } = routes(current, back);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
     else if (tab === "models") decision();
@@ -194,13 +198,22 @@ function mount(version: string, profiles: Profile[]) {
       welcome(profile);
       main.querySelector<HTMLElement>(".manual")?.focus();
     };
-    // Only the table list opens from here, so the Settings tabs it never shows get no route.
-    const none = () => {};
+    const { agents, settings, decision } = routes(profile, keep);
     firstStep(main, profile, {
       keep,
       edit: () =>
-        permissionSettings(main, profiles, none, none, none, keep, profile, back, "Permissions"),
-      connect: connectAgent(main),
+        permissionSettings(
+          main,
+          profiles,
+          settings,
+          agents,
+          decision,
+          keep,
+          profile,
+          back,
+          "Permissions",
+        ),
+      connect: connectAgent(main, settings),
     });
   }
   function showConnection(focus = false) {

@@ -1,10 +1,12 @@
 import { escapeHtml } from "../../plugin/src/html";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../plugin/src/icons";
+import { escapeHiddenJson } from "../../plugin/src/sql/sanitize";
 import { heading } from "./appearance";
 import { askRow, askWindow, type Connect, setupHint } from "./ask";
 import type { Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
+import { canManageAgents, serviceStatus } from "./service";
 
 export const clients = {
   "codex-cli": "Codex CLI",
@@ -21,7 +23,9 @@ function shell(value: string) {
 
 const config = "~/.config/opencode/opencode.json";
 export function instructions(client: Client, { reference, relay }: Link, name: string) {
-  const target = /^[\p{Letter}\p{Number} _-]+$/u.test(name) ? name : JSON.stringify(name);
+  const target = /^[\p{Letter}\p{Number} _-]+$/u.test(name)
+    ? name
+    : escapeHiddenJson(JSON.stringify(name));
   if (client === "other")
     return [
       `Add a local stdio MCP server named "gatekeeper" to this client's MCP settings. Use ${JSON.stringify(relay)} as the command and ["--access", ${JSON.stringify(reference)}] as its arguments. Preserve the other entries. Do not print the access reference. If you need a restart, tell me how to reconnect. Then use Gatekeeper to propose SELECT 1 on ${target}. Wait for my approval and confirm that it returns 1.`,
@@ -54,19 +58,24 @@ export function setupIntro(client: Client) {
 }
 
 // The page stays in memory while setup is open, so closing setup returns to it unchanged.
+// Without a running service setup cannot load, so the person goes to the service controls.
 export const connectAgent =
-  (main: HTMLElement): Connect =>
-  (profile, reopen) => {
-    const page = main.firstElementChild!;
-    setup(main, profile, () => {
-      main.replaceChildren(page);
+  (main: HTMLElement, unavailable: () => void): Connect =>
+  async (profile, reopen) => {
+    const page = [...main.childNodes];
+    const { state } = await serviceStatus().catch(() => ({ state: "unavailable" as const }));
+    if (main.firstChild !== page[0]) return;
+    if (!canManageAgents(state)) return unavailable();
+    const back = () => {
+      main.replaceChildren(...page);
       reopen();
-    });
+    };
+    await setup(main, profile, back).catch(back);
   };
 
 export function setup(main: HTMLElement, profile: Profile, close: () => void) {
   function select(client: Client, first = false) {
-    void revealTogether(main, async () => {
+    return revealTogether(main, async () => {
       const link = (await window.__TAURI__.core.invoke("shell", {
         action: "setup",
         client,
@@ -106,7 +115,7 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
         main.querySelector<HTMLButtonElement>(".close")!.onclick = close;
         for (const tab of main.querySelectorAll<HTMLButtonElement>("[data-client]")) {
           tab.onclick = () => {
-            if (tab.dataset.client !== client) select(tab.dataset.client as Client);
+            if (tab.dataset.client !== client) void select(tab.dataset.client as Client);
           };
         }
         const ask = main.querySelector<HTMLButtonElement>(".ask-row")!;
@@ -130,5 +139,5 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
       };
     });
   }
-  select("codex-cli", true);
+  return select("codex-cli", true);
 }

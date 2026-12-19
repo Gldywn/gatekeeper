@@ -218,7 +218,7 @@ export function permissionSettings(
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
-  const connect = connectAgent(main);
+  const connect = connectAgent(main, service);
   function sheet(style: string, title: string, content: string, back?: Action) {
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
@@ -340,15 +340,21 @@ export function permissionSettings(
     find(".service").onclick = service;
     find(".agents").onclick = agents;
     find(".models").onclick = models;
-    const ask = main.querySelector<HTMLButtonElement>(".ask-button");
-    if (ask)
-      ask.onclick = () =>
-        askWindow(ask, {
-          kind: "permissions",
-          profile: (current && profiles.find((p) => p === current)) || profiles[0],
-          choices: profiles,
-          connect,
-        });
+    const ask = (profile: Profile) =>
+      askWindow(find(".ask-button"), {
+        kind: "permissions",
+        profile,
+        choices: profiles,
+        // Counts and polling stop while setup covers this screen, so it is rebuilt on return.
+        connect: (chosen) =>
+          connect(chosen, () => {
+            overview();
+            ask(chosen);
+          }),
+      });
+    const button = main.querySelector<HTMLButtonElement>(".ask-button");
+    if (button)
+      button.onclick = () => ask((current && profiles.find((p) => p === current)) || profiles[0]);
     const mailbox = find(".mailbox button");
     mailbox.onclick = pending;
     mailbox.focus();
