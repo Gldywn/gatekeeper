@@ -667,6 +667,14 @@ in the system save panel.
   post notifications under this name once you have granted the permission. A click on a
   banner relaunches the helper without arguments, and the shipped helper then opens Beekeeper
   Studio by its fixed bundle identifier, interpreting nothing from the notification.
+- **The Kev helper.** Every input is pinned by URL, size and SHA-256 in
+  `packages/app/kev/helper.json`: CPython, uv, Kev's sources at a fixed commit, each wheel and
+  missing licence texts. Wheel versions come from Kev's lockfile and respect the seven-day
+  minimum age. The build installs only binary wheels with required hashes, offline, without
+  resolution or source builds, and fails on any unlisted input. The launcher starts an
+  isolated interpreter that refuses arguments and ignores Python environment variables, user
+  site directories and the working directory. Review every `helper.json` change like a
+  `Cargo.lock` change, including the native libraries each new wheel carries.
 
 ## Reporting a vulnerability
 

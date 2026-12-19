@@ -182,6 +182,47 @@ cannot establish the accuracy of the additional findings.
   after freezing the cutoffs, `--holdout`. Each complete evaluation makes
   five local predictions. The input check loads the model before timing begins.
 
+### Kev helper
+
+The Kev scorer runs in a separate helper app with its own Python. Its inputs are pinned in
+`packages/app/kev/helper.json`: a standalone CPython build, uv, Kev's scoring sources and
+lockfile, the exact wheels and the licence texts some wheels omit. Each has a URL, size and
+SHA-256 digest. The full archive of the same CPython build supplies the licence texts that its
+metadata lists for each module. The build fails when a shipped module links a non-system
+library and lists no licence text. Review link and notice changes when updating that pin.
+`packages/app/kev/models.json` pins the model files the app downloads later. The helper never
+contains model weights.
+
+```bash
+pnpm --filter @gatekeeper/app run kev:prepare   # fetch and verify the inputs (network)
+pnpm --filter @gatekeeper/app run kev:build     # assemble the helper offline
+pnpm --filter @gatekeeper/app run kev:check     # run it from a moved copy (Apple Silicon)
+```
+
+The build and its tests read zstd archives with `node:zlib`, which needs Node 22.15 or later.
+
+`kev:prepare` contacts only `github.com`, `release-assets.githubusercontent.com`,
+`api.github.com` and `files.pythonhosted.org`, and keeps each file in
+`.scratch/kev-build/inputs` only if it matches its pin. `kev:build` refuses an unlisted or
+changed input and never resolves dependencies or builds from source. It writes
+`.scratch/kev-build/out/GatekeeperKev.app`, unsigned, and `inventory.json`, the ordered list of
+its regular files with sizes and digests. Two builds from the same inputs, Xcode and macOS
+print the same inventory digest, and `inventory.json` records that toolchain. `kev:check`
+installs those files the way the app's installer does, runs the copy with an empty
+environment, checks a Metal operation, and runs it again next to hostile
+Python files and settings. To change the wheels, take Kev's `uv.lock` at the new revision, run
+`node packages/app/kev/lock.mjs <uv.lock>` and review the output before replacing `wheels`.
+The build refuses wheels that differ from what the pinned lock gives as of
+`kev.wheelsDerivedAt`.
+
+Open before the helper is published, to settle in one notices pass:
+
+- The wheels built from Rust (`tokenizers`, `hf_xet`, `pydantic_core`, `safetensors`) link
+  crates statically and do not ship those crates' licence notices.
+- CPython vendors mimalloc in libpython and HACL* in its hash modules. The standalone build's
+  metadata does not list them as linked libraries, so the licence check cannot see them, and
+  their notices are not in the bundle.
+
 ## Commands
 
 ```
