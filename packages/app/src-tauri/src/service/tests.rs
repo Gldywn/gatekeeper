@@ -127,6 +127,60 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let list = json!({"action":"models"});
+    let catalog = host.model_command(&list).unwrap();
+    let cloud = &catalog["available"][0]["id"];
+    let second = &catalog["available"][1]["id"];
+    let policy = &catalog["policy"];
+    let key = Uuid::new_v4().to_string();
+    let other = Uuid::new_v4().to_string();
+    let first = host
+        .model_command(&json!({"action":"saveModel","activate":true,
+        "model":cloud,"key":key,"policy":policy}))
+        .unwrap();
+    let saved = host
+        .model_command(&json!({"action":"saveModel","activate":false,
+        "model":second,"key":other,"policy":policy}))
+        .unwrap();
+    assert_eq!(saved["selected"], first["selected"]);
+    assert_eq!(saved["saved"][0]["inUse"], false);
+    assert!(
+        host.model_command(&json!({"action":"saveModel","activate":true,
+        "model":second,"policy":policy,"revision":first["selected"]["revision"]}))
+            .is_err()
+    );
+    let active = host
+        .model_command(&json!({"action":"saveModel","activate":true,
+        "model":second,"policy":policy,"revision":saved["saved"][0]["revision"]}))
+        .unwrap();
+    assert_eq!(active["selected"]["model"], *second);
+    assert_eq!(active["saved"][0]["model"], *cloud);
+    assert!(!active.to_string().contains(&key));
+    assert!(!active.to_string().contains(&other));
+    assert!(
+        host.model_command(&json!({"action":"saveModel","activate":true,
+        "model":crate::laya::ID,"policy":policy}))
+            .is_err()
+    );
+    assert!(
+        host.model_command(&json!({"action":"downloadModel",
+        "model":crate::laya::ID,"source":"http://127.0.0.1"}))
+            .is_err()
+    );
+    drop(host);
+    let mut host = start(&root);
+    assert_eq!(host.model_command(&list).unwrap(), active);
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

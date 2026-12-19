@@ -312,6 +312,7 @@ export async function models(
     if (model.location === "local") {
       const resource = find(".resource");
       const refresh = async (action: string) => {
+        if (action !== "models") main.inert = true;
         try {
           const next = (await (action === "models"
             ? getModels()
@@ -331,6 +332,8 @@ export async function models(
           if (!resource.isConnected) return;
           resource.after(error);
           error.hidden = false;
+        } finally {
+          if (action !== "models") main.inert = false;
         }
       };
       const poll = () =>

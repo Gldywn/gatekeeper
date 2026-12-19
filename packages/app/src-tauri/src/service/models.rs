@@ -204,6 +204,39 @@ impl Host {
             .call(json!({"command":"model","input":input}))
     }
 
+    fn describe_local(&mut self, catalog: &mut Value) -> Result<(), ()> {
+        let Some(item) = catalog["available"]
+            .as_array_mut()
+            .ok_or(())?
+            .iter_mut()
+            .find(|m| m["id"] == laya::ID && m["state"] == "available")
+        else {
+            return Ok(());
+        };
+        item["downloadBytes"] = json!(laya::bytes());
+        if !laya::supported() {
+            item["state"] = json!("unavailable");
+            return Ok(());
+        }
+        if self
+            .download
+            .as_ref()
+            .is_some_and(|job| job.worker.is_finished())
+        {
+            let result = self.download.take().ok_or(())?.worker.join();
+            if !matches!(result, Ok(Ok(()))) {
+                item["failed"] = json!(true);
+            }
+        }
+        if !self.root.join(laya::DIRECTORY).is_dir() {
+            item["state"] = json!("download");
+            if let Some(job) = &self.download {
+                item["received"] = json!(job.task.progress.lock().map_err(|_| ())?.unwrap_or(0));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn model_command(&mut self, body: &Value) -> Result<Value, ()> {
         let command = Command::deserialize(body).map_err(|_| ())?;
         if let Command::ModelStatus { token } = command {
@@ -214,35 +247,7 @@ impl Host {
             Err(()) if matches!(command, Command::Models) => json!({"available":[],"policy":""}),
             Err(()) => return Err(()),
         };
-        let local = catalog["available"]
-            .as_array_mut()
-            .ok_or(())?
-            .iter_mut()
-            .find(|m| m["id"] == laya::ID && m["state"] == "available");
-        if let Some(item) = local {
-            item["downloadBytes"] = json!(laya::bytes());
-            if !laya::supported() {
-                item["state"] = json!("unavailable");
-            } else {
-                if self
-                    .download
-                    .as_ref()
-                    .is_some_and(|job| job.worker.is_finished())
-                {
-                    let result = self.download.take().unwrap().worker.join();
-                    if !matches!(result, Ok(Ok(()))) {
-                        item["failed"] = json!(true);
-                    }
-                }
-                if !self.root.join(laya::DIRECTORY).is_dir() {
-                    item["state"] = json!("download");
-                    if let Some(job) = &self.download {
-                        item["received"] =
-                            json!(job.task.progress.lock().map_err(|_| ())?.unwrap_or(0));
-                    }
-                }
-            }
-        }
+        self.describe_local(&mut catalog)?;
         if !self.armed.is_empty() && matches!(command, Command::Models) {
             catalog["automatic"] = json!(self.armed.keys().collect::<Vec<_>>());
         }
@@ -273,7 +278,11 @@ impl Host {
                     {
                         self.download = Some(Download::start(self.root.clone()));
                     }
-                    Command::CancelDownload { .. } => self.download.take().ok_or(())?.cancel(),
+                    Command::CancelDownload { .. } => {
+                        if let Some(job) = self.download.take() {
+                            job.cancel();
+                        }
+                    }
                     Command::RemoveModel { .. } if state == "available" => {
                         let mut next = registry.clone();
                         if let Some(selected) = current(model) {
