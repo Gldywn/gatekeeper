@@ -173,7 +173,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     } finally {
       await executor.close();
     }
-  });
+    // About thirty reads in sequence, each with its own login and catalog check: 3 to 4 s
+    // on a hosted runner, and past the 5 s default on a slower one.
+  }, 20_000);
   it("attributes a USING key to its join operands while checking every protected target", async () => {
     const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
     const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
