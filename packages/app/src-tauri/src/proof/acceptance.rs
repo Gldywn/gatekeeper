@@ -115,6 +115,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
     }
     let run = window.state::<Run>();
     let host = window.state::<Arc<Mutex<Host>>>();
+    let local = env::var("GATEKEEPER_TEST_MODEL").as_deref() == Ok("laya");
     if stage == "auto" {
         sample(window, "codex-cli")?;
     }
@@ -137,7 +138,19 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
                 (12, "SELECT email FROM public.invoices WHERE id = 1"),
             ] {
                 ids.push(submit(&mut children[0], id, "Billing", sql)?);
+                // Measure cold and warm local checks separately.
+                if local {
+                    break;
+                }
             }
+        }
+        "second" if local && ids.len() == 1 && children.len() == 1 => {
+            ids.push(submit(
+                &mut children[0],
+                12,
+                "Billing",
+                "SELECT email FROM public.invoices WHERE id = 1",
+            )?);
         }
         "delivered" if ids.len() == 2 && children.len() == 1 => {
             let result = outcome(&mut children[0], 14, &ids[0])?;
@@ -145,16 +158,26 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             let state = access()?;
             check(
                 state["reviews"].as_array().ok_or(())?.len() == 1
-                    && state["reviews"][0]["id"] == ids[1]
-                    && state["reviews"][0]["decision"]["concerns"]
-                        == json!(["personal_disclosure"]),
+                    && state["reviews"][0]["id"] == ids[1],
             )?;
+            let decision = &state["reviews"][0]["decision"];
+            if local {
+                check(
+                    decision["model"] == gatekeeper_app::laya::ID
+                        && decision["concerns"]
+                            .as_array()
+                            .is_some_and(|ids| ids.contains(&json!("personal_disclosure"))),
+                )?;
+            } else {
+                check(decision["concerns"] == json!(["personal_disclosure"]))?;
+            }
             let page = request(
                 &host,
                 json!({"action":"history","id":state["automatic"][0]}),
             )?;
-            check(page["page"][0]["approval"]["source"] == "automatic")?;
-            println!("verified an automatic result, its attribution and a held read");
+            let source = if local { "human" } else { "automatic" };
+            check(page["page"][0]["approval"]["source"] == source)?;
+            println!("verified {source} approval, its result and a held read");
         }
         "start" if ids.is_empty() && children.len() == 3 => {
             for (i, c) in children.iter_mut().enumerate() {

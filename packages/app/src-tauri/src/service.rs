@@ -45,6 +45,8 @@ pub(crate) struct Registry {
     // Older versions must never interpret a saved key as permission to share SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_model: Option<models::Selection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved_models: Vec<models::Selection>,
     #[serde(default)]
     disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +70,7 @@ impl Default for Registry {
         Self {
             selection: None,
             saved_model: None,
+            saved_models: Vec::new(),
             disabled: false,
             offline_grants: None,
             login_requested: false,
@@ -108,6 +111,8 @@ pub struct Host {
     access: access::Access,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
+    laya: Arc<crate::laya::Installation>,
+    download: Option<models::Download>,
 }
 
 struct HostListener {
@@ -196,6 +201,8 @@ impl Host {
         }
         private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
         let reopen = HostListener::bind(sockets.join("show.sock"))?;
+        // The launch lock excludes concurrent downloads in this data folder.
+        let _ = crate::laya::discard_partial(&root);
         let mut host = Self {
             probes: Arc::default(),
             service: None,
@@ -216,6 +223,8 @@ impl Host {
             access: access::Access::default(),
             reviews: Default::default(),
             armed: Default::default(),
+            laya: Arc::default(),
+            download: None,
         };
         #[cfg(any(test, feature = "proof"))]
         if host.profiles.registry().login_requested {
@@ -241,6 +250,7 @@ impl Host {
         self.reviews.reset();
         self.service.take();
         self.access.reset();
+        self.check_installation()?;
         if self.listener.is_none() {
             self.listener = Some(HostListener::bind(self.sockets.join("access.sock"))?);
         }
@@ -253,6 +263,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut self.busy,
+            self.laya.clone(),
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
@@ -388,6 +399,7 @@ impl Host {
 
     fn tick(&mut self) -> Result<(), ()> {
         if self.service.is_some() {
+            self.check_installation()?;
             self.service()?;
         } else {
             self.restart()?;
@@ -409,6 +421,9 @@ impl Host {
             return;
         }
         self.stopped = true;
+        if let Some(download) = self.download.take() {
+            download.cancel();
+        }
         self.armed.clear();
         self.reviews.reset();
         self.listener.take();
@@ -416,6 +431,9 @@ impl Host {
         self.probes.close();
         self.service.take();
         self.access.shutdown();
+        // The worker can report lost files after the last supervision tick.
+        // Persist the invalidation while this host still owns the vault.
+        let _ = self.check_installation();
         let _ = stale(&self.sockets.join("relay.sock"));
         let _ = fs::remove_dir(&self.sockets);
     }
@@ -583,7 +601,15 @@ impl Host {
         }
         if matches!(
             body["action"].as_str(),
-            Some("models" | "saveModel" | "testModel" | "modelStatus")
+            Some(
+                "models"
+                    | "saveModel"
+                    | "testModel"
+                    | "modelStatus"
+                    | "downloadModel"
+                    | "cancelDownload"
+                    | "removeModel"
+            )
         ) {
             return self.model_command(body).map(Response::Done);
         }

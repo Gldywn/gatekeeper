@@ -4,13 +4,21 @@ import { heading, refreshIcon } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange } from "./profile";
 
-type Service = { state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable" };
+type Service = {
+  state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable";
+  downloading?: boolean;
+};
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
 export const serviceStatus = () =>
   window.__TAURI__.core.invoke("shell", { action: "service" }) as Promise<Service>;
 
-export function serviceSheet(state: Service["state"], version: string, failed = false) {
+export function serviceSheet(
+  state: Service["state"],
+  version: string,
+  failed = false,
+  downloading = false,
+) {
   const permission = state === "permission";
   const active = canManageAgents(state);
   const blocked = state === "busy" || state === "unavailable";
@@ -27,7 +35,7 @@ export function serviceSheet(state: Service["state"], version: string, failed = 
       ? "The queue is busy."
       : "";
   return `<section class="sheet flow servicebox" aria-labelledby="heading" data-state="${state}">${heading("Settings")}
-  <div class="flowbody">${tabs("service", active)}
+  <div class="flowbody">${tabs("service", active, downloading)}
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>
   <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
@@ -100,9 +108,11 @@ export function service(
     if (!live || busy || reading) return;
     reading = true;
     try {
-      const { state } = await serviceStatus().catch(() => ({ state: "unavailable" as const }));
+      const { state, downloading } = await serviceStatus().catch(
+        (): Service => ({ state: "unavailable" }),
+      );
       if (!live || busy) return;
-      const html = serviceSheet(state, version, failed);
+      const html = serviceSheet(state, version, failed, downloading);
       if (html === last && !focus) return;
       const index = Array.from(main.querySelectorAll("button")).indexOf(
         document.activeElement as HTMLButtonElement,

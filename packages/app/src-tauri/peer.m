@@ -43,10 +43,11 @@ static pid_t spawn_private(const char *dir, char *const argv[], char *const env[
             !posix_spawnattr_setsigmask(&attr, &empty) &&
             !posix_spawnattr_setsigdefault(&attr, &defaults) &&
             !posix_spawn_file_actions_addchdir_np(&actions, dir) &&
-            (control < 0 || !(control == 3 ? posix_spawn_file_actions_addinherit_np(&actions, 3)
-                                         : posix_spawn_file_actions_adddup2(&actions, control, 3))) &&
+            // The input socket may itself be descriptor 3.
             !(input < 0 ? posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
                         : posix_spawn_file_actions_adddup2(&actions, input, 0)) &&
+            (control < 0 || !(control == 3 ? posix_spawn_file_actions_addinherit_np(&actions, 3)
+                                         : posix_spawn_file_actions_adddup2(&actions, control, 3))) &&
             !(out < 0 ? posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
                       : posix_spawn_file_actions_adddup2(&actions, out, 1)) &&
             !(err < 0 ? posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
@@ -63,8 +64,8 @@ pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], pid_t 
     return spawn_private(dir, argv, env, group, input, out, err, -1);
 }
 
-pid_t spawn_service(const char *dir, char *const argv[], char *const env[], int control) {
-    return spawn_private(dir, argv, env, -1, -1, -1, -1, control);
+pid_t spawn_service(const char *dir, char *const argv[], char *const env[], int input, int control) {
+    return spawn_private(dir, argv, env, -1, input, -1, -1, control);
 }
 
 // The executor inherits both ends of its stdio from a socketpair created

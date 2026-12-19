@@ -56,6 +56,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut busy,
+            self.laya.clone(),
         )
         .is_ok()
             || !busy
@@ -82,7 +83,7 @@ impl Host {
                 _ => "login",
             }
         };
-        json!({"state":state})
+        json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running)})
     }
 
     pub fn executing(&self) -> bool {

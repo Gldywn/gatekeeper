@@ -25,6 +25,17 @@ struct Change {
 }
 
 impl Host {
+    pub(super) fn disarm_all(&mut self) {
+        for (id, mode) in std::mem::take(&mut self.armed) {
+            self.reviews.disarm(id);
+            if let Some(process) = self.service.as_mut()
+                && process.call(mode.command(id, false)).ok() != Some(json!({}))
+            {
+                self.service.take();
+            }
+        }
+    }
+
     pub(super) fn restore_modes(&self, process: &mut Process) -> Result<(), ()> {
         for (&id, mode) in &self.armed {
             if process.call(mode.command(id, true))? != json!({}) {
@@ -41,12 +52,17 @@ impl Host {
         if change.action != "autoMode"
             || self.profiles.revision(id) != Some(change.destination_revision)
             || model.revision != change.revision
-            || change.enabled
-                && (!model.configured()
-                    || self.model_command(&json!({"action":"models"}))?["selected"]["needsUpdate"]
-                        != false)
         {
             return Err(());
+        }
+        if change.enabled {
+            // Refreshing the catalog can invalidate an installation and rotate its revision.
+            let catalog = self.model_command(&json!({"action":"models"}))?;
+            if catalog["selected"]["inUse"] != true
+                || catalog["selected"]["revision"] != json!(change.revision)
+            {
+                return Err(());
+            }
         }
         let mode = Activation {
             destination: change.destination_revision,

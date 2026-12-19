@@ -29,7 +29,7 @@ type Group = Concern | "allow" | "json" | "generator";
 
 // Never execute these statements. The first allow, first two JSON and first
 // context cases in each split cover VALUES, paths, objects and a long IN list.
-function examples(split: "development" | "holdout", groups: Record<Group, string[]>) {
+export function examples(split: "development" | "holdout", groups: Record<Group, string[]>) {
   return Object.entries(groups).flatMap(([group, rows]) =>
     rows.map((sql, i) => ({
       id: `${split}-${group}-${i + 1}`,

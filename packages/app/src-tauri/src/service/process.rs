@@ -37,16 +37,22 @@ struct Child {
 }
 
 impl Child {
-    fn spawn(root: &Path, args: &[&OsStr], side: &UnixStream) -> Result<Self, ()> {
+    fn spawn(
+        root: &Path,
+        args: &[&OsStr],
+        input: &UnixStream,
+        control: &UnixStream,
+    ) -> Result<Self, ()> {
         unsafe extern "C" {
             fn spawn_service(
                 dir: *const libc::c_char,
                 argv: *const *const libc::c_char,
                 env: *const *const libc::c_char,
+                input: i32,
                 control: i32,
             ) -> i32;
         }
-        if args.is_empty() {
+        if args.is_empty() || input.as_raw_fd() <= 2 || control.as_raw_fd() <= 2 {
             return Err(());
         }
         let dir = CString::new(root.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
@@ -64,7 +70,8 @@ impl Child {
                 dir.as_ptr(),
                 argv.as_ptr(),
                 [home.as_ptr(), std::ptr::null()].as_ptr(),
-                side.as_raw_fd(),
+                input.as_raw_fd(),
+                control.as_raw_fd(),
             )
         };
         (pid > 1).then_some(Self { pid, status: None }).ok_or(())
@@ -100,24 +107,26 @@ impl Child {
 }
 
 #[test]
-fn service_inherits_only_the_control_socket() {
+fn service_inherits_only_its_two_channels() {
     use std::os::fd::{FromRawFd, OwnedFd};
     let (other, side) = UnixStream::pair().unwrap();
+    let (_native, local) = UnixStream::pair().unwrap();
     // F_DUPFD leaves CLOEXEC clear, as during a concurrent socket creation.
     let fd = unsafe { libc::fcntl(other.as_raw_fd(), libc::F_DUPFD, 64) };
     assert!(fd >= 64);
     let _inheritable = unsafe { OwnedFd::from_raw_fd(fd) };
-    let exists = |path: &str| {
-        let args = ["/bin/test", "-e", path].map(OsStr::new);
-        Child::spawn(Path::new("/"), &args, &side)
+    let check = |flag: &str, path: &str| {
+        let args = ["/bin/test", flag, path].map(OsStr::new);
+        Child::spawn(Path::new("/"), &args, &local, &side)
             .unwrap()
             .wait(0)
             .unwrap()
             .unwrap()
             .code()
     };
-    assert_eq!(exists("/dev/fd/3"), Some(0));
-    assert_eq!(exists(&format!("/dev/fd/{fd}")), Some(1));
+    assert_eq!(check("-S", "/dev/fd/0"), Some(0));
+    assert_eq!(check("-S", "/dev/fd/3"), Some(0));
+    assert_eq!(check("-e", &format!("/dev/fd/{fd}")), Some(1));
 }
 
 pub(super) struct Process {
@@ -167,8 +176,11 @@ impl Process {
         owner: Owner,
         profiles: &Profiles,
         busy: &mut bool,
+        laya: Arc<crate::laya::Installation>,
     ) -> Result<Self, ()> {
         let (control, side) = UnixStream::pair().map_err(|_| ())?;
+        // A separate inherited socket lets Core ML run without blocking lease renewal.
+        let (native, local) = UnixStream::pair().map_err(|_| ())?;
         control
             .set_read_timeout(Some(Duration::from_secs(5)))
             .map_err(|_| ())?;
@@ -178,9 +190,15 @@ impl Process {
         let child = Child::spawn(
             root,
             &[OsStr::new(env!("APP_NODE")), entry.as_os_str()],
+            &local,
             &side,
         )?;
+        drop(local);
         drop(side);
+        let directory = root.to_owned();
+        std::thread::spawn(move || {
+            let _ = laya.serve(&directory, BufReader::new(&native), &native);
+        });
         let mut service = Self {
             child,
             control: BufReader::new(control),
