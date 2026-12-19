@@ -1,9 +1,12 @@
+import { spawn } from "node:child_process";
 import { mkdir, open, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { type DecisionModel, planInputs, policy, type Scores } from "../app-only/decision.js";
-import { gemini } from "../app-only/gemini.js";
+import { gemini, geminiDefaults } from "../app-only/gemini.js";
+import { laya } from "../app-only/laya.js";
 import { postgresInput } from "../app-only/postgres-input.js";
 import { calibrate, summarizeModel } from "./app-jev.js";
 import { development, holdout } from "./app-model-cases.js";
@@ -13,12 +16,17 @@ export async function preflight(model: DecisionModel) {
   const inputs = new Set<string>();
   for (const { sql } of [...development, ...holdout]) {
     const input = postgresInput(sql);
-    if (!input || !planInputs(model, input) || inputs.has(input)) throw Error();
+    if (!input || !(await planInputs(model, input)) || inputs.has(input)) throw Error();
     inputs.add(input);
   }
 }
 
-export async function measure(model: DecisionModel, dir: URL, defaults?: Scores) {
+export async function measure(
+  model: DecisionModel,
+  dir: URL,
+  defaults?: Scores,
+  pace?: (signal: AbortSignal) => Promise<void>,
+) {
   const cases = defaults ? holdout : development;
   await preflight(model);
   await mkdir(dir, { recursive: true });
@@ -29,7 +37,7 @@ export async function measure(model: DecisionModel, dir: URL, defaults?: Scores)
   const cancel = () => controller.abort();
   process.once("SIGINT", cancel);
   try {
-    const rows = await calibrate(model, cases, controller.signal);
+    const rows = await calibrate(model, cases, controller.signal, pace);
     const summary = summarizeModel(rows, model.id, defaults && { defaults, holdout });
     const report = { policy, model: model.id, summary, rows };
     await writeFile(file, JSON.stringify(report, null, 2));
@@ -41,12 +49,36 @@ export async function measure(model: DecisionModel, dir: URL, defaults?: Scores)
 }
 
 async function run(args: string[]) {
+  if (args[0] === "--laya") {
+    const native = spawn(
+      fileURLToPath(new URL("../../app/src-tauri/target/debug/examples/laya", import.meta.url)),
+      [],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    const model = laya(native.stdout, native.stdin);
+    try {
+      if (args.length === 1) {
+        await preflight(model);
+        console.log({ development: development.length, holdout: holdout.length });
+        return true;
+      }
+      if (args.length !== 2 || args[1] !== "--development") throw Error();
+      return await measure(model, new URL("../../../.orch/295/laya/", import.meta.url));
+    } finally {
+      native.stdin.end();
+    }
+  }
   await preflight(gemini(""));
   if (args.length === 0) {
     console.log({ development: development.length, holdout: holdout.length });
     return true;
   }
-  if (args.length !== 2 || args[0] !== "--development" || args[1] !== "--live") throw Error();
+  if (
+    args.length !== 2 ||
+    !["--development", "--holdout"].includes(args[0]) ||
+    args[1] !== "--live"
+  )
+    throw Error();
   const dir = new URL("../../../.orch/295/gemini/", import.meta.url);
   const handle = await open(new URL("gemini.key", dir), "r");
   let key: string;
@@ -58,12 +90,26 @@ async function run(args: string[]) {
     await handle.close();
   }
   if (!/^[!-~]{1,4096}$/.test(key)) throw Error();
+  const window: { time: number; tokens: number }[] = [];
+  const pace = async (signal: AbortSignal) => {
+    await wait(1500, undefined, { signal });
+    while (window.length && window[0].time <= Date.now() - 60_000) window.shift();
+    while (window.reduce((sum, r) => sum + r.tokens, 0) > 36_000) {
+      await wait(Math.max(0, window.shift()!.time + 60_001 - Date.now()), undefined, { signal });
+    }
+  };
   const model = gemini(key, async (url, options) => {
     const response = await fetch(url, options);
     if (!response.ok) console.error("HTTP", response.status);
+    else {
+      const { usage } = (await response.clone().json()) as {
+        usage?: { total_input_tokens: number };
+      };
+      window.push({ time: Date.now(), tokens: usage?.total_input_tokens ?? 1400 });
+    }
     return response;
   });
-  return measure(model, dir);
+  return measure(model, dir, args[0] === "--holdout" ? geminiDefaults : undefined, pace);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

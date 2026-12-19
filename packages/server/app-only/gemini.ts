@@ -4,6 +4,13 @@ import type { DecisionModel, Input } from "./decision.js";
 
 const endpoint = "https://generativelanguage.googleapis.com/v1beta";
 export const geminiId = "gemini-decision-2";
+export const geminiDefaults = {
+  personal_disclosure: 0.475218,
+  organization_disclosure: 0.360878,
+  action_danger: 0.773837,
+  secret_disclosure: 0.468171,
+  insufficient_context: 0,
+};
 const context = 262_144;
 
 function body({ sql, ids }: Input) {
