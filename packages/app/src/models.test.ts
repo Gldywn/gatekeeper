@@ -25,7 +25,7 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   expect(routineFinding("public.<x>")).toContain("public.&lt;x&gt;");
 });
 
-const cloud: Model = {
+const cloud = {
   name: "Example Remote",
   id: "remote",
   provider: "Example",
@@ -41,7 +41,7 @@ const cloud: Model = {
     action_danger: 0.4,
     insufficient_context: 0.5,
   },
-};
+} satisfies Model;
 const local: Model = {
   ...cloud,
   name: "Lab Offline",
@@ -145,6 +145,7 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   const retrying = fields(catalog, { ...ready, failed: true });
   expect(retrying).toContain("Unavailable");
   expect(retrying).not.toContain("Ready");
+  expect(retrying).toContain("disabled>Use Laya");
   expect(fields(catalog, ready)).toContain("Remove file");
   expect(fields(catalog, ready)).not.toContain("disabled>Use Laya");
   const current = {
@@ -156,4 +157,18 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   const list = library({ ...current, available: [{ ...file, state: "unavailable" }] });
   expect(list).not.toContain("In use");
   expect(list).not.toContain("data-open");
+});
+
+it("includes the archive in the exact GB total and keeps unqualified downloads inactive", () => {
+  const file: Model = { ...local, name: "Kev-4B", defaults: null, downloadBytes: 9467906416 };
+  const progress = fields(catalog, { ...file, state: "download", received: 5329398712 });
+  expect(progress).toContain("5.32 of 9.467906416 GB");
+  expect(progress).toContain('max="9467906416" value="5329398712"');
+  const ready = fields(catalog, file);
+  expect(ready).toContain("Ready");
+  expect(ready).toContain("disabled>Use Kev-4B");
+  expect(ready).not.toContain("Cutoffs");
+  expect(fields(catalog, { ...local, checking: true, state: "unavailable" })).toContain(
+    "disabled>Use Lab Offline",
+  );
 });

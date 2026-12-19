@@ -96,8 +96,28 @@ export class ModelReviews {
 
   settings(input: z.infer<typeof modelCommand>["input"]) {
     switch (input.kind) {
-      case "list":
-        return { policy, available: adapters.map(({ connect: _, ...description }) => description) };
+      case "list": {
+        const available = adapters.map(({ connect: _, ...description }) => description);
+        // Installation only. With no adapter or cutoffs this ID cannot evaluate a read.
+        if (typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__) {
+          return {
+            policy,
+            available: [
+              ...available,
+              {
+                id: "kev-4b-fixture-r1",
+                name: "Kev-4B",
+                location: "local",
+                credential: null,
+                disclosure: "none",
+                state: "available",
+                defaults: null,
+              },
+            ],
+          };
+        }
+        return { policy, available };
+      }
       case "clear":
         this.clear();
         return {};

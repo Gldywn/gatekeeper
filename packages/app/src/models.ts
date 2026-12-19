@@ -14,7 +14,12 @@ import type { Adapter, Concern, Scores } from "../../server/app-only/decision";
 import { heading, refreshIcon } from "./appearance";
 import { confirmChange } from "./profile";
 
-export type Model = Omit<Adapter, "connect"> & { received?: number; failed?: boolean };
+export type Model = Omit<Adapter, "connect" | "defaults"> & {
+  defaults: Scores | null;
+  received?: number;
+  failed?: boolean;
+  checking?: boolean;
+};
 export type Catalog = {
   available: Model[];
   automatic?: string[];
@@ -124,7 +129,7 @@ function artwork(id: string) {
       return { icon: jev, kind: "typesafe" };
     case "gemini-decision-2":
       return { icon: gem, kind: "gem" };
-    case "laya-multilingual":
+    case "laya-multilingual-573da8e67f7c":
       return { icon: wave, kind: "laya" };
     default:
       return { icon: cube, kind: "" };
@@ -153,7 +158,7 @@ export function library(catalog: Catalog) {
       .filter((model) => model.location === location)
       .map((model) => {
         const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
-        if (model.state === "unavailable" && !model.failed)
+        if (model.state === "unavailable" && !model.failed && !model.checking)
           return `<div class="lined soon">${label}<small>Unavailable</small></div>`;
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? '<small class="current">In use</small>' : ""}${chevronRight}</button>`;
       })
@@ -170,17 +175,20 @@ const ids = Object.keys(labels) as Concern[];
 const percent = (value: number) => Number((value * 100).toFixed(10));
 type Edit = "key" | "cutoffs" | undefined;
 
-const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+function fileSize(total: number, received?: number) {
+  const gb = total >= 1_000_000_000 || total < 1_000_000;
+  const size = gb ? `${total / 1_000_000_000} GB` : `${Math.round(total / 1_000_000)} MB`;
+  if (received === undefined) return size;
+  const progress = gb ? Math.floor(received / 10_000_000) / 100 : Math.round(received / 1_000_000);
+  return `${progress} of ${size}`;
+}
 function fileControl(model: Model) {
-  const size = `${mb(model.downloadBytes!)} MB`;
-  const ready = model.state === "available";
   const progress = model.received;
+  const size = fileSize(model.downloadBytes!, progress);
   const text =
-    ready && !model.failed
+    model.state === "available" && !model.failed
       ? `Ready<span class="file-weight">${size}</span>`
-      : progress !== undefined
-        ? `${mb(progress)} of ${size}`
-        : size;
+      : size;
   const button =
     model.state !== "download"
       ? '<button class="link destructive remove">Remove file</button>'
@@ -197,7 +205,8 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
   const name = modelName(model);
   const local = model.location === "local";
   const key = !local && (edit === "key" || !saved?.hasKey);
-  const missing = key || model.state !== "available";
+  const missing =
+    key || model.state !== "available" || model.failed || model.checking || !model.defaults;
   const editing = edit === "cutoffs";
   const buttons = `<button class="plain cancel">Cancel</button>`;
   const use = saved?.inUse
@@ -211,15 +220,17 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
  <div class="actions">${status}${buttons}<button class="btn approve write test" disabled>Test connection</button></div></div>`
       : `<div class="resource"><div class="resource-name">${keyIcon}<div><b>API key</b><small>Saved in Keychain</small>${status}</div></div>
  <div class="commands"><button class="plain test">Test connection</button><button class="link replace">Replace</button><button class="link destructive delete">Delete</button></div></div>`;
-  const rows = ids
-    .map((id, i) => {
-      const value = percent(scores[id]);
-      const control = editing
-        ? `<span class="percent"><input aria-label="${labels[id]} percent" inputmode="decimal" data-score="${id}" value="${value}">%</span>`
-        : `<span class="value">${value}%</span>`;
-      return `<label class="lined">${rowIcons[i]}<span>${labels[id]}</span><i class="meter" aria-hidden="true"></i>${control}</label>`;
-    })
-    .join("");
+  const rows =
+    scores &&
+    ids
+      .map((id, i) => {
+        const value = percent(scores[id]);
+        const control = editing
+          ? `<span class="percent"><input aria-label="${labels[id]} percent" inputmode="decimal" data-score="${id}" value="${value}">%</span>`
+          : `<span class="value">${value}%</span>`;
+        return `<label class="lined">${rowIcons[i]}<span>${labels[id]}</span><i class="meter" aria-hidden="true"></i>${control}</label>`;
+      })
+      .join("");
   const change = editing
     ? `<button class="plain reset">${refreshIcon}Reset to defaults</button>`
     : missing
@@ -228,9 +239,13 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
   return `<section class="sheet flow model" aria-labelledby="heading">${heading(name, "Decision model", modelMark(model))}
  <div class="flowbody"><div class="bunch setup-group">${resource}
  <div class="use-row"><p class="privacy">${disclosure(model)}</p>${use}</div></div>
- <section class="cutoffs"><div class="titles"><b>Cutoffs</b>${change}</div>
+ ${
+   rows
+     ? `<section class="cutoffs"><div class="titles"><b>Cutoffs</b>${change}</div>
  <p>Lower cutoffs flag more reads for review.</p><div class="bunch">${rows}
- ${editing ? `<div class="actions">${buttons}<button class="btn approve write save">Save cutoffs</button></div>` : ""}</div></section>
+ ${editing ? `<div class="actions">${buttons}<button class="btn approve write save">Save cutoffs</button></div>` : ""}</div></section>`
+     : ""
+}
  <div hidden role="alert" class="warning failure">Changes couldn’t be saved. Try again.</div></div></section>`;
 }
 
@@ -337,20 +352,23 @@ export async function models(
             // A transfer can finish while the child is restarting. Keep the
             // detail open until the catalog can report the outcome.
             find(".resource small").textContent = "Unavailable";
-            find(".track").hidden = true;
-            find(".stop").disabled = true;
+            if (model.received !== undefined) {
+              find(".track").hidden = true;
+              find(".stop").disabled = true;
+            }
             poll(1500);
             return;
           }
           if (!item) throw Error();
           catalog = next;
           model = item;
-          if (action === "models" && model.received !== undefined) {
+          if (action === "models" && model.checking) {
+            poll();
+          } else if (action === "models" && model.received !== undefined) {
             find(".track").hidden = false;
             find(".stop").disabled = false;
             find<HTMLProgressElement>("progress").value = model.received;
-            find(".resource small").textContent =
-              `${mb(model.received)} of ${mb(model.downloadBytes!)} MB`;
+            find(".resource small").textContent = fileSize(model.downloadBytes!, model.received);
             poll();
           } else detail();
         } catch {
@@ -369,7 +387,10 @@ export async function models(
         setTimeout(() => {
           if (resource.isConnected) void refresh("models");
         }, delay);
-      if (model.received !== undefined) {
+      if (model.checking) {
+        find(".remove").disabled = true;
+        poll();
+      } else if (model.received !== undefined) {
         find(".stop").onclick = () => refresh("cancelDownload");
         poll();
       } else if (model.state === "download")
@@ -434,9 +455,14 @@ export async function models(
     if (find(".cancel"))
       find(".cancel").onclick = () =>
         saved?.hasKey || model.location === "local" ? detail() : overview();
+    if (!model.defaults) {
+      find(".back").focus();
+      return;
+    }
+    const defaults = model.defaults;
     const inputs = Array.from(main.querySelectorAll<HTMLInputElement>("[data-score]"));
     const meters = main.querySelectorAll<HTMLElement>(".meter");
-    const values = saved?.thresholds ?? model.defaults;
+    const values = saved?.thresholds ?? defaults;
     const scores = { ...values };
     function update() {
       ids.forEach((id, i) => {
@@ -448,8 +474,8 @@ export async function models(
           // Reuse the exact cutoff when percent conversion would only change a rounding bit.
           scores[id] = !valid
             ? Number.NaN
-            : n === percent(model.defaults[id])
-              ? model.defaults[id]
+            : n === percent(defaults[id])
+              ? defaults[id]
               : n === percent(values[id])
                 ? values[id]
                 : n / 100;
@@ -470,7 +496,7 @@ export async function models(
         button.disabled = true;
       find(".reset").onclick = () => {
         inputs.forEach((input, i) => {
-          input.value = String(percent(model.defaults[ids[i]]));
+          input.value = String(percent(defaults[ids[i]]));
         });
         update();
       };
@@ -485,7 +511,7 @@ export async function models(
           await save(
             undefined,
             inUse,
-            ids.every((id) => scores[id] === model.defaults[id]) ? null : scores,
+            ids.every((id) => scores[id] === defaults[id]) ? null : scores,
           );
       };
     } else if (find(".edit")) find(".edit").onclick = () => detail("cutoffs");

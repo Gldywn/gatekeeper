@@ -606,12 +606,20 @@ including limited retention for abuse monitoring. The paid data terms also
 apply to unpaid use in the EEA, Switzerland and the UK. Clients offered to
 users in those regions require paid services.
 
-The app does not register Laya. The separate test service and the
-calibration example exercise its Core ML adapter. Only an explicit download contacts
-`huggingface.co`. External redirects must use HTTPS on a subdomain of
-`hf.co`. The app checks each file against a pinned size and SHA-256 digest
-before publishing the download and again before loading it. The tokenizer
-and FP16 model share a revision in the app data folder. The private service
+The app does not register local models. Only an explicit download can
+contact a model repository. The native catalog pins each repository revision,
+file name, size and SHA-256 digest. Hugging Face redirects must use HTTPS on
+`huggingface.co` or a subdomain of `hf.co`. A separate helper ZIP can only come
+from this project's GitHub releases and redirect to `release-assets.githubusercontent.com`
+over HTTPS. The installer verifies the archive before unpacking. Only the
+listed regular files are written. It verifies all files and the bundle signature
+before publishing a generation and again before loading. A helper must have
+the pinned identifier and a Developer ID signature from the app's team.
+Only the embedded test fixture accepts ad hoc signing. It is never executed.
+
+One atomic record names both directories. Missing or invalid files never
+trigger a transfer. Activation requires a separate choice after initialization.
+The test service and calibration example exercise Laya's Core ML adapter. The private service
 uses an inherited socket for the five local questions. No network request
 is involved in scoring. A question and its SQL must fit in 1,024 tokens
 including the option markers and special tokens. The app checks all five

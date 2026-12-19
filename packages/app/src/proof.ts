@@ -200,7 +200,13 @@ async function proveRead(mode: unknown) {
     }
     const local = mode === "laya";
     const model = local || mode === "model";
-    if (mode === "life" || mode === "desktop" || mode === "accept" || model) {
+    if (
+      mode === "installer" ||
+      mode === "life" ||
+      mode === "desktop" ||
+      mode === "accept" ||
+      model
+    ) {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -216,6 +222,21 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
+      if (mode === "installer") {
+        check = "settings";
+        settings();
+        await click(".tabs .models:enabled");
+        await click('[data-open="kev-4b-fixture-r1"]');
+        await snap("02", ".model .download");
+        await click(".model .download");
+        await snap("03", ".model .file-weight");
+        await wait(".model .use:disabled");
+        if (document.querySelector(".model .cutoffs, .model .using")) throw Error();
+        await click(".model .remove");
+        await click(agree);
+        await snap("04", ".model .download");
+        return await invoke("captureSample", "finish");
+      }
       if (mode === "accept" || model) {
         check = "acceptance";
         const run = async (stage: string) => {
@@ -241,10 +262,12 @@ async function proveRead(mode: unknown) {
           if (local) await snap("02", ".cell");
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          const entry = local ? '[data-open="laya-multilingual"]' : ".library [data-open]";
+          const entry = local
+            ? '[data-open="laya-multilingual-573da8e67f7c"]'
+            : ".library [data-open]";
           await click(entry);
           if (local) {
-            await wait(".model .remove");
+            await wait(".model .use:enabled");
             if (document.querySelector('.model input[type="password"]')) throw Error();
           } else {
             const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;

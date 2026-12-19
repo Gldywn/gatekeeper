@@ -111,7 +111,7 @@ pub struct Host {
     access: access::Access,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
-    laya: Arc<crate::laya::Installation>,
+    local: BTreeMap<&'static str, Arc<crate::laya::Installation>>,
     download: Option<models::Download>,
 }
 
@@ -160,7 +160,12 @@ impl Host {
         fs::set_permissions(&show, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
         reopen.set_nonblocking(true).map_err(|_| ())?;
         // The launch lock excludes concurrent downloads in this data folder.
-        let _ = crate::laya::discard_partial(&root);
+        let local = crate::local::catalog()
+            .map(|m| {
+                let _ = m.cleanup(&root);
+                (m.id, Arc::default())
+            })
+            .collect();
         let mut host = Self {
             probes: Arc::default(),
             service: None,
@@ -181,7 +186,7 @@ impl Host {
             access: access::Access::default(),
             reviews: Default::default(),
             armed: Default::default(),
-            laya: Arc::default(),
+            local,
             download: None,
         };
         #[cfg(any(test, feature = "proof"))]
@@ -226,7 +231,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut self.busy,
-            self.laya.clone(),
+            self.local[crate::laya::ID].clone(),
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
