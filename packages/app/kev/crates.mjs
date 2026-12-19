@@ -1,7 +1,8 @@
-// The Rust crates linked into wheels, from the CycloneDX SBOM such a wheel ships. Each crate's
-// archive is pinned by the digest in that SBOM, which the wheel's own digest pins, and only
-// supplies the crate's licence files: nothing is built from it.
+// The Rust crates the CycloneDX SBOM of a wheel lists, for every target and build step, so a
+// superset of what the wheel links. Each archive is pinned by that SBOM's digest, which the
+// wheel's own digest pins, and only supplies licence files: nothing is built from it.
 import { execFileSync } from "node:child_process";
+import { parse as parseToml } from "smol-toml";
 
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index#";
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
@@ -55,14 +56,30 @@ export function crates(wheelPaths) {
   return [...all.values()].sort((a, b) => (a.file < b.file ? -1 : 1));
 }
 
-// The licence and notice files at the top of a crate archive, or in its LICENSES folder.
+// The licence and notice files at the top of a crate archive, or in its LICENSES folder. Some
+// projects keep their copyright and licence in AUTHORS, as the wheel rule already allows.
 export function licenceFiles(names, crate) {
   const root = `${crate.name}-${crate.version}/`;
   return names.filter((name) => {
     if (!name.startsWith(root)) return false;
     const rel = name.slice(root.length).split("/");
     if (rel.some((p) => p === "" || p === "." || p === "..")) return false;
-    const top = /^(licen[cs]e|copying|copyright|notice|unlicense)([-._ ].*)?$/i;
+    const top = /^(licen[cs]e|copying|copyright|notice|unlicense|authors)([-._ ].*)?$/i;
     return rel.length === 1 ? top.test(rel[0]) : rel.length === 2 && /^licen[cs]es$/i.test(rel[0]);
   });
+}
+
+// Where a crate archive says it was published from: its repository and the commit cargo
+// recorded. A licence pinned for a crate whose archive ships none must come from there.
+export function provenance(files, crate) {
+  const root = `${crate.name}-${crate.version}/`;
+  const text = (name) => files.find((f) => f.name === `${root}${name}`)?.data.toString("utf8");
+  const commit = JSON.parse(text(".cargo_vcs_info.json") ?? "{}").git?.sha1;
+  const url = parseToml(text("Cargo.toml") ?? "").package?.repository;
+  const repository = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
+    url ?? "",
+  )?.[1];
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || !repository)
+    throw Error(`${crate.name} ${crate.version} records no GitHub repository and commit`);
+  return { repository, revision: commit };
 }

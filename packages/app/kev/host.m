@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -51,9 +52,16 @@ int main(int argc, char **argv) {
         args[0] = argv[1];
         for (int i = 4; i < argc; i++) args[i - 3] = argv[i];
         extern char **environ;
+        // dyld drops DYLD_ variables from this hardened host, so the check prefixes the ones
+        // the helper itself must receive.
+        size_t count = 0, prefix = strlen("KEV_CHILD_");
+        while (environ[count]) count++;
+        char **env = calloc(count + 1, sizeof *env);
+        for (size_t i = 0; i < count; i++)
+            env[i] = environ[i] + (strncmp(environ[i], "KEV_CHILD_", prefix) ? 0 : prefix);
         pid_t pid;
         // A launch constraint can refuse the helper here or kill it at exec; both are reported.
-        int refused = posix_spawn(&pid, argv[1], &actions, &attr, args, environ);
+        int refused = posix_spawn(&pid, argv[1], &actions, &attr, args, env);
         close(pair[1]);
         NSMutableData *reply = [NSMutableData data];
         int status = 0;

@@ -71,9 +71,10 @@ every executable and adds three things nothing else in the bundle gets:
 An ad hoc helper gets none of these: a sandboxed ad hoc run would create the helper's container
 for a signature no release carries, and library validation stops hardened ad hoc code.
 
-After signing, `kev:archive` rewrites the inventory for the signed bundle and writes the ZIP in
-that order, then `kev:check --signed` proves the boundary on this Mac. Stapling adds a file, so
-run `kev:archive` again on the stapled bundle before publishing its ZIP.
+After signing, `kev:archive` runs `sign.sh --verify`, then rewrites the inventory for the
+signed bundle and writes the ZIP in that order. `kev:check --signed` proves the boundary on
+this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
+publishing its ZIP: it verifies that bundle the same way before pinning it.
 
 The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
 packages that load them. `syspolicy_check notary-submission` warns once for each of them that

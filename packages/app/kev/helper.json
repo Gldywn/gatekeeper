@@ -510,5 +510,147 @@
     "Resources/python/lib/python3.13/site-packages/torch/lib/libtorch_global_deps.dylib",
     "Resources/python/lib/python3.13/site-packages/torch/lib/libtorch_python.dylib",
     "Resources/python/lib/python3.13/site-packages/yaml/_yaml.cpython-313-darwin.so"
+  ],
+  "crateLicenses": [
+    {
+      "crate": "block2",
+      "version": "0.6.2",
+      "repository": "madsmtm/objc2",
+      "revision": "b4167b582b2f75f9a1be75495c41b765344fd03c",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=b4167b582b2f75f9a1be75495c41b765344fd03c",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "dispatch2",
+      "version": "0.3.1",
+      "repository": "madsmtm/objc2",
+      "revision": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2",
+      "version": "0.6.4",
+      "repository": "madsmtm/objc2",
+      "revision": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2-core-foundation",
+      "version": "0.3.2",
+      "repository": "madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2-encode",
+      "version": "4.1.0",
+      "repository": "madsmtm/objc2",
+      "revision": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2-foundation",
+      "version": "0.3.2",
+      "repository": "madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2-io-kit",
+      "version": "0.3.2",
+      "repository": "madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2-metal",
+      "version": "0.3.2",
+      "repository": "madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "objc2-system-configuration",
+      "version": "0.3.2",
+      "repository": "madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "path": "LICENSE.md",
+      "url": "https://api.github.com/repos/madsmtm/objc2/contents/LICENSE.md?ref=7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "size": 1339,
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "crate": "defmt-parser",
+      "version": "1.0.0",
+      "repository": "knurling-rs/defmt",
+      "revision": "4a8cdb44891ed57b8ff5a023b6bec7137c48708f",
+      "path": "LICENSE-APACHE",
+      "url": "https://api.github.com/repos/knurling-rs/defmt/contents/LICENSE-APACHE?ref=4a8cdb44891ed57b8ff5a023b6bec7137c48708f",
+      "size": 10850,
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+    },
+    {
+      "crate": "defmt-parser",
+      "version": "1.0.0",
+      "repository": "knurling-rs/defmt",
+      "revision": "4a8cdb44891ed57b8ff5a023b6bec7137c48708f",
+      "path": "LICENSE-MIT",
+      "url": "https://api.github.com/repos/knurling-rs/defmt/contents/LICENSE-MIT?ref=4a8cdb44891ed57b8ff5a023b6bec7137c48708f",
+      "size": 1053,
+      "sha256": "2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50"
+    },
+    {
+      "crate": "wit-bindgen-rt",
+      "version": "0.39.0",
+      "repository": "bytecodealliance/wit-bindgen",
+      "revision": "f2393e6e98fa5f9236cac580db8a3fc9de6a4b70",
+      "path": "LICENSE-APACHE",
+      "url": "https://api.github.com/repos/bytecodealliance/wit-bindgen/contents/LICENSE-APACHE?ref=f2393e6e98fa5f9236cac580db8a3fc9de6a4b70",
+      "size": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "crate": "wit-bindgen-rt",
+      "version": "0.39.0",
+      "repository": "bytecodealliance/wit-bindgen",
+      "revision": "f2393e6e98fa5f9236cac580db8a3fc9de6a4b70",
+      "path": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+      "url": "https://api.github.com/repos/bytecodealliance/wit-bindgen/contents/LICENSE-Apache-2.0_WITH_LLVM-exception?ref=f2393e6e98fa5f9236cac580db8a3fc9de6a4b70",
+      "size": 12243,
+      "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+    },
+    {
+      "crate": "wit-bindgen-rt",
+      "version": "0.39.0",
+      "repository": "bytecodealliance/wit-bindgen",
+      "revision": "f2393e6e98fa5f9236cac580db8a3fc9de6a4b70",
+      "path": "LICENSE-MIT",
+      "url": "https://api.github.com/repos/bytecodealliance/wit-bindgen/contents/LICENSE-MIT?ref=f2393e6e98fa5f9236cac580db8a3fc9de6a4b70",
+      "size": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
   ]
 }

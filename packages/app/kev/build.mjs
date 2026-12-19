@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { crates, licenceFiles } from "./crates.mjs";
+import { crates, licenceFiles, provenance } from "./crates.mjs";
 import { BUILD, bundleFiles, INPUTS, inputs, KEV, matches, ROOT, walk } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -343,7 +343,8 @@ function sourceNotices() {
   ];
 }
 
-// Each Rust crate's own licence files, never generated from its metadata.
+// Each Rust crate's own licence files, never generated from its metadata. A crate whose archive
+// ships none gets the files pinned in the manifest from the commit its archive records.
 function crateNotices(archives) {
   const missing = [];
   const components = archives.map((c) => {
@@ -354,16 +355,35 @@ function crateNotices(archives) {
         c,
       ),
     );
-    if (!picked.size) missing.push(`${c.name} ${c.version}`);
+    const pins = manifest.crateLicenses.filter(
+      (l) => l.crate === c.name && l.version === c.version,
+    );
+    if (picked.size && pins.length)
+      throw Error(`${c.name} ${c.version} ships its own licence; unpin it`);
+    const write = (name, data) => {
+      const dest = join(RESOURCES, "licenses/crates", `${c.name}-${c.version}`, name);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, data);
+      return relative(RESOURCES, dest);
+    };
     const files = found
       .filter((e) => picked.has(e.name))
-      .map((e) => {
-        const dest = join(RESOURCES, "licenses/crates", e.name);
-        mkdirSync(dirname(dest), { recursive: true });
-        writeFileSync(dest, e.data);
-        return relative(RESOURCES, dest);
-      });
-    return { name: c.name, version: c.version, license: c.license, files, linkedInto: c.wheels };
+      .map((e) => write(e.name.slice(`${c.name}-${c.version}/`.length), e.data));
+    if (pins.length) {
+      const { repository, revision } = provenance(found, c);
+      for (const pin of pins) {
+        if (pin.repository !== repository || pin.revision !== revision)
+          throw Error(
+            `${c.name} ${c.version}: its licence pin is not from ${repository}@${revision}`,
+          );
+        const name = pin.path.split("/").pop();
+        files.push(
+          write(name, readFileSync(join(STAGE, "licenses/crates", `${c.name}-${c.version}`, name))),
+        );
+      }
+    }
+    if (!files.length) missing.push(`${c.name} ${c.version}`);
+    return { name: c.name, version: c.version, license: c.license, files, listedBy: c.wheels };
   });
   if (missing.length) throw Error(`crates with no licence file:\n${missing.join("\n")}`);
   return components;

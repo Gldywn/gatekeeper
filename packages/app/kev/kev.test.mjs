@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { licenceFiles, sbomCrates } from "./crates.mjs";
+import { licenceFiles, provenance, sbomCrates } from "./crates.mjs";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -21,7 +21,8 @@ describe("helper manifest", () => {
         manifest.python.sources.files.length +
         manifest.kev.files.length +
         manifest.wheels.length +
-        manifest.licenses.length,
+        manifest.licenses.length +
+        manifest.crateLicenses.length,
     );
     const hosts = new Set(list.map((i) => new URL(i.url).hostname));
     expect([...hosts].sort()).toEqual(["api.github.com", "files.pythonhosted.org", "github.com"]);
@@ -30,6 +31,10 @@ describe("helper manifest", () => {
     for (const f of files)
       expect(f.url).toBe(
         `https://api.github.com/repos/${repository}/contents/${f.path}?ref=${revision}`,
+      );
+    for (const l of manifest.crateLicenses)
+      expect(l.url).toBe(
+        `https://api.github.com/repos/${l.repository}/contents/${l.path}?ref=${l.revision}`,
       );
   });
 
@@ -148,13 +153,14 @@ describe("crate notices", () => {
       "serde-1.0.0/COPYING",
       "serde-1.0.0/NOTICE.md",
       "serde-1.0.0/UNLICENSE",
+      "serde-1.0.0/AUTHORS",
       "serde-1.0.0/LICENSES/MIT.txt",
       "serde-1.0.0/README.md",
       "serde-1.0.0/src/license.rs",
       "serde-1.0.0/../LICENSE",
       "other-1.0.0/LICENSE",
     ];
-    expect(licenceFiles(names, { name: "serde", version: "1.0.0" })).toEqual(names.slice(0, 6));
+    expect(licenceFiles(names, { name: "serde", version: "1.0.0" })).toEqual(names.slice(0, 7));
   });
 
   it("reads a crate archive, which is a .tar.gz", () => {
@@ -168,5 +174,19 @@ describe("crate notices", () => {
       (e) => e.name === "serde-1.0.0/LICENSE-MIT",
     );
     expect(file?.data.toString()).toBe("mit");
+  });
+
+  it("reads the repository and commit a crate archive records, and nothing else", () => {
+    const crate = { name: "block2", version: "0.6.2" };
+    const file = (name, text) => ({ name: `block2-0.6.2/${name}`, data: Buffer.from(text) });
+    const vcs = file(".cargo_vcs_info.json", JSON.stringify({ git: { sha1: "b".repeat(40) } }));
+    const toml = (url) => file("Cargo.toml", `[package]\nname = "block2"\nrepository = "${url}"\n`);
+    expect(provenance([vcs, toml("https://github.com/madsmtm/objc2")], crate)).toEqual({
+      repository: "madsmtm/objc2",
+      revision: "b".repeat(40),
+    });
+    expect(provenance([vcs, toml("https://github.com/o/r.git")], crate).repository).toBe("o/r");
+    expect(() => provenance([toml("https://github.com/o/r")], crate)).toThrow("no GitHub");
+    expect(() => provenance([vcs, toml("https://example.com/o/r")], crate)).toThrow("no GitHub");
   });
 });

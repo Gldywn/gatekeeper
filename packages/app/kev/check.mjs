@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { BUILD, KEV } from "./inputs.mjs";
+import { BUILD, KEV, matches } from "./inputs.mjs";
 
 const mode = process.argv.slice(2).join(" ");
 if (mode !== "" && mode !== "--signed") throw Error("usage: kev:check [--signed]");
@@ -40,6 +40,9 @@ process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 let source = OUT;
 if (signed) {
   const zip = join(OUT, "GatekeeperKev.zip");
+  // The installer verifies the archive itself before reading a single entry.
+  if (!inventory.archive || !(await matches(zip, inventory.archive)))
+    throw Error("the ZIP does not match the inventory's archive pin; run kev:archive");
   const listed = execFileSync("/usr/bin/unzip", ["-Z1", zip], {
     encoding: "utf8",
     maxBuffer: 1 << 26,
@@ -209,8 +212,8 @@ try {
       PYTHONINSPECT: "1",
       PYTHONEXECUTABLE: join(hostile, "python"),
       // dyld refuses to start a process whose inserted library is missing, unless the
-      // hardened runtime makes it ignore the variable.
-      ...(signed && { DYLD_INSERT_LIBRARIES: join(hostile, "missing.dylib") }),
+      // hardened runtime makes it ignore the variable. The host hands it to the helper.
+      ...(signed && { KEV_CHILD_DYLD_INSERT_LIBRARIES: join(hostile, "missing.dylib") }),
     },
     hostile,
   );
@@ -222,20 +225,19 @@ try {
   );
 
   if (signed) {
-    // The system either refuses the spawn or kills the process at exec.
+    // A launch constraint violation kills the process at exec; a timeout or any other error
+    // proves nothing.
     const direct = spawnSync(executable, [], { env: {}, cwd: root, timeout: 60_000 });
-    const how = direct.error?.code ?? direct.signal;
     expect(
-      `the system refuses to start it from another parent (${how})`,
-      (direct.signal === "SIGKILL" || (direct.error && direct.error.code !== "ENOENT")) &&
-        !direct.stdout?.length,
+      "the system refuses to start it from another parent",
+      direct.signal === "SIGKILL" && !direct.error && direct.stdout.length === 0,
       `exit ${direct.status}, signal ${direct.signal}, error ${direct.error}`,
     );
     const other = helper([], { PATH: "/usr/bin:/bin", HOME: home }, root, hosts.other);
     expect(
-      `the system refuses a parent signed with another identifier (${other.outcome?.spawn ?? other.signal})`,
-      (other.signal === 9 || Boolean(other.outcome?.spawn)) && other.stdout === "",
-      `exit ${other.status}, signal ${other.signal}\n${other.stderr}`,
+      "the system refuses a parent signed with another identifier",
+      other.signal === 9 && other.stdout === "",
+      `exit ${other.status}, signal ${other.signal}, spawn ${other.outcome?.spawn}\n${other.stderr}`,
     );
   }
 } finally {

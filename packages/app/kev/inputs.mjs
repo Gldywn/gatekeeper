@@ -18,6 +18,10 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
     ...manifest.kev.files.map((f) => ({ file: `kev/${f.path}`, ...f })),
     ...manifest.wheels.map((w) => ({ file: `wheels/${base(w.url)}`, ...w })),
     ...manifest.licenses.map((l) => ({ file: `licenses/${l.distribution}/LICENSE`, ...l })),
+    ...manifest.crateLicenses.map((l) => ({
+      file: `licenses/crates/${l.crate}-${l.version}/${l.path.split("/").pop()}`,
+      ...l,
+    })),
   ];
   for (const i of list) {
     if (!/^[0-9a-f]{64}$/.test(i.sha256) || !Number.isSafeInteger(i.size) || i.size < 0)

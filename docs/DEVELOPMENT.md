@@ -252,10 +252,15 @@ build fails when one is missing:
   omits, gets the MIT notice from its sources at the same commit. Both files are pinned under
   `python.sources`.
 - The wheels built from Rust (`tokenizers`, `hf_xet`, `pydantic_core`, `safetensors`) link
-  crates statically. Each ships a CycloneDX SBOM that lists those crates with their crates.io
-  digests. `kev:prepare` fetches each crate archive from `static.crates.io` and keeps it only
-  if it matches that digest. The build copies the licence and notice files each archive
-  carries, and fails on a crate without one. No notice is generated from crate metadata.
+  crates statically. Each ships a CycloneDX SBOM that lists crates with their crates.io
+  digests, for every target and build step, so more crates than the wheel links: the helper
+  carries notices for all of them. `kev:prepare` fetches each crate archive from
+  `static.crates.io` and keeps it only if it matches that digest. The build copies the licence
+  and notice files each archive carries. For a crate whose archive carries none,
+  `crateLicenses` in `helper.json` pins the files from the repository and commit that the
+  archive's own `Cargo.toml` and `.cargo_vcs_info.json` record, and the build checks both.
+  It fails on a crate left without a licence file, and refuses a pin for a crate that ships
+  its own. No notice is generated from crate metadata.
 
 ## Commands
 

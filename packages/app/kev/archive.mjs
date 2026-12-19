@@ -4,18 +4,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUILD, bundleFiles, digest } from "./inputs.mjs";
+import { BUILD, bundleFiles, digest, KEV } from "./inputs.mjs";
 
 const OUT = join(BUILD, "out");
 const APP = join(OUT, "GatekeeperKev.app");
 const ZIP = join(OUT, "GatekeeperKev.zip");
 const inventory = JSON.parse(readFileSync(join(OUT, "inventory.json"), "utf8"));
 
+// The app pins whatever this writes, so only a bundle that passes every signing check is archived.
+execFileSync("/bin/bash", [join(KEV, "../scripts/sign.sh"), APP, "--verify"], { stdio: "inherit" });
 const info = spawnSync("/usr/bin/codesign", ["-dvvv", APP], { encoding: "utf8" }).stderr;
 const field = (key) => info.match(new RegExp(`^${key}=(.+)$`, "m"))?.[1];
-// The linker's ad hoc signature names the executable, not the bundle.
-if (field("Identifier") !== inventory.identifier)
-  throw Error("the helper is not signed; run sign.sh");
 
 const files = bundleFiles(APP);
 const names = files.map((f) => `${f.path}\n`).join("");
