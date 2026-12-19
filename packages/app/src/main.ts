@@ -272,7 +272,8 @@ function mount(version: string, profiles: Profile[]) {
       payload === "agents"
     ) {
       const { state } = await serviceStatus();
-      if (main.querySelector(".flow")) main.querySelector<HTMLButtonElement>(".close")?.click();
+      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
+        main.querySelector<HTMLButtonElement>(".close")?.click();
       showSettings(canManageAgents(state) ? payload : "settings");
     }
   }

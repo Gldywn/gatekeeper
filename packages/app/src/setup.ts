@@ -23,9 +23,10 @@ function shell(value: string) {
 
 const config = "~/.config/opencode/opencode.json";
 export function instructions(client: Client, { reference, relay }: Link, name: string) {
-  const target = /^[\p{Letter}\p{Number} _-]+$/u.test(name)
-    ? name
-    : escapeHiddenJson(JSON.stringify(name));
+  // A name with a hidden character, even one counted as a letter, goes quoted with its escapes.
+  const quoted = escapeHiddenJson(JSON.stringify(name));
+  const target =
+    /^[\p{Letter}\p{Number} _-]+$/u.test(name) && quoted === JSON.stringify(name) ? name : quoted;
   if (client === "other")
     return [
       `Add a local stdio MCP server named "gatekeeper" to this client's MCP settings. Use ${JSON.stringify(relay)} as the command and ["--access", ${JSON.stringify(reference)}] as its arguments. Preserve the other entries. Do not print the access reference. If you need a restart, tell me how to reconnect. Then use Gatekeeper to propose SELECT 1 on ${target}. Wait for my approval and confirm that it returns 1.`,
@@ -68,7 +69,10 @@ export const connectAgent =
     if (!canManageAgents(state)) return unavailable();
     const back = () => {
       main.replaceChildren(...page);
-      reopen();
+      // A menu command closes setup and then this screen in one go: only a real return reopens.
+      queueMicrotask(() => {
+        if (page[0]?.isConnected) reopen();
+      });
     };
     await setup(main, profile, back).catch(back);
   };

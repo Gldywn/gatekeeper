@@ -149,3 +149,16 @@ it("shows hidden and bidirectional characters of a name as escapes in every prom
   expect(setupPrompt).toContain('on "Sales\\u202eesrever\\u2066".');
   expect(setupPrompt).not.toMatch(/[‮⁦]/);
 });
+
+it("quotes a setup target that holds a hidden letter", () => {
+  const name = "SalesㅤWest";
+  const [, , , test] = instructions("codex-cli", { relay: "relay", reference: "ref" }, name);
+  expect(test).toBe('Run SELECT 1 through Gatekeeper on "Sales\\u3164West".');
+  expect(JSON.parse(test.slice(test.indexOf('"'), -1))).toBe(name);
+  const [, , , plain] = instructions(
+    "codex-cli",
+    { relay: "relay", reference: "ref" },
+    "Sales West",
+  );
+  expect(plain).toBe("Run SELECT 1 through Gatekeeper on Sales West.");
+});
