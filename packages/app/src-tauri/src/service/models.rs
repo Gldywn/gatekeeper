@@ -2,18 +2,32 @@ use super::*;
 use crate::laya;
 
 pub(super) struct Download {
+    item: Value,
     task: Arc<laya::Download>,
     worker: std::thread::JoinHandle<std::io::Result<()>>,
 }
 
 impl Download {
-    fn start(root: PathBuf) -> Self {
+    fn start(root: PathBuf, item: Value) -> Self {
         let task = Arc::new(laya::Download {
             progress: Mutex::new(Some(0)),
         });
         let download = task.clone();
         let worker = std::thread::spawn(move || download.install(&root));
-        Self { task, worker }
+        Self { item, task, worker }
+    }
+
+    fn status(&self) -> Result<Value, ()> {
+        let mut item = self.item.clone();
+        item["failed"] = json!(false);
+        item["received"] = json!(
+            self.task
+                .progress
+                .lock()
+                .map_err(|_| ())?
+                .unwrap_or(laya::bytes())
+        );
+        Ok(item)
     }
 
     pub(super) fn cancel(self) {
@@ -115,6 +129,14 @@ fn credential(
 }
 
 impl Registry {
+    fn check_file_revision(&self, model: &str, revision: Option<Uuid>) -> Result<(), ()> {
+        let current = self.models().find(|s| s.model == laya::ID);
+        if model != laya::ID || revision != current.map(|s| s.revision) {
+            return Err(());
+        }
+        Ok(())
+    }
+
     fn models(&self) -> impl Iterator<Item = &Selection> {
         let mut seen = BTreeSet::new();
         self.selection
@@ -186,6 +208,46 @@ fn download_does_not_accept_an_arbitrary_source() {
     assert!(Command::deserialize(&request).is_ok());
     request["source"] = json!("http://127.0.0.1");
     assert!(Command::deserialize(&request).is_err());
+}
+
+#[cfg(test)]
+pub(super) fn check_offline_download(host: &mut Host) {
+    assert!(host.service.is_none());
+    let task = Arc::new(laya::Download {
+        progress: Mutex::new(Some(31)),
+    });
+    let pending = task.clone();
+    let worker = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pending.progress.lock().unwrap().is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(std::io::ErrorKind::Interrupted.into())
+    });
+    host.download = Some(Download {
+        item: json!({"id":laya::ID,"state":"download","downloadBytes":laya::bytes()}),
+        task: task.clone(),
+        worker,
+    });
+    let catalog = host.model_command(&json!({"action":"models"})).unwrap();
+    assert_eq!(catalog["available"][0]["id"], laya::ID);
+    assert_eq!(catalog["available"][0]["received"], 31);
+    for (model, revision) in [("other", Value::Null), (laya::ID, json!(Uuid::new_v4()))] {
+        assert!(
+            host.model_command(
+                &json!({"action":"cancelDownload","model":model,"revision":revision})
+            )
+            .is_err()
+        );
+        assert_eq!(*task.progress.lock().unwrap(), Some(31));
+    }
+    let stopped = host
+        .model_command(&json!({"action":"cancelDownload","model":laya::ID}))
+        .unwrap();
+    assert_eq!(stopped["available"], json!([]));
+    assert!(host.download.is_none());
+    assert!(task.progress.lock().unwrap().is_none());
+    assert!(!host.root.join(laya::DIRECTORY).exists());
 }
 
 #[test]
@@ -290,14 +352,7 @@ impl Host {
         item["downloadBytes"] = json!(laya::bytes());
         if let Some(job) = &self.download {
             if !job.worker.is_finished() {
-                item["state"] = json!("download");
-                item["received"] = json!(
-                    job.task
-                        .progress
-                        .lock()
-                        .map_err(|_| ())?
-                        .unwrap_or(laya::bytes())
-                );
+                *item = job.status()?;
                 return Ok(());
             }
             let result = self.download.take().ok_or(())?.worker.join();
@@ -325,9 +380,26 @@ impl Host {
         if let Command::ModelStatus { token } = command {
             return self.model_call(json!({"kind":"status","token":token}));
         }
+        // The transfer belongs to the host. Even a stopped or unresponsive
+        // child must not prevent cancellation.
+        if let Command::CancelDownload { model, revision } = command {
+            self.profiles
+                .registry()
+                .check_file_revision(&model, revision)?;
+            if let Some(job) = self.download.take() {
+                job.cancel();
+            }
+            return self.model_command(&json!({"action":"models"}));
+        }
         let mut catalog = match self.model_call(json!({"kind":"list"})) {
             Ok(catalog) => catalog,
-            Err(()) if matches!(command, Command::Models) => json!({"available":[],"policy":""}),
+            Err(()) if matches!(command, Command::Models) => {
+                let available = match &self.download {
+                    Some(job) if !job.worker.is_finished() => vec![job.status()?],
+                    _ => Vec::new(),
+                };
+                json!({"available":available,"policy":""})
+            }
             Err(()) => return Err(()),
         };
         self.describe_local(&mut catalog)?;
@@ -343,29 +415,18 @@ impl Host {
                 ref model,
                 revision,
             }
-            | Command::CancelDownload {
-                ref model,
-                revision,
-            }
             | Command::RemoveModel {
                 ref model,
                 revision,
             } => {
-                if model != laya::ID || revision != current(model).map(|s| s.revision) {
-                    return Err(());
-                }
+                registry.check_file_revision(model, revision)?;
                 let item = available.iter().find(|m| m["id"] == laya::ID).ok_or(())?;
                 let state = &item["state"];
                 match command {
                     Command::DownloadModel { .. }
                         if !cfg!(test) && state == "download" && self.download.is_none() =>
                     {
-                        self.download = Some(Download::start(self.root.clone()));
-                    }
-                    Command::CancelDownload { .. } => {
-                        if let Some(job) = self.download.take() {
-                            job.cancel();
-                        }
+                        self.download = Some(Download::start(self.root.clone(), item.clone()));
                     }
                     Command::RemoveModel { .. }
                         if state == "available"
@@ -378,7 +439,7 @@ impl Host {
                 }
                 self.model_command(&json!({"action":"models"}))
             }
-            Command::ModelStatus { .. } => Err(()),
+            Command::ModelStatus { .. } | Command::CancelDownload { .. } => Err(()),
             Command::TestModel {
                 revision,
                 model,

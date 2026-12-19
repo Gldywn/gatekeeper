@@ -320,6 +320,10 @@ export async function models(
             : invoke({ action, ...args }))) as Catalog;
           if (!resource.isConnected) return;
           const item = next.available.find((m) => m.id === model.id);
+          if (!next.available.length) {
+            catalog = next;
+            return overview();
+          }
           if (!item) throw Error();
           catalog = next;
           model = item;
@@ -332,8 +336,6 @@ export async function models(
         } catch {
           if (!resource.isConnected) return;
           if (action === "models") {
-            // A service restart can briefly return an empty catalog while
-            // the native download continues independently.
             poll(1500);
             return;
           }

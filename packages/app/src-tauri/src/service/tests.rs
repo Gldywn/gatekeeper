@@ -467,6 +467,7 @@ fn service_lifecycle() {
     host.exercise_login(-1);
     assert!(host.change_service("disable").is_err());
     assert!(host.service.is_none() && host.profiles.registry().disabled);
+    models::check_offline_download(&mut host);
     drop(host);
     let mut host = start(&root);
     assert!(host.service.is_none() && host.listener.is_none());
