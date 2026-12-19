@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { zstdCompressSync } from "node:zlib";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { checkPin, licenceFiles, licenceIds, provenance, sbomCrates } from "./crates.mjs";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -16,11 +17,43 @@ describe("helper manifest", () => {
   it("lists every input once, pinned and from the approved hosts", () => {
     const list = inputs(manifest);
     expect(list).toHaveLength(
-      3 + manifest.kev.files.length + manifest.wheels.length + manifest.licenses.length,
+      3 +
+        manifest.python.sources.files.length +
+        manifest.spdx.files.length +
+        manifest.kev.files.length +
+        manifest.wheels.length +
+        manifest.licenses.length +
+        manifest.crateLicenses.length,
     );
     const hosts = new Set(list.map((i) => new URL(i.url).hostname));
     expect([...hosts].sort()).toEqual(["api.github.com", "files.pythonhosted.org", "github.com"]);
     for (const f of manifest.kev.files) expect(f.url).toContain(`?ref=${manifest.kev.revision}`);
+    const { repository, revision, files } = manifest.python.sources;
+    for (const f of files)
+      expect(f.url).toBe(
+        `https://api.github.com/repos/${repository}/contents/${f.path}?ref=${revision}`,
+      );
+    for (const l of manifest.crateLicenses)
+      expect(l.url).toBe(
+        `https://api.github.com/repos/${l.repository}/contents/${l.path}?ref=${l.revision}`,
+      );
+    const spdx = manifest.spdx;
+    for (const f of spdx.files) {
+      expect(f.path).toBe(`text/${f.id}.txt`);
+      expect(f.url).toBe(
+        `https://api.github.com/repos/${spdx.repository}/contents/${f.path}?ref=${spdx.revision}`,
+      );
+    }
+  });
+
+  it("names SPDX licences only from the expression, never its operators", () => {
+    expect([...licenceIds("(MIT OR Apache-2.0) AND Unicode-3.0")]).toEqual([
+      "MIT",
+      "Apache-2.0",
+      "Unicode-3.0",
+    ]);
+    expect(licenceIds("Apache-2.0 WITH LLVM-exception OR MIT").has("MIT")).toBe(true);
+    expect(licenceIds("MIT-0").has("MIT")).toBe(false);
   });
 
   it("refuses an entry that could escape the input folder or skip its digest", () => {
@@ -90,5 +123,104 @@ describe("tar reader", () => {
     expect(found[long].data.toString()).toBe("notice");
     expect(found["python/link"].type).toBe("link");
     expect(found["python/licenses"].type).toBe("dir");
+  });
+});
+
+describe("crate notices", () => {
+  const digest = "a".repeat(64);
+  const registry = (name, version) => ({
+    name,
+    version,
+    "bom-ref": `registry+https://github.com/rust-lang/crates.io-index#${name}@${version}`,
+    purl: `pkg:cargo/${name}@${version}`,
+    hashes: [{ alg: "SHA-256", content: digest }],
+    licenses: [{ expression: "MIT OR Apache-2.0" }],
+  });
+
+  it("pins registry crates by their SBOM digest and skips the project's own path crates", () => {
+    const own = {
+      name: "own",
+      version: "1.0.0",
+      purl: "pkg:cargo/own@1.0.0?download_url=file:///x",
+    };
+    const [crate, ...rest] = sbomCrates(
+      { components: [registry("serde", "1.0.228"), own] },
+      "w.whl",
+    );
+    expect(rest).toHaveLength(0);
+    expect(crate).toMatchObject({
+      sha256: digest,
+      file: "crates/serde-1.0.228.crate",
+      url: "https://static.crates.io/crates/serde/serde-1.0.228.crate",
+      license: "MIT OR Apache-2.0",
+    });
+  });
+
+  it("refuses a crate it cannot pin or name safely", () => {
+    const git = { ...registry("x", "1.0.0"), "bom-ref": "git+https://example.com/x#x@1.0.0" };
+    const sbom = (c) => () => sbomCrates({ components: [c] }, "w.whl");
+    expect(sbom(git)).toThrow("no registry digest");
+    expect(sbom({ ...registry("x", "1.0.0"), hashes: [] })).toThrow("no registry digest");
+    expect(sbom(registry("../x", "1.0.0"))).toThrow("no registry digest");
+  });
+
+  it("takes the licence files at the top of the archive and in its LICENSES folder", () => {
+    const names = [
+      "serde-1.0.0/LICENSE-MIT",
+      "serde-1.0.0/LICENSE-APACHE",
+      "serde-1.0.0/COPYING",
+      "serde-1.0.0/NOTICE.md",
+      "serde-1.0.0/UNLICENSE",
+      "serde-1.0.0/AUTHORS",
+      "serde-1.0.0/LICENSES/MIT.txt",
+      "serde-1.0.0/README.md",
+      "serde-1.0.0/src/license.rs",
+      "serde-1.0.0/../LICENSE",
+      "other-1.0.0/LICENSE",
+    ];
+    expect(licenceFiles(names, { name: "serde", version: "1.0.0" })).toEqual(names.slice(0, 7));
+  });
+
+  it("reads a crate archive, which is a .tar.gz", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kev-crate-"));
+    mkdirSync(join(dir, "src/serde-1.0.0"), { recursive: true });
+    writeFileSync(join(dir, "src/serde-1.0.0/LICENSE-MIT"), "mit");
+    execFileSync("tar", ["-cf", join(dir, "a.tar"), "-C", join(dir, "src"), "serde-1.0.0"]);
+    writeFileSync(join(dir, "a.crate"), gzipSync(readFileSync(join(dir, "a.tar"))));
+    // macOS tar may add AppleDouble entries for extended attributes.
+    const file = [...entries(join(dir, "a.crate"))].find(
+      (e) => e.name === "serde-1.0.0/LICENSE-MIT",
+    );
+    expect(file?.data.toString()).toBe("mit");
+  });
+
+  it("reads the repository and commit a crate archive records, and nothing else", () => {
+    const crate = { name: "block2", version: "0.6.2" };
+    const file = (name, text) => ({ name: `block2-0.6.2/${name}`, data: Buffer.from(text) });
+    const vcs = file(".cargo_vcs_info.json", JSON.stringify({ git: { sha1: "b".repeat(40) } }));
+    const toml = (url) => file("Cargo.toml", `[package]\nname = "block2"\nrepository = "${url}"\n`);
+    expect(provenance([vcs, toml("https://github.com/madsmtm/objc2")], crate)).toEqual({
+      folder: "",
+      repository: "madsmtm/objc2",
+      revision: "b".repeat(40),
+    });
+    expect(provenance([vcs, toml("https://github.com/o/r.git")], crate).repository).toBe("o/r");
+    expect(() => provenance([toml("https://github.com/o/r")], crate)).toThrow("no GitHub");
+    expect(() => provenance([vcs, toml("https://example.com/o/r")], crate)).toThrow("no GitHub");
+  });
+
+  it("accepts a pinned licence only from the recorded commit, above the crate's folder", () => {
+    const crate = { name: "block2", version: "0.6.2" };
+    const origin = { repository: "o/r", revision: "b".repeat(40), folder: "crates/block2" };
+    const pin = (path, more) => ({ repository: "o/r", revision: "b".repeat(40), path, ...more });
+    expect(checkPin(pin("LICENSE.md"), origin, crate)).toBe("LICENSE.md");
+    expect(checkPin(pin("crates/LICENSE-MIT"), origin, crate)).toBe("LICENSE-MIT");
+    expect(checkPin(pin("crates/block2/COPYING"), origin, crate)).toBe("COPYING");
+    expect(() => checkPin(pin("crates/objc2/LICENSE"), origin, crate)).toThrow("not a licence");
+    expect(() => checkPin(pin("crates/block2x/LICENSE"), origin, crate)).toThrow("not a licence");
+    expect(() => checkPin(pin("README.md"), origin, crate)).toThrow("not a licence");
+    expect(() => checkPin(pin("LICENSE", { revision: "c".repeat(40) }), origin, crate)).toThrow(
+      "not from",
+    );
   });
 });

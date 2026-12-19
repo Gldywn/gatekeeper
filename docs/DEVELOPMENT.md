@@ -228,12 +228,15 @@ contains model weights.
 pnpm --filter @gatekeeper/app run kev:prepare   # fetch and verify the inputs (network)
 pnpm --filter @gatekeeper/app run kev:build     # assemble the helper offline
 pnpm --filter @gatekeeper/app run kev:check     # run it from a moved copy (Apple Silicon)
+bash packages/app/scripts/sign.sh .scratch/kev-build/out/GatekeeperKev.app
+pnpm --filter @gatekeeper/app run kev:archive   # signed inventory and ZIP
+pnpm --filter @gatekeeper/app run kev:check --signed   # the sandbox boundary (Developer ID)
 ```
 
 The build and its tests read zstd archives with `node:zlib`, which needs Node 22.15 or later.
 
 `kev:prepare` contacts only `github.com`, `release-assets.githubusercontent.com`,
-`api.github.com` and `files.pythonhosted.org`, and keeps each file in
+`api.github.com`, `files.pythonhosted.org` and `static.crates.io`, and keeps each file in
 `.scratch/kev-build/inputs` only if it matches its pin. `kev:build` refuses an unlisted or
 changed input and never resolves dependencies or builds from source. It writes
 `.scratch/kev-build/out/GatekeeperKev.app`, unsigned, and `inventory.json`, the ordered list of
@@ -244,15 +247,44 @@ environment, checks a Metal operation, and runs it again next to hostile
 Python files and settings. To change the wheels, take Kev's `uv.lock` at the new revision, run
 `node packages/app/kev/lock.mjs <uv.lock>` and review the output before replacing `wheels`.
 The build refuses wheels that differ from what the pinned lock gives as of
-`kev.wheelsDerivedAt`.
+`kev.wheelsDerivedAt`. It also refuses a bundle whose Mach-O files differ from
+`helper.json`'s `code` list, the list `sign.sh` signs: review new native code there.
 
-Open before the helper is published, to settle in one notices pass:
+`sign.sh` signs the helper as [RELEASING.md](RELEASING.md#kev-helper) describes. `kev:archive`
+then rewrites `inventory.json` for the signed bundle, with its team, code directory hash and
+the ZIP's size and digest, and writes `GatekeeperKev.zip` in inventory order without directory
+entries, the layout the app's installer expects. `kev:check --signed` installs from that ZIP,
+verifies the extracted bundle against its identifier and team, and starts it from a test host
+(`kev/host.m`) that it compiles and signs as the app with the model group. The host passes one
+end of a socket pair on descriptor 3, the way the app will. The check expects the helper to
+answer over it, run sandboxed, read a file the host put in the model group, fail to read a host
+file, connect, send or listen, and keep temporary files in its container. It also expects
+macOS to refuse the helper from Node and from a host signed with another identifier. It needs
+`GATEKEEPER_SIGNING_IDENTITY` and a Developer ID helper, so it runs on the owner's Mac. It
+leaves the helper's container in `~/Library/Containers` and the group container in
+`~/Library/Group Containers`, both tied to the release signature.
 
+The helper ships every notice in `Contents/Resources/licenses`, indexed by `index.json`, and the
+build fails when one is missing:
+
+- CPython's own notices for the software it incorporates, mimalloc included, come from
+  `Doc/license.rst` at the release commit. HACL*, which the hash modules link and that list
+  omits, gets the MIT notice from its sources at the same commit. Both files are pinned under
+  `python.sources`.
 - The wheels built from Rust (`tokenizers`, `hf_xet`, `pydantic_core`, `safetensors`) link
-  crates statically and do not ship those crates' licence notices.
-- CPython vendors mimalloc in libpython and HACL* in its hash modules. The standalone build's
-  metadata does not list them as linked libraries, so the licence check cannot see them, and
-  their notices are not in the bundle.
+  crates statically. Each ships a CycloneDX SBOM that lists crates with their crates.io
+  digests, for every target and build step, so more crates than the wheel links: the helper
+  carries notices for all of them. `kev:prepare` fetches each crate archive from
+  `static.crates.io` and keeps it only if it matches that digest. The build copies the licence
+  and notice files each archive carries. For a crate whose archive carries none,
+  `crateLicenses` in `helper.json` pins the files from the repository and commit that the
+  archive's own `Cargo.toml` and `.cargo_vcs_info.json` record, and the build checks both.
+  It fails on a crate left without a licence file, and refuses a pin for a crate that ships
+  its own. When upstream only names its licence, the pin lists those licences under `texts`
+  and records the gap under `gap`: the build then ships each named licence's text unaltered
+  from SPDX's licence list, pinned under `spdx`, refuses a licence the crate's own expression
+  does not name, and copies the gap note into the index. No notice is generated from crate
+  metadata.
 
 ## Commands
 
