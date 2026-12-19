@@ -5,7 +5,13 @@ import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { revealTogether } from "./readiness";
 
+// The title bar can add one point to the content height, as in capture02.
+function defaultHeight() {
+  return innerHeight === 800 || innerHeight === 801;
+}
+
 export async function captureLoader(region = document.body) {
+  if (innerWidth !== 1200 || !defaultHeight()) return;
   const tick = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
   while (!region.querySelector(".loading-cover")) await tick();
   const cover = region.querySelector<HTMLElement>(".loading-cover")!;
@@ -698,10 +704,7 @@ export async function prove() {
   const scenario = await invoke("shell", { action: "captureRead" });
   if (scenario) return proveRead(scenario);
   const wide = innerWidth === 1900 && innerHeight === 960;
-  if (
-    !wide &&
-    ((innerHeight > 761 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
-  )
+  if (!wide && ((innerHeight > 761 && !defaultHeight()) || innerWidth < 440 || innerWidth > 1200))
     throw Error("geometry");
   if (
     document.body.inert ||
@@ -776,10 +779,15 @@ export async function prove() {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   };
   async function click(selector: string, ready: string) {
-    get(selector).click();
+    const button = get(selector);
+    let clicked = false;
     for (let i = 0; i < 200; ++i) {
+      if (!clicked && !button.disabled) {
+        button.click();
+        clicked = true;
+      }
       await new Promise((resolve) => setTimeout(resolve, 20));
-      if (document.querySelector(ready) && !document.querySelector("[inert]")) return;
+      if (clicked && document.querySelector(ready) && !document.querySelector("[inert]")) return;
     }
     await fail("snapshot");
   }
@@ -888,7 +896,7 @@ export async function prove() {
     return fail(width === 76 ? "collapse" : "expand");
   }
   await revealTogether(panel, async () => {
-    if (innerWidth === 1200 && innerHeight === 800) await captureLoader(panel);
+    await captureLoader(panel);
     return () => {};
   });
   await snapshot("captureRail");

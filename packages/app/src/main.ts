@@ -318,7 +318,7 @@ async function start() {
         document.fonts.load('13px "Gatekeeper Geist"'),
         document.fonts.load('12px "Gatekeeper Geist Mono"'),
       ]),
-      import.meta.env.MODE === "proof" && innerWidth === 1200 && innerHeight === 800
+      import.meta.env.MODE === "proof"
         ? import("./proof").then(({ captureLoader }) => captureLoader())
         : undefined,
     ]);
