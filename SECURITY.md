@@ -566,7 +566,8 @@ direct call must also resolve only to built-ins marked parallel safe. This
 holds built-ins that interpret masked arguments as SQL or relation names,
 which PostgreSQL 16 marks restricted or unsafe, and a test pins those
 markings. The driver also holds a read whose views, applicable row security
-policies, indexes or constraints depend on a function or operator added after
+policies, indexes, constraints, statistics or partition keys, followed through
+the relations, domains and types they use, depend on a function or operator added after
 the database was created. PostgreSQL records no dependency on most built-ins,
 so a built-in called from such code, or a foreign table, can still conceal
 what a read does, and a read it hides can escape Always ask or a data mark.

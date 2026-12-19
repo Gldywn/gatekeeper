@@ -51,6 +51,8 @@ export function postgresRoutines(
   visit?: (key: string, value: Node, joins?: number[], join?: number) => void,
 ): Reference[] | null {
   const refs = new Map<string, Reference>();
+  const columns: string[] = [];
+  let scalar = false;
   let joinId = 0;
   function add(kind: Reference["kind"], name: unknown, schema?: unknown, args?: number) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
@@ -95,13 +97,17 @@ export function postgresRoutines(
       (key === "SubLink" && value.testexpr && !value.operName)
     )
       add("operator", "=");
-    // PostgreSQL may resolve a missing field of a composite as a routine.
+    // PostgreSQL resolves a missing field as a routine taking the base value. A qualified
+    // column's base is a row, unless a function in FROM yields a scalar one.
     if (key === "ColumnRef" && Array.isArray(value.fields) && value.fields.length > 1) {
       const field = value.fields.at(-1).String;
-      if (field) add("field", field.sval);
+      if (field) columns.push(field.sval);
     }
+    if (key === "RangeFunction") scalar = true;
+    // Any expression can be the base of an indirection.
     if (key === "A_Indirection" && Array.isArray(value.indirection)) {
-      for (const part of value.indirection) if (part.String) add("field", part.String.sval);
+      for (const part of value.indirection)
+        if (part.String) add("field", part.String.sval, undefined, 1);
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
@@ -118,6 +124,7 @@ export function postgresRoutines(
     const read = readPg(sql);
     if (!read || read === "ambiguous" || read.tree.stmts?.length !== 1) return null;
     walk(read.tree.stmts[0].stmt);
+    for (const name of columns) add("field", name, undefined, scalar ? 1 : undefined);
     return [...refs.values()];
   } catch {
     return null;

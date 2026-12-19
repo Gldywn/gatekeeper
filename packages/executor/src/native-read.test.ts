@@ -251,6 +251,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT upper('a')",
         "SELECT initcap('a')",
         "SELECT initcap('a', 'b')",
+        "SELECT ('1').counter",
       ])
         expect(await auto(sql), sql).toMatchObject(held);
       // A user overload that cannot take the call's argument count stays out of scope.

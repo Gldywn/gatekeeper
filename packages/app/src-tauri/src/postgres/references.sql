@@ -59,40 +59,67 @@
   LEFT JOIN readable r ON r.oid=c.oid
   LEFT JOIN readable_columns a ON a.attrelid=r.oid AND a.attname::text=t.col
   LIMIT 32769
-), viewed AS (
-  SELECT d.refobjid AS oid FROM touched t JOIN pg_rewrite w ON w.ev_class=t.oid AND w.ev_type='1'
-  JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid
-    AND d.refclassid='pg_class'::regclass
-), code AS (
-  -- A read runs code it never names: view rules, row security policies, and
-  -- index and constraint expressions that planning can evaluate.
-  SELECT d.refclassid, d.refobjid FROM (SELECT DISTINCT oid FROM touched) t
-  JOIN pg_class c ON c.oid=t.oid
-  CROSS JOIN LATERAL (
-    SELECT 'pg_rewrite'::regclass, w.oid FROM pg_rewrite w WHERE w.ev_class=c.oid AND w.ev_type='1'
+), runs(classid, objid, relation, invoker) AS (
+  -- Objects whose code a read can run, from the relations it reaches. Below a view,
+  -- policies apply to its owner, so the login's own role no longer decides.
+  SELECT 'pg_class'::regclass::oid, oid, true, NOT EXISTS (
+    SELECT FROM touched v JOIN pg_class c ON c.oid=v.oid WHERE c.relkind='v')
+  FROM (SELECT DISTINCT oid FROM touched) t
+  UNION
+  SELECT n.classid, n.objid, n.relation, n.invoker FROM runs r CROSS JOIN LATERAL (
+    -- A relation runs its view definition, the policies that apply to a read, its index,
+    -- constraint and statistics expressions, and its own, such as a partition key.
+    SELECT 'pg_rewrite'::regclass::oid, w.oid, false, false FROM pg_rewrite w
+      WHERE r.relation AND w.ev_class=r.objid AND w.ev_type='1'
     UNION ALL
-    -- Through a view, policies apply to the view owner rather than the login.
-    SELECT 'pg_policy'::regclass, p.oid FROM pg_policy p WHERE p.polrelid=c.oid
-      AND c.relrowsecurity AND (row_security_active(c.oid) OR c.oid IN (SELECT oid FROM viewed))
+    SELECT 'pg_policy'::regclass::oid, p.oid, false, r.invoker
+      FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
+      WHERE r.relation AND p.polrelid=r.objid AND c.relrowsecurity
+        AND (p.polcmd IN ('r','*') OR $1::jsonb->'read' IS DISTINCT FROM 'true'::jsonb)
+        AND (NOT r.invoker OR row_security_active(c.oid) AND (0=ANY(p.polroles)
+          OR EXISTS (SELECT FROM unnest(p.polroles) g WHERE pg_has_role(g,'USAGE'))))
     UNION ALL
-    SELECT 'pg_class'::regclass, i.indexrelid FROM pg_index i WHERE i.indrelid=c.oid
+    SELECT 'pg_class'::regclass::oid, i.indexrelid, false, r.invoker FROM pg_index i
+      WHERE r.relation AND i.indrelid=r.objid
     UNION ALL
-    SELECT 'pg_constraint'::regclass, k.oid FROM pg_constraint k WHERE k.conrelid=c.oid
-  ) o(classid, objid)
-  JOIN pg_depend d ON d.classid=o.classid AND d.objid=o.objid
+    SELECT 'pg_constraint'::regclass::oid, k.oid, false, r.invoker FROM pg_constraint k
+      WHERE r.relation AND k.conrelid=r.objid
+    UNION ALL
+    SELECT 'pg_statistic_ext'::regclass::oid, s.oid, false, r.invoker FROM pg_statistic_ext s
+      WHERE r.relation AND s.stxrelid=r.objid
+    UNION ALL
+    -- Code runs the routines, operators and types it uses. View definitions and policies
+    -- also read relations, which run their own code in turn.
+    SELECT d.refclassid, d.refobjid, d.refclassid='pg_class'::regclass, r.invoker
+    FROM pg_depend d WHERE d.classid=r.classid AND d.objid=r.objid
+      AND (d.refclassid IN ('pg_proc'::regclass, 'pg_operator'::regclass)
+        OR d.refclassid='pg_type'::regclass AND NOT r.relation
+        OR d.refclassid='pg_class'::regclass
+          AND r.classid IN ('pg_rewrite'::regclass, 'pg_policy'::regclass))
+    UNION ALL
+    SELECT 'pg_proc'::regclass::oid, o.oprcode::oid, false, r.invoker FROM pg_operator o
+      WHERE r.classid='pg_operator'::regclass AND o.oid=r.objid
+    UNION ALL
+    -- A domain runs its constraints on coercion; any type can run its I/O routines.
+    SELECT 'pg_constraint'::regclass::oid, k.oid, false, r.invoker FROM pg_constraint k
+      WHERE r.classid='pg_type'::regclass AND k.contypid=r.objid
+    UNION ALL
+    SELECT x.classid, x.objid, false, r.invoker FROM pg_type t CROSS JOIN LATERAL (VALUES
+      ('pg_type'::regclass::oid, t.typbasetype), ('pg_type'::regclass::oid, t.typelem),
+      ('pg_proc'::regclass::oid, t.typinput::oid), ('pg_proc'::regclass::oid, t.typoutput::oid)
+    ) x(classid, objid) WHERE r.classid='pg_type'::regclass AND t.oid=r.objid AND x.objid<>0
+  ) n(classid, objid, relation, invoker)
 ), unchecked AS (
   -- PostgreSQL records no dependency on pinned built-ins, so these are all added
   -- routines and operators, whose code no check can vouch for.
   SELECT p.oid, format('%I.%I', n.nspname, p.proname) AS qualified
-  FROM code d LEFT JOIN pg_operator o ON d.refclassid='pg_operator'::regclass AND o.oid=d.refobjid
-  JOIN pg_proc p ON p.oid=CASE WHEN d.refclassid='pg_proc'::regclass THEN d.refobjid
-    ELSE o.oprcode::oid END
+  FROM runs r JOIN pg_proc p ON r.classid='pg_proc'::regclass AND p.oid=r.objid
   JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.oid>=16384 OR p.pronamespace<>'pg_catalog'::regnamespace OR EXISTS (
     SELECT FROM pg_depend e WHERE e.classid='pg_proc'::regclass AND e.objid=p.oid AND e.deptype='e')
   UNION ALL
-  SELECT o.oid, NULL FROM code d JOIN pg_operator o
-    ON d.refclassid='pg_operator'::regclass AND o.oid=d.refobjid
+  SELECT o.oid, NULL FROM runs r JOIN pg_operator o ON r.classid='pg_operator'::regclass
+    AND o.oid=r.objid
   WHERE o.oid>=16384 OR o.oprnamespace<>'pg_catalog'::regnamespace
 )
 SELECT json_build_object(

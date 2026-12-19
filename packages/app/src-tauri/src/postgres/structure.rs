@@ -27,6 +27,9 @@ fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()>
     client
         .command("SET LOCAL search_path = pg_catalog")
         .map_err(|_| ())?;
+    // The recursive closures look costly to the planner, and compiling them takes far
+    // longer than running them. The savepoint, or the inspection rollback, restores it.
+    client.command("SET LOCAL jit = off").map_err(|_| ())?;
     let sql = CString::new(sql).map_err(|_| ())?;
     input["path"] = path;
     let value = CString::new(input.to_string()).map_err(|_| ())?;

@@ -11,7 +11,7 @@ WITH refs AS (
   -- Defaults can fill trailing arguments and a variadic parameter takes one or more.
   SELECT s.kind,s.name,s.args,s.ns,p.oid AS id,p.oid AS implementation,true AS is_proc
   FROM scope s JOIN pg_proc p ON p.pronamespace=s.ns AND p.proname=s.name
-  WHERE s.kind='field' OR s.kind='call' AND (s.args IS NULL OR p.pronargs=s.args
+  WHERE s.kind IN ('call','field') AND (s.args IS NULL OR p.pronargs=s.args
     OR s.args<p.pronargs AND s.args+p.pronargdefaults>=p.pronargs
     OR p.provariadic<>0 AND s.args>=p.pronargs)
   UNION ALL
@@ -19,18 +19,18 @@ WITH refs AS (
   FROM scope s JOIN pg_operator o ON o.oprnamespace=s.ns AND o.oprname=s.name
   WHERE s.kind='operator'
   UNION ALL
-  -- A type name in function notation can invoke its input routine.
+  -- A type name in function or field notation can coerce to that type.
   SELECT s.kind,s.name,s.args,s.ns,t.oid,t.typinput::oid,false
   FROM scope s JOIN pg_type t ON t.typnamespace=s.ns AND t.typname=s.name
-  WHERE s.kind IN ('type','call')
+  WHERE s.kind IN ('type','call') OR s.kind='field' AND s.args IS NOT NULL
 ), judged AS (
   SELECT c.*, c.ns <> 'pg_catalog'::regnamespace OR c.id >= 16384
      OR p.oid IS NULL OR p.pronamespace <> 'pg_catalog'::regnamespace OR p.oid >= 16384
      OR EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
                 AND d.objid=p.oid AND d.deptype='e') AS added,
     -- A built-in that runs SQL text or opens a relation named by an argument is parallel
-    -- restricted or unsafe. Field notation passes one row value, which none of those accepts.
-    c.kind<>'field' AND p.proparallel IS DISTINCT FROM 's' AS opaque
+    -- restricted or unsafe. A field ref without a count passes a row, which none accepts.
+    (c.kind<>'field' OR c.args IS NOT NULL) AND p.proparallel IS DISTINCT FROM 's' AS opaque
   FROM candidates c LEFT JOIN pg_proc p ON p.oid=c.implementation
 ), rejected AS (
   SELECT * FROM judged WHERE added OR opaque
@@ -54,10 +54,10 @@ SELECT json_build_object('safe', NOT EXISTS (
 ), 'routine', (
   SELECT format('%I.%I', n.nspname, c.name)
   FROM rejected c JOIN pg_namespace n ON n.oid=c.ns
-  WHERE c.kind='call' AND c.is_proc AND c.added
+  WHERE c.kind IN ('call','field') AND c.is_proc AND c.added
   ORDER BY c.id LIMIT 1
 ), 'builtin', (
   SELECT c.name FROM rejected c
-  WHERE c.kind='call' AND c.is_proc AND NOT c.added
+  WHERE c.kind IN ('call','field') AND c.is_proc AND NOT c.added
   ORDER BY c.id LIMIT 1
 ))

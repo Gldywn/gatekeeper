@@ -100,6 +100,20 @@ it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP 
   ]);
 });
 
+it("treats field notation as a one-argument call unless its base is a table row", () => {
+  const fields = (sql: string) => postgresRoutines(sql)?.filter((ref) => ref.kind === "field");
+  expect(fields("SELECT t.age FROM people t")).toEqual([{ kind: "field", name: "age" }]);
+  expect(fields("SELECT ('x').ts_stat, (t.c).f FROM people t")).toEqual([
+    { kind: "field", name: "ts_stat", args: 1 },
+    { kind: "field", name: "f", args: 1 },
+    { kind: "field", name: "c" },
+  ]);
+  // A function in FROM can yield a scalar whole row.
+  expect(fields("SELECT t.ts_stat FROM unnest(ARRAY['x']) t")).toEqual([
+    { kind: "field", name: "ts_stat", args: 1 },
+  ]);
+});
+
 it("keeps qualified and unqualified references in every clause and flags extra scopes", () => {
   expect(
     postgresPermissions(

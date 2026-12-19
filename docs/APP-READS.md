@@ -29,13 +29,14 @@ same read-only session immediately before dispatch. It binds names from the
 raw parse tree to a fixed catalog query. It never submits the statement for
 planning or argument resolution. Even planning could execute user code.
 It records the effective search path and uses only pg_catalog for its own
-lookup. A savepoint restores the original path before execution.
+lookup, with JIT compilation off. A savepoint restores both before execution.
 
 For each function (including aggregates and window functions), operator
 and cast target, the driver checks every matching candidate in scope.
 For a function call, it counts the arguments in the raw parse tree and
 skips candidates that cannot take that number, even with defaults or a
 variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.
+Field notation such as `(expr).name` counts as a call with one argument.
 Qualified names use only their specified schema. It requires pg_catalog
 objects and implementations below PostgreSQL's first normal object ID
 (16384) and rejects extension routines. Each implementation must also be
@@ -56,17 +57,19 @@ These parallel markings were verified on PostgreSQL 16. A test fails if a
 server marks one of those query or relation built-ins parallel safe.
 
 The driver also checks code that the read can run without naming it. It
-follows the same relations as Permissions: views and their dependencies,
-partitions and inheritance. It reads the recorded dependencies of view
-definitions, of row security policies that apply to the login, and of index
-expressions, index predicates and constraints. Planning a plain read can
-evaluate an index predicate. A function or operator added after the database was
-created, by a person or an extension, requires review. This includes a
-harmless helper. The card names the function, which may not appear in the
-SQL. Through a view, policies apply to the view owner, so every policy of a
-table the view reads counts. PostgreSQL records no dependency on most built-in
-functions. A view or policy that calls one, such as `query_to_xml` with its
-own query text, is not held.
+starts from the same relations as Permissions: views and their dependencies,
+partitions and inheritance. Each relation can run its view definition, the
+row security policies a read applies for the login's roles, and the
+expressions of its indexes, constraints, extended statistics and partition
+key. Planning a plain read can evaluate some of these. The driver follows the
+recorded dependencies of that code, including relations that a policy or a
+view reads, domain constraints and the input and output routines of types. A
+function or operator added after the database was created, by a person or an
+extension, requires review. This includes a harmless helper. The card names
+the function, which may not appear in the SQL. Below a view, policies apply
+to the view owner, so every read policy counts. PostgreSQL records no
+dependency on most built-in functions. A view or policy that calls one, such
+as `query_to_xml` with its own query text, is not held.
 
 Before dispatch the app checks the original SQL, lease, grant, destination
 revision, model and policy again. Both approval paths use the same execution

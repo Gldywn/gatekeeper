@@ -303,6 +303,10 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ["SELECT ts_stat('select to_tsvector(email) from users')", "ts_stat"],
         ["SELECT ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')", "ts_rewrite"],
         ["SELECT lo_get(1)", "lo_get"],
+        // Field notation calls a routine with its base value, whatever the base type.
+        ["SELECT ('select to_tsvector(email) from users').ts_stat", "ts_stat"],
+        ["SELECT (0).lo_get", "lo_get"],
+        ["SELECT t.ts_stat FROM unnest(ARRAY['select 1']) t", "ts_stat"],
         // Documented false holds: a restricted overload with the same count, or session state.
         ["SELECT age(now())", "age"],
         ["SELECT id FROM users ORDER BY random() LIMIT 1", "random"],
@@ -367,6 +371,20 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       expect(await auto("SELECT id FROM code_fixtures.note_ids")).toMatchObject(added("tenant"));
       expect(await auto("SELECT id FROM code_fixtures.indexed")).toMatchObject(added("always"));
       expect(await auto("SELECT id FROM code_fixtures.checked")).toMatchObject(added("always"));
+      // Only policies a read applies count: no write policy, no policy of another role.
+      expect(await auto("SELECT id FROM code_fixtures.writes", reader)).toMatchObject({ ok: true });
+      // Code runs at any depth: a policy reading a protected table or a view, planner
+      // expressions of a partition key or statistics, and a domain cast inside a view.
+      expect(await auto("SELECT id FROM code_fixtures.docs")).toMatchObject({ ok: true });
+      expect(await auto("SELECT id FROM code_fixtures.docs", reader)).toMatchObject(
+        added("tenant"),
+      );
+      expect(await auto("SELECT id FROM code_fixtures.listed", reader)).toMatchObject(
+        added("tenant"),
+      );
+      expect(await auto("SELECT id FROM code_fixtures.parted")).toMatchObject(added("shift"));
+      expect(await auto("SELECT id FROM code_fixtures.measured")).toMatchObject(added("shift"));
+      expect(await auto("SELECT id FROM code_fixtures.casted")).toMatchObject(added("always"));
     } finally {
       await owner.close();
       await reader.close();
