@@ -7,18 +7,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 extern char **environ;
 
-// The only environment the interpreter sees. Inherited proxies, tokens, loader and Python
-// settings are dropped; the Hub and Transformers stay offline, and HOME points at a
-// read-only system folder so no library can create a cache.
+// The only environment the interpreter sees: offline, HOME read-only so nothing caches.
+static char tmpdir[PATH_MAX + 8] = "TMPDIR=";
 static char *ENVIRONMENT[] = {
     "HOME=/var/empty",
     "HF_HUB_OFFLINE=1",
     "HF_HUB_DISABLE_TELEMETRY=1",
     "HF_HUB_DISABLE_IMPLICIT_TOKEN=1",
     "TRANSFORMERS_OFFLINE=1",
+    // Without it Python's tempfile falls back to /tmp, then to the working directory.
+    tmpdir,
     NULL,
 };
 
@@ -64,6 +66,10 @@ int main(int argc, char **argv) {
     *slash = '\0';
   }
 
+  // The per-user private temporary folder; inside an app sandbox, the container's own.
+  size_t room = sizeof tmpdir - strlen("TMPDIR=");
+  size_t need = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpdir + strlen("TMPDIR="), room);
+  if (need == 0 || need > room) return fail("cannot locate the temporary folder");
   environ = ENVIRONMENT;
 
   PyPreConfig preconfig;

@@ -41,6 +41,13 @@ def main():
 
     import numpy as np
     import torch
+    import torch.distributed.rpc
+
+    # Stopgap: transformers reaches torch.distributed.nn, whose RPC module writes and imports code
+    # in a temp folder at import (upstream cause). Kev never uses RPC; the isolation check stays.
+    if "torch.distributed.nn" in sys.modules:
+        raise SystemExit("torch.distributed.nn was imported before RPC could be disabled")
+    torch.distributed.rpc.is_available = lambda: False
 
     import mlx.core as mx
 
