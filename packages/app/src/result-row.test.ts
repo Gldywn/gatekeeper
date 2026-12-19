@@ -16,8 +16,8 @@ it("follows sorted rows and reordered columns even with duplicate labels", () =>
     truncated: false,
     rowCount: 2,
   });
-  const sorted = [...rows].sort((a, b) => String(a.c0).localeCompare(String(b.c0)));
-  const target = rowTarget(sorted, 0, 10)!;
+  const sorted = [rows[1], rows[0]];
+  const target = rowTarget(sorted, rows[0], -1, 10)!;
   expect(rowFields(fields, ["c1", "c0"], target.row)).toMatchObject([
     { name: "tag", value: "1", typeOid: 114 },
     { name: "tag", value: "a", typeOid: 25 },
@@ -35,11 +35,13 @@ it("keeps NULL, empty text, literal NULL and binary text distinct", () => {
 
 it("moves across page boundaries in either direction without wrapping", () => {
   const order = Array.from({ length: 51 }, (_, i) => 51 - i);
-  expect(rowTarget(order, -1, 50)).toBeUndefined();
-  expect(rowTarget(order, 50, 50)).toEqual({ row: 1, page: 2 });
-  expect(rowTarget(order, 49, 50)).toEqual({ row: 2, page: 1 });
-  expect(rowTarget(order, 50, 25)).toEqual({ row: 1, page: 3 });
-  expect(rowTarget(order, 51, 50)).toBeUndefined();
+  expect(rowTarget(order, 0, 1, 50)).toBeUndefined();
+  expect(rowTarget(order, 51, -1, 50)).toBeUndefined();
+  expect(rowTarget(order, 2, 1, 50)).toEqual({ row: 1, page: 2 });
+  expect(rowTarget(order, 1, -1, 50)).toEqual({ row: 2, page: 1 });
+  expect(rowTarget(order, 1, 1, 50)).toBeUndefined();
+  expect(rowTarget(order, 1, 0, 25)).toEqual({ row: 1, page: 3 });
+  expect(rowTarget(order.reverse(), 1, 0, 25)).toEqual({ row: 1, page: 1 });
 });
 
 it("indents JSON without reordering, dropping duplicate keys or rounding numbers", () => {

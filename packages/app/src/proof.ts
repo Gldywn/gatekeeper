@@ -563,7 +563,16 @@ async function proveRead(mode: unknown) {
     }
     await invoke("captureSample", "exports");
     (await wait("[data-result-zoom]")).click();
-    await wait("dialog[open] [data-result-grid]");
+    (await wait("dialog[open] [data-result-grid] .open-row")).click();
+    (await wait('.tabulator-col[tabulator-field="c0"]')).click();
+    const values = await wait(".row-values");
+    if (
+      values.querySelector("dd")?.textContent !== "1" ||
+      document.querySelectorAll(".row-step button:disabled").length !== 2
+    )
+      throw Error("result row");
+    values.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await wait("dialog[open] .open-row:focus");
     (await wait("[data-results-close]")).click();
     check = "next";
     if (innerWidth === 440) (await wait(".pane-back")).click();

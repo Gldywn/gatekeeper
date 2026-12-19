@@ -9,7 +9,10 @@ import {
 } from "../../plugin/src/icons";
 import type { Result } from "./results";
 
-export function rowTarget<T>(order: T[], index: number, size: number) {
+export function rowTarget<T>(order: T[], current: T, step: number, size: number) {
+  const position = order.indexOf(current);
+  if (position < 0) return;
+  const index = position + step;
   if (index < 0 || index >= order.length) return;
   return { row: order[index], page: Math.floor(index / size) + 1 };
 }

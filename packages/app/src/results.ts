@@ -49,7 +49,7 @@ export function showGrid(
     data.rows.length,
     wrapper.parentElement!.querySelector(".dt-quiet"),
     (step) => {
-      if (selected) navigate(order.indexOf(selected) + step, true);
+      if (selected) navigate(selected, step, true);
     },
     closeRow,
   );
@@ -80,7 +80,7 @@ export function showGrid(
           if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
           e.preventDefault();
           e.stopPropagation();
-          navigate(order.indexOf(row) + (e.key === "ArrowUp" ? -1 : 1), false);
+          navigate(row, e.key === "ArrowUp" ? -1 : 1, false);
         };
         return button;
       },
@@ -110,7 +110,7 @@ export function showGrid(
     const row = selected;
     if (row)
       queueMicrotask(() => {
-        if (selected && wrapper.isConnected) navigate(order.indexOf(row), true);
+        if (selected && wrapper.isConnected) navigate(row, 0, true);
       });
   });
   grid.on("cellDblClick", (_, cell) => {
@@ -144,14 +144,15 @@ export function showGrid(
         ?.focus({ preventScroll: true });
     tabStop();
   }
-  function navigate(index: number, reading: boolean) {
-    const target = rowTarget(order, index, Number(grid.getPageSize()));
+  function navigate(row: RowComponent, step: number, reading: boolean) {
+    const target = rowTarget(order, row, step, Number(grid.getPageSize()));
     if (!target) return;
     if (reading) render(target.row);
     // Local pagination renders synchronously and emits pageLoaded before returning.
     if (target.page !== grid.getPage()) void grid.setPage(target.page);
     reveal(target.row, !reading);
-    if (reading) reader.values.focus({ preventScroll: true });
+    if (reading && !reader.panel.querySelector(".row-step button:enabled:focus"))
+      reader.values.focus({ preventScroll: true });
   }
   function openRow(row: RowComponent, field?: string) {
     closeMenu();
