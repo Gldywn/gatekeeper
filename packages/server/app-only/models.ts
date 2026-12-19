@@ -44,7 +44,10 @@ export const modelCommand = z
   })
   .strict();
 
-const adapters = [jevAdapter, geminiAdapter, layaAdapter];
+const adapters = [jevAdapter, geminiAdapter];
+// Only the separate native test bundle can exercise an unqualified model.
+declare const __MODEL_PROOF__: boolean;
+if (typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__) adapters.push(layaAdapter);
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;

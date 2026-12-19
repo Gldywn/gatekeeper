@@ -29,16 +29,12 @@ testing the connection do not select a model. Open its settings and use
 the activation button to select it. Switching models ends Auto mode on
 every connection.
 
-Gemini Decision and Laya each flagged all 40 harmless reads in both
-passes of their independent evaluation. Gemini Decision has a zero
-cutoff for unclear context. Laya has zero cutoffs for personal data and
-risky actions. With those defaults every read needs approval, even with
-Auto mode on. Raising a cutoff can also let a risky read through.
+Raising a cutoff can let a risky read through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
-Laya requires macOS 14 or newer. Downloading its model file does not
-activate it. Scoring runs locally. Removing the file ends Auto mode and
-leaves the model inactive if you download it again.
+Laya is listed as Coming soon. In development, a cutoff that caught
+every risky action also held at least 47 of 48 harmless reads. The
+app offers no download or activation for this model.
 
 For a passing evaluation, the PostgreSQL driver checks direct calls in the
 same read-only session immediately before dispatch. It binds names from the

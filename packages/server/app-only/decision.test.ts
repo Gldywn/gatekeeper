@@ -123,21 +123,6 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
           insufficient_context: 0.327763,
         },
       }),
-      expect.objectContaining({
-        id: layaId,
-        name: "Laya",
-        state: "available",
-        location: "local",
-        credential: null,
-        disclosure: "none",
-        defaults: {
-          personal_disclosure: 0,
-          organization_disclosure: 0.042462,
-          action_danger: 0,
-          secret_disclosure: 0.225763,
-          insufficient_context: 0.17657,
-        },
-      }),
     ],
   });
   const settings = { kind: "test", model: jevId, key } as const;

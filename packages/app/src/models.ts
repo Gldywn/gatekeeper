@@ -146,6 +146,8 @@ export function disclosure(model: Model) {
     : `<b>${modelName(model)} is a local model that runs on this Mac.</b>${localData}`;
 }
 export function library(catalog: Catalog) {
+  const soon = (icon: string, kind: string, name: string) =>
+    `<div class="lined soon">${mark(icon, kind)}<b>${name}</b><small>Coming soon</small></div>`;
   const entries = (location: Model["location"]) =>
     catalog.available
       .filter((model) => model.location === location)
@@ -155,12 +157,12 @@ export function library(catalog: Catalog) {
           return `<div class="lined soon">${label}<small>Unavailable</small></div>`;
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? '<small class="current">In use</small>' : ""}${chevronRight}</button>`;
       })
-      .join("") || "Unavailable";
+      .join("");
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
  <div class="flowbody">${tabs("models", !!catalog.policy)}
  <div class="assurance">${shieldCheckIcon}<p><span>The decision model checks every read for personal and client data.</span><br>When Auto mode is on, it also decides which reads can run without your approval.</p></div>
- <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud")}<div class="lined soon">${mark(openaiIcon, "openai")}<b>OpenAI Decisions</b><small>Coming soon</small></div></div></section>
- <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local")}</div></section>
+ <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
+ <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || soon(wave, "laya", "Laya")}</div></section>
  </div></section>`;
 }
 

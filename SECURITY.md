@@ -606,7 +606,8 @@ including limited retention for abuse monitoring. The paid data terms also
 apply to unpaid use in the EEA, Switzerland and the UK. Clients offered to
 users in those regions require paid services.
 
-Laya runs in the app using Core ML. Only an explicit download contacts
+The app does not register Laya. The separate test service and the
+calibration example exercise its Core ML adapter. Only an explicit download contacts
 `huggingface.co`. External redirects must use HTTPS on a subdomain of
 `hf.co`. The app checks each file against a pinned size and SHA-256 digest
 before publishing the download and again before loading it. The tokenizer

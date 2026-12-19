@@ -2,6 +2,10 @@ use super::*;
 use std::process::{Command, Stdio};
 
 fn start(root: &Path) -> Host {
+    start_with_service(root, "service.mjs")
+}
+
+fn start_with_service(root: &Path, entry: &str) -> Host {
     let launch = Launch::acquire(root).unwrap();
     let profiles = Profiles::open(root, launch.installation_id).unwrap();
     let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/native");
@@ -14,7 +18,7 @@ fn start(root: &Path) -> Host {
         launch,
         profiles,
         relay,
-        native.join("service.mjs"),
+        native.join(entry),
     )
     .expect("service startup")
 }
@@ -134,6 +138,17 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
     let mut host = start(&root);
     let list = json!({"action":"models"});
     let catalog = host.model_command(&list).unwrap();
+    assert!(
+        catalog["available"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["id"] != crate::laya::ID)
+    );
+    assert!(
+        host.model_command(&json!({"action":"downloadModel","model":crate::laya::ID}))
+            .is_err()
+    );
     let cloud = &catalog["available"][0]["id"];
     let second = &catalog["available"][1]["id"];
     let policy = &catalog["policy"];
@@ -186,7 +201,7 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
     let root = path.canonicalize().unwrap();
     let partial = root.join(format!("{DIRECTORY}.partial"));
     fs::create_dir(&partial).unwrap();
-    let mut host = start(&root);
+    let mut host = start_with_service(&root, "test-service.mjs");
     assert!(!partial.exists());
     let list = json!({"action":"models"});
     let catalog = host.model_command(&list).unwrap();
@@ -254,7 +269,7 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
             if matches!(restore, AfterQuit) {
                 fs::rename(&partial, &folder).unwrap();
             }
-            host = start(&root);
+            host = start_with_service(&root, "test-service.mjs");
         } else {
             host.tick().unwrap();
         }

@@ -105,7 +105,8 @@ opts in through the connection settings, checks the result over the relay and
 verifies that a second request waits for review. Resetting thresholds must
 disarm Auto mode. Use width 1000 for this pass.
 
-For a local model pass, copy the verified Laya directory from the calibration
+Only the separate test service registers Laya. For a local model pass,
+copy the verified Laya directory from the calibration
 example below into a fresh private test root and set `GATEKEEPER_TEST_MODEL=laya`.
 The proof uses the real local model. It checks two reads in sequence with
 the default cutoffs, approves the first by hand and leaves the second pending.

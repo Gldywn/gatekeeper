@@ -65,6 +65,13 @@ const catalog: Catalog = {
   },
 };
 
+it("keeps Laya and OpenAI Decisions out of the keyboard path until registered", () => {
+  const list = library({ ...catalog, available: [cloud] });
+  expect(list).toContain("<b>Laya</b><small>Coming soon</small>");
+  expect(list).toContain("<b>OpenAI Decisions</b><small>Coming soon</small>");
+  expect(list.match(/data-open/g)).toHaveLength(1);
+});
+
 it("keeps unavailable models out of the keyboard path and displays the selected cutoffs", () => {
   expect(tabs("agents")).toContain("Decision model");
   const list = library(catalog);
