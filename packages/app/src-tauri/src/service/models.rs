@@ -359,7 +359,7 @@ impl Host {
         self.change_model(next)
     }
 
-    fn describe_local(&mut self, catalog: &mut Value) -> Result<(), ()> {
+    fn describe_local(&mut self, catalog: &mut Value, inspect: bool) -> Result<(), ()> {
         self.check_installation()?;
         for item in catalog["available"].as_array_mut().ok_or(())? {
             if item["location"] != "local" || item["state"] != "available" {
@@ -387,17 +387,26 @@ impl Host {
                 continue;
             }
             match m.current(&self.root) {
-                Ok(snapshot) => match self.local[m.id].inspect(&self.root, m, snapshot) {
-                    Status::Ready => (),
-                    Status::Checking => {
-                        item["checking"] = json!(true);
-                        item["state"] = json!("unavailable");
+                Ok(snapshot) => {
+                    let installation = &self.local[m.id];
+                    // Remove must not restart an expired retry and block itself.
+                    let status = if inspect {
+                        installation.inspect(&self.root, m, snapshot)
+                    } else {
+                        installation.status(&snapshot).unwrap_or(Status::Checking)
+                    };
+                    match status {
+                        Status::Ready => (),
+                        Status::Checking => {
+                            item["checking"] = json!(true);
+                            item["state"] = json!("unavailable");
+                        }
+                        _ => {
+                            item["failed"] = json!(true);
+                            item["state"] = json!("unavailable");
+                        }
                     }
-                    _ => {
-                        item["failed"] = json!(true);
-                        item["state"] = json!("unavailable");
-                    }
-                },
+                }
                 Err(e)
                     if e.kind() == std::io::ErrorKind::NotFound
                         && !self
@@ -452,7 +461,7 @@ impl Host {
             }
             Err(()) => return Err(()),
         };
-        self.describe_local(&mut catalog)?;
+        self.describe_local(&mut catalog, matches!(command, Command::Models))?;
         if !self.armed.is_empty() && matches!(command, Command::Models) {
             catalog["automatic"] = json!(self.armed.keys().collect::<Vec<_>>());
         }

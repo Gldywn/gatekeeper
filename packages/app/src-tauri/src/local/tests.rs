@@ -80,6 +80,46 @@ fn signed_archive_and_both_repositories_commit_together() {
 }
 
 #[test]
+fn initialization_failure_retains_the_first_download_and_refuses_replacement() {
+    use crate::laya::{Installation, Status};
+    use std::{
+        sync::Arc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let root = temp();
+    let failure = root.join("fail-init");
+    fs::write(&failure, []).unwrap();
+    let m = &*FIXTURE;
+    let first = Download::new().fetch(&root, m).unwrap();
+    let installation = Arc::new(Installation::default());
+    let inspect = || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = installation.inspect(&root, m, first.clone());
+            if !matches!(status, Status::Checking) {
+                return status;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    assert!(matches!(inspect(), Status::Retry(_)));
+    assert!(Download::new().fetch(&root, m).is_err());
+    assert_eq!(m.current(&root).unwrap(), first);
+    let dirs = m.dirs(&root);
+    assert_eq!(fs::read_dir(&dirs[0]).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(&dirs[1]).unwrap().count(), 1);
+    fs::remove_file(failure).unwrap();
+    installation.set(first.clone(), Status::Retry(Instant::now()));
+    assert!(matches!(inspect(), Status::Ready));
+    assert_eq!(m.current(&root).unwrap(), first);
+    m.remove(&root).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn exact_inventory_and_hashes_are_required_again_on_load() {
     let root = temp();
     let m = &*FIXTURE;

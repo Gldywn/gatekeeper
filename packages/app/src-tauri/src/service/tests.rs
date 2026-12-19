@@ -181,12 +181,19 @@ fn fixture_installs_only_on_request_and_cannot_authorize_reads() {
         assert!(host.profiles.registry().selection.is_none() && host.armed.is_empty());
     }
     let snapshot = FIXTURE.current(&root).unwrap();
-    fs::remove_file(FIXTURE.path(&root, &snapshot).join("adapter/head")).unwrap();
+    let head = FIXTURE.path(&root, &snapshot).join("adapter/head");
+    fs::remove_file(&head).unwrap();
     assert_eq!(
         host.model_command(&list).unwrap()["available"][index]["state"],
         "unavailable"
     );
     assert!(host.download.is_none());
+    fs::write(head, b"abc").unwrap();
+    // An expired retry must not start another check just as removal is confirmed.
+    host.local[id].set(
+        FIXTURE.current(&root).unwrap(),
+        crate::laya::Status::Retry(Instant::now()),
+    );
     host.model_command(&json!({"action":"removeModel","model":id}))
         .unwrap();
     assert!(!root.join(id).exists() && !root.join(format!("{id}.helper")).exists());

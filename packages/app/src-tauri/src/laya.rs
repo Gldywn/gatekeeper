@@ -135,6 +135,10 @@ impl Manifest {
     }
 
     pub fn initialize(&self, root: &Path, snapshot: &Snapshot) -> io::Result<()> {
+        #[cfg(test)]
+        if self.fixture() && root.join("fail-init").try_exists()? {
+            return Err(io::ErrorKind::Other.into());
+        }
         if self.fixture()
             || (self.id == ID && Model::load_verified(&self.path(root, snapshot)).is_some())
         {
