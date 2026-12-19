@@ -10,6 +10,16 @@ if [[ $GATEKEEPER_SIGNING_IDENTITY == - || $# != 0 ]]; then
 fi
 profile=$GATEKEEPER_NOTARY_PROFILE
 unset GATEKEEPER_NOTARY_PROFILE
+revision=$(git rev-parse HEAD)
+check_source() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=normal)
+  if [[ -n $changes || $(git rev-parse HEAD) != "$revision" ]]; then
+    echo "Build the release from a clean checkout of one commit." >&2
+    exit 1
+  fi
+}
+check_source
 mkdir -p .orch
 run=$(mktemp -d .orch/release.XXXXXX)
 echo "Release log: $run/release.log"
@@ -42,7 +52,7 @@ assess() {
   grep -Fx 'source=Notarized Developer ID' <<<"$assessment"
 }
 
-git rev-parse HEAD
+echo "$revision"
 sw_vers
 xcodebuild -version
 xcrun notarytool --version
@@ -53,8 +63,10 @@ echo "Service Node $(cat packages/app/src-tauri/service-node-version)"
 pnpm --version
 pnpm --filter @gatekeeper/app exec tauri --version
 
-pnpm --filter @gatekeeper/app run bundle >&3
+# The signing and verification scripts both read this exact output directory.
+CARGO_TARGET_DIR="$PWD/packages/app/src-tauri/target" pnpm --filter @gatekeeper/app run bundle >&3
 node packages/app/src-tauri/check-bundle.mjs --signed
+check_source
 # Keep the release separate from subsequent builds while Apple processes the submission.
 ditto packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app "$app"
 syspolicy_check notary-submission "$app" 2>&1

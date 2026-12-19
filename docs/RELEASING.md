@@ -56,6 +56,7 @@ provide your Apple Account and [Team ID](https://developer.apple.com/help/glossa
 Enter an [app-specific password](https://support.apple.com/en-us/102654)
 only at Apple's secure prompt.
 
+Use a clean checkout and keep it unchanged during the build.
 From the repository root in zsh, select the identity by its certificate hash
 from the first command and enter the saved profile name.
 
