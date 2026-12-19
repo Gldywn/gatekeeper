@@ -54,6 +54,8 @@ pnpm lint        # Biome
 
 For `packages/app`, also run the [native build and tests](docs/DEVELOPMENT.md#mac-app)
 on macOS. The recursive scripts cover only the web assets for this package.
+Use Node 24 for workspace tooling. The native build also needs the separate
+Node 26 version pinned in `packages/app/src-tauri/service-node-version`.
 
 One package at a time: `pnpm --filter @gatekeeper/plugin test` or
 `pnpm --filter @gldywn/gatekeeper-mcp-server test` (the server keeps its npm name, so

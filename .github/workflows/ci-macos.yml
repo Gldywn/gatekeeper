@@ -55,19 +55,23 @@ jobs:
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
+          node-version-file: packages/app/src-tauri/service-node-version
+          package-manager-cache: false
+      - run: echo "GATEKEEPER_BUILD_NODE=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @gatekeeper/app exec tauri build --bundles app -- --locked
-        env:
-          APPLE_SIGNING_IDENTITY: "-"
+      - run: pnpm --filter @gatekeeper/app run bundle
+      - run: node packages/app/src-tauri/check-bundle.mjs --ad-hoc
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
       - run: "cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib service::tests:: -- --ignored"
       - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
       - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts
         env:
           GATEKEEPER_TEST_NATIVE: "1"
-      - run: codesign --verify --strict --verbose=2 packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app
+      - run: codesign --verify --deep --strict --verbose=2 packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app
 
   relay:
     runs-on: macos-latest

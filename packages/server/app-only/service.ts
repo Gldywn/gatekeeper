@@ -112,7 +112,6 @@ export async function startAppService(options: {
   control: Duplex;
   testHttps?: typeof listenHttp;
   launch: Launch;
-  grammar?: Uint8Array;
   queueBusy?: () => void;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
@@ -216,7 +215,7 @@ export async function startAppService(options: {
       return registry;
     });
 
-    const parser = await loadPgParser(options.grammar);
+    const parser = await loadPgParser();
     const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
     app = appSessions(store, version, host);
     const { sessions, resume } = app;

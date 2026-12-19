@@ -1,69 +1,114 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "vite";
 
-if (process.versions.node.split(".")[0] !== "24") throw Error("Node 24 required");
+const node = readFileSync("service-node-version", "utf8").trim();
+if (process.versions.node !== node || process.arch !== "arm64")
+  throw Error(`Node ${node} arm64 required`);
 const server = resolve("../../server");
 const plugin = createRequire(resolve("../../plugin/package.json"));
 const require = createRequire(resolve(server, "package.json"));
-const sqlite = realpathSync(require.resolve("better-sqlite3"));
-const pkg = readFileSync(resolve(server, "package.json"), "utf8");
-const { version } = JSON.parse(pkg);
+const version = process.env.CARGO_PKG_VERSION;
+if (!version) throw Error("Missing Cargo version");
+const native = "target/native";
+const out = process.env.OUT_DIR;
+mkdirSync(`${native}/MacOS`, { recursive: true });
+mkdirSync(`${native}/Frameworks`, { recursive: true });
 
-const bundle = (proof) =>
-  build({
+// Keep the workspace's Node 24 binding intact for server tests.
+const sqlite = dirname(require.resolve("better-sqlite3/package.json"));
+// Tauri watches the generated sidecars, so even a second cargo test reruns this build.
+const debug = process.env.PROFILE === "debug";
+const lock = createHash("sha256").update(readFileSync("../../../pnpm-lock.yaml")).digest("hex");
+const cwd = resolve(out, debug ? `sqlite-${node}-${lock}` : "sqlite");
+const binding = resolve(cwd, "build/Release/better_sqlite3.node");
+if (!debug || !existsSync(binding)) {
+  for (const part of ["package.json", "binding.gyp", "deps", "src"]) {
+    cpSync(resolve(sqlite, part), resolve(cwd, part), { recursive: true });
+  }
+  const gyp = createRequire(import.meta.url).resolve("node-gyp/bin/node-gyp.js");
+  execFileSync(
+    process.execPath,
+    [gyp, "rebuild", `--nodedir=${dirname(dirname(process.execPath))}`],
+    {
+      cwd,
+      env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
+      stdio: "inherit",
+    },
+  );
+}
+const addon = `${native}/Frameworks/better_sqlite3.node`;
+copyFileSync(binding, addon);
+execFileSync("/usr/bin/codesign", ["--force", "-s", "-", addon]);
+
+async function bundle(proof) {
+  const name = proof ? "test-service" : "gatekeeper-service";
+  await build({
     logLevel: "silent",
     configFile: false,
     publicDir: false,
     define: {
       __MODEL_PROOF__: JSON.stringify(proof),
-      __PG_WASM__: JSON.stringify(
-        readFileSync(plugin.resolve("libpg-query/wasm/libpg-query.wasm"), "base64"),
-      ),
     },
-    resolve: { alias: { "libpg-query": plugin.resolve("libpg-query/wasm/index.js") } },
+    resolve: {
+      alias: {
+        "libpg-query": plugin.resolve("libpg-query/wasm/index.js"),
+        "./libpg-query.js": resolve("pg-module.mjs"),
+        "pg-factory": plugin.resolve("libpg-query/wasm/libpg-query.js"),
+        bindings: resolve("sqlite.cjs"),
+      },
+    },
     ssr: { noExternal: true },
     plugins: [
       {
         name: "app-service-build",
-        transform(source, id) {
-          if (id !== resolve(server, "src/version.ts")) return;
-          return source
-            .replace(
-              'readFileSync(new URL("../package.json", import.meta.url), "utf8")',
-              JSON.stringify(pkg),
-            )
-            .replace(
-              'readOrNull(new URL("./build.json", import.meta.url))',
-              JSON.stringify(JSON.stringify({ version, dev: {} })),
-            );
+        load(id) {
+          if (id === resolve(server, "src/version.ts"))
+            return `export const SERVER_IDENTITY = ${JSON.stringify({ version })};`;
         },
       },
     ],
     build: {
-      ssr: resolve(server, "app-only/child.ts"),
-      target: "node24",
-      outDir: "target/native",
+      ssr: proof ? resolve("proof-service.mjs") : resolve(server, "app-only/child.ts"),
+      target: "node26",
+      commonjsOptions: { include: [/node_modules/, /sqlite\.cjs$/] },
+      outDir: out,
       emptyOutDir: false,
       rollupOptions: {
-        external: ["better-sqlite3"],
         output: {
-          // The CommonJS loader bundled by libpg-query resolves __dirname even
-          // when it receives precompiled WASM. The service runs as ESM on Node 24.
+          // The Emscripten loader reads __dirname even with a supplied grammar.
           intro: "const __dirname = import.meta.dirname;",
-          entryFileNames: proof ? "test-service.mjs" : "service.mjs",
+          entryFileNames: `${name}.mjs`,
           inlineDynamicImports: true,
-          paths: { "better-sqlite3": pathToFileURL(sqlite).href },
         },
       },
     },
   });
+  const output = `${native}/MacOS/${name}-${process.env.TARGET}`;
+  const config = resolve(out, `${name}.json`);
+  writeFileSync(
+    config,
+    JSON.stringify({
+      main: relative(".", resolve(out, `${name}.mjs`)),
+      mainFormat: "module",
+      useCodeCache: true,
+      assets: { "libpg-query.wasm": plugin.resolve("libpg-query/wasm/libpg-query.wasm") },
+      execArgv: ["--disable-sigusr1"],
+      execArgvExtension: "none",
+      disableExperimentalSEAWarning: true,
+      output,
+    }),
+  );
+  execFileSync(process.execPath, ["--build-sea", config], { stdio: "inherit" });
+  // Library validation requires a common Team ID, which ad hoc signatures lack.
+  execFileSync("/usr/bin/codesign", ["--force", "-s", "-", output]);
+}
 await bundle(false);
-await bundle(true);
+if (debug) await bundle(true);
 for (const name of ["codex", "claude-code", "opencode"]) {
   const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
   writeFileSync(
@@ -72,7 +117,7 @@ for (const name of ["codex", "claude-code", "opencode"]) {
   );
 }
 // The debug proof embeds the ZIP and its manifest together. It has no remote fixture URL.
-if (process.env.PROFILE === "debug") {
+if (debug) {
   const cwd = process.env.OUT_DIR;
   const bundle = "Fixture.app";
   const contents = `${bundle}/Contents`;
@@ -96,4 +141,3 @@ if (process.env.PROFILE === "debug") {
   writeFileSync(resolve(cwd, "fixture.zip"), archive);
   writeFileSync(resolve(cwd, "fixture.json"), JSON.stringify([pin("fixture.zip", archive), files]));
 }
-process.stdout.write(process.execPath);

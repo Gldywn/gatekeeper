@@ -187,12 +187,7 @@ impl Process {
         control
             .set_write_timeout(Some(Duration::from_secs(5)))
             .map_err(|_| ())?;
-        let child = Child::spawn(
-            root,
-            &[OsStr::new(env!("APP_NODE")), entry.as_os_str()],
-            &local,
-            &side,
-        )?;
+        let child = Child::spawn(root, &[entry.as_os_str()], &local, &side)?;
         drop(local);
         drop(side);
         let directory = root.to_owned();

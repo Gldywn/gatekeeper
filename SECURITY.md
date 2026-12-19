@@ -660,7 +660,9 @@ in the system save panel.
   build scripts and procedural macros. Before building any changed `Cargo.lock`, manually
   verify the seven-day minimum age, checksums, licenses, build code and native binaries
   for all new versions, including transitive dependencies. Rust has a minimum version in
-  `Cargo.toml`. CI uses the runner's compiler.
+  `Cargo.toml`. CI uses the runner's compiler. The service runtime is pinned in
+  `packages/app/src-tauri/service-node-version`. The build verifies the Node.js
+  Developer ID signature before embedding the runtime.
 - **The macOS notification helper.** The package ships one executable, a small signed
   `.app` built from `packages/server/notifier/main.swift` in CI. It is ad-hoc signed, which
   carries no Team ID, so another ad-hoc binary claiming the same bundle identifier could

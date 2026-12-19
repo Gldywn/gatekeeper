@@ -29,13 +29,22 @@ on macOS with the Xcode command line tools.
 ## Mac app
 
 The workspace build produces only web assets for the unpublished Mac app.
-On macOS with Rust 1.92 or newer, run `pnpm exec tauri build --bundles app -- --locked`
-from `packages/app`, then `cargo test --locked --offline` from its `src-tauri` directory.
+Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
+and Rust 1.92 or newer. Keep Node 24 on `PATH` for pnpm and workspace tests.
+The service needs a separate official Node 26 distribution with headers.
+Install the exact version in `packages/app/src-tauri/service-node-version` with
+`mise`, or set `GATEKEEPER_BUILD_NODE` to that distribution's absolute `bin/node` path.
 Review changes to the lockfile before building (see the [supply-chain policy](../SECURITY.md#supply-chain-policy)).
-The native build exports Node's bundled roots and compiles libpq and OpenSSL
-from source. It also builds the Swift relay, the service entry and its JavaScript
-dependencies. This local build needs the same Node 24 executable and installed
-`better-sqlite3` binding at runtime. Both paths are resolved at build time.
+
+Use checkout and home paths without whitespace for Make and Cargo.
+Run `pnpm run bundle` from `packages/app` for an ad hoc build. Run
+`node src-tauri/check-bundle.mjs --ad-hoc` there to check for build paths and start
+the packaged service on disposable state. The native build exports Node's
+bundled roots, compiles libpq, OpenSSL and the Swift relay, and builds
+`better_sqlite3.node` against the service headers in a separate directory.
+The app needs neither Node nor the workspace at runtime.
+
+Run `cargo test --locked --offline` from `packages/app/src-tauri`.
 Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
 After a release build, run
@@ -43,13 +52,14 @@ After a release build, run
 from the workspace root to check the native connection probe against a temporary
 loopback peer with generated certificates.
 
-For a local snapshot test, add `--debug --config src-tauri/proof.json` before
-`--bundles`. This builds a separate web bundle and a test-only identity. Set
+For a local snapshot test, run `pnpm run bundle --debug --config src-tauri/proof.json`
+from `packages/app`. This builds a separate web bundle, service and test-only identity. Set
 `GATEKEEPER_TEST_ROOT` to an existing private directory with an absolute,
 canonical path and a fresh UUID as the directory name. Set `GATEKEEPER_TEST_WIDTH`
 to `440` or `1000` for a 760 pt tall window, or `1900` for a 1900 × 960 window.
 Use `default` for the native launch size or `short` to simulate a 700 pt work area.
-Run the executable inside the debug app. It reports the available work area and actual window bounds.
+Run the executable inside the debug app with `-ApplePersistenceIgnoreState YES`
+to skip window restoration from earlier proofs. It reports the available work area and actual window bounds.
 It verifies IPC, script blocking, the PostgreSQL parser, a result grid and
 the sidebar overlay. It saves WKWebView snapshots in the test directory
 and exits. The profile forms use private test storage and simulated connection
