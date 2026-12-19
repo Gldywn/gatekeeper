@@ -148,9 +148,10 @@ main {
   font-weight: 650;
   margin-right: auto;
 }
-.engine > :first-child {
+.engine img {
   width: 21px;
   height: 21px;
+  object-fit: contain;
 }
 .engine + .engine img {
   opacity: 0.7;

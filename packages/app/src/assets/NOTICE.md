@@ -10,6 +10,11 @@ The policy recommends the following attribution for permitted uses.
 
 No individual approval or endorsement is implied.
 
+## MySQL
+
+[mysql.png](mysql.png) is the [original MySQL logo](https://www.mysql.com/common/logos/logo-mysql-170x115.png) with metadata removed.
+The [MySQL logo policy](https://www.mysql.com/about/legal/logos.html) reserves this logo for MySQL representatives and companies with written permission from Oracle.
+
 ## SQLite
 
 [sqlite.svg](sqlite.svg) uses the icon paths from the [SQLite project banner](https://sqlite.org/docsrc/doc/trunk/images/sqlite370_banner.svg), without the background or lettering.
