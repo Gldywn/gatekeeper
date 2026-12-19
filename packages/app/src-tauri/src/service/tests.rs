@@ -167,11 +167,6 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
         "model":crate::laya::ID,"policy":policy}))
             .is_err()
     );
-    assert!(
-        host.model_command(&json!({"action":"downloadModel",
-        "model":crate::laya::ID,"source":"http://127.0.0.1"}))
-            .is_err()
-    );
     drop(host);
     let mut host = start(&root);
     assert_eq!(host.model_command(&list).unwrap(), active);
@@ -248,6 +243,13 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
         assert!(host.armed.is_empty());
     }
     host.profiles.save_registry(original).unwrap();
+    host.handle(&arm).unwrap();
+    let other = host
+        .model_command(&json!({"action":"saveModel","activate":false,
+        "model":models["available"][1]["id"],"key":Uuid::new_v4(),"policy":models["policy"]}))
+        .unwrap();
+    assert_eq!(other["selected"], saved["selected"]);
+    assert!(host.armed.is_empty());
     host.handle(&arm).unwrap();
     let token = host.armed[&id].token;
     host.restart().unwrap();

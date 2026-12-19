@@ -116,15 +116,25 @@ fn credential(
 
 impl Registry {
     fn models(&self) -> impl Iterator<Item = &Selection> {
+        let mut seen = BTreeSet::new();
         self.selection
             .iter()
             .chain(&self.saved_model)
             .chain(&self.saved_models)
+            .filter(move |s| seen.insert(&s.model))
+    }
+
+    fn remember_model(&mut self, model: Selection) {
+        self.saved_models.retain(|s| s.model != model.model);
+        self.saved_models.insert(0, model);
     }
 
     fn save_model(&mut self, next: Selection, activate: bool) {
-        // Migrate a key saved before the catalog supported multiple models.
-        self.saved_models.extend(self.saved_model.take());
+        // A downgraded app can write a newer key into either legacy field
+        // while preserving our old saved_models entries verbatim.
+        if let Some(saved) = self.saved_model.take() {
+            self.remember_model(saved);
+        }
         if activate
             || self
                 .selection
@@ -133,7 +143,7 @@ impl Registry {
         {
             if let Some(mut previous) = self.selection.take() {
                 previous.revision = Uuid::new_v4();
-                self.saved_models.push(previous);
+                self.remember_model(previous);
             }
         }
         self.saved_models.retain(|s| s.model != next.model);
@@ -143,6 +153,39 @@ impl Registry {
             self.saved_models.insert(0, next);
         }
     }
+}
+
+#[test]
+fn a_key_saved_by_an_older_release_supersedes_its_inactive_copy() {
+    let model = |id: &str| Selection {
+        model: id.into(),
+        revision: Uuid::new_v4(),
+        key: Uuid::new_v4().to_string(),
+        no_credential: false,
+        thresholds: None,
+        policy: "test".into(),
+    };
+    for selected in [true, false] {
+        let current = model("one");
+        let mut registry = Registry {
+            selection: selected.then(|| current.clone()),
+            saved_model: (!selected).then(|| current.clone()),
+            saved_models: vec![model("one")],
+            ..Registry::default()
+        };
+        assert_eq!(registry.models().count(), 1);
+        registry.save_model(model("two"), true);
+        assert_eq!(registry.saved_models.len(), 1);
+        assert_eq!(registry.saved_models[0].key, current.key);
+    }
+}
+
+#[test]
+fn download_does_not_accept_an_arbitrary_source() {
+    let mut request = json!({"action":"downloadModel","model":laya::ID});
+    assert!(Command::deserialize(&request).is_ok());
+    request["source"] = json!("http://127.0.0.1");
+    assert!(Command::deserialize(&request).is_err());
 }
 
 #[test]
@@ -340,7 +383,13 @@ impl Host {
     }
 
     fn change_model(&mut self, registry: Registry) -> Result<(), ()> {
+        let active = |registry: &Registry| registry.selection.as_ref().map(|s| s.revision);
+        let changed = active(&registry) != active(self.profiles.registry());
         self.profiles.save_registry(registry)?;
+        if !changed {
+            self.disarm_all();
+            return Ok(());
+        }
         self.armed.clear();
         self.reviews.clear_model();
         self.clear_evaluations(None);

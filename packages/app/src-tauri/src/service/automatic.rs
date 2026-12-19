@@ -25,6 +25,17 @@ struct Change {
 }
 
 impl Host {
+    pub(super) fn disarm_all(&mut self) {
+        for (id, mode) in std::mem::take(&mut self.armed) {
+            self.reviews.disarm(id);
+            if let Some(process) = self.service.as_mut()
+                && process.call(mode.command(id, false)).ok() != Some(json!({}))
+            {
+                self.service.take();
+            }
+        }
+    }
+
     pub(super) fn restore_modes(&self, process: &mut Process) -> Result<(), ()> {
         for (&id, mode) in &self.armed {
             if process.call(mode.command(id, true))? != json!({}) {
