@@ -383,7 +383,17 @@ function crateNotices(archives) {
       }
     }
     if (!files.length) missing.push(`${c.name} ${c.version}`);
-    return { name: c.name, version: c.version, license: c.license, files, listedBy: c.wheels };
+    // A reviewer's note on what upstream leaves out, such as a copyright line it never published.
+    const gap = pins.find((p) => p.gap)?.gap;
+    const listedBy = c.wheels;
+    return {
+      name: c.name,
+      version: c.version,
+      license: c.license,
+      files,
+      ...(gap && { gap }),
+      listedBy,
+    };
   });
   if (missing.length) throw Error(`crates with no licence file:\n${missing.join("\n")}`);
   return components;

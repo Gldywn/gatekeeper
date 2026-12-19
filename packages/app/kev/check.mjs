@@ -41,7 +41,8 @@ let source = OUT;
 if (signed) {
   const zip = join(OUT, "GatekeeperKev.zip");
   // The installer verifies the archive itself before reading a single entry.
-  if (!inventory.archive || !(await matches(zip, inventory.archive)))
+  const pin = inventory.archive;
+  if (!Number.isSafeInteger(pin?.size) || !(await matches(zip, pin)))
     throw Error("the ZIP does not match the inventory's archive pin; run kev:archive");
   const listed = execFileSync("/usr/bin/unzip", ["-Z1", zip], {
     encoding: "utf8",

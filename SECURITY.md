@@ -628,7 +628,8 @@ network entitlement. It shares one application group with the app, prefixed with
 team. The group holds model files, but the helper can write there, so the app must treat
 everything in it as untrusted: check each file's digest before loading, follow no link and
 reject unexpected entries. macOS starts the helper's executables only from code signed as the
-app with a Developer ID of the same team, so no other program can run a copied launcher with
+app its bundle identifier names (`dev.trygatekeeper.desktop` for the released helper) with a
+Developer ID of the same team, so no other program can run a copied launcher with
 other Python code under this signature. A child of the app itself, such as a Before connecting
 command, still satisfies that rule. Only someone who can already set those commands can use
 it. The app passes the helper one end of a private socket on descriptor 3.
