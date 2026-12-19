@@ -244,12 +244,20 @@ pub fn serve(root: &Path, mut input: impl BufRead, mut output: impl Write) -> io
             continue;
         }
         let question: Question = serde_json::from_slice(&line)?;
+        #[cfg(feature = "proof")]
+        let started = std::time::Instant::now();
         if !path.is_dir() {
             model = None;
         } else if model.is_none() {
             model = Model::load(&path);
         }
         let answer = model.as_ref().and_then(|model| model.answer(&question));
+        #[cfg(feature = "proof")]
+        println!(
+            "Core ML score={} took {:?}",
+            question.score,
+            started.elapsed()
+        );
         writeln!(
             output,
             "{}",
