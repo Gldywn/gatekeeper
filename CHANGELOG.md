@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.4.0](https://github.com/Gldywn/gatekeeper/compare/v1.3.1...v1.4.0) (2026-12-19)
+
+
+### Features
+
+* **app:** add Ask your agent and a first step into permissions ([#191](https://github.com/Gldywn/gatekeeper/issues/191)) ([23e0470](https://github.com/Gldywn/gatekeeper/commit/23e0470dc31341867dbaf17bb7be6b9ca17bffd8))
+* **app:** add Gemini Decision and test local model support ([#188](https://github.com/Gldywn/gatekeeper/issues/188)) ([697e896](https://github.com/Gldywn/gatekeeper/commit/697e896a1e9a1066eb9c1fbe3c6f6be366073f11))
+* **app:** add table and column permissions for saved connections ([#183](https://github.com/Gldywn/gatekeeper/issues/183)) ([909895c](https://github.com/Gldywn/gatekeeper/commit/909895c876c4e294c6a35225a90acc2fb49845d7))
+* **app:** build the Kev helper offline from pinned inputs ([#194](https://github.com/Gldywn/gatekeeper/issues/194)) ([8a34a8f](https://github.com/Gldywn/gatekeeper/commit/8a34a8fee991d46f4915e1c1716999f3aa529eac))
+* **app:** bundle the service as a single executable ([#195](https://github.com/Gldywn/gatekeeper/issues/195)) ([9ca1ffe](https://github.com/Gldywn/gatekeeper/commit/9ca1ffea1f556ce09db5e2db05c89294190637d1))
+* **app:** check PostgreSQL reads with the selected decision model ([#182](https://github.com/Gldywn/gatekeeper/issues/182)) ([9d6b390](https://github.com/Gldywn/gatekeeper/commit/9d6b3904790b369d6a81fbbb3a8af06af3f1e984))
+* **app:** give the agent tools their final names ([#198](https://github.com/Gldywn/gatekeeper/issues/198)) ([e37c131](https://github.com/Gldywn/gatekeeper/commit/e37c131f6758f88c9c45f93932369c8daf779136))
+* **app:** install pinned local model files and signed helpers ([#192](https://github.com/Gldywn/gatekeeper/issues/192)) ([7bec5ce](https://github.com/Gldywn/gatekeeper/commit/7bec5ce0163b7fb9fc21e724af15bd073953ff5a))
+* **app:** open result rows in a split view ([#201](https://github.com/Gldywn/gatekeeper/issues/201)) ([16e82f2](https://github.com/Gldywn/gatekeeper/commit/16e82f249456cd0fd7ac13b8c77cfe643d1d8db2))
+* **app:** review PostgreSQL reads in the unpublished Mac app ([#178](https://github.com/Gldywn/gatekeeper/issues/178)) ([e1fc268](https://github.com/Gldywn/gatekeeper/commit/e1fc268e4080ba898b4f9746c36d357c56abab00))
+* **app:** run setup before connecting in the unpublished Mac app ([#179](https://github.com/Gldywn/gatekeeper/issues/179)) ([c4a7f9e](https://github.com/Gldywn/gatekeeper/commit/c4a7f9e95972fc4a441b6992905538d7ca163588))
+* **app:** show connection names and add Remember mode ([#185](https://github.com/Gldywn/gatekeeper/issues/185)) ([cdd1954](https://github.com/Gldywn/gatekeeper/commit/cdd1954a0c130356f2583e195b10b748a7a56627))
+* **app:** show database logos in connection views ([#196](https://github.com/Gldywn/gatekeeper/issues/196)) ([07641a9](https://github.com/Gldywn/gatekeeper/commit/07641a90a1d99fdffd592f0a819753d73290b663))
+* **app:** sign the app inside out with hardened runtime ([#200](https://github.com/Gldywn/gatekeeper/issues/200)) ([c4d51cc](https://github.com/Gldywn/gatekeeper/commit/c4d51ccd0496f00452f68c849123acac554695fc))
+
+
+### Bug Fixes
+
+* **app:** hold Auto mode reads of opaque built-ins and views ([#189](https://github.com/Gldywn/gatekeeper/issues/189)) ([c5c4ba8](https://github.com/Gldywn/gatekeeper/commit/c5c4ba8604a51d85ee179228301d8cc9b74549cf))
+* **app:** isolate service descriptors and retire owned sockets ([#190](https://github.com/Gldywn/gatekeeper/issues/190)) ([54c45d9](https://github.com/Gldywn/gatekeeper/commit/54c45d95f29310c3b24480a88817f77d284a966d))
+* **app:** prevent prepared transactions in unpublished Mac reads ([#180](https://github.com/Gldywn/gatekeeper/issues/180)) ([49622f5](https://github.com/Gldywn/gatekeeper/commit/49622f5c1201e460d295bf42a8a5cd7e34bc8209))
+* **app:** wait for the relay reference and time the permission test ([#187](https://github.com/Gldywn/gatekeeper/issues/187)) ([fa0e220](https://github.com/Gldywn/gatekeeper/commit/fa0e2203c5296421527d015773e99898e45aba6f))
+* **plugin:** fill the available width with the approval panel ([#176](https://github.com/Gldywn/gatekeeper/issues/176)) ([ca42e92](https://github.com/Gldywn/gatekeeper/commit/ca42e9238169e11d907e6b720d133a043040de50))
+
 ## [1.3.1](https://github.com/Gldywn/gatekeeper/compare/v1.3.0...v1.3.1) (2026-12-16)
 
 
