@@ -83,7 +83,7 @@ impl Host {
                 _ => "login",
             }
         };
-        json!({"state":state})
+        json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running)})
     }
 
     pub fn executing(&self) -> bool {

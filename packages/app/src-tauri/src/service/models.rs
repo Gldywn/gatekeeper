@@ -8,6 +8,10 @@ pub(super) struct Download {
 }
 
 impl Download {
+    pub(super) fn running(&self) -> bool {
+        !self.worker.is_finished()
+    }
+
     fn start(root: PathBuf, item: Value) -> Self {
         let task = Arc::new(laya::Download {
             progress: Mutex::new(Some(0)),
@@ -229,6 +233,7 @@ pub(super) fn check_offline_download(host: &mut Host) {
         task: task.clone(),
         worker,
     });
+    assert_eq!(host.status()["downloading"], true);
     let catalog = host.model_command(&json!({"action":"models"})).unwrap();
     assert_eq!(catalog["available"][0]["id"], laya::ID);
     assert_eq!(catalog["available"][0]["received"], 31);
@@ -246,6 +251,7 @@ pub(super) fn check_offline_download(host: &mut Host) {
         .unwrap();
     assert_eq!(stopped["available"], json!([]));
     assert!(host.download.is_none());
+    assert_eq!(host.status()["downloading"], false);
     assert!(task.progress.lock().unwrap().is_none());
     assert!(!host.root.join(laya::DIRECTORY).exists());
 }
@@ -351,7 +357,7 @@ impl Host {
         };
         item["downloadBytes"] = json!(laya::bytes());
         if let Some(job) = &self.download {
-            if !job.worker.is_finished() {
+            if job.running() {
                 *item = job.status()?;
                 return Ok(());
             }
@@ -398,7 +404,7 @@ impl Host {
             Ok(catalog) => catalog,
             Err(()) if matches!(command, Command::Models) => {
                 let available = match &self.download {
-                    Some(job) if !job.worker.is_finished() => vec![job.status()?],
+                    Some(job) if job.running() => vec![job.status()?],
                     _ => Vec::new(),
                 };
                 json!({"available":available,"policy":""})

@@ -19,6 +19,14 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(active).not.toContain("System Settings");
   expect(active).not.toContain('role="alert"');
   expect(serviceSheet("stopped", "1")).toContain("Stopped");
+  for (const state of ["stopped", "unavailable"] as const) {
+    expect(serviceSheet(state, "1")).toContain('class="models" disabled');
+    const downloading = serviceSheet(state, "1", false, true);
+    expect(downloading).toContain('class="models" ');
+    expect(downloading).not.toContain('class="models" disabled');
+    expect(downloading).toContain('class="agents" disabled');
+    expect(downloading).toContain('class="permissions" disabled');
+  }
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });
 

@@ -71,9 +71,15 @@ export function routineFinding(text: string) {
   return `<div class="cs-auto fn"><span class="source">${rowIcons[5]}Functions</span><span class="finding">${escapeName(text)}</span></div>`;
 }
 
-export function tabs(active: "service" | "agents" | "models" | "permissions", running = true) {
-  const button = (key: string, name: string, icon: string) =>
-    `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : !running ? "disabled" : ""}>${icon}${name}</button>`;
+export function tabs(
+  active: "service" | "agents" | "models" | "permissions",
+  running = true,
+  downloading = false,
+) {
+  const button = (key: string, name: string, icon: string) => {
+    const enabled = running || key === "service" || (key === "models" && downloading);
+    return `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : enabled ? "" : "disabled"}>${icon}${name}</button>`;
+  };
   return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("permissions", "Permissions", keyIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", cube)}</div>`;
 }
 
@@ -151,7 +157,7 @@ export function library(catalog: Catalog) {
       })
       .join("") || "Unavailable";
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
- <div class="flowbody">${tabs("models")}
+ <div class="flowbody">${tabs("models", !!catalog.policy)}
  <div class="assurance">${shieldCheckIcon}<p><span>The decision model checks every read for personal and client data.</span><br>When Auto mode is on, it also decides which reads can run without your approval.</p></div>
  <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud")}<div class="lined soon">${mark(openaiIcon, "openai")}<b>OpenAI Decisions</b><small>Coming soon</small></div></div></section>
  <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local")}</div></section>
@@ -321,14 +327,25 @@ export async function models(
             : invoke({ action, ...args }))) as Catalog;
           if (!resource.isConnected) return;
           const item = next.available.find((m) => m.id === model.id);
-          if (!next.available.length) {
+          if (!next.available.length && action !== "models") {
             catalog = next;
             return overview();
+          }
+          if (!next.available.length) {
+            // A transfer can finish while the child is restarting. Keep the
+            // detail open until the catalog can report the outcome.
+            find(".resource small").textContent = "Unavailable";
+            find(".track").hidden = true;
+            find(".stop").disabled = true;
+            poll(1500);
+            return;
           }
           if (!item) throw Error();
           catalog = next;
           model = item;
           if (action === "models" && model.received !== undefined) {
+            find(".track").hidden = false;
+            find(".stop").disabled = false;
             find<HTMLProgressElement>("progress").value = model.received;
             find(".resource small").textContent =
               `${mb(model.received)} of ${mb(model.downloadBytes!)} MB`;

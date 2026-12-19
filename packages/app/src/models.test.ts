@@ -127,6 +127,11 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   const progress = fields(catalog, { ...file, received: 246000000 });
   expect(progress).toContain("246 of 683 MB");
   expect(progress).toContain("Cancel download");
+  const offline = library({ available: [file], policy: "" });
+  expect(offline).toContain("data-open=");
+  expect(offline).not.toContain('class="service" disabled');
+  expect(offline).toContain('class="agents" disabled');
+  expect(offline).toContain('class="permissions" disabled');
   expect(progress).toContain('max="683041327" value="246000000"');
   expect(fields(catalog, { ...file, failed: true })).toContain("Unavailable");
   const ready: Model = { ...file, state: "available" };
