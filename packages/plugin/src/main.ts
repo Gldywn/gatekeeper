@@ -4,6 +4,9 @@ import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "./style.css";
 import { host } from "#host";
 import { Gatekeeper, openMacShowcase } from "./app";
+import { registerEngines } from "./sql/engine";
+import { nspEngine } from "./sql/nsp/engine";
+import { pgEngine } from "./sql/pg/engine";
 import { loadPgParser } from "./sql/pg/parse";
 import { wasmBytes } from "./sql/pg/wasm";
 
@@ -19,6 +22,7 @@ async function bootstrap(): Promise<void> {
   if (!root) {
     return;
   }
+  registerEngines({ postgresql: pgEngine, others: nspEngine });
   if (!(await loadPgParser(wasmBytes))) {
     host.log.error("PostgreSQL parser failed to load");
   }

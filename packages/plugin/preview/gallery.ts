@@ -12,7 +12,10 @@ import { AUTO_EVALUATING, cardHtml } from "../src/render/queue";
 import { versionGroupHtml } from "../src/render/version";
 import { capResult, type HistResult } from "../src/result";
 import { AUTO_POLICY, AUTO_THRESHOLDS } from "../src/sql/auto";
+import { registerEngines } from "../src/sql/engine";
 import type { RiskMode } from "../src/sql/mode";
+import { nspEngine } from "../src/sql/nsp/engine";
+import { pgEngine } from "../src/sql/pg/engine";
 import { loadPgParser } from "../src/sql/pg/parse";
 import { wasmBytes } from "../src/sql/pg/wasm";
 import type { SchemaContext } from "../src/sql/schema";
@@ -24,6 +27,7 @@ import { CONNECTION, duplicateRows, NOW, SQL, session, weekRows } from "./fixtur
 // own renderers, so a redesign is judged against all of them at once.
 
 // The cards below classify their SQL, so the grammar loads first, as in src/main.ts.
+registerEngines({ postgresql: pgEngine, others: nspEngine });
 if (!(await loadPgParser(wasmBytes))) console.error("[preview] PostgreSQL parser failed to load");
 
 const MIN = 60_000;

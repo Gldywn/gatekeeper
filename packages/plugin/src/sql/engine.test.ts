@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { engineFor } from "./engine";
+import { engineFor, registerEngines } from "./engine";
+import { nspEngine } from "./nsp/engine";
+import { pgEngine } from "./pg/engine";
 
 describe("engineFor", () => {
+  // The app's window registers PostgreSQL's engine alone: no other grammar may stand in for it.
+  it("refuses an engine its host did not register", () => {
+    registerEngines({ postgresql: pgEngine });
+    try {
+      expect(engineFor("postgresql")).toBe(pgEngine);
+      expect(() => engineFor("mysql")).toThrow('No SQL engine registered for "mysql"');
+    } finally {
+      registerEngines({ postgresql: pgEngine, others: nspEngine });
+    }
+  });
+
   it("reads SQL Server with node-sql-parser's transactsql grammar", () => {
     expect(engineFor("sqlserver").dialect).toBe("transactsql");
   });

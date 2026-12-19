@@ -421,7 +421,7 @@ packages/
     src/
       app.ts         UI, polling, lease renewal, approve / reject, history
       sql/classify.ts  risk classifier (the execution gate), per engine
-      sql/engine.ts    picks the parser per engine: PostgreSQL's own (sql/pg/), node-sql-parser (sql/nsp/)
+      sql/engine.ts    picks the parser per engine among those the host registers (sql/pg/, sql/nsp/)
       sql/sanitize.ts  surfaces bidi/invisible chars in displayed SQL
       sql/lex.ts       the display's cut per grammar where no scanner runs (colour, marks, bidi runs)
       result.ts      result cap (what the agent is sent, and the history keeps)

@@ -1,7 +1,5 @@
 import type { Scan, Tok } from "./format";
 import type { LoadWalk } from "./load-plan";
-import { nspEngine } from "./nsp/engine";
-import { pgEngine } from "./pg/engine";
 import type { RiskVerdict } from "./risk";
 import type { Columns, ParsedQuery, QueryOutput, Receipt, TableOps } from "./schema";
 
@@ -29,8 +27,21 @@ export interface SqlEngine {
   lex(sql: string): Tok[] | null;
 }
 
+type Engines = { postgresql: SqlEngine; others?: (databaseType: string) => SqlEngine };
+
+let registered: Engines | undefined;
+
+// Each host registers the engine modules it ships, so a bundle carries only the parsers its host
+// reads with: the Mac app's window registers PostgreSQL's alone and leaves node-sql-parser out.
+export function registerEngines(engines: Engines): void {
+  registered = engines;
+}
+
 // The single place that maps Beekeeper's databaseType to a parser. Only a real PostgreSQL
 // connection gets PostgreSQL's own grammar: Redshift or DuckDB merely look like it.
 export function engineFor(databaseType: string): SqlEngine {
-  return databaseType === "postgresql" ? pgEngine : nspEngine(databaseType);
+  const engine =
+    databaseType === "postgresql" ? registered?.postgresql : registered?.others?.(databaseType);
+  if (!engine) throw new Error(`No SQL engine registered for "${databaseType}"`);
+  return engine;
 }

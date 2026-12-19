@@ -9,6 +9,8 @@ import "./identity.css";
 import "./remember.css";
 import "./ask.css";
 import { botIcon } from "../../plugin/src/icons";
+import { registerEngines } from "../../plugin/src/sql/engine";
+import { pgEngine } from "../../plugin/src/sql/pg/engine";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { about } from "./about";
@@ -305,6 +307,7 @@ function mount(version: string, profiles: Profile[]) {
 }
 
 async function start() {
+  registerEngines({ postgresql: pgEngine });
   await revealTogether(document.body, async () => {
     const [version, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }),
