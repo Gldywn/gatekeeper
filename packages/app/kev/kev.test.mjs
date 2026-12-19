@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { licenceFiles, licenceIds, provenance, sbomCrates } from "./crates.mjs";
+import { checkPin, licenceFiles, licenceIds, provenance, sbomCrates } from "./crates.mjs";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -200,11 +200,27 @@ describe("crate notices", () => {
     const vcs = file(".cargo_vcs_info.json", JSON.stringify({ git: { sha1: "b".repeat(40) } }));
     const toml = (url) => file("Cargo.toml", `[package]\nname = "block2"\nrepository = "${url}"\n`);
     expect(provenance([vcs, toml("https://github.com/madsmtm/objc2")], crate)).toEqual({
+      folder: "",
       repository: "madsmtm/objc2",
       revision: "b".repeat(40),
     });
     expect(provenance([vcs, toml("https://github.com/o/r.git")], crate).repository).toBe("o/r");
     expect(() => provenance([toml("https://github.com/o/r")], crate)).toThrow("no GitHub");
     expect(() => provenance([vcs, toml("https://example.com/o/r")], crate)).toThrow("no GitHub");
+  });
+
+  it("accepts a pinned licence only from the recorded commit, above the crate's folder", () => {
+    const crate = { name: "block2", version: "0.6.2" };
+    const origin = { repository: "o/r", revision: "b".repeat(40), folder: "crates/block2" };
+    const pin = (path, more) => ({ repository: "o/r", revision: "b".repeat(40), path, ...more });
+    expect(checkPin(pin("LICENSE.md"), origin, crate)).toBe("LICENSE.md");
+    expect(checkPin(pin("crates/LICENSE-MIT"), origin, crate)).toBe("LICENSE-MIT");
+    expect(checkPin(pin("crates/block2/COPYING"), origin, crate)).toBe("COPYING");
+    expect(() => checkPin(pin("crates/objc2/LICENSE"), origin, crate)).toThrow("not a licence");
+    expect(() => checkPin(pin("crates/block2x/LICENSE"), origin, crate)).toThrow("not a licence");
+    expect(() => checkPin(pin("README.md"), origin, crate)).toThrow("not a licence");
+    expect(() => checkPin(pin("LICENSE", { revision: "c".repeat(40) }), origin, crate)).toThrow(
+      "not from",
+    );
   });
 });

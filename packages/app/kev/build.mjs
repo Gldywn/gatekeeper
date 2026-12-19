@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { crates, licenceFiles, licenceIds, provenance } from "./crates.mjs";
+import { checkPin, crates, licenceFiles, licenceIds, provenance } from "./crates.mjs";
 import { BUILD, bundleFiles, INPUTS, inputs, KEV, matches, ROOT, walk } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
 import { entries } from "./tar.mjs";
@@ -370,13 +370,9 @@ function crateNotices(archives) {
       .filter((e) => picked.has(e.name))
       .map((e) => write(e.name.slice(`${c.name}-${c.version}/`.length), e.data));
     if (pins.length) {
-      const { repository, revision } = provenance(found, c);
+      const origin = provenance(found, c);
       for (const pin of pins) {
-        if (pin.repository !== repository || pin.revision !== revision)
-          throw Error(
-            `${c.name} ${c.version}: its licence pin is not from ${repository}@${revision}`,
-          );
-        const name = pin.path.split("/").pop();
+        const name = checkPin(pin, origin, c);
         files.push(
           write(name, readFileSync(join(STAGE, "licenses/crates", `${c.name}-${c.version}`, name))),
         );

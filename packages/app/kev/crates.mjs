@@ -58,14 +58,18 @@ export function crates(wheelPaths) {
 
 // The licence and notice files at the top of a crate archive, or in its LICENSES folder. Some
 // projects keep their copyright and licence in AUTHORS, as the wheel rule already allows.
+export const licenceName = (name) =>
+  /^(licen[cs]e|copying|copyright|notice|unlicense|authors)([-._ ].*)?$/i.test(name);
+
 export function licenceFiles(names, crate) {
   const root = `${crate.name}-${crate.version}/`;
   return names.filter((name) => {
     if (!name.startsWith(root)) return false;
     const rel = name.slice(root.length).split("/");
     if (rel.some((p) => p === "" || p === "." || p === "..")) return false;
-    const top = /^(licen[cs]e|copying|copyright|notice|unlicense|authors)([-._ ].*)?$/i;
-    return rel.length === 1 ? top.test(rel[0]) : rel.length === 2 && /^licen[cs]es$/i.test(rel[0]);
+    return rel.length === 1
+      ? licenceName(rel[0])
+      : rel.length === 2 && /^licen[cs]es$/i.test(rel[0]);
   });
 }
 
@@ -74,14 +78,15 @@ export function licenceFiles(names, crate) {
 export function provenance(files, crate) {
   const root = `${crate.name}-${crate.version}/`;
   const text = (name) => files.find((f) => f.name === `${root}${name}`)?.data.toString("utf8");
-  const commit = JSON.parse(text(".cargo_vcs_info.json") ?? "{}").git?.sha1;
+  const vcs = JSON.parse(text(".cargo_vcs_info.json") ?? "{}");
+  const commit = vcs.git?.sha1;
   const url = parseToml(text("Cargo.toml") ?? "").package?.repository;
   const repository = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
     url ?? "",
   )?.[1];
   if (!/^[0-9a-f]{40}$/.test(commit ?? "") || !repository)
     throw Error(`${crate.name} ${crate.version} records no GitHub repository and commit`);
-  return { repository, revision: commit };
+  return { repository, revision: commit, folder: vcs.path_in_vcs ?? "" };
 }
 
 // The licence identifiers an SPDX expression names, operators and parentheses left out.
@@ -89,4 +94,17 @@ export function licenceIds(expression) {
   return new Set(
     (expression ?? "").split(/[\s()]+/).filter((t) => t && !["AND", "OR", "WITH"].includes(t)),
   );
+}
+
+// A pinned licence must come from the repository and commit the archive records, and be a
+// licence file in the crate's own folder or one of its parents, never a sibling crate's file.
+export function checkPin(pin, origin, crate) {
+  const where = `${crate.name} ${crate.version}`;
+  if (pin.repository !== origin.repository || pin.revision !== origin.revision)
+    throw Error(`${where}: its licence pin is not from ${origin.repository}@${origin.revision}`);
+  const name = pin.path.split("/").pop();
+  const dir = pin.path.slice(0, -name.length - 1);
+  if (!licenceName(name) || !(dir === "" || `${origin.folder}/`.startsWith(`${dir}/`)))
+    throw Error(`${where}: ${pin.path} is not a licence file above ${origin.folder || "its root"}`);
+  return name;
 }
