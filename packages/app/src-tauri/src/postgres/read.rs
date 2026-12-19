@@ -106,9 +106,11 @@ pub fn child() -> Result<(), ()> {
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
+            let mut reached = json!(false);
             if let Some(input) = &job.request.permission_check {
-                let check = structure::permissions(&mut client, input)
-                    .unwrap_or(json!({"unresolved":true,"hits":[]}));
+                let (check, code) = structure::permissions(&mut client, input)
+                    .unwrap_or((json!({"unresolved":true,"hits":[]}), Value::Null));
+                reached = code;
                 if check["unresolved"] != false || check["hits"] != json!([]) {
                     let mut held = failure("permissions", false, None);
                     held["permissions"] = check;
@@ -124,6 +126,8 @@ pub fn child() -> Result<(), ()> {
                 .as_ref()
                 .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
                 .filter(|check| check["safe"] != true)
+                // Code behind views, policies, indexes and constraints gets the same hold.
+                .or_else(|| (reached != false).then_some(reached))
             {
                 let mut held = failure("routines", false, None);
                 if let Some(name) = check["routine"].as_str() {

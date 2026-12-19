@@ -59,8 +59,46 @@
   LEFT JOIN readable r ON r.oid=c.oid
   LEFT JOIN readable_columns a ON a.attrelid=r.oid AND a.attname::text=t.col
   LIMIT 32769
+), viewed AS (
+  SELECT d.refobjid AS oid FROM touched t JOIN pg_rewrite w ON w.ev_class=t.oid AND w.ev_type='1'
+  JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid
+    AND d.refclassid='pg_class'::regclass
+), code AS (
+  -- A read runs code it never names: view rules, row security policies, and
+  -- index and constraint expressions that planning can evaluate.
+  SELECT d.refclassid, d.refobjid FROM (SELECT DISTINCT oid FROM touched) t
+  JOIN pg_class c ON c.oid=t.oid
+  CROSS JOIN LATERAL (
+    SELECT 'pg_rewrite'::regclass, w.oid FROM pg_rewrite w WHERE w.ev_class=c.oid AND w.ev_type='1'
+    UNION ALL
+    -- Through a view, policies apply to the view owner rather than the login.
+    SELECT 'pg_policy'::regclass, p.oid FROM pg_policy p WHERE p.polrelid=c.oid
+      AND c.relrowsecurity AND (row_security_active(c.oid) OR c.oid IN (SELECT oid FROM viewed))
+    UNION ALL
+    SELECT 'pg_class'::regclass, i.indexrelid FROM pg_index i WHERE i.indrelid=c.oid
+    UNION ALL
+    SELECT 'pg_constraint'::regclass, k.oid FROM pg_constraint k WHERE k.conrelid=c.oid
+  ) o(classid, objid)
+  JOIN pg_depend d ON d.classid=o.classid AND d.objid=o.objid
+), unchecked AS (
+  -- PostgreSQL records no dependency on pinned built-ins, so these are all added
+  -- routines and operators, whose code no check can vouch for.
+  SELECT p.oid, format('%I.%I', n.nspname, p.proname) AS qualified
+  FROM code d LEFT JOIN pg_operator o ON d.refclassid='pg_operator'::regclass AND o.oid=d.refobjid
+  JOIN pg_proc p ON p.oid=CASE WHEN d.refclassid='pg_proc'::regclass THEN d.refobjid
+    ELSE o.oprcode::oid END
+  JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE p.oid>=16384 OR p.pronamespace<>'pg_catalog'::regnamespace OR EXISTS (
+    SELECT FROM pg_depend e WHERE e.classid='pg_proc'::regclass AND e.objid=p.oid AND e.deptype='e')
+  UNION ALL
+  SELECT o.oid, NULL FROM code d JOIN pg_operator o
+    ON d.refclassid='pg_operator'::regclass AND o.oid=d.refobjid
+  WHERE o.oid>=16384 OR o.oprnamespace<>'pg_catalog'::regnamespace
 )
 SELECT json_build_object(
+  'code', coalesce((SELECT json_build_object('routine', (SELECT qualified FROM unchecked
+      WHERE qualified IS NOT NULL ORDER BY oid LIMIT 1))
+    WHERE EXISTS (SELECT FROM unchecked)), 'false'::json),
   'unresolved', EXISTS (SELECT FROM sources WHERE oid IS NULL)
     -- Some system views have no recorded dependencies on pinned objects.
     OR EXISTS (SELECT FROM touched t JOIN pg_class c ON c.oid=t.oid WHERE c.relkind='v'

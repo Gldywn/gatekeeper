@@ -230,7 +230,8 @@ pnpm --filter @gatekeeper/executor test
 - `src/conformance.ts` is the suite, run against the reference executor by
   `src/pg.conformance.test.ts`. It needs a PostgreSQL seeded with the current
   SQL files under `test-db/postgres/`, including `02-permissions.sql` for the native view
-  and partition checks. It reports as skipped unless `GATEKEEPER_TEST_PG_PORT` is
+  and partition checks and `03-code.sql` for code behind views, policies, indexes and
+  constraints. It reports as skipped unless `GATEKEEPER_TEST_PG_PORT` is
   set (host `127.0.0.1`, `gatekeeper_test` as database, user and password). With the test
   databases of [Development](DEVELOPMENT.md) up: `GATEKEEPER_TEST_PG_PORT=54329 pnpm --filter
   @gatekeeper/executor test`. A test volume created before the latest seed change needs a

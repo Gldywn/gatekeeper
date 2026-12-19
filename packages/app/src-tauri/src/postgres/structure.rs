@@ -76,7 +76,9 @@ pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, 
     check(client, include_str!("routines.sql"), json!({"refs":refs}))
 }
 
-pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, ()> {
+/// Returns the permission check and the code the read reaches without naming it
+/// (`false` when every such routine is a parallel-safe built-in).
+pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, Value), ()> {
     let plan = &input["plan"];
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
         return Err(());
@@ -86,7 +88,8 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
         concat!(include_str!("readable.sql"), include_str!("references.sql")),
         plan.clone(),
     )?;
-    evaluate_permissions(&resolved, plan, &input["marks"])
+    let check = evaluate_permissions(&resolved, plan, &input["marks"])?;
+    Ok((check, resolved["code"].clone()))
 }
 
 fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result<Value, ()> {

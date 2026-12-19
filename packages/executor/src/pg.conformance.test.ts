@@ -323,6 +323,53 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await executor.close();
     }
   });
+  it("holds code that views, policies, indexes and constraints run before dispatch", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions, postgresRoutines } = await import(
+      "../../server/app-only/postgres-input.ts"
+    );
+    expect(await loadPgParser()).toBe(true);
+    const owner = native(target);
+    const reader = native(target, undefined, "permission_view_reader");
+    const auto = (sql: string, runner = owner) => {
+      const request = {
+        attemptId: crypto.randomUUID(),
+        access: "read" as const,
+        sql,
+        deadline: Date.now() + 10000,
+        timeoutMs: 5000,
+        maxRows: 10,
+        maxBytes: 1000,
+        routineCheck: postgresRoutines(sql),
+        permissionCheck: { plan: postgresPermissions(sql), marks: [] },
+      };
+      return runner.run(request);
+    };
+    const held = { ok: false, dispatched: false, kind: "routines" };
+    const added = (name: string) => ({
+      ...held,
+      finding: `code_fixtures.${name} isn’t built into PostgreSQL. Review required.`,
+    });
+    try {
+      expect(await auto("SELECT id FROM code_fixtures.plain")).toMatchObject({ ok: true });
+      expect(await auto("SELECT id FROM code_fixtures.computed")).toMatchObject(added("tenant"));
+      // Documented limit: PostgreSQL records no dependency on a pinned built-in such as random().
+      expect(await auto("SELECT id FROM code_fixtures.sampled")).toMatchObject({ ok: true });
+      // Row security applies to the reader, not to the owner.
+      expect(await auto("SELECT id FROM code_fixtures.notes")).toMatchObject({ ok: true });
+      const policy = await auto("SELECT id FROM code_fixtures.notes", reader);
+      expect(policy).toMatchObject(added("tenant"));
+      // A routine hold, not a permission hit: Remember mode counts nothing.
+      expect(policy).not.toHaveProperty("permissions");
+      // Through a view, the check cannot tell whose policies apply and holds.
+      expect(await auto("SELECT id FROM code_fixtures.note_ids")).toMatchObject(added("tenant"));
+      expect(await auto("SELECT id FROM code_fixtures.indexed")).toMatchObject(added("always"));
+      expect(await auto("SELECT id FROM code_fixtures.checked")).toMatchObject(added("always"));
+    } finally {
+      await owner.close();
+      await reader.close();
+    }
+  });
 }
 
 // Auto mode holds built-ins that PostgreSQL does not mark parallel safe. A server version

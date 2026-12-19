@@ -55,6 +55,19 @@ Concurrent catalog changes between the lookup and dispatch remain possible.
 These parallel markings were verified on PostgreSQL 16. A test fails if a
 server marks one of those query or relation built-ins parallel safe.
 
+The driver also checks code that the read can run without naming it. It
+follows the same relations as Permissions: views and their dependencies,
+partitions and inheritance. It reads the recorded dependencies of view
+definitions, of row security policies that apply to the login, and of index
+expressions, index predicates and constraints. Planning a plain read can
+evaluate an index predicate. A function or operator added after the database was
+created, by a person or an extension, requires review. This includes a
+harmless helper. The card names the function, which may not appear in the
+SQL. Through a view, policies apply to the view owner, so every policy of a
+table the view reads counts. PostgreSQL records no dependency on most built-in
+functions. A view or policy that calls one, such as `query_to_xml` with its
+own query text, is not held.
+
 Before dispatch the app checks the original SQL, lease, grant, destination
 revision, model and policy again. Both approval paths use the same execution
 controls below. The database receives the original SQL once. PostgreSQL reports a refused
@@ -204,11 +217,11 @@ or run a program even in a read-only transaction. Reading a
 [foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
 can run external code or contact another server.
 
-A view or a row security policy can call a function absent from the submitted
-SQL. The catalog check verifies only direct calls. Auto mode can therefore
-run a read through a view or policy without seeing what these calls do.
-Always ask and the two data marks cannot guarantee a pause for data such a
-call reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
+A view, a row security policy, an index or a constraint can call a function
+absent from the submitted SQL. Auto mode holds the read when such code calls
+a function added after the database was created. It cannot see a built-in
+called this way. Always ask and the two data marks cannot guarantee a pause
+for data that such a built-in reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
 interpret arguments as queries or relation names. Auto mode holds them for
 review because none is parallel safe. Some parallel-safe built-ins read
 outside tables, such as `pg_read_file`
