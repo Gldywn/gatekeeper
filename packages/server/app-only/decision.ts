@@ -26,6 +26,7 @@ export type DecisionModel = InputBudget<Input> & {
     signal: AbortSignal,
   ) => Promise<{
     model: string;
+    reportedModel?: string | null;
     policy: string;
     answers: Record<string, number>;
   }>;
@@ -43,21 +44,31 @@ export type Adapter = {
   downloadBytes: number | null;
   state: "available" | "download" | "unavailable";
   defaults: Scores;
-  connect: (key: string) => DecisionModel & { check: (signal: AbortSignal) => Promise<boolean> };
+  connect: (key: string) => DecisionModel & { check?: (signal: AbortSignal) => Promise<boolean> };
 };
 
-export function planInputs(model: DecisionModel, sql: ModelSql): Input[] | null {
+export async function planInputs(
+  model: DecisionModel,
+  sql: ModelSql,
+  signal = AbortSignal.timeout(12_000),
+): Promise<Input[] | null> {
   const singles = concerns.map((id) => ({ sql, policy, ids: [id] }));
-  const requests = model.batch ? [{ sql, policy, ids: concerns }] : singles;
-  return fits({ maxInput: model.maxQuestion, measure: model.measure }, singles) &&
-    fits(model, requests)
-    ? requests
-    : null;
+  const maxInput = model.batch ? model.maxQuestion : Math.min(model.maxQuestion, model.maxInput);
+  if (!(await fits({ maxInput, measure: model.measure }, singles, signal))) return null;
+  if (!model.batch) return singles;
+  const batch = [{ sql, policy, ids: concerns }];
+  return (await fits(model, batch, signal)) ? batch : null;
 }
 
 export type Evaluation =
   | { status: "unavailable"; reason: "input" | "size" | "cancelled" | "provider" }
-  | { status: "complete"; model: string; policy: string; scores: Scores };
+  | {
+      status: "complete";
+      model: string;
+      reportedModel?: string | null;
+      policy: string;
+      scores: Scores;
+    };
 
 export function selectModel<T extends Pick<DecisionModel, "id">>(
   available: readonly T[],
@@ -111,14 +122,15 @@ export async function evaluate(
   const timer = setTimeout(() => timeout.abort(), remaining);
   const expired = () => cancel.aborted || Date.now() >= deadline || performance.now() >= until;
   try {
-    const inputs = planInputs(model, sql);
-    if (!inputs) return { status: "unavailable", reason: "size" };
-
     const aborted = new Promise<never>((_, reject) => {
       cancel.addEventListener("abort", () => reject(Error()), { once: true });
     });
+    const inputs = await Promise.race([planInputs(model, sql, cancel), aborted]);
+    if (expired()) throw Error();
+    if (!inputs) return { status: "unavailable", reason: "size" };
     const scores = {} as Scores;
     let returned = "";
+    let reportedModel: string | null | undefined;
     for (const input of inputs) {
       if (expired()) throw Error();
       const reply = await Promise.race([model.predict(input, cancel), aborted]);
@@ -130,9 +142,10 @@ export async function evaluate(
       )
         throw Error();
       returned = reply.model;
+      reportedModel = reply.reportedModel;
       for (const id of input.ids) scores[id] = reply.answers[id];
     }
-    return { status: "complete", model: returned, policy, scores };
+    return { status: "complete", model: returned, reportedModel, policy, scores };
   } catch (error) {
     return {
       status: "unavailable",

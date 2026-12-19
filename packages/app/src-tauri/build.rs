@@ -23,6 +23,7 @@ fn main() {
             "desktop.h",
             "editor.h",
             "archive.swift",
+            "laya.swift",
         ] {
             println!("cargo:rerun-if-changed={path}");
         }
@@ -59,8 +60,10 @@ fn main() {
                     "swiftc",
                     "-parse-as-library",
                     "-O",
+                    "-whole-module-optimization",
                     "-emit-object",
                     "archive.swift",
+                    "laya.swift",
                     "-o"
                 ])
                 .arg(&archive)
@@ -110,6 +113,7 @@ fn main() {
         println!("cargo:rustc-link-lib=z");
         println!("cargo:rustc-link-lib=static=peer");
         println!("cargo:rustc-link-lib=framework=Security");
+        println!("cargo:rustc-link-lib=framework=CoreML");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=UserNotifications");

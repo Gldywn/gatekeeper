@@ -79,8 +79,11 @@ impl Process {
         owner: Owner,
         profiles: &Profiles,
         busy: &mut bool,
+        laya: Arc<crate::laya::Installation>,
     ) -> Result<Self, ()> {
         let (control, side) = UnixStream::pair().map_err(|_| ())?;
+        // A separate inherited socket lets Core ML run without blocking lease renewal.
+        let (native, local) = UnixStream::pair().map_err(|_| ())?;
         control
             .set_read_timeout(Some(Duration::from_secs(5)))
             .map_err(|_| ())?;
@@ -92,11 +95,11 @@ impl Process {
             .current_dir(root)
             .env_clear()
             .env("HOME", root)
-            .stdin(Stdio::null())
+            .stdin(Stdio::from(std::os::fd::OwnedFd::from(local)))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let fd = side.as_raw_fd();
-        // Only this channel survives exec. The inherited end is CLOEXEC even if already fd 3.
+        // The inherited end is CLOEXEC even if already fd 3.
         unsafe {
             cmd.pre_exec(move || {
                 if libc::dup2(fd, 3) < 0 || libc::fcntl(3, libc::F_SETFD, 0) < 0 {
@@ -107,6 +110,10 @@ impl Process {
         }
         let child = cmd.spawn().map_err(|_| ())?;
         drop(side);
+        let directory = root.to_owned();
+        std::thread::spawn(move || {
+            let _ = laya.serve(&directory, BufReader::new(&native), &native);
+        });
         let mut service = Self {
             child,
             control: BufReader::new(control),
