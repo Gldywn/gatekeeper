@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { dbCylinderIcon } from "../../plugin/src/icons";
-import mysql from "./assets/mysql.png";
+import mysql from "./assets/mysql.svg";
 import postgresql from "./assets/postgresql.svg";
 import sqlite from "./assets/sqlite.svg";
 import { connection } from "./connection";

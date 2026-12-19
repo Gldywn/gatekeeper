@@ -12,7 +12,8 @@ No individual approval or endorsement is implied.
 
 ## MySQL
 
-[mysql.png](mysql.png) is the [original MySQL logo](https://www.mysql.com/common/logos/logo-mysql-170x115.png) with metadata removed.
+[mysql.svg](mysql.svg) contains the dolphin and eye paths from the [original MySQL EPS](https://www.mysql.com/common/logos/logo-mysql.eps), without the lettering or background.
+The screen colors match the [official PNG](https://www.mysql.com/common/logos/logo-mysql-170x115.png).
 The [MySQL logo policy](https://www.mysql.com/about/legal/logos.html) reserves this logo for MySQL representatives and companies with written permission from Oracle.
 
 ## SQLite
