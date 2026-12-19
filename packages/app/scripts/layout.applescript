@@ -1,6 +1,6 @@
 on run argv
     if item 1 of argv is "preflight" then
-        tell application "Finder" to get version
+        tell application "Finder" to count windows
         return
     end if
     set mountPath to item 1 of argv
