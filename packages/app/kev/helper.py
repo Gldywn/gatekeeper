@@ -15,19 +15,25 @@ import sys
 importers = {}
 
 
-def record(event, args):
-    if event != "import" or args[0] in sys.modules or args[0] in importers:
-        return
-    chain, frame = [], sys._getframe(1)
-    while frame:
-        name = frame.f_globals.get("__name__")
-        if name and name not in chain and not name.startswith(("importlib", "_frozen_importlib")):
-            chain.append(name)
-        frame = frame.f_back
-    importers[args[0]] = chain
+class Recorder:
+    """First meta path finder: sees every search, importlib.import_module included, and finds
+    nothing itself."""
+
+    @staticmethod
+    def find_spec(fullname, path=None, target=None):
+        if fullname in importers:
+            return None
+        chain, frame = [], sys._getframe(1)
+        while frame:
+            name = frame.f_globals.get("__name__")
+            if name and name not in chain and not name.startswith(("importlib", "_frozen_")):
+                chain.append(name)
+            frame = frame.f_back
+        importers[fullname] = chain
+        return None
 
 
-sys.addaudithook(record)
+sys.meta_path.insert(0, Recorder)
 
 
 def main():
