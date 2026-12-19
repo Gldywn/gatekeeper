@@ -219,7 +219,14 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
     assert!(host.model_command(&activate).is_err());
     activate["revision"] = replaced["selected"]["revision"].clone();
     let question = b"{\"id\":1,\"instructions\":\"\",\"state\":\"\",\"score\":false}\n";
-    for native_only in [false, true] {
+    enum Restore {
+        AfterTick,
+        BeforeTick,
+        BeforeQuit,
+        AfterQuit,
+    }
+    use Restore::*;
+    for restore in [AfterTick, BeforeTick, BeforeQuit, AfterQuit] {
         let active = host.model_command(&activate).unwrap();
         let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
         host.armed.insert(
@@ -232,17 +239,32 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
         );
         assert!(host.laya.intact());
         fs::rename(&folder, &partial).unwrap();
-        if native_only {
+        if matches!(restore, AfterTick) {
+            host.tick().unwrap();
+        } else {
             host.laya
                 .serve(&root, &question[..], std::io::sink())
                 .unwrap();
+        }
+        if !matches!(restore, AfterQuit) {
+            fs::rename(&partial, &folder).unwrap();
+        }
+        if matches!(restore, BeforeQuit | AfterQuit) {
+            drop(host);
+            if matches!(restore, AfterQuit) {
+                fs::rename(&partial, &folder).unwrap();
+            }
+            host = start(&root);
         } else {
             host.tick().unwrap();
         }
-        fs::rename(&partial, &folder).unwrap();
-        host.tick().unwrap();
         assert!(host.armed.is_empty());
         assert!(host.profiles.registry().selection.is_none());
+        assert!(
+            host.model_command(&json!({"action":"saveModel","activate":true,
+            "model":ID,"policy":catalog["policy"],"revision":model}))
+                .is_err()
+        );
         activate["revision"] = host.model_command(&list).unwrap()["selected"]["revision"].clone();
     }
     host.model_command(&activate).unwrap();

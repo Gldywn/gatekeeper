@@ -395,6 +395,9 @@ impl Host {
         self.probes.close();
         self.service.take();
         self.access.shutdown();
+        // The worker can report lost files after the last supervision tick.
+        // Persist the invalidation while this host still owns the vault.
+        let _ = self.check_installation();
         let _ = stale(&self.sockets.join("access.sock"));
         let _ = stale(&self.sockets.join("relay.sock"));
         let _ = fs::remove_dir(&self.sockets);
