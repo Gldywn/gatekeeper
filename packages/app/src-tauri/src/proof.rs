@@ -149,10 +149,10 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
         if body == &serde_json::json!({"action":"captureRead"}) {
-            return Ok(if env::var_os("GATEKEEPER_TEST_MODEL").is_some() {
-                "model"
-            } else {
-                "accept"
+            return Ok(match env::var("GATEKEEPER_TEST_MODEL").as_deref() {
+                Ok("laya") => "laya",
+                Ok(_) => "model",
+                Err(_) => "accept",
             }
             .into());
         }
@@ -231,7 +231,11 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
                 .to_logical::<f64>(scale),
             content.to_logical::<f64>(scale)
         );
-        if content != window.state::<Run>().requested.to_physical::<u32>(scale) {
+        let expected = window.state::<Run>().requested.to_physical::<u32>(scale);
+        // The title bar can add one logical point to the measured content height.
+        if content.width != expected.width
+            || content.height.abs_diff(expected.height) as f64 > scale
+        {
             return Err(());
         }
         "02"

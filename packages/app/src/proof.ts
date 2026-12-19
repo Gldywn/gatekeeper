@@ -198,7 +198,9 @@ async function proveRead(mode: unknown) {
       if ((await press("launches")) !== "6") throw Error();
       return await invoke("captureSample", "finish");
     }
-    if (mode === "life" || mode === "desktop" || mode === "accept" || mode === "model") {
+    const local = mode === "laya";
+    const model = local || mode === "model";
+    if (mode === "life" || mode === "desktop" || mode === "accept" || model) {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -214,7 +216,7 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
-      if (mode === "accept" || mode === "model") {
+      if (mode === "accept" || model) {
         check = "acceptance";
         const run = async (stage: string) => {
           const value = (await window.__TAURI__.core.invoke("shell", {
@@ -234,30 +236,39 @@ async function proveRead(mode: unknown) {
           if (button?.offsetWidth) button.click();
           await sleep(220);
         };
-        if (mode === "model") {
+        if (model) {
           check = "settings";
+          if (local) await snap("02", ".cell");
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          await click(".library [data-open]");
-          const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
-          secret.value = crypto.randomUUID();
-          secret.dispatchEvent(new Event("input"));
-          await click(".flow .test:enabled");
-          await wait('.model [role="status"]:not(:empty)');
-          await checkAgent('.model [role="status"]', "Connected");
-          await click(".model .test:enabled");
+          const entry = local ? '[data-open="laya-multilingual"]' : ".library [data-open]";
+          await click(entry);
+          if (local) {
+            await wait(".model .remove");
+            if (document.querySelector('.model input[type="password"]')) throw Error();
+          } else {
+            const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
+            secret.value = crypto.randomUUID();
+            secret.dispatchEvent(new Event("input"));
+            await click(".flow .test:enabled");
+            await wait('.model [role="status"]:not(:empty)');
+            await checkAgent('.model [role="status"]', "Connected");
+            await click(".model .test:enabled");
+          }
           await click(".model .use:enabled");
           await wait(".model .using");
           const disclosure = (await wait(".model .privacy")).textContent;
-          await click(".model .edit");
-          const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
-          for (const input of inputs) {
-            input.value = "50";
-            input.dispatchEvent(new Event("input"));
+          if (!local) {
+            await click(".model .edit");
+            const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
+            for (const input of inputs) {
+              input.value = "50";
+              input.dispatchEvent(new Event("input"));
+            }
+            await click(".cutoffs .save:enabled");
+            await click(agree);
+            await wait(".model .edit");
           }
-          await click(".cutoffs .save:enabled");
-          await click(agree);
-          await wait(".model .edit");
           await click(".model .close");
           await click(".gear:not([data-control])");
           await snap("25", '[data-setting="automatic"]:enabled');
@@ -283,22 +294,37 @@ async function proveRead(mode: unknown) {
           await wait(".cell .auto");
           await click(".preferences [data-close]");
           check = "acceptance";
-          const [read, held] = await run("auto");
+          const reads = await run("auto");
+          const read = reads[0];
+          if (local) {
+            await click(`#listQueue .pend${row(read)}`);
+            const card = `[data-card="${CSS.escape(read)}"]`;
+            await snap("Check", `${card} .cs-auto:not(.fn) .finding`);
+            await checkAgent(`${card} .cs-auto:not(.fn) .source`, "Laya");
+            await click(`${card} [data-approve]:enabled`);
+          }
           await wait(`#listQueue .done${row(read)}`);
+          const held = (local ? await run("second") : reads)[1];
           await click(`#listQueue .pend${row(held)}`);
-          await snap("24", ".cs-auto:not(:empty)");
+          await snap("24", ".cs-auto:not(.fn) .finding");
           await run("delivered");
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          await click(".library [data-open]");
-          await snap("Model", ".model .replace");
+          await click(entry);
+          await snap("Model", local ? ".model .remove" : ".model .replace");
           if (document.querySelector<HTMLElement>('.flow [role="alert"]')?.offsetHeight)
             throw Error();
-          await click(".model .edit");
-          await click(".model .reset");
-          await click(".cutoffs .save:enabled");
-          await click(agree);
-          await wait(".model .edit");
+          if (local) {
+            await click(".model .remove");
+            await click(agree);
+            await wait(".model .download");
+          } else {
+            await click(".model .edit");
+            await click(".model .reset");
+            await click(".cutoffs .save:enabled");
+            await click(agree);
+            await wait(".model .edit");
+          }
           await click(".model .close");
           await wait(".cell");
           if (((await invoke("accesses")) as { automatic: string[] }).automatic.length)
@@ -651,7 +677,7 @@ export async function prove() {
   const wide = innerWidth === 1900 && innerHeight === 960;
   if (
     !wide &&
-    ((innerHeight > 760 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
+    ((innerHeight > 761 && innerHeight !== 800) || innerWidth < 440 || innerWidth > 1200)
   )
     throw Error("geometry");
   if (

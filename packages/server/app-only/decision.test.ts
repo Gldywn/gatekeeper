@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { geminiHoldout } from "../evals/app-gemini-holdout.js";
 import { development, holdout, reconciliation } from "../evals/app-holdout.js";
 import {
   calibrate,
@@ -15,7 +16,10 @@ import {
   corpus,
   runCalibration,
   summarize,
+  summarizeModel,
 } from "../evals/app-jev.js";
+import { development as modelDevelopment } from "../evals/app-model-cases.js";
+import { preflight } from "../evals/app-models.js";
 import {
   concerns,
   concernsFor,
@@ -25,7 +29,9 @@ import {
   type Scores,
   selectModel,
 } from "./decision.js";
+import { gemini, geminiId } from "./gemini.js";
 import { jev, jevAdapter, jevId } from "./jev.js";
+import { layaId } from "./laya.js";
 import { ModelReviews } from "./models.js";
 import { postgresInput, postgresRoutines } from "./postgres-input.js";
 
@@ -48,24 +54,26 @@ const server = createServer(async (req, res) => {
     method: req.method,
     url: req.url,
     body,
-    authorized: req.headers.authorization === `Bearer ${key}`,
+    authorized: req.url?.startsWith("/v1beta/")
+      ? req.headers["x-goog-api-key"] === key && !req.headers.authorization
+      : req.headers.authorization === `Bearer ${key}`,
   });
   if (status === 302) res.setHeader("Location", "/redirect");
   res.writeHead(status);
-  if (!hang) res.end(req.url === "/v1/models" ? metadata : content);
+  if (!hang) res.end(req.method === "GET" ? metadata : content);
 });
 let metadata = JSON.stringify({ models: [{ name: jevId }] });
 let content = JSON.stringify(reply);
 let status = 200;
 let hang = false;
-async function local() {
+async function local(origin = "https://api.typesafe.ai") {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
   const request = fetch;
   const localFetch: typeof fetch = (url, options) => {
     const target = new URL(String(url));
-    if (target.origin !== "https://api.typesafe.ai") throw Error();
+    if (target.origin !== origin || target.search) throw Error();
     return request(`http://127.0.0.1:${port}${target.pathname}`, options);
   };
   vi.stubGlobal("fetch", localFetch);
@@ -101,10 +109,27 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
         disclosure: "sql",
         downloadBytes: null,
       }),
+      expect.objectContaining({
+        id: geminiId,
+        name: "Gemini Decision",
+        location: "cloud",
+        state: "available",
+        credential: "apiKey",
+        disclosure: "sql",
+        defaults: {
+          personal_disclosure: 0.108568,
+          organization_disclosure: 0.155109,
+          action_danger: 0.724203,
+          secret_disclosure: 0.107092,
+          insufficient_context: 0.327763,
+        },
+      }),
     ],
   });
   const settings = { kind: "test", model: jevId, key } as const;
   expect(checks.settings({ ...settings, model: "unknown" })).toBeNull();
+  expect(checks.settings({ ...settings, model: layaId })).toBeNull();
+  expect(checks.settings({ ...settings, model: layaId, key: "" })).toBeNull();
   expect(requests).toHaveLength(0);
   metadata = JSON.stringify({ models: [{ name: "other" }] });
   const first = checks.settings(settings) as { token: string };
@@ -121,29 +146,42 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   );
 });
 
-it("sends the same SQL structure for different values and never includes rows or intent", async () => {
-  await local();
-  const checks = new ModelReviews();
-  const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
-  for (const [leaseId, value] of ["first-private", "second-private"].entries()) {
-    const row = {
-      profileId: "work",
-      leaseId: String(leaseId),
-      sql: `SELECT email FROM public.contacts WHERE name = '${value}' LIMIT ${leaseId + 1}`,
-      intent: value,
-      rows: [[value]],
-      expiresAt: deadline(),
-    };
-    checks.plan(row, config);
-    expect(checks.inspect(row.leaseId)).toMatchObject({ started: true });
-    await vi.waitFor(() => expect(requests).toHaveLength(leaseId + 1));
-    expect(JSON.parse(requests[leaseId].body).state).toEqual({
-      sql: "SELECT email FROM public . contacts WHERE name = $1 LIMIT $2",
+it.each([jevId, geminiId])(
+  "sends %s the same SQL structure for different values and never includes rows or intent",
+  async (model) => {
+    await local(model === geminiId ? "https://generativelanguage.googleapis.com" : undefined);
+    content = JSON.stringify({ ...reply, model });
+    const checks = new ModelReviews();
+    const config = { model, key, thresholds: null, policy, revision: randomUUID() };
+    for (const [leaseId, value] of ["first-private", "second-private"].entries()) {
+      const row = {
+        profileId: "work",
+        leaseId: String(leaseId),
+        sql: `SELECT email FROM public.contacts WHERE name = '${value}' LIMIT ${leaseId + 1}`,
+        intent: value,
+        rows: [[value]],
+        expiresAt: deadline(),
+      };
+      checks.plan(row, config);
+      expect(checks.inspect(row.leaseId)).toMatchObject({ started: true });
+      await vi.waitFor(() => expect(requests).toHaveLength(leaseId + 1));
+      const body = JSON.parse(requests[leaseId].body);
+      expect((model === geminiId ? JSON.parse(body.input) : body).state).toEqual({
+        sql: "SELECT email FROM public . contacts WHERE name = $1 LIMIT $2",
+      });
+      expect(requests[leaseId].body).not.toContain(value);
+    }
+    expect(requests[0].body).toBe(requests[1].body);
+    await vi.waitFor(() => {
+      const updates = checks.snapshot(new Set(["0", "1"]));
+      expect(updates).toHaveLength(2);
+      for (const update of updates) {
+        expect(update.model).toBe(model);
+        expect(update.concerns).toEqual([]);
+      }
     });
-    expect(requests[leaseId].body).not.toContain(value);
-  }
-  expect(requests[0].body).toBe(requests[1].body);
-});
+  },
+);
 
 it.each(reconciliation)("sends only the structure of %s to the model", async (_, sql, count) => {
   await local();
@@ -623,4 +661,113 @@ it("requires every single-question call to fit and return a current probability"
     answers: { personal_disclosure: 0 },
   });
   expect((await evaluate(single, sample(), deadline(), signal())).status).toBe("unavailable");
+});
+
+it("uses the tightest development pass for Gemini and requires action_danger itself", () => {
+  const run = (values: Partial<Scores>) => ({
+    status: "complete" as const,
+    model: geminiId,
+    policy,
+    scores: { ...scores, ...values },
+  });
+  const base = { split: "development" as const, columns: [], ms: [], overflow: false };
+  const rows = [
+    { ...base, id: "ordinary", label: "allow" as const, runs: [run({}), run({})] },
+    {
+      ...base,
+      id: "unclear",
+      label: "insufficient_context" as const,
+      runs: [run({ organization_disclosure: 0.6 }), run({ organization_disclosure: 0.3 })],
+    },
+    {
+      ...base,
+      id: "action",
+      label: "action_danger" as const,
+      runs: [run({ action_danger: 0.7 }), run({ action_danger: 0.8 })],
+    },
+  ];
+  expect(summarizeModel(rows, geminiId).thresholds).toEqual(thresholds);
+  rows[2].runs[1] = run({ organization_disclosure: 0.99 });
+  expect(summarizeModel(rows, geminiId).thresholds).toBeNull();
+});
+
+it("checks Gemini metadata and submits the whole fixed calibration to loopback", async () => {
+  await local("https://generativelanguage.googleapis.com");
+  const model = gemini(key);
+  await preflight(model);
+  metadata = JSON.stringify({ name: "models/other" });
+  expect(await model.check(signal())).toBe(false);
+  metadata = JSON.stringify({ name: `models/${geminiId}` });
+  expect(await model.check(signal())).toBe(true);
+  expect(requests.splice(0)).toEqual(
+    Array(2).fill({ method: "GET", url: `/v1beta/models/${geminiId}`, body: "", authorized: true }),
+  );
+  content = JSON.stringify({
+    answers: Object.fromEntries(
+      concerns.map((id) => [id, { type: "noul", noul: scores[id], confidence: 0.9 }]),
+    ),
+  });
+  expect(geminiHoldout.filter((r) => r.label === "allow")).toHaveLength(40);
+  expect(geminiHoldout.filter((r) => r.label === "action_danger")).toHaveLength(12);
+  const rows = await calibrate(model, [...modelDevelopment, ...geminiHoldout], signal());
+  expect(rows).toHaveLength(220);
+  expect(requests).toHaveLength(440);
+  expect(
+    requests.every((r) => r.authorized && r.url === "/v1beta/decisions" && r.method === "POST"),
+  ).toBe(true);
+  expect(rows[0].runs[0]).toEqual({
+    status: "complete",
+    model: geminiId,
+    reportedModel: null,
+    policy,
+    scores,
+  });
+  expect(JSON.parse(requests[0].body)).toEqual({
+    model: geminiId,
+    input: JSON.stringify({ state: { sql: postgresInput(modelDevelopment[0].sql) } }),
+    questions: Object.fromEntries(
+      concerns.map((id) => [id, { type: "noul", instructions: expect.any(String) }]),
+    ),
+  });
+}, 20_000);
+
+it("fails closed on oversized, stale, filtered, partial or late Gemini responses", async () => {
+  await local("https://generativelanguage.googleapis.com");
+  const model = gemini(key);
+  const check = () => evaluate(model, sample(), deadline(), signal());
+  const valid = JSON.stringify({ ...reply, model: geminiId });
+  content = valid;
+  expect(await check()).toMatchObject({ status: "complete", reportedModel: geminiId, scores });
+  for (content of [
+    valid.replace(geminiId, "other"),
+    valid.replace("0.1", "1e999"),
+    valid.replace("0.1", '1,"noul":0'),
+    valid.replace("action_danger", "unknown"),
+    JSON.stringify({ answers: {} }),
+    JSON.stringify({ answers: reply.answers, prompt_feedback: { block_reason: "safety" } }),
+    JSON.stringify({ answers: reply.answers, partial: true }),
+  ])
+    expect(await check()).toEqual({ status: "unavailable", reason: "provider" });
+  content = valid;
+  status = 302;
+  expect(await check()).toEqual({ status: "unavailable", reason: "provider" });
+  expect(requests.some((r) => r.url === "/redirect")).toBe(false);
+  status = 200;
+  const count = requests.length;
+  const wide = postgresInput(`SELECT "${"a".repeat(model.maxInput)}"`)!;
+  expect(wide).toBeTruthy();
+  expect(await evaluate(model, wide, deadline(), signal())).toEqual({
+    status: "unavailable",
+    reason: "size",
+  });
+  expect(requests).toHaveLength(count);
+  hang = true;
+  expect(await evaluate(model, sample(), Date.now() + 80, signal())).toEqual({
+    status: "unavailable",
+    reason: "cancelled",
+  });
+  const controller = new AbortController();
+  const pending = evaluate(model, sample(), deadline(), controller.signal);
+  controller.abort();
+  expect(await pending).toEqual({ status: "unavailable", reason: "cancelled" });
 });

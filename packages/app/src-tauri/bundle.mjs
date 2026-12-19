@@ -12,52 +12,56 @@ const sqlite = realpathSync(require.resolve("better-sqlite3"));
 const pkg = readFileSync(resolve(server, "package.json"), "utf8");
 const { version } = JSON.parse(pkg);
 
-await build({
-  logLevel: "silent",
-  configFile: false,
-  publicDir: false,
-  define: {
-    __PG_WASM__: JSON.stringify(
-      readFileSync(plugin.resolve("libpg-query/wasm/libpg-query.wasm"), "base64"),
-    ),
-  },
-  resolve: { alias: { "libpg-query": plugin.resolve("libpg-query/wasm/index.js") } },
-  ssr: { noExternal: true },
-  plugins: [
-    {
-      name: "app-service-build",
-      transform(source, id) {
-        if (id !== resolve(server, "src/version.ts")) return;
-        return source
-          .replace(
-            'readFileSync(new URL("../package.json", import.meta.url), "utf8")',
-            JSON.stringify(pkg),
-          )
-          .replace(
-            'readOrNull(new URL("./build.json", import.meta.url))',
-            JSON.stringify(JSON.stringify({ version, dev: {} })),
-          );
+const bundle = (proof) =>
+  build({
+    logLevel: "silent",
+    configFile: false,
+    publicDir: false,
+    define: {
+      __MODEL_PROOF__: JSON.stringify(proof),
+      __PG_WASM__: JSON.stringify(
+        readFileSync(plugin.resolve("libpg-query/wasm/libpg-query.wasm"), "base64"),
+      ),
+    },
+    resolve: { alias: { "libpg-query": plugin.resolve("libpg-query/wasm/index.js") } },
+    ssr: { noExternal: true },
+    plugins: [
+      {
+        name: "app-service-build",
+        transform(source, id) {
+          if (id !== resolve(server, "src/version.ts")) return;
+          return source
+            .replace(
+              'readFileSync(new URL("../package.json", import.meta.url), "utf8")',
+              JSON.stringify(pkg),
+            )
+            .replace(
+              'readOrNull(new URL("./build.json", import.meta.url))',
+              JSON.stringify(JSON.stringify({ version, dev: {} })),
+            );
+        },
+      },
+    ],
+    build: {
+      ssr: resolve(server, "app-only/child.ts"),
+      target: "node24",
+      outDir: "target/native",
+      emptyOutDir: false,
+      rollupOptions: {
+        external: ["better-sqlite3"],
+        output: {
+          // The CommonJS loader bundled by libpg-query resolves __dirname even
+          // when it receives precompiled WASM. The service runs as ESM on Node 24.
+          intro: "const __dirname = import.meta.dirname;",
+          entryFileNames: proof ? "test-service.mjs" : "service.mjs",
+          inlineDynamicImports: true,
+          paths: { "better-sqlite3": pathToFileURL(sqlite).href },
+        },
       },
     },
-  ],
-  build: {
-    ssr: resolve(server, "app-only/child.ts"),
-    target: "node24",
-    outDir: "target/native",
-    emptyOutDir: false,
-    rollupOptions: {
-      external: ["better-sqlite3"],
-      output: {
-        // The CommonJS loader bundled by libpg-query resolves __dirname even
-        // when it receives precompiled WASM. The service runs as ESM on Node 24.
-        intro: "const __dirname = import.meta.dirname;",
-        entryFileNames: "service.mjs",
-        inlineDynamicImports: true,
-        paths: { "better-sqlite3": pathToFileURL(sqlite).href },
-      },
-    },
-  },
-});
+  });
+await bundle(false);
+await bundle(true);
 for (const name of ["codex", "claude-code", "opencode"]) {
   const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
   writeFileSync(
