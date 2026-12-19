@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Proposal } from "../../server/app-only/marks";
 import { firstConnection, missing, permissionPrompt, switchSchemaAccess } from "./ask";
-import { batch } from "./permissions";
+import { batch, quoted } from "./permissions";
 import type { Directory, Profile } from "./profile";
 import { connectAgent, instructions, setupIntro } from "./setup";
 
@@ -114,7 +114,7 @@ it("titles an agent proposal with its short name and quotes its reason verbatim"
   expect(html).toContain("<b>Codex CLI</b>");
   expect(html).not.toContain("Your agent Codex CLI");
   expect(html).toContain(
-    "<figcaption>Your agent says</figcaption><blockquote><p>Contact details found.\n\nAsk before reading &lt;cost&gt; &amp; `id`.</p></blockquote>",
+    "<figcaption>Your agent says</figcaption><blockquote><p>Contact details found.\n\nAsk before reading &lt;cost&gt; &amp; <code>id</code>.</p></blockquote>",
   );
   expect(html).not.toContain("“");
 });
@@ -161,4 +161,16 @@ it("quotes a setup target that holds a hidden letter", () => {
     "Sales West",
   );
   expect(plain).toBe("Run SELECT 1 through Gatekeeper on Sales West.");
+});
+
+it("shows code spans in the agent's reason as code without letting the agent write markup", () => {
+  expect(quoted("I recommend asking before agents read `cost`.")).toBe(
+    "I recommend asking before agents read <code>cost</code>.",
+  );
+  expect(quoted("Mark `<b>x</b>` & `a`b")).toBe(
+    "Mark <code>&lt;b&gt;x&lt;/b&gt;</code> &amp; <code>a</code>b",
+  );
+  // An unpaired or multi-line backtick stays as written.
+  expect(quoted("one ` tick\nand `two\nlines`")).toBe("one ` tick\nand `two\nlines`");
+  expect(quoted("`")).toBe("`");
 });
