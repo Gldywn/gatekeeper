@@ -7,6 +7,7 @@ import {
   closeSync,
   copyFileSync,
   cpSync,
+  existsSync,
   lstatSync,
   lutimesSync,
   mkdirSync,
@@ -24,6 +25,8 @@ import { BUILD, INPUTS, inputs, KEV, matches, ROOT } from "./inputs.mjs";
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const WORK = join(BUILD, "work");
 const OUT = join(BUILD, "out");
+// Private copies of the inputs: the build verifies and reads only these.
+const STAGE = join(WORK, "inputs");
 const APP = join(OUT, "GatekeeperKev.app");
 const CONTENTS = join(APP, "Contents");
 const RESOURCES = join(CONTENTS, "Resources");
@@ -50,7 +53,8 @@ const run = (file, args, options = {}) =>
   execFileSync(file, args, {
     encoding: "utf8",
     maxBuffer: 1 << 28,
-    env: { ...process.env, TMPDIR: join(WORK, "tmp") },
+    // Compiler, linker and Xcode settings in the caller's environment would change the output.
+    env: { PATH: "/usr/bin:/bin", HOME: join(WORK, "home"), TMPDIR: join(WORK, "tmp") },
     ...options,
   });
 
@@ -87,7 +91,10 @@ function verifyInputs() {
   });
   return Promise.all(
     list.map(async (i) => {
-      if (!(await matches(join(INPUTS, i.file), i)))
+      const copy = join(STAGE, i.file);
+      mkdirSync(dirname(copy), { recursive: true });
+      if (existsSync(join(INPUTS, i.file))) copyFileSync(join(INPUTS, i.file), copy);
+      if (!(await matches(copy, i)))
         throw Error(`${i.file} is missing or does not match its digest; run kev:prepare`);
       return i;
     }),
@@ -100,12 +107,12 @@ function install(list) {
   const wheels = join(WORK, "wheels");
   for (const dir of [python, uv, wheels, join(WORK, "home"), join(WORK, "tmp")])
     mkdirSync(dir, { recursive: true });
-  run("/usr/bin/tar", ["-xzf", join(INPUTS, list[0].file), "-C", python]);
-  run("/usr/bin/tar", ["-xzf", join(INPUTS, list[1].file), "-C", uv, "--strip-components", "1"]);
+  run("/usr/bin/tar", ["-xzf", join(STAGE, list[0].file), "-C", python]);
+  run("/usr/bin/tar", ["-xzf", join(STAGE, list[1].file), "-C", uv, "--strip-components", "1"]);
   const requirements = [];
   for (const w of manifest.wheels) {
     const input = list.find((i) => i.url === w.url);
-    copyFileSync(join(INPUTS, input.file), join(wheels, input.file.slice("wheels/".length)));
+    copyFileSync(join(STAGE, input.file), join(wheels, input.file.slice("wheels/".length)));
     requirements.push(`${w.name}==${w.version} --hash=sha256:${w.sha256}`);
   }
   writeFileSync(join(WORK, "requirements.txt"), `${requirements.join("\n")}\n`);
@@ -159,17 +166,13 @@ function assemble(python) {
   cpSync(join(WORK, "site"), SITE, { recursive: true, verbatimSymlinks: true });
   for (const rel of SITE_DROP) rmSync(join(SITE, rel), { recursive: true, force: true });
   // uv's own cache record holds the install time; nothing reads it outside uv.
-  for (const name of readdirSync(SITE).filter((n) => n.endsWith(".dist-info"))) {
+  for (const name of readdirSync(SITE).filter((n) => n.endsWith(".dist-info")))
     rmSync(join(SITE, name, "uv_cache.json"), { force: true });
-    const record = join(SITE, name, "RECORD");
-    const lines = readFileSync(record, "utf8").split("\n");
-    writeFileSync(record, lines.filter((l) => !l.startsWith(`${name}/uv_cache.json,`)).join("\n"));
-  }
   for (const f of manifest.kev.files) {
     const dest =
       f.path === "LICENSE" ? join(RESOURCES, "licenses/kev/LICENSE") : join(SITE, f.path);
     mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(join(INPUTS, "kev", f.path), dest);
+    copyFileSync(join(STAGE, "kev", f.path), dest);
   }
   copyFileSync(join(KEV, "helper.py"), join(RESOURCES, "gatekeeper_kev.py"));
 
@@ -186,6 +189,15 @@ function assemble(python) {
     for (const r of absolute) run("/usr/bin/install_name_tool", ["-delete_rpath", r, path]);
     if (absolute.size) run("/usr/bin/codesign", ["--force", "--sign", "-", path]);
   });
+  // Rows for removed files would keep their digests in the bundle, and a console script's
+  // digest depends on the build folder through its interpreter line.
+  for (const name of readdirSync(SITE).filter((n) => n.endsWith(".dist-info"))) {
+    const record = join(SITE, name, "RECORD");
+    const rows = readFileSync(record, "utf8").split("\n");
+    const file = (row) =>
+      row.startsWith('"') ? row.slice(1, row.indexOf('"', 1)) : row.split(",")[0];
+    writeFileSync(record, rows.filter((r) => !r || existsSync(join(SITE, file(r)))).join("\n"));
+  }
 
   // The standalone build names its library after its own layout; the launcher finds it
   // through its run path instead. Changing the name invalidates the ad hoc signature that
@@ -267,7 +279,7 @@ function licenses() {
     if (pinned) {
       const dest = join(RESOURCES, "licenses", pinned.distribution, "LICENSE");
       mkdirSync(dirname(dest), { recursive: true });
-      copyFileSync(join(INPUTS, "licenses", pinned.distribution, "LICENSE"), dest);
+      copyFileSync(join(STAGE, "licenses", pinned.distribution, "LICENSE"), dest);
       files.push(relative(RESOURCES, dest));
     }
     if (!files.length) throw Error(`no licence file in ${name}`);
@@ -348,11 +360,13 @@ function check() {
       const loader = dirname(path);
       const expand = (p) =>
         p.replace(/^@loader_path/, loader).replace(/^@executable_path/, dirname(executable));
+      // dyld takes the first search path where a library exists, so every one must stay inside.
       for (const r of s.rpaths)
-        if (!r.startsWith("@")) errors.push(`absolute run path in ${rel}: ${r}`);
+        if (!/^@(loader|executable)_path(\/|$)/.test(r) || !inside(resolve(expand(r))))
+          errors.push(`run path outside the bundle in ${rel}: ${r}`);
       const rpaths = [...s.rpaths, "@executable_path/../Frameworks"].map(expand);
       for (const dep of s.deps) {
-        if (/^\/(usr\/lib|System\/Library)\//.test(dep)) continue;
+        if (/^\/(usr\/lib|System\/Library)\//.test(resolve(dep))) continue;
         const candidates = dep.startsWith("@rpath/")
           ? rpaths.map((r) => join(r, dep.slice(7)))
           : dep.startsWith("@")
@@ -407,6 +421,12 @@ function inventory(code) {
     {
       bundle: "GatekeeperKev.app",
       identifier: IDENTIFIER,
+      // Same inputs give the same files only with the same Apple tools, which come from here.
+      toolchain: {
+        macos: run("/usr/bin/sw_vers", ["-productVersion"]).trim(),
+        sdk: run("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-version"]).trim(),
+        clang: run("/usr/bin/xcrun", ["clang", "--version"]).split("\n")[0],
+      },
       executable: "GatekeeperKev.app/Contents/MacOS/gatekeeper-kev",
       bytes,
       code,

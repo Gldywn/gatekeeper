@@ -98,7 +98,14 @@ def main():
         and "site" not in sys.modules
     )
     report = {
-        "ok": bool(isolated and not foreign_images and not foreign_modules and not foreign_paths),
+        "ok": bool(
+            isolated
+            and os.getcwd() == "/"
+            and not foreign_images
+            and not foreign_modules
+            and not foreign_paths
+        ),
+        "cwd": os.getcwd(),
         "isolated": bool(isolated),
         "argv": sys.argv[1:],
         "metal": {"device": str(mx.default_device()), "sum": float(on_gpu.item())},

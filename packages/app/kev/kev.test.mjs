@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { inputs, KEV } from "./inputs.mjs";
-import { marker, pick } from "./lock.mjs";
+import { derive, marker, pick } from "./lock.mjs";
 
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const models = JSON.parse(readFileSync(join(KEV, "models.json"), "utf8"));
@@ -62,5 +62,10 @@ describe("wheel derivation", () => {
     expect(pick([wheel("x-1-cp39-abi3-macosx_10_9_universal2.whl")]).file).toContain("abi3");
     expect(pick([wheel("x-1-cp314-abi3-macosx_11_0_arm64.whl")])).toBeUndefined();
     expect(pick([wheel("x-1-cp313-cp313-macosx_26_0_arm64.whl")])).toBeUndefined();
+  });
+
+  it("refuses a lock that holds one package at two versions", () => {
+    const pkg = (version) => ({ name: "numpy", version, dependencies: [] });
+    expect(() => derive({ package: [pkg("1.0"), pkg("2.0")] })).toThrow("several versions");
   });
 });

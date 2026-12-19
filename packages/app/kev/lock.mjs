@@ -7,11 +7,14 @@ import { parse } from "smol-toml";
 // The packages the MLX scorer imports at run time. Kev's project dependencies also list
 // training packages (accelerate, datasets, peft, scikit-learn) that this path never imports.
 const ROOTS = ["torch", "transformers", "mlx-lm", "numpy", "pydantic"];
+// Wheel tags below are for CPython 3.13; refuse a manifest that pins another interpreter.
+const PYTHON = JSON.parse(readFileSync(new URL("./helper.json", import.meta.url), "utf8")).python;
+if (!PYTHON.version.startsWith("3.13.")) throw Error(`lock.mjs supports CPython 3.13 only`);
 const ENV = {
   sys_platform: "darwin",
   platform_machine: "arm64",
   platform_system: "Darwin",
-  python_full_version: "3.13.18",
+  python_full_version: PYTHON.version,
   python_version: "3.13",
   implementation_name: "cpython",
   platform_python_implementation: "CPython",
@@ -85,7 +88,12 @@ export function pick(wheels) {
 }
 
 export function derive(lock, now = Date.now()) {
-  const byName = new Map(lock.package.map((p) => [p.name, p]));
+  const byName = new Map();
+  for (const p of lock.package) {
+    // A universal lock can hold one name at several versions; choosing among them is not supported.
+    if (byName.has(p.name)) throw Error(`several versions in the lock: ${p.name}`);
+    byName.set(p.name, p);
+  }
   const seen = new Map();
   const skipped = [];
   const visit = (name) => {

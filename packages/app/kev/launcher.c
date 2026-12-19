@@ -71,6 +71,8 @@ int main(int argc, char **argv) {
   size_t need = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpdir + strlen("TMPDIR="), room);
   if (need == 0 || need > room) return fail("cannot locate the temporary folder");
   environ = ENVIRONMENT;
+  // Libraries try relative paths against the working directory before anything else.
+  if (chdir("/") != 0) return fail("cannot leave the working directory");
 
   PyPreConfig preconfig;
   PyPreConfig_InitIsolatedConfig(&preconfig);

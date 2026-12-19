@@ -201,9 +201,10 @@ pnpm --filter @gatekeeper/app run kev:check     # run it from a moved copy (Appl
 `.scratch/kev-build/inputs` only if it matches its pin. `kev:build` refuses an unlisted or
 changed input and never resolves dependencies or builds from source. It writes
 `.scratch/kev-build/out/GatekeeperKev.app`, unsigned, and `inventory.json`, the ordered list of
-its regular files with sizes and digests. Two builds from the same inputs print the same
-inventory digest. `kev:check` installs those files the way the app's installer does, runs the
-copy with an empty environment, checks a Metal operation, and runs it again next to hostile
+its regular files with sizes and digests. Two builds from the same inputs, Xcode and macOS
+print the same inventory digest, and `inventory.json` records that toolchain. `kev:check`
+installs those files the way the app's installer does, runs the copy with an empty
+environment, checks a Metal operation, and runs it again next to hostile
 Python files and settings. To change the wheels, take Kev's `uv.lock` at the new revision, run
 `node packages/app/kev/lock.mjs <uv.lock>` and review the output before replacing `wheels`.
 
