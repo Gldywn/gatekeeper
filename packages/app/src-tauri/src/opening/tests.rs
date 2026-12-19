@@ -25,7 +25,7 @@ fn fixture_port() -> u16 {
     }
 }
 
-pub(crate) fn fixture() -> (PathBuf, Connection) {
+fn fixture_root() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.orch/state")
         .join(Uuid::new_v4().to_string());
@@ -43,8 +43,13 @@ pub(crate) fn fixture() -> (PathBuf, Connection) {
         "alias fixture='\"$HOME/helper\" --ignored --exact opening::tests::helper --nocapture'\n",
     )
     .unwrap();
+    path.canonicalize().unwrap()
+}
+
+pub(crate) fn fixture() -> (PathBuf, Connection) {
+    let root = fixture_root();
     let port = fixture_port();
-    fs::write(home.join("port"), port.to_string()).unwrap();
+    fs::write(root.join("fixture home/port"), port.to_string()).unwrap();
     let conn = Connection {
         pinned: false,
         fields: Fields {
@@ -60,7 +65,12 @@ pub(crate) fn fixture() -> (PathBuf, Connection) {
         password: Uuid::new_v4().to_string(),
         ca: None,
     };
-    (path.canonicalize().unwrap(), conn)
+    (root, conn)
+}
+
+fn listener_address(file: PathBuf) -> SocketAddr {
+    wait(|| file.exists());
+    fs::read_to_string(file).unwrap().parse().unwrap()
 }
 
 #[test]
@@ -71,16 +81,14 @@ fn watch() {
 
 #[test]
 fn losing_the_owner_socket_kills_even_a_silent_listener() {
-    let (root, _) = fixture();
+    let root = fixture_root();
     let account = Account::resolve(&root).unwrap();
-    let group = Group::spawn(&account, 1, "FIXTURE_KIND=route fixture", &root).unwrap();
-    let file = root.join("fixture home/route");
-    wait(|| file.exists());
-    let addr = fs::read_to_string(file).unwrap();
-    assert!(TcpStream::connect(&addr).is_ok());
+    let group = Group::spawn(&account, 1, "FIXTURE_KIND=first fixture", &root).unwrap();
+    let addr = listener_address(account.home.join("first"));
+    TcpStream::connect(addr).unwrap();
     group._lifetime.shutdown(std::net::Shutdown::Both).unwrap();
     wait(|| exited(group.leader) != Ok(None) && exited(group.pid) != Ok(None));
-    wait(|| TcpStream::connect(&addr).is_err());
+    wait(|| TcpStream::connect(addr).is_err());
 }
 
 #[test]
@@ -119,7 +127,10 @@ fn helper() {
         "0".into()
     };
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
-    fs::write(home.join(&kind), listener.local_addr().unwrap().to_string()).unwrap();
+    // Readers treat the file's existence as proof the entire address is available.
+    let pending = home.join(format!("{kind}.tmp"));
+    fs::write(&pending, listener.local_addr().unwrap().to_string()).unwrap();
+    fs::rename(pending, home.join(&kind)).unwrap();
     for _ in 0..if kind == "detached" { 225 } else { 500 } {
         if kind == "route" && home.join("finish").exists() {
             return;
@@ -154,18 +165,16 @@ fn stage(attempt: &Attempt) -> Stage {
 
 #[test]
 fn a_row_that_changes_its_session_cannot_block_reaping() {
-    let (root, _) = fixture();
+    let root = fixture_root();
     let account = Account::resolve(&root).unwrap();
     let group = Group::spawn(&account, 1, r#"FIXTURE_KIND=detached exec "$HOME/helper" --ignored --exact opening::tests::helper --nocapture"#, &root).unwrap();
-    let file = root.join("fixture home/detached");
-    wait(|| file.exists());
-    let addr = fs::read_to_string(file).unwrap();
+    let addr = listener_address(account.home.join("detached"));
     assert_eq!(unsafe { libc::getpgid(group.pid) }, group.pid);
-    assert!(TcpStream::connect(&addr).is_ok());
+    TcpStream::connect(addr).unwrap();
     let started = Instant::now();
     drop(group);
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(TcpStream::connect(&addr).is_err());
+    assert!(TcpStream::connect(addr).is_err());
 }
 
 #[test]
@@ -175,7 +184,7 @@ fn lookup_without_running_the_account_shell() {
 
 #[test]
 fn shell_contract_preserves_a_leading_sign_and_does_not_inherit_startup_state() {
-    let (root, _) = fixture();
+    let root = fixture_root();
     let home = root.join("fixture home");
     let mut account = Account::resolve(&root).unwrap();
     for shell in ["zsh", "bash"] {
@@ -194,26 +203,19 @@ fn shell_contract_preserves_a_leading_sign_and_does_not_inherit_startup_state() 
 
 #[test]
 fn an_exited_leader_does_not_leave_its_listener_behind() {
-    let (root, conn) = fixture();
-    let addr = format!("127.0.0.1:{}", conn.fields.port);
-    let list = setup(&[(
-        r#"FIXTURE_KIND=route fixture & while [[ ! -e "$HOME/exit" ]]; do sleep 0.02; done; exit 0"#,
-        true,
-    )]);
-    let attempt = Attempt::start(root.clone(), list, conn, |_| Ok("fixture".into()));
-    let home = root.join("fixture home");
-    wait(|| {
-        if let Stage::Failed(failure) = stage(&attempt) {
-            panic!("opening failed before the listener was ready ({failure:?})");
-        }
-        fs::read_to_string(home.join("route")).is_ok_and(|route| route == addr)
-    });
-    assert!(TcpStream::connect(&addr).is_ok());
-    fs::write(home.join("exit"), "").unwrap();
-    wait(|| matches!(stage(&attempt), Stage::Failed(_)));
-    assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
-    drop(attempt);
-    wait(|| TcpStream::connect(&addr).is_err());
+    let root = fixture_root();
+    let account = Account::resolve(&root).unwrap();
+    let line = r#"FIXTURE_KIND=first fixture & while [[ ! -e "$HOME/exit" ]]; do sleep 0.02; done; exit 0"#;
+    let group = Group::spawn(&account, 1, line, &root).unwrap();
+    let addr = listener_address(account.home.join("first"));
+    TcpStream::connect(addr).unwrap();
+    fs::write(account.home.join("exit"), "").unwrap();
+    wait(|| exited(group.pid) != Ok(None));
+    assert_eq!(exited(group.pid), Ok(Some(true)));
+    assert!(!supervised(group.pid, group.leader));
+    TcpStream::connect(addr).unwrap();
+    drop(group);
+    wait(|| TcpStream::connect(addr).is_err());
 }
 
 #[test]
@@ -230,6 +232,7 @@ fn verification_failure_and_listener_loss_never_relaunch() {
     wait(|| stage(&attempt) == Stage::Ready);
     fs::write(root.join("fixture home/finish"), "").unwrap();
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
+    assert_eq!(stage(&attempt), Stage::Failed(Failure::Command(1)));
     assert!(!attempt.state.lock().unwrap().ready());
 }
 
@@ -276,9 +279,8 @@ fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
         fs::read_to_string(home.join("quoted")).unwrap(),
         "a b $&\"c"
     );
-    wait(|| home.join("first").exists());
-    let first = fs::read_to_string(home.join("first")).unwrap();
-    assert!(TcpStream::connect(&first).is_ok());
+    let first = listener_address(home.join("first"));
+    TcpStream::connect(first).unwrap();
     drop(attempt);
     assert_eq!(home.parent().unwrap().read_dir().unwrap().count(), 1);
     assert!(TcpStream::connect(first).is_err());
@@ -379,9 +381,7 @@ fn conflict_unsupported_shell_and_cancel_never_reach_the_driver() {
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Unsupported));
     fs::remove_file(unsupported).unwrap();
     let attempt = Attempt::start(root.clone(), list, conn, |_| panic!());
-    let file = root.join("fixture home/first");
-    wait(|| file.exists());
-    let addr = fs::read_to_string(file).unwrap();
+    let addr = listener_address(root.join("fixture home/first"));
     drop(attempt);
     assert!(TcpStream::connect(addr).is_err());
 }
