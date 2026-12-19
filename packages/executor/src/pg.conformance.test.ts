@@ -385,6 +385,27 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       expect(await auto("SELECT id FROM code_fixtures.parted")).toMatchObject(added("shift"));
       expect(await auto("SELECT id FROM code_fixtures.measured")).toMatchObject(added("shift"));
       expect(await auto("SELECT id FROM code_fixtures.casted")).toMatchObject(added("always"));
+      // A policy that reads a partitioned table runs the code of its partitions too.
+      expect(await auto("SELECT id FROM code_fixtures.shared", reader)).toMatchObject(
+        added("shift"),
+      );
+      // A composite type runs the code of its fields, here a domain constraint.
+      expect(await auto("SELECT v FROM code_fixtures.paired")).toMatchObject(added("always"));
+      // A partition key sorts its bounds with its operator class.
+      expect(await auto("SELECT id FROM code_fixtures.ordered")).toMatchObject(added("compare"));
+      // A policy granted to a group of the login applies.
+      expect(await auto("SELECT id FROM code_fixtures.grouped", reader)).toMatchObject(
+        added("always"),
+      );
+      // A view elsewhere in the statement leaves the login's policies alone, and a
+      // materialized view runs none of its definition.
+      expect(
+        await auto(
+          "SELECT w.id FROM code_fixtures.writes w CROSS JOIN code_fixtures.region_ids r",
+          reader,
+        ),
+      ).toMatchObject({ ok: true });
+      expect(await auto("SELECT id FROM code_fixtures.snapshot")).toMatchObject({ ok: true });
     } finally {
       await owner.close();
       await reader.close();

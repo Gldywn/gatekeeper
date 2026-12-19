@@ -45,3 +45,32 @@ CREATE DOMAIN code_fixtures.flagged AS int CHECK (code_fixtures.always());
 CREATE VIEW code_fixtures.casted AS SELECT (id::code_fixtures.flagged)::int AS id FROM public.users;
 GRANT SELECT ON code_fixtures.writes, code_fixtures.members, code_fixtures.docs,
   code_fixtures.listed TO permission_view_reader;
+CREATE TABLE code_fixtures.regions (id int);
+INSERT INTO code_fixtures.regions VALUES (1);
+CREATE VIEW code_fixtures.region_ids AS SELECT id FROM code_fixtures.regions;
+CREATE TABLE code_fixtures.tenants (id int) PARTITION BY LIST (id);
+CREATE TABLE code_fixtures.tenants_one PARTITION OF code_fixtures.tenants FOR VALUES IN (1);
+CREATE INDEX tenants_one_shifted ON code_fixtures.tenants_one ((id + code_fixtures.shift()));
+CREATE TABLE code_fixtures.shared (id int);
+ALTER TABLE code_fixtures.shared ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenants_only ON code_fixtures.shared USING (id IN (SELECT id FROM code_fixtures.tenants));
+CREATE TYPE code_fixtures.pair AS (v code_fixtures.flagged);
+CREATE VIEW code_fixtures.paired AS
+  SELECT ((jsonb_populate_record(NULL::code_fixtures.pair, '{"v": 1}')).v)::int AS v FROM public.users;
+CREATE FUNCTION code_fixtures.compare(int, int) RETURNS int IMMUTABLE LANGUAGE sql
+  AS 'SELECT btint4cmp($1, $2)';
+CREATE OPERATOR CLASS code_fixtures.int_order FOR TYPE int USING btree AS
+  OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >,
+  FUNCTION 1 code_fixtures.compare(int, int);
+CREATE TABLE code_fixtures.ordered (id int) PARTITION BY RANGE (id code_fixtures.int_order);
+CREATE TABLE code_fixtures.ordered_low PARTITION OF code_fixtures.ordered FOR VALUES FROM (0) TO (10);
+CREATE TABLE code_fixtures.validated (id int CHECK (code_fixtures.always()));
+CREATE MATERIALIZED VIEW code_fixtures.snapshot AS SELECT id FROM code_fixtures.validated;
+CREATE ROLE code_fixtures_group NOLOGIN;
+GRANT code_fixtures_group TO permission_view_reader;
+CREATE TABLE code_fixtures.grouped (id int);
+ALTER TABLE code_fixtures.grouped ENABLE ROW LEVEL SECURITY;
+CREATE POLICY for_group ON code_fixtures.grouped FOR SELECT TO code_fixtures_group
+  USING (code_fixtures.always());
+GRANT SELECT ON code_fixtures.region_ids, code_fixtures.shared, code_fixtures.grouped
+  TO permission_view_reader;

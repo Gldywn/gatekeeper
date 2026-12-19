@@ -28,8 +28,8 @@ WITH refs AS (
      OR p.oid IS NULL OR p.pronamespace <> 'pg_catalog'::regnamespace OR p.oid >= 16384
      OR EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
                 AND d.objid=p.oid AND d.deptype='e') AS added,
-    -- A built-in that runs SQL text or opens a relation named by an argument is parallel
-    -- restricted or unsafe. A field ref without a count passes a row, which none accepts.
+    -- Built-ins that run SQL text or open a named relation are not parallel safe. None takes
+    -- a row (field ref without a count); a field naming no column fails the permission plan.
     (c.kind<>'field' OR c.args IS NOT NULL) AND p.proparallel IS DISTINCT FROM 's' AS opaque
   FROM candidates c LEFT JOIN pg_proc p ON p.oid=c.implementation
 ), rejected AS (
