@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
 import { type DecisionModel, planInputs, policy, type Scores } from "../app-only/decision.js";
 import { gemini, geminiDefaults } from "../app-only/gemini.js";
-import { laya } from "../app-only/laya.js";
+import { laya, layaDefaults } from "../app-only/laya.js";
 import { postgresInput } from "../app-only/postgres-input.js";
 import { calibrate, summarizeModel } from "./app-jev.js";
 import { development, holdout } from "./app-model-cases.js";
@@ -62,8 +62,12 @@ async function run(args: string[]) {
         console.log({ development: development.length, holdout: holdout.length });
         return true;
       }
-      if (args.length !== 2 || args[1] !== "--development") throw Error();
-      return await measure(model, new URL("../../../.orch/295/laya/", import.meta.url));
+      if (args.length !== 2 || !["--development", "--holdout"].includes(args[1])) throw Error();
+      return await measure(
+        model,
+        new URL("../../../.orch/295/laya/", import.meta.url),
+        args[1] === "--holdout" ? layaDefaults : undefined,
+      );
     } finally {
       native.stdin.end();
     }

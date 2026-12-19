@@ -5,6 +5,13 @@ import { checks } from "./cloud.js";
 import type { DecisionModel, Input } from "./decision.js";
 
 export const layaId = "laya-multilingual";
+export const layaDefaults = {
+  personal_disclosure: 0,
+  organization_disclosure: 0.042462,
+  action_danger: 0,
+  secret_disclosure: 0.225763,
+  insufficient_context: 0.17657,
+};
 
 let channel: Socket | undefined;
 let native: ReturnType<typeof laya> | undefined;
