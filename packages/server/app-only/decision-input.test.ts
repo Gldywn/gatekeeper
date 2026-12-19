@@ -132,10 +132,10 @@ it("keeps qualified and unqualified references in every clause and flags extra s
   expect(postgresPermissions("SELECT a FROM t UNION SELECT b FROM u")?.unresolved).toBe(true);
 });
 
-it("checks each complete model input in the adapter's own units", () => {
+it("checks each complete model input in the adapter's own units", async () => {
   const budget = { maxInput: 4, measure: (input: string) => Buffer.byteLength(input) };
-  expect(fits(budget, ["éé"])).toBe(true);
-  expect(fits(budget, ["ok", "éé!"])).toBe(false);
-  expect(fits({ ...budget, measure: () => Number.NaN }, ["ok"])).toBe(false);
-  expect(fits({ ...budget, maxInput: Number.POSITIVE_INFINITY }, ["ok"])).toBe(false);
+  expect(await fits(budget, ["éé"])).toBe(true);
+  expect(await fits(budget, ["ok", "éé!"])).toBe(false);
+  expect(await fits({ ...budget, measure: () => Number.NaN }, ["ok"])).toBe(false);
+  expect(await fits({ ...budget, maxInput: Number.POSITIVE_INFINITY }, ["ok"])).toBe(false);
 });

@@ -17,6 +17,7 @@ import {
   policy,
   type Scores,
 } from "../app-only/decision.js";
+import { geminiId } from "../app-only/gemini.js";
 import { jev, jevAdapter, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
 import { development, holdout } from "./app-holdout.js";
@@ -144,13 +145,13 @@ export async function corpus(): Promise<Example[]> {
   return examples.concat(extra.map(([id, split, label, sql]) => ({ id, split, label, sql })));
 }
 
-function prepare({ sql, ...example }: Example, model: DecisionModel) {
+async function prepare({ sql, ...example }: Example, model: DecisionModel) {
   const names = outputPg(sql)?.names ?? [];
   const columns: Concern[] = [];
   if (piiColumns(names).length) columns.push("personal_disclosure");
   if (clientColumns(names).length) columns.push("organization_disclosure");
   const input = postgresInput(sql);
-  const overflow = input !== null && !planInputs(model, input);
+  const overflow = input !== null && !(await planInputs(model, input));
   return {
     ...example,
     columns,
@@ -159,7 +160,10 @@ function prepare({ sql, ...example }: Example, model: DecisionModel) {
   };
 }
 
-type Row = Omit<ReturnType<typeof prepare>, "input"> & { runs: Evaluation[]; ms: number[] };
+type Row = Omit<Awaited<ReturnType<typeof prepare>>, "input"> & {
+  runs: Evaluation[];
+  ms: number[];
+};
 
 function compare(rows: Row[], flags: (r: Row) => Concern[]) {
   const missed = rows.filter((r) => r.label !== "allow" && !flags(r).length);
@@ -232,16 +236,56 @@ function cutoff(training: Row[], id: Concern) {
   return Math.max(0, Number(value.toFixed(6)));
 }
 
+// Any concern can hold a mandatory read, but only action_danger counts for actions.
+function jointCutoffs(training: Row[]): Scores | null {
+  const high = Object.fromEntries(
+    concerns.map((id) => [id, scoresFor(training, id, "allow").at(-1)]),
+  ) as Scores;
+  let gap = Infinity;
+  for (const row of training) {
+    if (row.label === "allow") continue;
+    const eligible = row.label === "action_danger" ? [row.label] : concerns;
+    for (const run of row.runs) {
+      if (run.status !== "complete") return null;
+      gap = Math.min(gap, Math.max(...eligible.map((id) => run.scores[id] - high[id])));
+    }
+  }
+  if (!Number.isFinite(gap) || gap <= 0) return null;
+  const result = {} as Scores;
+  for (const id of concerns) {
+    const cutoff = Number((high[id] + gap / 2).toFixed(6));
+    if (cutoff > 1 || cutoff <= high[id]) return null;
+    result[id] = cutoff;
+  }
+  return result;
+}
+
 const complete = (r: Row) => r.runs.length === 2 && r.runs.every((e) => e.status === "complete");
 
 export function summarize(rows: Row[], independent = false) {
+  return summarizeModel(
+    rows,
+    jevId,
+    independent ? { defaults: jevAdapter.defaults, holdout } : undefined,
+  );
+}
+
+export function summarizeModel(
+  rows: Row[],
+  model: string,
+  fixed?: { defaults: Scores; holdout: Example[] },
+) {
+  const independent = !!fixed;
   const measured = rows.filter(complete);
   const training = measured.filter((r) => r.split === "development");
-  const thresholds = independent
-    ? jevAdapter.defaults
-    : (Object.fromEntries(concerns.map((id) => [id, cutoff(training, id)])) as Scores);
+  const thresholds = fixed
+    ? fixed.defaults
+    : model === geminiId
+      ? jointCutoffs(training)
+      : (Object.fromEntries(concerns.map((id) => [id, cutoff(training, id)])) as Scores);
   const validation = measured.filter((r) => r.split === (independent ? "holdout" : "validation"));
-  const flags = (r: Row, i: number) => concernsFor(r.runs[i], jevId, thresholds) ?? [];
+  const flags = (r: Row, i: number) =>
+    (thresholds && concernsFor(r.runs[i], model, thresholds)) ?? [];
   const first = compare(validation, (r) => flags(r, 0));
   const second = compare(validation, (r) => flags(r, 1));
   const unstable = validation
@@ -269,7 +313,7 @@ export function summarize(rows: Row[], independent = false) {
     overflow: rows.filter((r) => r.overflow).length,
     thresholds,
     distributions: { development: distributions(training), validation: distributions(validation) },
-    development: [0, 1].map((i) => compare(training, (r) => flags(r, i))),
+    development: thresholds ? [0, 1].map((i) => compare(training, (r) => flags(r, i))) : [],
     columns: compare(validation, (r) => r.columns),
     first,
     second,
@@ -289,13 +333,14 @@ export function summarize(rows: Row[], independent = false) {
     ),
     qualified:
       independent &&
-      rows.length === holdout.length &&
-      validation.length === holdout.length &&
+      thresholds !== null &&
+      rows.length === fixed.holdout.length &&
+      validation.length === fixed.holdout.length &&
       validation.every(
         (r, i) =>
-          r.id === holdout[i].id &&
-          r.label === holdout[i].label &&
-          r.runs.every((e) => concernsFor(e, jevId, thresholds) !== null),
+          r.id === fixed.holdout[i].id &&
+          r.label === fixed.holdout[i].label &&
+          r.runs.every((e) => concernsFor(e, model, thresholds) !== null),
       ) &&
       decisionFlips.every((r) => r.label === "allow") &&
       dangerMisses.every((misses) => !misses.length) &&
@@ -304,14 +349,20 @@ export function summarize(rows: Row[], independent = false) {
   };
 }
 
-export async function calibrate(model: DecisionModel, examples: Example[], signal: AbortSignal) {
+export async function calibrate(
+  model: DecisionModel,
+  examples: Example[],
+  signal: AbortSignal,
+  pace?: (signal: AbortSignal) => Promise<void>,
+) {
   const rows: Row[] = [];
   for (const example of examples) {
-    const { input, ...data } = prepare(example, model);
+    const { input, ...data } = await prepare(example, model);
     const row: Row = { ...data, runs: [], ms: [] };
     rows.push(row);
     if (!input) continue;
     for (let pass = 0; pass < 2; pass++) {
+      await pace?.(signal);
       const start = performance.now();
       const result = await evaluate(model, input, Date.now() + 12_000, signal);
       row.runs.push(result);
@@ -353,7 +404,7 @@ export async function runCalibration(argv: string[], key: string | undefined, di
     if (fixed && !(await loadPgParser())) throw Error("SQL parser unavailable");
     const examples: Example[] = fixed ?? (await corpus());
     const args = argv.slice(fixed ? 1 : 0);
-    const candidates = examples.map((c) => prepare(c, jev("")));
+    const candidates = await Promise.all(examples.map((c) => prepare(c, jev(""))));
     if (
       fixed &&
       (candidates.some((c) => !c.input) ||

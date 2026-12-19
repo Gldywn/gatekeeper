@@ -9,7 +9,9 @@ import {
   type Scores,
   selectModel,
 } from "./decision.js";
+import { geminiAdapter } from "./gemini.js";
 import { jevAdapter } from "./jev.js";
+import { layaAdapter, releaseLocalModel } from "./laya.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -42,7 +44,10 @@ export const modelCommand = z
   })
   .strict();
 
-const adapters = [jevAdapter];
+const adapters = [jevAdapter, geminiAdapter];
+// Only the separate native test bundle can exercise an unqualified model.
+declare const __MODEL_PROOF__: boolean;
+if (typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__) adapters.push(layaAdapter);
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
@@ -71,6 +76,7 @@ export class ModelReviews {
 
   clear(profileId?: string) {
     if (!profileId) {
+      releaseLocalModel();
       this.probe?.controller.abort();
       this.probe = undefined;
     }
@@ -103,8 +109,9 @@ export class ModelReviews {
         return { connected: this.probe.connected ?? null };
       case "test": {
         const adapter = configured(input);
-        if (!adapter) return null;
+        if (!adapter?.credential) return null;
         const model = adapter.connect(input.key);
+        if (!model.check) return null;
         this.probe?.controller.abort();
         const test = { token: randomUUID(), controller: new AbortController() };
         this.probe = test;
@@ -220,7 +227,7 @@ export class ModelReviews {
         updates.push({
           leaseId,
           model: check.model,
-          name: adapter && `${adapter.provider} ${adapter.name}`,
+          name: adapter?.name,
           concerns: concernsFor(check.result, check.model, check.thresholds),
           reason: check.result.status === "unavailable" ? check.result.reason : undefined,
         });
