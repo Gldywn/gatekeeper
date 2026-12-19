@@ -71,7 +71,9 @@ read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profil
 The script uses the same bundle build as CI. It requires a Developer ID signature.
 `check-bundle.mjs --signed` verifies signatures and entitlements, then starts the
 hardened service to load SQLite and the PostgreSQL grammar together.
-After `syspolicy_check notary-submission`, the script submits the zipped app to
+`codesign --verify --strict --deep` must pass on the copy used for submission.
+The script displays and logs `syspolicy_check notary-submission` for diagnosis.
+Even if that check fails, the script submits the zipped app to
 [Apple](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 and staples the ticket to the app. It checks the app with `syspolicy_check distribution`.
 

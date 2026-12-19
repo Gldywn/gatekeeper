@@ -73,7 +73,12 @@ node packages/app/src-tauri/check-bundle.mjs --signed
 check_source
 # Keep the release separate from subsequent builds while Apple processes the submission.
 ditto packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app "$app"
-syspolicy_check notary-submission "$app" 2>&1
+codesign --verify --strict --deep --verbose=2 "$app" 2>&1
+# This local check can give a generic rejection even when strict verification passes.
+# Apple must still accept the submission and the stapled app must pass distribution.
+if ! syspolicy_check notary-submission "$app" 2>&1 | tee /dev/fd/3; then
+  echo "Local notarization check failed. Continuing to Apple's checks. See $run/release.log" >&3
+fi
 # Ask for automation access after third-party build steps and before the first upload.
 if ! osascript packages/app/scripts/layout.applescript preflight; then
   echo "Allow this terminal to control Finder before submitting the app." >&2
