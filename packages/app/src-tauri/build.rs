@@ -1,7 +1,42 @@
 fn main() {
+    use std::{path::PathBuf, process::Command};
+
+    println!("cargo:rerun-if-env-changed=GATEKEEPER_BUILD_NODE");
+    println!("cargo:rerun-if-changed=service-node-version");
+    let node = std::env::var_os("GATEKEEPER_BUILD_NODE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let version = include_str!("service-node-version").trim();
+            let dir = Command::new("mise")
+                .args(["where", &format!("node@{version}")])
+                .output()
+                .expect("Set GATEKEEPER_BUILD_NODE to the service Node executable");
+            assert!(dir.status.success(), "Node {version} required");
+            PathBuf::from(String::from_utf8(dir.stdout).unwrap().trim()).join("bin/node")
+        });
+    assert!(node.is_absolute(), "GATEKEEPER_BUILD_NODE must be absolute");
+    println!("cargo:rerun-if-changed={}", node.display());
+    #[cfg(target_os = "macos")]
+    assert!(
+        Command::new("/usr/bin/codesign")
+            .args([
+                "--verify",
+                "-R=identifier node and anchor apple generic \
+                 and certificate 1[field.1.2.840.113635.100.6.2.6] \
+                 and certificate leaf[field.1.2.840.113635.100.6.1.13] \
+                 and certificate leaf[subject.OU] = HX7739G8FX",
+            ])
+            .arg(&node)
+            .status()
+            .unwrap()
+            .success(),
+        "Expected the official signed Node distribution"
+    );
     println!("cargo:rerun-if-changed=roots.mjs");
-    let roots = std::process::Command::new("node")
+    let roots = Command::new(&node)
+        .env_clear()
         .arg("roots.mjs")
+        .stderr(std::process::Stdio::inherit())
         .output()
         .expect("Node is required");
     assert!(roots.status.success() && roots.stdout.starts_with(b"-----BEGIN CERTIFICATE-----"));
@@ -12,10 +47,8 @@ fn main() {
     .unwrap();
     #[cfg(target_os = "macos")]
     {
-        use std::{path::PathBuf, process::Command};
         for path in [
             "bundle.mjs",
-            "service-node-version",
             "sqlite.cjs",
             "pg-module.mjs",
             "proof-service.mjs",
@@ -35,33 +68,6 @@ fn main() {
         }
         let target = std::env::var("TARGET").unwrap();
         assert_eq!(target, "aarch64-apple-darwin");
-        println!("cargo:rerun-if-env-changed=GATEKEEPER_BUILD_NODE");
-        let node = std::env::var_os("GATEKEEPER_BUILD_NODE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let version = include_str!("service-node-version").trim();
-                let dir = Command::new("mise")
-                    .args(["where", &format!("node@{version}")])
-                    .output()
-                    .expect("Set GATEKEEPER_BUILD_NODE to the service Node executable");
-                assert!(dir.status.success(), "Node {version} required");
-                PathBuf::from(String::from_utf8(dir.stdout).unwrap().trim()).join("bin/node")
-            });
-        assert!(
-            Command::new("/usr/bin/codesign")
-                .args([
-                    "--verify",
-                    "-R=identifier node and anchor apple generic \
-                     and certificate 1[field.1.2.840.113635.100.6.2.6] \
-                     and certificate leaf[field.1.2.840.113635.100.6.1.13] \
-                     and certificate leaf[subject.OU] = HX7739G8FX",
-                ])
-                .arg(&node)
-                .status()
-                .unwrap()
-                .success(),
-            "Expected the official signed Node distribution"
-        );
         assert!(
             Command::new(node)
                 .arg("bundle.mjs")

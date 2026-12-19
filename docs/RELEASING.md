@@ -46,10 +46,50 @@ A Developer ID build also checks the relay that asks for a credential and the pa
 the read driver against the team in the app's own signature. Ad hoc builds compare code
 hashes only.
 
-Before distribution, run `node packages/app/src-tauri/check-bundle.mjs --signed`
-on the signed app. It verifies every signature and entitlement, then starts the
-hardened service to load SQLite and the PostgreSQL grammar together. Stop the
-release on any failure.
+## Build a notarized disk image
+
+Use the [Mac build prerequisites](DEVELOPMENT.md#mac-app), Xcode, `jq` and an
+interactive Finder session. Keep the Developer ID Application identity and
+notarization credentials in the login keychain. Once, create a local profile
+with `xcrun notarytool store-credentials`. Choose an unused profile name and
+provide your Apple Account and [Team ID](https://developer.apple.com/help/glossary/team-id/).
+Enter an [app-specific password](https://support.apple.com/en-us/102654)
+only at Apple's secure prompt.
+
+From the repository root in zsh, select the identity by its certificate hash
+from the first command and enter the saved profile name.
+
+```zsh
+security find-identity -v -p codesigning
+read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profile: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" GATEKEEPER_NOTARY_PROFILE="$profile" packages/app/scripts/release.sh
+```
+
+The script uses the same bundle build as CI. It requires a Developer ID signature.
+`check-bundle.mjs --signed` verifies signatures and entitlements, then starts the
+hardened service to load SQLite and the PostgreSQL grammar together.
+After `syspolicy_check notary-submission`, the script submits the zipped app to
+[Apple](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+and staples the ticket to the app. It checks the app with `syspolicy_check distribution`.
+
+The terminal needs permission to control Finder to set the background, window
+size and icon positions. The script reopens the compressed image read-only to
+check the layout and the stapled copy. It signs the image, submits it separately
+and staples its own ticket. Both submissions must be accepted with no reported
+issues. Both artifacts must pass `codesign`, `stapler validate` and `spctl`.
+
+Each run prints the path to its private directory under `.orch/`. Keep
+`release.log` locally. Only use `Gatekeeper.dmg` after the script prints
+`Verified`. The ZIP is the submission to Apple. Nothing is published by this script.
+
+## PostgreSQL TLS roots
+
+The app and the conformance build use the [bundled root certificates](https://nodejs.org/api/tls.html#tlsrootcertificates)
+from the exact Node version in `packages/app/src-tauri/service-node-version`.
+On macOS the build verifies the Node signature before exporting them. On every
+platform `roots.mjs` checks the version and SHA-256 of the PEM file. When changing
+Node, compare the certificates added and removed before changing that digest.
+Run the [native TLS test](DEVELOPMENT.md#mac-app) after rebuilding. A custom CA
+replaces the embedded roots for that connection.
 
 ## The pipeline
 
@@ -71,13 +111,12 @@ release on any failure.
   (`force-tag-creation`), with no assets. Nobody sees a release until a human publishes it.
 - **Signing stays on the owner's Mac.** The Developer ID identity and the notarization
   credentials live in the owner's login keychain and never enter the repository or CI. The
-  release script signs, notarizes and staples the app and its disk image, builds the signed
-  update archive, and attaches them to the draft.
+  release script signs, notarizes and staples the app and its disk image. The signed
+  update archive and draft uploads are still pending.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
 
-The release script and the updater are being built. Until they land, leave the Release PR
-open: merging it would create a draft with nothing to attach.
+Leave the Release PR open until the updater and its release assets are ready.
 
 ## What an app release does to installed plugins
 

@@ -1,0 +1,79 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+cd "$(dirname "$0")/../../.."
+: "${GATEKEEPER_SIGNING_IDENTITY:?Choose a Developer ID Application identity}"
+: "${GATEKEEPER_NOTARY_PROFILE:?Choose a notarytool keychain profile}"
+if [[ $GATEKEEPER_SIGNING_IDENTITY == - || $# != 0 ]]; then
+  echo "Release requires Developer ID signing and takes no arguments." >&2
+  exit 1
+fi
+profile=$GATEKEEPER_NOTARY_PROFILE
+unset GATEKEEPER_NOTARY_PROFILE
+mkdir -p .orch
+run=$(mktemp -d .orch/release.XXXXXX)
+echo "Release log: $run/release.log"
+exec 3>&1 >"$run/release.log"
+trap 'echo "Release failed at line $LINENO. See $run/release.log" >&2' ERR
+app="$run/Gatekeeper.app"
+dmg="$run/Gatekeeper.dmg"
+
+notarize() {
+  local archive=$1 response id report status=0
+  echo "Submitting $archive" >&3
+  response=$(xcrun notarytool submit "$archive" --keychain-profile "$profile" --wait \
+    --output-format json) || status=$?
+  id=$(jq -er '.id | select(type == "string" and length > 0)' <<<"$response")
+  test -n "$id"
+  echo "$archive submission $id"
+  report=$(xcrun notarytool log "$id" --keychain-profile "$profile")
+  jq '{status, statusSummary, issues}' <<<"$report"
+  test "$status" = 0
+  jq -e '.status == "Accepted"' <<<"$response" >/dev/null
+  jq -e '.status == "Accepted" and has("issues") and (.issues == null or .issues == [])' \
+    <<<"$report" >/dev/null
+}
+
+assess() {
+  local assessment
+  echo "spctl $*"
+  assessment=$(spctl -a -vv "$@" 2>&1) || { echo "Assessment failed for $*" >&2; exit 1; }
+  # spctl also prints the certificate holder's name.
+  grep -Fx 'source=Notarized Developer ID' <<<"$assessment"
+}
+
+git rev-parse HEAD
+sw_vers
+xcodebuild -version
+xcrun notarytool --version
+rustc --version
+cargo --version
+node --version
+echo "Service Node $(cat packages/app/src-tauri/service-node-version)"
+pnpm --version
+pnpm --filter @gatekeeper/app exec tauri --version
+
+pnpm --filter @gatekeeper/app run bundle >&3
+node packages/app/src-tauri/check-bundle.mjs --signed
+# Keep the release separate from subsequent builds while Apple processes the submission.
+ditto packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app "$app"
+syspolicy_check notary-submission "$app" 2>&1
+ditto -c -k --keepParent "$app" "$run/Gatekeeper.zip"
+notarize "$run/Gatekeeper.zip"
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+codesign --verify --strict --deep --verbose=2 "$app" 2>&1
+assess -t exec "$app"
+syspolicy_check distribution "$app" 2>&1
+
+bash packages/app/scripts/dmg.sh "$app" "$dmg"
+id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
+codesign --sign "$GATEKEEPER_SIGNING_IDENTITY" --timestamp --identifier "$id.dmg" "$dmg"
+notarize "$dmg"
+xcrun stapler staple "$dmg"
+xcrun stapler validate "$dmg"
+codesign --verify --strict --verbose=2 "$dmg" 2>&1
+assess -t open --context context:primary-signature "$dmg"
+shasum -a 256 "$dmg"
+echo "Verified $dmg"
+echo "Verified $dmg" >&3

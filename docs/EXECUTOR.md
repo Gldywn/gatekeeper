@@ -25,7 +25,8 @@ A lost child after permission to send leaves the attempt uncertain. A stop in
 setup closes the session. After handoff, the child uses libpq's cancel handle
 for this session only. A sent cancel does not confirm that the statement stopped.
 
-CI builds the example with `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example conformance`.
+The example needs the [service Node distribution](DEVELOPMENT.md#mac-app) for TLS roots,
+including on Linux. CI builds it with `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example conformance`.
 On Linux, `GATEKEEPER_TEST_NATIVE=1` adds the libpq adapter to the same authenticated
 fixture as the reference suite. On macOS, the native test files exercise TLS,
 wire messages, result limits and cancellation against private loopback peers.
