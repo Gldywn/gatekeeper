@@ -68,7 +68,7 @@ export function preferences(
     change.onclick = models;
     view.querySelector<HTMLButtonElement>("[data-permissions]")!.onclick = permissions;
     automatic.disabled = true;
-    void getModels()
+    void getModels(view)
       .then((catalog) => {
         if (!view.isConnected) return;
         const selected = catalog.selected;

@@ -1,5 +1,47 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+
+OSStatus check_helper(const char *path, const char *identity, const char *teamID) {
+    @autoreleasepool {
+        SecStaticCodeRef helper = NULL;
+        SecRequirementRef requirement = NULL;
+        NSString *rule = [NSString stringWithFormat:@"identifier \"%s\"", identity];
+        if (teamID) {
+            NSString *team = [NSString stringWithUTF8String:teamID];
+            if (!team.length ||
+                [team rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
+                return errSecParam;
+            rule = [rule stringByAppendingFormat:@" and anchor apple generic and "
+                @"certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+                @"certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%@\"", team];
+        }
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        OSStatus status = SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &requirement);
+        if (!status) status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &helper);
+        if (!status) status = SecStaticCodeCheckValidity(helper, kSecCSCheckAllArchitectures |
+            kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSNoNetworkAccess, requirement);
+        if (requirement) CFRelease(requirement);
+        if (helper) CFRelease(helper);
+        return status;
+    }
+}
+
+bool helper_signature(const char *path, const char *identity, bool fixture) {
+    if (fixture) return check_helper(path, identity, NULL) == errSecSuccess;
+    @autoreleasepool {
+        SecCodeRef host = NULL;
+        CFDictionaryRef info = NULL;
+        bool valid = SecCodeCopySelf(0, &host) == errSecSuccess &&
+            SecCodeCopySigningInformation(host, kSecCSSigningInformation, &info) == errSecSuccess;
+        NSString *team = valid ? ((__bridge NSDictionary *)info)[(__bridge NSString *)kSecCodeInfoTeamIdentifier] : nil;
+        const char *teamID = team.UTF8String;
+        valid = teamID && check_helper(path, identity, teamID) == errSecSuccess;
+        if (host) CFRelease(host);
+        if (info) CFRelease(info);
+        return valid;
+    }
+}
+
 bool should_notify(uint64_t count, bool granted, bool focused) {
     return count && granted && !focused;
 }

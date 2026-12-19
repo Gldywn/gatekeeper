@@ -1,5 +1,8 @@
 use super::*;
-use crate::laya;
+use crate::{
+    laya::{self, Status},
+    local::{self, Manifest},
+};
 
 pub(super) struct Download {
     item: Value,
@@ -12,12 +15,10 @@ impl Download {
         !self.worker.is_finished()
     }
 
-    fn start(root: PathBuf, item: Value) -> Self {
-        let task = Arc::new(laya::Download {
-            progress: Mutex::new(Some(0)),
-        });
+    fn start(root: PathBuf, item: Value, manifest: &'static Manifest) -> Self {
+        let task = Arc::new(laya::Download::new());
         let download = task.clone();
-        let worker = std::thread::spawn(move || download.install(&root));
+        let worker = std::thread::spawn(move || download.fetch(&root, manifest).map(drop));
         Self { item, task, worker }
     }
 
@@ -29,7 +30,7 @@ impl Download {
                 .progress
                 .lock()
                 .map_err(|_| ())?
-                .unwrap_or(laya::bytes())
+                .unwrap_or(item["downloadBytes"].as_u64().ok_or(())?)
         );
         Ok(item)
     }
@@ -50,6 +51,8 @@ pub(crate) struct Selection {
     key: String,
     #[serde(default)]
     no_credential: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -134,8 +137,8 @@ fn credential(
 
 impl Registry {
     fn check_file_revision(&self, model: &str, revision: Option<Uuid>) -> Result<(), ()> {
-        let current = self.models().find(|s| s.model == laya::ID);
-        if model != laya::ID || revision != current.map(|s| s.revision) {
+        let current = self.models().find(|s| s.model == model);
+        if !local::catalog().any(|m| m.id == model) || revision != current.map(|s| s.revision) {
             return Err(());
         }
         Ok(())
@@ -188,6 +191,7 @@ fn a_key_saved_by_an_older_release_supersedes_its_inactive_copy() {
         revision: Uuid::new_v4(),
         key: Uuid::new_v4().to_string(),
         no_credential: false,
+        generation: None,
         thresholds: None,
         policy: "test".into(),
     };
@@ -229,7 +233,7 @@ pub(super) fn check_offline_download(host: &mut Host) {
         Err(std::io::ErrorKind::Interrupted.into())
     });
     host.download = Some(Download {
-        item: json!({"id":laya::ID,"state":"download","downloadBytes":laya::bytes()}),
+        item: json!({"id":laya::ID,"state":"download","downloadBytes":local::LAYA.bytes()}),
         task: task.clone(),
         worker,
     });
@@ -253,7 +257,7 @@ pub(super) fn check_offline_download(host: &mut Host) {
     assert!(host.download.is_none());
     assert_eq!(host.status()["downloading"], false);
     assert!(task.progress.lock().unwrap().is_none());
-    assert!(!host.root.join(laya::DIRECTORY).exists());
+    assert!(!host.root.join(laya::ID).exists());
 }
 
 #[test]
@@ -263,6 +267,7 @@ fn configuring_another_model_preserves_consent_and_separate_settings() {
         revision: Uuid::new_v4(),
         key: Uuid::new_v4().to_string(),
         no_credential: false,
+        generation: None,
         thresholds: Some(BTreeMap::from([("risk".into(), cutoff)])),
         policy: "test".into(),
     };
@@ -303,6 +308,7 @@ fn settings(mut catalog: Value, registry: &Registry) -> Value {
         saved.push(description);
     }
     if !saved.is_empty() {
+        catalog["hasSelection"] = json!(registry.selection.is_some());
         catalog["selected"] = saved.remove(0);
         catalog["saved"] = Value::Array(saved);
     }
@@ -315,71 +321,108 @@ impl Host {
             .call(json!({"command":"model","input":input}))
     }
 
-    fn local_ready(&self) -> bool {
-        laya::supported() && self.laya.ready(&self.root)
+    fn local_ready(&self, selected: &Selection) -> bool {
+        let Some(m) = local::catalog().find(|m| m.id == selected.model) else {
+            return false;
+        };
+        let install = &self.local[m.id];
+        m.supported()
+            && !m.fixture()
+            && install.intact()
+            && m.current(&self.root).is_ok_and(|s| {
+                Some(s.generation.id) == selected.generation
+                    && !matches!(install.status(&s), Some(Status::Rejected))
+            })
     }
 
     // A restore or removal outside Settings must invalidate consent before
     // the service restores delegations or claims the next read.
     pub(super) fn check_installation(&mut self) -> Result<(), ()> {
-        if self
-            .profiles
-            .registry()
-            .selection
-            .as_ref()
-            .is_some_and(|s| s.model == laya::ID)
-            && (!self.local_ready() || !self.laya.intact())
+        if let Some(selected) = &self.profiles.registry().selection
+            && selected.no_credential
+            && !self.local_ready(selected)
         {
-            self.deactivate_local()?;
+            self.deactivate_local(&selected.model.clone())?;
         }
         Ok(())
     }
 
-    fn deactivate_local(&mut self) -> Result<(), ()> {
+    fn deactivate_local(&mut self, model: &str) -> Result<(), ()> {
         let registry = self.profiles.registry();
         let mut next = registry.clone();
-        if let Some(selected) = registry.models().find(|s| s.model == laya::ID) {
+        if let Some(selected) = registry.models().find(|s| s.model == model) {
             let mut saved = selected.clone();
             saved.revision = Uuid::new_v4();
+            saved.generation = None;
             next.save_model(saved, false);
         }
         self.change_model(next)
     }
 
-    fn describe_local(&mut self, catalog: &mut Value) -> Result<(), ()> {
-        let Some(item) = catalog["available"]
-            .as_array_mut()
-            .ok_or(())?
-            .iter_mut()
-            .find(|m| m["id"] == laya::ID && m["state"] == "available")
-        else {
-            return Ok(());
-        };
-        item["downloadBytes"] = json!(laya::bytes());
-        if let Some(job) = &self.download {
-            if job.running() {
-                *item = job.status()?;
-                return Ok(());
-            }
-            let result = self.download.take().ok_or(())?.worker.join();
-            if !matches!(result, Ok(Ok(()))) {
-                item["failed"] = json!(true);
-            }
-        }
+    fn describe_local(&mut self, catalog: &mut Value, inspect: bool) -> Result<(), ()> {
         self.check_installation()?;
-        if self.local_ready() {
-            if self.laya.retrying(&self.root) {
-                item["failed"] = json!(true);
+        for item in catalog["available"].as_array_mut().ok_or(())? {
+            if item["location"] != "local" || item["state"] != "available" {
+                continue;
             }
-            return Ok(());
-        }
-        if self.root.join(laya::DIRECTORY).symlink_metadata().is_ok() {
-            item["state"] = json!("unavailable");
-            item["failed"] = json!(true);
-        } else if !laya::supported() {
-            item["state"] = json!("unavailable");
-        } else {
-            item["state"] = json!("download");
+            let Some(m) = local::catalog().find(|m| item["id"] == m.id) else {
+                item["state"] = json!("unavailable");
+                continue;
+            };
+            item["downloadBytes"] = json!(m.bytes());
+            if let Some(job) = &self.download
+                && job.item["id"] == m.id
+            {
+                if job.running() {
+                    *item = job.status()?;
+                    continue;
+                }
+                let result = self.download.take().ok_or(())?.worker.join();
+                if !matches!(result, Ok(Ok(()))) {
+                    item["failed"] = json!(true);
+                }
+            }
+            if !m.supported() {
+                item["state"] = json!("unavailable");
+                continue;
+            }
+            match m.current(&self.root) {
+                Ok(snapshot) => {
+                    let installation = &self.local[m.id];
+                    // Remove must not restart an expired retry and block itself.
+                    let status = if inspect {
+                        installation.inspect(&self.root, m, snapshot)
+                    } else {
+                        installation.status(&snapshot).unwrap_or(Status::Checking)
+                    };
+                    match status {
+                        Status::Ready => (),
+                        Status::Checking => {
+                            item["checking"] = json!(true);
+                            item["state"] = json!("unavailable");
+                        }
+                        _ => {
+                            item["failed"] = json!(true);
+                            item["state"] = json!("unavailable");
+                        }
+                    }
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        && !self
+                            .root
+                            .join(m.id)
+                            .join("active")
+                            .try_exists()
+                            .map_err(|_| ())? =>
+                {
+                    item["state"] = json!("download");
+                }
+                Err(_) => {
+                    item["state"] = json!("unavailable");
+                    item["failed"] = json!(true);
+                }
+            }
         }
         Ok(())
     }
@@ -395,6 +438,13 @@ impl Host {
             self.profiles
                 .registry()
                 .check_file_revision(&model, revision)?;
+            if self
+                .download
+                .as_ref()
+                .is_some_and(|job| job.item["id"] != model)
+            {
+                return Err(());
+            }
             if let Some(job) = self.download.take() {
                 job.cancel();
             }
@@ -411,7 +461,7 @@ impl Host {
             }
             Err(()) => return Err(()),
         };
-        self.describe_local(&mut catalog)?;
+        self.describe_local(&mut catalog, matches!(command, Command::Models))?;
         if !self.armed.is_empty() && matches!(command, Command::Models) {
             catalog["automatic"] = json!(self.armed.keys().collect::<Vec<_>>());
         }
@@ -429,20 +479,27 @@ impl Host {
                 revision,
             } => {
                 registry.check_file_revision(model, revision)?;
-                let item = available.iter().find(|m| m["id"] == laya::ID).ok_or(())?;
+                let manifest = local::catalog().find(|m| m.id == model).ok_or(())?;
+                let item = available
+                    .iter()
+                    .find(|m| m["id"] == *model && m["location"] == "local")
+                    .ok_or(())?;
                 let state = &item["state"];
                 match command {
                     Command::DownloadModel { .. }
-                        if !cfg!(test) && state == "download" && self.download.is_none() =>
+                        if (!cfg!(test) || manifest.fixture())
+                            && state == "download"
+                            && self.download.is_none() =>
                     {
-                        self.download = Some(Download::start(self.root.clone(), item.clone()));
+                        self.download =
+                            Some(Download::start(self.root.clone(), item.clone(), manifest));
                     }
                     Command::RemoveModel { .. }
                         if state == "available"
                             || (state == "unavailable" && item["failed"] == true) =>
                     {
-                        self.deactivate_local()?;
-                        laya::remove(&self.root).map_err(|_| ())?;
+                        self.deactivate_local(model)?;
+                        manifest.remove(&self.root).map_err(|_| ())?;
                     }
                     _ => return Err(()),
                 }
@@ -471,7 +528,20 @@ impl Host {
                 let key = credential(current(&model), revision, key)?;
                 let adapter = available.iter().find(|m| m["id"] == model).ok_or(())?;
                 let no_credential = adapter["credential"].is_null();
+                let generation = if no_credential {
+                    let m = local::catalog()
+                        .find(|m| m.id == model && !m.fixture())
+                        .ok_or(())?;
+                    let snapshot = m.current(&self.root).map_err(|_| ())?;
+                    if !matches!(self.local[m.id].status(&snapshot), Some(Status::Ready)) {
+                        return Err(());
+                    }
+                    Some(snapshot.generation.id)
+                } else {
+                    None
+                };
                 let selection = Selection {
+                    generation,
                     revision: Uuid::new_v4(),
                     model,
                     policy,
@@ -483,11 +553,12 @@ impl Host {
                     return Err(());
                 }
                 let mut registry = registry.clone();
-                let local = activate && selection.model == laya::ID;
+                let local = activate && no_credential;
+                let id = selection.model.clone();
                 registry.save_model(selection, activate);
                 self.change_model(registry)?;
                 if local {
-                    self.laya.activate();
+                    self.local[id.as_str()].activate();
                 }
                 Ok(settings(catalog, self.profiles.registry()))
             }
@@ -521,9 +592,7 @@ impl Host {
 
     pub(super) fn model_for(&self) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
-        (!cfg!(test)
-            && model.configured()
-            && (model.model != laya::ID || self.local_ready() && self.laya.intact()))
-        .then_some(model)
+        (!cfg!(test) && model.configured() && (!model.no_credential || self.local_ready(model)))
+            .then_some(model)
     }
 }
