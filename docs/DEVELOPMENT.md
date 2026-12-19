@@ -215,9 +215,13 @@ Python files and settings. To change the wheels, take Kev's `uv.lock` at the new
 The build refuses wheels that differ from what the pinned lock gives as of
 `kev.wheelsDerivedAt`.
 
-Open before the helper is published: the wheels built from Rust (`tokenizers`, `hf_xet`,
-`pydantic_core`, `safetensors`) link crates statically and do not ship those crates' licence
-notices. The bundle's licence index does not cover them yet.
+Open before the helper is published, to settle in one notices pass:
+
+- The wheels built from Rust (`tokenizers`, `hf_xet`, `pydantic_core`, `safetensors`) link
+  crates statically and do not ship those crates' licence notices.
+- CPython vendors mimalloc in libpython and HACL* in its hash modules. The standalone build's
+  metadata does not list them as linked libraries, so the licence check cannot see them, and
+  their notices are not in the bundle.
 
 ## Commands
 
