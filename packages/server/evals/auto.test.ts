@@ -7,7 +7,9 @@ import {
   AUTO_POLICY as PLUGIN_POLICY,
   AUTO_THRESHOLDS as PLUGIN_THRESHOLDS,
 } from "../../plugin/src/sql/auto";
+import { registerEngines } from "../../plugin/src/sql/engine";
 import { analyzeSql, sensitiveLiterals } from "../../plugin/src/sql/inspect";
+import { pgEngine } from "../../plugin/src/sql/pg/engine";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { planRead } from "../../plugin/src/sql/read-analysis";
 import { looksLikeClientData, looksLikePii } from "../../plugin/src/sql/schema";
@@ -33,6 +35,7 @@ import {
 } from "./auto";
 
 // The plugin's PostgreSQL grammar is WASM: the bench loads it once, as the plugin does.
+registerEngines({ postgresql: pgEngine });
 if (!(await loadPgParser())) throw new Error("PostgreSQL parser failed to load");
 
 const allCases = corpusSchema.parse(

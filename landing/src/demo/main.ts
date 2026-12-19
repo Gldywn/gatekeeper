@@ -234,14 +234,19 @@ const report = (step: string) => (err: unknown) => console.error(`Gatekeeper dem
 if (root) {
   void onScreen()
     .then(async () => {
-      const [{ Gatekeeper }, { loadPgParser }, b, s] = await Promise.all([
-        import("../../../packages/plugin/src/app"),
-        import("../../../packages/plugin/src/sql/pg/parse"),
-        import("./broker"),
-        import("./scenario"),
-      ]);
+      const [{ Gatekeeper }, { registerEngines }, { pgEngine }, { loadPgParser }, b, s] =
+        await Promise.all([
+          import("../../../packages/plugin/src/app"),
+          import("../../../packages/plugin/src/sql/engine"),
+          import("../../../packages/plugin/src/sql/pg/engine"),
+          import("../../../packages/plugin/src/sql/pg/parse"),
+          import("./broker"),
+          import("./scenario"),
+        ]);
       broker = b;
       scenario = s;
+      // The demo's connection is PostgreSQL: node-sql-parser stays out of the page.
+      registerEngines({ postgresql: pgEngine });
       // As in the plugin's own entry point, the grammar loads before anything is parsed. A web
       // page can serve the file (src/pages/plugin-demo/libpg-query.wasm.ts), so the demo waits
       // for the load the library starts on import, once more if a dropped download failed it.

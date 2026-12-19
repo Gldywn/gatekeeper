@@ -4,7 +4,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { registerEngines } from "../../plugin/src/sql/engine";
 import { analyzeWithFixture, type FixtureOptions } from "../../plugin/src/sql/pg/catalog-fixture";
+import { pgEngine } from "../../plugin/src/sql/pg/engine";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { planRead } from "../../plugin/src/sql/read-analysis";
 import {
@@ -554,6 +556,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const load = async (path: string) => JSON.parse(await readFile(resolve(root, path), "utf8"));
 
 async function main() {
+  registerEngines({ postgresql: pgEngine });
   if (!(await loadPgParser())) throw new Error("PostgreSQL parser failed to load");
   const { values } = parseArgs({
     options: {

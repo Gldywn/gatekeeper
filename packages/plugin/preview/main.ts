@@ -3,6 +3,9 @@ import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../src/style.css";
 import { host } from "#host";
 import { Gatekeeper, openMacShowcase } from "../src/app";
+import { registerEngines } from "../src/sql/engine";
+import { nspEngine } from "../src/sql/nsp/engine";
+import { pgEngine } from "../src/sql/pg/engine";
 import { loadPgParser } from "../src/sql/pg/parse";
 import { wasmBytes } from "../src/sql/pg/wasm";
 
@@ -18,6 +21,7 @@ if (new URLSearchParams(location.search).get("crypto") === "0") {
 
 const root = document.querySelector<HTMLDivElement>("#app");
 // Same order as src/main.ts: the grammar loads before the app parses anything.
+registerEngines({ postgresql: pgEngine, others: nspEngine });
 if (root && !(await loadPgParser(wasmBytes)))
   console.error("[preview] PostgreSQL parser failed to load");
 if (root) {

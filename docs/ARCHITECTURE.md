@@ -302,7 +302,9 @@ own tree: the risk class, the tables and columns for the annotation, what the st
 returns for the reviewer's flags, the sensitive literals, the receipt, the load check's
 reading. Where node-sql-parser's tree is not the statement the engine runs (a MySQL `/*!`
 body, a lone carriage return, a SQL Server batch it reads as one statement), that engine
-module answers nothing. The gate classifies each query read / write / destructive
+module answers nothing. Each host registers the engine modules it ships (`registerEngines`):
+the plugin both, the Mac app's window PostgreSQL's alone, so node-sql-parser stays out of the
+app. The gate classifies each query read / write / destructive
 (escalating on any embedded modify node, and leaves a statement it cannot parse unknown),
 and only lets the human approve a class the armed mode allows, or an unknown statement through
 its own confirmation. Auto mode exists only on
