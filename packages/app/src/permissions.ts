@@ -17,12 +17,14 @@ import {
   type Rules,
   type Target,
 } from "../../server/app-only/marks";
-import { heading } from "./appearance";
+import { failure, heading } from "./appearance";
+import { askButton, askRow, askWindow, proposalHint } from "./ask";
 import { glyph, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
+import { connectAgent } from "./setup";
 
 type Table = { schema: string; table: string; columns: string[] };
 type Settings = Rules & { hasMemory: boolean };
@@ -53,7 +55,6 @@ export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
   `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
-export const failure = `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div>`;
 const actions = (cancel: string, save: string, more = false) =>
   `${failure}<div class="commit"><button class="plain">${cancel}</button>${more ? `<button class="plain reject-more" aria-label="More rejection options">${chevronDown}</button>` : ""}<button class="btn approve write">${save}</button></div>`;
 export const destination = ({ profileId, destinationRevision }: Profile) => ({
@@ -208,11 +209,13 @@ export function permissionSettings(
   agents: Action,
   models: Action,
   close: Action,
-  direct?: Profile,
-  returnToSettings?: Action,
+  // Without returnTo, current only preselects the connection in Ask your agent.
+  current?: Profile,
+  returnTo?: Action,
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
+  const connect = connectAgent(main);
   function sheet(style: string, title: string, content: string, back?: Action) {
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
@@ -329,11 +332,20 @@ export function permissionSettings(
     sheet(
       "permissions",
       heading("Settings"),
-      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
+      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
     );
     find(".service").onclick = service;
     find(".agents").onclick = agents;
     find(".models").onclick = models;
+    const ask = main.querySelector<HTMLButtonElement>(".ask-button");
+    if (ask)
+      ask.onclick = () =>
+        askWindow(ask, {
+          kind: "permissions",
+          profile: (current && profiles.find((p) => p === current)) || profiles[0],
+          choices: profiles,
+          connect,
+        });
     const mailbox = find(".mailbox button");
     mailbox.onclick = pending;
     mailbox.focus();
@@ -346,7 +358,7 @@ export function permissionSettings(
       }, 2000);
     }
     void refresh();
-    const buttons = main.querySelectorAll<HTMLButtonElement>(".flowbody section button");
+    const buttons = main.querySelectorAll<HTMLButtonElement>(".flowbody section .bunch button");
     buttons.forEach((button, i) => {
       button.onclick = () => open(profiles[i], overview);
     });
@@ -428,7 +440,7 @@ export function permissionSettings(
     });
   }
   function open(profile: Profile, back: Action) {
-    const top = heading(identity(profile), direct ? "Settings" : "Permissions");
+    const top = heading(identity(profile), back === returnTo ? "Settings" : "Permissions");
     sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
@@ -446,13 +458,15 @@ export function permissionSettings(
           sheet(
             "tables",
             top,
-            `<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
+            `${askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
             back,
           );
+          const ask = find(".ask-row");
+          ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
           const input = find<HTMLInputElement>("input");
           const select = find<HTMLSelectElement>("select");
           const viewport = find<HTMLElement>(".flowbody");
-          const group = find<HTMLElement>(".bunch");
+          const group = find<HTMLElement>(".flowbody > section .bunch");
           function update() {
             const query = input.value;
             const schema = select?.value ? schemas[Number(select.value)] : "";
@@ -634,7 +648,7 @@ export function permissionSettings(
       };
     });
   }
-  if (direct && returnToSettings) open(direct, returnToSettings);
+  if (current && returnTo) open(current, returnTo);
   else overview();
 }
 

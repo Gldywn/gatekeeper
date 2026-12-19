@@ -9,9 +9,9 @@ import {
   permissions,
   type Rules,
 } from "../../server/app-only/marks";
+import { failure } from "./appearance";
 import {
   destination,
-  failure,
   flyout,
   invoke,
   labels,

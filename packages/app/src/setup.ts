@@ -1,6 +1,7 @@
 import { escapeHtml } from "../../plugin/src/html";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../plugin/src/icons";
 import { heading } from "./appearance";
+import { askRow, askWindow, type Connect, setupHint } from "./ask";
 import type { Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
@@ -46,6 +47,23 @@ export function instructions(client: Client, { reference, relay }: Link, name: s
   return [prompt, settings, skill, test];
 }
 
+export function setupIntro(client: Client) {
+  return client === "other"
+    ? "Your agent will add Gatekeeper to your MCP settings and test the connection with SELECT 1."
+    : `Your agent will add Gatekeeper to ${clients[client]}, install the gatekeeper skill and test the connection with SELECT 1.`;
+}
+
+// The page stays in memory while setup is open, so closing setup returns to it unchanged.
+export const connectAgent =
+  (main: HTMLElement): Connect =>
+  (profile, reopen) => {
+    const page = main.firstElementChild!;
+    setup(main, profile, () => {
+      main.replaceChildren(page);
+      reopen();
+    });
+  };
+
 export function setup(main: HTMLElement, profile: Profile, close: () => void) {
   function select(client: Client, first = false) {
     void revealTogether(main, async () => {
@@ -73,8 +91,7 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
         <div class="flowbody">
         <div class="connected">${identity(profile)}</div>
         <div class="tabs">${tabs}</div>
-        ${client === "other" ? `<section class="other-guide"><h2>Gatekeeper works with any client that supports MCP.</h2><p>Paste this prompt into your agent to connect it to Gatekeeper.</p></section>` : ""}
-        <button type="button" class="sa-enable tonal ev-copy copy">${copyIcon}Copy prompt for your agent</button>
+        ${askRow(setupHint)}
         ${
           client === "other"
             ? ""
@@ -92,11 +109,14 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
             if (tab.dataset.client !== client) select(tab.dataset.client as Client);
           };
         }
+        const ask = main.querySelector<HTMLButtonElement>(".ask-row")!;
+        ask.onclick = () =>
+          askWindow(ask, { kind: "setup", profile, intro: setupIntro(client), prompt: text[0] });
         main.querySelectorAll<HTMLButtonElement>(".copy").forEach((button, index) => {
           button.onclick = async () => {
             const mark = button.querySelector("svg")!;
             try {
-              await navigator.clipboard.writeText(text[index]);
+              await navigator.clipboard.writeText(text[index + 1]);
               mark.outerHTML = checkIcon;
             } catch {
               mark.outerHTML = xCircleIcon;

@@ -7,6 +7,7 @@ import "./appearance.css";
 import "./permissions.css";
 import "./identity.css";
 import "./remember.css";
+import "./ask.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
@@ -158,7 +159,8 @@ function mount(version: string, profiles: Profile[]) {
     const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
     const settings = () => service(main, version, agents, back, decision, permissions);
     const decision = () => void models(main, settings, agents, back, permissions);
-    const permissions = () => permissionSettings(main, profiles, settings, agents, decision, back);
+    const permissions = () =>
+      permissionSettings(main, profiles, settings, agents, decision, back, current);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
     else if (tab === "models") decision();
