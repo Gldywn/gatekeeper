@@ -5,12 +5,11 @@ import sqlite from "./assets/sqlite.svg";
 import { connection } from "./connection";
 import { identity } from "./rail";
 
-it("labels engines once and keeps MySQL neutral", () => {
-  const elephant = `<img alt="" src="${postgresql}">`;
-  expect(connection).toContain(`${elephant}<b>PostgreSQL</b>`);
+it("keeps database logos in the picker and uses a neutral icon for MySQL", () => {
+  expect(connection).toContain(`<img alt="" src="${postgresql}"><b>PostgreSQL</b>`);
   expect(connection).toContain(`${dbCylinderIcon}<b>MySQL</b>`);
   expect(connection).toContain(`<img alt="" src="${sqlite}"><b>SQLite</b>`);
-  expect(identity({ name: "Store", database: "inventory" })).toContain(elephant);
+  expect(identity({ name: "Store", database: "inventory" })).toContain(dbCylinderIcon);
 });
 
 it("offers Continue for PostgreSQL and keeps unavailable engines out of the keyboard path", () => {
