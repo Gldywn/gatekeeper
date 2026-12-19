@@ -188,8 +188,8 @@ once. Send `evaluate` with the original binding. Table annotations are independe
 Before requesting automatic dispatch, the native driver must check
 `routineCheck` and resolve the claim's `permissionPlan` against the
 reservation's `marks` on the execution connection. If either check fails,
-a reference is unresolved or a mark applies, withdraw the attempt and
-show the hold for human review. The service rechecks the settings revision
+a reference is unresolved, a mark applies or the read names a view,
+withdraw the attempt and show the hold for human review. The service rechecks the settings revision
 at dispatch. Use `drop` with
 lease IDs to release individual checks. Changing model settings requires
 `clear`, which also disarms every connection. See the [read guarantees](../../../docs/APP-READS.md).
