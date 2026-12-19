@@ -75,6 +75,12 @@ After signing, `kev:archive` rewrites the inventory for the signed bundle and wr
 that order, then `kev:check --signed` proves the boundary on this Mac. Stapling adds a file, so
 run `kev:archive` again on the stapled bundle before publishing its ZIP.
 
+The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
+packages that load them. `syspolicy_check notary-submission` warns once for each of them that
+Resources contains Mach-O files, and exits with a failure status, with no error-level item. The
+first notarization of the helper decides: if the notary service refuses the bundle, the whole
+Python tree moves into a framework bundle under `Contents/Frameworks`.
+
 ## The pipeline
 
 ```

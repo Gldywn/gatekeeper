@@ -345,7 +345,8 @@ function sourceNotices() {
 
 // Each Rust crate's own licence files, never generated from its metadata.
 function crateNotices(archives) {
-  return archives.map((c) => {
+  const missing = [];
+  const components = archives.map((c) => {
     const found = [...entries(join(STAGE, c.file))].filter((e) => e.type === "file");
     const picked = new Set(
       licenceFiles(
@@ -353,7 +354,7 @@ function crateNotices(archives) {
         c,
       ),
     );
-    if (!picked.size) throw Error(`${c.name} ${c.version} ships no licence file`);
+    if (!picked.size) missing.push(`${c.name} ${c.version}`);
     const files = found
       .filter((e) => picked.has(e.name))
       .map((e) => {
@@ -364,6 +365,8 @@ function crateNotices(archives) {
       });
     return { name: c.name, version: c.version, license: c.license, files, linkedInto: c.wheels };
   });
+  if (missing.length) throw Error(`crates with no licence file:\n${missing.join("\n")}`);
+  return components;
 }
 
 function licenses(python, archives) {
