@@ -56,25 +56,13 @@ Concurrent catalog changes between the lookup and dispatch remain possible.
 These parallel markings were verified on PostgreSQL 16. A test fails if a
 server marks one of those query or relation built-ins parallel safe.
 
-The driver also checks code that the read can run without naming it. It
-starts from the named relations, their partitions or children, and their
-ancestors. A view runs its definition, which reads further relations. Each
-relation can run the row security policies a read applies for the login's
-roles, and the expressions of its indexes, constraints, extended statistics
-and partition key. Planning a plain read can evaluate some of these, and a
-partition key sorts its bounds with its operator class. The driver follows
-the recorded dependencies of that code, including relations that a policy or
-a view reads with their partitions, domain constraints, the fields of
-composite and range types, and the input and output routines of types. A
-materialized view runs none of its definition when read. A function or
-operator added after the database was created, by a person or an extension,
-requires review. This includes a harmless helper. The card names the
-function, which may not appear in the SQL. Below a view, policies apply to
-the view owner, so every read policy counts. PostgreSQL records no dependency
-on most built-in functions. A view or policy that calls one, such as
-`query_to_xml` with its own query text, is not held. Operator classes of
-indexes are not followed. An index scan can run an added comparison routine
-when the read uses a built-in operator of that class.
+Auto mode holds every read that names a view, since the checks cannot see
+what its definition runs. The card shows the view under Views. A
+materialized view is stored data and passes. The checks do not cover row
+security policies, nor the expressions of indexes, constraints, extended
+statistics or partition keys, nor operator classes. A function added to
+the database can run there without review, for example when planning
+evaluates an index predicate.
 
 Before dispatch the app checks the original SQL, lease, grant, destination
 revision, model and policy again. Both approval paths use the same execution
@@ -225,16 +213,14 @@ or run a program even in a read-only transaction. Reading a
 [foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
 can run external code or contact another server.
 
-A view, a row security policy, an index or a constraint can call a function
-absent from the submitted SQL. Auto mode holds the read when such code calls
-a function added after the database was created. It cannot see a built-in
-called this way. Always ask and the two data marks cannot guarantee a pause
-for data that such a built-in reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
+A row security policy, an index or a constraint can call a function absent
+from the submitted SQL. Always ask and the two data marks cannot guarantee a
+pause for data that such code reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
 interpret arguments as queries or relation names. Auto mode holds them for
 review because none is parallel safe. Some parallel-safe built-ins read
-outside tables, such as `pg_read_file`
-with the required privileges. A direct call to one of them still depends
-on the model, which sees its name but not its masked arguments.
+outside tables, such as `pg_read_file` with the required privileges. A direct
+call to one of them still depends on the model, which sees its name but not
+its masked arguments.
 
 Result limits do not bound database work or protect sensitive columns.
 Each decision covers one statement. Repeated lookups can retrieve many

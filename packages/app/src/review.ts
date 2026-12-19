@@ -22,7 +22,7 @@ import type { Card, HistItem } from "../../plugin/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
-import { columnSource, concernText, type Finding, routineFinding } from "./models";
+import { columnSource, concernText, type Finding, routineFinding, viewFinding } from "./models";
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
@@ -41,6 +41,7 @@ export type Review = Pick<
   facts?: TableFacts[] | null;
   decision?: Finding | null;
   routineHold?: string;
+  viewHold?: string;
   permissions?: PermissionFinding;
   stop?: "pending" | "sent" | "error";
 };
@@ -235,6 +236,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.facts !== undefined,
           row.decision,
           row.routineHold,
+          row.viewHold,
           row.permissions,
           profile.settings,
         ])
@@ -348,6 +350,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     legend.before(note);
     note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
     if (row.routineHold) note.insertAdjacentHTML("beforebegin", routineFinding(row.routineHold));
+    if (row.viewHold) note.insertAdjacentHTML("beforebegin", viewFinding(row.viewHold));
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");

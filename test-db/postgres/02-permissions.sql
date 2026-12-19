@@ -6,3 +6,4 @@ CREATE TABLE permission_fixtures.child PARTITION OF permission_fixtures.parent D
 CREATE ROLE permission_view_reader NOLOGIN;
 GRANT USAGE ON SCHEMA permission_fixtures TO permission_view_reader;
 GRANT SELECT ON permission_fixtures.visible TO permission_view_reader;
+CREATE MATERIALIZED VIEW permission_fixtures.snapshot AS SELECT id FROM public.users;

@@ -329,15 +329,14 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await executor.close();
     }
   });
-  it("holds code that views, policies, indexes and constraints run before dispatch", async () => {
+  it("holds a read through a view, but not one of a materialized view", async () => {
     const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
     const { postgresPermissions, postgresRoutines } = await import(
       "../../server/app-only/postgres-input.ts"
     );
     expect(await loadPgParser()).toBe(true);
-    const owner = native(target);
-    const reader = native(target, undefined, "permission_view_reader");
-    const auto = (sql: string, runner = owner) => {
+    const executor = native(target);
+    const auto = (sql: string) => {
       const request = {
         attemptId: crypto.randomUUID(),
         access: "read" as const,
@@ -349,66 +348,26 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         routineCheck: postgresRoutines(sql),
         permissionCheck: { plan: postgresPermissions(sql), marks: [] },
       };
-      return runner.run(request);
+      return executor.run(request);
     };
-    const held = { ok: false, dispatched: false, kind: "routines" };
-    const added = (name: string) => ({
-      ...held,
-      finding: `code_fixtures.${name} isn’t built into PostgreSQL. Review required.`,
-    });
+    const held = {
+      ok: false,
+      dispatched: false,
+      kind: "views",
+      finding: "Auto mode can’t check permission_fixtures.visible. Review required.",
+    };
     try {
-      expect(await auto("SELECT id FROM code_fixtures.plain")).toMatchObject({ ok: true });
-      expect(await auto("SELECT id FROM code_fixtures.computed")).toMatchObject(added("tenant"));
-      // Documented limit: PostgreSQL records no dependency on a pinned built-in such as random().
-      expect(await auto("SELECT id FROM code_fixtures.sampled")).toMatchObject({ ok: true });
-      // Row security applies to the reader, not to the owner.
-      expect(await auto("SELECT id FROM code_fixtures.notes")).toMatchObject({ ok: true });
-      const policy = await auto("SELECT id FROM code_fixtures.notes", reader);
-      expect(policy).toMatchObject(added("tenant"));
-      // A routine hold, not a permission hit: Remember mode counts nothing.
-      expect(policy).not.toHaveProperty("permissions");
-      // Through a view, the check cannot tell whose policies apply and holds.
-      expect(await auto("SELECT id FROM code_fixtures.note_ids")).toMatchObject(added("tenant"));
-      expect(await auto("SELECT id FROM code_fixtures.indexed")).toMatchObject(added("always"));
-      expect(await auto("SELECT id FROM code_fixtures.checked")).toMatchObject(added("always"));
-      // Only policies a read applies count: no write policy, no policy of another role.
-      expect(await auto("SELECT id FROM code_fixtures.writes", reader)).toMatchObject({ ok: true });
-      // Code runs at any depth: a policy reading a protected table or a view, planner
-      // expressions of a partition key or statistics, and a domain cast inside a view.
-      expect(await auto("SELECT id FROM code_fixtures.docs")).toMatchObject({ ok: true });
-      expect(await auto("SELECT id FROM code_fixtures.docs", reader)).toMatchObject(
-        added("tenant"),
-      );
-      expect(await auto("SELECT id FROM code_fixtures.listed", reader)).toMatchObject(
-        added("tenant"),
-      );
-      expect(await auto("SELECT id FROM code_fixtures.parted")).toMatchObject(added("shift"));
-      expect(await auto("SELECT id FROM code_fixtures.measured")).toMatchObject(added("shift"));
-      expect(await auto("SELECT id FROM code_fixtures.casted")).toMatchObject(added("always"));
-      // A policy that reads a partitioned table runs the code of its partitions too.
-      expect(await auto("SELECT id FROM code_fixtures.shared", reader)).toMatchObject(
-        added("shift"),
-      );
-      // A composite type runs the code of its fields, here a domain constraint.
-      expect(await auto("SELECT v FROM code_fixtures.paired")).toMatchObject(added("always"));
-      // A partition key sorts its bounds with its operator class.
-      expect(await auto("SELECT id FROM code_fixtures.ordered")).toMatchObject(added("compare"));
-      // A policy granted to a group of the login applies.
-      expect(await auto("SELECT id FROM code_fixtures.grouped", reader)).toMatchObject(
-        added("always"),
-      );
-      // A view elsewhere in the statement leaves the login's policies alone, and a
-      // materialized view runs none of its definition.
+      const view = await auto("SELECT id FROM permission_fixtures.visible");
+      expect(view).toMatchObject(held);
+      // A view hold is not a permission hit: Remember mode counts nothing.
+      expect(view).not.toHaveProperty("permissions");
       expect(
-        await auto(
-          "SELECT w.id FROM code_fixtures.writes w CROSS JOIN code_fixtures.region_ids r",
-          reader,
-        ),
-      ).toMatchObject({ ok: true });
-      expect(await auto("SELECT id FROM code_fixtures.snapshot")).toMatchObject({ ok: true });
+        await auto("SELECT u.email FROM users u JOIN permission_fixtures.visible v ON v.id = u.id"),
+      ).toMatchObject(held);
+      expect(await auto("SELECT id FROM permission_fixtures.snapshot")).toMatchObject({ ok: true });
+      expect(await auto("SELECT id FROM users")).toMatchObject({ ok: true });
     } finally {
-      await owner.close();
-      await reader.close();
+      await executor.close();
     }
   });
 }

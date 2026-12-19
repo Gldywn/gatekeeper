@@ -565,14 +565,13 @@ unverified direct call or a model concern requires human approval. Every
 direct call must also resolve only to built-ins marked parallel safe. This
 holds built-ins that interpret masked arguments as SQL or relation names,
 which PostgreSQL 16 marks restricted or unsafe, and a test pins those
-markings. The driver also holds a read whose views, applicable row security
-policies, indexes, constraints, statistics or partition keys, followed through
-the relations, domains and types they use, depend on a function or operator added after
-the database was created. PostgreSQL records no dependency on most built-ins,
-so a built-in called from such code, or a foreign table, can still conceal
-what a read does, and a read it hides can escape Always ask or a data mark.
-A direct call to a parallel-safe built-in
-that reads outside tables still relies on the model. For direct references the driver
+markings. A read that names a view also waits for review, since the checks
+cannot see what its definition runs. A materialized view is stored data and
+passes. Row security policies, foreign tables, operator classes and the
+expressions of indexes, constraints, extended statistics and partition keys
+can still conceal calls, and a read they hide can escape Always ask or a data
+mark. A direct call to a parallel-safe built-in that reads outside tables
+still relies on the model. For direct references the driver
 checks names in the same session before automatic dispatch. An unresolved
 reference or a matching permission requires human review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows

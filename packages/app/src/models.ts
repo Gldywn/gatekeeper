@@ -64,9 +64,10 @@ export function concernText(finding?: Finding | null) {
   return `<span class="source">${jev}${escapeName(finding.name)}</span><span class="${concerns?.length ? "finding" : ""}">${text}</span>`;
 }
 
-export function routineFinding(text: string) {
-  return `<div class="cs-auto fn"><span class="source">${rowIcons[5]}Functions</span><span class="finding">${escapeName(text)}</span></div>`;
-}
+const holdFinding = (source: string, text: string) =>
+  `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">${escapeName(text)}</span></div>`;
+export const routineFinding = (text: string) => holdFinding(`${rowIcons[5]}Functions`, text);
+export const viewFinding = (text: string) => holdFinding(`${tableGrid}Views`, text);
 
 export function tabs(active: "service" | "agents" | "models" | "permissions", running = true) {
   const button = (key: string, name: string, icon: string) =>
