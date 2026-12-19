@@ -52,9 +52,10 @@ for (const file of readdirSync(contents, { recursive: true })) {
 
 const version = plist("CFBundleShortVersionString");
 const root = mkdtempSync("/private/tmp/gk-");
+const cache = mkdtempSync(join(root, "cache-"));
 const child = spawn(service, [], {
   cwd: root,
-  env: { HOME: root, NODE_OPTIONS: "--invalid-option" },
+  env: { HOME: root, NODE_OPTIONS: "--invalid-option", NODE_COMPILE_CACHE: cache },
   stdio: ["pipe", "ignore", "inherit", "pipe"],
   timeout: 15000,
 });
@@ -80,6 +81,8 @@ try {
   assert.deepEqual(await exit, [0, null]);
   assert(!existsSync(join(root, "relay.sock")));
   assert(statSync(join(root, "app.sqlite")).size > 0);
+  const entries = readdirSync(cache, { recursive: true, withFileTypes: true });
+  assert(!entries.some((entry) => entry.isFile()), "Unexpected external compilation cache");
   // Ad hoc signatures have no Team ID, so a hardened process cannot load the addon.
   if (mode === "--ad-hoc") {
     const copy = join(root, "gatekeeper-service");

@@ -17,6 +17,7 @@ fn main() {
             "bundle.mjs",
             "service-node-version",
             "sqlite.cjs",
+            "pg-module.mjs",
             "proof-service.mjs",
             "../../../pnpm-lock.yaml",
             "installer-fixture.c",

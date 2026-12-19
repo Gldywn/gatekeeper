@@ -57,6 +57,8 @@ async function bundle(proof) {
     resolve: {
       alias: {
         "libpg-query": plugin.resolve("libpg-query/wasm/index.js"),
+        "./libpg-query.js": resolve("pg-module.mjs"),
+        "pg-factory": plugin.resolve("libpg-query/wasm/libpg-query.js"),
         bindings: resolve("sqlite.cjs"),
       },
     },
@@ -78,7 +80,7 @@ async function bundle(proof) {
       emptyOutDir: false,
       rollupOptions: {
         output: {
-          // libpg-query loads its grammar beside the entry as soon as it is imported.
+          // The Emscripten loader reads __dirname even with a supplied grammar.
           intro: "const __dirname = import.meta.dirname;",
           entryFileNames: `${name}.mjs`,
           inlineDynamicImports: true,
@@ -93,7 +95,7 @@ async function bundle(proof) {
     JSON.stringify({
       main: relative(".", resolve(out, `${name}.mjs`)),
       mainFormat: "module",
-      useVfs: true,
+      useCodeCache: true,
       assets: { "libpg-query.wasm": plugin.resolve("libpg-query/wasm/libpg-query.wasm") },
       execArgv: ["--disable-sigusr1"],
       execArgvExtension: "none",
