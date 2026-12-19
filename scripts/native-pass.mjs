@@ -1,7 +1,16 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  unlinkSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -29,9 +38,10 @@ function stop(reason) {
   if (group) {
     try {
       process.kill(-group, "SIGKILL");
-      group = undefined;
     } catch (error) {
       if (error.code !== "ESRCH") console.error(error.message);
+    } finally {
+      group = undefined;
     }
   }
 }
@@ -54,9 +64,24 @@ async function run(command, args, variables) {
     process.stdout.write(chunk);
   });
   const [code, signal] = await once(child, "close");
+  // Keep the group on failure so stop() also reaches children that outlived their parent.
   if (code !== 0) throw Error(`${command} exited with ${signal ?? code}`);
   group = undefined;
   return output;
+}
+
+function removeStaleSockets() {
+  // The host can die before it prints the socket path. It writes its installation ID first.
+  const file = resolve(state, "installation");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const sockets = `/private/tmp/gk-${readFileSync(file, "utf8").replaceAll("-", "")}`;
+  if (!/^\/private\/tmp\/gk-[0-9a-f]{32}$/.test(sockets)) return;
+  const dir = lstatSync(sockets, { throwIfNoEntry: false });
+  if (!dir?.isDirectory() || dir.uid !== process.getuid()) return;
+  for (const entry of readdirSync(sockets, { withFileTypes: true })) {
+    if (entry.isSocket()) unlinkSync(resolve(sockets, entry.name));
+  }
+  rmdirSync(sockets);
 }
 
 async function freePort() {
@@ -77,7 +102,7 @@ async function pass() {
   if (!(await docker("image", "ls", "--quiet", image)))
     throw Error(`Missing local image ${image}.`);
   const runId = await exec("date", "+%Y%m%d-%H%M%S");
-  const name = `gatekeeper-test-${runId}`;
+  const name = `gatekeeper-test-${runId}-${id.slice(0, 8)}`;
   const port = await freePort();
   if (failure) throw Error(failure);
   console.log(`${name} on 127.0.0.1:${port}`);
@@ -88,6 +113,8 @@ async function pass() {
     "never",
     "--rm",
     "--detach",
+    // Keep PostgreSQL out of PID 1 so the timeout can force it to exit.
+    "--init",
     "--name",
     name,
     "--label",
@@ -100,7 +127,17 @@ async function pass() {
     "POSTGRES_DB=gatekeeper_test",
     "-e",
     "POSTGRES_HOST_AUTH_METHOD=trust",
+    // PostgreSQL must stop even if the runner receives SIGKILL.
+    "--entrypoint",
+    "timeout",
     image,
+    "-s",
+    "INT",
+    "-k",
+    "10",
+    "900",
+    "docker-entrypoint.sh",
+    "postgres",
   );
   // The image starts a temporary server on a Unix socket during initialization.
   for (let attempt = 0; ; attempt++) {
@@ -152,6 +189,13 @@ try {
     if (container) await docker("rm", "--force", container);
   } catch (error) {
     failure ??= error.message;
+  }
+  if (failure && started) {
+    try {
+      removeStaleSockets();
+    } catch (error) {
+      console.error(error.message);
+    }
   }
   clearTimeout(timer);
 }

@@ -59,8 +59,17 @@ Run `pnpm run native-pass` without arguments from the workspace root on macOS.
 Have the dependencies, Cargo cache and `postgres:16-alpine` image available locally
 and Docker running. The command builds the ad hoc debug app offline, runs the read
 proof at width 1000 against disposable PostgreSQL on loopback and checks shutdown.
-Keep the window active and the pointer outside the sidebar. The command stops the
-container on exit and leaves snapshots under `.orch/state/<uuid>/`.
+The app opens a window and takes keyboard focus for about a minute.
+Keep the window active and the pointer outside the sidebar.
+
+Give the command more than its 10-minute budget so it can clean up on timeout.
+It stops the container on exit. If the runner dies, an independent timer stops
+PostgreSQL after 15 minutes. Snapshots stay under `.orch/state/<uuid>/`.
+
+Outside the checkout, the app uses `/private/tmp/gk-<installation-id>` for Unix
+sockets. A forced exit can leave that directory behind. macOS may keep preferences,
+saved window state and WebKit caches for `dev.trygatekeeper.proof`.
+Cargo may update cache bookkeeping under `~/.cargo`.
 
 ### Manual proofs
 
