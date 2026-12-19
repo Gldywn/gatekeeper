@@ -132,7 +132,11 @@ export function showGrid(
     reader.render(order.indexOf(row), rowFields(data.fields, keys, row.getData()), target);
   }
   function reveal(row: RowComponent, focus: boolean) {
+    // Scrolling to a page's first row clears both axes in Tabulator's virtual renderer.
+    const holder = find(".tabulator-tableholder");
+    const left = holder.scrollLeft;
     void row.scrollTo("nearest", false);
+    holder.scrollLeft = left;
     if (focus)
       row
         .getElement()
@@ -211,10 +215,16 @@ export function showGrid(
     grid.redraw();
     zoom.focus({ preventScroll: true });
   };
+  // Escape should close just the reader even if the browser's cancel event isn't cancelable.
+  overlay.onkeydown = (e) => {
+    if (e.key !== "Escape" || !selected) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeRow();
+  };
   overlay.oncancel = (e) => {
     e.preventDefault();
-    if (selected) closeRow();
-    else close();
+    close();
   };
   zoom.onclick = enlarge;
   function enlarge() {
