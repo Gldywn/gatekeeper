@@ -2,7 +2,7 @@ import { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { checks } from "./cloud.js";
-import type { DecisionModel, Input } from "./decision.js";
+import type { Adapter, DecisionModel, Input } from "./decision.js";
 
 export const layaId = "laya-multilingual";
 export const layaDefaults = {
@@ -11,6 +11,18 @@ export const layaDefaults = {
   action_danger: 0,
   secret_disclosure: 0.225763,
   insufficient_context: 0.17657,
+};
+export const layaAdapter: Adapter = {
+  id: layaId,
+  name: "Laya",
+  provider: "FluidInference",
+  location: "local",
+  disclosure: "none",
+  credential: null,
+  downloadBytes: null,
+  state: "available",
+  defaults: layaDefaults,
+  connect: localModel,
 };
 
 let channel: Socket | undefined;

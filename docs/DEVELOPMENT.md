@@ -105,6 +105,12 @@ opts in through the connection settings, checks the result over the relay and
 verifies that a second request waits for review. Resetting thresholds must
 disarm Auto mode. Use width 1000 for this pass.
 
+For a local model pass, copy the verified Laya directory from the calibration
+example below into a fresh private test root and set `GATEKEEPER_TEST_MODEL=laya`.
+The proof uses the real local model. It checks two reads in sequence with
+the default cutoffs, approves the first by hand and leaves the second pending.
+Removing the model file must disarm Auto mode. Only the test copy is removed.
+
 ### Decision model calibration
 
 Run `pnpm --filter @gldywn/gatekeeper-mcp-server exec node --import tsx evals/app-jev.ts`
@@ -135,6 +141,26 @@ flag every labelled action risk. The separate PostgreSQL routine check is
 tested on a disposable database, never inferred from model scores.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
+
+Use `evals/app-models.ts` instead for Gemini Decision and Laya. The two
+adapters share 120 development inputs and a new 100-case holdout. The
+development set shortens one list to fit the smaller context. Each model
+gets its own cutoffs from its development scores using the same rule.
+Reports under `.scratch/decisions/` are created exclusively to prevent
+accidental repeats. Never tune from a holdout.
+
+* With no arguments the command checks the Gemini inputs offline. For an
+  authorized measurement, set `GEMINI_API_KEY_FILE` to the path of a
+  private file with mode 0600. Use `--development --live` for two passes.
+  Freeze all five cutoffs before `--holdout --live`. Each evaluation sends
+  one request with five questions to Google. A missing model echo is null.
+* On macOS 14 or newer, build the local example with
+  `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example laya`.
+  An explicit `packages/app/src-tauri/target/debug/examples/laya --download`
+  fetches the pinned files into `.scratch/`. Use `--laya` on the evaluation
+  command to verify input lengths offline. Append `--development` or,
+  after freezing the cutoffs, `--holdout`. Each complete evaluation makes
+  five local predictions. The input check loads the model before timing begins.
 
 ## Commands
 

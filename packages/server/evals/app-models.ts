@@ -65,7 +65,7 @@ async function run(args: string[]) {
       if (args.length !== 2 || !["--development", "--holdout"].includes(args[1])) throw Error();
       return await measure(
         model,
-        new URL("../../../.orch/295/laya/", import.meta.url),
+        new URL("../../../.scratch/decisions/", import.meta.url),
         args[1] === "--holdout" ? layaDefaults : undefined,
       );
     } finally {
@@ -83,8 +83,9 @@ async function run(args: string[]) {
     args[1] !== "--live"
   )
     throw Error();
-  const dir = new URL("../../../.orch/295/gemini/", import.meta.url);
-  const handle = await open(new URL("gemini.key", dir), "r");
+  const dir = new URL("../../../.scratch/decisions/", import.meta.url);
+  if (process.env.CI || !process.env.GEMINI_API_KEY_FILE) throw Error();
+  const handle = await open(process.env.GEMINI_API_KEY_FILE, "r");
   let key: string;
   try {
     const stat = await handle.stat();

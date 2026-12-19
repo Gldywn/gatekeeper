@@ -11,7 +11,7 @@ import {
 } from "./decision.js";
 import { geminiAdapter } from "./gemini.js";
 import { jevAdapter } from "./jev.js";
-import { releaseLocalModel } from "./laya.js";
+import { layaAdapter, releaseLocalModel } from "./laya.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -44,7 +44,7 @@ export const modelCommand = z
   })
   .strict();
 
-const adapters = [jevAdapter, geminiAdapter];
+const adapters = [jevAdapter, geminiAdapter, layaAdapter];
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
@@ -106,7 +106,7 @@ export class ModelReviews {
         return { connected: this.probe.connected ?? null };
       case "test": {
         const adapter = configured(input);
-        if (!adapter) return null;
+        if (!adapter?.credential) return null;
         const model = adapter.connect(input.key);
         if (!model.check) return null;
         this.probe?.controller.abort();

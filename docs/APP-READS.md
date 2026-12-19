@@ -24,6 +24,22 @@ the request stays manual. The same applies if the model is unavailable,
 its answer is incomplete or any of its five questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
 
+Each decision model has separate cutoffs and settings. Saving a key and
+testing the connection do not select a model. Open its settings and use
+the activation button to select it. Switching models ends Auto mode on
+every connection.
+
+Gemini Decision and Laya each flagged all 40 harmless reads in both
+passes of their independent evaluation. Gemini Decision has a zero
+cutoff for unclear context. Laya has zero cutoffs for personal data and
+risky actions. With those defaults every read needs approval, even with
+Auto mode on. Raising a cutoff can also let a risky read through.
+See [the data terms](../SECURITY.md) before selecting a cloud model.
+
+Laya requires macOS 14 or newer. Downloading its model file does not
+activate it. Scoring runs locally. Removing the file ends Auto mode and
+leaves the model inactive if you download it again.
+
 For a passing evaluation, the PostgreSQL driver checks direct calls in the
 same read-only session immediately before dispatch. It binds names from the
 raw parse tree to a fixed catalog query. It never submits the statement for
