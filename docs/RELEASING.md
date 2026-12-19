@@ -56,7 +56,9 @@ provide your Apple Account and [Team ID](https://developer.apple.com/help/glossa
 Enter an [app-specific password](https://support.apple.com/en-us/102654)
 only at Apple's secure prompt.
 
-Use a clean checkout and keep it unchanged during the build.
+Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
+at its root to use the same pinned dependencies as CI. Keep the checkout unchanged
+during the build.
 From the repository root in zsh, select the identity by its certificate hash
 from the first command and enter the saved profile name.
 
@@ -73,8 +75,10 @@ After `syspolicy_check notary-submission`, the script submits the zipped app to
 and staples the ticket to the app. It checks the app with `syspolicy_check distribution`.
 
 The terminal needs permission to control Finder to set the background, window
-size and icon positions. The script reopens the compressed image read-only to
-check the layout and the stapled copy. It signs the image, submits it separately
+size and icon positions. This grants access to all Finder windows until revoked
+in System Settings under Privacy & Security, Automation. The script reopens the
+compressed image read-only to check the layout and the stapled copy.
+It signs the image, submits it separately
 and staples its own ticket. Both submissions must be accepted with no reported
 issues. Both artifacts must pass `codesign`, `stapler validate` and `spctl`.
 
