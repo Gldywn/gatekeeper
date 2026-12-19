@@ -76,10 +76,15 @@ impl Child {
             let mut status = 0;
             match unsafe { libc::waitpid(self.pid, &mut status, flags) } {
                 0 => break,
-                -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {
-                    continue;
+                -1 => {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    #[cfg(test)]
+                    eprintln!("waitpid({}) failed with {error}", self.pid);
+                    return Err(());
                 }
-                -1 => return Err(()),
                 _ => self.status = Some(ExitStatus::from_raw(status)),
             }
         }
@@ -190,6 +195,13 @@ impl Process {
             "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))
         else {
             *busy = service.stop() == Some(75);
+            #[cfg(test)]
+            if let Some(status) = service.child.status {
+                eprintln!(
+                    "service pid={} exited before readiness with {status}",
+                    service.child.pid
+                );
+            }
             return Err(());
         };
         if ready["protocol"] != 1
