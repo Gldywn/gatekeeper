@@ -5,7 +5,7 @@ import postgresql from "./assets/postgresql.svg";
 import sqlite from "./assets/sqlite.svg";
 
 function engine(name: string, logo: string, selected = false) {
-  return `<div class="engine" data-engine="${name}"><img alt="" src="${logo}"><b>${name}</b>${selected ? checkIcon : "<span>Coming soon</span>"}</div>`;
+  return `<div class="engine"><img alt="" src="${logo}"><b>${name}</b>${selected ? checkIcon : "<span>Coming soon</span>"}</div>`;
 }
 
 export const connection = `<section class="sheet flow engine-list" aria-labelledby="add">
