@@ -23,6 +23,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { BUILD, INPUTS, inputs, KEV, matches, ROOT } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
+import { entries } from "./tar.mjs";
 
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const WORK = join(BUILD, "work");
@@ -260,13 +261,55 @@ function assemble(python) {
   );
 }
 
-function licenses() {
+// The standalone build's metadata names, for each extension module, the libraries it links
+// and their licence texts, which only its full archive carries.
+function cpythonNotices(python) {
+  const archive = join(STAGE, list.find((i) => i.url === manifest.python.notices.url).file);
+  const texts = new Map();
+  for (const e of entries(archive)) {
+    if (e.name !== "python/PYTHON.json" && !e.name.startsWith("python/licenses/")) continue;
+    if (e.type !== "file" || e.name.split("/").some((p) => ["", ".", ".."].includes(p)))
+      throw Error(`unexpected notice entry: ${e.name}`);
+    texts.set(e.name.slice("python/".length), e.data);
+  }
+  const info = JSON.parse(texts.get("PYTHON.json"));
+  const shipped = (name) => {
+    const file = `lib/python3.13/lib-dynload/${name}.cpython-313-darwin.so`;
+    return !existsSync(join(python, file)) || existsSync(join(RESOURCES, "python", file));
+  };
+  const needed = new Map([[info.license_path, new Set(info.licenses)]]);
+  for (const [name, variants] of Object.entries(info.build_info.extensions)) {
+    if (!shipped(name)) continue;
+    for (const v of variants) {
+      const linked = (v.links ?? []).filter((l) => !l.system && !l.framework);
+      if (linked.length && !v.license_paths?.length)
+        throw Error(`${name} links ${linked.map((l) => l.name)} without a licence file`);
+      for (const path of v.license_paths ?? [])
+        needed.set(path, new Set([...(needed.get(path) ?? []), ...(v.licenses ?? [])]));
+    }
+  }
+  return [...needed].sort().map(([path, ids]) => {
+    const dest = join(RESOURCES, "licenses/cpython", path.split("/").pop());
+    if (!texts.has(path)) throw Error(`missing licence text ${path}`);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, texts.get(path));
+    return {
+      name: path.replace(/^.*LICENSE\.(.*)\.txt$/, "$1"),
+      version: `CPython ${manifest.python.version} build`,
+      license: [...ids].join(" AND ") || null,
+      files: [relative(RESOURCES, dest)],
+    };
+  });
+}
+
+function licenses(python) {
   const components = [
     {
       name: "CPython",
       version: manifest.python.version,
       files: ["python/lib/python3.13/LICENSE.txt"],
     },
+    ...cpythonNotices(python),
     {
       name: "kev",
       version: manifest.kev.revision,
@@ -463,7 +506,7 @@ if (JSON.stringify(wheels) !== JSON.stringify(manifest.wheels))
   throw Error("helper.json's wheels differ from what Kev's uv.lock gives; run lock.mjs");
 const python = install(list);
 assemble(python);
-licenses();
+licenses(python);
 normalize();
 const code = check();
 const { text, files, bytes } = inventory(code);

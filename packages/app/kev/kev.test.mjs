@@ -1,8 +1,12 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
+import { entries } from "./tar.mjs";
 
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const models = JSON.parse(readFileSync(join(KEV, "models.json"), "utf8"));
@@ -67,5 +71,24 @@ describe("wheel derivation", () => {
   it("refuses a lock that holds one package at two versions", () => {
     const pkg = (version) => ({ name: "numpy", version, dependencies: [] });
     expect(() => derive({ package: [pkg("1.0"), pkg("2.0")] })).toThrow("several versions");
+  });
+});
+
+describe("tar reader", () => {
+  it("reads files, long names and links from a .tar.zst", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kev-tar-"));
+    const long = `python/licenses/${"x".repeat(120)}.txt`;
+    mkdirSync(join(dir, "src/python/licenses"), { recursive: true });
+    writeFileSync(join(dir, "src", long), "notice");
+    symlinkSync("elsewhere", join(dir, "src/python/link"));
+    execFileSync("tar", ["-cf", join(dir, "a.tar"), "-C", join(dir, "src"), "python"]);
+    writeFileSync(join(dir, "a.tar.zst"), zstdCompressSync(readFileSync(join(dir, "a.tar"))));
+    const found = Object.fromEntries(
+      [...entries(join(dir, "a.tar.zst"))].map((e) => [e.name.replace(/\/$/, ""), e]),
+    );
+    expect(found[long].type).toBe("file");
+    expect(found[long].data.toString()).toBe("notice");
+    expect(found["python/link"].type).toBe("link");
+    expect(found["python/licenses"].type).toBe("dir");
   });
 });

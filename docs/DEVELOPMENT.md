@@ -185,8 +185,11 @@ cannot establish the accuracy of the additional findings.
 ### Kev helper
 
 The Kev scorer runs in a separate helper app with its own Python. Its inputs are pinned in
-`packages/app/kev/helper.json`: a standalone CPython build, uv, Kev's scoring sources, the
-exact wheels and the licence texts some wheels omit. Each has a URL, size and SHA-256 digest.
+`packages/app/kev/helper.json`: a standalone CPython build, uv, Kev's scoring sources and
+lockfile, the exact wheels and the licence texts some wheels omit. Each has a URL, size and
+SHA-256 digest. The full archive of the same CPython build supplies the licence texts of the
+libraries linked into CPython. The build fails when a shipped module links a library that has
+none.
 `packages/app/kev/models.json` pins the model files the app downloads later. The helper never
 contains model weights.
 
@@ -207,6 +210,12 @@ installs those files the way the app's installer does, runs the copy with an emp
 environment, checks a Metal operation, and runs it again next to hostile
 Python files and settings. To change the wheels, take Kev's `uv.lock` at the new revision, run
 `node packages/app/kev/lock.mjs <uv.lock>` and review the output before replacing `wheels`.
+The build refuses wheels that differ from what the pinned lock gives as of
+`kev.wheelsDerivedAt`.
+
+Open before the helper is published: the wheels built from Rust (`tokenizers`, `hf_xet`,
+`pydantic_core`, `safetensors`) link crates statically and do not ship those crates' licence
+notices. The bundle's licence index does not cover them yet.
 
 ## Commands
 
