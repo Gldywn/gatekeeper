@@ -15,6 +15,7 @@ fn main() {
         use std::{path::PathBuf, process::Command};
         for path in [
             "bundle.mjs",
+            "installer-fixture.c",
             "../../server/app-only",
             "../../server/src",
             "../../plugin/src/sql",

@@ -105,12 +105,19 @@ opts in through the connection settings, checks the result over the relay and
 verifies that a second request waits for review. Resetting thresholds must
 disarm Auto mode. Use width 1000 for this pass.
 
-Only the separate test service registers Laya. For a local model pass,
-copy the verified Laya directory from the calibration
-example below into a fresh private test root and set `GATEKEEPER_TEST_MODEL=laya`.
+Only the separate test service registers local models. For an installer check,
+use a fresh private test root with width 440 and `GATEKEEPER_TEST_MODEL=installer`.
+Keep the proof window focused. The test opens Decision model, installs two tiny
+embedded files and an ad hoc signed helper archive, then removes them. It never
+runs the helper. The fixture has no adapter, cutoffs or activation.
+
+For a real local model pass, move the calibration example's
+`laya-multilingual-573da8e67f7c` folder into a fresh private test root on the
+same volume. The installation record checks directory identity, so use a
+disposable download and preserve its inodes. Set `GATEKEEPER_TEST_MODEL=laya`.
 The proof uses the real local model. It checks two reads in sequence with
 the default cutoffs, approves the first by hand and leaves the second pending.
-Removing the model file must disarm Auto mode. Only the test copy is removed.
+Removing the model file must disarm Auto mode. This removes the disposable download.
 
 ### Decision model calibration
 

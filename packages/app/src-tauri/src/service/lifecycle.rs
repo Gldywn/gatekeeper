@@ -56,7 +56,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut busy,
-            self.laya.clone(),
+            self.local[crate::laya::ID].clone(),
         )
         .is_ok()
             || !busy
@@ -162,7 +162,6 @@ impl Host {
         }
         if disable {
             self.listener.take();
-            let _ = stale(&self.sockets.join("access.sock"));
             if self.login.item(2) != 0 {
                 return Err(());
             }

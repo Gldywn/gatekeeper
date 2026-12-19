@@ -23,6 +23,12 @@ fn start_with_service(root: &Path, entry: &str) -> Host {
     .expect("service startup")
 }
 
+fn shutdown(host: Host) {
+    let sockets = host.sockets.clone();
+    drop(host);
+    assert!(!sockets.try_exists().unwrap());
+}
+
 fn attach(host: &mut Host, reference: &str, accept: bool) {
     attach_with_grant(host, reference, accept, false)
 }
@@ -41,7 +47,7 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
     let mut input = relay.stdin.take().unwrap();
     let until = Instant::now() + Duration::from_secs(8);
     while Instant::now() < until {
-        if let Ok((stream, _)) = host.listener.as_ref().unwrap().accept() {
+        if let Ok((stream, _)) = host.listener.as_ref().unwrap().socket.accept() {
             let allowed = host.provision(stream).is_ok();
             if allowed != accept {
                 let _ = relay.kill();
@@ -129,6 +135,78 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
     }
 }
 
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn fixture_installs_only_on_request_and_cannot_authorize_reads() {
+    use crate::local::FIXTURE;
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let list = json!({"action":"models"});
+    let id = FIXTURE.id;
+    let mut host = start(&root);
+    assert!(
+        host.model_command(&json!({"action":"downloadModel","model":id}))
+            .is_err()
+    );
+    drop(host);
+    let mut host = start_with_service(&root, "test-service.mjs");
+    let catalog = host.model_command(&list).unwrap();
+    let index = catalog["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|m| m["id"] == id)
+        .unwrap();
+    assert_eq!(catalog["available"][index]["state"], "download");
+    assert_eq!(
+        catalog["available"][index]["downloadBytes"],
+        FIXTURE.bytes()
+    );
+    assert!(!root.join(id).exists() && host.download.is_none());
+    host.model_command(&json!({"action":"downloadModel","model":id}))
+        .unwrap();
+    for restart in [false, true] {
+        if restart {
+            drop(host);
+            host = start_with_service(&root, "test-service.mjs");
+            assert!(host.download.is_none());
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while host.model_command(&list).unwrap()["available"][index]["state"] != "available" {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            host.model_command(
+                &json!({"action":"saveModel","activate":true,"model":id,"policy":catalog["policy"]})
+            )
+            .is_err()
+        );
+        assert!(host.profiles.registry().selection.is_none() && host.armed.is_empty());
+    }
+    let snapshot = FIXTURE.current(&root).unwrap();
+    let head = FIXTURE.path(&root, &snapshot).join("adapter/head");
+    fs::remove_file(&head).unwrap();
+    assert_eq!(
+        host.model_command(&list).unwrap()["available"][index]["state"],
+        "unavailable"
+    );
+    assert!(host.download.is_none());
+    fs::write(head, b"abc").unwrap();
+    // An expired retry must not start another check just as removal is confirmed.
+    host.local[id].set(
+        FIXTURE.current(&root).unwrap(),
+        crate::laya::Status::Retry(Instant::now()),
+    );
+    host.model_command(&json!({"action":"removeModel","model":id}))
+        .unwrap();
+    assert!(!root.join(id).exists() && !root.join(format!("{id}.helper")).exists());
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
@@ -182,24 +260,31 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
         "model":crate::laya::ID,"policy":policy}))
             .is_err()
     );
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.model_command(&list).unwrap(), active);
-    drop(host);
+    shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
-    use crate::laya::{self, DIRECTORY, ID};
+    use crate::{
+        laya::{self, ID},
+        local::{LAYA, invalid_bundle},
+    };
     if !laya::supported() {
         return;
     }
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
     let root = path.canonicalize().unwrap();
-    let partial = root.join(format!("{DIRECTORY}.partial"));
+    let partial = root.join(ID).join("partial");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(root.join(ID))
+        .unwrap();
     fs::create_dir(&partial).unwrap();
     let mut host = start_with_service(&root, "test-service.mjs");
     assert!(!partial.exists());
@@ -224,15 +309,19 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
     assert!(host.profiles.registry().selection.is_none());
     assert_ne!(missing["selected"]["revision"], json!(revision));
 
-    let folder = root.join(DIRECTORY);
-    laya::invalid_bundle(&folder);
+    let folder = invalid_bundle(&root);
+    let partial = root.join("moved");
     let replaced = host.model_command(&list).unwrap();
-    assert_eq!(replaced["available"][index]["state"], "available");
+    assert_eq!(replaced["available"][index]["state"], "unavailable");
     assert_eq!(replaced["selected"]["inUse"], false);
     let mut activate = json!({"action":"saveModel","activate":true,"model":ID,
         "policy":catalog["policy"],"revision":revision});
     assert!(host.model_command(&activate).is_err());
     activate["revision"] = replaced["selected"]["revision"].clone();
+    assert!(host.model_command(&activate).is_err());
+    // Simulate a previous successful load to exercise consent loss without real weights.
+    let initialized =
+        |host: &Host| host.local[ID].set(LAYA.current(&root).unwrap(), laya::Status::Ready);
     let question = b"{\"id\":1,\"instructions\":\"\",\"state\":\"\",\"score\":false}\n";
     enum Restore {
         AfterTick,
@@ -242,7 +331,18 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
     }
     use Restore::*;
     for restore in [AfterTick, BeforeTick, BeforeQuit, AfterQuit] {
+        initialized(&host);
         let active = host.model_command(&activate).unwrap();
+        host.local[ID].set(LAYA.current(&root).unwrap(), laya::Status::Checking);
+        let checking = host.model_command(&list).unwrap();
+        assert_eq!(checking["hasSelection"], true);
+        assert_eq!(checking["selected"]["inUse"], false);
+        assert_eq!(checking["available"][index]["checking"], true);
+        initialized(&host);
+        assert_eq!(
+            host.model_command(&list).unwrap()["selected"]["inUse"],
+            true
+        );
         let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
         host.armed.insert(
             Uuid::new_v4(),
@@ -252,12 +352,12 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
                 model,
             },
         );
-        assert!(host.laya.intact());
+        assert!(host.local[ID].intact());
         fs::rename(&folder, &partial).unwrap();
         if matches!(restore, AfterTick) {
             host.tick().unwrap();
         } else {
-            host.laya
+            host.local[ID]
                 .serve(&root, &question[..], std::io::sink())
                 .unwrap();
         }
@@ -265,7 +365,7 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
             fs::rename(&partial, &folder).unwrap();
         }
         if matches!(restore, BeforeQuit | AfterQuit) {
-            drop(host);
+            shutdown(host);
             if matches!(restore, AfterQuit) {
                 fs::rename(&partial, &folder).unwrap();
             }
@@ -282,9 +382,12 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
         );
         activate["revision"] = host.model_command(&list).unwrap()["selected"]["revision"].clone();
     }
+    initialized(&host);
     host.model_command(&activate).unwrap();
     let mut output = Vec::new();
-    host.laya.serve(&root, &question[..], &mut output).unwrap();
+    host.local[ID]
+        .serve(&root, &question[..], &mut output)
+        .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&output).unwrap(),
         json!({"id":1,"value":null})
@@ -295,20 +398,19 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
     assert_eq!(failed["available"][index]["state"], "unavailable");
     assert_eq!(failed["selected"]["inUse"], false);
     assert!(host.profiles.registry().selection.is_none());
-    laya::invalid_bundle(&partial);
     let remove =
         json!({"action":"removeModel","model":ID,"revision":failed["selected"]["revision"]});
     host.model_command(&remove).unwrap();
     assert!(!folder.exists());
-    fs::rename(&partial, &folder).unwrap();
+    let folder = invalid_bundle(&root);
     let repaired = host.model_command(&list).unwrap();
-    assert_eq!(repaired["available"][index]["state"], "available");
+    assert_eq!(repaired["available"][index]["state"], "unavailable");
     assert_eq!(repaired["selected"]["inUse"], false);
     fs::remove_file(folder.join("tokenizer.json")).unwrap();
     let incomplete = host.model_command(&list).unwrap();
     assert_eq!(incomplete["available"][index]["state"], "unavailable");
     assert_eq!(incomplete["available"][index]["failed"], true);
-    drop(host);
+    shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -340,7 +442,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     assert_eq!(pending["selected"]["inUse"], false);
     assert_eq!(pending["selected"]["hasKey"], true);
     assert!(host.profiles.registry().selection.is_none());
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.model_command(&load).unwrap(), pending);
     assert!(host.profiles.registry().selection.is_none());
@@ -352,7 +454,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     assert_eq!(saved["selected"]["hasKey"], true);
     assert!(!saved.to_string().contains(&key));
     assert!(host.model_command(&request).is_err());
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.model_command(&load).unwrap(), saved);
     let mut draft = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
@@ -408,7 +510,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     assert!(host.handle(&arm).is_err());
     arm["revision"] = updated["selected"]["revision"].clone();
     host.handle(&arm).unwrap();
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert!(host.armed.is_empty());
     host.handle(&arm).unwrap();
@@ -425,7 +527,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
         host.model_command(&request).unwrap()["selected"]["hasKey"],
         false
     );
-    drop(host);
+    shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -460,17 +562,15 @@ fn relay_setup_and_relaunch() {
     let reference = settings["reference"].as_str().unwrap();
     let mut wrong = UnixStream::connect(host.sockets.join("access.sock")).unwrap();
     writeln!(wrong, "{reference}").unwrap();
-    let (stream, _) = host.listener.as_ref().unwrap().accept().unwrap();
+    let (stream, _) = host.listener.as_ref().unwrap().socket.accept().unwrap();
     assert!(host.provision(stream).is_err());
     attach(&mut host, stale["reference"].as_str().unwrap(), false);
     attach(&mut host, reference, true);
     let registry = host.profiles.registry().clone();
     assert_eq!(registry.registrations.len(), 1);
     let id = registry.registrations[reference].id;
-    let sockets = host.sockets.clone();
     process::check_interruptions(&mut host);
-    drop(host);
-    assert!(!sockets.exists());
+    shutdown(host);
     let mut host = start(&root);
     attach(&mut host, reference, true);
     assert_eq!(host.profiles.registry().registrations[reference].id, id);
@@ -490,8 +590,29 @@ fn relay_setup_and_relaunch() {
     host.profiles.save_registry(registry).unwrap();
     assert!(host.restart().is_err());
     assert_eq!(host.status()["state"], "unavailable");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn shutdown_removes_only_its_own_sockets_even_with_duplicate_descriptors() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let host = start(&root);
+    let sockets = host.sockets.clone();
+    let _duplicate = host.reopen.as_ref().unwrap().socket.try_clone().unwrap();
+    let access = sockets.join("access.sock");
+    fs::remove_file(&access).unwrap();
+    let replacement = UnixListener::bind(&access).unwrap();
+    fs::set_permissions(&access, fs::Permissions::from_mode(0o600)).unwrap();
     drop(host);
-    assert!(!sockets.exists());
+    assert!(!sockets.join("show.sock").exists());
+    assert!(UnixStream::connect(&access).is_ok());
+    drop(replacement);
+    fs::remove_file(access).unwrap();
+    fs::remove_dir(sockets).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -516,7 +637,8 @@ fn service_lifecycle() {
     assert_eq!(host.service.as_ref().unwrap().authority(), owner);
     host.check_busy().unwrap();
     assert_eq!(host.status()["state"], "busy");
-    let entry = std::mem::take(&mut host.entry);
+    // An empty script name makes Node wait for input on the local model socket.
+    let entry = std::mem::replace(&mut host.entry, root.join("missing.mjs"));
     assert!(host.change_service("restart").is_err());
     assert_eq!(host.status()["state"], "unavailable");
     host.entry = entry;
@@ -532,12 +654,12 @@ fn service_lifecycle() {
     assert!(host.change_service("disable").is_err());
     assert!(host.service.is_none() && host.profiles.registry().disabled);
     models::check_offline_download(&mut host);
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert!(host.service.is_none() && host.listener.is_none());
     assert!(Launch::acquire(&root).is_err());
     assert!(Host::show_existing(&root));
-    host.reopen.as_ref().unwrap().accept().unwrap();
+    host.reopen.as_ref().unwrap().socket.accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
     let edit = serde_json::from_value(body["editId"].clone()).unwrap();
     let session = Uuid::new_v4();
@@ -592,13 +714,13 @@ fn service_lifecycle() {
     assert!(host.service.is_none() && host.failed);
     fs::remove_dir(&path).unwrap();
     host.change_service("disable").unwrap();
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.status()["state"], "stopped");
     host.change_service("restart").unwrap();
-    drop(host);
+    shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.status()["state"], "running");
-    drop(host);
+    shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }

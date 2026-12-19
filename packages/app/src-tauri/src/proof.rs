@@ -168,16 +168,20 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         return Ok(String::new());
     }
     if body == &serde_json::json!({"action":"captureRead"}) {
-        return Ok(if env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
-            "desktop"
-        } else if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
-            "life"
-        } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
-            "review"
-        } else {
-            ""
-        }
-        .into());
+        return Ok(
+            if env::var("GATEKEEPER_TEST_MODEL").as_deref() == Ok("installer") {
+                "installer"
+            } else if env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
+                "desktop"
+            } else if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
+                "life"
+            } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+                "review"
+            } else {
+                ""
+            }
+            .into(),
+        );
     }
     // Keep diagnostics finite. Never forward arbitrary web content to the terminal.
     if let Some(

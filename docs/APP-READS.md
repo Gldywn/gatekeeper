@@ -44,19 +44,40 @@ same read-only session immediately before dispatch. It binds names from the
 raw parse tree to a fixed catalog query. It never submits the statement for
 planning or argument resolution. Even planning could execute user code.
 It records the effective search path and uses only pg_catalog for its own
-lookup. A savepoint restores the original path before execution.
+lookup, with JIT compilation off. A savepoint restores both before execution.
 
 For each function (including aggregates and window functions), operator
 and cast target, the driver checks every matching candidate in scope.
+For a function call, it counts the arguments in the raw parse tree and
+skips candidates that cannot take that number, even with defaults or a
+variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.
+Field notation such as `(expr).name` counts as a call with one argument.
 Qualified names use only their specified schema. It requires pg_catalog
 objects and implementations below PostgreSQL's first normal object ID
-(16384) and rejects extension routines. It checks column types for custom
+(16384) and rejects extension routines. Each implementation must also be
+marked parallel safe. PostgreSQL marks a built-in that runs SQL text or
+reads a relation named by an argument as parallel restricted or unsafe.
+For example, `query_to_xml`, `table_to_xml` and `ts_stat` require review,
+whatever their masked arguments contain. It checks column types for custom
 I/O and casts added between built-in types. A missing routine, a possible
 user overload, unknown call syntax or a failed check requires manual review.
-An unrelated overload of the same name can cause a hold. So can an
+An unrelated overload with the same number of arguments can cause a hold.
+For example, `age(now())` waits for review because `age(xid)` is not
+parallel safe. So do some harmless built-ins that read session state,
+such as `random()`, `current_schema()` and `pg_backend_pid()`. So can an
 expression such as `BETWEEN` when the raw grammar does not identify the
 underlying operators. The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
+These parallel markings were verified on PostgreSQL 16. A test fails if a
+server marks one of those query or relation built-ins parallel safe.
+
+Auto mode holds every read that names a view, since the checks cannot see
+what its definition runs. The card shows the view under Views. A
+materialized view is stored data and passes. The checks do not cover row
+security policies, nor the expressions of indexes, constraints, extended
+statistics or partition keys, nor operator classes. A function added to
+the database can run there without review, for example when planning
+evaluates an index predicate.
 
 Before dispatch the app checks the original SQL, lease, grant, destination
 revision, model and policy again. Both approval paths use the same execution
@@ -207,13 +228,14 @@ or run a program even in a read-only transaction. Reading a
 [foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
 can run external code or contact another server.
 
-A view or a row security policy can call a function absent from the submitted
-SQL. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
-interpret arguments as queries or relation names. The model sees placeholders
-for literal arguments. The catalog check verifies only direct calls. Auto mode
-can therefore run a read without seeing what these indirect calls do.
-Always ask and the two data marks cannot guarantee a pause for reads hidden
-inside those arguments.
+A row security policy, an index or a constraint can call a function absent
+from the submitted SQL. Always ask and the two data marks cannot guarantee a
+pause for data that such code reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
+interpret arguments as queries or relation names. Auto mode holds them for
+review because none is parallel safe. Some parallel-safe built-ins read
+outside tables, such as `pg_read_file` with the required privileges. A direct
+call to one of them still depends on the model, which sees its name but not
+its masked arguments.
 
 Result limits do not bound database work or protect sensitive columns.
 Each decision covers one statement. Repeated lookups can retrieve many

@@ -27,6 +27,9 @@ fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()>
     client
         .command("SET LOCAL search_path = pg_catalog")
         .map_err(|_| ())?;
+    // The recursive closures look costly to the planner, and compiling them takes far
+    // longer than running them. The savepoint, or the inspection rollback, restores it.
+    client.command("SET LOCAL jit = off").map_err(|_| ())?;
     let sql = CString::new(sql).map_err(|_| ())?;
     input["path"] = path;
     let value = CString::new(input.to_string()).map_err(|_| ())?;
@@ -76,7 +79,8 @@ pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, 
     check(client, include_str!("routines.sql"), json!({"refs":refs}))
 }
 
-pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, ()> {
+/// Returns the permission check and the first view the read names (`false` without one).
+pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, Value), ()> {
     let plan = &input["plan"];
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
         return Err(());
@@ -86,7 +90,8 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
         concat!(include_str!("readable.sql"), include_str!("references.sql")),
         plan.clone(),
     )?;
-    evaluate_permissions(&resolved, plan, &input["marks"])
+    let check = evaluate_permissions(&resolved, plan, &input["marks"])?;
+    Ok((check, resolved["view"].clone()))
 }
 
 fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result<Value, ()> {

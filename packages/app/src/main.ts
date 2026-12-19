@@ -7,11 +7,13 @@ import "./appearance.css";
 import "./permissions.css";
 import "./identity.css";
 import "./remember.css";
+import "./ask.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
+import { firstConnection, firstStep } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
 import { models } from "./models";
@@ -23,7 +25,7 @@ import { revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
-import { setup } from "./setup";
+import { connectAgent, setup } from "./setup";
 
 declare global {
   interface Window {
@@ -143,6 +145,15 @@ function mount(version: string, profiles: Profile[]) {
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
+  function routes(current: Profile | undefined, back: () => void) {
+    const connect = () => (current ? setup(main, current, back) : showConnection(true));
+    const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
+    const settings = () => service(main, version, agents, back, decision, permissions);
+    const decision = () => void models(main, settings, agents, back, permissions);
+    const permissions = () =>
+      permissionSettings(main, profiles, settings, agents, decision, back, current);
+    return { connect, agents, settings, decision, permissions };
+  }
   function showSettings(tab = "settings") {
     if (document.querySelector("dialog[open], [inert], .flow:not(.engine-list), .profile")) return;
     const current = profiles.find((p) => p.profileId === selected);
@@ -154,11 +165,7 @@ function mount(version: string, profiles: Profile[]) {
       showQueue(false);
       title.querySelector<HTMLElement>(".setup-link")?.focus();
     };
-    const connect = () => (current ? setup(main, current, back) : showConnection(true));
-    const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
-    const settings = () => service(main, version, agents, back, decision, permissions);
-    const decision = () => void models(main, settings, agents, back, permissions);
-    const permissions = () => permissionSettings(main, profiles, settings, agents, decision, back);
+    const { connect, agents, settings, decision, permissions } = routes(current, back);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
     else if (tab === "models") decision();
@@ -174,12 +181,39 @@ function mount(version: string, profiles: Profile[]) {
     active?.destroy();
     active = undefined;
     title.querySelector("button")?.remove();
+    const before = profiles.length;
     editProfile(main, profile, (saved?: Directory) => {
       if (saved) {
         profiles = labeled(saved.profiles);
         selected = saved.profileId ?? selected;
       }
+      const created = profiles.find((p) => p.profileId === saved?.profileId);
+      if (created && firstConnection(before, !!profile, saved)) return welcome(created);
       showQueue(!saved);
+    });
+  }
+  function welcome(profile: Profile) {
+    const keep = () => showQueue();
+    const back = () => {
+      welcome(profile);
+      main.querySelector<HTMLElement>(".manual")?.focus();
+    };
+    const { agents, settings, decision } = routes(profile, keep);
+    firstStep(main, profile, {
+      keep,
+      edit: () =>
+        permissionSettings(
+          main,
+          profiles,
+          settings,
+          agents,
+          decision,
+          keep,
+          profile,
+          back,
+          "Permissions",
+        ),
+      connect: connectAgent(main, settings),
     });
   }
   function showConnection(focus = false) {
@@ -238,7 +272,8 @@ function mount(version: string, profiles: Profile[]) {
       payload === "agents"
     ) {
       const { state } = await serviceStatus();
-      if (main.querySelector(".flow")) main.querySelector<HTMLButtonElement>(".close")?.click();
+      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
+        main.querySelector<HTMLButtonElement>(".close")?.click();
       showSettings(canManageAgents(state) ? payload : "settings");
     }
   }

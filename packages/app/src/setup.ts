@@ -1,9 +1,12 @@
 import { escapeHtml } from "../../plugin/src/html";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../plugin/src/icons";
+import { escapeHiddenJson } from "../../plugin/src/sql/sanitize";
 import { heading } from "./appearance";
+import { askRow, askWindow, type Connect, setupHint } from "./ask";
 import type { Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
+import { canManageAgents, serviceStatus } from "./service";
 
 export const clients = {
   "codex-cli": "Codex CLI",
@@ -20,7 +23,10 @@ function shell(value: string) {
 
 const config = "~/.config/opencode/opencode.json";
 export function instructions(client: Client, { reference, relay }: Link, name: string) {
-  const target = /^[\p{Letter}\p{Number} _-]+$/u.test(name) ? name : JSON.stringify(name);
+  // A name with a hidden character, even one counted as a letter, goes quoted with its escapes.
+  const quoted = escapeHiddenJson(JSON.stringify(name));
+  const target =
+    /^[\p{Letter}\p{Number} _-]+$/u.test(name) && quoted === JSON.stringify(name) ? name : quoted;
   if (client === "other")
     return [
       `Add a local stdio MCP server named "gatekeeper" to this client's MCP settings. Use ${JSON.stringify(relay)} as the command and ["--access", ${JSON.stringify(reference)}] as its arguments. Preserve the other entries. Do not print the access reference. If you need a restart, tell me how to reconnect. Then use Gatekeeper to propose SELECT 1 on ${target}. Wait for my approval and confirm that it returns 1.`,
@@ -46,9 +52,34 @@ export function instructions(client: Client, { reference, relay }: Link, name: s
   return [prompt, settings, skill, test];
 }
 
+export function setupIntro(client: Client) {
+  return client === "other"
+    ? "Your agent will add Gatekeeper to your MCP settings and test the connection with SELECT 1."
+    : `Your agent will add Gatekeeper to ${clients[client]}, install the gatekeeper skill and test the connection with SELECT 1.`;
+}
+
+// The page stays in memory while setup is open, so closing setup returns to it unchanged.
+// Without a running service setup cannot load, so the person goes to the service controls.
+export const connectAgent =
+  (main: HTMLElement, unavailable: () => void): Connect =>
+  async (profile, reopen) => {
+    const page = [...main.childNodes];
+    const { state } = await serviceStatus().catch(() => ({ state: "unavailable" as const }));
+    if (main.firstChild !== page[0]) return;
+    if (!canManageAgents(state)) return unavailable();
+    const back = () => {
+      main.replaceChildren(...page);
+      // A menu command closes setup and then this screen in one go: only a real return reopens.
+      queueMicrotask(() => {
+        if (page[0]?.isConnected) reopen();
+      });
+    };
+    await setup(main, profile, back).catch(back);
+  };
+
 export function setup(main: HTMLElement, profile: Profile, close: () => void) {
   function select(client: Client, first = false) {
-    void revealTogether(main, async () => {
+    return revealTogether(main, async () => {
       const link = (await window.__TAURI__.core.invoke("shell", {
         action: "setup",
         client,
@@ -73,8 +104,7 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
         <div class="flowbody">
         <div class="connected">${identity(profile)}</div>
         <div class="tabs">${tabs}</div>
-        ${client === "other" ? `<section class="other-guide"><h2>Gatekeeper works with any client that supports MCP.</h2><p>Paste this prompt into your agent to connect it to Gatekeeper.</p></section>` : ""}
-        <button type="button" class="sa-enable tonal ev-copy copy">${copyIcon}Copy prompt for your agent</button>
+        ${askRow(setupHint)}
         ${
           client === "other"
             ? ""
@@ -89,14 +119,17 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
         main.querySelector<HTMLButtonElement>(".close")!.onclick = close;
         for (const tab of main.querySelectorAll<HTMLButtonElement>("[data-client]")) {
           tab.onclick = () => {
-            if (tab.dataset.client !== client) select(tab.dataset.client as Client);
+            if (tab.dataset.client !== client) void select(tab.dataset.client as Client);
           };
         }
+        const ask = main.querySelector<HTMLButtonElement>(".ask-row")!;
+        ask.onclick = () =>
+          askWindow(ask, { kind: "setup", profile, intro: setupIntro(client), prompt: text[0] });
         main.querySelectorAll<HTMLButtonElement>(".copy").forEach((button, index) => {
           button.onclick = async () => {
             const mark = button.querySelector("svg")!;
             try {
-              await navigator.clipboard.writeText(text[index]);
+              await navigator.clipboard.writeText(text[index + 1]);
               mark.outerHTML = checkIcon;
             } catch {
               mark.outerHTML = xCircleIcon;
@@ -110,5 +143,5 @@ export function setup(main: HTMLElement, profile: Profile, close: () => void) {
       };
     });
   }
-  select("codex-cli", true);
+  return select("codex-cli", true);
 }

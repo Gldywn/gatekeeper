@@ -1,5 +1,47 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+
+OSStatus check_helper(const char *path, const char *identity, const char *teamID) {
+    @autoreleasepool {
+        SecStaticCodeRef helper = NULL;
+        SecRequirementRef requirement = NULL;
+        NSString *rule = [NSString stringWithFormat:@"identifier \"%s\"", identity];
+        if (teamID) {
+            NSString *team = [NSString stringWithUTF8String:teamID];
+            if (!team.length ||
+                [team rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
+                return errSecParam;
+            rule = [rule stringByAppendingFormat:@" and anchor apple generic and "
+                @"certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+                @"certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%@\"", team];
+        }
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        OSStatus status = SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &requirement);
+        if (!status) status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &helper);
+        if (!status) status = SecStaticCodeCheckValidity(helper, kSecCSCheckAllArchitectures |
+            kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSNoNetworkAccess, requirement);
+        if (requirement) CFRelease(requirement);
+        if (helper) CFRelease(helper);
+        return status;
+    }
+}
+
+bool helper_signature(const char *path, const char *identity, bool fixture) {
+    if (fixture) return check_helper(path, identity, NULL) == errSecSuccess;
+    @autoreleasepool {
+        SecCodeRef host = NULL;
+        CFDictionaryRef info = NULL;
+        bool valid = SecCodeCopySelf(0, &host) == errSecSuccess &&
+            SecCodeCopySigningInformation(host, kSecCSSigningInformation, &info) == errSecSuccess;
+        NSString *team = valid ? ((__bridge NSDictionary *)info)[(__bridge NSString *)kSecCodeInfoTeamIdentifier] : nil;
+        const char *teamID = team.UTF8String;
+        valid = teamID && check_helper(path, identity, teamID) == errSecSuccess;
+        if (host) CFRelease(host);
+        if (info) CFRelease(info);
+        return valid;
+    }
+}
+
 bool should_notify(uint64_t count, bool granted, bool focused) {
     return count && granted && !focused;
 }
@@ -28,7 +70,8 @@ int login_item(int action) {
 #include <fcntl.h>
 
 // Keep even non-CLOEXEC descriptors from libraries and concurrent launches private.
-pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], pid_t group, int input, int out, int err) {
+static pid_t spawn_private(const char *dir, char *const argv[], char *const env[],
+                           pid_t group, int input, int out, int err, int control) {
     posix_spawnattr_t attr;
     posix_spawn_file_actions_t actions;
     if (posix_spawnattr_init(&attr)) return -1;
@@ -36,14 +79,17 @@ pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], pid_t 
     if (!posix_spawn_file_actions_init(&actions)) {
         sigset_t empty = 0, defaults = 0;
         sigaddset(&defaults, SIGPIPE);
-        if (!posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP |
+        if (!posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT | (group < 0 ? 0 : POSIX_SPAWN_SETPGROUP) |
                                       POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) &&
-            !posix_spawnattr_setpgroup(&attr, group) &&
+            (group < 0 || !posix_spawnattr_setpgroup(&attr, group)) &&
             !posix_spawnattr_setsigmask(&attr, &empty) &&
             !posix_spawnattr_setsigdefault(&attr, &defaults) &&
             !posix_spawn_file_actions_addchdir_np(&actions, dir) &&
+            // The input socket may itself be descriptor 3.
             !(input < 0 ? posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
                         : posix_spawn_file_actions_adddup2(&actions, input, 0)) &&
+            (control < 0 || !(control == 3 ? posix_spawn_file_actions_addinherit_np(&actions, 3)
+                                         : posix_spawn_file_actions_adddup2(&actions, control, 3))) &&
             !(out < 0 ? posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
                       : posix_spawn_file_actions_adddup2(&actions, out, 1)) &&
             !(err < 0 ? posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
@@ -54,6 +100,14 @@ pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], pid_t 
     }
     posix_spawnattr_destroy(&attr);
     return pid;
+}
+
+pid_t spawn_setup(const char *dir, char *const argv[], char *const env[], pid_t group, int input, int out, int err) {
+    return spawn_private(dir, argv, env, group, input, out, err, -1);
+}
+
+pid_t spawn_service(const char *dir, char *const argv[], char *const env[], int input, int control) {
+    return spawn_private(dir, argv, env, -1, input, -1, -1, control);
 }
 
 // The executor inherits both ends of its stdio from a socketpair created

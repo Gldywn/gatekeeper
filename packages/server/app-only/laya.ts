@@ -4,7 +4,7 @@ import type { Readable, Writable } from "node:stream";
 import { checks } from "./cloud.js";
 import type { Adapter, DecisionModel, Input } from "./decision.js";
 
-export const layaId = "laya-multilingual";
+export const layaId = "laya-multilingual-573da8e67f7c";
 export const layaDefaults = {
   personal_disclosure: 0,
   organization_disclosure: 0.042462,
