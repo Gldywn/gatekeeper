@@ -4,7 +4,7 @@ import { nspEngine } from "./nsp/engine";
 import { pgEngine } from "./pg/engine";
 
 describe("engineFor", () => {
-  // The app's window registers PostgreSQL's engine alone: no other grammar may stand in for it.
+  // A host registers only the engines it ships: no other grammar may stand in for a missing one.
   it("refuses an engine its host did not register", () => {
     registerEngines({ postgresql: pgEngine });
     try {
