@@ -109,6 +109,21 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
         disclosure: "sql",
         downloadBytes: null,
       }),
+      expect.objectContaining({
+        id: geminiId,
+        name: "Gemini Decision",
+        location: "cloud",
+        state: "available",
+        credential: "apiKey",
+        disclosure: "sql",
+        defaults: {
+          personal_disclosure: 0.475218,
+          organization_disclosure: 0.360878,
+          action_danger: 0.773837,
+          secret_disclosure: 0.468171,
+          insufficient_context: 0,
+        },
+      }),
     ],
   });
   const settings = { kind: "test", model: jevId, key } as const;
@@ -129,29 +144,42 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   );
 });
 
-it("sends the same SQL structure for different values and never includes rows or intent", async () => {
-  await local();
-  const checks = new ModelReviews();
-  const config = { model: jevId, key, thresholds, policy, revision: randomUUID() };
-  for (const [leaseId, value] of ["first-private", "second-private"].entries()) {
-    const row = {
-      profileId: "work",
-      leaseId: String(leaseId),
-      sql: `SELECT email FROM public.contacts WHERE name = '${value}' LIMIT ${leaseId + 1}`,
-      intent: value,
-      rows: [[value]],
-      expiresAt: deadline(),
-    };
-    checks.plan(row, config);
-    expect(checks.inspect(row.leaseId)).toMatchObject({ started: true });
-    await vi.waitFor(() => expect(requests).toHaveLength(leaseId + 1));
-    expect(JSON.parse(requests[leaseId].body).state).toEqual({
-      sql: "SELECT email FROM public . contacts WHERE name = $1 LIMIT $2",
+it.each([jevId, geminiId])(
+  "sends %s the same SQL structure for different values and never includes rows or intent",
+  async (model) => {
+    await local(model === geminiId ? "https://generativelanguage.googleapis.com" : undefined);
+    content = JSON.stringify({ ...reply, model });
+    const checks = new ModelReviews();
+    const config = { model, key, thresholds: null, policy, revision: randomUUID() };
+    for (const [leaseId, value] of ["first-private", "second-private"].entries()) {
+      const row = {
+        profileId: "work",
+        leaseId: String(leaseId),
+        sql: `SELECT email FROM public.contacts WHERE name = '${value}' LIMIT ${leaseId + 1}`,
+        intent: value,
+        rows: [[value]],
+        expiresAt: deadline(),
+      };
+      checks.plan(row, config);
+      expect(checks.inspect(row.leaseId)).toMatchObject({ started: true });
+      await vi.waitFor(() => expect(requests).toHaveLength(leaseId + 1));
+      const body = JSON.parse(requests[leaseId].body);
+      expect((model === geminiId ? JSON.parse(body.input) : body).state).toEqual({
+        sql: "SELECT email FROM public . contacts WHERE name = $1 LIMIT $2",
+      });
+      expect(requests[leaseId].body).not.toContain(value);
+    }
+    expect(requests[0].body).toBe(requests[1].body);
+    await vi.waitFor(() => {
+      const updates = checks.snapshot(new Set(["0", "1"]));
+      expect(updates).toHaveLength(2);
+      for (const update of updates) {
+        expect(update.model).toBe(model);
+        expect(update.concerns).toEqual(model === geminiId ? ["insufficient_context"] : []);
+      }
     });
-    expect(requests[leaseId].body).not.toContain(value);
-  }
-  expect(requests[0].body).toBe(requests[1].body);
-});
+  },
+);
 
 it.each(reconciliation)("sends only the structure of %s to the model", async (_, sql, count) => {
   await local();

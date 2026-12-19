@@ -1,4 +1,27 @@
 use super::*;
+use crate::laya;
+
+pub(super) struct Download {
+    task: Arc<laya::Download>,
+    worker: std::thread::JoinHandle<std::io::Result<()>>,
+}
+
+impl Download {
+    fn start(root: PathBuf) -> Self {
+        let task = Arc::new(laya::Download {
+            progress: Mutex::new(Some(0)),
+        });
+        let download = task.clone();
+        let worker = std::thread::spawn(move || download.install(&root));
+        Self { task, worker }
+    }
+
+    pub(super) fn cancel(self) {
+        *self.task.progress.lock().unwrap() = None;
+        // A retry must not reuse staging until the cancelled transfer has closed it.
+        let _ = self.worker.join();
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Selection {
@@ -15,6 +38,18 @@ pub(crate) struct Selection {
 #[serde(deny_unknown_fields, tag = "action", rename_all = "camelCase")]
 enum Command {
     Models,
+    DownloadModel {
+        model: String,
+        revision: Option<Uuid>,
+    },
+    CancelDownload {
+        model: String,
+        revision: Option<Uuid>,
+    },
+    RemoveModel {
+        model: String,
+        revision: Option<Uuid>,
+    },
     SaveModel {
         activate: bool,
         revision: Option<Uuid>,
@@ -67,39 +102,98 @@ impl Selection {
 fn credential(
     current: Option<&Selection>,
     revision: Option<Uuid>,
-    model: &str,
     key: Option<String>,
 ) -> Result<String, ()> {
     if revision != current.map(|s| s.revision) {
         return Err(());
     }
-    let key = key.unwrap_or_else(|| {
-        current
-            .filter(|s| s.model == model)
-            .map(|s| s.key.clone())
-            .unwrap_or_default()
-    });
+    let key = key.unwrap_or_else(|| current.map(|s| s.key.clone()).unwrap_or_default());
     if key.len() > 4096 || !key.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(());
     }
     Ok(key)
 }
 
+impl Registry {
+    fn models(&self) -> impl Iterator<Item = &Selection> {
+        self.selection
+            .iter()
+            .chain(&self.saved_model)
+            .chain(&self.saved_models)
+    }
+
+    fn save_model(&mut self, next: Selection, activate: bool) {
+        // Migrate a key saved before the catalog supported multiple models.
+        self.saved_models.extend(self.saved_model.take());
+        if activate
+            || self
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.model == next.model)
+        {
+            if let Some(mut previous) = self.selection.take() {
+                previous.revision = Uuid::new_v4();
+                self.saved_models.push(previous);
+            }
+        }
+        self.saved_models.retain(|s| s.model != next.model);
+        if activate {
+            self.selection = Some(next);
+        } else {
+            self.saved_models.insert(0, next);
+        }
+    }
+}
+
+#[test]
+fn configuring_another_model_preserves_consent_and_separate_settings() {
+    let make = |name: &str, cutoff: f64| Selection {
+        model: name.into(),
+        revision: Uuid::new_v4(),
+        key: Uuid::new_v4().to_string(),
+        no_credential: false,
+        thresholds: Some(BTreeMap::from([("risk".into(), cutoff)])),
+        policy: "test".into(),
+    };
+    let first = make("one", 0.15);
+    let second = make("two", 0.80);
+    let mut registry = Registry {
+        saved_model: Some(first.clone()),
+        ..Registry::default()
+    };
+    registry.save_model(second.clone(), false);
+    assert!(registry.selection.is_none());
+    assert_eq!(registry.models().count(), 2);
+    registry.save_model(first.clone(), true);
+    registry.save_model(second.clone(), false);
+    assert_eq!(registry.selection.as_ref().unwrap().key, first.key);
+    registry.save_model(second.clone(), true);
+    assert_eq!(registry.selection.as_ref().unwrap().key, second.key);
+    assert_eq!(registry.saved_models.len(), 1);
+    let old = &registry.saved_models[0];
+    assert_eq!(old.thresholds, first.thresholds);
+    assert_eq!(old.key, first.key);
+    assert!(credential(Some(old), Some(first.revision), None).is_err());
+    assert!(credential(Some(old), Some(second.revision), None).is_err());
+}
+
 fn settings(mut catalog: Value, registry: &Registry) -> Value {
-    if let Some(selected) = registry
-        .selection
-        .as_ref()
-        .or(registry.saved_model.as_ref())
-    {
+    let mut saved = Vec::new();
+    for selected in registry.models() {
         let valid = selected.current(&catalog);
-        catalog["selected"] = json!({
+        let description = json!({
             "revision":selected.revision,
             "model":selected.model,
             "thresholds":if valid {json!(selected.thresholds)} else {Value::Null},
             "needsUpdate":!valid,
-            "inUse":registry.selection.is_some() && valid && selected.configured(),
+            "inUse":saved.is_empty() && registry.selection.is_some() && valid && selected.configured(),
             "hasKey":!selected.key.is_empty()
         });
+        saved.push(description);
+    }
+    if !saved.is_empty() {
+        catalog["selected"] = saved.remove(0);
+        catalog["saved"] = Value::Array(saved);
     }
     catalog
 }
@@ -120,24 +214,87 @@ impl Host {
             Err(()) if matches!(command, Command::Models) => json!({"available":[],"policy":""}),
             Err(()) => return Err(()),
         };
+        let local = catalog["available"]
+            .as_array_mut()
+            .ok_or(())?
+            .iter_mut()
+            .find(|m| m["id"] == laya::ID && m["state"] == "available");
+        if let Some(item) = local {
+            item["downloadBytes"] = json!(laya::bytes());
+            if !laya::supported() {
+                item["state"] = json!("unavailable");
+            } else {
+                if self
+                    .download
+                    .as_ref()
+                    .is_some_and(|job| job.worker.is_finished())
+                {
+                    let result = self.download.take().unwrap().worker.join();
+                    if !matches!(result, Ok(Ok(()))) {
+                        item["failed"] = json!(true);
+                    }
+                }
+                if !self.root.join(laya::DIRECTORY).is_dir() {
+                    item["state"] = json!("download");
+                    if let Some(job) = &self.download {
+                        item["received"] =
+                            json!(job.task.progress.lock().map_err(|_| ())?.unwrap_or(0));
+                    }
+                }
+            }
+        }
         if !self.armed.is_empty() && matches!(command, Command::Models) {
             catalog["automatic"] = json!(self.armed.keys().collect::<Vec<_>>());
         }
         let available = catalog["available"].as_array().ok_or(())?;
         let registry = self.profiles.registry();
-        let current = registry
-            .selection
-            .as_ref()
-            .or(registry.saved_model.as_ref());
+        let current = |model: &str| registry.models().find(|s| s.model == model);
         match command {
             Command::Models => Ok(settings(catalog, registry)),
+            Command::DownloadModel {
+                ref model,
+                revision,
+            }
+            | Command::CancelDownload {
+                ref model,
+                revision,
+            }
+            | Command::RemoveModel {
+                ref model,
+                revision,
+            } => {
+                if model != laya::ID || revision != current(model).map(|s| s.revision) {
+                    return Err(());
+                }
+                let state = &available.iter().find(|m| m["id"] == laya::ID).ok_or(())?["state"];
+                match command {
+                    Command::DownloadModel { .. }
+                        if !cfg!(test) && state == "download" && self.download.is_none() =>
+                    {
+                        self.download = Some(Download::start(self.root.clone()));
+                    }
+                    Command::CancelDownload { .. } => self.download.take().ok_or(())?.cancel(),
+                    Command::RemoveModel { .. } if state == "available" => {
+                        let mut next = registry.clone();
+                        if let Some(selected) = current(model) {
+                            let mut saved = selected.clone();
+                            saved.revision = Uuid::new_v4();
+                            next.save_model(saved, false);
+                        }
+                        self.change_model(next)?;
+                        laya::remove(&self.root).map_err(|_| ())?;
+                    }
+                    _ => return Err(()),
+                }
+                self.model_command(&json!({"action":"models"}))
+            }
             Command::ModelStatus { .. } => Err(()),
             Command::TestModel {
                 revision,
                 model,
                 key,
             } => {
-                let key = credential(current, revision, &model, key)?;
+                let key = credential(current(&model), revision, key)?;
                 if cfg!(test) {
                     return Err(());
                 }
@@ -151,7 +308,7 @@ impl Host {
                 key,
                 thresholds,
             } => {
-                let key = credential(current, revision, &model, key)?;
+                let key = credential(current(&model), revision, key)?;
                 let adapter = available.iter().find(|m| m["id"] == model).ok_or(())?;
                 let no_credential = adapter["credential"].is_null();
                 let selection = Selection {
@@ -166,18 +323,19 @@ impl Host {
                     return Err(());
                 }
                 let mut registry = registry.clone();
-                (registry.selection, registry.saved_model) = if activate {
-                    (Some(selection), None)
-                } else {
-                    (None, Some(selection))
-                };
-                self.profiles.save_registry(registry)?;
-                self.armed.clear();
-                self.reviews.clear_model();
-                self.clear_evaluations(None);
+                registry.save_model(selection, activate);
+                self.change_model(registry)?;
                 Ok(settings(catalog, self.profiles.registry()))
             }
         }
+    }
+
+    fn change_model(&mut self, registry: Registry) -> Result<(), ()> {
+        self.profiles.save_registry(registry)?;
+        self.armed.clear();
+        self.reviews.clear_model();
+        self.clear_evaluations(None);
+        Ok(())
     }
 
     pub(super) fn clear_evaluations(&mut self, leases: Option<Vec<Value>>) {

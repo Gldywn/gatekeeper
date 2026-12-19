@@ -45,6 +45,8 @@ pub(crate) struct Registry {
     // Older versions must never interpret a saved key as permission to share SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_model: Option<models::Selection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved_models: Vec<models::Selection>,
     #[serde(default)]
     disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +70,7 @@ impl Default for Registry {
         Self {
             selection: None,
             saved_model: None,
+            saved_models: Vec::new(),
             disabled: false,
             offline_grants: None,
             login_requested: false,
@@ -108,6 +111,7 @@ pub struct Host {
     access: access::Access,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
+    download: Option<models::Download>,
 }
 
 fn stale(path: &Path) -> Result<(), ()> {
@@ -174,6 +178,7 @@ impl Host {
             access: access::Access::default(),
             reviews: Default::default(),
             armed: Default::default(),
+            download: None,
         };
         #[cfg(any(test, feature = "proof"))]
         if host.profiles.registry().login_requested {
@@ -372,6 +377,9 @@ impl Host {
             return;
         }
         self.stopped = true;
+        if let Some(download) = self.download.take() {
+            download.cancel();
+        }
         self.armed.clear();
         self.reviews.reset();
         self.listener.take();
@@ -558,7 +566,15 @@ impl Host {
         }
         if matches!(
             body["action"].as_str(),
-            Some("models" | "saveModel" | "testModel" | "modelStatus")
+            Some(
+                "models"
+                    | "saveModel"
+                    | "testModel"
+                    | "modelStatus"
+                    | "downloadModel"
+                    | "cancelDownload"
+                    | "removeModel"
+            )
         ) {
             return self.model_command(body).map(Response::Done);
         }

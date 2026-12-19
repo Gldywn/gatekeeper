@@ -7,7 +7,6 @@ import {
   library,
   type Model,
   routineFinding,
-  selectedModel,
   tabs,
 } from "./models";
 
@@ -27,7 +26,7 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
 });
 
 const cloud: Model = {
-  name: "Remote",
+  name: "Example Remote",
   id: "remote",
   provider: "Example",
   location: "cloud",
@@ -45,7 +44,7 @@ const cloud: Model = {
 };
 const local: Model = {
   ...cloud,
-  name: "Offline",
+  name: "Lab Offline",
   id: "offline",
   location: "local",
   credential: null,
@@ -67,11 +66,10 @@ const catalog: Catalog = {
 };
 
 it("keeps unavailable models out of the keyboard path and displays the selected cutoffs", () => {
-  expect(selectedModel(catalog)).toBe(cloud);
   expect(tabs("agents")).toContain("Decision model");
   const list = library(catalog);
-  expect(list.match(/Coming soon/g)).toHaveLength(3);
-  expect(list.match(/data-open/g)).toHaveLength(1);
+  expect(list.match(/Coming soon/g)).toHaveLength(1);
+  expect(list.match(/data-open/g)).toHaveLength(2);
   expect(list).toContain("In use");
   expect(list).toContain("Rows and values are never sent.");
   const content = fields(catalog, cloud);
@@ -89,7 +87,52 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
   expect(disclosure(local)).toBe(
     "<b>Lab Offline is a local model that runs on this Mac.</b>All data stays on this Mac.",
   );
-  expect(disclosure({ ...cloud, name: "<x>" })).toContain("Example &lt;x&gt;");
+  expect(disclosure({ ...cloud, name: "<x>" })).toContain("&lt;x&gt;");
   expect(content).toContain(disclosure(cloud));
   expect(fields(catalog, local)).toContain(disclosure(local));
+});
+
+it("shows only the opened model's saved key and cutoffs", () => {
+  const second = { ...cloud, name: "Gemini Decision", id: "gemini-decision-2" };
+  const other = { ...catalog, available: [cloud, second] };
+  expect(fields(other, second)).toContain('type="password"');
+  expect(fields(other, second)).toContain("40%");
+  const saved = {
+    ...catalog.selected!,
+    model: second.id,
+    thresholds: { ...second.defaults, action_danger: 0.73 },
+    inUse: false,
+  };
+  const both = { ...other, saved: [saved] };
+  expect(fields(both, second)).toContain("Saved in Keychain");
+  expect(fields(both, second)).toContain("Use Gemini Decision");
+  expect(fields(both, second)).toContain("73%");
+  expect(fields(both, cloud)).toContain("25%");
+  expect(library(both).match(/In use/g)).toHaveLength(1);
+});
+
+it("keeps local setup separate from activation and uses the pinned byte count", () => {
+  const file: Model = { ...local, name: "Laya", state: "download", downloadBytes: 683041327 };
+  const missing = fields(catalog, file);
+  expect(missing).toContain("683 MB");
+  expect(missing).toContain("Download");
+  expect(missing).toContain("disabled>Use Laya");
+  expect(missing).not.toContain("API key");
+  const progress = fields(catalog, { ...file, received: 246000000 });
+  expect(progress).toContain("246 of 683 MB");
+  expect(progress).toContain("Cancel download");
+  expect(progress).toContain('max="683041327" value="246000000"');
+  expect(fields(catalog, { ...file, failed: true })).toContain("Unavailable");
+  const ready: Model = { ...file, state: "available" };
+  expect(fields(catalog, ready)).toContain("Remove file");
+  expect(fields(catalog, ready)).not.toContain("disabled>Use Laya");
+  const current = {
+    ...catalog,
+    selected: { ...catalog.selected!, model: ready.id, hasKey: false },
+  };
+  expect(fields(current, ready)).toContain("In use");
+  expect(fields(current, ready)).not.toContain("Use Laya");
+  const list = library({ ...current, available: [{ ...file, state: "unavailable" }] });
+  expect(list).not.toContain("In use");
+  expect(list).not.toContain("data-open");
 });

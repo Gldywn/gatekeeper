@@ -41,6 +41,7 @@ const FILES: &[(&str, usize, &str)] = &[
 ];
 
 unsafe extern "C" {
+    fn gatekeeper_laya_supported() -> bool;
     fn gatekeeper_laya_load(path: *const c_char) -> *mut c_void;
     fn gatekeeper_laya_free(model: *mut c_void);
     fn gatekeeper_laya_score(
@@ -61,6 +62,11 @@ unsafe extern "C" {
 }
 
 pub const DIRECTORY: &str = "laya-573da8e67f7c";
+pub const ID: &str = "laya-multilingual";
+
+pub fn supported() -> bool {
+    unsafe { gatekeeper_laya_supported() }
+}
 pub fn bytes() -> usize {
     FILES.iter().map(|(_, size, _)| size).sum()
 }

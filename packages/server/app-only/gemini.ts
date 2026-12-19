@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { checks, completed, parse, probability, responseBody } from "./cloud.js";
-import type { DecisionModel, Input } from "./decision.js";
+import type { Adapter, DecisionModel, Input } from "./decision.js";
 
 const endpoint = "https://generativelanguage.googleapis.com/v1beta";
 export const geminiId = "gemini-decision-2";
@@ -12,6 +12,18 @@ export const geminiDefaults = {
   insufficient_context: 0,
 };
 const context = 262_144;
+export const geminiAdapter: Adapter = {
+  id: geminiId,
+  name: "Gemini Decision",
+  provider: "Google",
+  location: "cloud",
+  disclosure: "sql",
+  credential: "apiKey",
+  downloadBytes: null,
+  state: "available",
+  defaults: geminiDefaults,
+  connect: gemini,
+};
 
 function body({ sql, ids }: Input) {
   return JSON.stringify({

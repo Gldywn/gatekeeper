@@ -2,6 +2,12 @@ import CoreML
 import CryptoKit
 import Foundation
 
+@_cdecl("gatekeeper_laya_supported")
+public func layaSupported() -> Bool {
+    if #available(macOS 14, *) { return true }
+    return false
+}
+
 private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let file: FileHandle
     let size: Int

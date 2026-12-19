@@ -6,7 +6,7 @@ const endpoint = "https://api.typesafe.ai/v1";
 export const jevId = "jev-1.13.0";
 export const jevAdapter: Adapter = {
   id: jevId,
-  name: "Jev",
+  name: "TypeSafe Jev",
   provider: "TypeSafe",
   location: "cloud",
   disclosure: "sql",

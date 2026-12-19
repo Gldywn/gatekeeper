@@ -44,7 +44,7 @@ export type Adapter = {
   downloadBytes: number | null;
   state: "available" | "download" | "unavailable";
   defaults: Scores;
-  connect: (key: string) => DecisionModel & { check: (signal: AbortSignal) => Promise<boolean> };
+  connect: (key: string) => DecisionModel & { check?: (signal: AbortSignal) => Promise<boolean> };
 };
 
 export async function planInputs(
