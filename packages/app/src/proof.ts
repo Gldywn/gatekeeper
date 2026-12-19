@@ -61,6 +61,7 @@ async function proveRead(mode: unknown) {
     }
     if (!document.hasFocus()) throw Error();
   };
+  const resultCell = "[data-result-grid] .tabulator-cell:not(.tabulator-row-header)";
   const wait = async (selector: string) => {
     const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
@@ -371,8 +372,7 @@ async function proveRead(mode: unknown) {
         await click(".cell:nth-child(2) .select");
         await wait(".cell:nth-child(2) [aria-current]");
         await approve(stock);
-        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
-          throw Error();
+        if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
         await click(".cell:first-child .select");
         await wait(".cell:first-child [aria-current]");
         await approve(two);
@@ -418,10 +418,9 @@ async function proveRead(mode: unknown) {
           throw Error();
         await back();
         await click(`#listAudit ${row(three)}`);
-        await snap("Restored", "[data-result-grid] .tabulator-cell");
+        await snap("Restored", resultCell);
         await checkAgent("#detail .pd-name", "Claude Code");
-        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
-          throw Error();
+        if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
         for (const format of ["csv", "csv", "json"]) {
           const option = await wait(`[data-flyout-fmt="${format}"]`);
           option
@@ -524,7 +523,7 @@ async function proveRead(mode: unknown) {
     await invoke("capture10");
     await focus();
     approve.click();
-    await wait("[data-result-grid] .tabulator-cell");
+    await wait(resultCell);
     await invoke("captureSample", "verify");
     await sleep(600);
     await checkAgent(".ix-row.done .ix-who", "Codex CLI");
@@ -539,7 +538,7 @@ async function proveRead(mode: unknown) {
     await focus();
     await invoke("captureHistory");
     entry.click();
-    await wait("[data-result-grid] .tabulator-cell");
+    await wait(resultCell);
     check = "export";
     await focus();
     for (const format of ["md", "csv", "csv", "json"]) {
@@ -564,7 +563,16 @@ async function proveRead(mode: unknown) {
     }
     await invoke("captureSample", "exports");
     (await wait("[data-result-zoom]")).click();
-    await wait("dialog[open] [data-result-grid]");
+    (await wait("dialog[open] [data-result-grid] .open-row")).click();
+    (await wait('.tabulator-col[tabulator-field="c0"]')).click();
+    const values = await wait(".row-values");
+    if (
+      values.querySelector("dd")?.textContent !== "1" ||
+      document.querySelectorAll(".row-step button:disabled").length !== 2
+    )
+      throw Error("result row");
+    values.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await wait("dialog[open] .open-row:focus");
     (await wait("[data-results-close]")).click();
     check = "next";
     if (innerWidth === 440) (await wait(".pane-back")).click();
@@ -679,18 +687,15 @@ async function proveRead(mode: unknown) {
       (await wait(".ix-row.pend")).click();
       await focus();
       (await wait("[data-approve]:enabled")).click();
-      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
-        throw Error();
+      if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
       check = "sentinels";
       await sleep(4500);
-      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
-        throw Error();
+      if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
       await invoke("captureSample", "sentinels");
       (await wait(".cell:first-child .select")).click();
       await wait(".cell:first-child [aria-current]");
       (await wait(".ix-row.done")).click();
-      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
-        throw Error();
+      if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
     }
     await invoke("captureSample", "finish");
   } catch {
