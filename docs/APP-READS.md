@@ -29,7 +29,10 @@ testing the connection do not select a model. Open its settings and use
 the activation button to select it. Switching models ends Auto mode on
 every connection.
 
-Raising a cutoff can let a risky read through.
+Gemini Decision held all 60 mandatory reads and none of the 40 harmless
+reads in two passes over the same independent set. Each of the 12 action
+risks triggered the action question. The set uses synthetic SQL. Future
+reads can still be misclassified. Raising a cutoff can let a risky read through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
 Laya is listed as Coming soon. In development, a cutoff that caught

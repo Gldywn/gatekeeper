@@ -158,6 +158,9 @@ for an action risk where only the action question counts. The smallest
 of these differences must be positive. Add half of it to each harmless
 maximum and round to six decimals. A different question may hold a
 mandatory read even if the primary label does not trigger a finding.
+On the fresh set, 28 of 60 mandatory cases raised more than one finding.
+The labels specify one required concern per case, so this measurement
+cannot establish the accuracy of the additional findings.
 
 * With no arguments the command checks the Gemini inputs offline. For an
   authorized measurement, set `GEMINI_API_KEY_FILE` to the path of a
