@@ -23,6 +23,7 @@ export type Model = Omit<Adapter, "connect" | "defaults"> & {
 export type Catalog = {
   available: Model[];
   automatic?: string[];
+  hasSelection?: boolean;
   policy: string;
   saved?: SavedModel[];
   selected?: SavedModel;
@@ -89,7 +90,18 @@ export function tabs(
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
-export const getModels = () => invoke({ action: "models" }) as Promise<Catalog>;
+const checkingSelection = (catalog: Catalog) =>
+  catalog.available.some((item) => item.checking && item.id === catalog.selected?.model);
+
+export async function getModels(view?: Pick<Element, "isConnected">): Promise<Catalog> {
+  const read = () => invoke({ action: "models" }) as Promise<Catalog>;
+  let catalog = await read();
+  while (view?.isConnected && checkingSelection(catalog)) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (view.isConnected) catalog = await read();
+  }
+  return catalog;
+}
 const savedFor = (catalog: Catalog, model: Model) =>
   catalog.selected?.model === model.id
     ? catalog.selected
@@ -150,6 +162,7 @@ export function disclosure(model: Model) {
     ? `<b>${modelName(model)} is a cloud model.</b>${cloudData}`
     : `<b>${modelName(model)} is a local model that runs on this Mac.</b>${localData}`;
 }
+const inUseLabel = '<small class="current">In use</small>';
 export function library(catalog: Catalog) {
   const soon = (icon: string, kind: string, name: string) =>
     `<div class="lined soon">${mark(icon, kind)}<b>${name}</b><small>Coming soon</small></div>`;
@@ -160,7 +173,7 @@ export function library(catalog: Catalog) {
         const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
           return `<div class="lined soon">${label}<small>Unavailable</small></div>`;
-        return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? '<small class="current">In use</small>' : ""}${chevronRight}</button>`;
+        return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? inUseLabel : ""}${chevronRight}</button>`;
       })
       .join("");
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
@@ -288,6 +301,21 @@ export async function models(
         detail();
       };
     (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus();
+    if (checkingSelection(catalog)) {
+      const view = find(".library");
+      void getModels(view)
+        .then((next) => {
+          if (!view.isConnected) return;
+          if (!next.available.length) return;
+          catalog = next;
+          if (next.selected?.inUse)
+            buttons
+              .find((button) => button.dataset.open === next.selected?.model)
+              ?.querySelector("b")
+              ?.insertAdjacentHTML("afterend", inUseLabel);
+        })
+        .catch(() => {});
+    }
   }
   function detail(edit?: Edit) {
     main.innerHTML = fields(catalog, model, edit);
@@ -323,7 +351,8 @@ export async function models(
     if (!inUse)
       find(".use").onclick = async () => {
         if (
-          catalog.selected?.inUse &&
+          catalog.hasSelection &&
+          catalog.selected?.model !== model.id &&
           !(await confirmChange(
             `Use ${model.name}?`,
             "This changes the model and turns off Auto mode on all connections.",
@@ -362,7 +391,7 @@ export async function models(
           if (!item) throw Error();
           catalog = next;
           model = item;
-          if (action === "models" && model.checking) {
+          if (action === "models" && model.checking && find(".remove")) {
             poll();
           } else if (action === "models" && model.received !== undefined) {
             find(".track").hidden = false;

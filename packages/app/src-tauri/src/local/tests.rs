@@ -20,11 +20,27 @@ fn signed_archive_and_both_repositories_commit_together() {
     assert_eq!(m.bytes(), helper.archive.1 + 6);
     assert_eq!(m.current(&root).unwrap(), old);
     assert!(helper.validate(&runtime, false).is_err());
+    // An ad hoc test host has no team. Exercise the full Developer ID rule too.
+    unsafe extern "C" {
+        fn check_helper(path: *const c_char, id: *const c_char, team: *const c_char) -> i32;
+    }
+    let path = CString::new(runtime.join(helper.bundle).as_os_str().as_encoded_bytes()).unwrap();
+    let id = CString::new(helper.identity).unwrap();
+    const ERR_SEC_CS_REQ_FAILED: i32 = -67050;
+    assert_eq!(
+        unsafe { check_helper(path.as_ptr(), id.as_ptr(), c"ABCDE12345".as_ptr()) },
+        ERR_SEC_CS_REQ_FAILED
+    );
     // Simulate process loss after the first rename, then restart without fetching.
     let orphan = dirs[0].join(Uuid::new_v4().to_string());
     make_dir(&orphan).unwrap();
     make_dir(&dirs[1].join("partial")).unwrap();
     fs::write(dirs[0].join("active.new"), b"broken").unwrap();
+    assert!(
+        m.collect(&root, |_| Err(io::ErrorKind::StorageFull.into()))
+            .is_err()
+    );
+    assert!(orphan.exists() && model.exists() && runtime.exists());
     m.cleanup(&root).unwrap();
     assert!(!orphan.exists() && !dirs[1].join("partial").exists());
     assert_eq!(m.current(&root).unwrap(), old);
@@ -81,6 +97,9 @@ fn exact_inventory_and_hashes_are_required_again_on_load() {
     assert!(m.verify(&root, &m.current(&root).unwrap(), None).is_err());
     fs::remove_file(&file).unwrap();
     let other = dir.join("base/config.json");
+    let pin = m.repositories[0].files[0];
+    verify(&other, pin, None).unwrap();
+    assert!(verify(&other, pin, Some(&Download::default())).is_err());
     symlink(&other, &file).unwrap();
     assert!(m.current(&root).is_err());
     fs::remove_file(&file).unwrap();

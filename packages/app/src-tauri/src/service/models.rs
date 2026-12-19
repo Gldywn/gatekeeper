@@ -15,19 +15,10 @@ impl Download {
         !self.worker.is_finished()
     }
 
-    fn start(
-        root: PathBuf,
-        item: Value,
-        manifest: &'static Manifest,
-        install: Arc<laya::Installation>,
-    ) -> Self {
+    fn start(root: PathBuf, item: Value, manifest: &'static Manifest) -> Self {
         let task = Arc::new(laya::Download::new());
         let download = task.clone();
-        let worker = std::thread::spawn(move || {
-            let snapshot = download.fetch(&root, manifest)?;
-            install.set(snapshot, Status::Ready);
-            Ok(())
-        });
+        let worker = std::thread::spawn(move || download.fetch(&root, manifest).map(drop));
         Self { item, task, worker }
     }
 
@@ -317,6 +308,7 @@ fn settings(mut catalog: Value, registry: &Registry) -> Value {
         saved.push(description);
     }
     if !saved.is_empty() {
+        catalog["hasSelection"] = json!(registry.selection.is_some());
         catalog["selected"] = saved.remove(0);
         catalog["saved"] = Value::Array(saved);
     }
@@ -490,12 +482,8 @@ impl Host {
                             && state == "download"
                             && self.download.is_none() =>
                     {
-                        self.download = Some(Download::start(
-                            self.root.clone(),
-                            item.clone(),
-                            manifest,
-                            self.local[manifest.id].clone(),
-                        ));
+                        self.download =
+                            Some(Download::start(self.root.clone(), item.clone(), manifest));
                     }
                     Command::RemoveModel { .. }
                         if state == "available"

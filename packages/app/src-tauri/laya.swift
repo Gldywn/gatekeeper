@@ -85,7 +85,7 @@ public func download(_ source: UnsafePointer<CChar>, _ path: UnsafePointer<CChar
 
 @_cdecl("gatekeeper_verify")
 public func verify(_ path: UnsafePointer<CChar>, _ expected: UnsafePointer<CChar>,
-                   _ context: UnsafeRawPointer, _ active: @convention(c) (UnsafeRawPointer) -> Bool) -> Bool {
+                   _ context: UnsafeRawPointer?, _ active: @convention(c) (UnsafeRawPointer?) -> Bool) -> Bool {
     autoreleasepool {
         guard let file = FileHandle(forReadingAtPath: String(cString: path)) else { return false }
         defer { try? file.close() }

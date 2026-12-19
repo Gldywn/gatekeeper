@@ -1,9 +1,10 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   type Catalog,
   concernText,
   disclosure,
   fields,
+  getModels,
   library,
   type Model,
   routineFinding,
@@ -171,4 +172,34 @@ it("includes the archive in the exact GB total and keeps unqualified downloads i
   expect(fields(catalog, { ...local, checking: true, state: "unavailable" })).toContain(
     "disabled>Use Lab Offline",
   );
+});
+
+it("refreshes the selected model after verification until the view closes", async () => {
+  const selected = { ...catalog.selected!, model: local.id, hasKey: false };
+  const checking = {
+    ...catalog,
+    available: [{ ...local, state: "unavailable", checking: true }],
+    hasSelection: true,
+    selected: { ...selected, inUse: false },
+  };
+  const ready = { ...catalog, selected, hasSelection: true };
+  const invoke = vi.fn().mockResolvedValueOnce(checking).mockResolvedValueOnce(ready);
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  vi.useFakeTimers();
+  try {
+    const view = { isConnected: true };
+    const pending = getModels(view);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await pending).toBe(ready);
+    invoke.mockResolvedValueOnce(checking);
+    const closed = getModels(view);
+    await vi.advanceTimersByTimeAsync(1);
+    view.isConnected = false;
+    await vi.advanceTimersByTimeAsync(250);
+    await closed;
+    expect(invoke).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

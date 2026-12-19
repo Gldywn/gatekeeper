@@ -155,6 +155,7 @@ pub(crate) enum Status {
 #[derive(Default)]
 pub struct Installation {
     checked: Mutex<Option<(Snapshot, Status)>>,
+    loading: Mutex<()>,
     missing: AtomicBool,
 }
 
@@ -187,6 +188,11 @@ impl Installation {
         let root = root.to_owned();
         let install = self.clone();
         std::thread::spawn(move || {
+            // A read can initialize the same generation while Settings opens.
+            let _guard = install.loading.lock().unwrap();
+            if !matches!(install.status(&snapshot), Some(Status::Checking)) {
+                return;
+            }
             let current = || manifest.current(&root).as_ref().ok() == Some(&snapshot);
             let status = if manifest.verify(&root, &snapshot, None).is_err() || !current() {
                 Status::Rejected
@@ -216,6 +222,7 @@ impl Installation {
     }
 
     fn load(&self, root: &Path, snapshot: &Snapshot) -> Option<Model> {
+        let _guard = self.loading.lock().unwrap();
         match self.status(snapshot) {
             Some(Status::Retry(until)) if Instant::now() < until => return None,
             Some(Status::Rejected) => return None,

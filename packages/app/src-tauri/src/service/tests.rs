@@ -320,6 +320,16 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
     for restore in [AfterTick, BeforeTick, BeforeQuit, AfterQuit] {
         initialized(&host);
         let active = host.model_command(&activate).unwrap();
+        host.local[ID].set(LAYA.current(&root).unwrap(), laya::Status::Checking);
+        let checking = host.model_command(&list).unwrap();
+        assert_eq!(checking["hasSelection"], true);
+        assert_eq!(checking["selected"]["inUse"], false);
+        assert_eq!(checking["available"][index]["checking"], true);
+        initialized(&host);
+        assert_eq!(
+            host.model_command(&list).unwrap()["selected"]["inUse"],
+            true
+        );
         let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
         host.armed.insert(
             Uuid::new_v4(),

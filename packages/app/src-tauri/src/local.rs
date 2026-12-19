@@ -429,8 +429,16 @@ impl Manifest {
     // Only the launch-lock owner collects unreferenced generations, never a
     // reader. An unreadable record is not evidence that a generation is unused.
     pub fn cleanup(&self, root: &Path) -> io::Result<()> {
+        self.collect(root, |dir| File::open(dir)?.sync_all())
+    }
+
+    fn collect(&self, root: &Path, sync: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let keep = match self.record(root) {
-            Ok(record) => record.id.to_string(),
+            Ok(record) => {
+                // Both generations must survive until the active rename is durable.
+                sync(&root.join(self.id))?;
+                record.id.to_string()
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e),
         };
@@ -574,9 +582,13 @@ impl Download {
             let snapshot = manifest.snapshot(root, id)?;
             manifest.verify(root, &snapshot, Some(self))?;
             self.check()?;
-            manifest.initialize(root, &snapshot)?;
-            if manifest.snapshot(root, id)? != snapshot {
-                return Err(InvalidData.into());
+            // A first install can retry initialization offline. Never replace
+            // an existing installation with one that cannot initialize.
+            if dirs[0].join("active").try_exists()? {
+                manifest.initialize(root, &snapshot)?;
+                if manifest.snapshot(root, id)? != snapshot {
+                    return Err(InvalidData.into());
+                }
             }
             let draft = dirs[0].join("active.new");
             let mut record = create(&draft, false)?;
@@ -589,10 +601,10 @@ impl Download {
             // Only this rename makes both directories visible to readers.
             fs::rename(draft, dirs[0].join("active"))?;
             *progress = None;
-            File::open(&dirs[0])?.sync_all()?;
             Ok(snapshot)
         })();
-        manifest.cleanup(root)?;
+        // Publication is final. Failed collection is retried at the next launch.
+        let _ = manifest.cleanup(root);
         result
     }
 }
