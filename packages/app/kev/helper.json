@@ -3,7 +3,12 @@
     "version": "3.13.18",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-install_only_stripped.tar.gz",
     "size": 22954497,
-    "sha256": "20f92cc152f5aa46ea47acace237833feb7c1b2a538e7845cca186aa69f99041"
+    "sha256": "20f92cc152f5aa46ea47acace237833feb7c1b2a538e7845cca186aa69f99041",
+    "notices": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-pgo%2Blto-full.tar.zst",
+      "size": 53456161,
+      "sha256": "7fd2e4d0fee46ba2d4d4d26aae9259fb3934a6da412c6e8bb4978eec3fea486b"
+    }
   },
   "uv": {
     "version": "0.13.14",
@@ -50,8 +55,15 @@
         "url": "https://api.github.com/repos/jaredpalmer/kev/contents/kev/mlx_model.py?ref=799b730ac52de0933323fadb5174f7e639e52242",
         "size": 15050,
         "sha256": "49c4a3de3952429e8a4b3945c33b0697a1cd84c41c945709ce6619af2c15842c"
+      },
+      {
+        "path": "uv.lock",
+        "url": "https://api.github.com/repos/jaredpalmer/kev/contents/uv.lock?ref=799b730ac52de0933323fadb5174f7e639e52242",
+        "size": 335387,
+        "sha256": "a9922dbb89acdef78299fd2b4a8c3f7f0fa1b2bc08b55595b6926fa785a9c466"
       }
-    ]
+    ],
+    "wheelsDerivedAt": "2026-12-19T00:00:00Z"
   },
   "wheels": [
     {

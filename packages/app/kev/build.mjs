@@ -20,7 +20,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { BUILD, INPUTS, inputs, KEV, matches, ROOT } from "./inputs.mjs";
+import { derive } from "./lock.mjs";
 
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const WORK = join(BUILD, "work");
@@ -107,8 +109,16 @@ function install(list) {
   const wheels = join(WORK, "wheels");
   for (const dir of [python, uv, wheels, join(WORK, "home"), join(WORK, "tmp")])
     mkdirSync(dir, { recursive: true });
-  run("/usr/bin/tar", ["-xzf", join(STAGE, list[0].file), "-C", python]);
-  run("/usr/bin/tar", ["-xzf", join(STAGE, list[1].file), "-C", uv, "--strip-components", "1"]);
+  const file = (entry) => list.find((i) => i.url === entry.url).file;
+  run("/usr/bin/tar", ["-xzf", join(STAGE, file(manifest.python)), "-C", python]);
+  run("/usr/bin/tar", [
+    "-xzf",
+    join(STAGE, file(manifest.uv)),
+    "-C",
+    uv,
+    "--strip-components",
+    "1",
+  ]);
   const requirements = [];
   for (const w of manifest.wheels) {
     const input = list.find((i) => i.url === w.url);
@@ -168,7 +178,8 @@ function assemble(python) {
   // uv's own cache record holds the install time; nothing reads it outside uv.
   for (const name of readdirSync(SITE).filter((n) => n.endsWith(".dist-info")))
     rmSync(join(SITE, name, "uv_cache.json"), { force: true });
-  for (const f of manifest.kev.files) {
+  // uv.lock only serves the wheel check below; it is not shipped.
+  for (const f of manifest.kev.files.filter((f) => f.path !== "uv.lock")) {
     const dest =
       f.path === "LICENSE" ? join(RESOURCES, "licenses/kev/LICENSE") : join(SITE, f.path);
     mkdirSync(dirname(dest), { recursive: true });
@@ -445,6 +456,11 @@ rmSync(OUT, { recursive: true, force: true });
 mkdirSync(WORK, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 const list = await verifyInputs();
+// The wheels must be exactly what Kev's pinned lock gives as of the recorded review date.
+const lock = parseToml(readFileSync(join(STAGE, "kev/uv.lock"), "utf8"));
+const { wheels } = derive(lock, Date.parse(manifest.kev.wheelsDerivedAt));
+if (JSON.stringify(wheels) !== JSON.stringify(manifest.wheels))
+  throw Error("helper.json's wheels differ from what Kev's uv.lock gives; run lock.mjs");
 const python = install(list);
 assemble(python);
 licenses();

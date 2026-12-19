@@ -12,6 +12,7 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
   const base = (url) => decodeURIComponent(new URL(url).pathname.split("/").pop());
   const list = [
     { file: base(manifest.python.url), ...manifest.python },
+    { file: base(manifest.python.notices.url), ...manifest.python.notices },
     { file: base(manifest.uv.url), ...manifest.uv },
     ...manifest.kev.files.map((f) => ({ file: `kev/${f.path}`, ...f })),
     ...manifest.wheels.map((w) => ({ file: `wheels/${base(w.url)}`, ...w })),
