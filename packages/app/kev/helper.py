@@ -10,6 +10,25 @@ import json
 import os
 import sys
 
+# For each module, the modules whose code was running when it was first imported, innermost
+# first, so the report can say which import pulled in a module from outside the bundle.
+importers = {}
+
+
+def record(event, args):
+    if event != "import" or args[0] in sys.modules or args[0] in importers:
+        return
+    chain, frame = [], sys._getframe(1)
+    while frame:
+        name = frame.f_globals.get("__name__")
+        if name and name not in chain and not name.startswith(("importlib", "_frozen_importlib")):
+            chain.append(name)
+        frame = frame.f_back
+    importers[args[0]] = chain
+
+
+sys.addaudithook(record)
+
 
 def main():
     contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable))) + os.sep
@@ -44,11 +63,15 @@ def main():
     ]
     system = ("/usr/lib/", "/System/Library/")
     foreign_images = [p for p in images if not p.startswith((contents, *system))]
+    # Judge what the import system read, not what a module says about itself: a module object
+    # that code creates (torch.ops sets __file__ = "_ops.py") has no spec with a location and
+    # read no file. Anything loaded from a file, hostile or not, has its origin checked.
     foreign_modules = sorted(
         name
         for name, module in list(sys.modules.items())
-        if getattr(module, "__file__", None)
-        and not os.path.realpath(module.__file__).startswith(contents)
+        if (spec := getattr(module, "__spec__", None))
+        and spec.has_location
+        and not os.path.realpath(spec.origin).startswith(contents)
     )
     foreign_paths = [p for p in sys.path if not os.path.realpath(p).startswith(contents)]
     flags = sys.flags
@@ -75,7 +98,7 @@ def main():
         "path": sys.path,
         "home": os.environ.get("HOME"),
         "foreign_images": foreign_images,
-        "foreign_modules": foreign_modules,
+        "foreign_modules": {name: importers.get(name) for name in foreign_modules},
         "foreign_paths": foreign_paths,
         "modules": len(sys.modules),
         "images": len(images),
