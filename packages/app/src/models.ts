@@ -413,7 +413,14 @@ export async function models(
           const n = Number(input.value.replace(",", "."));
           const valid = /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(input.value) && n <= 100;
           input.setAttribute("aria-invalid", String(!valid));
-          scores[id] = valid ? n / 100 : Number.NaN;
+          // Reuse the exact cutoff when percent conversion would only change a rounding bit.
+          scores[id] = !valid
+            ? Number.NaN
+            : n === percent(model.defaults[id])
+              ? model.defaults[id]
+              : n === percent(values[id])
+                ? values[id]
+                : n / 100;
         }
         meters[i].style.setProperty(
           "--pct",

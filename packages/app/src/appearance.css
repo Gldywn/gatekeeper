@@ -462,8 +462,8 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   font: 500 13px var(--font-mono);
   color: #e5e3dd;
 }
-.percent {
-  width: 69px;
+.model .percent {
+  flex: 0 0 calc(8ch + 24px);
   color: #b8bbc4;
 }
 .model .percent input {
@@ -473,7 +473,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   border-radius: 6px;
   height: 28px;
   padding: 3px 8px;
-  width: 52px;
+  width: calc(7ch + 19px);
   text-align: right;
   font: inherit;
 }
@@ -839,8 +839,7 @@ dialog.confirm-change form[method] button.danger {
   .preferences .set-group + .set-group {
     margin-top: 49px;
   }
-  .model .value,
-  .model .percent {
+  .model .value {
     width: 65px;
   }
   .flow .model-mark {
