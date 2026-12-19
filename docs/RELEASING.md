@@ -64,8 +64,8 @@ every executable and adds three things nothing else in the bundle gets:
 - One application group for model files, named after the app that starts the helper and
   prefixed with the team of the signing identity, so no Team ID is stored in the repository.
 - A parent launch constraint on every executable: macOS starts it only from code signed as
-  that app, with a Developer ID of the same team, so a copied launcher cannot run another
-  script under this signature.
+  that app, with a Developer ID of the same team, so no other program can start a copied launcher
+  with another script under this signature (a child of the app itself still can, see SECURITY.md).
 
 The app is the helper's bundle identifier without `.kev`. The release copy,
 `dev.trygatekeeper.desktop.kev`, trusts only `dev.trygatekeeper.desktop` and uses the group
