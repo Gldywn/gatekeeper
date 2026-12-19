@@ -15,14 +15,16 @@ it("measures every encoded question before scoring, skips overflow and ignores s
   let pause = false;
   let release = () => {};
   const states = new Set<string>();
+  const order: boolean[] = [];
   const server = createServer((socket) => {
     createInterface({ input: socket }).on("line", (line) => {
       const { id, score, state, instructions } = JSON.parse(line);
       states.add(state);
+      order.push(score);
       received++;
       if (score) scores++;
       const value = score ? 0.12 : instructions.includes("concrete uncertainty") ? length : 1024;
-      const send = () => socket.write(JSON.stringify({ id, value }) + "\n");
+      const send = () => socket.write(`${JSON.stringify({ id, value })}\n`);
       if (pause) release = send;
       else send();
     });
@@ -47,6 +49,14 @@ it("measures every encoded question before scoring, skips overflow and ignores s
     const controller = new AbortController();
     const pending = check(19, controller.signal);
     await vi.waitFor(() => expect(received).toBe(6));
+    const queued = Array.from({ length: 5 }, (_, i) => {
+      const cancel = new AbortController();
+      const result = check(30 + i, cancel.signal);
+      cancel.abort();
+      return result;
+    });
+    for (const result of await Promise.all(queued))
+      expect(result).toEqual({ status: "unavailable", reason: "cancelled" });
     controller.abort();
     expect(await pending).toEqual({ status: "unavailable", reason: "cancelled" });
     pause = false;
@@ -58,9 +68,16 @@ it("measures every encoded question before scoring, skips overflow and ignores s
       scores: Object.fromEntries(concerns.map((id) => [id, 0.12])),
     });
     expect(scores).toBe(5);
+    // Five size checks, one interrupted request and ten calls for the fresh review.
+    expect(received).toBe(16);
     expect([...states]).toEqual([
       JSON.stringify({ state: { sql: "SELECT sku FROM inventory WHERE id = $1" } }),
     ]);
+    order.length = 0;
+    const results = await Promise.all([check(22), check(23)]);
+    expect(results.map((result) => result.status)).toEqual(["complete", "complete"]);
+    const review = [...Array(5).fill(false), ...Array(5).fill(true)];
+    expect(order).toEqual([...review, ...review]);
   } finally {
     socket.destroy();
     server.close();

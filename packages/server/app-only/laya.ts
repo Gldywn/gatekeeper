@@ -42,11 +42,29 @@ export function releaseLocalModel() {
 export function laya(reader: Readable, writer: Writable) {
   let next = 0;
   let closed = false;
-  const pending = new Map<number, (value: unknown) => void>();
+  const pending = new Map<
+    number,
+    { signal: AbortSignal; send: () => void; settle: (value: unknown) => void }
+  >();
+  let active: number | undefined;
+  let review: AbortSignal | undefined;
   const lines = createInterface({ input: reader });
   function stop() {
     closed = true;
-    for (const settle of pending.values()) settle(null);
+    for (const { settle } of pending.values()) settle(null);
+  }
+  // Only the running Core ML call can outlive cancellation. Keep all other
+  // questions here so abort can remove them before they reach the socket.
+  function dispatch(preferred?: number) {
+    if (closed || active !== undefined) return;
+    active = preferred ?? pending.keys().next().value;
+    if (active === undefined) {
+      review = undefined;
+      return;
+    }
+    const request = pending.get(active)!;
+    review = request.signal;
+    request.send();
   }
   lines.on("close", stop);
   reader.on("error", stop);
@@ -54,7 +72,12 @@ export function laya(reader: Readable, writer: Writable) {
   lines.on("line", (line) => {
     try {
       const { id, value } = JSON.parse(line);
-      pending.get(id)?.(value);
+      if (id !== active) return;
+      active = undefined;
+      pending.get(id)?.settle(value);
+      // Each evaluation shares a signal across its ten sequential calls.
+      // Let its continuation finish this review before starting another.
+      setImmediate(dispatch);
     } catch {
       stop();
     }
@@ -72,10 +95,16 @@ export function laya(reader: Readable, writer: Writable) {
         else reject(Error());
       };
       signal.addEventListener("abort", abort, { once: true });
-      pending.set(id, settle);
-      const instructions = checks(ids)[ids[0]].instructions;
-      const state = JSON.stringify({ state: { sql } });
-      writer.write(`${JSON.stringify({ id, score, state, instructions })}\n`);
+      pending.set(id, {
+        signal,
+        settle,
+        send() {
+          const instructions = checks(ids)[ids[0]].instructions;
+          const state = JSON.stringify({ state: { sql } });
+          writer.write(`${JSON.stringify({ id, score, state, instructions })}\n`);
+        },
+      });
+      dispatch(review === signal ? id : undefined);
     });
   }
   return {
