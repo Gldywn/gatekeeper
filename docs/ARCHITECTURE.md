@@ -494,7 +494,7 @@ shows as unknown.
 The agent sees the server's version too: `get_connection_info` returns it as
 `gatekeeperVersion`, the package version without the dev stamp, so a dev build reports the
 version in its `package.json`. The `gatekeeper` skill states its own version in its body,
-bumped with every release, and compares the two. When the server is newer, the agent tells
+bumped with every plugin route release up to the last one, 1.3.1, and compares the two. When the server is newer, the agent tells
 its user once per session to update the skills. Otherwise, or with an older server that
 sends no field, it says nothing.
 

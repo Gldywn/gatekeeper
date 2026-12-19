@@ -72,7 +72,12 @@ These need a human with account access. None of them are in the repo.
 - [ ] **Owner's Mac.** A Developer ID Application identity in the login keychain, a
       `notarytool` keychain profile, and the updater signing key. The release script reads the
       identity and profile names from the environment. It never stores them.
-- [ ] **npm.** Trusted publishing and `NPM_TOKEN` are no longer used and can be removed.
+- [ ] **Disable `release-plugin`, `publish-server` and `publish-registry`** in the Actions tab
+      (each workflow's menu -> Disable workflow). Their files on `main` can no longer publish,
+      but a manual run can still pick an older tag, such as `v1.3.1`, whose copy of the
+      workflow still can.
+- [ ] **npm.** Remove trusted publishing for this repository and `NPM_TOKEN`: nothing uses
+      them any more.
 
 ## Cutting a release
 
@@ -80,6 +85,8 @@ These need a human with account access. None of them are in the repo.
    `feat!:`/`BREAKING CHANGE` the major).
 2. release-please opens or updates the Release PR. Its `ci` run waits for a maintainer's
    approval: approve it. Review the version and the CHANGELOG, and wait for `ci` to pass.
+   It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json` and
+   the app's `Cargo.toml` and `Cargo.lock`, with the same version in all of them.
 3. Merge it. release-please creates the draft release and its tag.
 4. Run the release script on the owner's Mac against that tag, and attach its assets.
 5. Publish the draft as the latest release, not a prerelease.
@@ -93,11 +100,14 @@ release-please only bumps on `feat:` and `fix:`. A `docs:`, `ci:` or `chore:` co
 `main` and opens nothing, which is usually what you want.
 
 To force a release anyway, end a commit message with `Release-As: x.y.z` as its **last
-paragraph**:
+paragraph**, in a pull request that changes at least one file outside `landing/`:
 
 ```bash
-git commit --allow-empty -m "chore: release 1.4.1" -m "Release-As: 1.4.1"
+git commit -m "chore: release 1.4.1" -m "Release-As: 1.4.1"
 ```
+
+An empty commit does not work: release-please skips commits whose files all sit in an
+excluded path, and a commit with no file counts as one of them.
 
 `main` takes squash merges only, and this repo builds the squash message from the branch's
 commit messages. release-please reads `Release-As` only in the last paragraph of that squash
