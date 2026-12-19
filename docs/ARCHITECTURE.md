@@ -39,7 +39,8 @@ returns a temporary handle for the password. Only Save commits the draft.
 Test uses a disposable libpq process and returns the verified role when requested.
 The native host starts `gatekeeper-service` next to its own executable in
 `Contents/MacOS`. The Node 26 single executable embeds the JavaScript entry
-and PostgreSQL grammar. It ignores `NODE_OPTIONS` and loads the SQLite addon
+and PostgreSQL grammar. It ignores `NODE_OPTIONS` and disables inspector
+startup via `SIGUSR1`. It loads the SQLite addon
 directly from `Contents/Frameworks` relative to the executable. The working
 directory remains the private app root.
 

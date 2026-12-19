@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -18,6 +18,24 @@ import { createInterface } from "node:readline";
 const base = import.meta.dirname;
 const contents = resolve(base, "target/release/bundle/macos/Gatekeeper.app/Contents");
 const service = join(contents, "MacOS/gatekeeper-service");
+const signing = resolve(base, "../scripts/sign-service.sh");
+const mode = process.argv[2];
+assert(mode === "--signed" || mode === "--ad-hoc", "Choose --signed or --ad-hoc");
+if (mode === "--signed") {
+  execFileSync("bash", [signing, service, "--verify-release"], { stdio: "inherit" });
+} else {
+  for (const binary of [service, join(contents, "Frameworks/better_sqlite3.node")]) {
+    const signature = spawnSync("codesign", ["-dvv", binary], { encoding: "utf8" });
+    assert.equal(signature.status, 0);
+    assert.match(signature.stderr, /^Signature=adhoc$/m);
+    if (binary === service) assert.doesNotMatch(signature.stderr, /flags=.*\bruntime\b/);
+  }
+}
+const plist = (key) =>
+  execFileSync("plutil", ["-extract", key, "raw", join(contents, "Info.plist")], {
+    encoding: "utf8",
+  }).trim();
+const minimum = plist("LSMinimumSystemVersion");
 const paths = [resolve(base, "../../.."), homedir(), dirname(process.execPath)];
 if (process.env.GATEKEEPER_BUILD_NODE) paths.push(dirname(process.env.GATEKEEPER_BUILD_NODE));
 for (const file of readdirSync(contents, { recursive: true })) {
@@ -25,13 +43,14 @@ for (const file of readdirSync(contents, { recursive: true })) {
   if (!statSync(path).isFile()) continue;
   const bytes = readFileSync(path);
   for (const prefix of paths) assert(!bytes.includes(`${prefix}/`), `Build path in ${file}`);
+  if (file.startsWith("MacOS/") || file.startsWith("Frameworks/")) {
+    const info = execFileSync("xcrun", ["vtool", "-show-build", path], { encoding: "utf8" });
+    const target = info.match(/\bminos (\S+)/)?.[1];
+    assert(target && target.localeCompare(minimum, "en", { numeric: true }) <= 0, file);
+  }
 }
 
-const version = execFileSync(
-  "plutil",
-  ["-extract", "CFBundleShortVersionString", "raw", join(contents, "Info.plist")],
-  { encoding: "utf8" },
-).trim();
+const version = plist("CFBundleShortVersionString");
 const root = mkdtempSync("/private/tmp/gk-");
 const child = spawn(service, [], {
   cwd: root,
@@ -62,11 +81,11 @@ try {
   assert(!existsSync(join(root, "relay.sock")));
   assert(statSync(join(root, "app.sqlite")).size > 0);
   // Ad hoc signatures have no Team ID, so a hardened process cannot load the addon.
-  const copy = join(root, "gatekeeper-service");
-  copyFileSync(service, copy);
-  execFileSync("bash", [resolve(base, "../scripts/sign-service.sh"), copy, "--check-copy"], {
-    stdio: "inherit",
-  });
+  if (mode === "--ad-hoc") {
+    const copy = join(root, "gatekeeper-service");
+    copyFileSync(service, copy);
+    execFileSync("bash", [signing, copy, "--check-copy"], { stdio: "inherit" });
+  }
 } finally {
   control.destroy();
   await exit;

@@ -48,7 +48,13 @@ fn main() {
             });
         assert!(
             Command::new("/usr/bin/codesign")
-                .args(["--verify", r#"-R=anchor apple generic and identifier node and certificate leaf[subject.O] = "Node.js Foundation""#])
+                .args([
+                    "--verify",
+                    "-R=identifier node and anchor apple generic \
+                     and certificate 1[field.1.2.840.113635.100.6.2.6] \
+                     and certificate leaf[field.1.2.840.113635.100.6.1.13] \
+                     and certificate leaf[subject.OU] = HX7739G8FX",
+                ])
                 .arg(&node)
                 .status()
                 .unwrap()
@@ -62,11 +68,15 @@ fn main() {
                 .unwrap()
                 .success()
         );
+        // Swift otherwise targets the SDK version even when Tauri targets older macOS.
+        let deployment = "arm64-apple-macos13.5";
         let relay = format!("target/native/gatekeeper-relay-{target}");
         assert!(
             Command::new("xcrun")
                 .args([
                     "swiftc",
+                    "-target",
+                    deployment,
                     "-parse-as-library",
                     "-O",
                     "-D",
@@ -86,6 +96,8 @@ fn main() {
             Command::new("xcrun")
                 .args([
                     "swiftc",
+                    "-target",
+                    deployment,
                     "-parse-as-library",
                     "-O",
                     "-whole-module-optimization",
@@ -103,6 +115,8 @@ fn main() {
             Command::new("xcrun")
                 .args([
                     "clang",
+                    "-target",
+                    deployment,
                     "-fobjc-arc",
                     if cfg!(feature = "proof") {
                         "-DPROOF"

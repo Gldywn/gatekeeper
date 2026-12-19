@@ -64,7 +64,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @gatekeeper/app run bundle
-      - run: node packages/app/src-tauri/check-bundle.mjs
+      - run: node packages/app/src-tauri/check-bundle.mjs --ad-hoc
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
       - run: "cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib service::tests:: -- --ignored"
       - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance

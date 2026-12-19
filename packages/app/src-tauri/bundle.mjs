@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,22 +21,28 @@ mkdirSync(`${native}/Frameworks`, { recursive: true });
 
 // Keep the workspace's Node 24 binding intact for server tests.
 const sqlite = dirname(require.resolve("better-sqlite3/package.json"));
-const cwd = resolve(out, "sqlite");
-for (const part of ["package.json", "binding.gyp", "deps", "src"]) {
-  cpSync(resolve(sqlite, part), resolve(cwd, part), { recursive: true });
+// Tauri watches the generated sidecars, so even a second cargo test reruns this build.
+const debug = process.env.PROFILE === "debug";
+const lock = createHash("sha256").update(readFileSync("../../../pnpm-lock.yaml")).digest("hex");
+const cwd = resolve(out, debug ? `sqlite-${node}-${lock}` : "sqlite");
+const binding = resolve(cwd, "build/Release/better_sqlite3.node");
+if (!debug || !existsSync(binding)) {
+  for (const part of ["package.json", "binding.gyp", "deps", "src"]) {
+    cpSync(resolve(sqlite, part), resolve(cwd, part), { recursive: true });
+  }
+  const gyp = createRequire(import.meta.url).resolve("node-gyp/bin/node-gyp.js");
+  execFileSync(
+    process.execPath,
+    [gyp, "rebuild", `--nodedir=${dirname(dirname(process.execPath))}`],
+    {
+      cwd,
+      env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
+      stdio: "inherit",
+    },
+  );
 }
-const gyp = createRequire(import.meta.url).resolve("node-gyp/bin/node-gyp.js");
-execFileSync(
-  process.execPath,
-  [gyp, "rebuild", `--nodedir=${dirname(dirname(process.execPath))}`],
-  {
-    cwd,
-    env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
-    stdio: "inherit",
-  },
-);
 const addon = `${native}/Frameworks/better_sqlite3.node`;
-copyFileSync(resolve(cwd, "build/Release/better_sqlite3.node"), addon);
+copyFileSync(binding, addon);
 execFileSync("/usr/bin/codesign", ["--force", "-s", "-", addon]);
 
 async function bundle(proof) {
@@ -89,6 +95,7 @@ async function bundle(proof) {
       mainFormat: "module",
       useVfs: true,
       assets: { "libpg-query.wasm": plugin.resolve("libpg-query/wasm/libpg-query.wasm") },
+      execArgv: ["--disable-sigusr1"],
       execArgvExtension: "none",
       disableExperimentalSEAWarning: true,
       output,
@@ -99,7 +106,7 @@ async function bundle(proof) {
   execFileSync("/usr/bin/codesign", ["--force", "-s", "-", output]);
 }
 await bundle(false);
-if (process.env.PROFILE === "debug") await bundle(true);
+if (debug) await bundle(true);
 for (const name of ["codex", "claude-code", "opencode"]) {
   const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
   writeFileSync(
@@ -108,7 +115,7 @@ for (const name of ["codex", "claude-code", "opencode"]) {
   );
 }
 // The debug proof embeds the ZIP and its manifest together. It has no remote fixture URL.
-if (process.env.PROFILE === "debug") {
+if (debug) {
   const cwd = process.env.OUT_DIR;
   const bundle = "Fixture.app";
   const contents = `${bundle}/Contents`;

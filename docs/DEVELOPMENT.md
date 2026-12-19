@@ -36,8 +36,9 @@ Install the exact version in `packages/app/src-tauri/service-node-version` with
 `mise`, or set `GATEKEEPER_BUILD_NODE` to that distribution's absolute `bin/node` path.
 Review changes to the lockfile before building (see the [supply-chain policy](../SECURITY.md#supply-chain-policy)).
 
+Use checkout and home paths without whitespace for Make and Cargo.
 Run `pnpm run bundle` from `packages/app` for an ad hoc build. Run
-`node src-tauri/check-bundle.mjs` there to check for build paths and start
+`node src-tauri/check-bundle.mjs --ad-hoc` there to check for build paths and start
 the packaged service on disposable state. The native build exports Node's
 bundled roots, compiles libpq, OpenSSL and the Swift relay, and builds
 `better_sqlite3.node` against the service headers in a separate directory.

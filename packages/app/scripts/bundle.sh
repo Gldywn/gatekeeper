@@ -1,8 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 
+# Make splits MAKEFILES on whitespace and silently ignores missing files.
+if [[ $PWD$HOME == *[[:space:]]* ]]; then
+  echo "Build the app with checkout and home paths free of whitespace." >&2
+  exit 1
+fi
 # Panic locations in dependencies can otherwise record the builder's home directory.
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~ --remap-path-prefix=$(cd ../.. && pwd)=. -Cstrip=symbols"
+remaps="--remap-path-prefix=$HOME=~ --remap-path-prefix=$(cd ../.. && pwd)=. -Cstrip=symbols"
+if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} ]]; then
+  sep=$'\x1f'
+  export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$sep}${remaps// /$sep}"
+else
+  export RUSTFLAGS="${RUSTFLAGS:-} $remaps"
+fi
 export MAKEFILES="$PWD/scripts/openssl.mk"
 tauri build --no-sign "$@" --bundles app -- --locked
 profile=release

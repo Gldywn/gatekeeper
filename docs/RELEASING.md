@@ -36,8 +36,10 @@ Before distribution, sign `Contents/Frameworks/better_sqlite3.node` and
 run `bash packages/app/scripts/sign-service.sh <service-path>` with
 `GATEKEEPER_SIGNING_IDENTITY` set. Stop the release on any failure. The script
 requires hardened runtime and checks that only `com.apple.security.cs.allow-jit`
-is granted for V8 and WebAssembly. Run `check-bundle.mjs` again on the signed
-app to verify SQLite and the PostgreSQL grammar together.
+is granted for V8 and WebAssembly. Sign the enclosing app last. Run
+`node packages/app/src-tauri/check-bundle.mjs --signed` on the signed app
+to verify the service and addon share a Developer ID team and to test
+SQLite and the PostgreSQL grammar together.
 
 ## The pipeline
 

@@ -7,6 +7,7 @@ import { startAppService } from "./service.js";
 async function start() {
   process.umask(0o077);
   if (process.argv.length !== 2 || process.versions.node.split(".")[0] !== "26") throw Error();
+  if (process.execArgv.length !== 1 || process.execArgv[0] !== "--disable-sigusr1") throw Error();
   const control = new Socket({ fd: 3, readable: true, writable: true });
   // The host waits for readiness before sending the first administrative command.
   const chunks: Buffer[] = [];
