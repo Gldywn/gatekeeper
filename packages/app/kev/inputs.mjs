@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createReadStream, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
 
 export const KEV = import.meta.dirname;
 export const ROOT = resolve(KEV, "../../..");
@@ -27,6 +27,31 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
   }
   if (new Set(list.map((i) => i.file)).size !== list.length) throw Error("duplicate input path");
   return list;
+}
+
+export function walk(dir, visit, base = dir) {
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    const stat = lstatSync(path);
+    visit(path, relative(base, path), stat);
+    if (stat.isDirectory()) walk(path, visit, base);
+  }
+}
+
+// A bundle's regular files in the order and shape the app's installer pins: path from the
+// bundle's parent, size and digest.
+export function bundleFiles(app) {
+  const files = [];
+  walk(app, (path, rel, stat) => {
+    if (!stat.isFile()) return;
+    const bytes = readFileSync(path);
+    files.push({
+      path: `${basename(app)}/${rel.split(sep).join("/")}`,
+      size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+  });
+  return files;
 }
 
 export async function digest(path) {

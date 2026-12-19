@@ -8,7 +8,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  lstatSync,
   lutimesSync,
   mkdirSync,
   openSync,
@@ -21,7 +20,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { BUILD, INPUTS, inputs, KEV, matches, ROOT } from "./inputs.mjs";
+import { BUILD, bundleFiles, INPUTS, inputs, KEV, matches, ROOT, walk } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
 import { entries } from "./tar.mjs";
 
@@ -47,10 +46,12 @@ const EPOCH = 1796947200;
 // which records the original build machine's paths.
 const STDLIB_DROP = ["site-packages", "ensurepip", "idlelib", "tkinter", "turtledemo", "turtle.py"];
 const STDLIB_DROP_PATTERN = /^(config-3\.13-darwin|lib-dynload\/_tkinter\..*)$/;
+// Torch's protobuf compiler is a general tool that would ship notarized under the app's team.
+const TORCH_TOOLS = ["torch/bin/protoc", "torch/bin/protoc-3.13.0.0"];
 // Console scripts written by the installer. Torch's shared-memory manager stays: torch checks
 // that it exists at import, and the app installs it like every file but the launcher, not
 // executable, so nothing can start it.
-const SITE_DROP = ["bin"];
+const SITE_DROP = ["bin", ...TORCH_TOOLS];
 
 const run = (file, args, options = {}) =>
   execFileSync(file, args, {
@@ -60,15 +61,6 @@ const run = (file, args, options = {}) =>
     env: { PATH: "/usr/bin:/bin", HOME: join(WORK, "home"), TMPDIR: join(WORK, "tmp") },
     ...options,
   });
-
-function walk(dir, visit, base = dir) {
-  for (const name of readdirSync(dir).sort()) {
-    const path = join(dir, name);
-    const stat = lstatSync(path);
-    visit(path, relative(base, path), stat);
-    if (stat.isDirectory()) walk(path, visit, base);
-  }
-}
 
 function machO(path) {
   const fd = openSync(path, "r");
@@ -457,6 +449,10 @@ function check() {
       slices: slices.map((s) => ({ arch: s.arch, type: s.type, minos: s.minos?.join(".") })),
     });
   }
+  // sign.sh signs exactly the reviewed list, so a wheel that brings new code stops here first.
+  const listed = report.map((r) => r.path.slice("Contents/".length)).sort();
+  if (JSON.stringify(listed) !== JSON.stringify(manifest.code))
+    errors.push(`Mach-O files differ from helper.json's code list:\n${listed.join("\n")}`);
   if (errors.length) throw Error(`bundle check failed:\n${errors.join("\n")}`);
   return report;
 }
@@ -471,19 +467,10 @@ function normalize() {
   lutimesSync(APP, EPOCH, EPOCH);
 }
 
-// The file list in the order and shape the app's installer pins: path from the bundle's
-// parent, size and digest. Only the executable is installed executable.
+// The inventory the app's installer pins, with the toolchain that makes it reproducible.
+// Only the executable is installed executable.
 function inventory(code) {
-  const files = [];
-  walk(APP, (path, rel, stat) => {
-    if (!stat.isFile()) return;
-    const bytes = readFileSync(path);
-    files.push({
-      path: `GatekeeperKev.app/${rel.split(sep).join("/")}`,
-      size: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    });
-  });
+  const files = bundleFiles(APP);
   const bytes = files.reduce((n, e) => n + e.size, 0);
   const text = `${JSON.stringify(
     {
