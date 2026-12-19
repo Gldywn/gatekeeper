@@ -14,9 +14,10 @@ import sys
 def main():
     contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable))) + os.sep
 
-    import mlx.core as mx
     import numpy as np
     import torch
+
+    import mlx.core as mx
 
     import kev.api  # noqa: F401
     import kev.checkpoint  # noqa: F401

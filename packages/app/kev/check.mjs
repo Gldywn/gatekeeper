@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +25,7 @@ if (!existsSync(APP)) throw Error("no helper to check; run kev:build");
 const inventory = JSON.parse(readFileSync(join(OUT, "inventory.json"), "utf8"));
 
 const root = mkdtempSync(join(tmpdir(), "kev check "));
+process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 const target = join(root, "moved helper");
 for (const f of inventory.files) {
   const bytes = readFileSync(join(OUT, f.path));
@@ -107,5 +109,5 @@ try {
 } finally {
   renameSync(AWAY, APP);
 }
-console.log(`checked ${moved}`);
+console.log(`checked ${moved}, removed on exit`);
 if (results.some((r) => !r.ok)) process.exit(1);

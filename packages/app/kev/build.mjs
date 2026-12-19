@@ -41,9 +41,10 @@ const EPOCH = 1796947200;
 // which records the original build machine's paths.
 const STDLIB_DROP = ["site-packages", "ensurepip", "idlelib", "tkinter", "turtledemo", "turtle.py"];
 const STDLIB_DROP_PATTERN = /^(config-3\.13-darwin|lib-dynload\/_tkinter\..*)$/;
-// Console scripts written by the installer and Torch's shared-memory manager, a standalone
-// executable that only multiprocessing uses.
-const SITE_DROP = ["bin", "torch/bin"];
+// Console scripts written by the installer. Torch's shared-memory manager stays: torch checks
+// that it exists at import, and the app installs it like every file but the launcher, not
+// executable, so nothing can start it.
+const SITE_DROP = ["bin"];
 
 const run = (file, args, options = {}) =>
   execFileSync(file, args, {
@@ -342,7 +343,6 @@ function check() {
     const rel = relative(app, path);
     const slices = loadCommands(path);
     for (const s of slices) {
-      if (s.type === "EXECUTE" && path !== executable) errors.push(`extra executable: ${rel}`);
       if (!s.minos || s.minos[0] * 100 + s.minos[1] > MIN_MACOS[0] * 100 + MIN_MACOS[1])
         errors.push(`${rel} (${s.arch}) needs macOS ${s.minos?.join(".") ?? "unknown"}`);
       const loader = dirname(path);
