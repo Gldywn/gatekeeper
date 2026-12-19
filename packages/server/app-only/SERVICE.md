@@ -133,14 +133,14 @@ again. No command, output or driver credential crosses the service channel.
 | `heartbeat` | None | `deadline` |
 | `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert` |
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
-| `permissions` | `input` for `pending`, `get`, `save`, `accept` or `reject` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
+| `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
@@ -154,12 +154,33 @@ optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 the number of rows sent and any cut alongside the decision. An unknown total
 stays unknown after the retained rows expire.
 
+If the permission plan would take a claim over the reply limit, the
+service sends the original proposal and marks with a null plan. It drops
+the evaluation and automatic activation for that lease. The read requires
+manual review and cannot contribute to Remember mode.
+
 For `permissions`, send the full destination except on `pending`. Include
 the current settings `revision` (initially null) on `save` and `accept`.
 Send `changes` on `save` and the proposal `id` on `accept` or `reject`.
 The host verifies the named targets in the catalog before applying any
 edit or accepting the entire batch. It must not start a connection command
 to display the catalog.
+
+For a correction the host verifies the review reference and column, then
+sends the request and lease IDs, revision and one column change. Only the
+driver can report a resolved permission hold on automatic withdrawal.
+A human decision may include an observation with the resolved columns and
+settings revision. Rejection observations include only direct references.
+For an approval, include the original `heldRevision` and only columns that
+were both resolved in the hold and unchanged since. The host includes an
+indirect column only for an editable data mark that held the read.
+The service counts it inside the decision transaction.
+The host pages local recommendations in groups of 128 by ID with `after`
+on `pending` and `memory`. Agent batches appear only on the first page.
+The `get` and `save` replies include `hasMemory` so the tables list can
+show the history link when there are partial counts or mutes.
+Use `mute` on rejection to suppress a recommendation. History actions
+`forget`, `resume` and `undo` use the entry ID.
 
 The model credential travels only over the inherited stream and to the
 selected provider. The service keeps it in memory. A claim can plan a check

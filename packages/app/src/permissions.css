@@ -391,10 +391,7 @@
   display: inline;
   margin: 0;
 }
-.catalog .suggestion .proposer b {
-  font-weight: 620;
-  font-size: 14.5px;
-}
+
 .catalog .flowbody .review p {
   color: #d0d1db;
   font-size: 13px;
@@ -411,18 +408,7 @@
 .permissions .mailbox {
   margin-top: -9px;
 }
-.catalog .panel-title small code {
-  margin-left: 9px;
-  color: #abadb9;
-}
-.catalog .panel-title small code:first-child {
-  margin: 0;
-}
-.catalog .n-tables {
-  margin-left: 14px;
-  font: 12.5px var(--font-ui);
-  color: #c6c7d0;
-}
+
 .meanings {
   display: flex;
   flex-flow: row wrap;

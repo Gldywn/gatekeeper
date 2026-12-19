@@ -1,9 +1,7 @@
-import { escapeName } from "../../plugin/src/html";
 import {
   botIcon,
   checkIcon,
   chevronLeft,
-  dbCylinderIcon,
   gearIcon,
   harnessIcon,
   historyIcon,
@@ -13,8 +11,8 @@ import {
 } from "../../plugin/src/icons";
 import { connTag, emptyListHtml, stepsHtml } from "../../plugin/src/render/inbox";
 import { versionDockHtml } from "../../plugin/src/render/version";
-
 import { relief } from "./appearance";
+import { identity } from "./rail";
 
 export const tray =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
@@ -83,7 +81,7 @@ export function queue(version: string, profile?: { name: string; database: strin
   return `
     <div class="app-top">
       <div class="bar"><span class="hive-wrap" aria-hidden="true">${relief}</span>
-        ${profile ? `<span class="conn-chip"><span class="chip-db">${dbCylinderIcon}</span><span class="chip-name">${escapeName(profile.name)}</span><span class="chip-path">${escapeName(profile.database)}</span></span>` : ""}
+        ${profile ? `<span class="conn-chip">${identity(profile)}</span>` : ""}
         <span class="bar-right">
           <span class="sa-hint-wrap"><button type="button" class="sa-hint" aria-label="Schema access" ${profile ? "" : "disabled"}>${schemaIcon}<span class="sa-dot"></span><span class="sa-check">${checkIcon}</span></button></span>
           <span class="dsep"></span>

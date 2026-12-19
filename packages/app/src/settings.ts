@@ -1,9 +1,9 @@
-import { escapeName } from "../../plugin/src/html";
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
 import { switchInput } from "../../plugin/src/render/controls";
 import { brand, type Color } from "./appearance";
 import { disclosure, getModels, type Model, recipient } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";
+import { identity } from "./rail";
 
 export type Settings = {
   color?: Color;
@@ -18,7 +18,7 @@ export function settingsHtml(profile: Profile) {
   const row = (name: string, description: string, control: string, style = "") =>
     `<div class="set-row ${style}"><div class="set-text"><span class="set-name">${name}</span><span class="set-desc">${description}</span></div><span class="set-control">${control}</span></div>`;
   return `<div class="detail-card settings-card" aria-labelledby="settingsTitle">
- <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${escapeName(profile.name)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
+ <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${identity(profile)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
  <section class="set-group">${section(keyIcon + "Permissions")}
  ${row("Execution mode", "Which statements can run once you approve.", "Read-only")}
  <button type="button" class="set-row model-link" data-permissions><span class="set-name">Tables and columns</span><span class="set-control">Edit permissions${chevronRight}</span></button>

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { type Profile, sheet, testResult } from "./profile";
-import { cells } from "./rail";
+import { cells, labeled } from "./rail";
 import { settingsHtml } from "./settings";
 
 it("keeps the color picker in the connection forms and the saved color on the rail", () => {
@@ -20,6 +20,10 @@ it("keeps the color picker in the connection forms and the saved color on the ra
     caName: null,
     settings: { color: "Sky", schemaAccess: false, recentlyResolved: 10 },
   };
+  const [selected] = labeled([profile, { ...profile, name: "Broker" }]);
+  expect(settingsHtml(selected)).toContain(`data-color="Sky"`);
+  expect(settingsHtml(selected)).toContain(`<span>${selected.label}</span>`);
+  expect(settingsHtml(selected)).toContain(">ledger</code>");
   expect(sheet()).toContain("tone-selector");
   expect(sheet(profile)).toContain("tone-selector");
   expect(settingsHtml(profile)).not.toContain("tone-selector");

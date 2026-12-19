@@ -51,13 +51,34 @@ impl Host {
         (!reply.is_null()).then_some(reply).ok_or(())
     }
 
+    // Bound each private service reply independently of the number of columns.
+    fn pages(&mut self, mut input: Value) -> Result<Value, ()> {
+        let mut rows = Vec::new();
+        loop {
+            let result = self.permission_call(&input)?;
+            let page = result.as_array().ok_or(())?;
+            let memories = page
+                .iter()
+                .take_while(|r| r["remember"] == true || input["kind"] == "memory")
+                .count();
+            rows.extend_from_slice(page);
+            if memories < 128 {
+                return Ok(Value::Array(rows));
+            }
+            input["after"] = page[memories - 1]["id"].clone();
+        }
+    }
+
     fn proposals(&mut self) -> Result<Value, ()> {
-        let mut rows = self.permission_call(&json!({"kind":"pending"}))?;
+        let mut rows = self.pages(json!({"kind":"pending"}))?;
         let registry = self.profiles.registry();
         if !registry.withdrawing.is_empty() {
             return Err(());
         }
         for row in rows.as_array_mut().ok_or(())? {
+            if row["remember"] == true {
+                continue;
+            }
             let agent = registry
                 .registrations
                 .values()
@@ -83,7 +104,13 @@ impl Host {
             return Err(());
         }
         let changes = match input["kind"].as_str() {
-            Some("reject") => return state.permission_call(input),
+            Some("reject" | "forget" | "resume" | "undo") => return state.permission_call(input),
+            Some("memory") => return state.pages(input.clone()),
+            Some("rules") => {
+                return state.permission_call(
+                    &json!({"kind":"get","profileId":profile,"destinationRevision":revision}),
+                );
+            }
             Some("accept") => state
                 .proposals()?
                 .as_array()
@@ -97,7 +124,7 @@ impl Host {
                 })
                 .ok_or(())?["changes"]
                 .clone(),
-            Some("save") => input["changes"].clone(),
+            Some("save" | "correct") => input["changes"].clone(),
             Some("get") => input["targets"].clone(),
             Some("count") => Value::Null,
             _ => return Err(()),
@@ -109,6 +136,15 @@ impl Host {
         {
             return Err(());
         }
+        let correction = if input["kind"] == "correct" {
+            let reference = Uuid::deserialize(&input["reference"]).map_err(|_| ())?;
+            Some((
+                reference,
+                state.correction(profile, reference, input.clone())?,
+            ))
+        } else {
+            None
+        };
         let count = input["kind"] == "count";
         let key = (profile, state.profiles.edit_id(profile).ok_or(())?);
         if state.access.catalog_rejected(key, revision) {
@@ -163,8 +199,14 @@ impl Host {
         if !registry.revoking.is_empty() || !registry.withdrawing.is_empty() {
             return Err(());
         }
-        let next = state.permission_call(input)?;
-        state.reviews.refresh_permissions(profile, &next["marks"]);
+        let next =
+            state.permission_call(correction.as_ref().map_or(input, |(_, change)| change))?;
+        state.reviews.refresh_permissions(
+            profile,
+            &next,
+            changes.as_array().ok_or(())?,
+            correction.map(|(reference, _)| reference),
+        );
         Ok(next)
     }
 }

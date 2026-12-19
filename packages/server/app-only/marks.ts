@@ -3,16 +3,17 @@ export type Property = (typeof properties)[number];
 export type Target = { schema: string; table: string; column?: string };
 export type Change = Target & { property: Property; value: boolean };
 export type Rules = { revision: string | null; marks: Change[] };
+export type Column = Required<Target>;
+export type Recommendation = { id: string; change: Change & Column; count: number };
 export type Proposal = {
   id: string;
   profileId: string;
   destinationRevision: string;
   revision: string | null;
-  reason: string;
-  changes: Change[];
-  agent: string;
-  harness: string;
-};
+} & (
+  | { remember?: false; changes: Change[]; reason: string; agent: string; harness: string }
+  | { remember: true; changes: [Change & Column] }
+);
 
 export function key({ schema, table, column }: Target, property: Property) {
   return JSON.stringify([schema, table, column, property]);

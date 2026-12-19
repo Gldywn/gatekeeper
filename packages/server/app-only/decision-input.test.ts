@@ -95,10 +95,37 @@ it("keeps qualified and unqualified references in every clause and flags extra s
       { name: "cost", qualifier: "b" },
     ]),
     unresolved: false,
+    read: true,
   });
+  expect(postgresPermissions("DELETE FROM t WHERE id = 1")).toMatchObject({
+    read: false,
+    fields: [{ name: "id" }],
+  });
+  expect(postgresPermissions("INSERT INTO t SELECT id FROM u")?.read).toBe(false);
   expect(postgresPermissions("SELECT * FROM t JOIN u USING(id)")?.fields).toContainEqual({
     name: "id",
-    using: true,
+    using: 1,
+  });
+  expect(
+    postgresPermissions(
+      "SELECT DISTINCT ON (b) a AS b FROM t GROUP BY a,b ORDER BY b, t.b",
+    )?.fields.filter((f) => f.output),
+  ).toEqual([
+    { name: "b", output: true },
+    { name: "b", output: true },
+  ]);
+  expect(
+    postgresPermissions("SELECT a.id FROM a JOIN b USING(id) JOIN c USING(name) CROSS JOIN d")
+      ?.sources,
+  ).toEqual([
+    { name: "a", joins: [1, 2] },
+    { name: "b", joins: [1, -2] },
+    { name: "c", joins: [-1] },
+    { name: "d" },
+  ]);
+  expect(postgresPermissions("SELECT 1 FROM a JOIN b USING(id,id)")).toMatchObject({
+    unresolved: true,
+    fields: [{ name: "id", using: 1 }],
   });
   expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);
   expect(postgresPermissions("SELECT * FROM t a(x)")?.unresolved).toBe(true);

@@ -77,19 +77,27 @@ pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, 
 }
 
 pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, ()> {
-    use std::collections::BTreeMap;
     let plan = &input["plan"];
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
         return Err(());
     }
-    let mut resolved = check(client, include_str!("references.sql"), plan.clone())?;
+    let resolved = check(
+        client,
+        concat!(include_str!("readable.sql"), include_str!("references.sql")),
+        plan.clone(),
+    )?;
+    evaluate_permissions(&resolved, plan, &input["marks"])
+}
+
+fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result<Value, ()> {
+    use std::collections::BTreeMap;
     let mut unresolved = plan["unresolved"] != false || resolved["unresolved"] != false;
-    let targets = resolved["targets"].as_array_mut().ok_or(())?;
+    let targets = resolved["targets"].as_array().ok_or(())?;
     if targets.len() > 32768 {
         return Err(());
     }
     let mut rules = BTreeMap::new();
-    for mark in input["marks"].as_array().ok_or(())? {
+    for mark in marks.as_array().ok_or(())? {
         rules.insert(
             (
                 mark["schema"].as_str().ok_or(())?,
@@ -101,17 +109,22 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
         );
     }
     let mut hits = BTreeMap::new();
+    let mut columns = Vec::new();
     for target in targets {
         let schema = target["schema"].as_str().ok_or(())?;
         let table = target["table"].as_str().ok_or(())?;
         let column = target["column"].as_str();
+        let mut indirect = Vec::new();
         for property in ["always_ask", "personal_data", "client_data"] {
             let explicit = rules.get(&(schema, table, column, property));
             if explicit.or_else(|| rules.get(&(schema, table, None, property))) == Some(&true) {
                 let source = if explicit.is_some() { column } else { None };
-                if hits.len() >= 64 {
+                if hits.len() >= MAX_PERMISSION_HITS {
                     unresolved = true;
                     break;
+                }
+                if property != "always_ask" && target["direct"] != true {
+                    indirect.push(property);
                 }
                 hits.insert(
                     (
@@ -124,8 +137,71 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<Value, (
                 );
             }
         }
+        // A view or partition may have many possible dependencies. Only
+        // matching data marks can be offered after an actual permission hold.
+        if plan["read"] == true && column.is_some() && target["editable"] == true {
+            if target["direct"] == true {
+                columns.push(json!({"schema":schema,"table":table,"column":column}));
+            } else if !indirect.is_empty() {
+                columns.push(
+                    json!({"schema":schema,"table":table,"column":column,"indirect":indirect}),
+                );
+            }
+        }
     }
-    Ok(json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>()}))
+    // Never offer a correction or learn from a partial resolution.
+    if unresolved || serde_json::to_vec(&columns).map_err(|_| ())?.len() > 512 * 1024 {
+        columns.clear();
+    }
+    Ok(
+        json!({"unresolved":unresolved,"hits":hits.into_values().collect::<Vec<_>>(),"columns":columns}),
+    )
+}
+
+#[test]
+fn incomplete_or_oversized_lists_never_offer_partial_corrections() {
+    let plan = json!({"read":true,"unresolved":false});
+    let target =
+        json!({"schema":"public","table":"orders","column":"email","editable":true,"direct":true});
+    let marks =
+        json!([{"schema":"public","table":"orders","property":"personal_data","value":true}]);
+    let check = |targets: Vec<Value>, unresolved: bool| {
+        evaluate_permissions(
+            &json!({"targets":targets,"unresolved":unresolved}),
+            &plan,
+            &marks,
+        )
+        .unwrap()
+    };
+    let partial = check(vec![target.clone()], true);
+    assert_eq!(partial["columns"], json!([]));
+    let large = check(vec![target.clone(); 10000], false);
+    assert_eq!(large["columns"].as_array().unwrap().len(), 0);
+    assert_eq!(large["hits"][0]["property"], "personal_data");
+    let table_only = check(
+        vec![json!({"schema":"public","table":"orders","column":null})],
+        false,
+    );
+    assert_eq!(table_only["columns"], json!([]));
+    assert_eq!(table_only["hits"][0]["property"], "personal_data");
+    let mut targets = vec![];
+    let mut marks = vec![];
+    for i in 0..65 {
+        let mut field = target.clone();
+        field["column"] = json!(format!("item_{i}"));
+        targets.push(field.clone());
+        field["property"] = json!("always_ask");
+        field["value"] = json!(true);
+        marks.push(field);
+    }
+    let many = evaluate_permissions(
+        &json!({"targets":targets,"unresolved":false}),
+        &plan,
+        &json!(marks),
+    )
+    .unwrap();
+    assert_eq!(many["unresolved"], true);
+    assert_eq!(many["columns"], json!([]));
 }
 
 pub(super) fn inspect(client: &mut Client, relations: Value) -> Result<Value, ()> {
@@ -150,7 +226,11 @@ pub(super) fn tables(client: &mut Client, input: &Value) -> Result<Value, ()> {
     client
         .command("SET LOCAL search_path = pg_catalog")
         .map_err(|_| ())?;
-    let sql = CString::new(include_str!("tables.sql")).map_err(|_| ())?;
+    let sql = CString::new(concat!(
+        include_str!("readable.sql"),
+        include_str!("tables.sql")
+    ))
+    .map_err(|_| ())?;
     let value = CString::new(input.to_string()).map_err(|_| ())?;
     // One snapshot and one login even for a large catalog. Bound memory before
     // libpq can buffer every column name of every relation at once.

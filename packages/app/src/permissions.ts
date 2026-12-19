@@ -3,15 +3,17 @@ import {
   agentBadge,
   chevronDown,
   chevronRight,
-  dbCylinderIcon,
+  historyIcon,
   keyIcon,
 } from "../../plugin/src/icons";
 import {
   type Change,
+  type Column,
   type Property,
   type Proposal,
   permissions,
   properties,
+  type Recommendation,
   type Rules,
   type Target,
 } from "../../server/app-only/marks";
@@ -19,12 +21,14 @@ import { heading } from "./appearance";
 import { glyph, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
+import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Table = { schema: string; table: string; columns: string[] };
-type Catalog = Rules & { tables: Table[] };
+type Settings = Rules & { hasMemory: boolean };
+type Catalog = Settings & { tables: Table[] };
 type Action = () => void;
-const labels = {
+export const labels = {
   always_ask: "Always ask",
   personal_data: "Personal data",
   client_data: "Client data",
@@ -45,18 +49,18 @@ const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
 const identifier = (name: string) =>
   escapeName(/^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
-const qualified = ({ schema, table }: Target) =>
-  `<code>${identifier(schema)}.<strong>${identifier(table)}</strong></code>`;
-const profileTitle = (p: Profile) => `<span>${escapeName(p.name)}</span>${code(p.database)}`;
+export const qualified = ({ schema, table, column }: Target) =>
+  `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
   `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
-const actions = (cancel: string, save: string) =>
-  `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div><div class="commit"><button class="plain">${cancel}</button><button class="btn approve write">${save}</button></div>`;
-const destination = ({ profileId, destinationRevision }: Profile) => ({
+export const failure = `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div>`;
+const actions = (cancel: string, save: string, more = false) =>
+  `${failure}<div class="commit"><button class="plain">${cancel}</button>${more ? `<button class="plain reject-more" aria-label="More rejection options">${chevronDown}</button>` : ""}<button class="btn approve write">${save}</button></div>`;
+export const destination = ({ profileId, destinationRevision }: Profile) => ({
   profileId,
   destinationRevision,
 });
-const invoke = <T>(input: object) =>
+export const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
 // Leaving a screen does not cancel the native probe. Share identical reads
 // until they settle and skip queued requests for screens that have closed.
@@ -84,7 +88,13 @@ const load = catalogReader<Catalog>("get");
 export const countTables = catalogReader<number>("count");
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
-export type PermissionFinding = { unresolved: boolean; hits: (Target & { property: Property })[] };
+export type ReviewColumn = Column & { indirect?: ("personal_data" | "client_data")[] };
+export type PermissionFinding = {
+  columns?: ReviewColumn[];
+  unresolved: boolean;
+  refreshing?: boolean;
+  hits: (Target & { property: Property })[];
+};
 export function permissionFinding(check?: PermissionFinding) {
   if (!check) return "";
   const lines = check.hits.map(({ schema, table, column, property }) => {
@@ -94,12 +104,65 @@ export function permissionFinding(check?: PermissionFinding) {
       : `${labels[property]} ${name}`;
   });
   if (check.unresolved) lines.push("Review required.");
-  return lines.length
-    ? `<div class="cs-auto fn"><span class="source">${keyIcon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
+  const icon = check.refreshing ? '<span class="spin" aria-hidden="true"></span>' : keyIcon;
+  return lines.length || check.refreshing
+    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
     : "";
 }
 
-const badge = (p: Proposal) => `<span class="toolmark agent">${agentBadge(p.harness)}</span>`;
+export function symbol({ property, value }: Change) {
+  const index = properties.indexOf(property);
+  const sign = `<circle cx="18.5" cy="18.5" r="6.6" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
+  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${rowIcons[[3, 0, 1][index]].replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
+}
+const direction = (c: Change, verb = true) =>
+  `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? (c.value ? "Turn on " : "Turn off ") : ""}${labels[c.property]}</span>`;
+const badge = (p: Proposal) =>
+  p.remember
+    ? `<span class="toolmark remember">${historyIcon}</span>`
+    : `<span class="toolmark agent">${agentBadge(p.harness)}</span>`;
+
+export function flyout(
+  anchor: HTMLButtonElement,
+  title: string,
+  content: string,
+  onOpen?: () => void,
+) {
+  const panel = document.createElement("dialog");
+  panel.className = "memory-menu";
+  panel.setAttribute("aria-label", title);
+  panel.innerHTML = content;
+  anchor.after(panel);
+  anchor.setAttribute("aria-haspopup", "dialog");
+  anchor.setAttribute("aria-expanded", "false");
+  function position() {
+    const box = anchor.getBoundingClientRect();
+    const reject = anchor.matches(".reject-more");
+    const below = reject ? innerHeight - box.bottom > 110 : box.top < 245;
+    const left = reject
+      ? anchor.previousElementSibling!.getBoundingClientRect().left
+      : box.right - 282;
+    panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, left))}px`;
+    panel.style.top = below ? `${box.bottom + 7}px` : "auto";
+    panel.style.bottom = below ? "auto" : `${innerHeight - box.top + 7}px`;
+    panel.style.maxHeight = `${(below ? innerHeight - box.bottom : box.top) - 18}px`;
+  }
+  anchor.onclick = () => {
+    position();
+    anchor.setAttribute("aria-expanded", "true");
+    panel.showModal();
+    window.addEventListener("resize", position);
+    onOpen?.();
+  };
+  panel.onclick = (event) => {
+    if (event.target === panel) panel.close();
+  };
+  panel.onclose = () => {
+    anchor.setAttribute("aria-expanded", "false");
+    window.removeEventListener("resize", position);
+  };
+  return panel;
+}
 function groups(p: Proposal) {
   const tables = new Map<string, Change[]>();
   for (const change of p.changes) {
@@ -110,17 +173,27 @@ function groups(p: Proposal) {
   }
   return [...tables.values()];
 }
+const shift = (c: Change) =>
+  `<span class="shift">${c.value ? "No" : "Yes"}${glyph("M4 12h16m-6-6 6 6-6 6")}<b>${c.value ? "Yes" : "No"}</b></span>`;
 export function batch(p: Proposal) {
+  if (p.remember) {
+    const c = p.changes[0],
+      name = code(c.column);
+    const reason = c.value
+      ? `You rejected 3 reads of ${name}. This column has no marks.`
+      : `You approved 3 reads held because ${name} was marked as ${labels[c.property].toLowerCase()}.`;
+    return `<div class="bunch review"><div class="resource">${badge(p)}${stack("Remember mode", "1 change")}</div><p>${reason}</p><div class="delta">${qualified(c)}<div class="diff">${direction(c, false)}${shift(c)}</div></div><p class="missing" hidden>Unavailable</p>${actions("Reject proposal", "Accept change", true)}</div>`;
+  }
   const tables = groups(p);
   const n = p.changes.length;
   const rows = tables
     .map(
       (changes) =>
-        `<div class="delta">${qualified(changes[0])}${changes
+        `<div class="delta">${qualified({ ...changes[0], column: undefined })}${changes
           .sort((a, b) => Number(a.value) - Number(b.value))
           .map(
             (c) =>
-              `<div class="diff">${c.column ? `<code>${identifier(c.column)}</code>` : '<span class="whole">Whole table</span>'}<span>${labels[c.property]}</span><span class="shift">${c.value ? "No" : "Yes"}${glyph("M4 12h16m-6-6 6 6-6 6")}<b>${c.value ? "Yes" : "No"}</b></span></div>`,
+              `<div class="diff">${c.column ? `<code>${identifier(c.column)}</code>` : '<span class="whole">Whole table</span>'}<span>${labels[c.property]}</span>${shift(c)}</div>`,
           )
           .join("")}</div>`,
     )
@@ -165,11 +238,7 @@ export function permissionSettings(
   function detail(p: Proposal, profile: Profile) {
     sheet(
       "proposal-detail",
-      heading(
-        `Pending changes<small>${profileTitle(profile)}</small>`,
-        "Pending changes",
-        mark(tray),
-      ),
+      heading(`Pending changes<small>${identity(profile)}</small>`, "Pending changes", mark(tray)),
       batch(p),
       pending,
     );
@@ -193,23 +262,39 @@ export function permissionSettings(
       missing.hidden = valid;
       accept.disabled = !valid;
     });
-    const decide = async (approve: boolean) => {
+    const decide = async (approve: boolean, mute?: boolean) => {
       await invoke({
         kind: approve ? "accept" : "reject",
         ...destination(profile),
         id: p.id,
+        mute,
         ...(approve ? { revision: p.revision } : {}),
       });
       return pending;
     };
+    const reject = (mute?: boolean) => {
+      void revealTogether(main, () => decide(false, mute)).catch(() => {
+        find("[role=alert]").hidden = false;
+      });
+    };
     commit(
-      () => {
-        void revealTogether(main, () => decide(false)).catch(() => {
-          find("[role=alert]").hidden = false;
-        });
-      },
+      () => reject(),
       () => decide(true),
     );
+    if (p.remember) {
+      const panel = flyout(
+        find(".reject-more"),
+        "More rejection options",
+        "<button>Reject proposal</button><button>Reject and mute this recommendation</button>",
+      );
+      panel.classList.add("reject-menu");
+      panel.querySelectorAll("button").forEach((button, i) => {
+        button.onclick = () => {
+          panel.close();
+          reject(i === 1);
+        };
+      });
+    }
   }
   function pending() {
     void revealTogether(main, async () => {
@@ -219,7 +304,7 @@ export function permissionSettings(
           ?.map((p, i) => {
             const profile = lookup(p);
             if (!profile) return "";
-            return `<button class="lined suggestion" data-index="${i}">${badge(p)}<span class="proposal"><span class="proposer"><b>${escapeName(profile.name)}</b></span><span class="target">${count(groups(p).length, "table")}</span><span class="why">Your agent ${escapeName(p.agent)} recommends ${p.changes.length === 1 ? "this change" : "these changes"}.</span><span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
+            return `<button class="lined suggestion" data-index="${i}"><span class="proposal"><span class="rec-source">${identity(profile)}<span>${p.remember ? "Remember mode" : escapeName(p.agent)}</span>${badge(p)}</span>${p.remember ? `<span class="target">${qualified(p.changes[0])}</span><span class="why">${direction(p.changes[0])}</span>` : `<span class="target">${count(groups(p).length, "table")}</span>`}<span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
           })
           .join("");
         sheet(
@@ -244,7 +329,7 @@ export function permissionSettings(
     sheet(
       "permissions",
       heading("Settings"),
-      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns</h2><div class="bunch">${profiles.map((p) => link(dbCylinderIcon, escapeName(p.name), code(p.database))).join("")}</div></section>`,
+      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
     );
     find(".service").onclick = service;
     find(".agents").onclick = agents;
@@ -281,20 +366,75 @@ export function permissionSettings(
     void counts();
     void counts();
   }
+  function memory(profile: Profile, back: (hasMemory: boolean) => void) {
+    void revealTogether(main, async () => {
+      const rows = await invoke<Recommendation[]>({
+        kind: "memory",
+        ...destination(profile),
+      }).catch(() => null);
+      return () => {
+        if (rows?.length === 0) return back(false);
+        let remaining = rows?.length ?? 0;
+        const group = (title: string, muted: boolean) => {
+          const items = rows?.flatMap((r, i) => (r.count < 0 === muted ? [i] : [])) ?? [];
+          if (!items.length) return "";
+          return `<section><h2>${title}</h2><div class="bunch">${items.map((i) => `<div class="memory-item" data-index="${i}"></div>`).join("")}</div></section>`;
+        };
+        sheet(
+          "memories",
+          heading(
+            `Remember mode<small>${identity(profile)}</small>`,
+            escapeName(profile.name),
+            mark(historyIcon),
+          ),
+          rows
+            ? group("Possible recommendations", false) + group("Muted recommendations", true)
+            : "<p>Unavailable</p>",
+          () => back(!rows || remaining > 0),
+        );
+        main.querySelectorAll<HTMLElement>(".memory-item[data-index]").forEach((el) => {
+          const { id, change, count } = rows![Number(el.dataset.index)];
+          const muted = count < 0;
+          const progress = muted
+            ? ""
+            : `<span class="sample-size">${count} of 3 ${change.value ? "rejections" : "approvals"}</span>`;
+          function render(undo: boolean) {
+            el.innerHTML = `${undo ? `<span>${muted ? "Resumed" : "Forgotten"}</span>` : stack(qualified(change), direction(change) + progress)}${failure}<button>${undo ? "Undo" : muted ? "Resume" : "Forget"}</button>`;
+            const button = el.querySelector("button")!;
+            button.onclick = async () => {
+              button.disabled = true;
+              try {
+                await revealTogether(main, async () => {
+                  await invoke({
+                    kind: undo ? "undo" : muted ? "resume" : "forget",
+                    ...destination(profile),
+                    id,
+                  });
+                  return () => {
+                    remaining += undo ? 1 : -1;
+                    render(!undo);
+                    el.querySelector("button")!.focus();
+                  };
+                });
+              } catch {
+                button.disabled = false;
+                el.querySelector<HTMLElement>(".failure")!.hidden = false;
+              }
+            };
+          }
+          render(false);
+        });
+      };
+    });
+  }
   function open(profile: Profile, back: Action) {
-    const title = (catalog?: Catalog | null) =>
-      heading(
-        `${escapeName(profile.name)}<small>${code(profile.database)}${catalog ? `<span class="n-tables">${count(catalog.tables.length, "table")}</span>` : ""}</small>`,
-        direct ? "Settings" : "Permissions",
-        mark(dbCylinderIcon),
-      );
-    sheet("tables", title(), "", back);
+    const top = heading(identity(profile), direct ? "Settings" : "Permissions");
+    sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
       const catalog = await load(profile, body);
       return () => {
         if (catalog) totals.set(profile, catalog.tables.length);
-        const top = title(catalog);
         if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
         let read = permissions(catalog.marks);
         const schemas = [...new Set(catalog.tables.map((t) => t.schema))];
@@ -328,6 +468,25 @@ export function permissionSettings(
               query || schema || !rows.length
                 ? count(rows.length, query || schema ? "matching table" : "table")
                 : "Table settings";
+            if (!query && !schema && catalog!.hasMemory) {
+              const h = find("h2");
+              h.insertAdjacentHTML(
+                "beforeend",
+                `<button class="memory-link">${historyIcon}Remember mode${chevronRight}</button>`,
+              );
+              const button = find(".memory-link");
+              button.onclick = () => {
+                const page = main.firstElementChild!;
+                const scroll = viewport.scrollTop;
+                memory(profile, (hasMemory) => {
+                  catalog!.hasMemory = hasMemory;
+                  if (!hasMemory) button.remove();
+                  main.replaceChildren(page);
+                  viewport.scrollTop = scroll;
+                  (hasMemory ? button : input).focus({ preventScroll: true });
+                });
+              };
+            }
             group.hidden = !rows.length;
             group.replaceChildren();
             function append() {
@@ -367,6 +526,7 @@ export function permissionSettings(
               const scroll = viewport.scrollTop;
               columns(table, () => {
                 button.querySelector("small")!.innerHTML = summary(table);
+                if (!catalog!.hasMemory) page.querySelector(".memory-link")?.remove();
                 main.replaceChildren(page);
                 viewport.scrollTop = scroll;
                 button.focus({ preventScroll: true });
@@ -384,7 +544,7 @@ export function permissionSettings(
           sheet(
             "columns",
             heading(
-              `${qualified(table)}<small>${profileTitle(profile)}</small>`,
+              `${qualified(table)}<small>${identity(profile)}</small>`,
               escapeName(profile.name),
               mark(tableGrid),
             ),
@@ -445,13 +605,14 @@ export function permissionSettings(
                 (input, i) => ({ ...target, property: properties[i], value: input.checked }),
               ).filter((c) => read(c, c.property) !== c.value);
               if (changes.length) {
-                const rules = await invoke<Rules>({
+                const rules = await invoke<Settings>({
                   kind: "save",
                   ...destination(profile),
                   revision: catalog!.revision,
                   changes,
                 });
                 catalog!.revision = rules.revision;
+                catalog!.hasMemory = rules.hasMemory;
                 read = permissions(rules.marks);
               }
               return collapse;

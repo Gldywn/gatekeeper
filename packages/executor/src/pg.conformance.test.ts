@@ -29,7 +29,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     const executor = native(target);
     const table = { schema: "public", table: "users", property: "always_ask", value: true };
     const phone = { ...table, column: "phone" };
-    const auto = (sql: string, marks: object[] = [phone]) => {
+    const auto = (sql: string, marks: object[] = [phone], runner = executor) => {
       const request = {
         attemptId: crypto.randomUUID(),
         access: "read" as const,
@@ -40,7 +40,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         maxBytes: 1000,
         permissionCheck: { plan: postgresPermissions(sql), marks },
       };
-      return executor.run(request);
+      return runner.run(request);
     };
     const held = { ok: false, dispatched: false, kind: "permissions" };
     try {
@@ -55,7 +55,12 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       ])
         expect(await auto(sql), sql).toMatchObject({
           ...held,
-          permissions: { hits: [{ table: "users", column: "phone", property: "always_ask" }] },
+          permissions: {
+            hits: [{ table: "users", column: "phone", property: "always_ask" }],
+            columns: expect.arrayContaining([
+              { schema: "public", table: "users", column: "phone" },
+            ]),
+          },
         });
       expect(await auto("SELECT id FROM users")).toMatchObject({ ok: true });
       expect(
@@ -87,12 +92,66 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         permissions: { unresolved: true },
       });
       expect(await auto("SELECT tablename FROM pg_catalog.pg_tables")).toMatchObject(held);
-      const schema = "permission_fixtures";
-      for (const sql of [`SELECT id FROM ${schema}.visible`, `SELECT person FROM ${schema}.people`])
-        expect(await auto(sql)).toMatchObject({
-          ...held,
-          permissions: { hits: [{ table: "users", column: "phone" }] },
+      expect
+        .soft(
+          await auto("SELECT relname FROM pg_catalog.pg_class", [
+            { ...table, schema: "pg_catalog", table: "pg_class", column: "relname" },
+          ]),
+        )
+        .toMatchObject({ ...held, permissions: { columns: [], unresolved: false } });
+      expect
+        .soft(
+          nativeStructure(target, {
+            plan: postgresPermissions("DELETE FROM users WHERE phone IS NOT NULL"),
+            marks: [phone],
+          }),
+        )
+        .toMatchObject({
+          permissions: { columns: [], hits: [{ column: "phone" }] },
         });
+      const schema = "permission_fixtures";
+      const limited = native(target, undefined, "permission_view_reader");
+      try {
+        expect
+          .soft(
+            await auto(
+              `SELECT id FROM ${schema}.visible`,
+              [{ ...phone, property: "personal_data" }],
+              limited,
+            ),
+          )
+          .toMatchObject({
+            ...held,
+            permissions: {
+              hits: [{ table: "users", column: "phone" }],
+              columns: [{ schema, table: "visible", column: "id" }],
+            },
+          });
+      } finally {
+        await limited.close();
+      }
+      for (const [view, column] of [
+        ["visible", "id"],
+        ["people", "person"],
+      ])
+        expect(await auto(`SELECT ${column} FROM ${schema}.${view}`)).toMatchObject({
+          ...held,
+          permissions: {
+            hits: [{ table: "users", column: "phone" }],
+            columns: [{ schema, table: view, column }],
+          },
+        });
+      expect(
+        await auto(`SELECT * FROM ${schema}.visible`, [{ ...phone, property: "personal_data" }]),
+      ).toMatchObject({
+        ...held,
+        permissions: {
+          columns: expect.arrayContaining([
+            { schema, table: "visible", column: "id" },
+            { schema: "public", table: "users", column: "phone", indirect: ["personal_data"] },
+          ]),
+        },
+      });
       for (const [from, protectedTable] of [
         ["parent", "child"],
         ["child", "parent"],
@@ -101,13 +160,96 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           await auto(`SELECT id FROM ${schema}.${from}`, [
             { ...table, schema, table: protectedTable, column: "id" },
           ]),
-        ).toMatchObject({ ...held, permissions: { hits: [{ table: protectedTable }] } });
+        ).toMatchObject({
+          ...held,
+          permissions: {
+            hits: [{ table: protectedTable }],
+            columns: [{ schema, table: from, column: "id" }],
+          },
+        });
       }
       expect(await auto("SELECT 1")).toMatchObject({ ok: true });
       expect(await auto("SELECT phone FROM users", [])).toMatchObject({ ok: true });
     } finally {
       await executor.close();
     }
+  });
+  it("attributes a USING key to its join operands while checking every protected target", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const plan = postgresPermissions(
+      "SELECT u.id FROM users u JOIN products p USING (id) CROSS JOIN permission_fixtures.parent",
+    );
+    const mark = {
+      schema: "permission_fixtures",
+      table: "parent",
+      column: "id",
+      property: "always_ask",
+      value: true,
+    };
+    const child = { ...mark, table: "child", property: "personal_data" };
+    const { permissions } = nativeStructure(target, { plan, marks: [mark, child] });
+    expect(permissions.unresolved).toBe(false);
+    expect(permissions.hits).toMatchObject([
+      { table: "child", property: "personal_data" },
+      { table: "parent", property: "always_ask" },
+    ]);
+    expect(permissions.columns).toHaveLength(2);
+    for (const table of ["users", "products"])
+      expect(permissions.columns).toContainEqual({ schema: "public", table, column: "id" });
+    const actual = nativeStructure(target, {
+      plan: postgresPermissions("SELECT id FROM permission_fixtures.parent"),
+      marks: [child],
+    });
+    expect(actual.permissions.columns).toContainEqual({
+      schema: "permission_fixtures",
+      table: "child",
+      column: "id",
+      indirect: ["personal_data"],
+    });
+  });
+  it("resolves a USING key on both operands, including nested joins", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const resolve = (from: string) =>
+      nativeStructure(target, {
+        plan: postgresPermissions(`SELECT a.id FROM ${from}`),
+        marks: [],
+      }).permissions;
+    for (const from of [
+      "users a JOIN products b USING(phone) CROSS JOIN users c",
+      "products a JOIN users b USING(phone)",
+      "(users a CROSS JOIN products b) JOIN users c USING(id)",
+      "((users a JOIN products b USING(id, id)) CROSS JOIN users c) JOIN products d USING(id)",
+    ])
+      expect(resolve(from)).toMatchObject({ unresolved: true, columns: [] });
+    for (const from of [
+      "users a JOIN products b USING(id) JOIN permission_fixtures.parent c USING(id)",
+      "users a JOIN (products b JOIN permission_fixtures.parent c USING(id)) USING(id)",
+    ]) {
+      const permissions = resolve(from);
+      expect(permissions.unresolved).toBe(false);
+      expect(permissions.columns).toHaveLength(3);
+    }
+  });
+  it("does not attribute a sort by output alias to a namesake input column", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const plan = postgresPermissions("SELECT id AS phone FROM users ORDER BY phone");
+    const mark = {
+      schema: "public",
+      table: "users",
+      column: "phone",
+      property: "personal_data",
+      value: true,
+    };
+    const { permissions } = nativeStructure(target, { plan, marks: [mark] });
+    expect(permissions.unresolved).toBe(false);
+    expect(permissions.hits).toMatchObject([{ column: "phone", property: "personal_data" }]);
+    expect(permissions.columns).toEqual([{ schema: "public", table: "users", column: "id" }]);
   });
   it("counts, streams and validates the permission catalog under the read role", () => {
     const schema = "permission_fixtures";

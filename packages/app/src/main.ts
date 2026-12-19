@@ -5,6 +5,8 @@ import "./profile.css";
 import "./agents.css";
 import "./appearance.css";
 import "./permissions.css";
+import "./identity.css";
+import "./remember.css";
 import { botIcon } from "../../plugin/src/icons";
 import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
@@ -16,7 +18,7 @@ import { models } from "./models";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
-import { cells } from "./rail";
+import { cells, labeled } from "./rail";
 import { revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
@@ -174,7 +176,7 @@ function mount(version: string, profiles: Profile[]) {
     title.querySelector("button")?.remove();
     editProfile(main, profile, (saved?: Directory) => {
       if (saved) {
-        profiles = saved.profiles;
+        profiles = labeled(saved.profiles);
         selected = saved.profileId ?? selected;
       }
       showQueue(!saved);
@@ -283,7 +285,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
-    return () => mount(version, profiles);
+    return () => mount(version, labeled(profiles));
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }

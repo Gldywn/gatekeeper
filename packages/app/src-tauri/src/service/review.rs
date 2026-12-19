@@ -1,5 +1,6 @@
 use super::*;
 use crate::executor::{Executor, Handoff, now};
+use std::collections::HashSet;
 use std::io;
 use std::sync::{
     Weak,
@@ -70,7 +71,17 @@ pub(super) struct Reviews {
     next: Option<Instant>,
 }
 
+struct Held {
+    revision: Value,
+    columns: HashSet<Value>,
+    hits: Vec<Value>,
+}
+
 struct Card {
+    reserved_revision: Option<Value>,
+    prior_hits: Vec<Value>,
+    held: Option<Held>,
+    corrected: bool,
     #[cfg(feature = "proof")]
     sent: bool,
     profile: Uuid,
@@ -88,6 +99,155 @@ struct Card {
 }
 
 impl Card {
+    fn begin_correction(&mut self, profile: Uuid, input: &Value) -> bool {
+        let change = &input["changes"][0];
+        let eligible = |c: &Value| {
+            c["schema"] == change["schema"]
+                && c["table"] == change["table"]
+                && c["column"] == change["column"]
+                && c.get("indirect").is_none_or(|marks| {
+                    marks
+                        .as_array()
+                        .is_some_and(|a| a.contains(&change["property"]))
+                })
+        };
+        if self.profile != profile
+            || self.result.is_some()
+            || self.view["permissionRevision"] != input["revision"]
+            || self.view["permissions"]["refreshing"] == true
+            || self.view["permissions"]["unresolved"] != false
+            || !self.view["permissions"]["columns"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(eligible))
+        {
+            return false;
+        }
+        // The catalog probe releases the host lock. A passing model result
+        // during that wait must not dispatch the read being corrected.
+        self.activation = None;
+        true
+    }
+
+    fn reserve_automatic(&mut self) {
+        self.bound["source"] = json!("automatic");
+        self.view["automatic"] = json!(true);
+        // A queued catalog refresh may predate the reservation. Only a
+        // change since the driver received its marks invalidates the hold.
+        self.reserved_revision = self.view.get("permissionRevision").cloned();
+    }
+
+    fn current_permissions(&self, result: &Value) -> bool {
+        result["kind"] == "permissions"
+            && self
+                .reserved_revision
+                .as_ref()
+                .is_some_and(|r| r == &self.view["permissionRevision"])
+    }
+
+    fn permission_hold(&self, result: &Value) -> bool {
+        self.current_permissions(result) && result["permissions"]["unresolved"] == false
+    }
+
+    fn needs_inspection(&self) -> bool {
+        self.view.get("facts").is_none() || self.inspection["refresh"] == true
+    }
+
+    fn inspected(&mut self, data: Value) {
+        if self.view.get("facts").is_none() || (!self.corrected && !data["facts"].is_null()) {
+            self.view["facts"] = data["facts"].clone();
+        }
+        let check = &self.view["permissions"];
+        if self.corrected || (!check.is_null() && check["refreshing"] != true) {
+            return;
+        }
+        self.update_permissions(
+            data.get("permissions")
+                .cloned()
+                .unwrap_or(json!({"unresolved":true,"hits":[]})),
+        );
+    }
+
+    fn update_permissions(&mut self, mut next: Value) {
+        let check = &mut self.view["permissions"];
+        // While unresolved, keep distinct targets. Reserve a full driver
+        // result per category so repeated partial probes stay bounded and
+        // one category cannot crowd out another.
+        if next["unresolved"] == false {
+            self.prior_hits.clear();
+        } else if let Some(previous) = check["hits"].as_array() {
+            for hit in previous {
+                if !self.prior_hits.contains(hit)
+                    && self
+                        .prior_hits
+                        .iter()
+                        .filter(|h| h["property"] == hit["property"])
+                        .count()
+                        < crate::postgres::MAX_PERMISSION_HITS
+                {
+                    self.prior_hits.push(hit.clone());
+                }
+            }
+        }
+        if let Some(hits) = next["hits"].as_array_mut() {
+            let original = self.held.iter().flat_map(|held| &held.hits);
+            for prior in original.chain(&self.prior_hits) {
+                if !hits.contains(prior) {
+                    hits.push(prior.clone());
+                }
+            }
+        }
+        *check = next;
+        self.restrict_indirect_marks();
+    }
+
+    fn restrict_indirect_marks(&mut self) {
+        // An inspection alone is not a hold. Keep only the indirect marks
+        // that are still present in the original driver's evidence.
+        if let Some(columns) = self.view["permissions"]
+            .get_mut("columns")
+            .and_then(Value::as_array_mut)
+        {
+            columns.retain(|c| {
+                c.get("indirect").is_none()
+                    || self
+                        .held
+                        .as_ref()
+                        .is_some_and(|held| held.columns.contains(c))
+            });
+        }
+    }
+
+    fn observe(&self, action: &mut Value, approval: bool) {
+        let check = &self.view["permissions"];
+        if self.corrected || check["unresolved"] != false {
+            return;
+        }
+        let Some(columns) = check["columns"].as_array().filter(|c| !c.is_empty()) else {
+            return;
+        };
+        let mut observed = json!({"revision":self.view["permissionRevision"]});
+        let mut eligible = Vec::new();
+        if approval {
+            let Some(held) = &self.held else { return };
+            for c in columns.iter().filter(|c| held.columns.contains(*c)) {
+                eligible
+                    .push(json!({"schema":c["schema"],"table":c["table"],"column":c["column"]}));
+            }
+            observed["heldRevision"] = held.revision.clone();
+        } else {
+            eligible.extend(
+                columns
+                    .iter()
+                    .filter(|c| c.get("indirect").is_none())
+                    .cloned(),
+            );
+        }
+        if !eligible.is_empty() {
+            observed["columns"] = Value::Array(eligible);
+            action["observation"] = observed;
+        }
+    }
+
     fn clear_model(&mut self) {
         self.activation = None;
         self.model = None;
@@ -120,8 +280,19 @@ impl Card {
             self.view["routineHold"] =
                 json!(result["finding"].as_str().unwrap_or("Review required."));
         }
-        if result["kind"] == "permissions" && self.inspection["refresh"] != true {
-            self.view["permissions"] = result["permissions"].clone();
+        if self.current_permissions(result) {
+            self.inspection["refresh"] = json!(false);
+            let check = &result["permissions"];
+            if check["unresolved"] == false
+                && let Some(columns) = check["columns"].as_array()
+            {
+                self.held = Some(Held {
+                    revision: self.view["permissionRevision"].clone(),
+                    columns: columns.iter().cloned().collect(),
+                    hits: check["hits"].as_array().cloned().unwrap_or_default(),
+                });
+            }
+            self.update_permissions(check.clone());
         }
         Ok(())
     }
@@ -134,6 +305,10 @@ impl Reviews {
         reviews.cards.insert(
             Uuid::new_v4(),
             Card {
+                reserved_revision: None,
+                prior_hits: Vec::new(),
+                held: None,
+                corrected: false,
                 #[cfg(feature = "proof")]
                 sent: true,
                 profile,
@@ -173,24 +348,47 @@ impl Reviews {
             if let Some(card) = self.cards.get_mut(&reference)
                 && card.inspection["refresh"] != true
             {
-                card.view["facts"] = data["facts"].clone();
-                if card.view.get("permissions").is_none() {
-                    card.view["permissions"] = data
-                        .get("permissions")
-                        .cloned()
-                        .unwrap_or(json!({"unresolved":true,"hits":[]}));
-                }
+                card.inspected(data);
             }
         }
     }
 
-    pub(super) fn refresh_permissions(&mut self, id: Uuid, marks: &Value) {
-        for card in self.cards.values_mut().filter(|c| c.profile == id) {
-            card.inspection["marks"] = marks.clone();
+    pub(super) fn refresh_permissions(
+        &mut self,
+        id: Uuid,
+        rules: &Value,
+        changes: &[Value],
+        corrected: Option<Uuid>,
+    ) {
+        for (reference, card) in self.cards.iter_mut().filter(|(_, c)| c.profile == id) {
+            card.inspection["marks"] = rules["marks"].clone();
+            card.view["permissionRevision"] = rules["revision"].clone();
+            if Some(*reference) == corrected {
+                card.activation = None;
+                card.corrected = true;
+                card.inspection["refresh"] = json!(false);
+                if let Some(check) = card.view["permissions"].as_object_mut() {
+                    check.remove("refreshing");
+                }
+            }
+            if card.corrected {
+                continue;
+            }
+            // A recheck can add warnings, but cannot create new evidence
+            // that a mark held this request.
+            if let Some(held) = &mut card.held {
+                held.columns.retain(|column| {
+                    !changes.iter().any(|edit| {
+                        edit["schema"] == column["schema"]
+                            && edit["table"] == column["table"]
+                            && (edit.get("column").is_none() || edit["column"] == column["column"])
+                    })
+                });
+                card.restrict_indirect_marks();
+            }
             card.inspection["refresh"] = json!(true);
-            if let Some(view) = card.view.as_object_mut() {
-                view.remove("facts");
-                view.remove("permissions");
+            if card.view["permissions"].is_object() {
+                card.view["permissions"]["refreshing"] = json!(true);
             }
         }
     }
@@ -338,6 +536,24 @@ impl Host {
         })
     }
 
+    pub(super) fn correction(
+        &mut self,
+        profile: Uuid,
+        reference: Uuid,
+        mut input: Value,
+    ) -> Result<Value, ()> {
+        let card = self.reviews.cards.get(&reference).ok_or(())?;
+        self.check(card)?;
+        let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        if !card.begin_correction(profile, &input) {
+            return Err(());
+        }
+        input.as_object_mut().ok_or(())?.remove("reference");
+        input["requestId"] = card.bound["requestId"].clone();
+        input["leaseId"] = card.bound["leaseId"].clone();
+        Ok(input)
+    }
+
     fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
         if card.bound != *bound || card.stop.is_some() {
@@ -421,12 +637,14 @@ impl Host {
             return Err(());
         }
         if decision == "reject" {
-            let mut card = self.reviews.cards.remove(&reference).unwrap();
+            let card = self.reviews.cards.remove(&reference).unwrap();
             self.check(&card)?;
+            let mut action = card.bound.clone();
+            card.observe(&mut action, false);
             if let Some(reason) = body.get("reason") {
-                card.bound["reason"] = reason.clone();
+                action["reason"] = reason.clone();
             }
-            return (self.review_call(card.bound, "reject")? == json!({}))
+            return (self.review_call(action, "reject")? == json!({}))
                 .then_some(Value::Null)
                 .ok_or(());
         }
@@ -455,15 +673,17 @@ impl Host {
         let mut approval = card.bound.clone();
         if automatic {
             approval["source"] = json!("automatic");
-        } else if let Some(flags) = flags {
-            approval["flags"] = flags.clone();
+        } else {
+            card.observe(&mut approval, true);
+            if let Some(flags) = flags {
+                approval["flags"] = flags.clone();
+            }
         }
         let reply = self.review_call(approval, if automatic { "auto" } else { "approve" })?;
         let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
         let mut card = self.reviews.cards.remove(&reference).ok_or(())?;
         if automatic {
-            card.bound["source"] = json!("automatic");
-            card.view["automatic"] = json!(true);
+            card.reserve_automatic();
         }
         card.bound["attemptId"] = json!(attempt);
         card.bound["access"] = json!("read");
@@ -563,11 +783,14 @@ impl Host {
         for (reference, value) in finished {
             let mut card = self.reviews.cards.remove(&reference).unwrap();
             if card.can_return_to_review(&value, self.access.route_id(card.profile, card.revision))
-                && self.review_call(card.bound.clone(), "withdraw")? == json!({})
             {
-                card.return_to_review(&value)?;
-                self.reviews.cards.insert(reference, card);
-                continue;
+                let mut withdrawal = card.bound.clone();
+                withdrawal["permissionHold"] = json!(card.permission_hold(&value));
+                if self.review_call(withdrawal, "withdraw")? == json!({}) {
+                    card.return_to_review(&value)?;
+                    self.reviews.cards.insert(reference, card);
+                    continue;
+                }
             }
             let outcome = capped(value)?;
             let mut action = card.bound;
@@ -697,7 +920,7 @@ impl Host {
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
             let view = json!({
-                "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
+                "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
                 "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
                 "sessionId":reply["sessionId"], "session":{
@@ -709,6 +932,10 @@ impl Host {
             self.reviews.cards.insert(
                 reference,
                 Card {
+                    reserved_revision: None,
+                    prior_hits: Vec::new(),
+                    held: None,
+                    corrected: false,
                     #[cfg(feature = "proof")]
                     sent: false,
                     profile,
@@ -739,7 +966,7 @@ impl Host {
             if card.result.is_some() || !self.access.ready().any(|id| id == card.profile) {
                 continue;
             }
-            if card.view.get("facts").is_none() && !checks.iter().any(|(id, _)| *id == reference) {
+            if card.needs_inspection() && !checks.iter().any(|(id, _)| *id == reference) {
                 let Some(conn) =
                     self.access
                         .connection(&self.profiles, card.profile, card.revision)
@@ -757,6 +984,153 @@ impl Host {
         }
         Ok(())
     }
+}
+
+#[test]
+fn corrections_require_the_current_waiting_card_and_one_of_its_columns() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let card = reviews.cards.values_mut().next().unwrap();
+    let column = json!({"schema":"public","table":"contacts","column":"email"});
+    card.view =
+        json!({"permissionRevision":"now","permissions":{"unresolved":false,"columns":[column]}});
+    let mut input = json!({"revision":"now","changes":[column]});
+    assert!(!card.begin_correction(profile, &input));
+    card.result = None;
+    card.activation = Some(Uuid::new_v4());
+    card.view["permissions"]["refreshing"] = json!(true);
+    assert!(!card.begin_correction(profile, &input));
+    assert!(card.activation.is_some());
+    card.view["permissions"]["refreshing"] = json!(false);
+    assert!(card.begin_correction(profile, &input));
+    assert!(card.activation.is_none());
+    assert!(!card.begin_correction(Uuid::new_v4(), &input));
+    input["revision"] = json!("stale");
+    assert!(!card.begin_correction(profile, &input));
+    input["revision"] = json!("now");
+    input["changes"][0]["table"] = json!("other");
+    assert!(!card.begin_correction(profile, &input));
+}
+
+#[test]
+fn corrections_keep_the_review_and_disarm_only_this_request() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    let profile = card.profile;
+    card.activation = Some(Uuid::new_v4());
+    card.result = None;
+    card.view = json!({"decision":{"concerns":[]},"permissions":{"hits":[{"property":"personal_data"}],"unresolved":false,"columns":[{"schema":"public","table":"contacts","column":"email"}]}});
+    let before = card.view.clone();
+    reviews.refresh_permissions(
+        profile,
+        &json!({"revision":"edited","marks":[]}),
+        &[json!({"schema":"public","table":"contacts","column":"email"})],
+        Some(reference),
+    );
+    reviews.refresh_permissions(
+        profile,
+        &json!({"revision":"other","marks":[]}),
+        &[json!({"schema":"public","table":"deliveries","column":"status"})],
+        Some(Uuid::new_v4()),
+    );
+    let card = reviews.cards.get_mut(&reference).unwrap();
+    assert!(card.result.is_none() && card.activation.is_none());
+    assert_eq!(card.view["decision"], before["decision"]);
+    assert_eq!(card.view["permissions"], before["permissions"]);
+    let mut action = json!({});
+    card.observe(&mut action, false);
+    assert_eq!(action, json!({}));
+}
+
+#[test]
+fn indirect_marks_require_a_hold_and_never_count_on_rejection() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.result = None;
+    card.view = json!({"permissionRevision":"original"});
+    card.reserve_automatic();
+    let direct = json!({"schema":"public","table":"visible","column":"id"});
+    let base = json!({"schema":"public","table":"contacts","column":"phone"});
+    let mut indirect = base.clone();
+    indirect["indirect"] = json!(["personal_data"]);
+    let check = json!({"unresolved":false,"columns":[direct,indirect]});
+    card.view["permissions"] = check.clone();
+    card.restrict_indirect_marks();
+    assert_eq!(card.view["permissions"]["columns"], json!([direct]));
+    let mut input = json!({"revision":"original","changes":[base]});
+    input["changes"][0]["property"] = json!("personal_data");
+    assert!(!card.begin_correction(profile, &input));
+    card.return_to_review(&json!({"kind":"permissions","permissions":check}))
+        .unwrap();
+    card.restrict_indirect_marks();
+    let mut reject = json!({});
+    card.observe(&mut reject, false);
+    assert_eq!(reject["observation"]["columns"], json!([direct]));
+    let mut approve = json!({});
+    card.observe(&mut approve, true);
+    assert_eq!(approve["observation"]["columns"], json!([direct, base]));
+    assert!(card.begin_correction(profile, &input));
+    input["changes"][0]["property"] = json!("client_data");
+    assert!(!card.begin_correction(profile, &input));
+}
+
+#[test]
+fn only_unchanged_columns_from_the_hold_count_across_edits() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    let email = json!({"schema":"public","table":"contacts","column":"email"});
+    let phone = json!({"schema":"public","table":"contacts","column":"phone"});
+    let original = json!({"column":"email","property":"personal_data"});
+    let check = json!({"unresolved":false,"columns":[email, phone],"hits":[original]});
+    card.view = json!({"permissionRevision":"original"});
+    card.reserve_automatic();
+    let hold = json!({"kind":"permissions","permissions":check});
+    assert!(card.permission_hold(&hold));
+    assert!(
+        !card.permission_hold(&json!({"kind":"permissions","permissions":{"unresolved":true}}))
+    );
+    assert!(!card.permission_hold(&json!({"kind":"routines","permissions":check})));
+    card.view["permissionRevision"] = json!("changed_during_reservation");
+    assert!(!card.permission_hold(&hold));
+    card.view["permissionRevision"] = json!("original");
+    card.return_to_review(&hold).unwrap();
+    reviews.refresh_permissions(
+        profile,
+        &json!({"revision":"other","marks":[]}),
+        &[json!({"schema":"public","table":"deliveries","column":"status"})],
+        None,
+    );
+    let card = reviews.cards.get(&reference).unwrap();
+    let mut immediate = json!({});
+    card.observe(&mut immediate, true);
+    assert_eq!(immediate["observation"]["columns"], json!([email, phone]));
+    assert_eq!(card.view["permissions"]["hits"], check["hits"]);
+    assert!(card.needs_inspection());
+    reviews.refresh_permissions(
+        profile,
+        &json!({"revision":"updated","marks":[]}),
+        std::slice::from_ref(&phone),
+        None,
+    );
+    let card = reviews.cards.get_mut(&reference).unwrap();
+    let added = json!({"column":"phone","property":"client_data"});
+    card.inspection["refresh"] = json!(false);
+    card.inspected(
+        json!({"permissions":{"unresolved":false,"hits":[added],"columns":[email,phone]}}),
+    );
+    assert_eq!(card.view["permissions"]["hits"], json!([added, original]));
+    let mut action = json!({});
+    card.observe(&mut action, true);
+    assert_eq!(
+        action["observation"],
+        json!({"columns":[email],"revision":"updated","heldRevision":"original"})
+    );
+    card.view["permissions"]["unresolved"] = json!(true);
+    let mut unresolved = json!({});
+    card.observe(&mut unresolved, true);
+    assert_eq!(unresolved, json!({}));
 }
 
 #[test]
@@ -812,6 +1186,119 @@ fn a_closed_route_cannot_reopen_an_unsent_attempt() {
     assert!(!running.can_return_to_review(&refused, None));
     assert!(!running.can_return_to_review(&refused, Some(Uuid::new_v4())));
     assert_eq!(capped(refused).unwrap()["status"], "failed");
+}
+
+#[test]
+fn a_save_before_reservation_does_not_invalidate_the_driver_hold() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    card.result = None;
+    card.view = json!({"permissionRevision":"initial"});
+    let marks = json!({"revision":"before","marks":[]});
+    reviews.refresh_permissions(profile, &marks, &[], None);
+    let card = reviews.cards.get_mut(&reference).unwrap();
+    card.reserve_automatic();
+    let column =
+        json!({"schema":"public","table":"contacts","column":"email","indirect":["personal_data"]});
+    let result =
+        json!({"kind":"permissions","permissions":{"unresolved":false,"columns":[column]}});
+    assert!(card.permission_hold(&result));
+    card.return_to_review(&result).unwrap();
+    let mut approve = json!({});
+    card.observe(&mut approve, true);
+    assert_eq!(approve["observation"]["heldRevision"], "before");
+    assert_eq!(card.view["permissions"]["columns"], json!([column]));
+}
+
+#[test]
+fn correction_preserves_permission_evidence_without_losing_the_first_facts() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    card.result = None;
+    let check = json!({"unresolved":false,"hits":[{"property":"client_data"}]});
+    card.view = json!({"permissions":check});
+    reviews.refresh_permissions(
+        profile,
+        &json!({"revision":"edited","marks":[]}),
+        &[],
+        Some(reference),
+    );
+    assert!(reviews.cards[&reference].needs_inspection());
+    let facts = json!([{"columns":["email"]}]);
+    let data = json!({"facts":facts,"permissions":{"unresolved":false,"hits":[]}});
+    reviews
+        .checks
+        .push((reference, std::thread::spawn(move || Ok(data))));
+    crate::opening::tests::wait(|| reviews.checks[0].1.is_finished());
+    reviews.collect_checks();
+    let card = &reviews.cards[&reference];
+    assert!(!card.needs_inspection());
+    assert_eq!(card.view["facts"], facts);
+    assert_eq!(card.view["permissions"], check);
+    let mut reject = json!({});
+    card.observe(&mut reject, false);
+    assert_eq!(reject, json!({}));
+}
+
+#[test]
+fn a_waiting_card_keeps_its_findings_until_the_new_inspection_finishes() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    card.result = None;
+    let hit =
+        json!({"schema":"public","table":"contacts","column":"email","property":"personal_data"});
+    let facts = json!([{"columns":["email"]}]);
+    card.view = json!({"facts":facts,"permissions":{"unresolved":false,"hits":[hit]}});
+    let refresh = |reviews: &mut Reviews, data: Value| {
+        reviews.refresh_permissions(profile, &json!({"marks":[]}), &[], None);
+        let view = &reviews.cards[&reference].view;
+        assert_eq!(view["facts"], facts);
+        assert!(
+            view["permissions"]["hits"]
+                .as_array()
+                .unwrap()
+                .contains(&hit)
+        );
+        assert_eq!(view["permissions"]["refreshing"], true);
+        reviews.cards.get_mut(&reference).unwrap().inspection["refresh"] = json!(false);
+        reviews
+            .checks
+            .push((reference, std::thread::spawn(move || Ok(data))));
+        crate::opening::tests::wait(|| reviews.checks[0].1.is_finished());
+        reviews.collect_checks();
+        assert!(
+            reviews.cards[&reference].view["permissions"]
+                .get("refreshing")
+                .is_none()
+        );
+    };
+    refresh(&mut reviews, Value::Null);
+    let failed = &reviews.cards[&reference].view["permissions"];
+    assert_eq!(failed["unresolved"], true);
+    assert_eq!(failed["hits"], json!([hit]));
+    let partial =
+        json!({"schema":"public","table":"contacts","column":"company","property":"client_data"});
+    let another =
+        json!({"schema":"public","table":"contacts","column":"phone","property":"personal_data"});
+    refresh(
+        &mut reviews,
+        json!({"permissions":{"unresolved":true,"hits":[partial,another]}}),
+    );
+    let hits = reviews.cards[&reference].view["permissions"]["hits"]
+        .as_array()
+        .unwrap();
+    assert!(hits.contains(&hit) && hits.contains(&partial));
+    refresh(&mut reviews, Value::Null);
+    let hits = reviews.cards[&reference].view["permissions"]["hits"]
+        .as_array()
+        .unwrap();
+    assert!(hits.contains(&hit) && hits.contains(&partial) && hits.contains(&another));
+    let latest = json!({"unresolved":false,"hits":[]});
+    refresh(&mut reviews, json!({"facts":facts,"permissions":latest}));
+    assert_eq!(reviews.cards[&reference].view["permissions"], latest);
 }
 
 #[test]

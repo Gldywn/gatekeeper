@@ -1,0 +1,327 @@
+.feedback,
+.feedback > button,
+.receipt,
+.receipt > span,
+.proposal-mark,
+.memory-link,
+.memory-title,
+.memory-menu button,
+.memory-item,
+.memory-item .stack small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.feedback > button,
+.memory-item button,
+.memory-menu button,
+.memory-link,
+.receipt button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  color: var(--honey);
+  font: 530 12px / 1.35 var(--font-ui);
+  padding: 4px 0;
+}
+
+.feedback.inline {
+  margin: -5px 0 -5px auto;
+}
+.feedback.inline > button {
+  min-height: 27px;
+  padding: 3px 10px;
+  gap: 6px;
+  border-radius: 8px;
+  color: #ffda92;
+  font-weight: 580;
+  background: linear-gradient(#ffca651f, #ffbf550f);
+  box-shadow:
+    inset 0 0 0 1px #ffcd7245,
+    inset 0 1px #fff1,
+    0 1px 2px #0002;
+}
+.feedback.inline > button:is(:hover, :focus-visible) {
+  background-color: #ffbf5517;
+}
+.memory-link svg {
+  width: 13px;
+  height: 13px;
+}
+.feedback > button:hover,
+.memory-item button:hover,
+.memory-link:hover {
+  color: #ffeac4;
+}
+.memory-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  width: 288px;
+  background: linear-gradient(140deg, #32333b, #27282f);
+  border-radius: 14px;
+  border: 1px solid #ffffff26;
+  box-shadow:
+    0 12px 32px #0008,
+    0 1px 5px #0006;
+  color: #eeeef2;
+}
+.memory-title {
+  font: 600 14px / 1.35 var(--font-ui);
+  letter-spacing: -0.02em;
+  gap: 7px;
+  margin: 8px 9px 5px;
+}
+.memory-title svg {
+  width: 16px;
+  height: 16px;
+  color: var(--honey);
+}
+.memory-menu p {
+  margin: 0 9px 11px;
+  color: #c1c2cd;
+  font: 12px / 1.45 var(--font-ui);
+  text-wrap: pretty;
+}
+.feedback-target {
+  border-top: 1px solid #ffffff18;
+  padding-top: 5px;
+}
+.feedback-target + .feedback-target {
+  margin-top: 5px;
+}
+.feedback-target code {
+  display: block;
+  margin: 6px 9px;
+  color: #b5b7c8;
+  font: 12px / 1.4 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.feedback-target strong {
+  color: #f3f2f7;
+  font-weight: 600;
+}
+.memory-menu button {
+  border-radius: 7px;
+  gap: 9px;
+  font: 500 13px / 1.3 var(--font-ui);
+  width: 100%;
+  padding: 8px 9px;
+  color: inherit;
+  text-align: left;
+}
+.memory-menu button:hover,
+.memory-menu button:focus-visible {
+  background: #ffffff12;
+  outline: 0;
+}
+.commit:has(.reject-more) .plain:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.flow .commit button.reject-more {
+  margin-left: -9px;
+  border-radius: 0 8px 8px 0;
+  padding-inline: 6px;
+  border-left: 1px solid #0006;
+}
+.reject-more svg {
+  width: 13px;
+  height: 13px;
+}
+.reject-menu button:last-child {
+  color: #ffaca6;
+}
+.flow h2 .memory-link {
+  height: 26px;
+  box-sizing: border-box;
+  margin: -4px 0 -4px auto;
+  gap: 5px;
+  text-decoration: none;
+}
+.flow h2 .memory-link svg {
+  color: inherit;
+  width: 15px;
+  height: 15px;
+}
+.flow h2 .memory-link svg:last-child {
+  width: 12px;
+  margin-left: -3px;
+}
+.memory-item {
+  padding: 14px 16px;
+  justify-content: space-between;
+  gap: 12px;
+}
+.memory-item + .memory-item {
+  border-top: 1px solid var(--hair);
+}
+.memory-item code {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+.memory-item .stack small .sample-size {
+  color: #a6a8b7;
+  font-size: 11.5px;
+}
+.memory-item button {
+  flex: none;
+  font-size: 12.5px;
+}
+.memory-item .stack small {
+  margin-top: 4px;
+  line-height: 1.45;
+}
+@media (max-width: 600px) {
+  .feedback.inline > button {
+    min-height: 26px;
+    padding-inline: 8px;
+  }
+  .memory-item {
+    padding: 13px;
+    gap: 12px;
+  }
+}
+
+.memory-menu .feedback-target button {
+  padding: 8px 9px;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.change-symbol {
+  display: inline-flex;
+  flex: none;
+  width: 21px;
+  height: 21px;
+}
+.change-symbol svg {
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  stroke-width: 1.9;
+}
+.proposal-mark {
+  font: 530 12.5px / 1.4 var(--font-ui);
+  gap: 7px;
+}
+.proposal-mark .change-symbol,
+.receipt .change-symbol {
+  width: 19px;
+  height: 19px;
+}
+.receipts:empty {
+  display: none;
+}
+.receipts {
+  width: 100%;
+  margin: 3px 0 -6px;
+}
+.receipt {
+  justify-content: space-between;
+  border-top: 1px solid #ffffff12;
+  padding-block: 5px;
+  font: 450 12px / 1.3 var(--font-ui);
+  color: #c7c9d4;
+}
+.receipt > span {
+  gap: 8px;
+  min-width: 0;
+}
+.receipt > span > span:last-child {
+  flex: none;
+}
+.receipt:last-child {
+  padding-bottom: 0;
+}
+.receipt code {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 12px var(--font-mono);
+  color: var(--ink);
+}
+.receipt button {
+  padding: 3px 0;
+  min-width: 32px;
+}
+.receipt button:hover {
+  color: #ffeac4;
+}
+.memory-item .stack small {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .receipt > span {
+    gap: 6px;
+  }
+}
+.memory-menu .change-symbol {
+  --ground: #2e2f37;
+}
+
+.sql .pii-col.client-col {
+  text-decoration: underline var(--client) 2px;
+  text-underline-offset: 3px;
+  color: var(--danger);
+}
+@media (max-width: 600px) {
+  .feedback .correct,
+  .receipt button,
+  .receipt,
+  .receipt code {
+    font-size: 11.5px;
+  }
+  .memory-item .stack small {
+    gap: 3px 10px;
+  }
+  .memory-item .proposal-mark {
+    font-size: 12px;
+  }
+}
+.mac #queue .card:has(.feedback) .dbar {
+  bottom: -6px;
+}
+@media (min-width: 800px) {
+  .mac #queue .card:has(.feedback) .dbar {
+    bottom: -10px;
+  }
+}
+.feedback .correct svg:first-child {
+  height: 15px;
+  width: 15px;
+}
+body:has(.memory-menu[open]) .feedback.inline > button {
+  background-color: #ffbf5517;
+  box-shadow: inset 0 0 0 1px #ffcd7280;
+}
+
+.memory-menu::backdrop {
+  background: transparent;
+}
+.memory-menu {
+  overflow-y: auto;
+  max-width: calc(100vw - 16px);
+}
+.catalog .toolmark.remember {
+  background: linear-gradient(140deg, #544435, #32291f);
+  color: var(--honey);
+}
+.catalog .memory-item .stack small {
+  display: flex;
+}
+.catalog .proposal .target code {
+  font-size: 12px;
+}
+#queue .failure {
+  color: var(--danger);
+  font-size: 12px;
+}
+#queue .feedback.inline {
+  flex: none;
+}

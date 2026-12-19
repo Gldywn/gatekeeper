@@ -28,6 +28,8 @@ import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
+import { ModelReviews } from "./models.js";
+import * as postgres from "./postgres-input.js";
 import { lines } from "./private.js";
 import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
@@ -452,13 +454,167 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
   });
 
-  async function labeled(dir = root()) {
-    const app = await start(dir, undefined, [billing]);
+  async function labeled(dir = root(), profiles = [billing]) {
+    const app = await start(dir, undefined, profiles);
     const { secret, registrationId } = app.accesses.register("relay");
     const { client } = await connect(app, secret);
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("keeps an oversized permission plan out of the claim and requires manual review", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const activation = randomUUID();
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), policy, revision, thresholds: null };
+    const drop = vi.spyOn(ModelReviews.prototype, "drop");
+    expect(await app.send({ command: "autoMode", ...target, activation, revision })).toEqual({});
+    const sql = "SELECT email FROM contacts";
+    const { requestId } = await call(app.client, propose, { ...proposal, sql });
+    await app.answer("allow");
+    vi.spyOn(postgres, "postgresPermissions").mockReturnValueOnce({
+      read: true,
+      sources: [],
+      fields: [{ name: "\u0001".repeat(180_000) }],
+      unresolved: false,
+    });
+    const row = await app.send({ command: "claim", ...target, model });
+    expect(Buffer.byteLength(JSON.stringify(row))).toBeLessThanOrEqual(1024 * 1024);
+    expect(row).toMatchObject({
+      requestId,
+      sql,
+      permissionPlan: null,
+      marks: [],
+      relations: [{ name: "contacts" }],
+    });
+    expect(row.automatic).toBeUndefined();
+    expect(row.planned).toBeUndefined();
+    expect(drop).toHaveBeenCalledWith(row.leaseId);
+    expect(await app.send({ command: "heartbeat" })).not.toBeNull();
+  });
+
+  it("remembers distinct uncorrected rejections per destination and resets dismissed proposals", async () => {
+    const app = await labeled(root(), [billing, warehouse]);
+    const target = { profileId: "a", destinationRevision: "1" };
+    const column = { schema: "public", table: "contacts", column: "email" };
+    const invoke = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    const memory = () => invoke({ kind: "memory" });
+    const hasMemory = async () => (await invoke({ kind: "get" })).hasMemory;
+    const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
+    let allowed = false;
+    const request = async (sql = "SELECT email FROM contacts") => {
+      const { requestId } = await call(app.client, propose, {
+        ...proposal,
+        sql,
+        idempotency_key: randomUUID(),
+      });
+      if (!allowed) await app.answer("allow");
+      allowed = true;
+      const { leaseId, generation, registrationId, revision } = await app.claim(billing);
+      return {
+        ...target,
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        source: "human",
+        kind: "reject",
+        observation: { revision, columns: [column, column] },
+      };
+    };
+    const act = (action: object) => app.send({ command: "review", action });
+    const reject = async () => expect(await act(await request())).toEqual({});
+    const first = await request();
+    const change = { ...column, property: "personal_data", value: true };
+    const correct = {
+      kind: "correct",
+      requestId: first.requestId,
+      leaseId: first.leaseId,
+      changes: [change],
+      revision: null,
+    };
+    expect(await invoke({ ...correct, leaseId: "expired" })).toBeNull();
+    const saved = await invoke(correct);
+    expect(saved.marks).toEqual([change]);
+    const undone = await invoke({
+      ...correct,
+      revision: saved.revision,
+      changes: [{ ...change, value: false }],
+    });
+    expect(undone.marks).toEqual([]);
+    expect(get(app.ctx, first.requestId)?.state).toBe("leased");
+    expect(
+      await act({ ...first, observation: { ...first.observation, revision: undone.revision } }),
+    ).toEqual({});
+    expect(await act({ ...(await request()), reason: "Limit the result" })).toEqual({});
+    expect(await memory()).toEqual([]);
+    expect(await hasMemory()).toBe(false);
+    const second = await request();
+    expect(await act(second)).toEqual({});
+    expect(await act(second)).toBeNull();
+    expect(await invoke({ kind: "memory", profileId: "b" })).toEqual([]);
+    expect((await invoke({ kind: "get", profileId: "b" })).hasMemory).toBe(false);
+    expect(await hasMemory()).toBe(true);
+    const [one] = await memory();
+    expect(one).toMatchObject({
+      count: 1,
+      change: { ...column, property: "always_ask", value: true },
+    });
+    expect(await invoke({ kind: "forget", id: one.id })).toEqual({});
+    expect(await memory()).toEqual([]);
+    expect(await hasMemory()).toBe(false);
+    expect(await invoke({ kind: "undo", id: one.id })).toEqual({});
+    expect(await memory()).toEqual([one]);
+    await reject();
+    expect(await invoke({ kind: "forget", id: one.id })).toBeNull();
+    expect(await pending()).toEqual([]);
+    await reject();
+    const [item] = await pending();
+    expect(item).toMatchObject({ ...target, remember: true, changes: [one.change] });
+    await reject();
+    expect(await pending()).toEqual([item]);
+    expect(await memory()).toEqual([]);
+    expect(await hasMemory()).toBe(false);
+    expect(await invoke({ kind: "reject", id: item.id, mute: true })).toEqual({});
+    await reject();
+    expect(await memory()).toMatchObject([{ count: -1 }]);
+    expect(await hasMemory()).toBe(true);
+    for (const kind of ["resume", "undo", "resume"])
+      expect(await invoke({ kind, id: item.id })).toEqual({});
+    expect(await memory()).toEqual([]);
+    await reject();
+    expect(await memory()).toMatchObject([{ count: 1 }]);
+    await reject();
+    await reject();
+    expect(await invoke({ kind: "reject", id: (await pending())[0].id })).toEqual({});
+    expect(await memory()).toEqual([]);
+    for (let i = 0; i < 3; i++) await reject();
+    const [stale] = await pending();
+    const edited = await invoke({ kind: "save", revision: undone.revision, changes: [change] });
+    expect(edited.hasMemory).toBe(false);
+    expect(await pending()).toEqual([]);
+    expect(await invoke({ kind: "accept", id: stale.id, revision: edited.revision })).toBeNull();
+    expect((await invoke({ kind: "get" })).marks).toEqual([change]);
+    const rejectColumns = async (...names: string[]) => {
+      const read = await request(`SELECT ${names.join(", ")} FROM contacts`);
+      read.observation.columns = names.map((name) => ({ ...column, column: name }));
+      expect(await act(read)).toEqual({});
+    };
+    await rejectColumns("phone", "address");
+    await rejectColumns("phone");
+    await rejectColumns("phone");
+    expect(await invoke({ kind: "reject", id: (await pending())[0].id, mute: true })).toEqual({});
+    const before = await memory();
+    expect(before.map((r: { count: number }) => r.count).sort()).toEqual([-1, 1]);
+    expect(await app.send({ command: "setProfiles", profiles: [billing, warehouse] })).toEqual({});
+    expect(await memory()).toEqual(before);
+    expect(await app.send({ command: "setProfiles", profiles: [warehouse] })).toEqual({});
+    expect(await app.send({ command: "setProfiles", profiles: [billing, warehouse] })).toEqual({});
+    expect(await memory()).toEqual([]);
+  });
 
   it("only lets the owner apply the reviewed batch on its granted destination", async () => {
     const dir = root();
@@ -494,7 +650,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       changes,
       reason: args.reason,
     });
-    expect(await get()).toEqual({ revision: null, marks: [] });
+    expect(await get()).toEqual({ revision: null, marks: [], hasMemory: false });
     const accept = { kind: "accept", ...target, id: item.id, revision: null };
     expect(await invoke({ ...accept, destinationRevision: "2" })).toBeNull();
     expect(await invoke({ ...accept, revision: randomUUID() })).toBeNull();
@@ -527,7 +683,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         command: "permissions",
         input: { kind: "get", ...target, destinationRevision: "2" },
       }),
-    ).toEqual({ revision: null, marks: [] });
+    ).toEqual({ revision: null, marks: [], hasMemory: false });
   });
 
   it("keeps a retried proposal pending only once for a grant", async () => {
@@ -762,6 +918,88 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(app.client);
     expect(await act(await check())).toBeNull();
     status = 200;
+    const permission = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    const table = { schema: "lab", table: "orders" };
+    const column = { ...table, column: "status" };
+    const mark = { ...table, property: "client_data", value: true };
+    const always = { ...column, column: "id" };
+    let saved = await permission({
+      kind: "save",
+      revision: null,
+      changes: [mark, { ...always, property: "always_ask", value: true }],
+    });
+    for (const scenario of ["no hold", "stale hold", "other lease", "first", "second", "third"]) {
+      await submit(app.client);
+      const automatic = await check();
+      const { bound } = await act(automatic);
+      expect(
+        await act({ ...bound, kind: "withdraw", permissionHold: scenario !== "no hold" }),
+      ).toEqual({});
+      if (scenario === "other lease")
+        app.ctx.db
+          .prepare(
+            "UPDATE requests SET policy_json=json_set(policy_json,'$.permissionHold',?) WHERE id=?",
+          )
+          .run(randomUUID(), automatic.requestId);
+      const heldRevision = scenario === "stale hold" ? randomUUID() : saved.revision;
+      if (scenario === "third") {
+        expect(await permission({ kind: "memory" })).toMatchObject([{ count: 2 }]);
+        saved = await permission({
+          kind: "save",
+          revision: saved.revision,
+          changes: [{ ...mark, table: "other" }],
+        });
+      }
+      const approval = {
+        ...automatic,
+        source: "human",
+        kind: "approve",
+        observation: { revision: saved.revision, heldRevision, columns: [column, column, always] },
+      };
+      const human = await act(approval);
+      expect(human.bound.source).toBe("human");
+      expect(await act(approval)).toBeNull();
+      if (scenario !== "first" && scenario !== "second")
+        expect(await permission({ kind: "memory" })).toEqual([]);
+    }
+    const [item] = await app.send({ command: "permissions", input: { kind: "pending" } });
+    expect(item).toMatchObject({
+      remember: true,
+      changes: [{ ...mark, column: "status", value: false }],
+    });
+    expect(saved.hasMemory).toBe(true);
+    expect(await permission({ kind: "get" })).toEqual({ ...saved, hasMemory: false });
+    // Older builds can edit permissions without clearing this pending row.
+    const overwrite = app.ctx.db.prepare("UPDATE permissions SET marks=? WHERE revision=?");
+    for (const marks of [[], [mark, { ...column, property: "always_ask", value: true }]]) {
+      expect(overwrite.run(JSON.stringify(marks), saved.revision).changes).toBe(1);
+      expect(
+        await permission({ kind: "accept", id: item.id, revision: saved.revision }),
+      ).toBeNull();
+    }
+    overwrite.run(JSON.stringify(saved.marks), saved.revision);
+    const accepted = await permission({ kind: "accept", id: item.id, revision: saved.revision });
+    expect(accepted.marks).toEqual([...saved.marks, ...item.changes]);
+    expect(await app.send({ command: "permissions", input: { kind: "pending" } })).toEqual([]);
+    await submit(app.client);
+    const corrected = await check();
+    const edited = await permission({
+      kind: "correct",
+      requestId: corrected.requestId,
+      leaseId: corrected.leaseId,
+      revision: accepted.revision,
+      changes: [{ ...column, property: "personal_data", value: true }],
+    });
+    expect(edited.marks).toContainEqual({ ...column, property: "personal_data", value: true });
+    expect(await act(corrected)).toBeNull();
+    expect(get(app.ctx, corrected.requestId)?.state).toBe("leased");
+    const manual = await act({ ...corrected, source: "human", kind: "approve" });
+    expect(manual.bound.source).toBe("human");
+    expect(await act({ ...manual.bound, source: "automatic", kind: "dispatch" })).toBeNull();
+    expect(await act({ ...manual.bound, kind: "dispatch" })).toMatchObject({
+      attemptId: manual.bound.attemptId,
+    });
     for (const change of ["disable", "model", "policy", "permissions", "grant"]) {
       await app.send(mode);
       await submit(app.client);
@@ -775,7 +1013,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             input: {
               kind: "save",
               ...target,
-              revision: null,
+              revision: edited.revision,
               changes: [{ schema: "lab", table: "orders", property: "always_ask", value: true }],
             },
           }),

@@ -4,6 +4,7 @@ import { heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
 import { confirmChange, type Profile } from "./profile";
+import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Session = {
@@ -63,7 +64,7 @@ export function detail(agent: Agent, profiles: Profile[]) {
   const rows = allowed(agent, profiles)
     .map(
       (p, i) =>
-        `<div class="grantrow lined"><div><b>${escapeName(p.name)}</b><code>${escapeName(`${p.host}/${p.database}`)}</code></div><button type="button" class="plain danger" data-withdraw="${i}">Revoke</button></div>`,
+        `<div class="grantrow lined">${identity(p)}<button type="button" class="plain danger" data-withdraw="${i}">Revoke</button></div>`,
     )
     .join("");
   const sessions = agent.sessions

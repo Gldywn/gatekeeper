@@ -53,6 +53,16 @@ export function migrateTargets({ db }: StoreContext) {
     id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
     reason TEXT NOT NULL, changes TEXT NOT NULL, fingerprint TEXT
   );
+  CREATE TABLE IF NOT EXISTS recommendations (
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL, schema_name TEXT NOT NULL,
+    table_name TEXT NOT NULL, column_name TEXT NOT NULL, property TEXT NOT NULL,
+    tally INTEGER NOT NULL, UNIQUE(scope,schema_name,table_name,column_name,property)
+  );
+  CREATE TEMP TABLE dismissed AS SELECT * FROM recommendations WHERE 0;
+  CREATE TEMP TRIGGER invalidate_dismissal AFTER INSERT ON recommendations BEGIN
+    DELETE FROM dismissed WHERE scope=NEW.scope AND schema_name=NEW.schema_name
+      AND table_name=NEW.table_name AND column_name=NEW.column_name AND property=NEW.property;
+  END;
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
     name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
@@ -153,7 +163,8 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
     );
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
   ctx.db.exec("DELETE FROM auto_modes WHERE scope NOT IN (SELECT scope FROM profiles)");
-  ctx.db.exec("DELETE FROM permissions WHERE scope NOT IN (SELECT scope FROM profiles)");
+  for (const table of ["permissions", "recommendations", "dismissed"])
+    ctx.db.exec(`DELETE FROM ${table} WHERE scope NOT IN (SELECT scope FROM profiles)`);
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
     (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
   invalidate(ctx, "reconcile");

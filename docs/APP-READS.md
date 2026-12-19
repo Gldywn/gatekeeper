@@ -91,13 +91,62 @@ table and column names. Review them after renaming or replacing database
 objects. Renaming a saved connection preserves its rules. Changing its
 destination resets them.
 
+Each side of a USING join must supply one output for each join key.
+Nested joins can merge several matching columns into one output.
+
 An agent with access can propose up to 50 settings at once. Pending changes
 shows the differences that remain. Save applies a person's own changes
 immediately. Accept applies the displayed batch together, provided the
 grant, destination, settings revision and named targets are still current.
 Reject discards it. Removing access drops outstanding proposals for that grant.
 Older app versions without Permissions ignore the settings. Keep Auto
-mode off if you return to such a version.
+mode off if you return to such a version. Edits in a version without
+Remember mode do not reset its counts. After returning to this version,
+reject any outdated recommendations. Acceptance rechecks the setting.
+
+## Remember mode
+
+Adjust changes Personal data or Client data immediately in Permissions.
+Undo restores the previous value, including a setting inherited from the
+table. The read still needs a decision. While a held read waits, Gatekeeper
+keeps the warnings that held it and adds warnings from later checks.
+During incomplete checks the card shows Review required. It retains up
+to 64 previous warnings per category until a complete check replaces them.
+Once you make a correction, the findings stay on the card.
+
+Gatekeeper counts separate requests on each saved destination and column.
+Only a resolved read can offer corrections or contribute to a count.
+Adjust and rejection counts use the columns the read references directly
+in its select list, filters, joins, sorting and grouping. A star includes
+the columns of the referenced table. Three manual rejections on an
+unmarked column suggest Always ask.
+
+The driver checks every partition and view dependency described above.
+Those checks can cover columns the read never uses. Counting all of them
+could turn three rejections into a recommendation for every partition.
+An indirect mark is available in Adjust and counts towards a recommendation
+only if that mark held the read in Auto mode. Three manual approvals of
+reads held by the same data mark suggest turning it off for that column.
+Only columns available in Permissions qualify. A view can still require
+approval because of a mark on a base table you cannot open directly.
+
+A correction excludes the entire request, even after Undo. Automatic
+decisions, Request changes and unresolved references add nothing. The
+card omits correction and counting when the resolved column list exceeds
+512 KiB.
+
+Only Accept change in Pending changes applies a recommendation. Reject
+proposal starts the count again. You can mute that recommendation for the
+column. In Permissions, open the connection and choose Remember mode to
+forget a partial count or resume a muted recommendation from zero.
+The link appears only when there is a partial count or a mute. The sheet
+shows only groups with entries. You can undo each action until you leave the sheet.
+Editing the column resets its counts and removes pending recommendations.
+Undoing a correction also resets the column's counts. Partial counts
+have no expiry or eviction limit, so decisions about other columns never
+erase that progress. Removing a saved connection deletes its counts and
+muted recommendations.
+These suggestions never bypass a read check or change a model decision.
 
 ## What enforces it
 
