@@ -1,5 +1,5 @@
-// Derives the helper's wheel list from Kev's uv.lock for review. Not part of the build:
-// prepare and build read only the reviewed helper.json.
+// Derives the helper's wheel list from Kev's uv.lock. kev:build runs the same derivation on
+// the pinned lock and refuses a helper.json whose wheels differ.
 // Usage: node kev/lock.mjs <path to uv.lock at the pinned Kev revision>
 import { readFileSync } from "node:fs";
 import { parse } from "smol-toml";

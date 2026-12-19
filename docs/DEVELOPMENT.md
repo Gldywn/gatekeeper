@@ -187,9 +187,9 @@ cannot establish the accuracy of the additional findings.
 The Kev scorer runs in a separate helper app with its own Python. Its inputs are pinned in
 `packages/app/kev/helper.json`: a standalone CPython build, uv, Kev's scoring sources and
 lockfile, the exact wheels and the licence texts some wheels omit. Each has a URL, size and
-SHA-256 digest. The full archive of the same CPython build supplies the licence texts of the
-libraries linked into CPython. The build fails when a shipped module links a library that has
-none.
+SHA-256 digest. The full archive of the same CPython build supplies the licence texts that its
+metadata lists for each module. The build fails when a shipped module links a non-system
+library and lists no licence text. Review link and notice changes when updating that pin.
 `packages/app/kev/models.json` pins the model files the app downloads later. The helper never
 contains model weights.
 
@@ -198,6 +198,8 @@ pnpm --filter @gatekeeper/app run kev:prepare   # fetch and verify the inputs (n
 pnpm --filter @gatekeeper/app run kev:build     # assemble the helper offline
 pnpm --filter @gatekeeper/app run kev:check     # run it from a moved copy (Apple Silicon)
 ```
+
+The build and its tests read zstd archives with `node:zlib`, which needs Node 22.15 or later.
 
 `kev:prepare` contacts only `github.com`, `release-assets.githubusercontent.com`,
 `api.github.com` and `files.pythonhosted.org`, and keeps each file in

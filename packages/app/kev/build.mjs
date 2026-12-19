@@ -277,29 +277,40 @@ function cpythonNotices(python) {
     const file = `lib/python3.13/lib-dynload/${name}.cpython-313-darwin.so`;
     return !existsSync(join(python, file)) || existsSync(join(RESOURCES, "python", file));
   };
-  const needed = new Map([[info.license_path, new Set(info.licenses)]]);
-  for (const [name, variants] of Object.entries(info.build_info.extensions)) {
+  const copy = (path) => {
+    if (!texts.has(path)) throw Error(`missing licence text ${path}`);
+    const dest = join(RESOURCES, "licenses/cpython", path.split("/").pop());
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, texts.get(path));
+    return relative(RESOURCES, dest);
+  };
+  // The metadata pairs licences with extension modules, not with each library, so the index
+  // keeps that grouping. The check is per module: linked libraries need some licence text.
+  const components = [
+    {
+      name: "CPython (standalone build)",
+      version: manifest.python.version,
+      license: info.licenses.join(" AND "),
+      files: [copy(info.license_path)],
+    },
+  ];
+  for (const [name, variants] of Object.entries(info.build_info.extensions).sort()) {
     if (!shipped(name)) continue;
     for (const v of variants) {
       const linked = (v.links ?? []).filter((l) => !l.system && !l.framework);
       if (linked.length && !v.license_paths?.length)
         throw Error(`${name} links ${linked.map((l) => l.name)} without a licence file`);
-      for (const path of v.license_paths ?? [])
-        needed.set(path, new Set([...(needed.get(path) ?? []), ...(v.licenses ?? [])]));
+      if (!v.license_paths?.length) continue;
+      components.push({
+        name: `CPython module ${name}`,
+        version: manifest.python.version,
+        links: linked.map((l) => l.name),
+        license: v.licenses?.join(" AND ") ?? null,
+        files: v.license_paths.map(copy),
+      });
     }
   }
-  return [...needed].sort().map(([path, ids]) => {
-    const dest = join(RESOURCES, "licenses/cpython", path.split("/").pop());
-    if (!texts.has(path)) throw Error(`missing licence text ${path}`);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, texts.get(path));
-    return {
-      name: path.replace(/^.*LICENSE\.(.*)\.txt$/, "$1"),
-      version: `CPython ${manifest.python.version} build`,
-      license: [...ids].join(" AND ") || null,
-      files: [relative(RESOURCES, dest)],
-    };
-  });
+  return components;
 }
 
 function licenses(python) {
@@ -420,12 +431,15 @@ function check() {
           errors.push(`run path outside the bundle in ${rel}: ${r}`);
       const rpaths = [...s.rpaths, "@executable_path/../Frameworks"].map(expand);
       for (const dep of s.deps) {
-        if (/^\/(usr\/lib|System\/Library)\//.test(resolve(dep))) continue;
+        if (dep.startsWith("/") && /^\/(usr\/lib|System\/Library)\//.test(resolve(dep))) continue;
         const candidates = dep.startsWith("@rpath/")
           ? rpaths.map((r) => join(r, dep.slice(7)))
           : dep.startsWith("@")
             ? [expand(dep)]
             : [];
+        // A name such as @rpath/../../x leaves the bundle from an inside run path.
+        if (candidates.some((c) => !inside(resolvePath(c, loader))))
+          errors.push(`${rel} (${s.arch}) may load ${dep} from outside the bundle`);
         const found = candidates
           .map((c) => resolvePath(c, loader))
           .find((c) => {
