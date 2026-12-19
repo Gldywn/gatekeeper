@@ -317,6 +317,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "SELECT make_interval(days => 1), concat('a', 'b'), count(*) FROM users",
         "SELECT pg_relation_size('users'), pg_get_indexdef('users_pkey'::regclass)",
         "SELECT lower(email), now() FROM users LIMIT 1",
+        // Field notation passes one row value, which no routine Auto mode holds accepts.
+        "SELECT t.age, t.random FROM (SELECT 1 AS age, 2 AS random) t",
       ])
         expect(await auto(sql), sql).toMatchObject({ ok: true });
     } finally {
@@ -397,6 +399,25 @@ describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
     expect(rows.filter(([, marking]) => marking === "s").map(([routine]) => routine)).toEqual([
       "ts_rewrite(tsquery,tsquery,tsquery)",
     ]);
+  });
+
+  it("keeps a row value out of every built-in that is not parallel safe", async () => {
+    // The check lets field notation (row.name) through on this fact.
+    expect(
+      await executor!.run({
+        attemptId: `row-argument-${Date.now()}`,
+        sql: `SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p
+          WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proparallel <> 's'
+            AND p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
+            AND p.proargtypes[0] IN ('record'::regtype, '"any"'::regtype, 'anyelement'::regtype,
+              'anycompatible'::regtype, 'anynonarray'::regtype, 'anycompatiblenonarray'::regtype)`,
+        access: "read",
+        deadline: Date.now() + 60_000,
+        timeoutMs: 10_000,
+        maxRows: 100,
+        maxBytes: 100_000,
+      }),
+    ).toMatchObject({ ok: true, rows: [] });
   });
 });
 

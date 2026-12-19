@@ -28,9 +28,9 @@ WITH refs AS (
      OR p.oid IS NULL OR p.pronamespace <> 'pg_catalog'::regnamespace OR p.oid >= 16384
      OR EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
                 AND d.objid=p.oid AND d.deptype='e') AS added,
-    -- A built-in that runs SQL text or opens a relation named by an argument
-    -- is parallel restricted or unsafe, for example query_to_xml.
-    p.proparallel IS DISTINCT FROM 's' AS opaque
+    -- A built-in that runs SQL text or opens a relation named by an argument is parallel
+    -- restricted or unsafe. Field notation passes one row value, which none of those accepts.
+    c.kind<>'field' AND p.proparallel IS DISTINCT FROM 's' AS opaque
   FROM candidates c LEFT JOIN pg_proc p ON p.oid=c.implementation
 ), rejected AS (
   SELECT * FROM judged WHERE added OR opaque
