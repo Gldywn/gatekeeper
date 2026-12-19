@@ -17,7 +17,7 @@ import { pollSession, submitTargeted, visible } from "./queue.js";
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
   "A request can stay pending while Gatekeeper opens its connection. Keep waiting. When the connection fails, the request was not sent. Tell the person and do not propose it again until they ask. " +
-  "Use submit_targeted_query with the exact saved database name. If the name is missing or the database is unavailable, ask the user. Never guess. " +
+  "Use submit_query with the exact saved database name as target. If the name is missing or the database is unavailable, ask the user. Never guess. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
   "If a reply is lost, ask the user to check the Audit Trail before proposing the query again.";
 
@@ -167,7 +167,7 @@ export function registerTools(
       }),
   );
   server.registerTool(
-    "submit_targeted_query",
+    "submit_query",
     {
       description:
         "Propose one read on the target database. Auto mode may run eligible reads immediately. Pass the returned requestId as request_id to get_query_result or cancel_query.",
@@ -272,7 +272,7 @@ export function registerTools(
     return fail("Database unavailable.");
   }
   server.registerTool(
-    "propose_targeted_permissions",
+    "propose_permissions",
     {
       description:
         "Propose up to 50 table or column settings on a database you can access. Use exact names. The user must accept the changes in Pending changes.",
@@ -282,7 +282,7 @@ export function registerTools(
       call(() => proposePermissions(ctx, registrationId, target, reason, changes)),
   );
   server.registerTool(
-    "get_targeted_connection_info",
+    "get_connection_info",
     {
       description:
         "Check the saved database name, engine, database and default schema after access is granted.",
@@ -291,7 +291,7 @@ export function registerTools(
     ({ target }, { signal }) => metadata(target, signal),
   );
   server.registerTool(
-    "get_targeted_schema",
+    "get_schema",
     {
       description:
         "Read tables, columns, types and keys when Schema access is on. Use exact table names and pass the schema separately.",

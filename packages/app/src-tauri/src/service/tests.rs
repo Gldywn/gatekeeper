@@ -90,7 +90,7 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: bool
             (2, "set_session_label", json!({"label":"Local test"})),
             (
                 3,
-                "submit_targeted_query",
+                "submit_query",
                 json!({"target":"Billing","sql":"SELECT 1"}),
             ),
         ] {
