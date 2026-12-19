@@ -26,6 +26,7 @@ export type DecisionModel = InputBudget<Input> & {
     signal: AbortSignal,
   ) => Promise<{
     model: string;
+    reportedModel?: string | null;
     policy: string;
     answers: Record<string, number>;
   }>;
@@ -57,7 +58,13 @@ export function planInputs(model: DecisionModel, sql: ModelSql): Input[] | null 
 
 export type Evaluation =
   | { status: "unavailable"; reason: "input" | "size" | "cancelled" | "provider" }
-  | { status: "complete"; model: string; policy: string; scores: Scores };
+  | {
+      status: "complete";
+      model: string;
+      reportedModel?: string | null;
+      policy: string;
+      scores: Scores;
+    };
 
 export function selectModel<T extends Pick<DecisionModel, "id">>(
   available: readonly T[],
@@ -119,6 +126,7 @@ export async function evaluate(
     });
     const scores = {} as Scores;
     let returned = "";
+    let reportedModel: string | null | undefined;
     for (const input of inputs) {
       if (expired()) throw Error();
       const reply = await Promise.race([model.predict(input, cancel), aborted]);
@@ -130,9 +138,10 @@ export async function evaluate(
       )
         throw Error();
       returned = reply.model;
+      reportedModel = reply.reportedModel;
       for (const id of input.ids) scores[id] = reply.answers[id];
     }
-    return { status: "complete", model: returned, policy, scores };
+    return { status: "complete", model: returned, reportedModel, policy, scores };
   } catch (error) {
     return {
       status: "unavailable",

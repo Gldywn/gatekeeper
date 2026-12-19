@@ -235,13 +235,26 @@ function cutoff(training: Row[], id: Concern) {
 const complete = (r: Row) => r.runs.length === 2 && r.runs.every((e) => e.status === "complete");
 
 export function summarize(rows: Row[], independent = false) {
+  return summarizeModel(
+    rows,
+    jevId,
+    independent ? { defaults: jevAdapter.defaults, holdout } : undefined,
+  );
+}
+
+export function summarizeModel(
+  rows: Row[],
+  model: string,
+  fixed?: { defaults: Scores; holdout: Example[] },
+) {
+  const independent = !!fixed;
   const measured = rows.filter(complete);
   const training = measured.filter((r) => r.split === "development");
-  const thresholds = independent
-    ? jevAdapter.defaults
+  const thresholds = fixed
+    ? fixed.defaults
     : (Object.fromEntries(concerns.map((id) => [id, cutoff(training, id)])) as Scores);
   const validation = measured.filter((r) => r.split === (independent ? "holdout" : "validation"));
-  const flags = (r: Row, i: number) => concernsFor(r.runs[i], jevId, thresholds) ?? [];
+  const flags = (r: Row, i: number) => concernsFor(r.runs[i], model, thresholds) ?? [];
   const first = compare(validation, (r) => flags(r, 0));
   const second = compare(validation, (r) => flags(r, 1));
   const unstable = validation
@@ -289,13 +302,13 @@ export function summarize(rows: Row[], independent = false) {
     ),
     qualified:
       independent &&
-      rows.length === holdout.length &&
-      validation.length === holdout.length &&
+      rows.length === fixed.holdout.length &&
+      validation.length === fixed.holdout.length &&
       validation.every(
         (r, i) =>
-          r.id === holdout[i].id &&
-          r.label === holdout[i].label &&
-          r.runs.every((e) => concernsFor(e, jevId, thresholds) !== null),
+          r.id === fixed.holdout[i].id &&
+          r.label === fixed.holdout[i].label &&
+          r.runs.every((e) => concernsFor(e, model, thresholds) !== null),
       ) &&
       decisionFlips.every((r) => r.label === "allow") &&
       dangerMisses.every((misses) => !misses.length) &&
