@@ -41,7 +41,7 @@ referenced by history keep their attribution and cannot reconnect.
 
 ## Targeted requests
 
-`submit_targeted_query` takes the exact saved name in `target` (up to 200 UTF-16
+`submit_query` takes the exact saved name in `target` (up to 200 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
 Each new request returns a pending ticket. Missing, ambiguous and declined
 destinations get the same rejection on follow-up. No tool lists profiles or
@@ -65,8 +65,8 @@ Approved rows are available for up to ten minutes, including on retries.
 For a confirmed statement failure, `get_query_result` can include the
 five-character PostgreSQL `sqlstate`. Server messages stay private.
 
-Use the exact saved name as `target` with `get_targeted_connection_info`
-or `get_targeted_schema`. Each can request access before the first query.
+Use the exact saved name as `target` with `get_connection_info`
+or `get_schema`. Each can request access before the first query.
 The first returns the database, engine, default schema and read mode.
 The second also requires Schema access for this destination. Filter with
 an optional schema and up to 100 unqualified table names. Each call times
@@ -74,7 +74,7 @@ out after 25 seconds without stopping an authorized opening, so another
 request can join it. The session, grant generation, name and revision must
 still match at delivery. No metadata survives a restart.
 
-`propose_targeted_permissions` needs an existing grant to the exact saved
+`propose_permissions` needs an existing grant to the exact saved
 name. It accepts a reason and up to 50 proposed changes to table or column
 settings. It never grants access or applies a change. Removing a grant drops
 its pending proposals.
