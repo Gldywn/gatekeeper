@@ -77,10 +77,12 @@ Even if that check fails, the script submits the zipped app to
 [Apple](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 and staples the ticket to the app. It checks the app with `syspolicy_check distribution`.
 
-After the build and before the first upload, the script requests permission to
+After the build and before the first upload, the script checks permission to
 control Finder for the disk image layout. This lets programs launched from any
 window of that terminal app control Finder and the files it can access. Revoke
 the grant after the run in System Settings under Privacy & Security, Automation.
+Before the next release, enable Finder there for the same terminal app.
+macOS remembers the previous decision and may skip the prompt.
 
 The script reopens the compressed image read-only to check the layout and the
 stapled copy. It signs the image, submits it separately
