@@ -130,6 +130,9 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   expect(progress).toContain('max="683041327" value="246000000"');
   expect(fields(catalog, { ...file, failed: true })).toContain("Unavailable");
   const ready: Model = { ...file, state: "available" };
+  const retrying = fields(catalog, { ...ready, failed: true });
+  expect(retrying).toContain("Unavailable");
+  expect(retrying).not.toContain("Ready");
   expect(fields(catalog, ready)).toContain("Remove file");
   expect(fields(catalog, ready)).not.toContain("disabled>Use Laya");
   const current = {

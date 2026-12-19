@@ -8,8 +8,9 @@ use std::{
     path::Path,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokenizers::Tokenizer;
 
@@ -241,17 +242,67 @@ impl Model {
 #[derive(Default)]
 pub struct Installation {
     rejected: AtomicU64,
+    missing: AtomicBool,
+    retry: Mutex<Option<(u64, Instant)>>,
 }
 
 impl Installation {
     fn generation(&self, path: &Path) -> Option<u64> {
-        let info = path.symlink_metadata().ok()?;
-        (info.is_dir() && info.ino() != self.rejected.load(Ordering::Relaxed)).then_some(info.ino())
+        let id = path
+            .symlink_metadata()
+            .ok()
+            .filter(|info| info.is_dir())
+            .map(|info| info.ino())
+            .filter(|&id| {
+                id != self.rejected.load(Ordering::Relaxed) && check_sizes(path, FILES).is_ok()
+            });
+        if id.is_none() {
+            // The folder may return between a native question and the next host tick.
+            self.missing.store(true, Ordering::Release);
+        }
+        id
     }
 
     pub fn ready(&self, root: &Path) -> bool {
-        let path = root.join(DIRECTORY);
-        self.generation(&path).is_some() && check_sizes(&path, FILES).is_ok()
+        self.generation(&root.join(DIRECTORY)).is_some()
+    }
+
+    pub fn intact(&self) -> bool {
+        !self.missing.load(Ordering::Acquire)
+    }
+
+    pub fn activate(&self) {
+        self.missing.store(false, Ordering::Release);
+    }
+
+    fn waiting(&self, id: u64) -> bool {
+        self.retry
+            .lock()
+            .unwrap()
+            .is_some_and(|(failed, until)| failed == id && Instant::now() < until)
+    }
+
+    pub fn retrying(&self, root: &Path) -> bool {
+        self.generation(&root.join(DIRECTORY))
+            .is_some_and(|id| self.waiting(id))
+    }
+
+    fn load(&self, path: &Path, id: u64) -> Option<Model> {
+        if self.waiting(id) {
+            return None;
+        }
+        if verify(path, FILES).is_err() {
+            self.rejected.store(id, Ordering::Relaxed);
+            self.missing.store(true, Ordering::Release);
+            return None;
+        }
+        // A runtime failure leaves the bundle valid. Avoid hashing and loading
+        // hundreds of megabytes on every read while the runtime is unavailable.
+        let model = Model::load_verified(path);
+        if model.is_none() {
+            *self.retry.lock().unwrap() = Some((id, Instant::now() + Duration::from_secs(30)));
+        }
+        model
     }
 
     pub fn serve(
@@ -284,16 +335,9 @@ impl Installation {
             let question: Question = serde_json::from_slice(&line)?;
             #[cfg(feature = "proof")]
             let started = std::time::Instant::now();
-            let generation = self.generation(&path);
+            let generation = self.generation(&path).filter(|_| self.intact());
             if generation != loaded {
-                model = generation.and_then(|id| {
-                    if verify(&path, FILES).is_err() {
-                        self.rejected.store(id, Ordering::Relaxed);
-                        return None;
-                    }
-                    // A transient Core ML failure does not invalidate a verified bundle.
-                    Model::load_verified(&path)
-                });
+                model = generation.and_then(|id| self.load(&path, id));
                 loaded = model.as_ref().and(generation);
             }
             let answer = model.as_ref().and_then(|model| model.answer(&question));
@@ -328,6 +372,25 @@ pub fn invalid_bundle(path: &Path) {
             .set_len(size as u64)
             .unwrap();
     }
+}
+
+#[test]
+fn runtime_retries_wait_and_then_verify_again() {
+    let install = Installation::default();
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let folder = root.join(DIRECTORY);
+    invalid_bundle(&folder);
+    let id = install.generation(&folder).unwrap();
+    *install.retry.lock().unwrap() = Some((id, Instant::now() + Duration::from_secs(30)));
+    assert!(install.retrying(&root));
+    assert!(install.load(&folder, id).is_none());
+    assert!(install.ready(&root));
+    assert!(install.intact());
+    *install.retry.lock().unwrap() = Some((id, Instant::now()));
+    assert!(install.load(&folder, id).is_none());
+    assert!(!install.ready(&root));
+    assert!(!install.intact());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

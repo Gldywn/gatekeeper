@@ -322,7 +322,7 @@ impl Host {
             .selection
             .as_ref()
             .is_some_and(|s| s.model == laya::ID)
-            && !self.local_ready()
+            && (!self.local_ready() || !self.laya.intact())
         {
             self.deactivate_local()?;
         }
@@ -360,10 +360,13 @@ impl Host {
                 item["failed"] = json!(true);
             }
         }
+        self.check_installation()?;
         if self.local_ready() {
+            if self.laya.retrying(&self.root) {
+                item["failed"] = json!(true);
+            }
             return Ok(());
         }
-        self.check_installation()?;
         if self.root.join(laya::DIRECTORY).symlink_metadata().is_ok() {
             item["state"] = json!("unavailable");
             item["failed"] = json!(true);
@@ -474,8 +477,12 @@ impl Host {
                     return Err(());
                 }
                 let mut registry = registry.clone();
+                let local = activate && selection.model == laya::ID;
                 registry.save_model(selection, activate);
                 self.change_model(registry)?;
+                if local {
+                    self.laya.activate();
+                }
                 Ok(settings(catalog, self.profiles.registry()))
             }
         }
@@ -508,7 +515,9 @@ impl Host {
 
     pub(super) fn model_for(&self) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
-        (!cfg!(test) && model.configured() && (model.model != laya::ID || self.local_ready()))
-            .then_some(model)
+        (!cfg!(test)
+            && model.configured()
+            && (model.model != laya::ID || self.local_ready() && self.laya.intact()))
+        .then_some(model)
     }
 }

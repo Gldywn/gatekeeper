@@ -218,25 +218,34 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
         "policy":catalog["policy"],"revision":revision});
     assert!(host.model_command(&activate).is_err());
     activate["revision"] = replaced["selected"]["revision"].clone();
-    let active = host.model_command(&activate).unwrap();
-    let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
-    host.armed.insert(
-        Uuid::new_v4(),
-        automatic::Activation {
-            destination: Uuid::new_v4(),
-            token: Uuid::new_v4(),
-            model,
-        },
-    );
-    fs::rename(&folder, &partial).unwrap();
-    host.tick().unwrap();
-    fs::rename(&partial, &folder).unwrap();
-    host.tick().unwrap();
-    assert!(host.armed.is_empty());
-    assert!(host.profiles.registry().selection.is_none());
-    activate["revision"] = host.model_command(&list).unwrap()["selected"]["revision"].clone();
-    host.model_command(&activate).unwrap();
     let question = b"{\"id\":1,\"instructions\":\"\",\"state\":\"\",\"score\":false}\n";
+    for native_only in [false, true] {
+        let active = host.model_command(&activate).unwrap();
+        let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
+        host.armed.insert(
+            Uuid::new_v4(),
+            automatic::Activation {
+                destination: Uuid::new_v4(),
+                token: Uuid::new_v4(),
+                model,
+            },
+        );
+        assert!(host.laya.intact());
+        fs::rename(&folder, &partial).unwrap();
+        if native_only {
+            host.laya
+                .serve(&root, &question[..], std::io::sink())
+                .unwrap();
+        } else {
+            host.tick().unwrap();
+        }
+        fs::rename(&partial, &folder).unwrap();
+        host.tick().unwrap();
+        assert!(host.armed.is_empty());
+        assert!(host.profiles.registry().selection.is_none());
+        activate["revision"] = host.model_command(&list).unwrap()["selected"]["revision"].clone();
+    }
+    host.model_command(&activate).unwrap();
     let mut output = Vec::new();
     host.laya.serve(&root, &question[..], &mut output).unwrap();
     assert_eq!(

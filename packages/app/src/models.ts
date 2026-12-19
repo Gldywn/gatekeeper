@@ -167,11 +167,12 @@ function fileControl(model: Model) {
   const size = `${mb(model.downloadBytes!)} MB`;
   const ready = model.state === "available";
   const progress = model.received;
-  const text = ready
-    ? `Ready<span class="file-weight">${size}</span>`
-    : progress !== undefined
-      ? `${mb(progress)} of ${size}`
-      : size;
+  const text =
+    ready && !model.failed
+      ? `Ready<span class="file-weight">${size}</span>`
+      : progress !== undefined
+        ? `${mb(progress)} of ${size}`
+        : size;
   const button =
     model.state !== "download"
       ? '<button class="link destructive remove">Remove file</button>'
