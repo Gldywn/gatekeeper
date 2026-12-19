@@ -40,8 +40,9 @@ Use checkout and home paths without whitespace for Make and Cargo.
 Run `pnpm run bundle` from `packages/app` for an ad hoc build, signed as
 [App signing](RELEASING.md#app-signing) describes. Run
 `node src-tauri/check-bundle.mjs --ad-hoc` there to verify the signatures, check for
-build paths and start the packaged service on disposable state. The native build exports Node's
-bundled roots, compiles libpq, OpenSSL and the Swift relay, and builds
+build paths and start the packaged service on disposable state. The native build exports the
+service Node distribution's [pinned TLS roots](RELEASING.md#postgresql-tls-roots),
+compiles libpq, OpenSSL and the Swift relay, and builds
 `better_sqlite3.node` against the service headers in a separate directory.
 The app needs neither Node nor the workspace at runtime.
 

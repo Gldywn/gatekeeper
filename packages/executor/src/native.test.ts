@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,7 +50,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       },
     });
     async function check(
-      pem: string,
+      pem?: string,
       password: string = secret,
       requested = role,
       serverName = "",
@@ -81,11 +81,14 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
               tls: "verify-full",
               role: requested,
             },
-            ca: { name: "root.pem", pem },
+            ca: pem && { name: "root.pem", pem },
             password,
           }),
         );
         const [code] = await done;
+        const roots = await readFile(join(cwd, "roots.pem"), "utf8");
+        if (pem === undefined) expect(new X509Certificate(roots).ca).toBe(true);
+        else expect(roots).toBe(pem);
         expect(output.includes(secret)).toBe(false);
         if (code === 0) return JSON.parse(output) ?? "rejected";
         return code;
@@ -126,6 +129,8 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(server.connections[15].simple).toEqual([]);
       expect(server.connections[14].password).toBeUndefined();
       expect(server.connections[14].simple).toEqual([]);
+      expect(await check()).toBe(1);
+      expect(server.connections[16].password).toBeUndefined();
     } finally {
       await server.close();
     }
