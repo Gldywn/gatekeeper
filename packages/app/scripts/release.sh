@@ -33,19 +33,23 @@ app="$run/Gatekeeper.app"
 dmg="$run/Gatekeeper.dmg"
 
 notarize() {
-  local archive=$1 response id report status=0
+  local archive=$1 report="$1.notary.json" response id summary status=0
   echo "Submitting $archive" >&3
-  response=$(xcrun notarytool submit "$archive" --keychain-profile "$profile" --wait \
-    --output-format json) || status=$?
+  response=$(xcrun notarytool submit "$archive" --keychain-profile "$profile" --output-format json)
   id=$(jq -er '.id | select(type == "string" and length > 0)' <<<"$response")
   test -n "$id"
   echo "$archive submission $id"
-  report=$(xcrun notarytool log "$id" --keychain-profile "$profile")
-  jq '{status, statusSummary, issues}' <<<"$report"
-  test "$status" = 0
-  jq -e '.status == "Accepted"' <<<"$response" >/dev/null
-  jq -e '.status == "Accepted" and has("issues") and (.issues == null or .issues == [])' \
-    <<<"$report" >/dev/null
+  echo "Submission $id. Waiting for Apple." >&3
+  # A rejected submission can make wait exit nonzero. Fetch Apple's explanation first.
+  response=$(xcrun notarytool wait "$id" --keychain-profile "$profile" --output-format json) || status=$?
+  xcrun notarytool log "$id" --keychain-profile "$profile" >"$report"
+  summary=$(jq '{status, statusCode, statusSummary, issues}' "$report")
+  echo "$summary"
+  if [[ $status != 0 ]] || ! jq -e '.status == "Accepted"' <<<"$response" >/dev/null ||
+    ! jq -e '.status == "Accepted" and has("issues") and (.issues == null or .issues == [])' "$report" >/dev/null; then
+    echo "$summary" >&3
+    return 1
+  fi
 }
 
 assess() {

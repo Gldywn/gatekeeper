@@ -89,8 +89,10 @@ stapled copy. It signs the image, submits it separately
 and staples its own ticket. Both submissions must be accepted with no reported
 issues. Both artifacts must pass `codesign`, `stapler validate` and `spctl`.
 
-Each run prints the path to its private directory under `.orch/`. Keep
-`release.log` locally. Only use `Gatekeeper.dmg` after the script prints
+The script prints each submission ID before waiting for Apple. If notarization
+fails or Apple reports issues, the terminal shows the available summary and issues.
+Keep `release.log` and both `*.notary.json` reports in the private run directory
+under `.orch/`. Only use `Gatekeeper.dmg` after the script prints
 `Verified`. The ZIP is the submission to Apple. Nothing is published by this script.
 
 ## PostgreSQL TLS roots
