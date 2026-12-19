@@ -87,7 +87,10 @@ codesign --verify --strict --deep --verbose=2 "$app" 2>&1
 assess -t exec "$app"
 syspolicy_check distribution "$app" 2>&1
 
+# The first submission can take hours. The image still reads scripts and artwork.
+check_source
 bash packages/app/scripts/dmg.sh "$app" "$dmg"
+check_source
 id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
 codesign --sign "$GATEKEEPER_SIGNING_IDENTITY" --timestamp --identifier "$id.dmg" "$dmg"
 notarize "$dmg"
