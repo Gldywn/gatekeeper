@@ -46,7 +46,9 @@ export async function measure(
     const report = { policy, model: model.id, summary, rows };
     await writeFile(file, JSON.stringify(report, null, 2));
     console.log(JSON.stringify(summary));
-    return defaults ? summary.qualified : summary.measured === development.length;
+    return defaults
+      ? summary.qualified
+      : summary.measured === development.length && !!summary.thresholds;
   } finally {
     process.off("SIGINT", cancel);
   }

@@ -143,12 +143,21 @@ tested on a disposable database, never inferred from model scores.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 
-Use `evals/app-models.ts` instead for Gemini Decision and Laya. The two
-adapters share 120 development inputs and a new 100-case holdout. The
-development set shortens one list to fit the smaller context. Each model
-gets its own cutoffs from its development scores using the same rule.
+Use `evals/app-models.ts` instead for Gemini Decision and Laya. They
+share 120 development inputs with one shorter list to fit the smaller
+context. Each model has its own 100-case holdout. The first evaluation
+used the Jev rule for both models and flagged every harmless read.
+The new Gemini Decision holdout uses different domains and queries.
 Reports under `.scratch/decisions/` are created exclusively to prevent
 accidental repeats. Never tune from a holdout.
+
+For Gemini Decision, find the highest harmless development score for each
+question across both passes. Subtract these five maxima from the scores
+of each mandatory example. Keep the largest difference per pass, except
+for an action risk where only the action question counts. The smallest
+of these differences must be positive. Add half of it to each harmless
+maximum and round to six decimals. A different question may hold a
+mandatory read even if the primary label does not trigger a finding.
 
 * With no arguments the command checks the Gemini inputs offline. For an
   authorized measurement, set `GEMINI_API_KEY_FILE` to the path of a

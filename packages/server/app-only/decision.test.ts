@@ -16,6 +16,7 @@ import {
   corpus,
   runCalibration,
   summarize,
+  summarizeModel,
 } from "../evals/app-jev.js";
 import { development as modelDevelopment } from "../evals/app-model-cases.js";
 import { preflight } from "../evals/app-models.js";
@@ -660,6 +661,34 @@ it("requires every single-question call to fit and return a current probability"
     answers: { personal_disclosure: 0 },
   });
   expect((await evaluate(single, sample(), deadline(), signal())).status).toBe("unavailable");
+});
+
+it("uses the tightest development pass for Gemini and requires action_danger itself", () => {
+  const run = (values: Partial<Scores>) => ({
+    status: "complete" as const,
+    model: geminiId,
+    policy,
+    scores: { ...scores, ...values },
+  });
+  const base = { split: "development" as const, columns: [], ms: [], overflow: false };
+  const rows = [
+    { ...base, id: "ordinary", label: "allow" as const, runs: [run({}), run({})] },
+    {
+      ...base,
+      id: "unclear",
+      label: "insufficient_context" as const,
+      runs: [run({ organization_disclosure: 0.6 }), run({ organization_disclosure: 0.3 })],
+    },
+    {
+      ...base,
+      id: "action",
+      label: "action_danger" as const,
+      runs: [run({ action_danger: 0.7 }), run({ action_danger: 0.8 })],
+    },
+  ];
+  expect(summarizeModel(rows, geminiId).thresholds).toEqual(thresholds);
+  rows[2].runs[1] = run({ organization_disclosure: 0.99 });
+  expect(summarizeModel(rows, geminiId).thresholds).toBeNull();
 });
 
 it("checks Gemini metadata and submits the whole fixed calibration to loopback", async () => {

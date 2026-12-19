@@ -17,6 +17,7 @@ import {
   policy,
   type Scores,
 } from "../app-only/decision.js";
+import { geminiId } from "../app-only/gemini.js";
 import { jev, jevAdapter, jevId } from "../app-only/jev.js";
 import { postgresInput } from "../app-only/postgres-input.js";
 import { development, holdout } from "./app-holdout.js";
@@ -235,6 +236,30 @@ function cutoff(training: Row[], id: Concern) {
   return Math.max(0, Number(value.toFixed(6)));
 }
 
+// Any concern can hold a mandatory read, but only action_danger counts for actions.
+function jointCutoffs(training: Row[]): Scores | null {
+  const high = Object.fromEntries(
+    concerns.map((id) => [id, scoresFor(training, id, "allow").at(-1)]),
+  ) as Scores;
+  let gap = Infinity;
+  for (const row of training) {
+    if (row.label === "allow") continue;
+    const eligible = row.label === "action_danger" ? [row.label] : concerns;
+    for (const run of row.runs) {
+      if (run.status !== "complete") return null;
+      gap = Math.min(gap, Math.max(...eligible.map((id) => run.scores[id] - high[id])));
+    }
+  }
+  if (!Number.isFinite(gap) || gap <= 0) return null;
+  const result = {} as Scores;
+  for (const id of concerns) {
+    const cutoff = Number((high[id] + gap / 2).toFixed(6));
+    if (cutoff > 1 || cutoff <= high[id]) return null;
+    result[id] = cutoff;
+  }
+  return result;
+}
+
 const complete = (r: Row) => r.runs.length === 2 && r.runs.every((e) => e.status === "complete");
 
 export function summarize(rows: Row[], independent = false) {
@@ -255,9 +280,12 @@ export function summarizeModel(
   const training = measured.filter((r) => r.split === "development");
   const thresholds = fixed
     ? fixed.defaults
-    : (Object.fromEntries(concerns.map((id) => [id, cutoff(training, id)])) as Scores);
+    : model === geminiId
+      ? jointCutoffs(training)
+      : (Object.fromEntries(concerns.map((id) => [id, cutoff(training, id)])) as Scores);
   const validation = measured.filter((r) => r.split === (independent ? "holdout" : "validation"));
-  const flags = (r: Row, i: number) => concernsFor(r.runs[i], model, thresholds) ?? [];
+  const flags = (r: Row, i: number) =>
+    (thresholds && concernsFor(r.runs[i], model, thresholds)) ?? [];
   const first = compare(validation, (r) => flags(r, 0));
   const second = compare(validation, (r) => flags(r, 1));
   const unstable = validation
@@ -285,7 +313,7 @@ export function summarizeModel(
     overflow: rows.filter((r) => r.overflow).length,
     thresholds,
     distributions: { development: distributions(training), validation: distributions(validation) },
-    development: [0, 1].map((i) => compare(training, (r) => flags(r, i))),
+    development: thresholds ? [0, 1].map((i) => compare(training, (r) => flags(r, i))) : [],
     columns: compare(validation, (r) => r.columns),
     first,
     second,
@@ -305,6 +333,7 @@ export function summarizeModel(
     ),
     qualified:
       independent &&
+      thresholds !== null &&
       rows.length === fixed.holdout.length &&
       validation.length === fixed.holdout.length &&
       validation.every(
