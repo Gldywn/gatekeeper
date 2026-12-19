@@ -41,6 +41,7 @@ type Reference = {
   kind: "call" | "operator" | "type" | "relation" | "field";
   name: string;
   schema?: string;
+  args?: number;
 };
 
 // Raw grammar only. Even asking PostgreSQL to describe the proposed SQL can
@@ -51,15 +52,15 @@ export function postgresRoutines(
 ): Reference[] | null {
   const refs = new Map<string, Reference>();
   let joinId = 0;
-  function add(kind: Reference["kind"], name: unknown, schema?: unknown) {
+  function add(kind: Reference["kind"], name: unknown, schema?: unknown, args?: number) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
       throw Error();
-    const ref = { kind, name, schema };
+    const ref = { kind, name, schema, args };
     refs.set(JSON.stringify(ref), ref);
   }
-  function qualified(kind: Reference["kind"], parts: unknown) {
+  function qualified(kind: Reference["kind"], parts: unknown, args?: number) {
     if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw Error();
-    add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval);
+    add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval, args);
   }
   function walk(value: unknown, key = "", joins?: number[]): void {
     if (Array.isArray(value)) {
@@ -74,7 +75,14 @@ export function postgresRoutines(
     if (key === "RangeVar" || key === "relation") {
       add("relation", value.relname, value.schemaname);
     }
-    if (key === "FuncCall") qualified("call", value.funcname);
+    if (key === "FuncCall") {
+      // PostgreSQL resolves a call only among routines that accept its argument count.
+      // VARIADIC and WITHIN GROUP change that count, so they keep every candidate.
+      const args = value.args ?? [];
+      if (!Array.isArray(args)) throw Error();
+      const count = value.func_variadic || value.agg_within_group ? undefined : args.length;
+      qualified("call", value.funcname, count);
+    }
     if (key === "TypeName" || key === "typeName") qualified("type", value.names);
     if (key === "A_Expr") qualified("operator", value.name);
     if (value.useOp) qualified("operator", value.useOp);

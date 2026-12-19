@@ -130,6 +130,9 @@ pub fn child() -> Result<(), ()> {
                     held["finding"] = json!(format!(
                         "{name} isn’t built into PostgreSQL. Review required."
                     ));
+                } else if let Some(name) = check["builtin"].as_str() {
+                    held["finding"] =
+                        json!(format!("Auto mode can’t check {name}. Review required."));
                 }
                 serde_json::to_writer(io::stdout().lock(), &held).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;

@@ -72,10 +72,32 @@ it("collects direct dependencies without interpreting values or guessing unknown
     expect.arrayContaining([
       { kind: "type", schema: "lab", name: "counter" },
       { kind: "operator", schema: "lab", name: "+" },
-      { kind: "call", name: "sum" },
+      { kind: "call", name: "sum", args: 1 },
       { kind: "relation", schema: "lab", name: "orders" },
     ]),
   );
+});
+
+it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP open", () => {
+  const calls = (sql: string) => postgresRoutines(sql)?.filter((ref) => ref.kind === "call");
+  expect(calls("SELECT count(*), now(), age(now()), age(now(), now()) FROM t")).toEqual([
+    { kind: "call", name: "count", args: 0 },
+    { kind: "call", name: "now", args: 0 },
+    { kind: "call", name: "age", args: 1 },
+    { kind: "call", name: "age", args: 2 },
+  ]);
+  expect(calls("SELECT make_interval(days => 1), string_agg(x, ',' ORDER BY y) FROM t")).toEqual([
+    { kind: "call", name: "make_interval", args: 1 },
+    { kind: "call", name: "string_agg", args: 2 },
+  ]);
+  expect(
+    calls(
+      "SELECT concat(VARIADIC ARRAY['a']), percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM t",
+    ),
+  ).toEqual([
+    { kind: "call", name: "concat" },
+    { kind: "call", name: "percentile_cont" },
+  ]);
 });
 
 it("keeps qualified and unqualified references in every clause and flags extra scopes", () => {

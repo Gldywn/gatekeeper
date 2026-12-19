@@ -268,7 +268,90 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
     ]);
   });
+  it("holds built-ins that run SQL text or read a named relation before dispatch", async () => {
+    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { postgresRoutines } = await import("../../server/app-only/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const executor = native(target);
+    const auto = (sql: string) => {
+      const request = {
+        attemptId: crypto.randomUUID(),
+        access: "read" as const,
+        sql,
+        deadline: Date.now() + 10000,
+        timeoutMs: 5000,
+        maxRows: 10,
+        maxBytes: 1000,
+        routineCheck: postgresRoutines(sql),
+      };
+      return executor.run(request);
+    };
+    const held = (name: string) => ({
+      ok: false,
+      dispatched: false,
+      kind: "routines",
+      finding: `Auto mode can’t check ${name}. Review required.`,
+    });
+    try {
+      for (const [sql, name] of [
+        ["SELECT query_to_xml('select phone from users', true, true, '')", "query_to_xml"],
+        ["SELECT pg_catalog.query_to_xmlschema('select 1', true, true, '')", "query_to_xmlschema"],
+        ["SELECT id, table_to_xml('users', true, true, '') FROM users", "table_to_xml"],
+        ["SELECT schema_to_xml('public', true, true, '')", "schema_to_xml"],
+        ["SELECT database_to_xml(true, true, '')", "database_to_xml"],
+        ["SELECT cursor_to_xml('gatekeeper_read', 1, true, true, '')", "cursor_to_xml"],
+        ["SELECT ts_stat('select to_tsvector(email) from users')", "ts_stat"],
+        ["SELECT ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')", "ts_rewrite"],
+        ["SELECT lo_get(1)", "lo_get"],
+        // Documented false holds: a restricted overload with the same count, or session state.
+        ["SELECT age(now())", "age"],
+        ["SELECT id FROM users ORDER BY random() LIMIT 1", "random"],
+        ["SELECT current_schema()", "current_schema"],
+        ["SELECT pg_backend_pid()", "pg_backend_pid"],
+        ["SELECT pg_get_viewdef('permission_fixtures.visible')", "pg_get_viewdef"],
+      ])
+        expect(await auto(sql), sql).toMatchObject(held(name));
+      for (const sql of [
+        "SELECT age(now(), now() - interval '1 day')",
+        "SELECT ts_rewrite('a'::tsquery, 'a'::tsquery, 'b'::tsquery)",
+        "SELECT make_interval(days => 1), concat('a', 'b'), count(*) FROM users",
+        "SELECT pg_relation_size('users'), pg_get_indexdef('users_pkey'::regclass)",
+        "SELECT lower(email), now() FROM users LIMIT 1",
+      ])
+        expect(await auto(sql), sql).toMatchObject({ ok: true });
+    } finally {
+      await executor.close();
+    }
+  });
 }
+
+// Auto mode holds built-ins that PostgreSQL does not mark parallel safe. A server version
+// that marks one of these SQL-text or relation-name executors safe must fail here.
+describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
+  const executor = target && createPgExecutor(target);
+  afterAll(() => executor?.close());
+
+  it("keeps every built-in that runs SQL text or reads a named relation parallel restricted", async () => {
+    const result = await executor!.run({
+      attemptId: `markings-${Date.now()}`,
+      sql: `SELECT p.oid::regprocedure::text, p.proparallel FROM pg_catalog.pg_proc p
+        WHERE p.pronamespace = 'pg_catalog'::regnamespace
+          AND (p.proname ~ '^(query|cursor|table|schema|database)_to_xml' OR p.proname IN ('ts_stat', 'ts_rewrite'))
+        ORDER BY 1`,
+      access: "read",
+      deadline: Date.now() + 60_000,
+      timeoutMs: 10_000,
+      maxRows: 100,
+      maxBytes: 100_000,
+    });
+    expect(result).toMatchObject({ ok: true });
+    const rows = (result as { rows: string[][] }).rows;
+    expect(rows).toHaveLength(18);
+    expect(rows.filter(([, marking]) => marking === "s").map(([routine]) => routine)).toEqual([
+      "ts_rewrite(tsquery,tsquery,tsquery)",
+    ]);
+  });
+});
 
 // Settings of this executor's sessions, beyond the contract: the server applies the startup ones.
 describe.skipIf(!target)("pg: session settings", () => {

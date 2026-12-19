@@ -198,6 +198,9 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         AS $$ BEGIN RAISE EXCEPTION 'must not plan'; END $$;
       CREATE FUNCTION ${schema}.plus(int,int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT $1 + $2';
       CREATE OPERATOR ${schema}.+ (FUNCTION=${schema}.plus, LEFTARG=int, RIGHTARG=int);
+      CREATE FUNCTION ${schema}.length(int, int, int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT 0';
+      CREATE FUNCTION ${schema}.upper(text, int DEFAULT 0) RETURNS text IMMUTABLE LANGUAGE sql AS 'SELECT $1';
+      CREATE FUNCTION ${schema}.initcap(VARIADIC text[]) RETURNS text IMMUTABLE LANGUAGE sql AS 'SELECT $1[1]';
       CREATE AGGREGATE ${schema}.total(int) (SFUNC=int4pl, STYPE=int);
       CREATE DOMAIN ${schema}.counter AS int CHECK (VALUE > 0);
       CREATE TABLE ${schema}.custom (v ${schema}.counter);
@@ -244,8 +247,14 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT routine_ext.hstore('key','data')",
         "SELECT unknown_routine(1)",
         "SELECT 1 WHERE EXISTS (SELECT lower('x'))",
+        "SELECT length(1, 2, 3)",
+        "SELECT upper('a')",
+        "SELECT initcap('a')",
+        "SELECT initcap('a', 'b')",
       ])
         expect(await auto(sql), sql).toMatchObject(held);
+      // A user overload that cannot take the call's argument count stays out of scope.
+      expect(await auto("SELECT length('abc')")).toMatchObject({ ok: true, rows: [["3"]] });
       for (const sql of [
         "SELECT pg_catalog.lower('ABC')",
         "SELECT 2 OPERATOR(pg_catalog.+) 3",

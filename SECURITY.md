@@ -561,11 +561,14 @@ The host and service check the delegation and decision again before dispatch.
 Auto mode requires a faithful value-free rewrite, a complete in-budget
 model decision and catalog evidence for direct calls in the execution
 session. It never plans the proposed SQL to obtain that evidence. An
-unverified direct call or a model concern requires human approval. Views,
-row security policies and foreign tables can conceal calls. Built-in
-functions can interpret masked arguments as SQL or relation names. Neither
-check follows these indirect calls. A read hidden in a literal argument can
-also escape Always ask or a data mark. For direct references the driver
+unverified direct call or a model concern requires human approval. Every
+direct call must also resolve only to built-ins marked parallel safe. This
+holds built-ins that interpret masked arguments as SQL or relation names,
+which PostgreSQL 16 marks restricted or unsafe, and a test pins those
+markings. Views, row security policies and foreign tables can conceal
+calls. Neither check follows these indirect calls, and a read they hide can
+escape Always ask or a data mark. A direct call to a parallel-safe built-in
+that reads outside tables still relies on the model. For direct references the driver
 checks names in the same session before automatic dispatch. An unresolved
 reference or a matching permission requires human review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows

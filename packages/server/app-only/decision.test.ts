@@ -174,7 +174,7 @@ it("masks a literal relation name and checks only the direct routine", () => {
   const sql = "SELECT pg_catalog.pg_relation_size('lab.orders')";
   expect(postgresInput(sql)).toBe("SELECT pg_catalog . pg_relation_size ( $1 )");
   expect(postgresRoutines(sql)).toEqual([
-    { kind: "call", schema: "pg_catalog", name: "pg_relation_size" },
+    { kind: "call", schema: "pg_catalog", name: "pg_relation_size", args: 1 },
   ]);
 });
 
