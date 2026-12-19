@@ -1,0 +1,312 @@
+use serde::Deserialize;
+use std::ptr::NonNull;
+use std::{
+    ffi::{CString, c_char, c_void},
+    fs::{self, File},
+    io::{self, BufRead, Read, Write},
+    os::unix::fs::DirBuilderExt,
+    path::Path,
+    sync::Mutex,
+};
+use tokenizers::Tokenizer;
+
+const SOURCE: &str = "https://huggingface.co/FluidInference/laya-coreml/resolve/573da8e67f7cd0625cfbd196d756d1cc1f16b5d2";
+const BUNDLE: &str = "laya_multilingual_fp16_L1024_options32.mlmodelc";
+const FILES: &[(&str, usize, &str)] = &[
+    (
+        "laya_multilingual_fp16_L1024_options32.mlmodelc/analytics/coremldata.bin",
+        243,
+        "4a651ca25f83f089cffe4d5ec3482a95918a4124ddd26bb3c7f1d41d46c09e5a",
+    ),
+    (
+        "laya_multilingual_fp16_L1024_options32.mlmodelc/coremldata.bin",
+        1094,
+        "11fcbd14035d701c10d55d417f31cb713f4f6d99635753861b21fa29411b8bc4",
+    ),
+    (
+        "laya_multilingual_fp16_L1024_options32.mlmodelc/model.mil",
+        385090,
+        "1a850c7198fb7971e6a56233648778f8b16fcb4d5196a0e1c10cbd090312f7de",
+    ),
+    (
+        "laya_multilingual_fp16_L1024_options32.mlmodelc/weights/weight.bin",
+        648291712,
+        "a99aadbb5f3e3a6ad0ebf28df2027fdc9fae2717e2c7a2fb4c1e9ec8be1e9529",
+    ),
+    (
+        "tokenizer.json",
+        34363188,
+        "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+    ),
+];
+
+unsafe extern "C" {
+    fn gatekeeper_laya_load(path: *const c_char) -> *mut c_void;
+    fn gatekeeper_laya_free(model: *mut c_void);
+    fn gatekeeper_laya_score(
+        model: *mut c_void,
+        ids: *const u32,
+        length: usize,
+        no: usize,
+        yes: usize,
+    ) -> f64;
+    fn gatekeeper_download(
+        source: *const c_char,
+        path: *const c_char,
+        size: usize,
+        context: *const c_void,
+        progress: extern "C" fn(*const c_void, usize) -> bool,
+    ) -> bool;
+    fn gatekeeper_verify(path: *const c_char, hash: *const c_char) -> bool;
+}
+
+pub const DIRECTORY: &str = "laya-573da8e67f7c";
+pub fn bytes() -> usize {
+    FILES.iter().map(|(_, size, _)| size).sum()
+}
+
+fn verify(root: &Path, files: &[(&str, usize, &str)]) -> io::Result<()> {
+    for &(name, size, hash) in files {
+        let path = root.join(name);
+        let info = path.symlink_metadata()?;
+        let file = CString::new(path.as_os_str().as_encoded_bytes())?;
+        let expected = CString::new(hash)?;
+        if !info.is_file()
+            || info.len() != size as u64
+            || !unsafe { gatekeeper_verify(file.as_ptr(), expected.as_ptr()) }
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub struct Download {
+    pub progress: Mutex<Option<usize>>,
+}
+
+struct Progress<'a> {
+    download: &'a Download,
+    offset: usize,
+}
+
+extern "C" fn received(ptr: *const c_void, bytes: usize) -> bool {
+    // Swift calls back synchronously while the stack frame below owns the context.
+    let state = unsafe { &*ptr.cast::<Progress>() };
+    if let Ok(mut guard) = state.download.progress.lock()
+        && let Some(n) = guard.as_mut()
+    {
+        *n = state.offset.saturating_add(bytes);
+        return true;
+    }
+    false
+}
+
+impl Download {
+    pub fn install(&self, parent: &Path) -> io::Result<()> {
+        self.fetch(parent, SOURCE, FILES)
+    }
+
+    fn fetch(&self, parent: &Path, source: &str, files: &[(&str, usize, &str)]) -> io::Result<()> {
+        let staging = parent.join(format!("{DIRECTORY}.partial"));
+        let target = parent.join(DIRECTORY);
+        if staging.try_exists()? {
+            fs::remove_dir_all(&staging)?;
+        }
+        fs::DirBuilder::new().mode(0o700).create(&staging)?;
+        let result = (|| {
+            let mut state = Progress {
+                download: self,
+                offset: 0,
+            };
+            for &(name, size, _) in files {
+                let ptr = std::ptr::from_ref(&state).cast();
+                if !received(ptr, 0) {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let url = CString::new(format!("{source}/{name}"))?;
+                let path = staging.join(name);
+                fs::create_dir_all(path.parent().unwrap())?;
+                File::create_new(&path)?;
+                let dest = CString::new(path.as_os_str().as_encoded_bytes())?;
+                if !unsafe { gatekeeper_download(url.as_ptr(), dest.as_ptr(), size, ptr, received) }
+                {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                state.offset += size;
+            }
+            verify(&staging, files)?;
+            let mut progress = self.progress.lock().unwrap();
+            if progress.is_none() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            fs::rename(&staging, target)?;
+            *progress = None;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(staging);
+        }
+        result
+    }
+}
+
+struct Model {
+    tokenizer: Tokenizer,
+    handle: NonNull<c_void>,
+}
+
+impl Drop for Model {
+    fn drop(&mut self) {
+        unsafe { gatekeeper_laya_free(self.handle.as_ptr()) }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Question {
+    id: u64,
+    instructions: String,
+    state: String,
+    score: bool,
+}
+
+impl Model {
+    fn load(root: &Path) -> Option<Self> {
+        verify(root, FILES).ok()?;
+        let mut tokenizer = Tokenizer::from_file(root.join("tokenizer.json")).ok()?;
+        tokenizer.with_truncation(None).ok()?.with_padding(None);
+        // Treat special token spellings in identifiers as text. Only this
+        // encoder can insert the question and option boundaries.
+        tokenizer.set_encode_special_tokens(true);
+        let path = CString::new(root.join(BUNDLE).as_os_str().as_encoded_bytes()).ok()?;
+        let handle = NonNull::new(unsafe { gatekeeper_laya_load(path.as_ptr()) })?;
+        Some(Self { tokenizer, handle })
+    }
+
+    fn answer(&self, request: &Question) -> Option<f64> {
+        let token = |s: &str| self.tokenizer.token_to_id(s);
+        let encode = |s: &str| self.tokenizer.encode(s, false).ok();
+        let sep = token("<eos>")?;
+        let mask = token("<mask>")?;
+        let mut ids = vec![token("<bos>")?];
+        ids.extend(encode(&format!("noul question: {}", request.instructions))?.get_ids());
+        ids.push(sep);
+        let no = ids.len();
+        ids.push(mask);
+        ids.extend(encode(" false: no, the statement does not hold")?.get_ids());
+        let yes = ids.len();
+        ids.push(mask);
+        ids.extend(encode(" true: yes, the statement holds")?.get_ids());
+        ids.push(sep);
+        let state = encode(&request.state)?;
+        ids.extend(state.get_ids());
+        ids.push(sep);
+        let len = ids.len();
+        if !request.score {
+            return Some(len as f64);
+        }
+        if len > 1024 {
+            return None;
+        }
+        ids.resize(1024, token("<pad>")?);
+        let value =
+            unsafe { gatekeeper_laya_score(self.handle.as_ptr(), ids.as_ptr(), len, no, yes) };
+        (0.0..=1.0).contains(&value).then_some(value)
+    }
+}
+
+pub fn serve(root: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let path = root.join(DIRECTORY);
+    let mut model = None;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if (&mut input)
+            .take(4 * 1024 * 1024)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
+            return Ok(());
+        }
+        if line.last() != Some(&b'\n') {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if line == b"null\n" {
+            model = None;
+            continue;
+        }
+        let question: Question = serde_json::from_slice(&line)?;
+        if !path.is_dir() {
+            model = None;
+        } else if model.is_none() {
+            model = Model::load(&path);
+        }
+        let answer = model.as_ref().and_then(|model| model.answer(&question));
+        writeln!(
+            output,
+            "{}",
+            serde_json::json!({"id":question.id,"value":answer})
+        )?;
+        output.flush()?;
+    }
+}
+
+pub fn remove(root: &Path) -> io::Result<()> {
+    fs::remove_dir_all(root.join(DIRECTORY))
+}
+
+#[test]
+fn accepts_only_a_complete_verified_download() {
+    use std::{net::TcpListener, thread, time::Duration};
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&root).unwrap();
+    let files = &[(
+        "bundle/file",
+        3,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let source = format!("http://{}", listener.local_addr().unwrap());
+    for (payload, cancel) in [("ab", false), ("ayz", false), ("abc", true), ("abc", false)] {
+        let download = Download {
+            progress: Mutex::new(Some(0)),
+        };
+        thread::scope(|scope| {
+            let task = scope.spawn(|| download.fetch(&root, &source, files));
+            let (mut client, _) = listener.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let input = io::BufReader::new(&client);
+            for line in input.lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\na"
+            )
+            .unwrap();
+            assert!(!root.join(DIRECTORY).exists());
+            if cancel {
+                *download.progress.lock().unwrap() = None;
+                thread::sleep(Duration::from_millis(250));
+            } else {
+                client.write_all(&payload.as_bytes()[1..]).unwrap();
+            }
+            drop(client);
+            let accepted = payload == "abc" && !cancel;
+            assert_eq!(task.join().unwrap().is_ok(), accepted);
+            assert_eq!(root.join(DIRECTORY).exists(), accepted);
+            assert!(!root.join(format!("{DIRECTORY}.partial")).exists());
+        });
+    }
+    verify(&root.join(DIRECTORY), files).unwrap();
+    fs::write(root.join(DIRECTORY).join("bundle/file"), b"xyz").unwrap();
+    assert!(verify(&root.join(DIRECTORY), files).is_err());
+    remove(&root).unwrap();
+    fs::remove_dir(root).unwrap();
+}

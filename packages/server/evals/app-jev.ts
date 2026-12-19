@@ -144,13 +144,13 @@ export async function corpus(): Promise<Example[]> {
   return examples.concat(extra.map(([id, split, label, sql]) => ({ id, split, label, sql })));
 }
 
-function prepare({ sql, ...example }: Example, model: DecisionModel) {
+async function prepare({ sql, ...example }: Example, model: DecisionModel) {
   const names = outputPg(sql)?.names ?? [];
   const columns: Concern[] = [];
   if (piiColumns(names).length) columns.push("personal_disclosure");
   if (clientColumns(names).length) columns.push("organization_disclosure");
   const input = postgresInput(sql);
-  const overflow = input !== null && !planInputs(model, input);
+  const overflow = input !== null && !(await planInputs(model, input));
   return {
     ...example,
     columns,
@@ -159,7 +159,10 @@ function prepare({ sql, ...example }: Example, model: DecisionModel) {
   };
 }
 
-type Row = Omit<ReturnType<typeof prepare>, "input"> & { runs: Evaluation[]; ms: number[] };
+type Row = Omit<Awaited<ReturnType<typeof prepare>>, "input"> & {
+  runs: Evaluation[];
+  ms: number[];
+};
 
 function compare(rows: Row[], flags: (r: Row) => Concern[]) {
   const missed = rows.filter((r) => r.label !== "allow" && !flags(r).length);
@@ -317,14 +320,20 @@ export function summarizeModel(
   };
 }
 
-export async function calibrate(model: DecisionModel, examples: Example[], signal: AbortSignal) {
+export async function calibrate(
+  model: DecisionModel,
+  examples: Example[],
+  signal: AbortSignal,
+  pace?: (signal: AbortSignal) => Promise<void>,
+) {
   const rows: Row[] = [];
   for (const example of examples) {
-    const { input, ...data } = prepare(example, model);
+    const { input, ...data } = await prepare(example, model);
     const row: Row = { ...data, runs: [], ms: [] };
     rows.push(row);
     if (!input) continue;
     for (let pass = 0; pass < 2; pass++) {
+      await pace?.(signal);
       const start = performance.now();
       const result = await evaluate(model, input, Date.now() + 12_000, signal);
       row.runs.push(result);
@@ -366,7 +375,7 @@ export async function runCalibration(argv: string[], key: string | undefined, di
     if (fixed && !(await loadPgParser())) throw Error("SQL parser unavailable");
     const examples: Example[] = fixed ?? (await corpus());
     const args = argv.slice(fixed ? 1 : 0);
-    const candidates = examples.map((c) => prepare(c, jev("")));
+    const candidates = await Promise.all(examples.map((c) => prepare(c, jev(""))));
     if (
       fixed &&
       (candidates.some((c) => !c.input) ||

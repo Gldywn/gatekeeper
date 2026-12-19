@@ -3,6 +3,8 @@ pub mod executor;
 #[cfg(target_os = "macos")]
 pub mod launch;
 #[cfg(target_os = "macos")]
+pub mod laya;
+#[cfg(target_os = "macos")]
 mod opening;
 #[cfg(target_os = "macos")]
 pub use opening::watch_group;

@@ -1,0 +1,73 @@
+import { Socket } from "node:net";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import { checks } from "./cloud.js";
+import type { DecisionModel, Input } from "./decision.js";
+
+export const layaId = "laya-multilingual";
+
+let channel: Socket | undefined;
+let native: ReturnType<typeof laya> | undefined;
+export function localModel() {
+  if (!native) {
+    channel = new Socket({ fd: 0, readable: true, writable: true }).unref();
+    native = laya(channel, channel);
+  }
+  return native;
+}
+
+export function releaseLocalModel() {
+  if (channel?.writable) channel.write("null\n");
+}
+
+export function laya(reader: Readable, writer: Writable) {
+  let next = 0;
+  let closed = false;
+  const pending = new Map<number, (value: unknown) => void>();
+  const lines = createInterface({ input: reader });
+  function stop() {
+    closed = true;
+    for (const settle of pending.values()) settle(null);
+  }
+  lines.on("close", stop);
+  reader.on("error", stop);
+  writer.on("error", stop);
+  lines.on("line", (line) => {
+    try {
+      const { id, value } = JSON.parse(line);
+      pending.get(id)?.(value);
+    } catch {
+      stop();
+    }
+  });
+
+  function ask({ sql, ids }: Input, score: boolean, signal: AbortSignal) {
+    return new Promise<number>((resolve, reject) => {
+      if (closed || signal.aborted || ids.length !== 1 || pending.size >= 256) throw Error();
+      const id = ++next;
+      const abort = () => settle(null);
+      const settle = (value: unknown) => {
+        pending.delete(id);
+        signal.removeEventListener("abort", abort);
+        if (typeof value === "number" && Number.isFinite(value)) resolve(value);
+        else reject(Error());
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      pending.set(id, settle);
+      const instructions = checks(ids)[ids[0]].instructions;
+      const state = JSON.stringify({ state: { sql } });
+      writer.write(`${JSON.stringify({ id, score, state, instructions })}\n`);
+    });
+  }
+  return {
+    id: layaId,
+    batch: false,
+    maxQuestion: 1024,
+    maxInput: 1024,
+    measure: (input, signal) => ask(input, false, signal),
+    async predict(input, signal) {
+      const value = await ask(input, true, signal);
+      return { model: layaId, policy: input.policy, answers: { [input.ids[0]]: value } };
+    },
+  } satisfies DecisionModel;
+}

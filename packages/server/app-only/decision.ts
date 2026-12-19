@@ -47,13 +47,17 @@ export type Adapter = {
   connect: (key: string) => DecisionModel & { check: (signal: AbortSignal) => Promise<boolean> };
 };
 
-export function planInputs(model: DecisionModel, sql: ModelSql): Input[] | null {
+export async function planInputs(
+  model: DecisionModel,
+  sql: ModelSql,
+  signal = AbortSignal.timeout(12_000),
+): Promise<Input[] | null> {
   const singles = concerns.map((id) => ({ sql, policy, ids: [id] }));
-  const requests = model.batch ? [{ sql, policy, ids: concerns }] : singles;
-  return fits({ maxInput: model.maxQuestion, measure: model.measure }, singles) &&
-    fits(model, requests)
-    ? requests
-    : null;
+  const maxInput = model.batch ? model.maxQuestion : Math.min(model.maxQuestion, model.maxInput);
+  if (!(await fits({ maxInput, measure: model.measure }, singles, signal))) return null;
+  if (!model.batch) return singles;
+  const batch = [{ sql, policy, ids: concerns }];
+  return (await fits(model, batch, signal)) ? batch : null;
 }
 
 export type Evaluation =
@@ -118,12 +122,12 @@ export async function evaluate(
   const timer = setTimeout(() => timeout.abort(), remaining);
   const expired = () => cancel.aborted || Date.now() >= deadline || performance.now() >= until;
   try {
-    const inputs = planInputs(model, sql);
-    if (!inputs) return { status: "unavailable", reason: "size" };
-
     const aborted = new Promise<never>((_, reject) => {
       cancel.addEventListener("abort", () => reject(Error()), { once: true });
     });
+    const inputs = await Promise.race([planInputs(model, sql, cancel), aborted]);
+    if (expired()) throw Error();
+    if (!inputs) return { status: "unavailable", reason: "size" };
     const scores = {} as Scores;
     let returned = "";
     let reportedModel: string | null | undefined;
