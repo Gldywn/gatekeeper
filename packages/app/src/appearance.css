@@ -1999,13 +1999,6 @@ dialog.confirm-change form[method] button.danger {
 .setup .tabs button[aria-pressed="false"]::after {
   display: none;
 }
-.setup .sa-enable.ev-copy {
-  background: var(--golden);
-  color: #281c0b;
-  border-radius: 9px;
-  box-shadow: var(--button);
-  font-weight: 600;
-}
 .setup .snippet {
   padding: 10px 12px;
   border-radius: 10px;
@@ -2391,18 +2384,6 @@ dialog.confirm-change form[method] button.danger {
 }
 .mac .dt-sub.parts span {
   display: inline-block;
-}
-.mac .other-guide h2 {
-  color: var(--ink);
-  font: 580 15px / 1.35 var(--font-ui);
-  letter-spacing: -0.02em;
-  margin: 2px 0 5px;
-  text-wrap: pretty;
-}
-.mac .other-guide p {
-  color: var(--sub);
-  font: 13px / 1.45 var(--font-ui);
-  text-wrap: pretty;
 }
 @media (max-width: 600px) {
   .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip {

@@ -17,12 +17,14 @@ import {
   type Rules,
   type Target,
 } from "../../server/app-only/marks";
-import { heading } from "./appearance";
+import { failure, heading } from "./appearance";
+import { askButton, askRow, askWindow, proposalHint } from "./ask";
 import { glyph, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
+import { connectAgent } from "./setup";
 
 type Table = { schema: string; table: string; columns: string[] };
 type Settings = Rules & { hasMemory: boolean };
@@ -53,7 +55,6 @@ export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
   `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
-export const failure = `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div>`;
 const actions = (cancel: string, save: string, more = false) =>
   `${failure}<div class="commit"><button class="plain">${cancel}</button>${more ? `<button class="plain reject-more" aria-label="More rejection options">${chevronDown}</button>` : ""}<button class="btn approve write">${save}</button></div>`;
 export const destination = ({ profileId, destinationRevision }: Profile) => ({
@@ -173,6 +174,12 @@ function groups(p: Proposal) {
   }
   return [...tables.values()];
 }
+const quoteMark =
+  '<svg aria-hidden="true" viewBox="0 0 32 24" fill="currentColor"><path id="quote-mark" d="M14 1.5C6 3.5 1 9 1 16.3c0 4 2.8 6.7 6.7 6.7a6.4 6.4 0 0 0 .1-12.8c1.2-2.6 3.8-4.8 7.3-6.1z"/><use href="#quote-mark" x="16"/></svg>';
+// The agent's words stay verbatim and escaped. Only a `span` on one line becomes code,
+// so nothing the agent writes turns into markup.
+export const quoted = (reason: string) =>
+  escapeName(reason).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 const shift = (c: Change) =>
   `<span class="shift">${c.value ? "No" : "Yes"}${glyph("M4 12h16m-6-6 6 6-6 6")}<b>${c.value ? "Yes" : "No"}</b></span>`;
 export function batch(p: Proposal) {
@@ -198,7 +205,7 @@ export function batch(p: Proposal) {
           .join("")}</div>`,
     )
     .join("");
-  return `<div class="bunch review"><div class="resource">${badge(p)}${stack(`Your agent ${escapeName(p.agent)}`, `${count(n, "change")} across ${count(tables.length, "table")}`)}</div><p>“${escapeName(p.reason)}”</p>${rows}<p class="missing" hidden>Unavailable</p>${actions("Reject proposal", n === 1 ? "Accept change" : `Accept all ${n} changes`)}</div>`;
+  return `<div class="bunch review"><div class="resource">${badge(p)}${stack(escapeName(p.agent), `${count(n, "change")} across ${count(tables.length, "table")}`)}</div><figure class="agent-quote">${quoteMark}<figcaption>Your agent says</figcaption><blockquote><p>${quoted(p.reason)}</p></blockquote></figure>${rows}<p class="missing" hidden>Unavailable</p>${actions("Reject proposal", n === 1 ? "Accept change" : `Accept all ${n} changes`)}</div>`;
 }
 
 export function permissionSettings(
@@ -208,11 +215,14 @@ export function permissionSettings(
   agents: Action,
   models: Action,
   close: Action,
-  direct?: Profile,
-  returnToSettings?: Action,
+  // Without returnTo, current only preselects the connection in Ask your agent.
+  current?: Profile,
+  returnTo?: Action,
+  returnLabel = "Settings",
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
+  const connect = connectAgent(main, service);
   function sheet(style: string, title: string, content: string, back?: Action) {
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
@@ -329,11 +339,26 @@ export function permissionSettings(
     sheet(
       "permissions",
       heading("Settings"),
-      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
+      `${tabs("permissions")}<p class="explain">Choose when your agents need your approval and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
     );
     find(".service").onclick = service;
     find(".agents").onclick = agents;
     find(".models").onclick = models;
+    const ask = (profile: Profile) =>
+      askWindow(find(".ask-button"), {
+        kind: "permissions",
+        profile,
+        choices: profiles,
+        // Counts and polling stop while setup covers this screen, so it is rebuilt on return.
+        connect: (chosen) =>
+          connect(chosen, () => {
+            overview();
+            ask(chosen);
+          }),
+      });
+    const button = main.querySelector<HTMLButtonElement>(".ask-button");
+    if (button)
+      button.onclick = () => ask((current && profiles.find((p) => p === current)) || profiles[0]);
     const mailbox = find(".mailbox button");
     mailbox.onclick = pending;
     mailbox.focus();
@@ -346,7 +371,7 @@ export function permissionSettings(
       }, 2000);
     }
     void refresh();
-    const buttons = main.querySelectorAll<HTMLButtonElement>(".flowbody section button");
+    const buttons = main.querySelectorAll<HTMLButtonElement>(".flowbody section .bunch button");
     buttons.forEach((button, i) => {
       button.onclick = () => open(profiles[i], overview);
     });
@@ -428,7 +453,7 @@ export function permissionSettings(
     });
   }
   function open(profile: Profile, back: Action) {
-    const top = heading(identity(profile), direct ? "Settings" : "Permissions");
+    const top = heading(identity(profile), back === returnTo ? returnLabel : "Permissions");
     sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
@@ -446,13 +471,15 @@ export function permissionSettings(
           sheet(
             "tables",
             top,
-            `<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
+            `${askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
             back,
           );
+          const ask = find(".ask-row");
+          ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
           const input = find<HTMLInputElement>("input");
           const select = find<HTMLSelectElement>("select");
           const viewport = find<HTMLElement>(".flowbody");
-          const group = find<HTMLElement>(".bunch");
+          const group = find<HTMLElement>(".flowbody > section .bunch");
           function update() {
             const query = input.value;
             const schema = select?.value ? schemas[Number(select.value)] : "";
@@ -634,7 +661,7 @@ export function permissionSettings(
       };
     });
   }
-  if (direct && returnToSettings) open(direct, returnToSettings);
+  if (current && returnTo) open(current, returnTo);
   else overview();
 }
 

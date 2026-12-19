@@ -830,7 +830,9 @@ export async function prove() {
   get('#palette [data-color="Sky"]').click();
   set("role", "report_reader");
   get(".switch").click();
-  await click(".btn", ".cell");
+  // The first connection opens the default permissions step once.
+  await click(".btn", ".first-step .keep");
+  await click(".first-step .keep", ".cell");
   if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
     return fail("snapshot");
   const id = get(".cell").dataset.profile;

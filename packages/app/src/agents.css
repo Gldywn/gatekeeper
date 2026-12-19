@@ -74,12 +74,6 @@
   width: 14px;
   height: 14px;
 }
-.setup .sa-enable.ev-copy {
-  justify-self: stretch;
-  justify-content: center;
-  font-size: 13px;
-  padding: 10px;
-}
 .setup .rule {
   font-size: 12px;
 }

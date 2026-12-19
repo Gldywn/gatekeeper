@@ -21,6 +21,7 @@ function pattern() {
 }
 
 export const relief = pattern();
+export const failure = `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div>`;
 export const brand = `${relief}<span class="panel-head-ico"><img alt="" src="${logo}"></span>`;
 export function heading(name: string, back?: string, mark = "") {
   return `<div class="panel-head">${back ? `${relief}<button class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>${mark}` : brand}<span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
