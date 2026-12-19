@@ -1,13 +1,11 @@
 name: publish-server
 
-# Publishes @gldywn/gatekeeper-mcp-server to npm so npx can fetch it.
+# Disabled: the npm server is deprecated and ships no more releases (AGENTS.md). Published
+# GitHub releases are now the Mac app's, so this no longer listens to them, and its first
+# job never runs, which skips the jobs that need it. Kept until the plugin route cleanup.
 #
-# Triggered by a human publishing the draft release (release-please drafts it, a human
-# reviews the attached plugin assets and clicks Publish). That human-attributed event does
-# trigger workflows, unlike anything release-please creates with the default GITHUB_TOKEN.
+# It used to publish @gldywn/gatekeeper-mcp-server to npm so npx could fetch it.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -25,6 +23,7 @@ jobs:
   # ubuntu publish runner. It is built here and handed over as an artifact. Ad-hoc
   # signing needs no certificate and no secret.
   notifier:
+    if: false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -1,24 +1,12 @@
 name: release-plugin
 
-# Builds the Beekeeper Studio plugin bundle and attaches the two assets its plugin manager
-# requires to a release: a loose `manifest.json` and `gatekeeper-<version>.zip` with
-# `manifest.json` at the zip root. Beekeeper reads GET /releases/latest, finds the manifest
-# asset, then downloads the zip named `<manifest.id>-<manifest.version>.zip`.
+# Disabled: the Beekeeper Studio plugin is deprecated and ships no more releases (AGENTS.md).
+# release-please.yml no longer calls it and its job never runs. Kept until the plugin route
+# cleanup.
 #
-# Normally called by release-please.yml right after it drafts a release. The dispatch entry
-# point is for re-attaching assets to an existing release by hand.
+# It used to build the plugin bundle and attach the two assets Beekeeper's plugin manager
+# requires to a release: a loose `manifest.json` and `gatekeeper-<version>.zip`.
 on:
-  workflow_call:
-    inputs:
-      tag:
-        description: Release tag to attach the assets to (e.g. v0.1.0).
-        required: true
-        type: string
-      ref:
-        description: Git ref to build. Defaults to the ref that triggered the workflow.
-        required: false
-        type: string
-        default: ""
   workflow_dispatch:
     inputs:
       tag:
@@ -36,6 +24,7 @@ permissions:
 
 jobs:
   build-and-attach:
+    if: false
     runs-on: ubuntu-latest
     # Stamps the bundle as this release; without it the plugin would call itself a dev build.
     env:

@@ -6,31 +6,30 @@ know on top of it.
 
 ## What this is
 
-Gatekeeper lets an AI agent propose SQL that a human approves and runs in Beekeeper Studio.
-`packages/server/src` is the MCP server plus a loopback broker (published to npm).
-`packages/app` is the unpublished Mac app. Its service transports and tests live in
-`packages/server/app-only`.
-`packages/plugin` is the Beekeeper Studio plugin: the approval UI and the only shipped
-component that executes SQL. `packages/shared` holds the wire types and the design tokens.
+Gatekeeper lets an AI agent propose SQL that a human approves and runs.
+`packages/app` is the Mac app, the product, not published yet. Its service transports and
+tests live in `packages/server/app-only`.
+`packages/server/src` is the MCP server and loopback broker of the deprecated plugin route.
+The app's service reuses its store, MCP and policy code.
+`packages/plugin` is the deprecated Beekeeper Studio plugin. The app reuses its rendering,
+styles and SQL analysis. `packages/shared` holds the wire types and the design tokens.
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
 connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
 
-The Beekeeper plugin route is frozen. 1.3.0 is the last feature release for the Beekeeper
-Studio plugin and the npm MCP server. After that, ship only fixes in 1.3.x. Fix security
-issues and anything a Beekeeper Studio change breaks. Keep the current behaviour on every
-platform they run on today, including one server per agent and the current pairing, update
-and process model. Build no new infrastructure for this route. Features that need the
-standalone app belong only in the app and stay unavailable in the plugin. Improvements to
-code the app shares with the plugin may reach the plugin if they need no plugin-only work
-and add no constraints to the app. Any other change to the plugin route needs the owner's
-approval.
+The Beekeeper Studio plugin and the npm MCP server are deprecated. Neither ships another
+release, not even a fix: release tooling no longer bumps or publishes them
+(`docs/RELEASING.md`). Everyone moves to the Mac app. The app keeps reusing the shared code in
+`packages/plugin` and `packages/server`, so that code still changes and its tests still run.
+Build nothing for the plugin route. Do not remove plugin-only code: that is a separate cleanup
+item. Do not announce the deprecation anywhere public (npm, the Beekeeper registry entry, the
+README, the landing) before the app launches: there is nothing to move to yet.
 
 Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
-- anything the plugin and the server say to each other, or the store: `docs/ARCHITECTURE.md`,
-  Compatibility. A plugin and a server one minor version apart must keep working.
+- the relay, the service or the store: `docs/ARCHITECTURE.md`, Compatibility. A relay of the
+  previous minor version must keep working with the next service.
 - risk classification, pairing, access modes, data handling: `SECURITY.md`
 - anything the plugin asks of Beekeeper (queries, schema, storage, the broker dialogue):
   `docs/HOST-CONTRACT.md`. The core imports `#host`, never the SDK.
@@ -140,8 +139,9 @@ nor the script, yourself.
 - Keep messages in the Beekeeper plugin, standalone app, notifications and pairing page
   version-neutral. Never tell people to upgrade to use a feature. If Gatekeeper components
   do not match, show one generic message and let the update and restart flow fix it.
-- Conventional Commits: release-please derives versions and changelogs from them
-  (`docs/RELEASING.md`).
+- Conventional Commits: release-please derives the app's version and changelog from them
+  (`docs/RELEASING.md`). A `feat` or `fix` anywhere outside `landing/` counts toward the
+  next app release, shared code included.
 - `packages/plugin/src/sql/classify.ts` is the execution gate. A change there comes with a
   test for the new case and never relaxes an existing one.
 - Credentials, pairing tokens and result rows never go to logs, fixtures or MCP payloads

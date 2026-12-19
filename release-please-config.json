@@ -2,6 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "bootstrap-sha": "902a487d298fd1c245bce91ec8707ccf6a4beb5e",
   "bump-minor-pre-major": true,
+  "always-update": true,
   "packages": {
     ".": {
       "release-type": "node",
@@ -9,15 +10,18 @@
       "include-component-in-tag": false,
       "draft": true,
       "force-tag-creation": true,
+      "exclude-paths": ["landing"],
       "extra-files": [
-        { "type": "json", "path": "packages/plugin/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "packages/plugin/manifest.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "packages/server/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "packages/shared/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "server.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "server.json", "jsonpath": "$.packages[0].version" },
-        { "type": "generic", "path": "skills/gatekeeper/SKILL.md" },
-        { "type": "generic", "path": "skills/install-gatekeeper/SKILL.md" }
+        {
+          "type": "toml",
+          "path": "packages/app/src-tauri/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "packages/app/src-tauri/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'gatekeeper-app')].version"
+        }
       ]
     }
   }

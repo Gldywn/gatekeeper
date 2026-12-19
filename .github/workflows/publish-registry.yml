@@ -1,12 +1,11 @@
 name: publish-registry
 
-# Lists the MCP server on the official MCP Registry (registry.modelcontextprotocol.io) as
-# io.github.Gldywn/gatekeeper, from the repo-root server.json.
+# Disabled: the npm server is deprecated and ships no more releases (AGENTS.md), so nothing is
+# listed on the MCP Registry again. Neither job can run. Kept until the plugin route cleanup.
 #
-# Run by hand once the staged npm version is approved, not chained to publish-server.yml:
-# that workflow only stages the version, and the registry refuses a version npm does not
-# serve yet, since it reads mcpName from that exact npm version. On pull requests that touch
-# server.json it only validates the file, with no login and no OIDC token.
+# It used to list the MCP server on the official MCP Registry
+# (registry.modelcontextprotocol.io) as io.github.Gldywn/gatekeeper, from the repo-root
+# server.json, and to validate that file on pull requests.
 on:
   workflow_dispatch:
     inputs:
@@ -14,10 +13,6 @@ on:
         description: Release tag to list (e.g. v1.2.0). npm must already serve its version.
         required: true
         type: string
-  pull_request:
-    paths:
-      - server.json
-      - .github/workflows/publish-registry.yml
 
 permissions:
   contents: read
@@ -65,7 +60,7 @@ jobs:
         run: ./mcp-publisher validate
 
   publish:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

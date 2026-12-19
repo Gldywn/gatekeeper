@@ -494,7 +494,7 @@ shows as unknown.
 The agent sees the server's version too: `get_connection_info` returns it as
 `gatekeeperVersion`, the package version without the dev stamp, so a dev build reports the
 version in its `package.json`. The `gatekeeper` skill states its own version in its body,
-bumped with every release, and compares the two. When the server is newer, the agent tells
+bumped with every plugin route release up to the last one, 1.3.1, and compares the two. When the server is newer, the agent tells
 its user once per session to update the skills. Otherwise, or with an older server that
 sends no field, it says nothing.
 
@@ -506,10 +506,11 @@ working on the next service. The service must support a new protocol before any 
 requires it. On rollback, restart incompatible relays with the matching bundle.
 Never fall back to the npm server.
 
-**The Beekeeper plugin and the npm server** update on their own schedules. Beekeeper
-updates the plugin when it starts. The server reaches npm after the plugin release.
-`pnpm dlx` can take up to two more days to start it. A running agent session keeps the
-server it started with.
+**The Beekeeper plugin and the npm server** are deprecated and ship no new release, so the
+rules below only describe the copies already installed (1.3.1 and earlier). Each side
+updated on its own schedule: Beekeeper updated the plugin when it started, the server reached
+npm after the plugin release, and `pnpm dlx` could take up to two more days to start it. A
+running agent session keeps the server it started with.
 
 A plugin and a server of the same major version, at most one minor version apart, keep
 working in both directions. A patch counts as its minor and never changes what one side
