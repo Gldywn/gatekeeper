@@ -72,7 +72,7 @@ The app is the helper's bundle identifier without `.kev`. The release copy,
 `<team>.dev.trygatekeeper.desktop.models`. A proof copy for the signed proof app is meant to be
 the same unsigned build with `dev.trygatekeeper.proof.kev` in its `Info.plist`, so that it
 trusts only `dev.trygatekeeper.proof` and has its own group and container, its unsigned
-inventory differing from the release copy's in `Info.plist` alone. The build does not produce
+files differing from the release copy's in `Info.plist` alone. The build does not produce
 that copy yet.
 
 An ad hoc helper gets none of these: a sandboxed ad hoc run would create the helper's container
