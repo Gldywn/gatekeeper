@@ -1,4 +1,8 @@
 on run argv
+    if item 1 of argv is "preflight" then
+        tell application "Finder" to get version
+        return
+    end if
     set mountPath to item 1 of argv
     set configure to item 2 of argv is "configure"
     set appFile to POSIX file (mountPath & "/Gatekeeper.app") as alias

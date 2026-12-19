@@ -57,8 +57,9 @@ Enter an [app-specific password](https://support.apple.com/en-us/102654)
 only at Apple's secure prompt.
 
 Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
-at its root to use the same pinned dependencies as CI. Keep the checkout unchanged
-during the build.
+at its root to use the same pinned dependencies as CI. The script compares the
+lockfile with the copy in the default pnpm virtual store. Keep the checkout
+unchanged during the build.
 From the repository root in zsh, select the identity by its certificate hash
 from the first command and enter the saved profile name.
 

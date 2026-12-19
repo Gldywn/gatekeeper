@@ -20,6 +20,10 @@ check_source() {
   fi
 }
 check_source
+if ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml; then
+  echo "The installed dependencies must match pnpm-lock.yaml." >&2
+  exit 1
+fi
 mkdir -p .orch
 run=$(mktemp -d .orch/release.XXXXXX)
 echo "Release log: $run/release.log"
@@ -70,6 +74,11 @@ check_source
 # Keep the release separate from subsequent builds while Apple processes the submission.
 ditto packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app "$app"
 syspolicy_check notary-submission "$app" 2>&1
+# Ask for automation access after third-party build steps and before the first upload.
+if ! osascript packages/app/scripts/layout.applescript preflight; then
+  echo "Allow this terminal to control Finder before submitting the app." >&2
+  exit 1
+fi
 ditto -c -k --keepParent "$app" "$run/Gatekeeper.zip"
 notarize "$run/Gatekeeper.zip"
 xcrun stapler staple "$app"
