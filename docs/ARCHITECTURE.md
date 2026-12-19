@@ -36,7 +36,7 @@ supports drag and double-click zoom. Navigation away, new windows and downloads
 are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The profile stores a display color and capitalizes the first letter of the saved name without changing database identifiers. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
-Test uses a disposable libpq process and returns the verified role when requested.
+Test uses a disposable libpq process.
 The native host starts `gatekeeper-service` next to its own executable in
 `Contents/MacOS`. The Node 26 single executable embeds the JavaScript entry,
 its V8 code cache and the PostgreSQL grammar. It ignores `NODE_OPTIONS` and disables inspector
@@ -56,7 +56,7 @@ only the destination identity and the outcomes for unsent requests.
 Each Wait command has five minutes. Keep commands stay under native
 supervision. After the last row starts or finishes as configured, the host
 waits up to 30 seconds for the saved address. It pins the answering address
-before checking TLS, the database and role with the disposable driver.
+before checking TLS and the database with the disposable driver.
 A local test tears down its own groups. A live opening can serve multiple
 sessions until Disconnect, a destination change, route loss or shutdown.
 Pending requests keep their own deadlines. A failed opening settles only

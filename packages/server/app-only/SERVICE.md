@@ -111,7 +111,7 @@ host must preserve both ID and revision across launches and child restarts.
 Omitting a profile or changing its revision deletes its grants, pending
 permission proposals and saved permission settings. Change the revision on
 every destination change, including
-host, port, user, database, role, TLS, verified server name, CA and the
+host, port, user, database, TLS, verified server name, CA and the
 ordered Before connecting list with its wait choices. Keep it on rename
 and reordering profiles. Serialize directory changes on the stream.
 

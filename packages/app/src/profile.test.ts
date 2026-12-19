@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Profile, sheet, testResult } from "./profile";
+import { type Profile, sheet } from "./profile";
 import { cells, labeled } from "./rail";
 import { settingsHtml } from "./settings";
 
@@ -13,7 +13,6 @@ it("keeps the color picker in the connection forms and the saved color on the ra
     port: 5432,
     database: "ledger",
     user: "analyst",
-    role: "",
     tls: "verify-full",
     readOnly: true,
     hasPassword: false,
@@ -40,7 +39,6 @@ it("keeps the password out of the editor and escapes imported names and ignored 
     user: 'user" autofocus',
     database: "ledger",
     tls: "verify-full",
-    role: "",
   });
   expect(html).toContain("From URL");
   expect(html).toContain('name="serverName"');
@@ -50,8 +48,4 @@ it("keeps the password out of the editor and escapes imported names and ignored 
   expect(html).not.toMatch(/private-import-id|<script>|New password/);
   expect(html).toContain("Before connecting");
   expect(html).toContain("Prevents you from enabling Write or Destructive mode.");
-});
-it("only shows a verified read role", () => {
-  expect(testResult(null)).not.toContain("Role");
-  expect(testResult("<analyst>")).toContain("Role</dt><dd>&lt;analyst&gt;");
 });

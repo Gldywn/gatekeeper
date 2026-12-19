@@ -38,8 +38,6 @@ function peer(options: FakeOptions, rejectGuard = false) {
     onSimple(sql, reply) {
       if (rejectGuard && sql === guard)
         return reply.send(backend.error("0A000", "unsupported"), backend.ready("E"));
-      if (sql === "SELECT CURRENT_USER")
-        reply.send(backend.rowDescription([["current_user", 19]]), backend.dataRow(["reader"]));
       reply.send(
         backend.commandComplete(sql.split(" ")[0]!),
         backend.ready(sql === "ROLLBACK" ? "I" : "T"),
@@ -122,7 +120,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     expect(await state()).toEqual(before);
     expect(result).toMatchObject({ ok: false, kind: "database", dispatched: true, code });
   });
-  it("applies both timeouts in a read-only transaction without a read role", async () => {
+  it("applies both timeouts in a read-only transaction", async () => {
     expect(
       await read(`SELECT current_setting('transaction_read_only'),
       current_setting('statement_timeout'), current_setting('idle_in_transaction_session_timeout')`),
@@ -166,22 +164,11 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
   it("allows ANALYZE as the table owner", async () => {
     expect(await read(`ANALYZE ${table}`)).toMatchObject({ ok: true });
   });
-  it("uses the selected role for the approved statement", async () => {
-    const executor = native(config, undefined, "pg_read_all_data");
-    try {
-      expect(await executor.run(request({ sql: "SELECT CURRENT_USER" }))).toMatchObject({
-        ok: true,
-        rows: [["pg_read_all_data"]],
-      });
-      expect(
-        await executor.run(request({ sql: "SELECT SESSION_USER, CURRENT_USER" })),
-      ).toMatchObject({
-        ok: true,
-        rows: [["gatekeeper_test", "pg_read_all_data"]],
-      });
-    } finally {
-      await executor.close();
-    }
+  it("runs the approved statement as the saved login", async () => {
+    expect(await read("SELECT SESSION_USER, CURRENT_USER")).toMatchObject({
+      ok: true,
+      rows: [["gatekeeper_test", "gatekeeper_test"]],
+    });
   });
   it("resolves routine candidates on the execution backend before handing off any SQL", async () => {
     const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
@@ -336,7 +323,6 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       expect(server.connections[0]?.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
         "SET LOCAL statement_timeout = 1000",
-        "SELECT CURRENT_USER",
         guard,
         "ROLLBACK",
       ]);
@@ -515,8 +501,6 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
     const server = await peer({
       onSimple(sql, reply) {
         if (sql === "ROLLBACK") return;
-        if (sql === "SELECT CURRENT_USER")
-          reply.send(backend.rowDescription([["current_user", 19]]), backend.dataRow(["mapped"]));
         reply.send(backend.commandComplete(sql.split(" ")[0]!), backend.ready("T"));
       },
       onStatement(_sql, reply) {

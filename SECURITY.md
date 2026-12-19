@@ -632,11 +632,11 @@ including the option markers and special tokens. The app checks all five
 lengths before predicting and never truncates the input.
 
 The driver checks its signed parent and uses a fresh connection. It begins
-a read-only transaction, sets a statement timeout and assumes the configured
-role when present. PostgreSQL enforces read-only semantics and the single
-statement limit through the extended query protocol. The driver rolls back
-and closes. The read role sets the initial privileges. SQL can change the
-active role within the login's rights. Limit the login itself, including
+a read-only transaction and sets a statement timeout. PostgreSQL enforces
+read-only semantics and the single statement limit through the extended
+query protocol. The driver rolls back and closes. The statement starts with
+the saved login's privileges. SQL can change the active role within the
+login's rights. Limit the login itself, including
 its memberships and access to privileged routines. Server-side `COPY` can
 still write a file or run a program with sufficient privileges. An
 unconfirmed execution is never dispatched again automatically.

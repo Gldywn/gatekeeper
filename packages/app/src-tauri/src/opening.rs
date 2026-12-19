@@ -122,7 +122,6 @@ pub(crate) struct Progress {
     tail: Option<Vec<u8>>,
     pids: Vec<(i32, i32)>,
     address: Option<SocketAddr>,
-    pub role: Option<String>,
 }
 
 impl Progress {
@@ -451,7 +450,7 @@ impl Attempt {
         let driver = probes.clone();
         let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
             match driver.probe(route, serde_json::json!("opening")) {
-                Ok(serde_json::Value::String(role)) => Ok(role),
+                Ok(serde_json::Value::Bool(true)) => Ok(()),
                 Ok(serde_json::Value::Bool(false)) => Err(Failure::Verification),
                 _ => Err(Failure::Connection),
             }
@@ -465,7 +464,7 @@ impl Attempt {
         root: PathBuf,
         setup: Setup,
         conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
     ) -> Self {
         Self::spawn(root, setup, conn, false, probe)
     }
@@ -475,14 +474,13 @@ impl Attempt {
         setup: Setup,
         conn: Connection,
         disposable: bool,
-        probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
     ) -> Self {
         let state = Arc::new(Mutex::new(Progress {
             stage: Stage::Running(1),
             tail: Some(Vec::new()),
             pids: Vec::new(),
             address: None,
-            role: None,
         }));
         let total = setup.steps.len();
         let mut run = Run {
@@ -579,7 +577,7 @@ impl Run {
         root: &Path,
         setup: Setup,
         mut conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<String, Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
     ) -> Result<(), Failure> {
         if !setup.valid() || !conn.fields.valid() {
             return Err(Failure::Connection);
@@ -684,7 +682,7 @@ impl Run {
             }
             thread::sleep(TICK);
         }
-        let role = worker.join().map_err(|_| Failure::Connection)??;
+        worker.join().map_err(|_| Failure::Connection)??;
         self.poll()?;
         {
             let mut state = self.state.lock().map_err(|_| Failure::Connection)?;
@@ -695,7 +693,6 @@ impl Run {
                 state.pids = self.retained.iter().map(|g| (g.pid, g.leader)).collect();
             }
             state.address = Some(addr);
-            state.role = Some(role);
             state.clear();
             state.stage = Stage::Ready;
         }

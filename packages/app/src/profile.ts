@@ -22,7 +22,6 @@ type Fields = {
   port: number;
   database: string;
   user: string;
-  role: string;
   tls: "verify-full" | "disable";
 };
 export type Profile = Fields & {
@@ -86,7 +85,6 @@ export function sheet(profile?: Profile, imported?: Imported) {
       ${input("serverName", "Server name", "Optional", fields?.serverName)}
       <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", profile?.readOnly ?? true)}</div>
-      ${input("role", "Read role", "Optional", fields?.role)}
       <div class="result" role="status"></div>
     </div>
     <footer><button type="button" class="plain test">Test connection</button>
@@ -95,10 +93,7 @@ export function sheet(profile?: Profile, imported?: Imported) {
   </section>`;
 }
 
-export function testResult(role: string | null) {
-  return `<section class="testresult"><div>${checkIcon}Connected</div>
-    ${role ? `<dl><dt>Role</dt><dd>${escapeName(role)}</dd></dl>` : ""}</section>`;
-}
+const connected = `<section class="testresult"><div>${checkIcon}Connected</div></section>`;
 
 export function confirmChange(
   heading: string,
@@ -289,7 +284,6 @@ export function editProfile(
         database: field("database").value,
         user: field("user").value,
         tls: mode.value,
-        role: field("role").value,
       },
       color: selectedColor(),
       readOnly: find<HTMLInputElement>(".switch").checked,
@@ -303,7 +297,7 @@ export function editProfile(
       const request = { ...(await read()), action, confirmed };
       const reply = (await invoke("shell", request)) as
         | { weak: true }
-        | { connected: boolean; role: string | null }
+        | { connected: boolean }
         | Directory;
       if ("weak" in reply)
         return async () => {
@@ -321,7 +315,7 @@ export function editProfile(
       if (!reply.connected) return failed;
       return () => {
         update();
-        result.innerHTML = testResult(reply.role);
+        result.innerHTML = connected;
         result.scrollIntoView({ block: "nearest" });
       };
     }, action === "save");
@@ -339,7 +333,7 @@ export function editProfile(
     if ("connected" in reply) {
       reset();
       if (!reply.connected) return failed();
-      result.innerHTML = testResult(reply.role);
+      result.innerHTML = connected;
       result.scrollIntoView({ block: "nearest" });
       return;
     }

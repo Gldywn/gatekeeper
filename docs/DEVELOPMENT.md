@@ -98,7 +98,7 @@ notification permission. Verify those system surfaces on a test account.
 
 For the full local acceptance run, start a fresh disposable PostgreSQL
 instance with the same login and database. Build the native `conformance`
-example first to test the read role and catalog lookup. Set `GATEKEEPER_FRESH_PG_PORT`
+example first to test the catalog lookup. Set `GATEKEEPER_FRESH_PG_PORT`
 only for `pnpm --filter @gatekeeper/executor test src/app-databases.test.ts`.
 This creates a second database and seeds distinct tables and markers.
 Launch the proof bundle with `GATEKEEPER_TEST_PG_PORT`, a new test root,

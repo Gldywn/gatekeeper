@@ -40,9 +40,19 @@ impl Setup {
 struct Profile {
     destination_revision: Uuid,
     edit_id: Uuid,
-    #[serde(alias = "prepared")]
+    #[serde(alias = "prepared", deserialize_with = "saved_connection")]
     connection: Connection,
     setup: Option<Setup>,
+}
+
+// Earlier builds saved a read role that no longer exists. Drop it here only,
+// so a draft from the window still fails on an unknown field.
+fn saved_connection<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Connection, D::Error> {
+    let mut value = Value::deserialize(input)?;
+    if let Some(fields) = value.get_mut("fields").and_then(Value::as_object_mut) {
+        fields.remove("role");
+    }
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
 }
 
 impl Serialize for Profile {
@@ -139,18 +149,10 @@ pub enum Response {
 }
 
 impl Response {
-    pub fn finish(self, test: impl FnOnce(Connection) -> Result<String, ()>) -> Value {
+    pub fn finish(self, test: impl FnOnce(Connection) -> Result<bool, ()>) -> Value {
         match self {
             Self::Done(value) => value,
-            Self::Probe(conn) => {
-                let role = conn.fields.role.clone();
-                match test(conn) {
-                    Ok(actual) if role.is_empty() || actual == role => {
-                        json!({"connected":true,"role":(!role.is_empty()).then_some(actual)})
-                    }
-                    _ => json!({"connected":false,"role":null}),
-                }
-            }
+            Self::Probe(conn) => json!({"connected":test(conn) == Ok(true)}),
         }
     }
 }
@@ -262,9 +264,7 @@ impl Connection {
     }
 
     fn same_destination(&self, other: &Self) -> bool {
-        self.same_endpoint(other)
-            && self.fields.database == other.fields.database
-            && self.fields.role == other.fields.role
+        self.same_endpoint(other) && self.fields.database == other.fields.database
     }
 }
 
@@ -360,7 +360,6 @@ impl Profiles {
             server_name: String::new(),
             port: url.port().unwrap_or(5432),
             user: decode(url.username())?,
-            role: String::new(),
             tls: Tls::VerifyFull,
         };
         let mut ignored = Vec::new();

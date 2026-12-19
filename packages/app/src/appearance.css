@@ -2474,7 +2474,6 @@ dialog.confirm-change form[method] button.danger {
 #palette::backdrop {
   background: transparent;
 }
-.profile .field:is(:has([name="database"]), :has([name="user"]), :has([name="role"])) input,
-.profile .testresult dd {
+.profile .field:is(:has([name="database"]), :has([name="user"])) input {
   font-family: var(--font-mono);
 }

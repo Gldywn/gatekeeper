@@ -29,7 +29,7 @@ impl Prompt {
     }
 }
 
-type Probe = std::thread::JoinHandle<Result<Option<String>, ()>>;
+type Probe = std::thread::JoinHandle<Result<bool, ()>>;
 struct Collection {
     lease: Uuid,
     route: Option<Uuid>,
@@ -158,7 +158,7 @@ impl Access {
                 else {
                     unreachable!()
                 };
-                let result = worker.join().unwrap_or(Err(())).map(|v| v.is_some());
+                let result = worker.join().unwrap_or(Err(()));
                 *state = match delay {
                     Some(delay) => Opening::after_probe(now, delay, result),
                     None => Opening::Rejected,
@@ -561,7 +561,7 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
     access.open(key, now, || {
         std::thread::spawn(move || {
             wait.recv().unwrap();
-            Ok(None)
+            Ok(false)
         })
     });
     access.reset();
@@ -598,9 +598,7 @@ fn a_catalog_rejection_survives_a_concurrent_readiness_result() {
     let mut access = Access::default();
     let now = Instant::now();
     let key = (Uuid::new_v4(), Uuid::new_v4());
-    access.open(key, now, || {
-        std::thread::spawn(|| Ok(Some("reader".into())))
-    });
+    access.open(key, now, || std::thread::spawn(|| Ok(true)));
     access.reject(key);
     assert!(access.rejected(key));
     while matches!(access.openings.get(&key), Some(Opening::Checking(..))) {

@@ -170,7 +170,7 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
                 host.probes.clone(),
             )
         };
-        let reply = reply.finish(|conn| probes.test(conn)?.ok_or(()));
+        let reply = reply.finish(|conn| probes.test(conn));
         if reply["weak"] != true && reply["warning"].is_null() {
             return Ok(reply);
         }

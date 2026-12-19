@@ -13,7 +13,7 @@ operations, on the privileged side of a host, and never on the side a UI can rea
 The unpublished Mac app has a separate implementation in `packages/app/src-tauri`.
 Only the Cargo example `conformance` accepts raw statements. The native parent
 starts a process with a private socket pair for each run. After a read-only
-transaction and a verified role, the child waits for permission to hand the
+transaction opens, the child waits for permission to hand the
 unchanged statement to libpq. Single-row mode counts text bytes before copying
 each cell. The first excess row closes the session without draining it.
 The native adapter keeps SQLSTATE but suppresses server text. A read-only
@@ -124,9 +124,8 @@ transaction where the server enables them (`PREPARE TRANSACTION` detaches the tr
 the session). It can hold locks, session advisory locks included, for as long as the run
 lasts. Use a dedicated login with only the table and routine rights it needs,
 including inherited and `PUBLIC` rights, and no path through privileged routines.
-The host verifies the configured read role before dispatch. PostgreSQL still
-allows a statement to switch to roles available to the login, including the
-login itself. The executor keeps no list of function names.
+PostgreSQL allows a statement to switch to roles available to the login.
+The executor keeps no list of function names.
 
 ## Connection settings
 

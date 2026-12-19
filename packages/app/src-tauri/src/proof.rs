@@ -66,7 +66,7 @@ pub fn seed(host: &std::sync::Mutex<super::Host>) -> Result<(), ()> {
             break;
         }
         host.lock().map_err(|_|())?.handle(&serde_json::json!({"action":"save","fields":{
-      "name":name,"host":"127.0.0.1","port":port,"database":database,"user":"gatekeeper_test","role":"pg_read_all_data","tls":"disable"
+      "name":name,"host":"127.0.0.1","port":port,"database":database,"user":"gatekeeper_test","tls":"disable"
     },"password":uuid::Uuid::new_v4().to_string(),"confirmed":true,"readOnly":true}))?;
     }
     Ok(())
@@ -255,11 +255,11 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if body == &serde_json::json!({"action":"captureContext"}) {
         "context"
     } else if let Some(
-        id @ ("03" | "04" | "08" | "05" | "05a" | "05b" | "05c" | "32" | "33" | "34" | "35" | "36"
-        | "37" | "39" | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19"
-        | "38" | "43" | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23"
-        | "25" | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55"
-        | "57" | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
+        id @ ("03" | "04" | "08" | "05" | "05a" | "32" | "33" | "34" | "35" | "36" | "37" | "39"
+        | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38" | "43"
+        | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
+        | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
+        | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
         | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"
         | "Cancelled" | "24" | "26" | "Model" | "Concerns"),
     ) = body["action"]
@@ -606,8 +606,8 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                     9 + id as i32,
                     json!({"name":"get_query_result","arguments":{"request_id":ticket["requestId"]}}),
                 )?;
-                if data["terminal"]["rows"][0][0] == "pg_read_all_data" {
-                    println!("verified granted role, next selection and change request");
+                if data["terminal"]["rows"][0][0] == "gatekeeper_test" {
+                    println!("verified saved user, next selection and change request");
                     return Ok(());
                 }
             }

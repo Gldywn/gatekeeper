@@ -10,7 +10,7 @@ export type Route = {
   hasOutput: boolean;
 };
 type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
-export type Reply = Route | Directory | { connected: true; role: string | null } | { error: true };
+export type Reply = Route | Directory | { connected: true } | { error: true };
 type Editor = {
   form: HTMLElement;
   session: string;
