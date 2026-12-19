@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
+    "bundle": "bash scripts/bundle.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
     "@gatekeeper/shared": "workspace:*",
     "@tauri-apps/cli": "2.13.0",
+    "node-gyp": "13.2.0",
     "tabulator-tables": "6.5.2",
     "typescript": "5.8.3",
     "vite": "7.3.6",

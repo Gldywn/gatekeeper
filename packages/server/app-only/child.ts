@@ -1,12 +1,12 @@
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { Socket } from "node:net";
+import { SERVER_IDENTITY } from "../src/version.js";
+import { postgresInput } from "./postgres-input.js";
 import { startAppService } from "./service.js";
-
-declare const __PG_WASM__: string;
 
 async function start() {
   process.umask(0o077);
-  if (process.argv.length !== 2 || process.versions.node.split(".")[0] !== "24") throw Error();
+  if (process.argv.length !== 2 || process.versions.node.split(".")[0] !== "26") throw Error();
   const control = new Socket({ fd: 3, readable: true, writable: true });
   // The host waits for readiness before sending the first administrative command.
   const chunks: Buffer[] = [];
@@ -20,6 +20,7 @@ async function start() {
   const { launch, stateDir, socketDir, seed, version } = JSON.parse(
     Buffer.concat(chunks).toString("utf8"),
   );
+  if (version !== SERVER_IDENTITY.version) throw Error();
   // RFC 8410 PKCS#8 wrapper for the private Ed25519 seed from the host.
   const key = createPrivateKey({
     key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(seed)]),
@@ -36,11 +37,13 @@ async function start() {
     version,
     control,
     launch,
-    grammar: Buffer.from(__PG_WASM__, "base64"),
     queueBusy: () => {
       process.exitCode = 75;
     },
   });
-  control.write(`${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey })}\n`);
+  const parser = postgresInput("SELECT 1") === "SELECT $1";
+  control.write(
+    `${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey, parser })}\n`,
+  );
 }
 void start().catch(() => process.exit(process.exitCode === 75 ? 75 : 1));

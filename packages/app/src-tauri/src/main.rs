@@ -224,10 +224,10 @@ fn main() {
                     let profiles = profiles::Profiles::open(&root, launch.installation_id)
                         .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
                     let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
-                    let entry = app.path().resource_dir()?.join(if cfg!(feature = "proof") {
-                        "proof-service.mjs"
+                    let entry = relay.with_file_name(if cfg!(feature = "proof") {
+                        "test-service"
                     } else {
-                        "service.mjs"
+                        "gatekeeper-service"
                     });
                     let host = Arc::new(Mutex::new(
                         Host::start(root, launch, profiles, relay, entry)

@@ -33,4 +33,4 @@ globalThis.fetch = async (url, options) => {
     server.close();
   }
 };
-await import("./test-service.mjs");
+await import("../../server/app-only/child.ts");

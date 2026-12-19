@@ -1,10 +1,7 @@
 {
   "identifier": "dev.trygatekeeper.proof",
   "bundle": {
-    "resources": {
-      "proof-service.mjs": "proof-service.mjs",
-      "target/native/test-service.mjs": "test-service.mjs"
-    }
+    "externalBin": ["target/native/gatekeeper-relay", "target/native/MacOS/test-service"]
   },
   "build": {
     "beforeBuildCommand": "pnpm run build --mode proof --outDir dist-proof",

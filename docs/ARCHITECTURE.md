@@ -37,7 +37,13 @@ are disabled. On first launch it shows Add connection. The chooser stays availab
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
 Test uses a disposable libpq process and returns the verified role when requested.
-The native host runs the local child service over a private socket pair. It
+The native host starts `gatekeeper-service` next to its own executable in
+`Contents/MacOS`. The Node 26 single executable embeds the JavaScript entry
+and PostgreSQL grammar. It ignores `NODE_OPTIONS` and loads the SQLite addon
+directly from `Contents/Frameworks` relative to the executable. The working
+directory remains the private app root.
+
+The native host controls the child over a private socket pair. It
 provides connection names, IDs and revisions. It checks grants across all
 profiles and prompts once per new generation in a native alert. A granted
 profile with pending work gets a disposable readiness check. With Before

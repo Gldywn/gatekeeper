@@ -13,8 +13,9 @@ release. The workflows that built and published them (`release-plugin.yml`,
 
 `release-please` owns it. Do not hand-edit versions. One component, the repository root,
 bumps three files from one source of truth: the root `package.json`, and the app's
-`Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`. The app bundle's version, About
-and the version the app sends to its service all come from that Cargo version.
+`Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`. The app bundle, About and
+the embedded service all use the Cargo version. The service checks that the
+host sends that version at startup. Its build does not read the npm server's version.
 
 The plugin manifest, `packages/server`, `packages/shared`, `server.json` and the skills stay at
 1.3.1. Nothing bumps them any more.
@@ -22,6 +23,21 @@ The plugin manifest, `packages/server`, `packages/shared`, `server.json` and the
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
 counts toward the next app release, including commits to code the app shares with the plugin
 and the server, because the app bundles it. Commits that only touch `landing/` do not.
+
+## Service signing
+
+The [ad hoc build](DEVELOPMENT.md#mac-app) is for tests only. Ad hoc signatures
+have no Team ID, so library validation prevents a hardened service from loading
+the SQLite addon. CI runs the service without hardened runtime and separately
+checks the hardened signature on a copy.
+
+Before distribution, sign `Contents/Frameworks/better_sqlite3.node` and
+`Contents/MacOS/gatekeeper-service` with the same Developer ID. For the service
+run `bash packages/app/scripts/sign-service.sh <service-path>` with
+`GATEKEEPER_SIGNING_IDENTITY` set. Stop the release on any failure. The script
+requires hardened runtime and checks that only `com.apple.security.cs.allow-jit`
+is granted for V8 and WebAssembly. Run `check-bundle.mjs` again on the signed
+app to verify SQLite and the PostgreSQL grammar together.
 
 ## The pipeline
 

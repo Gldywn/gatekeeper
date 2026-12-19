@@ -375,6 +375,8 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         println!("verified hidden window and four pending reads");
         if client == "reopen" {
             let mut child = std::process::Command::new(env::current_exe().map_err(|_| ())?)
+                // A restore prompt from an earlier proof blocks the second launch before setup.
+                .args(["-ApplePersistenceIgnoreState", "YES"])
                 .env_clear()
                 .env("HOME", &run.root)
                 .env("GATEKEEPER_TEST_ROOT", &run.root)

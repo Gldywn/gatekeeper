@@ -2,7 +2,7 @@ use super::*;
 use std::process::{Command, Stdio};
 
 fn start(root: &Path) -> Host {
-    start_with_service(root, "service.mjs")
+    start_with_service(root, "gatekeeper-service")
 }
 
 fn start_with_service(root: &Path, entry: &str) -> Host {
@@ -18,7 +18,10 @@ fn start_with_service(root: &Path, entry: &str) -> Host {
         launch,
         profiles,
         relay,
-        native.join(entry),
+        native.join(format!(
+            "MacOS/{entry}-{}-apple-darwin",
+            std::env::consts::ARCH
+        )),
     )
     .expect("service startup")
 }
@@ -151,7 +154,7 @@ fn fixture_installs_only_on_request_and_cannot_authorize_reads() {
             .is_err()
     );
     drop(host);
-    let mut host = start_with_service(&root, "test-service.mjs");
+    let mut host = start_with_service(&root, "test-service");
     let catalog = host.model_command(&list).unwrap();
     let index = catalog["available"]
         .as_array()
@@ -170,7 +173,7 @@ fn fixture_installs_only_on_request_and_cannot_authorize_reads() {
     for restart in [false, true] {
         if restart {
             drop(host);
-            host = start_with_service(&root, "test-service.mjs");
+            host = start_with_service(&root, "test-service");
             assert!(host.download.is_none());
         }
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -286,7 +289,7 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
         .create(root.join(ID))
         .unwrap();
     fs::create_dir(&partial).unwrap();
-    let mut host = start_with_service(&root, "test-service.mjs");
+    let mut host = start_with_service(&root, "test-service");
     assert!(!partial.exists());
     let list = json!({"action":"models"});
     let catalog = host.model_command(&list).unwrap();
@@ -369,7 +372,7 @@ fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
             if matches!(restore, AfterQuit) {
                 fs::rename(&partial, &folder).unwrap();
             }
-            host = start_with_service(&root, "test-service.mjs");
+            host = start_with_service(&root, "test-service");
         } else {
             host.tick().unwrap();
         }
@@ -637,8 +640,7 @@ fn service_lifecycle() {
     assert_eq!(host.service.as_ref().unwrap().authority(), owner);
     host.check_busy().unwrap();
     assert_eq!(host.status()["state"], "busy");
-    // An empty script name makes Node wait for input on the local model socket.
-    let entry = std::mem::replace(&mut host.entry, root.join("missing.mjs"));
+    let entry = std::mem::replace(&mut host.entry, root.join("missing"));
     assert!(host.change_service("restart").is_err());
     assert_eq!(host.status()["state"], "unavailable");
     host.entry = entry;

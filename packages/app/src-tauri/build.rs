@@ -15,11 +15,15 @@ fn main() {
         use std::{path::PathBuf, process::Command};
         for path in [
             "bundle.mjs",
+            "service-node-version",
+            "sqlite.cjs",
+            "proof-service.mjs",
+            "../../../pnpm-lock.yaml",
             "installer-fixture.c",
             "../../server/app-only",
             "../../server/src",
             "../../plugin/src/sql",
-            "../../server/package.json",
+            "../../shared/src",
             "peer.m",
             "desktop.h",
             "editor.h",
@@ -28,13 +32,36 @@ fn main() {
         ] {
             println!("cargo:rerun-if-changed={path}");
         }
-        let node = Command::new("node").arg("bundle.mjs").output().unwrap();
-        assert!(node.status.success());
-        println!(
-            "cargo:rustc-env=APP_NODE={}",
-            String::from_utf8(node.stdout).unwrap().trim()
-        );
         let target = std::env::var("TARGET").unwrap();
+        assert_eq!(target, "aarch64-apple-darwin");
+        println!("cargo:rerun-if-env-changed=GATEKEEPER_BUILD_NODE");
+        let node = std::env::var_os("GATEKEEPER_BUILD_NODE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let version = include_str!("service-node-version").trim();
+                let dir = Command::new("mise")
+                    .args(["where", &format!("node@{version}")])
+                    .output()
+                    .expect("Set GATEKEEPER_BUILD_NODE to the service Node executable");
+                assert!(dir.status.success(), "Node {version} required");
+                PathBuf::from(String::from_utf8(dir.stdout).unwrap().trim()).join("bin/node")
+            });
+        assert!(
+            Command::new("/usr/bin/codesign")
+                .args(["--verify", r#"-R=anchor apple generic and identifier node and certificate leaf[subject.O] = "Node.js Foundation""#])
+                .arg(&node)
+                .status()
+                .unwrap()
+                .success(),
+            "Expected the official signed Node distribution"
+        );
+        assert!(
+            Command::new(node)
+                .arg("bundle.mjs")
+                .status()
+                .unwrap()
+                .success()
+        );
         let relay = format!("target/native/gatekeeper-relay-{target}");
         assert!(
             Command::new("xcrun")
