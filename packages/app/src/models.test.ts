@@ -117,6 +117,12 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   expect(missing).toContain("683 MB");
   expect(missing).toContain("Download");
   expect(missing).toContain("disabled>Use Laya");
+  const broken: Model = { ...file, state: "unavailable", failed: true };
+  expect(library({ ...catalog, available: [broken] })).toContain("data-open=");
+  const repair = fields(catalog, broken);
+  expect(repair).toContain("Unavailable");
+  expect(repair).toContain("Remove file");
+  expect(repair).toContain("disabled>Use Laya");
   expect(missing).not.toContain("API key");
   const progress = fields(catalog, { ...file, received: 246000000 });
   expect(progress).toContain("246 of 683 MB");

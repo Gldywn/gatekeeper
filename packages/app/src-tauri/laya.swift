@@ -55,7 +55,8 @@ public func download(_ source: UnsafePointer<CChar>, _ path: UnsafePointer<CChar
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 1800
+        // A slow but active transfer of the weights can take hours.
+        config.timeoutIntervalForRequest = 60
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let task = session.dataTask(with: url)

@@ -8,7 +8,11 @@ fn main() -> std::io::Result<()> {
         };
         return task.install(&root);
     }
-    gatekeeper_app::laya::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())
+    gatekeeper_app::laya::Installation::default().serve(
+        &root,
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+    )
 }
 #[cfg(not(target_os = "macos"))]
 fn main() {}

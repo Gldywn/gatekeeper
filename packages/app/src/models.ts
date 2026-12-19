@@ -145,7 +145,7 @@ export function library(catalog: Catalog) {
       .filter((model) => model.location === location)
       .map((model) => {
         const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
-        if (model.state === "unavailable")
+        if (model.state === "unavailable" && !model.failed)
           return `<div class="lined soon">${label}<small>Unavailable</small></div>`;
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? '<small class="current">In use</small>' : ""}${chevronRight}</button>`;
       })
@@ -172,11 +172,12 @@ function fileControl(model: Model) {
     : progress !== undefined
       ? `${mb(progress)} of ${size}`
       : size;
-  const button = ready
-    ? '<button class="link destructive remove">Remove file</button>'
-    : progress !== undefined
-      ? '<button class="plain stop">Cancel download</button>'
-      : `<button class="plain download">${downloadIcon}Download</button>`;
+  const button =
+    model.state !== "download"
+      ? '<button class="link destructive remove">Remove file</button>'
+      : progress !== undefined
+        ? '<button class="plain stop">Cancel download</button>'
+        : `<button class="plain download">${downloadIcon}Download</button>`;
   return `<div class="resource"><div class="resource-name">${mac}<div><b>Model file</b><small>${text}</small>${model.failed ? '<span role="alert" class="danger">Unavailable</span>' : ""}</div></div><div class="commands">${button}</div></div>
   ${progress === undefined ? "" : `<div class="track"><progress aria-label="Download" max="${model.downloadBytes}" value="${progress}"></progress></div>`}`;
 }
@@ -330,16 +331,22 @@ export async function models(
           } else detail();
         } catch {
           if (!resource.isConnected) return;
+          if (action === "models") {
+            // A service restart can briefly return an empty catalog while
+            // the native download continues independently.
+            poll(1500);
+            return;
+          }
           resource.after(error);
           error.hidden = false;
         } finally {
           if (action !== "models") main.inert = false;
         }
       };
-      const poll = () =>
+      const poll = (delay = 250) =>
         setTimeout(() => {
           if (resource.isConnected) void refresh("models");
-        }, 250);
+        }, delay);
       if (model.received !== undefined) {
         find(".stop").onclick = () => refresh("cancelDownload");
         poll();

@@ -247,6 +247,25 @@ impl Host {
             .call(json!({"command":"model","input":input}))
     }
 
+    fn local_ready(&self) -> bool {
+        laya::supported()
+            && self
+                .service
+                .as_ref()
+                .is_some_and(|p| p.laya.ready(&self.root))
+    }
+
+    fn deactivate_local(&mut self) -> Result<(), ()> {
+        let registry = self.profiles.registry();
+        let mut next = registry.clone();
+        if let Some(selected) = registry.models().find(|s| s.model == laya::ID) {
+            let mut saved = selected.clone();
+            saved.revision = Uuid::new_v4();
+            next.save_model(saved, false);
+        }
+        self.change_model(next)
+    }
+
     fn describe_local(&mut self, catalog: &mut Value) -> Result<(), ()> {
         let Some(item) = catalog["available"]
             .as_array_mut()
@@ -257,25 +276,44 @@ impl Host {
             return Ok(());
         };
         item["downloadBytes"] = json!(laya::bytes());
-        if !laya::supported() {
-            item["state"] = json!("unavailable");
-            return Ok(());
-        }
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|job| job.worker.is_finished())
-        {
+        if let Some(job) = &self.download {
+            if !job.worker.is_finished() {
+                item["state"] = json!("download");
+                item["received"] = json!(
+                    job.task
+                        .progress
+                        .lock()
+                        .map_err(|_| ())?
+                        .unwrap_or(laya::bytes())
+                );
+                return Ok(());
+            }
             let result = self.download.take().ok_or(())?.worker.join();
             if !matches!(result, Ok(Ok(()))) {
                 item["failed"] = json!(true);
             }
         }
-        if !self.root.join(laya::DIRECTORY).is_dir() {
+        if self.local_ready() {
+            return Ok(());
+        }
+        // A restored registry can still name an installation that went missing.
+        // Publishing a replacement must never restore consent or Auto mode.
+        if self
+            .profiles
+            .registry()
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.model == laya::ID)
+        {
+            self.deactivate_local()?;
+        }
+        if self.root.join(laya::DIRECTORY).symlink_metadata().is_ok() {
+            item["state"] = json!("unavailable");
+            item["failed"] = json!(true);
+        } else if !laya::supported() {
+            item["state"] = json!("unavailable");
+        } else {
             item["state"] = json!("download");
-            if let Some(job) = &self.download {
-                item["received"] = json!(job.task.progress.lock().map_err(|_| ())?.unwrap_or(0));
-            }
         }
         Ok(())
     }
@@ -314,7 +352,8 @@ impl Host {
                 if model != laya::ID || revision != current(model).map(|s| s.revision) {
                     return Err(());
                 }
-                let state = &available.iter().find(|m| m["id"] == laya::ID).ok_or(())?["state"];
+                let item = available.iter().find(|m| m["id"] == laya::ID).ok_or(())?;
+                let state = &item["state"];
                 match command {
                     Command::DownloadModel { .. }
                         if !cfg!(test) && state == "download" && self.download.is_none() =>
@@ -326,14 +365,11 @@ impl Host {
                             job.cancel();
                         }
                     }
-                    Command::RemoveModel { .. } if state == "available" => {
-                        let mut next = registry.clone();
-                        if let Some(selected) = current(model) {
-                            let mut saved = selected.clone();
-                            saved.revision = Uuid::new_v4();
-                            next.save_model(saved, false);
-                        }
-                        self.change_model(next)?;
+                    Command::RemoveModel { .. }
+                        if state == "available"
+                            || (state == "unavailable" && item["failed"] == true) =>
+                    {
+                        self.deactivate_local()?;
                         laya::remove(&self.root).map_err(|_| ())?;
                     }
                     _ => return Err(()),
@@ -409,6 +445,7 @@ impl Host {
 
     pub(super) fn model_for(&self) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
-        (!cfg!(test) && model.configured()).then_some(model)
+        (!cfg!(test) && model.configured() && (model.model != laya::ID || self.local_ready()))
+            .then_some(model)
     }
 }

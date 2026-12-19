@@ -158,6 +158,8 @@ impl Host {
         let reopen = UnixListener::bind(&show).map_err(|_| ())?;
         fs::set_permissions(&show, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
         reopen.set_nonblocking(true).map_err(|_| ())?;
+        // The launch lock excludes concurrent downloads in this data folder.
+        let _ = crate::laya::discard_partial(&root);
         let mut host = Self {
             probes: Arc::default(),
             service: None,

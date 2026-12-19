@@ -176,6 +176,83 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
+    use crate::laya::{self, DIRECTORY, ID};
+    if !laya::supported() {
+        return;
+    }
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let partial = root.join(format!("{DIRECTORY}.partial"));
+    fs::create_dir(&partial).unwrap();
+    let mut host = start(&root);
+    assert!(!partial.exists());
+    let list = json!({"action":"models"});
+    let catalog = host.model_command(&list).unwrap();
+    let index = catalog["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|m| m["id"] == ID)
+        .unwrap();
+    let revision = Uuid::new_v4();
+    let mut restored = host.profiles.registry().clone();
+    restored.selection = Some(
+        serde_json::from_value(json!({"model":ID,
+        "revision":revision,"policy":catalog["policy"],"no_credential":true,"key":""}))
+        .unwrap(),
+    );
+    host.profiles.save_registry(restored).unwrap();
+    let missing = host.model_command(&list).unwrap();
+    assert_eq!(missing["available"][index]["state"], "download");
+    assert!(host.profiles.registry().selection.is_none());
+    assert_ne!(missing["selected"]["revision"], json!(revision));
+
+    let folder = root.join(DIRECTORY);
+    laya::invalid_bundle(&folder);
+    let replaced = host.model_command(&list).unwrap();
+    assert_eq!(replaced["available"][index]["state"], "available");
+    assert_eq!(replaced["selected"]["inUse"], false);
+    let mut activate = json!({"action":"saveModel","activate":true,"model":ID,
+        "policy":catalog["policy"],"revision":revision});
+    assert!(host.model_command(&activate).is_err());
+    activate["revision"] = replaced["selected"]["revision"].clone();
+    host.model_command(&activate).unwrap();
+    let question = b"{\"id\":1,\"instructions\":\"\",\"state\":\"\",\"score\":false}\n";
+    let mut output = Vec::new();
+    host.service()
+        .unwrap()
+        .laya
+        .serve(&root, &question[..], &mut output)
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output).unwrap(),
+        json!({"id":1,"value":null})
+    );
+    let failed = host.model_command(&list).unwrap();
+    assert_eq!(failed["available"][index]["state"], "unavailable");
+    assert_eq!(failed["selected"]["inUse"], false);
+    assert!(host.profiles.registry().selection.is_none());
+    laya::invalid_bundle(&partial);
+    let remove =
+        json!({"action":"removeModel","model":ID,"revision":failed["selected"]["revision"]});
+    host.model_command(&remove).unwrap();
+    assert!(!folder.exists());
+    fs::rename(&partial, &folder).unwrap();
+    let repaired = host.model_command(&list).unwrap();
+    assert_eq!(repaired["available"][index]["state"], "available");
+    assert_eq!(repaired["selected"]["inUse"], false);
+    fs::remove_file(folder.join("tokenizer.json")).unwrap();
+    let incomplete = host.model_command(&list).unwrap();
+    assert_eq!(incomplete["available"][index]["state"], "unavailable");
+    assert_eq!(incomplete["available"][index]["failed"], true);
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

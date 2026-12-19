@@ -4,9 +4,12 @@ use std::{
     ffi::{CString, c_char, c_void},
     fs::{self, File},
     io::{self, BufRead, Read, Write},
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::Path,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokenizers::Tokenizer;
 
@@ -71,16 +74,22 @@ pub fn bytes() -> usize {
     FILES.iter().map(|(_, size, _)| size).sum()
 }
 
+fn check_sizes(root: &Path, files: &[(&str, usize, &str)]) -> io::Result<()> {
+    for &(name, size, _) in files {
+        let info = root.join(name).symlink_metadata()?;
+        if !info.is_file() || info.len() != size as u64 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(())
+}
+
 fn verify(root: &Path, files: &[(&str, usize, &str)]) -> io::Result<()> {
-    for &(name, size, hash) in files {
-        let path = root.join(name);
-        let info = path.symlink_metadata()?;
-        let file = CString::new(path.as_os_str().as_encoded_bytes())?;
+    check_sizes(root, files)?;
+    for &(name, _, hash) in files {
+        let file = CString::new(root.join(name).as_os_str().as_encoded_bytes())?;
         let expected = CString::new(hash)?;
-        if !info.is_file()
-            || info.len() != size as u64
-            || !unsafe { gatekeeper_verify(file.as_ptr(), expected.as_ptr()) }
-        {
+        if !unsafe { gatekeeper_verify(file.as_ptr(), expected.as_ptr()) } {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
@@ -109,6 +118,13 @@ extern "C" fn received(ptr: *const c_void, bytes: usize) -> bool {
     false
 }
 
+pub fn discard_partial(parent: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(parent.join(format!("{DIRECTORY}.partial"))) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 impl Download {
     pub fn install(&self, parent: &Path) -> io::Result<()> {
         self.fetch(parent, SOURCE, FILES)
@@ -117,9 +133,7 @@ impl Download {
     fn fetch(&self, parent: &Path, source: &str, files: &[(&str, usize, &str)]) -> io::Result<()> {
         let staging = parent.join(format!("{DIRECTORY}.partial"));
         let target = parent.join(DIRECTORY);
-        if staging.try_exists()? {
-            fs::remove_dir_all(&staging)?;
-        }
+        discard_partial(parent)?;
         fs::DirBuilder::new().mode(0o700).create(&staging)?;
         let result = (|| {
             let mut state = Progress {
@@ -223,47 +237,79 @@ impl Model {
     }
 }
 
-pub fn serve(root: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    let path = root.join(DIRECTORY);
-    let mut model = None;
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if (&mut input)
-            .take(4 * 1024 * 1024)
-            .read_until(b'\n', &mut line)?
-            == 0
-        {
-            return Ok(());
+// The service can inspect a load failure without waiting for hashing or Core ML.
+// A replacement is published by renaming a new directory with its own inode.
+#[derive(Default)]
+pub struct Installation {
+    rejected: AtomicU64,
+}
+
+impl Installation {
+    fn generation(&self, path: &Path) -> Option<u64> {
+        let info = path.symlink_metadata().ok()?;
+        (info.is_dir() && info.ino() != self.rejected.load(Ordering::Relaxed)).then_some(info.ino())
+    }
+
+    pub fn ready(&self, root: &Path) -> bool {
+        let path = root.join(DIRECTORY);
+        self.generation(&path).is_some() && check_sizes(&path, FILES).is_ok()
+    }
+
+    pub fn serve(
+        &self,
+        root: &Path,
+        mut input: impl BufRead,
+        mut output: impl Write,
+    ) -> io::Result<()> {
+        let path = root.join(DIRECTORY);
+        let mut model = None;
+        let mut loaded = None;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if (&mut input)
+                .take(4 * 1024 * 1024)
+                .read_until(b'\n', &mut line)?
+                == 0
+            {
+                return Ok(());
+            }
+            if line.last() != Some(&b'\n') {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if line == b"null\n" {
+                model = None;
+                loaded = None;
+                continue;
+            }
+            let question: Question = serde_json::from_slice(&line)?;
+            #[cfg(feature = "proof")]
+            let started = std::time::Instant::now();
+            let generation = self.generation(&path);
+            if generation != loaded {
+                loaded = generation;
+                model = generation.and_then(|id| {
+                    let result = Model::load(&path);
+                    if result.is_none() {
+                        self.rejected.store(id, Ordering::Relaxed);
+                    }
+                    result
+                });
+            }
+            let answer = model.as_ref().and_then(|model| model.answer(&question));
+            #[cfg(feature = "proof")]
+            println!(
+                "Core ML score={} took {:?}",
+                question.score,
+                started.elapsed()
+            );
+            writeln!(
+                output,
+                "{}",
+                serde_json::json!({"id":question.id,"value":answer})
+            )?;
+            output.flush()?;
         }
-        if line.last() != Some(&b'\n') {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        if line == b"null\n" {
-            model = None;
-            continue;
-        }
-        let question: Question = serde_json::from_slice(&line)?;
-        #[cfg(feature = "proof")]
-        let started = std::time::Instant::now();
-        if !path.is_dir() {
-            model = None;
-        } else if model.is_none() {
-            model = Model::load(&path);
-        }
-        let answer = model.as_ref().and_then(|model| model.answer(&question));
-        #[cfg(feature = "proof")]
-        println!(
-            "Core ML score={} took {:?}",
-            question.score,
-            started.elapsed()
-        );
-        writeln!(
-            output,
-            "{}",
-            serde_json::json!({"id":question.id,"value":answer})
-        )?;
-        output.flush()?;
     }
 }
 
@@ -271,9 +317,26 @@ pub fn remove(root: &Path) -> io::Result<()> {
     fs::remove_dir_all(root.join(DIRECTORY))
 }
 
+#[cfg(test)]
+pub fn invalid_bundle(path: &Path) {
+    // Sparse files pass the quick size check but fail the first digest.
+    for &(name, size, _) in FILES {
+        let file = path.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        File::create_new(file)
+            .unwrap()
+            .set_len(size as u64)
+            .unwrap();
+    }
+}
+
 #[test]
 fn accepts_only_a_complete_verified_download() {
-    use std::{net::TcpListener, thread, time::Duration};
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir(&root).unwrap();
     let files = &[(
@@ -283,6 +346,37 @@ fn accepts_only_a_complete_verified_download() {
     )];
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let source = format!("http://{}", listener.local_addr().unwrap());
+    // Both destinations stay on loopback even if the delegate regresses.
+    for scheme in ["http", "https"] {
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let location = format!("{scheme}://{}/next", target.local_addr().unwrap());
+        let download = Download {
+            progress: Mutex::new(Some(0)),
+        };
+        thread::scope(|scope| {
+            let task = scope.spawn(|| download.fetch(&root, &source, files));
+            let (mut client, _) = listener.accept().unwrap();
+            for line in io::BufReader::new(&client).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(client, "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n").unwrap();
+            drop(client);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !task.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            *download.progress.lock().unwrap() = None;
+            assert!(task.join().unwrap().is_err());
+            assert_eq!(
+                target.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            assert!(!root.join(DIRECTORY).exists());
+        });
+    }
     for (payload, cancel) in [("ab", false), ("ayz", false), ("abc", true), ("abc", false)] {
         let download = Download {
             progress: Mutex::new(Some(0)),
@@ -307,7 +401,15 @@ fn accepts_only_a_complete_verified_download() {
             assert!(!root.join(DIRECTORY).exists());
             if cancel {
                 *download.progress.lock().unwrap() = None;
-                thread::sleep(Duration::from_millis(250));
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !task.is_finished() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                // A short body alone would also fail verification. Cancellation
+                // must finish while the server is still holding the response open.
+                let interrupted = task.is_finished();
+                let _ = client.write_all(&payload.as_bytes()[1..]);
+                assert!(interrupted);
             } else {
                 client.write_all(&payload.as_bytes()[1..]).unwrap();
             }

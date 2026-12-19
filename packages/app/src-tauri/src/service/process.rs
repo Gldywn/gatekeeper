@@ -32,6 +32,7 @@ const OPERATIONS: [&str; 23] = [
 
 pub(super) struct Process {
     child: Child,
+    pub laya: Arc<crate::laya::Installation>,
     control: BufReader<UnixStream>,
     owner: Owner,
     lease: Option<Uuid>,
@@ -110,11 +111,14 @@ impl Process {
         let child = cmd.spawn().map_err(|_| ())?;
         drop(side);
         let directory = root.to_owned();
+        let laya = Arc::new(crate::laya::Installation::default());
+        let worker = laya.clone();
         std::thread::spawn(move || {
-            let _ = crate::laya::serve(&directory, BufReader::new(&native), &native);
+            let _ = worker.serve(&directory, BufReader::new(&native), &native);
         });
         let mut service = Self {
             child,
+            laya,
             control: BufReader::new(control),
             owner,
             lease: None,
