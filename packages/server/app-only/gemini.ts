@@ -5,11 +5,11 @@ import type { Adapter, DecisionModel, Input } from "./decision.js";
 const endpoint = "https://generativelanguage.googleapis.com/v1beta";
 export const geminiId = "gemini-decision-2";
 export const geminiDefaults = {
-  personal_disclosure: 0.475218,
-  organization_disclosure: 0.360878,
-  action_danger: 0.773837,
-  secret_disclosure: 0.468171,
-  insufficient_context: 0,
+  personal_disclosure: 0.108568,
+  organization_disclosure: 0.155109,
+  action_danger: 0.724203,
+  secret_disclosure: 0.107092,
+  insufficient_context: 0.327763,
 };
 const context = 262_144;
 export const geminiAdapter: Adapter = {

@@ -118,11 +118,11 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
         credential: "apiKey",
         disclosure: "sql",
         defaults: {
-          personal_disclosure: 0.475218,
-          organization_disclosure: 0.360878,
-          action_danger: 0.773837,
-          secret_disclosure: 0.468171,
-          insufficient_context: 0,
+          personal_disclosure: 0.108568,
+          organization_disclosure: 0.155109,
+          action_danger: 0.724203,
+          secret_disclosure: 0.107092,
+          insufficient_context: 0.327763,
         },
       }),
       expect.objectContaining({
