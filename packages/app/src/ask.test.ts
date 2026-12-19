@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Proposal } from "../../server/app-only/marks";
-import { missing, permissionPrompt, switchSchemaAccess } from "./ask";
+import { firstConnection, missing, permissionPrompt, switchSchemaAccess } from "./ask";
 import { batch } from "./permissions";
 import type { Directory, Profile } from "./profile";
 import { setupIntro } from "./setup";
@@ -19,6 +19,21 @@ const directory = (profiles: Profile[], profileId: string | null): Directory => 
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("shows the permissions step only after the very first connection is created", () => {
+  const created = directory([profile("a")], "a");
+  expect(firstConnection(0, false, created)).toBe(true);
+  // Editing, then removing, the only connection.
+  expect(firstConnection(0, true, created)).toBe(false);
+  expect(firstConnection(1, true, directory([], null))).toBe(false);
+  // A cancelled form closes without a directory.
+  expect(firstConnection(0, false, undefined)).toBe(false);
+  // A later addition.
+  expect(firstConnection(1, false, directory([profile("b"), profile("a")], "a"))).toBe(false);
+  // A reply that does not name the saved connection.
+  expect(firstConnection(0, false, directory([profile("a")], null))).toBe(false);
+  expect(firstConnection(0, false, directory([], "a"))).toBe(false);
+});
 
 it("asks for an agent and Schema access only when this connection lacks them", () => {
   const grant = (profileId: string, destinationRevision = "r1") => ({

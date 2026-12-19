@@ -214,6 +214,7 @@ export function permissionSettings(
   // Without returnTo, current only preselects the connection in Ask your agent.
   current?: Profile,
   returnTo?: Action,
+  returnLabel = "Settings",
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
@@ -442,7 +443,7 @@ export function permissionSettings(
     });
   }
   function open(profile: Profile, back: Action) {
-    const top = heading(identity(profile), back === returnTo ? "Settings" : "Permissions");
+    const top = heading(identity(profile), back === returnTo ? returnLabel : "Permissions");
     sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {

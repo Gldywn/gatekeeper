@@ -13,6 +13,7 @@ import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
+import { firstConnection, firstStep } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
 import { models } from "./models";
@@ -24,7 +25,7 @@ import { revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
-import { setup } from "./setup";
+import { connectAgent, setup } from "./setup";
 
 declare global {
   interface Window {
@@ -176,12 +177,30 @@ function mount(version: string, profiles: Profile[]) {
     active?.destroy();
     active = undefined;
     title.querySelector("button")?.remove();
+    const before = profiles.length;
     editProfile(main, profile, (saved?: Directory) => {
       if (saved) {
         profiles = labeled(saved.profiles);
         selected = saved.profileId ?? selected;
       }
+      const created = profiles.find((p) => p.profileId === saved?.profileId);
+      if (created && firstConnection(before, !!profile, saved)) return welcome(created);
       showQueue(!saved);
+    });
+  }
+  function welcome(profile: Profile) {
+    const keep = () => showQueue();
+    const back = () => {
+      welcome(profile);
+      main.querySelector<HTMLElement>(".manual")?.focus();
+    };
+    // Only the table list opens from here, so the Settings tabs it never shows get no route.
+    const none = () => {};
+    firstStep(main, profile, {
+      keep,
+      edit: () =>
+        permissionSettings(main, profiles, none, none, none, keep, profile, back, "Permissions"),
+      connect: connectAgent(main),
     });
   }
   function showConnection(focus = false) {

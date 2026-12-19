@@ -60,7 +60,8 @@
   width: 21px;
   height: 21px;
 }
-.ask-row .stack {
+.ask-row .stack,
+.first-step .manual .stack {
   flex: 1;
 }
 .ask-row .stack {
@@ -89,12 +90,36 @@
   color: var(--honey);
 }
 
+.first-step .safe {
+  text-align: center;
+  padding: 2px 0 14px;
+  background: radial-gradient(ellipse 42% 52% at 50% 25%, #ffb32f0b, transparent);
+}
+.seal {
+  width: 300px;
+  max-width: 100%;
+  display: block;
+  margin: auto;
+  filter: drop-shadow(0 3px 4px #0004);
+}
 .ask-head h1 {
   font: 620 20px / 1.26 var(--font-ui);
   letter-spacing: -0.035em;
   margin: 0;
   color: var(--ink);
 }
+.first-step .safe h1 {
+  font: 620 22px / 1.26 var(--font-ui);
+  letter-spacing: -0.035em;
+  margin: 0;
+  color: var(--ink);
+}
+.first-step .safe p {
+  font: 440 13px / 1.46 var(--font-ui);
+  color: #c3c4ce;
+  margin: 5px 0 0;
+}
+.sheet.flow .btn.keep,
 .sheet.flow .copy-prompt {
   width: auto;
   min-width: 118px;
@@ -102,6 +127,18 @@
   margin: 0;
   padding: 0 15px;
   flex: none;
+}
+.sheet.flow .safe .keep {
+  margin-top: 17px;
+  min-width: 164px;
+  height: 35px;
+}
+.first-step .bunch + .bunch {
+  margin-top: 12px;
+}
+.flow.first-step .panel-head:has(small .destination) {
+  height: 78px;
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
 }
 
 dialog.sheet.ask-window {
@@ -345,6 +382,35 @@ dialog.ask-window:not([open]) {
 }
 
 @media (max-width: 600px) {
+  .flow.first-step .panel-head:has(small .destination) {
+    height: 70px;
+    gap: 8px;
+    grid-template-columns: 26px minmax(0, 1fr) auto auto;
+  }
+  .first-step .panel-head .panel-title {
+    font-size: 18px;
+  }
+  .flow.first-step .panel-head:has(small .destination) .toolmark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+  .flow.first-step .panel-head:has(small .destination) .toolmark svg {
+    width: 16px;
+    height: 16px;
+  }
+  .first-step .panel-head:has(small .destination) .relief {
+    opacity: 0.55;
+    transform: translate(-108px, -8px);
+  }
+  .first-step .bunch .manual {
+    padding: 12px;
+    gap: 10px;
+  }
+  .first-step .manual .stack small {
+    font-size: 12px;
+    text-wrap: pretty;
+  }
   dialog.sheet.ask-window {
     --pad: 18px;
     width: calc(100% - 40px);
