@@ -51,6 +51,44 @@ on the signed app. It verifies every signature and entitlement, then starts the
 hardened service to load SQLite and the PostgreSQL grammar together. Stop the
 release on any failure.
 
+### Kev helper
+
+The same script signs the Kev helper, `GatekeeperKev.app`, built separately (see
+[DEVELOPMENT.md](DEVELOPMENT.md#kev-helper)). It signs exactly the Mach-O files that
+`packages/app/kev/helper.json` lists under `code`, libraries first, each with an identifier
+derived from its path, then the bundle, which signs the launcher. A Developer ID build hardens
+every executable and adds three things nothing else in the bundle gets:
+
+- The App Sandbox on the launcher, from `packages/app/kev/helper.entitlements`, with no network,
+  JIT, unsigned memory or library validation exception.
+- One application group for model files, named after the app that starts the helper and
+  prefixed with the team of the signing identity, so no Team ID is stored in the repository.
+- A parent launch constraint on every executable: macOS starts it only from code signed as
+  that app, with a Developer ID of the same team, so no other program can start a copied launcher
+  with another script under this signature (a child of the app itself still can, see SECURITY.md).
+
+The app is the helper's bundle identifier without `.kev`. The release copy,
+`dev.trygatekeeper.desktop.kev`, trusts only `dev.trygatekeeper.desktop` and uses the group
+`<team>.dev.trygatekeeper.desktop.models`. A proof copy for the signed proof app is meant to be
+the same unsigned build with `dev.trygatekeeper.proof.kev` in its `Info.plist`, so that it
+trusts only `dev.trygatekeeper.proof` and has its own group and container, its unsigned
+files differing from the release copy's in `Info.plist` alone. The build does not produce
+that copy yet.
+
+An ad hoc helper gets none of these: a sandboxed ad hoc run would create the helper's container
+for a signature no release carries, and library validation stops hardened ad hoc code.
+
+After signing, `kev:archive` runs `sign.sh --verify`, then rewrites the inventory for the
+signed bundle and writes the ZIP in that order. `kev:check --signed` proves the boundary on
+this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
+publishing its ZIP: it verifies that bundle the same way before pinning it.
+
+The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
+packages that load them. `syspolicy_check notary-submission` warns once for each of them that
+Resources contains Mach-O files, and exits with a failure status, with no error-level item. The
+first notarization of the helper decides: if the notary service refuses the bundle, the whole
+Python tree moves into a framework bundle under `Contents/Frameworks`.
+
 ## The pipeline
 
 ```

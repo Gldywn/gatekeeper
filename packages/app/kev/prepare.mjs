@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { crates } from "./crates.mjs";
 import { INPUTS, inputs, matches } from "./inputs.mjs";
 
 const HOSTS = new Set([
@@ -11,7 +12,11 @@ const HOSTS = new Set([
   "release-assets.githubusercontent.com",
   "api.github.com",
   "files.pythonhosted.org",
+  "static.crates.io",
 ]);
+
+// A crate archive's size is not in the SBOM: its digest pins it, this only bounds the transfer.
+const CRATE_LIMIT = 64 * 1024 * 1024;
 
 function allowed(url) {
   const u = new URL(url);
@@ -53,11 +58,12 @@ async function fetchInput(input, path) {
   try {
     for await (const chunk of response.body) {
       size += chunk.length;
-      if (size > input.size) throw Error(`${input.file} is longer than pinned`);
+      if (size > (input.size ?? CRATE_LIMIT)) throw Error(`${input.file} is longer than pinned`);
       hash.update(chunk);
       writeSync(fd, chunk);
     }
-    if (size !== input.size) throw Error(`${input.file} is ${size} bytes, pinned ${input.size}`);
+    if (input.size != null && size !== input.size)
+      throw Error(`${input.file} is ${size} bytes, pinned ${input.size}`);
     if (hash.digest("hex") !== input.sha256) throw Error(`${input.file} does not match its digest`);
   } catch (error) {
     rmSync(part, { force: true });
@@ -68,16 +74,24 @@ async function fetchInput(input, path) {
   renameSync(part, path);
 }
 
+async function ensure(input) {
+  const path = join(INPUTS, input.file);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  if (await matches(path, input)) return 0;
+  rmSync(path, { force: true });
+  await fetchInput(input, path);
+  console.log(`verified ${input.file}`);
+  return 1;
+}
+
 process.umask(0o077);
 const list = inputs();
 let fetched = 0;
-for (const input of list) {
-  const path = join(INPUTS, input.file);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  if (await matches(path, input)) continue;
-  rmSync(path, { force: true });
-  await fetchInput(input, path);
-  fetched++;
-  console.log(`verified ${input.file}`);
-}
-console.log(`${list.length} inputs verified, ${fetched} fetched, in ${INPUTS}`);
+for (const input of list) fetched += await ensure(input);
+// The verified wheels' SBOMs name the crate archives and pin their digests.
+const wheels = list.filter((i) => i.file.startsWith("wheels/")).map((i) => join(INPUTS, i.file));
+const archives = crates(wheels);
+for (const input of archives) fetched += await ensure(input);
+console.log(
+  `${list.length} inputs and ${archives.length} crate archives verified, ${fetched} fetched, in ${INPUTS}`,
+);

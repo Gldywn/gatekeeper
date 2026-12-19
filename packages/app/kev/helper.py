@@ -2,13 +2,17 @@
 
 This version only proves the bundle: it imports Kev's scoring modules and their native
 dependencies, runs one synthetic calculation on the Metal GPU, checks that every module and
-library it loaded comes from the bundle or the system, and prints one JSON line.
+library it loaded comes from the bundle or the system, reports what the app sandbox allows
+when the app passes its private socket, and prints one JSON line.
 """
 
 import ctypes
+import errno
 import json
 import os
+import socket
 import sys
+import tempfile
 
 # For each module, the modules whose code was running when it was first imported, innermost
 # first, so the report can say which import pulled in a module from outside the bundle.
@@ -36,7 +40,69 @@ class Recorder:
 sys.meta_path.insert(0, Recorder)
 
 
-def main():
+def outcome(action):
+    """What an attempt gave: its result, or the name of the error that refused it."""
+    try:
+        return action()
+    except OSError as error:
+        return errno.errorcode.get(error.errno, type(error).__name__)
+
+
+def private_channel():
+    """The socket the app passes on fd 3, claimed before any library can open a file there."""
+    try:
+        return socket.socket(fileno=3)
+    except OSError:
+        return None
+
+
+def sandbox_probe(channel):
+    """Report what the app sandbox lets this process do. The host names a file in the model
+    group, a file of its own and a loopback port it listens on, and gets its nonce back."""
+    if channel is None:
+        return None
+    with channel, channel.makefile("rwb") as stream:
+        request = json.loads(stream.readline())
+
+        def read(path):
+            with open(path, "rb") as f:
+                return f.read()
+
+        def connect():
+            with socket.create_connection(("127.0.0.1", request["port"]), timeout=5):
+                return "allowed"
+
+        def send():
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"kev", ("127.0.0.1", request["port"]))
+                return "allowed"
+
+        def listen():
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                s.listen()
+                return "allowed"
+
+        def temporary():
+            with tempfile.NamedTemporaryFile() as f:
+                return os.path.dirname(f.name)
+
+        result = {
+            "sandboxed": ctypes.CDLL(None).sandbox_check(os.getpid(), None, 0) == 1,
+            "group": outcome(lambda: read(request["group"]) == request["nonce"].encode()),
+            "host_file": outcome(lambda: read(request["private"]) and "allowed"),
+            "connect": outcome(connect),
+            "send": outcome(send),
+            "listen": outcome(listen),
+            "tmpdir": os.environ["TMPDIR"],
+            "temporary": outcome(temporary),
+        }
+        stream.write(json.dumps({"nonce": request["nonce"]}).encode() + b"\n")
+        stream.flush()
+    return result
+
+
+def main(channel):
     contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable))) + os.sep
 
     import numpy as np
@@ -122,10 +188,11 @@ def main():
         "foreign_paths": foreign_paths,
         "modules": len(sys.modules),
         "images": len(images),
+        "sandbox": sandbox_probe(channel),
     }
     print(json.dumps(report, sort_keys=True))
     if not report["ok"]:
         raise SystemExit(1)
 
 
-main()
+main(private_channel())

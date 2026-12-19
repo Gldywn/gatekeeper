@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createReadStream, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
 
 export const KEV = import.meta.dirname;
 export const ROOT = resolve(KEV, "../../..");
@@ -13,10 +13,16 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
   const list = [
     { file: base(manifest.python.url), ...manifest.python },
     { file: base(manifest.python.notices.url), ...manifest.python.notices },
+    ...manifest.python.sources.files.map((f) => ({ file: `cpython/${f.path}`, ...f })),
+    ...manifest.spdx.files.map((f) => ({ file: `spdx/${f.path}`, ...f })),
     { file: base(manifest.uv.url), ...manifest.uv },
     ...manifest.kev.files.map((f) => ({ file: `kev/${f.path}`, ...f })),
     ...manifest.wheels.map((w) => ({ file: `wheels/${base(w.url)}`, ...w })),
     ...manifest.licenses.map((l) => ({ file: `licenses/${l.distribution}/LICENSE`, ...l })),
+    ...manifest.crateLicenses.map((l) => ({
+      file: `licenses/crates/${l.crate}-${l.version}/${l.path.split("/").pop()}`,
+      ...l,
+    })),
   ];
   for (const i of list) {
     if (!/^[0-9a-f]{64}$/.test(i.sha256) || !Number.isSafeInteger(i.size) || i.size < 0)
@@ -27,6 +33,31 @@ export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json
   }
   if (new Set(list.map((i) => i.file)).size !== list.length) throw Error("duplicate input path");
   return list;
+}
+
+export function walk(dir, visit, base = dir) {
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    const stat = lstatSync(path);
+    visit(path, relative(base, path), stat);
+    if (stat.isDirectory()) walk(path, visit, base);
+  }
+}
+
+// A bundle's regular files in the order and shape the app's installer pins: path from the
+// bundle's parent, size and digest.
+export function bundleFiles(app) {
+  const files = [];
+  walk(app, (path, rel, stat) => {
+    if (!stat.isFile()) return;
+    const bytes = readFileSync(path);
+    files.push({
+      path: `${basename(app)}/${rel.split(sep).join("/")}`,
+      size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+  });
+  return files;
 }
 
 export async function digest(path) {
@@ -42,7 +73,7 @@ export async function digest(path) {
 export async function matches(path, input) {
   try {
     const { size, sha256 } = await digest(path);
-    return size === input.size && sha256 === input.sha256;
+    return (input.size == null || size === input.size) && sha256 === input.sha256;
   } catch (error) {
     if (error.code === "ENOENT") return false;
     throw error;
