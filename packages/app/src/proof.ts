@@ -10,9 +10,10 @@ function defaultHeight() {
   return innerHeight === 800 || innerHeight === 801;
 }
 
+const tick = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+
 export async function captureLoader(region = document.body) {
   if (innerWidth !== 1200 || !defaultHeight()) return;
-  const tick = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
   while (!region.querySelector(".loading-cover")) await tick();
   const cover = region.querySelector<HTMLElement>(".loading-cover")!;
   const launch = region === document.body;
@@ -565,13 +566,18 @@ async function proveRead(mode: unknown) {
     (await wait("[data-result-zoom]")).click();
     (await wait("dialog[open] [data-result-grid] .open-row")).click();
     (await wait('.tabulator-col[tabulator-field="c0"]')).click();
-    const values = await wait(".row-values");
+    // Let Tabulator render the sorted split view before Escape resizes it again.
+    await tick();
+    await tick();
+    const values = await wait(".row-values:focus");
     if (
       values.querySelector("dd")?.textContent !== "1" ||
       document.querySelectorAll(".row-step button:disabled").length !== 2
     )
       throw Error("result row");
-    values.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    values.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
     await wait("dialog[open] .open-row:focus");
     (await wait("[data-results-close]")).click();
     check = "next";
