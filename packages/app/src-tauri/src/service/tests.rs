@@ -236,6 +236,24 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
 }
 
 #[test]
+#[ignore = "uses Unix sockets"]
+fn waits_for_a_reference_written_after_accept() {
+    let path = std::env::temp_dir().join(format!("{}.sock", Uuid::new_v4().simple()));
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut relay = UnixStream::connect(&path).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        writeln!(relay, "reference").unwrap();
+        relay
+    });
+    assert_eq!(read_reference(&stream), Ok("reference".to_owned()));
+    drop(late.join());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn relay_setup_and_relaunch() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
