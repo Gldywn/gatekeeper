@@ -487,8 +487,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             .map_err(|_| ())
         };
         if client == "metadata" {
-            let request =
-                json!({"name":"get_targeted_connection_info","arguments":{"target":"Billing"}});
+            let request = json!({"name":"get_connection_info","arguments":{"target":"Billing"}});
             let start = std::time::Instant::now();
             if !call(8, request.clone())?.is_null()
                 || start.elapsed() < Duration::from_millis(24900)
@@ -507,7 +506,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         if client == "targets" {
             let info = call(
                 20,
-                json!({"name":"get_targeted_connection_info","arguments":{"target":"Warehouse"}}),
+                json!({"name":"get_connection_info","arguments":{"target":"Warehouse"}}),
             )?;
             if info["databaseName"] != "gatekeeper_warehouse"
                 || info["schema"] != "public"
@@ -517,10 +516,10 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             {
                 return Err(());
             }
-            println!("verified first contact through targeted connection info");
+            println!("verified first contact through connection info");
             let schema = call(
                 21,
-                json!({"name":"get_targeted_schema","arguments":{"target":"Billing","schema":"public"}}),
+                json!({"name":"get_schema","arguments":{"target":"Billing","schema":"public"}}),
             )?;
             if schema["databaseName"] != "gatekeeper_test"
                 || schema["tables"][0]["name"] != "invoices"
@@ -540,7 +539,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             ] {
                 let ticket = call(
                     id,
-                    json!({"name":"submit_targeted_query","arguments":{"target":target,"sql":sql,"intent":"Test the connection"}}),
+                    json!({"name":"submit_query","arguments":{"target":target,"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 if !ticket["requestId"].is_string() {
                     return Err(());
@@ -580,7 +579,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             ] {
                 let ticket = call(
                     id,
-                    json!({"name":"submit_targeted_query","arguments":{
+                    json!({"name":"submit_query","arguments":{
                     "target":"Billing","sql":sql,"intent":"Test the connection"}}),
                 )?;
                 if ticket["requestId"].as_str().is_none() {
@@ -692,7 +691,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 call(
                     id,
                     "tools/call",
-                    json!({"name":"submit_targeted_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":sql,"intent":"Test the connection"}}),
+                    json!({"name":"submit_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 std::thread::sleep(Duration::from_millis(10));
             }

@@ -115,7 +115,7 @@ const proposal = {
   intent: "Check invoices",
   idempotency_key: "same",
 };
-const propose = "submit_targeted_query";
+const propose = "submit_query";
 const read = "get_query_result";
 const poll = "poll_results";
 const cancel = "cancel_query";
@@ -128,32 +128,34 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 const appSkill = fs.readFileSync(new URL("./AGENT.md", import.meta.url), "utf8");
-const route = (names: string[]) => {
-  const targeted = ["submit_targeted_query", "get_targeted_connection_info", "get_targeted_schema"];
-  if (targeted.every((name) => names.includes(name))) return appSkill;
-  if (targeted.some((name) => names.includes(name)) || !names.includes("submit_query")) return null;
+// Both routes name their tools alike. Only the app's submit_query requires a target.
+const route = (tools: { name: string; inputSchema: { required?: string[] } }[]) => {
+  const submit = tools.find((tool) => tool.name === "submit_query");
+  if (!submit) return null;
+  if (submit.inputSchema.required?.includes("target")) return appSkill;
   return fs.readFileSync(new URL("../../../skills/gatekeeper/SKILL.md", import.meta.url), "utf8");
 };
-it("keeps the staged app instructions separate and stops on incomplete tool sets", () => {
-  expect(route(["submit_query"])).toContain("get_connection_info");
-  expect(route(["submit_query", "get_targeted_schema"])).toBeNull();
+it("keeps the staged app instructions separate from the plugin route", () => {
+  const submit = (required: string[]) => [{ name: "submit_query", inputSchema: { required } }];
+  expect(route(submit(["sql"]))).toContain("Beekeeper");
+  expect(route(submit(["target", "sql"]))).toBe(appSkill);
   expect(route([])).toBeNull();
   expect(appSkill).toContain("Never switch tools, servers or targets");
   expect(appSkill).toContain("never resubmit");
-  expect(appSkill).not.toMatch(/Beekeeper|plugin|pairing|\bget_schema\b|\bsubmit_query\b/);
+  expect(appSkill).not.toMatch(/Beekeeper|plugin|pairing|run_query|_targeted_/);
 });
 async function checkTools(client: Client) {
   const { tools } = await client.listTools();
-  expect(route(tools.map((t) => t.name))).toBe(appSkill);
+  expect(route(tools)).toBe(appSkill);
   expect(tools.map((tool) => tool.name)).toEqual([
     label.name,
     propose,
     poll,
     read,
     cancel,
-    "propose_targeted_permissions",
-    "get_targeted_connection_info",
-    "get_targeted_schema",
+    "propose_permissions",
+    "get_connection_info",
+    "get_schema",
   ]);
   for (const tool of tools.slice(-2)) {
     expect(tool.inputSchema.required).toEqual(["target"]);
@@ -161,9 +163,12 @@ async function checkTools(client: Client) {
   }
   expect(JSON.stringify(tools)).not.toMatch(/Beekeeper|plugin/i);
   expect(tools[1].inputSchema.required).toEqual(["target", "sql"]);
+  // The plugin route's skill sends no target. Validation refuses it before the queue.
+  const legacy = await client.callTool({ name: propose, arguments: { sql: "SELECT 1" } });
+  expect(legacy.isError).toBe(true);
+  expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining('"target"') }]);
   const admin = supported(true);
-  const untargeted = ["submit_query", "run_query", "get_connection_info", "get_schema"];
-  for (const name of [...admin, ...untargeted]) {
+  for (const name of [...admin, "run_query"]) {
     const result = await client.callTool({ name, arguments: {} });
     expect(result.isError).toBe(true);
     expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("not found") }]);
@@ -216,12 +221,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("only scans the catalog for a schema caller and queues late arrivals", async () => {
     const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }]);
     const { client } = await connect(app, app.accesses.register("relay").secret);
-    const info = call(client, "get_targeted_connection_info", { target: billing.name });
+    const info = call(client, "get_connection_info", { target: billing.name });
     await vi.waitFor(async () => expect(await app.grants()).toHaveLength(1));
     await app.answer("allow");
     expect(await app.send({ command: "collect", checking: [billing.profileId] })).toEqual({});
     const { structure, ...first } = await app.send({ command: "collect" });
-    const schema = call(client, "get_targeted_schema", { target: billing.name });
+    const schema = call(client, "get_schema", { target: billing.name });
     await vi.waitFor(() =>
       expect(app.ctx.db.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(2),
     );
@@ -246,8 +251,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { secret } = app.accesses.register("relay");
     const a = await connect(app, secret),
       b = await connect(app, secret);
-    const info = call(a.client, "get_targeted_connection_info", { target: "Billing" });
-    const schema = call(b.client, "get_targeted_schema", {
+    const info = call(a.client, "get_connection_info", { target: "Billing" });
+    const schema = call(b.client, "get_schema", {
       target: "Billing",
       tables: ["invoices"],
     });
@@ -309,7 +314,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const app = await start(root(), undefined, [profile]);
       const { client } = await connect(app, app.accesses.register("relay").secret);
       const answer = client.callTool({
-        name: "get_targeted_schema",
+        name: "get_schema",
         arguments: { target: billing.name },
       });
       await vi.waitFor(async () => expect(await app.grants()).toHaveLength(1));
@@ -623,7 +628,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const invoke = (input: object) => app.send({ command: "permissions", input });
     const list = () => invoke({ kind: "pending" });
     const get = () => invoke({ kind: "get", ...target });
-    const name = "propose_targeted_permissions";
+    const name = "propose_permissions";
     const table = { schema: "public", table: "contacts", property: "always_ask", value: true };
     const changes = [table, { ...table, property: "personal_data", column: "email" }];
     const args = { target: billing.name, reason: "<message>", changes };
@@ -698,7 +703,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       changes: [first, second],
     };
     const list = () => app.send({ command: "permissions", input: { kind: "pending" } });
-    for (let i = 0; i < 2; i++) await call(app.client, "propose_targeted_permissions", request);
+    for (let i = 0; i < 2; i++) await call(app.client, "propose_permissions", request);
     const rows = await list();
     expect(rows).toHaveLength(1);
     const save = (revision: string | null, value: boolean) =>
@@ -714,7 +719,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       });
     const updated = await save(null, true);
     await save(updated.revision, false);
-    await call(app.client, "propose_targeted_permissions", request);
+    await call(app.client, "propose_permissions", request);
     expect(await list()).toMatchObject([{ id: rows[0].id, changes: [second] }]);
     await app.send({
       command: "permissions",
@@ -748,7 +753,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await labeled();
     await call(app.client, propose, proposal);
     await app.answer("allow");
-    const name = "propose_targeted_permissions";
+    const name = "propose_permissions";
     const args = (table: string, value: boolean) => ({
       target: billing.name,
       reason: "Require individual approval.",
@@ -1195,7 +1200,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("allow");
     const second = await call(client, propose, { ...proposal, idempotency_key: "second" });
     const info = client.callTool({
-      name: "get_targeted_connection_info",
+      name: "get_connection_info",
       arguments: { target: billing.name },
     });
     await vi.waitFor(async () => expect((await send(opening)).metadata).toBe(true));

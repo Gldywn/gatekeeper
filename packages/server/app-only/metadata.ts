@@ -148,13 +148,8 @@ export function complete(ctx: StoreContext, input: z.infer<typeof collected>) {
       else if (snap && row.schema_access) {
         const payload = schemaPayload(snap, conn, ctx.now(), JSON.parse(row.filter)) as {
           available: boolean;
-          hint?: string;
         };
-        if (payload.available) {
-          if (payload.hint)
-            payload.hint = payload.hint.replaceAll("get_schema", "get_targeted_schema");
-          answer = payload;
-        }
+        if (payload.available) answer = payload;
       }
     }
     write.run(JSON.stringify(answer), row.id);

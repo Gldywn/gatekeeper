@@ -83,8 +83,8 @@ fn tool(child: &mut Child, id: u32, name: &str, arguments: Value) -> Result<Valu
 
 fn submit(child: &mut Child, id: u32, target: &str, sql: &str) -> Result<String, ()> {
     let args = json!({"target":target,"sql":sql,"intent":"Test the connection","idempotency_key":format!("ticket-{id}")});
-    let first = tool(child, id, "submit_targeted_query", args.clone())?;
-    let again = tool(child, id + 1, "submit_targeted_query", args)?;
+    let first = tool(child, id, "submit_query", args.clone())?;
+    let again = tool(child, id + 1, "submit_query", args)?;
     check(first["requestId"] == again["requestId"])?;
     Ok(first["requestId"].as_str().ok_or(())?.to_string())
 }
