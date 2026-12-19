@@ -19,10 +19,12 @@ export function mountResultGrid(
   // The result bar: Tabulator's pager mounts in `pager`, the position is written to `count`.
   bar?: { pager: HTMLElement; count: HTMLElement; separator?: string },
   labels?: string[],
+  rowHeader?: ColumnDefinition,
 ): TabulatorFull {
   const names = resultColumns(result);
   const table = new TabulatorFull(host, {
     data: result.rows,
+    ...(rowHeader && { rowHeader }),
     columns: names.map((name, i) => columnDef(name, result.rows, labels?.[i])),
     // fitColumns fills the overlay width so there's no dead gutter; many columns keep
     // their minWidth and scroll horizontally rather than squashing unreadably.

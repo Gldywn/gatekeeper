@@ -6,6 +6,13 @@ declare module "tabulator-tables" {
     getValue(): unknown;
     getField(): string;
     getElement(): HTMLElement;
+    getRow(): RowComponent;
+  }
+
+  export interface RowComponent {
+    getElement(): HTMLElement;
+    getData(): Record<string, unknown>;
+    scrollTo(position: "nearest", ifVisible: boolean): Promise<void>;
   }
 
   export type Formatter = (
@@ -34,6 +41,8 @@ declare module "tabulator-tables" {
     sorter?: string;
     headerSort?: boolean;
     resizable?: boolean;
+    frozen?: boolean;
+    width?: number;
     minWidth?: number;
     maxWidth?: number;
   }
@@ -41,6 +50,7 @@ declare module "tabulator-tables" {
   export interface Options {
     data?: Record<string, unknown>[];
     columns?: ColumnDefinition[];
+    rowHeader?: ColumnDefinition;
     columnDefaults?: Partial<ColumnDefinition>;
     layout?: "fitData" | "fitColumns" | "fitDataFill" | "fitDataStretch" | "fitDataTable";
     height?: number | string | false;
@@ -62,8 +72,16 @@ declare module "tabulator-tables" {
     destroy(): void;
     getPage(): number | false;
     getPageSize(): number | boolean;
+    setPage(page: number): Promise<void>;
+    getColumns(): { getField(): string | undefined }[];
+    getRows(range: "visible" | "display"): RowComponent[];
     redraw(force?: boolean): void;
-    on(event: "tableBuilt" | "pageLoaded", callback: () => void): void;
+    on(
+      event: "tableBuilt" | "pageLoaded" | "columnMoved" | "renderComplete" | "scrollVertical",
+      callback: () => void,
+    ): void;
+    on(event: "dataSorted", callback: (sorters: unknown, rows: RowComponent[]) => void): void;
+    on(event: "cellDblClick", callback: (event: MouseEvent, cell: CellComponent) => void): void;
   }
 
   export class TabulatorFull extends Tabulator {}

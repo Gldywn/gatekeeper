@@ -1,9 +1,13 @@
-import { checkIcon, xCircleIcon } from "../../plugin/src/icons";
+import "./results.css";
+import type { RowComponent } from "tabulator-tables";
+import { formatCount } from "../../plugin/src/html";
+import { checkIcon, chevronRight, xCircleIcon } from "../../plugin/src/icons";
 import { resultsDialogHtml } from "../../plugin/src/render/detail";
 import { mountResultGrid } from "../../plugin/src/render/grid";
 import { resultCsv, resultMarkdown } from "../../plugin/src/render/resultexport";
 import type { HistItem } from "../../plugin/src/types";
 import { relief } from "./appearance";
+import { rowFields, rowReader, rowTarget } from "./result-row";
 
 export type Result = {
   fields: { name: string; typeOid: number }[];
@@ -38,13 +42,146 @@ export function showGrid(
 ) {
   const wrapper = pane.querySelector<HTMLElement>("#detail-grid")!;
   const find = (s: string) => wrapper.querySelector<HTMLElement>(s)!;
+  let order: RowComponent[] = [];
+  let selected: RowComponent | undefined;
+  let expandedHere = false;
+  const reader = rowReader(
+    data.rows.length,
+    wrapper.parentElement!.querySelector(".dt-quiet"),
+    (step) => {
+      if (selected) navigate(order.indexOf(selected) + step, true);
+    },
+    closeRow,
+  );
   const grid = mountResultGrid(
     find("[data-result-grid]"),
     table,
     Math.max(150, pane.clientHeight - 225),
     { pager: find("[data-grid-pager]"), count: find("[data-grid-count]"), separator: "-" },
     data.fields.map((f) => f.name),
+    {
+      title: "",
+      width: 30,
+      minWidth: 30,
+      frozen: true,
+      headerSort: false,
+      resizable: false,
+      tooltip: false,
+      formatter(cell) {
+        const row = cell.getRow();
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "open-row";
+        button.title = "Open row";
+        button.innerHTML = chevronRight;
+        label(button, row);
+        button.onclick = () => openRow(row);
+        button.onkeydown = (e) => {
+          if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+          e.preventDefault();
+          e.stopPropagation();
+          navigate(order.indexOf(row) + (e.key === "ArrowUp" ? -1 : 1), false);
+        };
+        return button;
+      },
+    },
   );
+  function label(button: HTMLButtonElement, row: RowComponent) {
+    button.setAttribute("aria-label", `Open row ${formatCount(order.indexOf(row) + 1)}`);
+  }
+  function tabStop() {
+    const visible = grid.getRows("visible");
+    const active =
+      visible.find((row) => row.getElement().contains(document.activeElement)) ??
+      (selected && visible.includes(selected) ? selected : visible[0]);
+    for (const button of wrapper.querySelectorAll<HTMLButtonElement>(".open-row"))
+      button.tabIndex = active?.getElement().contains(button) ? 0 : -1;
+  }
+  grid.on("scrollVertical", tabStop);
+  grid.on("renderComplete", () => {
+    for (const row of grid.getRows("display")) {
+      const button = row.getElement().querySelector<HTMLButtonElement>(".open-row");
+      if (button) label(button, row);
+    }
+    tabStop();
+  });
+  grid.on("dataSorted", (_, rows) => {
+    order = rows;
+    const row = selected;
+    if (row)
+      queueMicrotask(() => {
+        if (selected && wrapper.isConnected) navigate(order.indexOf(row), true);
+      });
+  });
+  grid.on("cellDblClick", (_, cell) => {
+    if (cell.getField()) openRow(cell.getRow(), cell.getField());
+  });
+  grid.on("columnMoved", () => {
+    if (selected) render(selected);
+  });
+  grid.on("pageLoaded", () => {
+    if (!selected) return;
+    const page = grid.getRows("display");
+    if (!page.includes(selected)) render(page[0]);
+  });
+  function render(row: RowComponent, target?: string) {
+    selected?.getElement().classList.remove("reading");
+    selected = row;
+    row.getElement().classList.add("reading");
+    const keys = grid.getColumns().flatMap((column) => column.getField() || []);
+    reader.render(order.indexOf(row), rowFields(data.fields, keys, row.getData()), target);
+  }
+  function reveal(row: RowComponent, focus: boolean) {
+    void row.scrollTo("nearest", false);
+    if (focus)
+      row
+        .getElement()
+        .querySelector<HTMLButtonElement>(".open-row")
+        ?.focus({ preventScroll: true });
+    tabStop();
+  }
+  function navigate(index: number, reading: boolean) {
+    const target = rowTarget(order, index, Number(grid.getPageSize()));
+    if (!target) return;
+    if (reading) render(target.row);
+    // Local pagination renders synchronously and emits pageLoaded before returning.
+    if (target.page !== grid.getPage()) void grid.setPage(target.page);
+    reveal(target.row, !reading);
+    if (reading) reader.values.focus({ preventScroll: true });
+  }
+  function openRow(row: RowComponent, field?: string) {
+    closeMenu();
+    if (!selected) {
+      expandedHere = !overlay.open;
+      if (expandedHere) enlarge();
+      wrapper.append(reader.panel);
+      grid.redraw();
+    }
+    render(row, field);
+    reveal(row, false);
+    reader.values.focus({ preventScroll: true });
+  }
+  function removeReader() {
+    selected?.getElement().classList.remove("reading");
+    selected = undefined;
+    reader.panel.remove();
+    reader.values.querySelector("dl")!.replaceChildren();
+  }
+  function closeRow() {
+    const row = selected;
+    if (!row) return;
+    if (expandedHere) close();
+    else {
+      removeReader();
+      grid.redraw();
+    }
+    // Let Tabulator finish its resize pass, which detaches the row from the DOM.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!selected && wrapper.isConnected) reveal(row, true);
+      }),
+    );
+  }
   let trigger: HTMLElement | undefined;
   const closeMenu = () => {
     if (!trigger) return;
@@ -66,6 +203,7 @@ export function showGrid(
   const zoom = find("[data-result-zoom]");
   const close = () => {
     closeMenu();
+    removeReader();
     marker.after(wrapper);
     overlay.close();
     overlay.hidden = true;
@@ -75,9 +213,11 @@ export function showGrid(
   };
   overlay.oncancel = (e) => {
     e.preventDefault();
-    close();
+    if (selected) closeRow();
+    else close();
   };
-  zoom.onclick = () => {
+  zoom.onclick = enlarge;
+  function enlarge() {
     closeMenu();
     const count = pane.closest("#inbox")!.querySelector("#queueCount")!;
     overlay.innerHTML = resultsDialogHtml(item, Number(count.textContent), "postgresql");
@@ -92,7 +232,7 @@ export function showGrid(
     overlay.showModal();
     grid.redraw();
     find(".tabulator-tableholder")?.focus({ preventScroll: true });
-  };
+  }
   wrapper.onkeydown = (e) => {
     if (trigger && e.key === "Escape") {
       e.preventDefault();
