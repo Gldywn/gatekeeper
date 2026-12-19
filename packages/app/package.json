@@ -5,7 +5,9 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "kev:prepare": "node kev/prepare.mjs",
+    "kev:build": "node kev/build.mjs"
   },
   "devDependencies": {
     "@gatekeeper/shared": "workspace:*",
