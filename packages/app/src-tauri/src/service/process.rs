@@ -1,7 +1,8 @@
 use super::*;
+use std::ffi::{CString, OsStr};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::os::unix::process::ExitStatusExt;
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 const OPERATIONS: [&str; 23] = [
@@ -30,6 +31,90 @@ const OPERATIONS: [&str; 23] = [
     "revoke",
 ];
 
+struct Child {
+    pid: i32,
+    status: Option<ExitStatus>,
+}
+
+impl Child {
+    fn spawn(root: &Path, args: &[&OsStr], side: &UnixStream) -> Result<Self, ()> {
+        unsafe extern "C" {
+            fn spawn_service(
+                dir: *const libc::c_char,
+                argv: *const *const libc::c_char,
+                env: *const *const libc::c_char,
+                control: i32,
+            ) -> i32;
+        }
+        if args.is_empty() {
+            return Err(());
+        }
+        let dir = CString::new(root.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
+        let home = CString::new([b"HOME=", dir.as_bytes()].concat()).map_err(|_| ())?;
+        let args = args
+            .iter()
+            .map(|arg| CString::new(arg.as_encoded_bytes()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| ())?;
+        let mut argv: Vec<_> = args.iter().map(|arg| arg.as_ptr()).collect();
+        argv.push(std::ptr::null());
+        // A pre_exec hook forces fork, keeping unrelated listeners alive until exec.
+        let pid = unsafe {
+            spawn_service(
+                dir.as_ptr(),
+                argv.as_ptr(),
+                [home.as_ptr(), std::ptr::null()].as_ptr(),
+                side.as_raw_fd(),
+            )
+        };
+        (pid > 1).then_some(Self { pid, status: None }).ok_or(())
+    }
+
+    fn wait(&mut self, flags: i32) -> Result<Option<ExitStatus>, ()> {
+        // stop can run again on drop. Never wait on or signal a recycled PID.
+        while self.status.is_none() {
+            let mut status = 0;
+            match unsafe { libc::waitpid(self.pid, &mut status, flags) } {
+                0 => break,
+                -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {
+                    continue;
+                }
+                -1 => return Err(()),
+                _ => self.status = Some(ExitStatus::from_raw(status)),
+            }
+        }
+        Ok(self.status)
+    }
+
+    fn kill(&mut self) -> Result<ExitStatus, ()> {
+        if self.wait(libc::WNOHANG)?.is_none() {
+            unsafe { libc::kill(self.pid, libc::SIGKILL) };
+        }
+        self.wait(0)?.ok_or(())
+    }
+}
+
+#[test]
+fn service_inherits_only_the_control_socket() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let (other, side) = UnixStream::pair().unwrap();
+    // F_DUPFD leaves CLOEXEC clear, as during a concurrent socket creation.
+    let fd = unsafe { libc::fcntl(other.as_raw_fd(), libc::F_DUPFD, 64) };
+    assert!(fd >= 64);
+    let _inheritable = unsafe { OwnedFd::from_raw_fd(fd) };
+    let exists = |path: &str| {
+        let args = ["/bin/test", "-e", path].map(OsStr::new);
+        Child::spawn(Path::new("/"), &args, &side)
+            .unwrap()
+            .wait(0)
+            .unwrap()
+            .unwrap()
+            .code()
+    };
+    assert_eq!(exists("/dev/fd/3"), Some(0));
+    assert_eq!(exists(&format!("/dev/fd/{fd}")), Some(1));
+}
+
 pub(super) struct Process {
     child: Child,
     control: BufReader<UnixStream>,
@@ -49,21 +134,19 @@ impl Drop for Process {
 impl Process {
     #[cfg(feature = "proof")]
     pub(super) fn lose_child(&mut self) -> Result<(), ()> {
-        self.child.kill().map_err(|_| ())?;
-        self.child.wait().map_err(|_| ())?;
-        Ok(())
+        self.child.kill().map(|_| ())
     }
 
     fn stop(&mut self) -> Option<i32> {
         let _ = self.control.get_ref().shutdown(std::net::Shutdown::Both);
         let until = Instant::now() + Duration::from_secs(2);
-        while self.child.try_wait().ok() == Some(None) && Instant::now() < until {
+        while Instant::now() < until {
+            if let Some(status) = self.child.wait(libc::WNOHANG).ok()? {
+                return status.code();
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if self.child.try_wait().ok() == Some(None) {
-            let _ = self.child.kill();
-        }
-        self.child.wait().ok()?.code()
+        self.child.kill().ok()?.code()
     }
 }
 
@@ -87,25 +170,11 @@ impl Process {
         control
             .set_write_timeout(Some(Duration::from_secs(5)))
             .map_err(|_| ())?;
-        let mut cmd = Command::new(env!("APP_NODE"));
-        cmd.arg(entry)
-            .current_dir(root)
-            .env_clear()
-            .env("HOME", root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let fd = side.as_raw_fd();
-        // Only this channel survives exec. The inherited end is CLOEXEC even if already fd 3.
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::dup2(fd, 3) < 0 || libc::fcntl(3, libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = cmd.spawn().map_err(|_| ())?;
+        let child = Child::spawn(
+            root,
+            &[OsStr::new(env!("APP_NODE")), entry.as_os_str()],
+            &side,
+        )?;
         drop(side);
         let mut service = Self {
             child,
@@ -124,7 +193,7 @@ impl Process {
             return Err(());
         };
         if ready["protocol"] != 1
-            || ready["pid"] != service.child.id()
+            || ready["pid"] != service.child.pid
             || ready["launch"] != json!(owner)
         {
             return Err(());
@@ -141,7 +210,7 @@ impl Process {
         #[cfg(feature = "proof")]
         println!(
             "service pid={} protocol=1 sockets={}",
-            service.child.id(),
+            service.child.pid,
             sockets.display()
         );
         Ok(service)
@@ -152,7 +221,7 @@ impl Process {
         let structure = value["input"]["command"] == "collected";
         let decision = value["input"]["action"]["kind"] == "resolve"
             || value["input"]["action"]["observation"].is_object();
-        if self.child.try_wait().map_err(|_| ())?.is_some() {
+        if self.child.wait(libc::WNOHANG)?.is_some() {
             return Err(());
         }
         let mut data = serde_json::to_vec(&value).map_err(|_| ())?;
@@ -223,7 +292,7 @@ impl Process {
     }
 
     pub fn tick(&mut self, profiles: &Profiles) -> Result<(), ()> {
-        if self.child.try_wait().map_err(|_| ())?.is_some() {
+        if self.child.wait(libc::WNOHANG)?.is_some() {
             return Err(());
         }
         // The monotonic clock can stop during sleep. The owner lease also expires on wall time.
@@ -244,11 +313,11 @@ impl Process {
 #[cfg(test)]
 pub(super) fn check_interruptions(host: &mut Host) {
     let process = host.service.as_mut().unwrap();
-    let pid = process.child.id();
+    let pid = process.child.pid;
     process.deadline = 0;
     host.grants().unwrap();
     let process = host.service.as_mut().unwrap();
-    assert_eq!(process.child.id(), pid);
+    assert_eq!(process.child.pid, pid);
     assert!(process.deadline > crate::executor::now());
     let (control, mut peer) = UnixStream::pair().unwrap();
     control
