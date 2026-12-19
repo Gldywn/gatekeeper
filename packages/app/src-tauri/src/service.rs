@@ -496,17 +496,7 @@ impl Host {
         if !unsafe { relay_peer(stream.as_raw_fd(), path.as_ptr()) } {
             return Err(());
         }
-        stream
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .map_err(|_| ())?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(1)))
-            .map_err(|_| ())?;
-        let mut line = String::new();
-        BufReader::new((&stream).take(100))
-            .read_line(&mut line)
-            .map_err(|_| ())?;
-        let reference = line.strip_suffix('\n').ok_or(())?;
+        let reference = &read_reference(&stream)?;
         if !self
             .profiles
             .registry()
@@ -634,5 +624,23 @@ impl Drop for Host {
         self.shutdown();
     }
 }
+
+fn read_reference(stream: &UnixStream) -> Result<String, ()> {
+    // macOS gives an accepted stream the listener's nonblocking mode, which would make the
+    // read fail at once instead of waiting for a relay that has not written yet.
+    stream.set_nonblocking(false).map_err(|_| ())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .map_err(|_| ())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(1)))
+        .map_err(|_| ())?;
+    let mut line = String::new();
+    BufReader::new(stream.take(100))
+        .read_line(&mut line)
+        .map_err(|_| ())?;
+    line.strip_suffix('\n').map(str::to_owned).ok_or(())
+}
+
 #[cfg(test)]
 mod tests;
