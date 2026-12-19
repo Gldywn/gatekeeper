@@ -117,10 +117,9 @@ impl Host {
             .ok_or(())?;
         let state = attempt.state.lock().unwrap();
         if attempt.finished() && state.stage == Stage::Ready && state.ready() {
-            let result = json!({"connected":true,"role":state.role});
             drop(state);
             self.access.draft.take();
-            return Ok(result);
+            return Ok(json!({"connected":true}));
         }
         drop(state);
         Ok(attempt.view(false, true))

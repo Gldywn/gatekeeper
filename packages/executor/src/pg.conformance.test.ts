@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
@@ -110,7 +111,15 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           permissions: { columns: [], hits: [{ column: "phone" }] },
         });
       const schema = "permission_fixtures";
-      const limited = native(target, undefined, "permission_view_reader");
+      // A login that can read the view but not the table behind it.
+      const reader = `view_reader_${crypto.randomUUID().replaceAll("-", "")}`;
+      const password = crypto.randomUUID();
+      const admin = new pg.Client(target);
+      await admin.connect();
+      await admin.query(
+        `CREATE ROLE ${reader} LOGIN PASSWORD '${password}' IN ROLE permission_view_reader`,
+      );
+      const limited = native({ ...target, user: reader, password });
       try {
         expect
           .soft(
@@ -129,6 +138,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           });
       } finally {
         await limited.close();
+        await admin.query(`DROP ROLE ${reader}`);
+        await admin.end();
       }
       for (const [view, column] of [
         ["visible", "id"],
@@ -253,7 +264,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     expect(permissions.hits).toMatchObject([{ column: "phone", property: "personal_data" }]);
     expect(permissions.columns).toEqual([{ schema: "public", table: "users", column: "id" }]);
   });
-  it("counts, streams and validates the permission catalog under the read role", () => {
+  it("counts, streams and validates the permission catalog", () => {
     const schema = "permission_fixtures";
     const table = { schema, table: "parent", column: "id" };
     const read = (catalog: object) => nativeStructure(target, { catalog });
@@ -265,7 +276,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { schema, table: "parent", columns: ["id"] },
     ]);
   });
-  it("finds review columns in the original search path under the read role", () => {
+  it("finds review columns in the original search path", () => {
     expect(nativeFacts(target, "products")).toMatchObject([
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
     ]);

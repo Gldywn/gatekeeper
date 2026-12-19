@@ -97,7 +97,7 @@ to the table.
 
 Permissions uses the saved login to count the readable tables and views
 on each connection, independently of Schema access. It reuses counts
-while you browse. If the database rejects a direct login or role,
+while you browse. If the database rejects a direct login,
 Permissions stops retrying until you edit that profile or restart the app.
 For a connection with Before connecting commands, a rejection applies only
 to that connection attempt. The profile shows Unavailable until its route
@@ -192,9 +192,9 @@ direct connection or a proxy that preserves this isolation and the startup
 options. Transaction pooling alone cannot guarantee either.
 
 The app starts a [read-only transaction](https://www.postgresql.org/docs/current/sql-set-transaction.html).
-It checks the effective role before dispatch. That first query takes a snapshot,
-so PostgreSQL will refuse a switch to read-write. The app opens a `WITH HOLD`
-cursor on a constant so PostgreSQL also refuses
+Before dispatch it opens a `WITH HOLD` cursor on a constant. That query takes a
+snapshot, so PostgreSQL will refuse a switch to read-write. The cursor also makes
+PostgreSQL refuse
 [`PREPARE TRANSACTION`](https://www.postgresql.org/docs/current/sql-prepare-transaction.html).
 Otherwise a prepared transaction could survive disconnection.
 
@@ -243,6 +243,5 @@ records even when each lookup returns just one row.
 
 Use a login with only the table and routine privileges needed. Check inherited
 rights, `PUBLIC` grants and access to privileged functions and extensions.
-The optional **Read role** selects the initial role for the statement.
-SQL can still switch to roles available to the login. Gatekeeper creates no
-role and chooses none for you.
+The statement runs as that login. SQL can switch to roles available to it.
+Gatekeeper creates no role and chooses none for you.

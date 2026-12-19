@@ -23,10 +23,9 @@ pub fn probe() -> Result<(), ()> {
         connection: conn,
         structure,
     } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
-    let (mut client, role) = match Client::connect(&conn, 5000) {
-        Ok(session) => session,
-        // A rejected login or role requires a profile change, not automatic retries.
-        Err(ConnectError::Role(_)) => return rejection(),
+    let mut client = match Client::connect(&conn, 5000) {
+        Ok(client) => client,
+        // A rejected login requires a profile change, not automatic retries.
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
         Err(ConnectError::Mismatch) if structure == "opening" => {
             return io::stdout().write_all(b"false").map_err(|_| ());
@@ -34,7 +33,7 @@ pub fn probe() -> Result<(), ()> {
         Err(_) => return Err(()),
     };
     let value = match structure {
-        serde_json::Value::String(ref mode) if mode == "opening" => role.into(),
+        serde_json::Value::String(ref mode) if mode == "opening" => serde_json::Value::Bool(true),
         serde_json::Value::Object(_) if structure.get("catalog").is_some() => {
             structure::tables(&mut client, &structure["catalog"])?
         }
@@ -43,7 +42,7 @@ pub fn probe() -> Result<(), ()> {
         serde_json::Value::Bool(include) => {
             structure::describe(&mut client, include).unwrap_or(serde_json::Value::Bool(false))
         }
-        serde_json::Value::Null => serde_json::Value::String(role),
+        serde_json::Value::Null => serde_json::Value::Bool(true),
         serde_json::Value::Object(_) => {
             let permissions = structure::permissions(&mut client, &structure)
                 .map(|(check, _)| check)
@@ -113,7 +112,6 @@ fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
 enum ConnectError {
     Mismatch,
     Failure(Option<String>),
-    Role(Option<String>),
 }
 impl From<()> for ConnectError {
     fn from(_: ()) -> Self {
@@ -130,7 +128,7 @@ fn sqlstate(code: &str) -> Option<String> {
 }
 
 impl Client {
-    fn connect(config: &Connection, timeout: u32) -> Result<(Self, String), ConnectError> {
+    fn connect(config: &Connection, timeout: u32) -> Result<Self, ConnectError> {
         let fields = &config.fields;
         if !fields.valid() {
             return Err(().into());
@@ -251,39 +249,6 @@ impl Client {
         }
         client.command("BEGIN TRANSACTION READ ONLY")?;
         client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
-        if !fields.role.is_empty() {
-            client
-                .command(&format!(
-                    "SET LOCAL ROLE \"{}\"",
-                    fields.role.replace('"', "\"\"")
-                ))
-                .map_err(|error| match error {
-                    // The role is the only input. Data and access-rule errors require an edit.
-                    ConnectError::Failure(Some(code))
-                        if matches!(code.get(..2), Some("22" | "42")) =>
-                    {
-                        ConnectError::Role(Some(code))
-                    }
-                    other => other,
-                })?;
-        }
-        let rows = client.query("SELECT CURRENT_USER", PGRES_TUPLES_OK)?;
-        let actual = unsafe {
-            if pq::PQntuples(rows.0) != 1
-                || pq::PQnfields(rows.0) != 1
-                || pq::PQgetisnull(rows.0, 0, 0) != 0
-            {
-                return Err(().into());
-            }
-            CStr::from_ptr(pq::PQgetvalue(rows.0, 0, 0))
-                .to_str()
-                .map_err(|_| ())?
-                .to_owned()
-        };
-        // A pooler may map the startup user to a different PostgreSQL identity.
-        if actual.is_empty() || (!fields.role.is_empty() && actual != fields.role) {
-            return Err(ConnectError::Role(None));
-        }
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;
             unsafe {
@@ -297,7 +262,7 @@ impl Client {
                 }
             }
         }
-        Ok((client, actual))
+        Ok(client)
     }
 
     fn utf8(&self) -> bool {

@@ -59,7 +59,6 @@ pub(crate) fn fixture() -> (PathBuf, Connection) {
             server_name: "db.example.com".into(),
             user: "analyst".into(),
             database: "ledger".into(),
-            role: "".into(),
             tls: Tls::VerifyFull,
         },
         password: Uuid::new_v4().to_string(),
@@ -228,7 +227,7 @@ fn verification_failure_and_listener_loss_never_relaunch() {
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Failed(Failure::Verification));
     drop(attempt);
-    let attempt = Attempt::start(root.clone(), list, conn, |_| Ok("analyst".into()));
+    let attempt = Attempt::start(root.clone(), list, conn, |_| Ok(()));
     wait(|| stage(&attempt) == Stage::Ready);
     fs::write(root.join("fixture home/finish"), "").unwrap();
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
@@ -269,7 +268,7 @@ fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
     let attempt = Attempt::start(root, list, conn, |route| {
         assert_eq!(route.fields.host, "127.0.0.1");
         assert_eq!(route.fields.verified_name(), "db.example.com");
-        Ok("analyst".into())
+        Ok(())
     });
     wait(|| matches!(stage(&attempt), Stage::Ready | Stage::Failed(_)));
     assert_eq!(stage(&attempt), Stage::Ready);
@@ -314,7 +313,7 @@ fn poisoned_progress_still_stops_and_reaps_the_listener() {
     let (root, conn) = fixture();
     let addr = (conn.fields.host.clone(), conn.fields.port);
     let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
-    let attempt = Attempt::start(root, list, conn, |_| Ok("fixture".into()));
+    let attempt = Attempt::start(root, list, conn, |_| Ok(()));
     wait(|| stage(&attempt) == Stage::Ready);
     let state = attempt.state.clone();
     let (pid, leader) = state.lock().unwrap().pids[0];
@@ -352,7 +351,7 @@ fn localhost_pins_the_answering_family_and_checks_every_loopback_address() {
     let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |driver| {
         assert_eq!(driver.fields.host, "127.0.0.1");
         assert_eq!(driver.fields.verified_name(), "db.example.com");
-        Ok("analyst".into())
+        Ok(())
     });
     wait(|| stage(&attempt) == Stage::Ready);
     let collision = Attempt::start(root, list, conn, |_| panic!());

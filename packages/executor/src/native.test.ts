@@ -13,35 +13,23 @@ const app = fileURLToPath(
 );
 
 it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "darwin")(
-  "checks TLS and the effective role in a disposable native session",
+  "checks TLS and the login in a disposable native session",
   async () => {
     const { ca, otherCa, forIp, forName } = await makeCertificates();
-    const role = 'reader"EU';
     const secret = randomUUID();
     const server = await startFake({
-      tls: (index) => (index === 1 || index === 13 ? forName : forIp),
+      tls: (index) => (index === 1 || index === 7 ? forName : forIp),
       beforeAuth(seen, reply) {
-        if (seen.index === 8) {
+        if (seen.index === 5) {
           reply.send(backend.error("28P01", secret, "FATAL"));
           return false;
         }
       },
       onSimple(sql, reply, seen) {
-        if (sql.startsWith("SET LOCAL ROLE")) {
-          if (seen.index === 9) return reply.destroy();
-          if (seen.index === 10)
-            return reply.send(backend.error("42501", secret), backend.ready("E"));
-          if (seen.index === 11)
-            return reply.send(backend.error("57014", secret), backend.ready("E"));
-          if (seen.index === 12)
-            return reply.send(backend.error("22023", secret), backend.ready("E"));
-        }
-        if (sql === "SELECT CURRENT_USER") {
+        if (sql.startsWith("SET LOCAL statement_timeout")) {
           if (seen.index === 4) return reply.destroy();
-          reply.send(
-            backend.rowDescription([["current_user", 19]]),
-            backend.dataRow([seen.index === 5 ? "other" : role]),
-          );
+          if (seen.index === 6)
+            return reply.send(backend.error("42501", secret), backend.ready("E"));
         }
         reply.send(
           backend.commandComplete(sql.split(" ")[0]),
@@ -49,13 +37,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         );
       },
     });
-    async function check(
-      pem: string,
-      password: string = secret,
-      requested = role,
-      serverName = "",
-      opening = false,
-    ) {
+    async function check(pem: string, password: string = secret, serverName = "", opening = false) {
       const cwd = await mkdtemp(join(tmpdir(), "native-probe-"));
       try {
         const process = spawn(app, ["--test-connection"], {
@@ -79,7 +61,6 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
               user: "analyst",
               database: "ledger",
               tls: "verify-full",
-              role: requested,
             },
             ca: { name: "root.pem", pem },
             password,
@@ -94,15 +75,13 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       }
     }
     try {
-      expect(await check(ca)).toBe(role);
+      expect(await check(ca)).toBe(true);
       const first = server.connections[0];
       expect(first.tls).toBe(true);
       expect(first.password === secret).toBe(true);
       expect(first.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
         "SET LOCAL statement_timeout = 5000",
-        'SET LOCAL ROLE "reader""EU"',
-        "SELECT CURRENT_USER",
         "ROLLBACK",
       ]);
       await first.closed;
@@ -111,21 +90,16 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca, "")).toBe(1);
       expect(await check(ca)).toBe(1);
       expect(await check(ca)).toBe("rejected");
-      expect(await check(ca)).toBe(role);
-      expect(await check(ca, secret, "")).toBe(role);
-      expect(await check(ca)).toBe("rejected");
+      // Only a login failure asks for a profile change.
       expect(await check(ca)).toBe(1);
-      expect(await check(ca)).toBe("rejected");
-      expect(await check(ca)).toBe(1);
-      expect(await check(ca)).toBe("rejected");
-      expect(await check(ca, secret, role, "localhost")).toBe(role);
-      expect(await check(ca, secret, role, "localhost")).toBe(1);
-      expect(await check(ca, secret, role, "localhost", true)).toBe(false);
-      expect(server.connections).toHaveLength(16);
-      expect(server.connections[15].password).toBeUndefined();
-      expect(server.connections[15].simple).toEqual([]);
-      expect(server.connections[14].password).toBeUndefined();
-      expect(server.connections[14].simple).toEqual([]);
+      expect(await check(ca, secret, "localhost")).toBe(true);
+      expect(await check(ca, secret, "localhost")).toBe(1);
+      expect(await check(ca, secret, "localhost", true)).toBe(false);
+      expect(server.connections).toHaveLength(10);
+      expect(server.connections[9].password).toBeUndefined();
+      expect(server.connections[9].simple).toEqual([]);
+      expect(server.connections[8].password).toBeUndefined();
+      expect(server.connections[8].simple).toEqual([]);
     } finally {
       await server.close();
     }

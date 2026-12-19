@@ -130,7 +130,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         let mut host = Host::for_form(&host, body["action"] == "test")?;
         (host.handle(body)?, host.probes.clone())
     };
-    Ok(response.finish(|connection| probes.test(connection)?.ok_or(())))
+    Ok(response.finish(|connection| probes.test(connection)))
 }
 
 #[test]

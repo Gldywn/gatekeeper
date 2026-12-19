@@ -826,22 +826,17 @@ export async function prove() {
   ca.dispatchEvent(new Event("change"));
   if (get(".saved") || !get('[name="password"]')) return fail("snapshot");
   set("password", canary);
-  for (const [id, role, readOnly] of [
-    ["05", true, true],
-    ["05a", false, true],
-    ["05b", true, false],
-    ["05c", false, false],
+  for (const [id, readOnly] of [
+    ["05", true],
+    ["05a", false],
   ] as const) {
-    set("role", role ? "report_reader" : "");
     if (get<HTMLInputElement>(".switch").checked !== readOnly) get(".switch").click();
     await click(".test", ".testresult");
-    if (!!get(".testresult dd") !== role) return fail("snapshot");
     await snapshot(`capture${id}`);
   }
   set("name", "accounts");
   get(".tone-selector").click();
   get('#palette [data-color="Sky"]').click();
-  set("role", "report_reader");
   get(".switch").click();
   // The first connection opens the default permissions step once.
   await click(".btn", ".first-step .keep");

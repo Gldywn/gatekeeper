@@ -461,7 +461,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     let mut host = start(&root);
     assert_eq!(host.model_command(&load).unwrap(), saved);
     let mut draft = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
-        "port":5432,"database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "port":5432,"database":"ledger","user":"analyst","tls":"verify-full"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
     let first = host.handle(&draft).unwrap().finish(|_| panic!());
     let profile = &first["profiles"][0];
@@ -646,7 +646,7 @@ fn service_lifecycle() {
     host.entry = entry;
     assert_eq!(host.change_service("restart").unwrap()["state"], "running");
     let mut body = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
-        "port":5432,"database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "port":5432,"database":"ledger","user":"analyst","tls":"verify-full"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
     let saved = host.handle(&body).unwrap().finish(|_| panic!());
     body["editId"] = saved["profiles"][0]["editId"].clone();
