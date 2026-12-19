@@ -71,7 +71,6 @@ jobs:
       - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts
         env:
           GATEKEEPER_TEST_NATIVE: "1"
-      - run: codesign --verify --deep --strict --verbose=2 packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app
 
   relay:
     runs-on: macos-latest

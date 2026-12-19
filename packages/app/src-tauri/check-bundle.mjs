@@ -2,35 +2,24 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import {
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const base = import.meta.dirname;
-const contents = resolve(base, "target/release/bundle/macos/Gatekeeper.app/Contents");
+const app = resolve(base, "target/release/bundle/macos/Gatekeeper.app");
+const contents = join(app, "Contents");
 const service = join(contents, "MacOS/gatekeeper-service");
-const signing = resolve(base, "../scripts/sign-service.sh");
 const mode = process.argv[2];
 assert(mode === "--signed" || mode === "--ad-hoc", "Choose --signed or --ad-hoc");
-if (mode === "--signed") {
-  execFileSync("bash", [signing, service, "--verify-release"], { stdio: "inherit" });
-} else {
-  for (const binary of [service, join(contents, "Frameworks/better_sqlite3.node")]) {
-    const signature = spawnSync("codesign", ["-dvv", binary], { encoding: "utf8" });
-    assert.equal(signature.status, 0);
-    assert.match(signature.stderr, /^Signature=adhoc$/m);
-    if (binary === service) assert.doesNotMatch(signature.stderr, /flags=.*\bruntime\b/);
-  }
-}
+execFileSync("bash", [resolve(base, "../scripts/sign.sh"), app, "--verify"], { stdio: "inherit" });
+const signature = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
+assert.equal(signature.status, 0);
+assert.match(
+  signature.stderr,
+  mode === "--signed" ? /^TeamIdentifier=[A-Z0-9]{10}$/m : /^Signature=adhoc$/m,
+);
 const plist = (key) =>
   execFileSync("plutil", ["-extract", key, "raw", join(contents, "Info.plist")], {
     encoding: "utf8",
@@ -83,12 +72,6 @@ try {
   assert(statSync(join(root, "app.sqlite")).size > 0);
   const entries = readdirSync(cache, { recursive: true, withFileTypes: true });
   assert(!entries.some((entry) => entry.isFile()), "Unexpected external compilation cache");
-  // Ad hoc signatures have no Team ID, so a hardened process cannot load the addon.
-  if (mode === "--ad-hoc") {
-    const copy = join(root, "gatekeeper-service");
-    copyFileSync(service, copy);
-    execFileSync("bash", [signing, copy, "--check-copy"], { stdio: "inherit" });
-  }
 } finally {
   control.destroy();
   await exit;

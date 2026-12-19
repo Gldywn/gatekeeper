@@ -20,7 +20,5 @@ profile=release
 for arg in "$@"; do
   if [[ $arg == --debug ]]; then profile=debug; fi
 done
-app="src-tauri/target/$profile/bundle/macos/Gatekeeper.app"
-# Tauri would re-sign every executable with the same entitlements.
-codesign --force -s - "$app/Contents/MacOS/gatekeeper-relay"
-codesign --force -s - "$app"
+# Tauri would sign every executable with the same entitlements.
+bash scripts/sign.sh "src-tauri/target/$profile/bundle/macos/Gatekeeper.app"

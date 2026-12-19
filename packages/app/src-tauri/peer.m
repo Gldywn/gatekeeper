@@ -1,26 +1,70 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+// The app's own signature, or nil if it cannot be read. A Developer ID build pins
+// the code it trusts to the team found here, so no Team ID lives in the source.
+// The information comes from the file on disk: it counts only if the running code
+// validates as that exact file, or a swapped main executable could drop the team.
+static NSDictionary *own_signature(void) {
+    SecCodeRef code = NULL;
+    CFDictionaryRef info = NULL;
+    SecRequirementRef running = NULL;
+    NSDictionary *own = nil;
+    if (SecCodeCopySelf(0, &code) == errSecSuccess &&
+        SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) == errSecSuccess) {
+        own = CFBridgingRelease(info);
+        NSData *hash = own[(__bridge NSString *)kSecCodeInfoUnique];
+        NSMutableString *rule = [NSMutableString stringWithString:@"cdhash H\""];
+        for (NSUInteger i = 0; i < hash.length; i++)
+            [rule appendFormat:@"%02x", ((const uint8_t *)hash.bytes)[i]];
+        [rule appendString:@"\""];
+        if (!hash.length || SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &running) ||
+            SecCodeCheckValidity(code, 0, running))
+            own = nil;
+    }
+    if (running) CFRelease(running);
+    if (code) CFRelease(code);
+    return own;
+}
+
+// Without a team, as in an ad hoc build, only the identifier is required.
+static SecRequirementRef identity_requirement(NSString *identity, NSString *team) {
+    NSString *rule = [NSString stringWithFormat:@"identifier \"%@\"", identity];
+    if (team) {
+        if (!team.length ||
+            [team rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
+            return NULL;
+        rule = [rule stringByAppendingFormat:@" and anchor apple generic and "
+            @"certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+            @"certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%@\"", team];
+    }
+    SecRequirementRef requirement = NULL;
+    SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &requirement);
+    return requirement;
+}
+
+// In a Developer ID build, require the app's team and its own identifier plus suffix.
+// Ad hoc builds have no team and get no requirement. An unreadable signature fails.
+static bool team_requirement(NSString *suffix, SecRequirementRef *requirement) {
+    NSDictionary *own = own_signature();
+    NSString *team = own[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
+    NSString *identifier = own[(__bridge NSString *)kSecCodeInfoIdentifier];
+    *requirement = team && identifier ?
+        identity_requirement([identifier stringByAppendingString:suffix], team) : NULL;
+    return own && (!team || *requirement);
+}
+
 OSStatus check_helper(const char *path, const char *identity, const char *teamID) {
     @autoreleasepool {
         SecStaticCodeRef helper = NULL;
-        SecRequirementRef requirement = NULL;
-        NSString *rule = [NSString stringWithFormat:@"identifier \"%s\"", identity];
-        if (teamID) {
-            NSString *team = [NSString stringWithUTF8String:teamID];
-            if (!team.length ||
-                [team rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
-                return errSecParam;
-            rule = [rule stringByAppendingFormat:@" and anchor apple generic and "
-                @"certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
-                @"certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%@\"", team];
-        }
+        SecRequirementRef requirement = identity_requirement([NSString stringWithUTF8String:identity],
+            teamID ? [NSString stringWithUTF8String:teamID] : nil);
+        if (!requirement) return errSecParam;
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
-        OSStatus status = SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &requirement);
-        if (!status) status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &helper);
+        OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &helper);
         if (!status) status = SecStaticCodeCheckValidity(helper, kSecCSCheckAllArchitectures |
             kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSNoNetworkAccess, requirement);
-        if (requirement) CFRelease(requirement);
+        CFRelease(requirement);
         if (helper) CFRelease(helper);
         return status;
     }
@@ -29,16 +73,8 @@ OSStatus check_helper(const char *path, const char *identity, const char *teamID
 bool helper_signature(const char *path, const char *identity, bool fixture) {
     if (fixture) return check_helper(path, identity, NULL) == errSecSuccess;
     @autoreleasepool {
-        SecCodeRef host = NULL;
-        CFDictionaryRef info = NULL;
-        bool valid = SecCodeCopySelf(0, &host) == errSecSuccess &&
-            SecCodeCopySigningInformation(host, kSecCSSigningInformation, &info) == errSecSuccess;
-        NSString *team = valid ? ((__bridge NSDictionary *)info)[(__bridge NSString *)kSecCodeInfoTeamIdentifier] : nil;
-        const char *teamID = team.UTF8String;
-        valid = teamID && check_helper(path, identity, teamID) == errSecSuccess;
-        if (host) CFRelease(host);
-        if (info) CFRelease(info);
-        return valid;
+        const char *teamID = [own_signature()[(__bridge NSString *)kSecCodeInfoTeamIdentifier] UTF8String];
+        return teamID && check_helper(path, identity, teamID) == errSecSuccess;
     }
 }
 
@@ -118,12 +154,14 @@ bool executor_parent(void) {
         if (parent <= 1) return false;
         NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(parent)};
         SecCodeRef host = NULL, driver = NULL;
+        SecRequirementRef requirement = NULL;
         CFDictionaryRef hostInfo = NULL, driverInfo = NULL;
         CFURLRef hostPath = NULL, driverPath = NULL;
         bool valid =
+            team_requirement(@"", &requirement) &&
             SecCodeCopySelf(0, &driver) == errSecSuccess &&
             SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, 0, &host) == errSecSuccess &&
-            SecCodeCheckValidity(host, 0, NULL) == errSecSuccess &&
+            SecCodeCheckValidity(host, 0, requirement) == errSecSuccess &&
             SecCodeCheckValidity(driver, 0, NULL) == errSecSuccess &&
             SecCodeCopyPath(host, 0, &hostPath) == errSecSuccess &&
             SecCodeCopyPath(driver, 0, &driverPath) == errSecSuccess &&
@@ -134,6 +172,7 @@ bool executor_parent(void) {
             NSString *key = (__bridge NSString *)kSecCodeInfoUnique;
             valid = [((__bridge NSDictionary *)hostInfo)[key] isEqual:((__bridge NSDictionary *)driverInfo)[key]];
         }
+        if (requirement) CFRelease(requirement);
         if (host) CFRelease(host);
         if (driver) CFRelease(driver);
         if (hostPath) CFRelease(hostPath);
@@ -157,11 +196,13 @@ bool relay_peer(int fd, const char *path) {
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
         SecCodeRef guest = NULL;
         SecStaticCodeRef expected = NULL;
+        SecRequirementRef requirement = NULL;
         CFURLRef actual = NULL;
         CFDictionaryRef liveInfo = NULL, diskInfo = NULL;
         bool valid =
+            team_requirement(@".relay", &requirement) &&
             SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, 0, &guest) == errSecSuccess &&
-            SecCodeCheckValidity(guest, 0, NULL) == errSecSuccess &&
+            SecCodeCheckValidity(guest, 0, requirement) == errSecSuccess &&
             SecCodeCopyPath(guest, 0, &actual) == errSecSuccess &&
             [[(__bridge NSURL *)actual path] isEqualToString:url.path] &&
             SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &expected) == errSecSuccess &&
@@ -172,6 +213,7 @@ bool relay_peer(int fd, const char *path) {
             NSString *key = (__bridge NSString *)kSecCodeInfoUnique;
             valid = [((__bridge NSDictionary *)liveInfo)[key] isEqual:((__bridge NSDictionary *)diskInfo)[key]];
         }
+        if (requirement) CFRelease(requirement);
         if (guest) CFRelease(guest);
         if (expected) CFRelease(expected);
         if (actual) CFRelease(actual);

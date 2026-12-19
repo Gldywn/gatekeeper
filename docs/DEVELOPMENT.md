@@ -37,9 +37,10 @@ Install the exact version in `packages/app/src-tauri/service-node-version` with
 Review changes to the lockfile before building (see the [supply-chain policy](../SECURITY.md#supply-chain-policy)).
 
 Use checkout and home paths without whitespace for Make and Cargo.
-Run `pnpm run bundle` from `packages/app` for an ad hoc build. Run
-`node src-tauri/check-bundle.mjs --ad-hoc` there to check for build paths and start
-the packaged service on disposable state. The native build exports Node's
+Run `pnpm run bundle` from `packages/app` for an ad hoc build, signed as
+[App signing](RELEASING.md#app-signing) describes. Run
+`node src-tauri/check-bundle.mjs --ad-hoc` there to verify the signatures, check for
+build paths and start the packaged service on disposable state. The native build exports Node's
 bundled roots, compiles libpq, OpenSSL and the Swift relay, and builds
 `better_sqlite3.node` against the service headers in a separate directory.
 The app needs neither Node nor the workspace at runtime.

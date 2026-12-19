@@ -24,22 +24,32 @@ Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` 
 counts toward the next app release, including commits to code the app shares with the plugin
 and the server, because the app bundles it. Commits that only touch `landing/` do not.
 
-## Service signing
+## App signing
 
-The [ad hoc build](DEVELOPMENT.md#mac-app) is for tests only. Ad hoc signatures
-have no Team ID, so library validation prevents a hardened service from loading
-the SQLite addon. CI runs the service without hardened runtime and separately
-checks the hardened signature on a copy.
+`pnpm run bundle` in `packages/app` builds the app unsigned, then
+`packages/app/scripts/sign.sh` signs it inside out: the SQLite addon, the service,
+the relay, then the bundle, which signs the main executable. Each gets its own
+identifier, derived from the bundle identifier, and only the service gets an
+entitlement, `com.apple.security.cs.allow-jit`, for V8 and WebAssembly. No binary
+may disable library validation. The script never signs with `--deep`, and it fails
+on unexpected nested code, a missing or extra entitlement, or a missing hardened
+runtime.
 
-Before distribution, sign `Contents/Frameworks/better_sqlite3.node` and
-`Contents/MacOS/gatekeeper-service` with the same Developer ID. For the service
-run `bash packages/app/scripts/sign-service.sh <service-path>` with
-`GATEKEEPER_SIGNING_IDENTITY` set. Stop the release on any failure. The script
-requires hardened runtime and checks that only `com.apple.security.cs.allow-jit`
-is granted for V8 and WebAssembly. Sign the enclosing app last. Run
-`node packages/app/src-tauri/check-bundle.mjs --signed` on the signed app
-to verify the service and addon share a Developer ID team and to test
-SQLite and the PostgreSQL grammar together.
+With `GATEKEEPER_SIGNING_IDENTITY` set to a Developer ID Application identity, every
+executable gets hardened runtime and a secure timestamp. Without it the build is
+signed ad hoc, for tests only. Ad hoc signatures have no Team ID, so library
+validation would stop a hardened service from loading the addon: the ad hoc service
+runs without hardened runtime, and the script also signs a copy of it the way a
+Developer ID build does and checks that copy. CI builds ad hoc.
+
+A Developer ID build also checks the relay that asks for a credential and the parent of
+the read driver against the team in the app's own signature. Ad hoc builds compare code
+hashes only.
+
+Before distribution, run `node packages/app/src-tauri/check-bundle.mjs --signed`
+on the signed app. It verifies every signature and entitlement, then starts the
+hardened service to load SQLite and the PostgreSQL grammar together. Stop the
+release on any failure.
 
 ## The pipeline
 
