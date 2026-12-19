@@ -1,8 +1,10 @@
 import { escapeName } from "../../plugin/src/html";
-import { dbCylinderIcon, pencilIcon } from "../../plugin/src/icons";
+import { pencilIcon } from "../../plugin/src/icons";
 import { autoIcon } from "../../plugin/src/render/auto";
 
 import type { Color } from "./appearance";
+import postgresql from "./assets/postgresql.svg";
+
 export type Connection = {
   settings?: { color?: Color };
   profileId: string;
@@ -74,5 +76,5 @@ export function cells(rows: Connection[], selected?: string) {
 type Identity = Pick<Connection, "name" | "settings"> & { database: string; label?: string };
 export function identity({ name, database, settings, label }: Identity) {
   const letters = label ?? Array.from(name.toUpperCase())[0] ?? "";
-  return `<span class="destination"><span class="mini-cell" aria-hidden="true" data-color="${settings?.color ?? "Graphite"}"><svg viewBox="0 0 36 40"><path d="M15 1.8q3-1.6 6 0l11 6.1q3 1.7 3 5.2v13.8q0 3.5-3 5.2l-11 6.1q-3 1.6-6 0l-11-6.1q-3-1.7-3-5.2V13.1q0-3.5 3-5.2Z"/></svg><span>${escapeName(letters)}</span></span><span class="name-text"><b class="chip-name" title="${escapeName(name)}">${escapeName(name)}</b><span class="technical" aria-label="Database">${dbCylinderIcon}<code title="${escapeName(database)}">${escapeName(database)}</code></span></span></span>`;
+  return `<span class="destination"><span class="mini-cell" aria-hidden="true" data-color="${settings?.color ?? "Graphite"}"><svg viewBox="0 0 36 40"><path d="M15 1.8q3-1.6 6 0l11 6.1q3 1.7 3 5.2v13.8q0 3.5-3 5.2l-11 6.1q-3 1.6-6 0l-11-6.1q-3-1.7-3-5.2V13.1q0-3.5 3-5.2Z"/></svg><span>${escapeName(letters)}</span></span><span class="name-text"><b class="chip-name" title="${escapeName(name)}">${escapeName(name)}</b><span class="technical" aria-label="Database"><img alt="" src="${postgresql}"><code title="${escapeName(database)}">${escapeName(database)}</code></span></span></span>`;
 }
