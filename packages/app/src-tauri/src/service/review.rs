@@ -276,9 +276,10 @@ impl Card {
         self.stop = None;
         self.activation = None;
         self.model = None;
-        if result["kind"] == "routines" {
-            self.view["routineHold"] =
-                json!(result["finding"].as_str().unwrap_or("Review required."));
+        for (kind, field) in [("routines", "routineHold"), ("views", "viewHold")] {
+            if result["kind"] == kind {
+                self.view[field] = json!(result["finding"].as_str().unwrap_or("Review required."));
+            }
         }
         if self.current_permissions(result) {
             self.inspection["refresh"] = json!(false);
@@ -1316,6 +1317,24 @@ fn facts_arriving_during_a_reservation_survive_a_routine_hold() {
     let card = reviews.cards.get_mut(&reference).unwrap();
     card.return_to_review(&json!({"kind":"routines"})).unwrap();
     assert_eq!(card.view["facts"][0]["columns"][0], "email");
+}
+
+#[test]
+fn a_view_hold_reaches_the_card_without_a_permission_hold() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
+        "source":"automatic","access":"read","attemptId":"old"});
+    card.view = json!({"id":"one","decision":{"concerns":[]}});
+    let hold = json!({"kind":"views","dispatched":false,
+        "finding":"Auto mode can’t check public.monthly. Review required."});
+    assert!(!card.permission_hold(&hold));
+    card.return_to_review(&hold).unwrap();
+    assert_eq!(
+        card.view["viewHold"],
+        "Auto mode can’t check public.monthly. Review required."
+    );
+    assert!(card.view.get("routineHold").is_none());
 }
 
 #[test]

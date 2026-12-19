@@ -106,9 +106,11 @@ pub fn child() -> Result<(), ()> {
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
+            let mut view = json!(false);
             if let Some(input) = &job.request.permission_check {
-                let check = structure::permissions(&mut client, input)
-                    .unwrap_or(json!({"unresolved":true,"hits":[]}));
+                let (check, named) = structure::permissions(&mut client, input)
+                    .unwrap_or((json!({"unresolved":true,"hits":[]}), Value::Null));
+                view = named;
                 if check["unresolved"] != false || check["hits"] != json!([]) {
                     let mut held = failure("permissions", false, None);
                     held["permissions"] = check;
@@ -118,18 +120,30 @@ pub fn child() -> Result<(), ()> {
                     return Ok(());
                 }
             }
-            if let Some(check) = job
+            let routines = job
                 .request
                 .routine_check
                 .as_ref()
                 .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
-                .filter(|check| check["safe"] != true)
-            {
-                let mut held = failure("routines", false, None);
-                if let Some(name) = check["routine"].as_str() {
-                    held["finding"] = json!(format!(
-                        "{name} isn’t built into PostgreSQL. Review required."
-                    ));
+                .filter(|check| check["safe"] != true);
+            if routines.is_some() || view != false {
+                let unchecked =
+                    |name: &str| format!("Auto mode can’t check {name}. Review required.");
+                let (kind, finding) = match &routines {
+                    Some(check) => (
+                        "routines",
+                        check["routine"]
+                            .as_str()
+                            .map(|name| {
+                                format!("{name} isn’t built into PostgreSQL. Review required.")
+                            })
+                            .or_else(|| check["builtin"].as_str().map(unchecked)),
+                    ),
+                    None => ("views", view.as_str().map(unchecked)),
+                };
+                let mut held = failure(kind, false, None);
+                if let Some(finding) = finding {
+                    held["finding"] = json!(finding);
                 }
                 serde_json::to_writer(io::stdout().lock(), &held).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;

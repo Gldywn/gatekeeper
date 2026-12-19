@@ -61,6 +61,11 @@
   LIMIT 32769
 )
 SELECT json_build_object(
+  -- Auto mode cannot see what a view's definition runs, and nested views sit behind a named
+  -- one. A materialized view is stored data.
+  'view', coalesce((SELECT to_json(format('%I.%I', n.nspname, c.relname))
+    FROM sources s JOIN pg_class c ON c.oid=s.oid JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE c.relkind='v' ORDER BY s.source_id LIMIT 1), 'false'::json),
   'unresolved', EXISTS (SELECT FROM sources WHERE oid IS NULL)
     -- Some system views have no recorded dependencies on pinned objects.
     OR EXISTS (SELECT FROM touched t JOIN pg_class c ON c.oid=t.oid WHERE c.relkind='v'

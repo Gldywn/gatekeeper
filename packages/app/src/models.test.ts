@@ -8,6 +8,7 @@ import {
   type Model,
   routineFinding,
   tabs,
+  viewFinding,
 } from "./models";
 
 it("keeps the catalog hold separate from the model and escapes identifiers", () => {
@@ -23,6 +24,8 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   expect(finding).toContain("May identify people or companies.");
   expect(finding).toContain("Credentials");
   expect(routineFinding("public.<x>")).toContain("public.&lt;x&gt;");
+  expect(viewFinding("public.<v>")).toContain("Views</span>");
+  expect(viewFinding("public.<v>")).toContain("public.&lt;v&gt;");
 });
 
 const cloud: Model = {
