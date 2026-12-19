@@ -162,7 +162,6 @@ impl Host {
         }
         if disable {
             self.listener.take();
-            let _ = stale(&self.sockets.join("access.sock"));
             if self.login.item(2) != 0 {
                 return Err(());
             }

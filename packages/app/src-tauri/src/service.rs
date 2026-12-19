@@ -98,8 +98,8 @@ pub struct Host {
     profiles: Profiles,
     root: PathBuf,
     sockets: PathBuf,
-    listener: Option<UnixListener>,
-    reopen: Option<UnixListener>,
+    listener: Option<HostListener>,
+    reopen: Option<HostListener>,
     relay: PathBuf,
     entry: PathBuf,
     pending: Option<Pending>,
@@ -115,22 +115,68 @@ pub struct Host {
     download: Option<models::Download>,
 }
 
-fn stale(path: &Path) -> Result<(), ()> {
-    // The installation directory lock excludes another owner during the check.
+struct HostListener {
+    socket: UnixListener,
+    path: PathBuf,
+    identity: (u64, u64),
+}
+
+impl HostListener {
+    fn bind(path: PathBuf) -> Result<Self, ()> {
+        stale(&path)?;
+        let socket = UnixListener::bind(&path).map_err(|_| ())?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
+        let identity = socket_identity(&path)?.ok_or(())?;
+        let listener = Self {
+            socket,
+            path,
+            identity,
+        };
+        listener.socket.set_nonblocking(true).map_err(|_| ())?;
+        Ok(listener)
+    }
+}
+
+impl Drop for HostListener {
+    fn drop(&mut self) {
+        // A concurrent spawn can hold a duplicate during shutdown. Only remove the
+        // name we bound under the installation lock, even if connect still succeeds.
+        let _ = remove_socket(&self.path, self.identity);
+    }
+}
+
+fn socket_identity(path: &Path) -> Result<Option<(u64, u64)>, ()> {
     let metadata = match path.symlink_metadata() {
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         _ => return Err(()),
     };
     if !metadata.file_type().is_socket()
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.mode() & 0o077 != 0
-        || !matches!(UnixStream::connect(path), Err(e) if e.kind()==std::io::ErrorKind::ConnectionRefused)
-        || path.symlink_metadata().map_err(|_| ())?.ino() != metadata.ino()
     {
         return Err(());
     }
+    Ok(Some((metadata.dev(), metadata.ino())))
+}
+
+fn remove_socket(path: &Path, identity: (u64, u64)) -> Result<(), ()> {
+    if socket_identity(path)? != Some(identity) {
+        return Err(());
+    }
     fs::remove_file(path).map_err(|_| ())
+}
+
+fn stale(path: &Path) -> Result<(), ()> {
+    // The installation directory lock excludes another owner during the check.
+    let Some(identity) = socket_identity(path)? else {
+        return Ok(());
+    };
+    if !matches!(UnixStream::connect(path), Err(e) if e.kind()==std::io::ErrorKind::ConnectionRefused)
+    {
+        return Err(());
+    }
+    remove_socket(path, identity)
 }
 
 impl Host {
@@ -154,11 +200,7 @@ impl Host {
             return Err(());
         }
         private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
-        let show = sockets.join("show.sock");
-        stale(&show)?;
-        let reopen = UnixListener::bind(&show).map_err(|_| ())?;
-        fs::set_permissions(&show, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
-        reopen.set_nonblocking(true).map_err(|_| ())?;
+        let reopen = HostListener::bind(sockets.join("show.sock"))?;
         // The launch lock excludes concurrent downloads in this data folder.
         let _ = crate::laya::discard_partial(&root);
         let mut host = Self {
@@ -210,12 +252,7 @@ impl Host {
         self.access.reset();
         self.check_installation()?;
         if self.listener.is_none() {
-            let path = self.sockets.join("access.sock");
-            stale(&path)?;
-            let listener = UnixListener::bind(&path).map_err(|_| ())?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| ())?;
-            listener.set_nonblocking(true).map_err(|_| ())?;
-            self.listener = Some(listener);
+            self.listener = Some(HostListener::bind(self.sockets.join("access.sock"))?);
         }
         stale(&self.sockets.join("relay.sock"))?;
         let owner = self.launch.start_child();
@@ -325,7 +362,7 @@ impl Host {
                 let reopen = state
                     .reopen
                     .as_ref()
-                    .is_some_and(|listener| listener.accept().is_ok());
+                    .is_some_and(|listener| listener.socket.accept().is_ok());
                 if !state.profiles.registry().disabled
                     && !state.failed
                     && state.retry <= Instant::now()
@@ -372,7 +409,7 @@ impl Host {
         {
             self.reconcile()?;
         }
-        if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.accept() {
+        if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.socket.accept() {
             let _ = self.provision(stream);
         }
         self.refresh()?;
@@ -391,14 +428,12 @@ impl Host {
         self.reviews.reset();
         self.listener.take();
         self.reopen.take();
-        let _ = stale(&self.sockets.join("show.sock"));
         self.probes.close();
         self.service.take();
         self.access.shutdown();
         // The worker can report lost files after the last supervision tick.
         // Persist the invalidation while this host still owns the vault.
         let _ = self.check_installation();
-        let _ = stale(&self.sockets.join("access.sock"));
         let _ = stale(&self.sockets.join("relay.sock"));
         let _ = fs::remove_dir(&self.sockets);
     }
