@@ -11,7 +11,9 @@ const wheel = (file) => ({ url: `https://files.pythonhosted.org/packages/aa/${fi
 describe("helper manifest", () => {
   it("lists every input once, pinned and from the approved hosts", () => {
     const list = inputs(manifest);
-    expect(list).toHaveLength(2 + manifest.kev.files.length + manifest.wheels.length);
+    expect(list).toHaveLength(
+      2 + manifest.kev.files.length + manifest.wheels.length + manifest.licenses.length,
+    );
     const hosts = new Set(list.map((i) => new URL(i.url).hostname));
     expect([...hosts].sort()).toEqual(["api.github.com", "files.pythonhosted.org", "github.com"]);
     for (const f of manifest.kev.files) expect(f.url).toContain(`?ref=${manifest.kev.revision}`);

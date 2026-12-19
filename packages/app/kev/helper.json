@@ -355,5 +355,23 @@
       "size": 14750,
       "sha256": "65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147"
     }
+  ],
+  "licenses": [
+    {
+      "distribution": "sentencepiece",
+      "repository": "google/sentencepiece",
+      "revision": "e0cce7d37b065b5140349dbe12c6bcf6192fdd78",
+      "url": "https://api.github.com/repos/google/sentencepiece/contents/LICENSE?ref=e0cce7d37b065b5140349dbe12c6bcf6192fdd78",
+      "size": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "distribution": "tokenizers",
+      "repository": "huggingface/tokenizers",
+      "revision": "88a4498ad4ea1a9487b0a9b0ff881383fd5a06a3",
+      "url": "https://api.github.com/repos/huggingface/tokenizers/contents/LICENSE?ref=88a4498ad4ea1a9487b0a9b0ff881383fd5a06a3",
+      "size": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
   ]
 }
