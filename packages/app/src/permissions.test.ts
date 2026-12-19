@@ -52,7 +52,7 @@ it("renders one escaped batch with reductions first and independent overrides", 
   expect(tabs("permissions")).toMatch(/Service.*Permissions.*Agents.*Decision model/);
   const html = batch(item);
   expect(html).toContain("Accept all 3 changes");
-  expect(html).toContain("“&lt;img&gt; &amp; text”");
+  expect(html).toContain("<blockquote><p>&lt;img&gt; &amp; text</p></blockquote>");
   expect(html).not.toContain("<img>");
   expect(html).toContain("a.&lt;b&gt;");
   expect(html.indexOf("Always ask")).toBeLessThan(html.indexOf("Personal data"));

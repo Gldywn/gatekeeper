@@ -174,6 +174,8 @@ function groups(p: Proposal) {
   }
   return [...tables.values()];
 }
+const quoteMark =
+  '<svg aria-hidden="true" viewBox="0 0 32 24" fill="currentColor"><path id="quote-mark" d="M14 1.5C6 3.5 1 9 1 16.3c0 4 2.8 6.7 6.7 6.7a6.4 6.4 0 0 0 .1-12.8c1.2-2.6 3.8-4.8 7.3-6.1z"/><use href="#quote-mark" x="16"/></svg>';
 const shift = (c: Change) =>
   `<span class="shift">${c.value ? "No" : "Yes"}${glyph("M4 12h16m-6-6 6 6-6 6")}<b>${c.value ? "Yes" : "No"}</b></span>`;
 export function batch(p: Proposal) {
@@ -199,7 +201,7 @@ export function batch(p: Proposal) {
           .join("")}</div>`,
     )
     .join("");
-  return `<div class="bunch review"><div class="resource">${badge(p)}${stack(`Your agent ${escapeName(p.agent)}`, `${count(n, "change")} across ${count(tables.length, "table")}`)}</div><p>“${escapeName(p.reason)}”</p>${rows}<p class="missing" hidden>Unavailable</p>${actions("Reject proposal", n === 1 ? "Accept change" : `Accept all ${n} changes`)}</div>`;
+  return `<div class="bunch review"><div class="resource">${badge(p)}${stack(escapeName(p.agent), `${count(n, "change")} across ${count(tables.length, "table")}`)}</div><figure class="agent-quote">${quoteMark}<figcaption>Your agent says</figcaption><blockquote><p>${escapeName(p.reason)}</p></blockquote></figure>${rows}<p class="missing" hidden>Unavailable</p>${actions("Reject proposal", n === 1 ? "Accept change" : `Accept all ${n} changes`)}</div>`;
 }
 
 export function permissionSettings(

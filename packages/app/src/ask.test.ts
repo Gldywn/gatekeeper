@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
+import type { Proposal } from "../../server/app-only/marks";
 import { missing, permissionPrompt, switchSchemaAccess } from "./ask";
+import { batch } from "./permissions";
 import type { Directory, Profile } from "./profile";
 import { setupIntro } from "./setup";
 
@@ -81,4 +83,23 @@ it("describes each setup prompt for its client", () => {
   expect(setupIntro("other")).toBe(
     "Your agent will add Gatekeeper to your MCP settings and test the connection with SELECT 1.",
   );
+});
+
+it("titles an agent proposal with its short name and quotes its reason verbatim", () => {
+  const html = batch({
+    id: "p",
+    profileId: "a",
+    destinationRevision: "r1",
+    revision: "x",
+    agent: "Codex CLI",
+    harness: "codex-cli",
+    reason: "Contact details found.\n\nAsk before reading <cost> & `id`.",
+    changes: [{ schema: "s", table: "t", column: "c", property: "always_ask", value: true }],
+  } as Proposal);
+  expect(html).toContain("<b>Codex CLI</b>");
+  expect(html).not.toContain("Your agent Codex CLI");
+  expect(html).toContain(
+    "<figcaption>Your agent says</figcaption><blockquote><p>Contact details found.\n\nAsk before reading &lt;cost&gt; &amp; `id`.</p></blockquote>",
+  );
+  expect(html).not.toContain("“");
 });
