@@ -1,15 +1,13 @@
 name: release-please
 
-# Conventional-commit-driven releases. release-please maintains a "Release PR" that bumps the
-# single repo-wide version (root package.json, both package manifests, and the plugin's
-# manifest.json) and updates the CHANGELOG. Merging that PR creates a *draft* GitHub release,
-# which this workflow then fills with the plugin assets. A human publishes the draft, and that
-# publish event is what triggers the npm publication of the server.
+# Conventional-commit-driven releases of Gatekeeper for Mac. release-please maintains a
+# "Release PR" that bumps the app's version (root package.json, the app's Cargo.toml and
+# Cargo.lock) and updates the CHANGELOG. Merging that PR creates a *draft* GitHub release and
+# its tag. The app's signed assets are attached by hand, outside CI (docs/RELEASING.md), and a
+# human publishes the draft.
 #
-# One version for the whole repo on purpose: the plugin and the server speak the wire contract
-# in packages/shared, and Beekeeper Studio installs a plugin by reading this repo's single
-# /releases/latest. Independent per-package releases would let a server-only release become
-# "latest" and hide the plugin's assets from the Beekeeper plugin manager.
+# The Beekeeper Studio plugin and the npm server are deprecated: nothing here builds, bumps or
+# publishes them any more.
 on:
   push:
     branches:
@@ -23,24 +21,8 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
-        id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-
-  # Releases created with the default GITHUB_TOKEN do not trigger `on: push: tags` or
-  # `on: release` workflows, so the plugin build is chained here rather than tag-triggered.
-  plugin-assets:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release-plugin.yml
-    with:
-      tag: ${{ needs.release-please.outputs.tag_name }}
-      ref: ${{ github.sha }}
