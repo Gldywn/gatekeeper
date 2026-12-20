@@ -2,3 +2,6 @@
 # neither may be touched by end-of-line normalisation.
 *.icns binary
 packages/server/notifier/Info.plist -text
+# The frozen plugin build is checked byte for byte against its SHA256SUMS, and is not ours to
+# count in the repository's languages.
+legacy/** -text linguist-vendored

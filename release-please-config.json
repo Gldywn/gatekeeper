@@ -10,7 +10,7 @@
       "include-component-in-tag": false,
       "draft": true,
       "force-tag-creation": true,
-      "exclude-paths": ["landing"],
+      "exclude-paths": ["landing", "legacy"],
       "extra-files": [
         {
           "type": "toml",

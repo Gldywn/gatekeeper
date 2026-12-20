@@ -16,6 +16,7 @@ styles and SQL analysis. `packages/shared` holds the wire types and the design t
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
 connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
+`legacy/beekeeper-plugin` is the released build of the Beekeeper Studio plugin, 1.3.1.
 
 The Beekeeper Studio plugin and the npm MCP server are deprecated. Neither ships another
 release, not even a fix: release tooling no longer bumps or publishes them
@@ -142,8 +143,10 @@ nor the script, yourself.
   version-neutral. Never tell people to upgrade to use a feature. If Gatekeeper components
   do not match, show one generic message and let the update and restart flow fix it.
 - Conventional Commits: release-please derives the app's version and changelog from them
-  (`docs/RELEASING.md`). A `feat` or `fix` anywhere outside `landing/` counts toward the
-  next app release, shared code included.
+  (`docs/RELEASING.md`). A `feat` or `fix` anywhere outside `landing/` and `legacy/` counts
+  toward the next app release, shared code included.
+- `legacy/beekeeper-plugin` is the plugin build people install, checked in CI against its
+  `SHA256SUMS`. Never edit, reformat or rebuild it.
 - `packages/plugin/src/sql/classify.ts` is the execution gate. A change there comes with a
   test for the new case and never relaxes an existing one.
 - Credentials, pairing tokens and result rows never go to logs, fixtures or MCP payloads

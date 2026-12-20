@@ -6,8 +6,9 @@ published in this repository's GitHub Releases, where installed copies find thei
 The Beekeeper Studio plugin and the npm MCP server are deprecated
 ([AGENTS.md](../AGENTS.md#what-this-is)). Neither ships another release, not even a fix. Their
 last version, 1.3.1, stays where it is: on npm, on the MCP Registry and on the `v1.3.1` GitHub
-release. The workflows that built and published them (`release-plugin.yml`,
-`publish-server.yml`, `publish-registry.yml`) are disabled until the plugin route cleanup.
+release. The repository keeps that plugin build in `legacy/beekeeper-plugin`. The workflows
+that built and published them (`release-plugin.yml`, `publish-server.yml`,
+`publish-registry.yml`) are disabled until the plugin route cleanup.
 
 ## The app's version
 
@@ -22,7 +23,8 @@ The plugin manifest, `packages/server`, `packages/shared`, `server.json` and the
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
 counts toward the next app release, including commits to code the app shares with the plugin
-and the server, because the app bundles it. Commits that only touch `landing/` do not.
+and the server, because the app bundles it. Commits that only touch `landing/` or `legacy/` do
+not.
 
 ## App signing
 
@@ -189,7 +191,7 @@ release-please only bumps on `feat:` and `fix:`. A `docs:`, `ci:` or `chore:` co
 `main` and opens nothing, which is usually what you want.
 
 To force a release anyway, end a commit message with `Release-As: x.y.z` as its **last
-paragraph**, in a pull request that changes at least one file outside `landing/`:
+paragraph**, in a pull request that changes at least one file outside `landing/` and `legacy/`:
 
 ```bash
 git commit -m "chore: release 1.4.1" -m "Release-As: 1.4.1"

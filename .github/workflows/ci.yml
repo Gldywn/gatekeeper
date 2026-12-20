@@ -26,6 +26,16 @@ jobs:
           # The token is useless after checkout; don't leave it in .git/config while
           # test code runs.
           persist-credentials: false
+      # The frozen plugin build stays byte for byte what SHA256SUMS lists, with no file added.
+      - name: Check the frozen Beekeeper plugin build
+        working-directory: legacy/beekeeper-plugin
+        run: |
+          shasum -a 256 -c --quiet SHA256SUMS
+          diff <(cut -d' ' -f3 SHA256SUMS) \
+            <(find . -type f ! -name SHA256SUMS ! -name README.md | sed 's|^\./||' | LC_ALL=C sort) \
+            || { echo "::error::legacy/beekeeper-plugin holds files SHA256SUMS does not list."; exit 1; }
+          jq -e '.id == "gatekeeper" and .version == "1.3.1"' manifest.json > /dev/null \
+            || { echo "::error::The frozen manifest must stay gatekeeper 1.3.1."; exit 1; }
       # The MCP Registry compares the published npm version's mcpName with server.json, and an
       # npm version cannot be republished, so a mismatch has to fail here, before the release.
       # Also catches a Release PR that bumped the packages but not server.json.
