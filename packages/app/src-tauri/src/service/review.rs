@@ -330,6 +330,21 @@ impl Reviews {
         reviews
     }
 
+    /// Each card's reference, binding and whether an executor job holds it.
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> Vec<(Uuid, Value, bool)> {
+        let cards = self.cards.iter();
+        cards
+            .map(|(r, c)| (*r, c.bound.clone(), c.result.is_some()))
+            .collect()
+    }
+
+    // The next update renews leases and claims at once.
+    #[cfg(test)]
+    pub(super) fn renew_now(&mut self) {
+        self.next = None;
+    }
+
     pub(super) fn running(&self) -> Option<Uuid> {
         self.cards
             .values()

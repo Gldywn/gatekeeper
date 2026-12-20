@@ -83,6 +83,12 @@ pub(super) struct Access {
 }
 
 impl Access {
+    // Lets host tests claim work without a database behind the profile.
+    #[cfg(test)]
+    pub(super) fn mark_ready(&mut self, key: (Uuid, Uuid)) {
+        self.openings.insert(key, Opening::Ready);
+    }
+
     pub(super) fn rejected(&self, key: (Uuid, Uuid)) -> bool {
         matches!(
             self.openings.get(&key),
