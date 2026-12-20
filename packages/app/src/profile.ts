@@ -105,7 +105,7 @@ export function confirmChange(
   dialog.className = "confirm-change";
   dialog.setAttribute("aria-labelledby", "question");
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
-    ${typeof body === "string" && body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+    ${typeof body === "string" && body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
   if (typeof body !== "string") dialog.querySelector("form")!.before(body);
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {

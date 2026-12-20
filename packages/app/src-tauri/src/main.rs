@@ -1,4 +1,4 @@
-use gatekeeper_app::{postgres, profiles};
+use gatekeeper_app::{postgres, profiles, profiles::OpenError};
 mod desktop;
 mod editor;
 #[cfg(feature = "proof")]
@@ -64,6 +64,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "autoMode"
                 | "permissions"
                 | "releaseNotes"
+                | "installUpdate"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
@@ -83,6 +84,23 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
             }
             release_notes();
         }
+        return Ok(true.into());
+    }
+    #[cfg(not(feature = "proof"))]
+    if body == &serde_json::json!({"action":"update"}) {
+        return gatekeeper_app::update::status(window.app_handle());
+    }
+    #[cfg(not(feature = "proof"))]
+    if body == &serde_json::json!({"action":"checkUpdate"}) {
+        return gatekeeper_app::update::check_now(window.app_handle());
+    }
+    #[cfg(not(feature = "proof"))]
+    if body == &serde_json::json!({"action":"installUpdate"}) {
+        return gatekeeper_app::update::install(window.app_handle(), &host);
+    }
+    // Through the menu's path, which asks first while a query runs.
+    if body == &serde_json::json!({"action":"quit"}) {
+        window.app_handle().exit(0);
         return Ok(true.into());
     }
     if body == &serde_json::json!({"action":"quit","confirmed":true}) {
@@ -154,6 +172,59 @@ fn setup(app: &tauri::App, _: &mut WindowConfig) -> tauri::Result<std::path::Pat
     Ok(root)
 }
 
+// A refused Keychain prompt is often a misclick: ask again rather than exit with nothing shown.
+fn retry<T>(
+    mut open: impl FnMut() -> Result<T, OpenError>,
+    mut again: impl FnMut() -> bool,
+) -> Result<T, OpenError> {
+    loop {
+        match open() {
+            Err(OpenError::Refused) if again() => (),
+            result => return result,
+        }
+    }
+}
+
+#[cfg(not(feature = "proof"))]
+fn keychain_refused() -> bool {
+    unsafe extern "C" {
+        fn keychain_retry() -> bool;
+    }
+    unsafe { keychain_retry() }
+}
+
+#[cfg(feature = "proof")]
+fn keychain_refused() -> bool {
+    false
+}
+
+#[test]
+fn a_refused_keychain_asks_again_until_declined() {
+    let mut attempts = 0;
+    let opened = retry(
+        || {
+            attempts += 1;
+            if attempts < 3 {
+                Err(OpenError::Refused)
+            } else {
+                Ok(attempts)
+            }
+        },
+        || true,
+    );
+    assert_eq!(opened, Ok(3));
+    let mut asked = 0;
+    let mut ask = || {
+        asked += 1;
+        asked < 2
+    };
+    let refused = retry(|| Err::<(), _>(OpenError::Refused), &mut ask);
+    assert_eq!(refused, Err(OpenError::Refused));
+    let other = retry(|| Err::<(), _>(OpenError::Other), &mut ask);
+    assert_eq!(other, Err(OpenError::Other));
+    assert_eq!(asked, 2);
+}
+
 fn fit_window(config: &mut WindowConfig, work: tauri::LogicalSize<f64>) {
     config.width = config.width.min(work.width);
     if work.height < config.height {
@@ -206,7 +277,10 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-connection")) {
         std::process::exit(if postgres::probe().is_ok() { 0 } else { 1 });
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(feature = "proof"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .invoke_handler(tauri::generate_handler![shell])
         .setup(|app| {
             #[cfg(feature = "proof")]
@@ -221,8 +295,11 @@ fn main() {
             let root = setup(app, &mut config)?;
             match Launch::acquire(&root) {
                 Ok(launch) => {
-                    let profiles = profiles::Profiles::open(&root, launch.installation_id)
-                        .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
+                    let profiles = retry(
+                        || profiles::Profiles::open(&root, launch.installation_id),
+                        keychain_refused,
+                    )
+                    .map_err(|_| std::io::Error::other("profile storage unavailable"))?;
                     let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
                     let entry = relay.with_file_name(if cfg!(feature = "proof") {
                         "test-service"
@@ -243,6 +320,10 @@ fn main() {
                 }
                 Err(e) => return Err(e.into()),
             };
+            #[cfg(not(feature = "proof"))]
+            app.manage(gatekeeper_app::update::Updates::new(
+                gatekeeper_app::update::misplaced(&std::env::current_exe()?),
+            ));
             WebviewWindowBuilder::from_config(app, &config)?
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)

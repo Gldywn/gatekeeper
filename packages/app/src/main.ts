@@ -28,6 +28,13 @@ import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
+import {
+  checkForUpdates,
+  offerUpdate,
+  runsMisplaced,
+  showMisplaced,
+  updateAtLaunch,
+} from "./update";
 
 declare global {
   interface Window {
@@ -136,6 +143,7 @@ function mount(version: string, profiles: Profile[]) {
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
+      if (runsMisplaced()) return showMisplaced();
       const { state } = await serviceStatus();
       if (opener.isConnected)
         showSettings(
@@ -247,7 +255,11 @@ function mount(version: string, profiles: Profile[]) {
     }
     if (document.querySelector("dialog[open], [inert]")) return;
     if (payload === "about") return about(version);
+    if (payload === "checkUpdate") return void checkForUpdates(main, version);
+    if ((payload === "connect" || payload === "agents") && runsMisplaced())
+      return void showMisplaced();
     if (main.querySelector(".profile, [data-deny-input]")) return;
+    if (payload === "update") return void offerUpdate(main);
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
@@ -283,6 +295,8 @@ function mount(version: string, profiles: Profile[]) {
   void serviceStatus().then(({ state }) => {
     if (state === "busy" || state === "unavailable" || state === "permission") showSettings();
   });
+  if (import.meta.env.MODE !== "proof")
+    void updateAtLaunch(main).catch(() => console.error("Could not read the update state"));
   document.addEventListener("keydown", (event) => {
     if (event.metaKey && event.key === ",") {
       event.preventDefault();

@@ -101,6 +101,45 @@ impl Host {
         Some(name.to_string())
     }
 
+    // A running read keeps the service as it is, and the reply names its connection.
+    fn drain(&mut self) -> Result<Option<Value>, ()> {
+        if self.service.is_none() {
+            return Ok(None);
+        }
+        let mut command = json!({"command":"drain"});
+        if let Some(name) = self.running() {
+            command["preparing"] = json!(name);
+        }
+        let reply = self.service()?.call(command)?;
+        if reply["running"].is_string() {
+            return Ok(Some(reply));
+        }
+        if reply != json!({"drained":true}) {
+            return Err(());
+        }
+        self.pending = None;
+        self.reviews.reset();
+        self.access.reset();
+        self.service.take();
+        Ok(None)
+    }
+
+    // Supervision must not restart a drained service while the update replaces the app.
+    pub fn stop_for_update(&mut self) -> Result<Option<Value>, ()> {
+        if self.stopped {
+            return Err(());
+        }
+        let reply = self.drain()?;
+        self.failed |= reply.is_none();
+        Ok(reply)
+    }
+
+    pub fn resume_after_update(&mut self) {
+        if !self.stopped && !self.profiles.registry().disabled {
+            let _ = self.restart();
+        }
+    }
+
     pub(super) fn change_service(&mut self, operation: &str) -> Result<Value, ()> {
         if self.stopped {
             return Err(());
@@ -133,22 +172,8 @@ impl Host {
         } else {
             None
         };
-        if self.service.is_some() {
-            let mut command = json!({"command":"drain"});
-            if let Some(name) = self.running() {
-                command["preparing"] = json!(name);
-            }
-            let reply = self.service()?.call(command)?;
-            if reply["running"].is_string() {
-                return Ok(reply);
-            }
-            if reply != json!({"drained":true}) {
-                return Err(());
-            }
-            self.pending = None;
-            self.reviews.reset();
-            self.access.reset();
-            self.service.take();
+        if let Some(reply) = self.drain()? {
+            return Ok(reply);
         }
         // Keep a failed disable stopped in this launch even if storage or macOS refuses.
         self.failed = true;

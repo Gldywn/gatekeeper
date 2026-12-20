@@ -621,6 +621,34 @@ fn shutdown_removes_only_its_own_sockets_even_with_duplicate_descriptors() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn update_waits_for_a_running_read() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let body = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":5432,"database":"ledger","user":"analyst","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let saved = host.handle(&body).unwrap().finish(|_| panic!());
+    let profile = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    host.reviews = review::Reviews::with_read(profile);
+    assert_eq!(
+        host.stop_for_update().unwrap(),
+        Some(json!({"running":"Billing"}))
+    );
+    assert!(host.service.is_some() && !host.failed);
+    assert_eq!(host.status()["state"], "running");
+    host.reviews = Default::default();
+    assert_eq!(host.stop_for_update().unwrap(), None);
+    assert!(host.service.is_none() && host.failed);
+    host.resume_after_update();
+    assert_eq!(host.status()["state"], "running");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn service_lifecycle() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

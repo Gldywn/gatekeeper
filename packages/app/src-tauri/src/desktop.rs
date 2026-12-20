@@ -29,6 +29,7 @@ pub(super) extern "C" fn select(command: i32) {
         4 => "agents",
         5 => "restart",
         7 => "queue",
+        8 => "checkUpdate",
         _ => return,
     };
     let _ = app.emit_to("main", "desktop", name);
@@ -61,11 +62,15 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
                 return;
             }
             #[cfg(not(feature = "proof"))]
-            unsafe {
+            {
+                let updates = gatekeeper_app::update::enabled(app);
                 unsafe extern "C" {
-                    fn start_desktop(invoke: extern "C" fn(i32));
+                    fn start_desktop(invoke: extern "C" fn(i32), updates: bool);
                 }
-                start_desktop(select);
+                unsafe { start_desktop(select, updates) };
+                if updates {
+                    gatekeeper_app::update::schedule(app.clone());
+                }
             }
             Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver);
         }

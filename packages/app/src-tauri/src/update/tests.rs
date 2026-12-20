@@ -1,0 +1,365 @@
+use super::*;
+use std::collections::HashMap;
+use std::ffi::{CStr, c_char};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::process::{Command, Stdio};
+use tauri_plugin_updater::Updater;
+
+const ID: &CStr = c"dev.trygatekeeper.test";
+const ERR_SEC_CS_REQ_FAILED: i32 = -67050;
+const ARCHIVE: &str = "/releases/download/v1.4.1/Gatekeeper.app.tar.gz";
+const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>gatekeeper-app</string>
+<key>CFBundleIdentifier</key><string>dev.trygatekeeper.test</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+"#;
+
+unsafe extern "C" {
+    fn check_helper(path: *const c_char, id: *const c_char, team: *const c_char) -> i32;
+}
+
+// An ad hoc test host has no team: a null team checks the identifier alone.
+fn status(bundle: &Path, team: *const c_char) -> i32 {
+    let path = CString::new(bundle.as_os_str().as_encoded_bytes()).unwrap();
+    unsafe { check_helper(path.as_ptr(), ID.as_ptr(), team) }
+}
+
+fn same_identifier(bundle: &Path) -> bool {
+    status(bundle, std::ptr::null()) == 0
+}
+
+fn cli() -> Command {
+    let mut command =
+        Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../node_modules/.bin/tauri"));
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .env_remove("TAURI_SIGNING_PRIVATE_KEY")
+        .env_remove("TAURI_SIGNING_PRIVATE_KEY_PATH")
+        .env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
+    command
+}
+
+fn temp() -> PathBuf {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+// A throwaway key from the workspace's Tauri CLI, generated once per run.
+fn throwaway() -> &'static (PathBuf, String) {
+    static KEY: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let key = temp().join("updater.key");
+        let generated = cli()
+            .args(["signer", "generate", "--ci", "-w"])
+            .arg(&key)
+            .status();
+        assert!(generated.unwrap().success());
+        let pubkey = fs::read_to_string(key.with_extension("key.pub")).unwrap();
+        (key, pubkey)
+    })
+}
+
+// Each CLI call starts Node: one release at a time keeps the timed opening tests on time.
+static TURN: Mutex<()> = Mutex::new(());
+
+struct Release {
+    _turn: std::sync::MutexGuard<'static, ()>,
+    dir: PathBuf,
+    key: &'static Path,
+    pubkey: &'static str,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    requests: Arc<Mutex<Vec<String>>>,
+    url: String,
+}
+
+impl Release {
+    fn new() -> Self {
+        let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = temp();
+        let (key, pubkey) = throwaway();
+        let files = Arc::<Mutex<HashMap<String, Vec<u8>>>>::default();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::<Mutex<Vec<String>>>::default();
+        let (served, asked) = (files.clone(), requests.clone());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = Vec::new();
+                let mut byte = [0];
+                while !request.ends_with(b"\r\n\r\n")
+                    && stream.read(&mut byte).is_ok_and(|n| n == 1)
+                {
+                    request.push(byte[0]);
+                }
+                let path = String::from_utf8_lossy(&request)
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_owned();
+                asked.lock().unwrap().push(path.clone());
+                let body = served.lock().unwrap().get(&path).cloned();
+                let (status, body) = body.map_or(("404 Not Found", Vec::new()), |b| ("200 OK", b));
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        Self {
+            _turn: turn,
+            dir,
+            key: key.as_path(),
+            pubkey: pubkey.as_str(),
+            files,
+            requests,
+            url,
+        }
+    }
+
+    fn sign(&self, archive: &[u8], version: &str) -> String {
+        let file = self
+            .dir
+            .join(format!("{}.tar.gz", uuid::Uuid::new_v4().simple()));
+        fs::write(&file, archive).unwrap();
+        let signed = cli()
+            .args(["signer", "sign", "-f"])
+            .arg(self.key)
+            .args(["-p", "", "--app-version", version])
+            .arg(&file)
+            .status();
+        assert!(signed.unwrap().success());
+        fs::read_to_string(file.with_extension("gz.sig")).unwrap()
+    }
+
+    fn publish(&self, version: &str, archive: &[u8], signature: &str) {
+        self.announce(version, ARCHIVE, archive, signature);
+    }
+
+    fn announce(&self, version: &str, path: &str, archive: &[u8], signature: &str) {
+        let manifest = json!({"version": version, "platforms": {"darwin-aarch64": {
+            "url": format!("{}{path}", self.url), "signature": signature}}});
+        let mut files = self.files.lock().unwrap();
+        files.insert("/latest.json".into(), manifest.to_string().into_bytes());
+        files.insert(path.into(), archive.to_vec());
+    }
+
+    // The loopback server stands in for this repository's releases.
+    fn stage(
+        &self,
+        update: Update,
+        app: &Path,
+        accept: impl Fn(&Path) -> bool,
+    ) -> Result<Staged, Cause> {
+        let source = format!("{}/releases/download/", self.url);
+        tauri::async_runtime::block_on(Staged::download(update, app.to_path_buf(), &source, accept))
+    }
+
+    // The app's own updater settings, with the throwaway key and the loopback endpoint.
+    fn updater(&self, app: &Path) -> Updater {
+        let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let mut settings = config["plugins"]["updater"].clone();
+        settings["pubkey"] = json!(self.pubkey);
+        settings["endpoints"] = json!([format!("{}/latest.json", self.url)]);
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), settings);
+        context.package_info_mut().version = "1.4.0".parse().unwrap();
+        let mock = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        mock.updater_builder()
+            .executable_path(app.join("Contents/MacOS/gatekeeper-app"))
+            .no_proxy()
+            .build()
+            .unwrap()
+    }
+
+    // An ad hoc signed bundle that names the release it comes from.
+    fn bundle(&self, release: &str) -> PathBuf {
+        let app = self.dir.join(release).join("Gatekeeper.app");
+        let contents = app.join("Contents");
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        fs::create_dir_all(contents.join("Resources")).unwrap();
+        fs::write(contents.join("Info.plist"), PLIST).unwrap();
+        fs::copy("/usr/bin/true", contents.join("MacOS/gatekeeper-app")).unwrap();
+        fs::write(contents.join("Resources/release"), release).unwrap();
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier"])
+            .arg(ID.to_str().unwrap())
+            .arg(&app)
+            .stderr(Stdio::null())
+            .status();
+        assert!(signed.unwrap().success());
+        app
+    }
+}
+
+fn gzip() -> tar::Builder<flate2::write::GzEncoder<Vec<u8>>> {
+    tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ))
+}
+
+fn archive(app: &Path) -> Vec<u8> {
+    let mut tar = gzip();
+    tar.append_dir_all("Gatekeeper.app", app).unwrap();
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+// tar::Builder refuses `..` in a path. The plugin would not, so write the header by hand.
+fn archive_with(name: &str) -> Vec<u8> {
+    let mut header = tar::Header::new_gnu();
+    header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_mode(0o644);
+    header.set_size(1);
+    header.set_cksum();
+    let mut tar = gzip();
+    tar.append(&header, &b"x"[..]).unwrap();
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+fn release(app: &Path) -> String {
+    fs::read_to_string(app.join("Contents/Resources/release")).unwrap()
+}
+
+fn check(updater: &Updater) -> Option<Update> {
+    tauri::async_runtime::block_on(updater.check()).unwrap()
+}
+
+#[test]
+fn installs_only_a_greater_version_signed_for_it() {
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    let updater = server.updater(&installed);
+    for version in ["1.4.0", "1.3.9"] {
+        server.publish(version, &next, &server.sign(&next, version));
+        assert!(check(&updater).is_none());
+    }
+    // A manifest cannot pair the new number with an archive signed for another version.
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.2"));
+    assert_eq!(
+        server
+            .stage(check(&updater).unwrap(), &installed, same_identifier)
+            .err(),
+        Some("signature")
+    );
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let staged = server
+        .stage(check(&updater).unwrap(), &installed, same_identifier)
+        .unwrap();
+    assert_eq!(release(&installed), "installed");
+    staged.install().unwrap();
+    assert_eq!(release(&installed), "next");
+    assert!(same_identifier(&installed));
+}
+
+#[test]
+fn refuses_a_bad_signature_another_team_or_an_escape_before_install() {
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let updater = server.updater(&installed);
+    let next = archive(&server.bundle("next"));
+    let other = archive(&server.bundle("other"));
+    let unreached = |_: &Path| -> bool { unreachable!("refused before the Developer ID check") };
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    server.files.lock().unwrap().remove(ARCHIVE);
+    assert_eq!(
+        server
+            .stage(check(&updater).unwrap(), &installed, unreached)
+            .err(),
+        Some("download")
+    );
+    server.publish("1.4.1", &next, &server.sign(&other, "1.4.1"));
+    assert_eq!(
+        server
+            .stage(check(&updater).unwrap(), &installed, unreached)
+            .err(),
+        Some("signature")
+    );
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let update = check(&updater).unwrap();
+    let checked = std::cell::Cell::new(0);
+    let another_team = |bundle: &Path| {
+        checked.set(checked.get() + 1);
+        assert!(same_identifier(bundle));
+        assert_eq!(
+            status(bundle, c"ABCDE12345".as_ptr()),
+            ERR_SEC_CS_REQ_FAILED
+        );
+        false
+    };
+    assert_eq!(
+        server.stage(update.clone(), &installed, another_team).err(),
+        Some("signature")
+    );
+    // This ad hoc host has no team, so the app's own check accepts nothing.
+    assert!(!unsafe { update_team() });
+    let own = |bundle: &Path| {
+        checked.set(checked.get() + 1);
+        accepted(bundle)
+    };
+    assert_eq!(
+        server.stage(update, &installed, own).err(),
+        Some("signature")
+    );
+    assert_eq!(checked.get(), 2);
+    let escape = format!("escape-{}", uuid::Uuid::new_v4().simple());
+    let outside = archive_with(&format!("Gatekeeper.app/../{escape}"));
+    server.publish("1.4.1", &outside, &server.sign(&outside, "1.4.1"));
+    assert_eq!(
+        server
+            .stage(check(&updater).unwrap(), &installed, unreached)
+            .err(),
+        Some("signature")
+    );
+    assert!(!std::env::temp_dir().join(escape).exists());
+    assert_eq!(release(&installed), "installed");
+}
+
+#[test]
+fn fetches_nothing_announced_outside_the_releases() {
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let updater = server.updater(&installed);
+    let next = archive(&server.bundle("next"));
+    let unreached = |_: &Path| -> bool { unreachable!("refused before the download") };
+    for path in [
+        "/elsewhere/Gatekeeper.app.tar.gz",
+        "/releases/download/../../elsewhere/Gatekeeper.app.tar.gz",
+        "/releases/downloads/Gatekeeper.app.tar.gz",
+    ] {
+        server.announce("1.4.1", path, &next, &server.sign(&next, "1.4.1"));
+        let update = check(&updater).unwrap();
+        assert_eq!(
+            server.stage(update, &installed, unreached).err(),
+            Some("download")
+        );
+    }
+    let asked = server.requests.lock().unwrap().clone();
+    assert!(asked.iter().all(|path| path == "/latest.json"));
+    assert_eq!(asked.len(), 3);
+    assert_eq!(release(&installed), "installed");
+}
+
+#[test]
+fn a_read_only_volume_cannot_take_an_update() {
+    assert!(misplaced(Path::new(
+        "/System/Library/CoreServices/Finder.app"
+    )));
+    assert!(!misplaced(&std::env::temp_dir()));
+}

@@ -441,6 +441,7 @@ impl Host {
         let _ = self.check_installation();
         let _ = stale(&self.sockets.join("relay.sock"));
         let _ = fs::remove_dir(&self.sockets);
+        self.launch.release();
     }
 
     fn reconcile(&mut self) -> Result<(), ()> {

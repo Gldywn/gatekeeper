@@ -395,7 +395,7 @@ reach, and every tool answers `ISOLATED`.
   Gatekeeper attaches no token, no session or build identifier, nothing about your
   connections and no SQL; GitHub receives the usual network and browser metadata (IP
   address, User-Agent, Origin). The plugin keeps only the release tag from the answer. No
-  release asset or code is downloaded, nothing is installed, and Gatekeeper never updates
+  release asset or code is downloaded, nothing is installed, and the plugin never updates
   itself. Beekeeper's plugin manager updates the plugin, and an MCP entry without a pinned
   version lets `npx` fetch a newer server at the next agent launch. Dev builds skip the request.
 
@@ -645,6 +645,18 @@ uses an inherited socket for the five local questions. No network request
 is involved in scoring. A question and its SQL must fit in 1,024 tokens
 including the option markers and special tokens. The app checks all five
 lengths before predicting and never truncates the input.
+
+Updates come only through this repository's GitHub Releases. A Developer ID build reads
+`latest.json` from the latest release at launch, once a day and on Check for Updates….
+The requests carry the updater's User-Agent and nothing about the installation. The app
+fetches no archive announced outside this repository's release downloads. An update
+must be newer than the running version. Its archive must carry a minisign signature from
+the release key that names the announced version. The app then unpacks those same bytes
+into a private folder, as the updater will, and refuses an entry that could leave the
+bundle. The bundle must have the app's identifier and a Developer ID signature from its
+team. Only then does the service drain as for a restart, and the updater install the
+bytes. A stolen release key alone cannot ship code. Ad hoc builds, proof builds, builds
+without the release key and a copy running from a read-only volume never check.
 
 The driver checks its signed parent and uses a fresh connection. It begins
 a read-only transaction and sets a statement timeout. PostgreSQL enforces

@@ -157,6 +157,13 @@ impl Response {
     }
 }
 
+// A declined Keychain prompt is the one failure the person can undo by trying again.
+#[derive(Debug, PartialEq)]
+pub enum OpenError {
+    Refused,
+    Other,
+}
+
 #[cfg(not(any(test, feature = "proof")))]
 struct Vault(String);
 
@@ -164,11 +171,13 @@ struct Vault(String);
 impl Vault {
     const SERVICE: &str = "dev.trygatekeeper.desktop.profiles";
 
-    fn read(&self) -> Result<Option<Vec<u8>>, ()> {
+    fn read(&self) -> Result<Option<Vec<u8>>, OpenError> {
         match security_framework::passwords::get_generic_password(Self::SERVICE, &self.0) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.code() == -25300 => Ok(None), // errSecItemNotFound
-            Err(_) => Err(()),
+            // errSecUserCanceled and errSecAuthFailed answer a declined access prompt.
+            Err(error) if matches!(error.code(), -128 | -25293) => Err(OpenError::Refused),
+            Err(_) => Err(OpenError::Other),
         }
     }
 
@@ -183,11 +192,11 @@ struct Vault(std::path::PathBuf);
 
 #[cfg(any(test, feature = "proof"))]
 impl Vault {
-    fn read(&self) -> Result<Option<Vec<u8>>, ()> {
+    fn read(&self) -> Result<Option<Vec<u8>>, OpenError> {
         match std::fs::read(&self.0) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err(()),
+            Err(_) => Err(OpenError::Other),
         }
     }
 
@@ -311,7 +320,7 @@ impl Directory {
 }
 
 impl Profiles {
-    pub fn open(root: &std::path::Path, installation: Uuid) -> Result<Self, ()> {
+    pub fn open(root: &std::path::Path, installation: Uuid) -> Result<Self, OpenError> {
         #[cfg(not(any(test, feature = "proof")))]
         let (vault, archive) = {
             let _ = root;
@@ -326,10 +335,12 @@ impl Profiles {
             Vault(root.join(format!("synthetic-{installation}-archive"))),
         );
         let directory = match vault.read()? {
-            Some(data) => serde_json::from_slice::<Directory>(&data).map_err(|_| ())?,
+            Some(data) => {
+                serde_json::from_slice::<Directory>(&data).map_err(|_| OpenError::Other)?
+            }
             None => Directory::default(),
         };
-        directory.summaries()?;
+        directory.summaries().map_err(|()| OpenError::Other)?;
         Ok(Self {
             vault,
             archive,

@@ -78,6 +78,23 @@ bool helper_signature(const char *path, const char *identity, bool fixture) {
     }
 }
 
+// An update must carry this app's own team and identifier. An ad hoc build has no
+// team to require, so it never checks for updates.
+bool update_team(void) {
+    @autoreleasepool {
+        return own_signature()[(__bridge NSString *)kSecCodeInfoTeamIdentifier] != nil;
+    }
+}
+
+bool update_signature(const char *path) {
+    @autoreleasepool {
+        NSDictionary *own = own_signature();
+        NSString *team = own[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
+        NSString *identifier = own[(__bridge NSString *)kSecCodeInfoIdentifier];
+        return team && identifier && check_helper(path, identifier.UTF8String, team.UTF8String) == errSecSuccess;
+    }
+}
+
 bool should_notify(uint64_t count, bool granted, bool focused) {
     return count && granted && !focused;
 }
