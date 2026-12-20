@@ -229,8 +229,8 @@ When `allowed` and `pending` are both 1 the native host can open the
 profile on demand, even after relaunch. No foreground selection is required.
 Roster inactivity, disconnect and registration renewal preserve grants.
 
-Withdrawal, deletion or a changed revision rejects unsent work and invalidates
-the cached schema. `policy_json.targetRejection` keeps the cause of an access
+Withdrawal, deletion or a changed revision rejects unsent work and prevents
+delivery of metadata for the old grant. `policy_json.targetRejection` keeps the cause of an access
 refusal for local history. Agents get the same refusal for all targets.
 A sent attempt can still settle for history. Agent reads,
 polls and retries check the original generation at transport handoff. A new
