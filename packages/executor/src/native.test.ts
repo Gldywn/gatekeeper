@@ -37,7 +37,12 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         );
       },
     });
-    async function check(pem?: string, password: string = secret, serverName = "", opening = false) {
+    async function check(
+      pem?: string,
+      password: string = secret,
+      serverName = "",
+      opening = false,
+    ) {
       const cwd = await mkdtemp(join(tmpdir(), "native-probe-"));
       try {
         const process = spawn(app, ["--test-connection"], {
