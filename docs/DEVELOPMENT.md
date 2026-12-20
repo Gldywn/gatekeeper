@@ -53,6 +53,24 @@ After a release build, run
 from the workspace root to check the native connection probe against a temporary
 loopback peer with generated certificates.
 
+### Fixture preview
+
+`pnpm --filter @gatekeeper/app preview:fixtures` serves the app window at
+`http://127.0.0.1:5199/preview/index.html` in any browser, over a fixture host
+(`packages/app/preview/`) that answers the window's `shell` calls from synthetic data. It
+starts no service, opens no socket and reads no Keychain item, so an agent can screenshot and
+drive a screen without building the app. URL parameters set the scenario: `profiles` (0 to 3,
+0 opens the first connection screen), `queue` and `agents` for the selected connection,
+`history` for its decided reads, `running=1` for a read already running, `delay` for how long an
+approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
+`permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
+`agents`, `connect`, `about`). `preview/frame.html?w=440&h=760` renders it at a fixed size.
+Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
+fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
+what the native host draws: the window frame, the connection editor's native fields, menus
+and alerts. The console also shows `libpg-query` failing its default WebAssembly load before
+the window hands it the bundled bytes.
+
 ### Native read proof
 
 Run `pnpm run native-pass` without arguments from the workspace root on macOS.
@@ -422,18 +440,6 @@ The repo ships its dev wiring, so a clone is ready without hand-editing config:
 - **Executor conformance:** `GATEKEEPER_TEST_PG_PORT=54329 pnpm --filter @gatekeeper/executor
   test` runs the executor's conformance suite against the Postgres test database; without the
   variable it reports as skipped ([The reference executor](EXECUTOR.md)).
-- **Fixture preview:** `pnpm --filter @gatekeeper/plugin preview:fixtures` serves the real
-  plugin at `http://127.0.0.1:5199/preview/index.html` over a fixture host and an
-  in-memory broker (`packages/plugin/preview/`), so an agent can screenshot a layout without
-  Beekeeper, a database or the broker. URL parameters set the scenario (`agents`, `queue`,
-  `history` for how many of today's seeded decisions the broker serves, `delay`,
-  `engine=sqlite` for the untested-engine notice, `crypto=0` for a Beekeeper with no Web
-  Crypto, `eol=crlf` or `eol=cr` for statements sent with those line endings,
-  `need=destructive` or `need=both` for a `DELETE` waiting instead of, or beside, the default
-  write, `evaluator=1` for an evaluator Auto mode can turn on with), and
-  `preview/frame.html?w=440&h=800` renders it at a fixed size. Port 5199 is held strictly, so
-  a second worktree adds `--port <free port>`. Agents judge UI work there (`AGENTS.md`); the
-  human checks the real plugin in Beekeeper before merging.
 - **Auto mode catalog fixture:** `test-db/auto-catalog/` holds SQL applied by hand in
   Beekeeper to the synthetic Postgres database, never run automatically. It backs the
   human-driven "Real catalog check" in [Auto mode](AUTO-MODE.md). `cleanup.sql` removes it.
@@ -453,6 +459,7 @@ packages/
   app/               unpublished Mac app
     src/             local interface and test snapshots
     src-tauri/       Mac host, window policy and installation identity
+    preview/         the window in a browser over a fixture host
   server/
     app-only/        unpublished standalone app transports and their tests
     test/beekeeper.test.ts  plugin compatibility with the npm server

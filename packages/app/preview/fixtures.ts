@@ -1,0 +1,394 @@
+import type { Agent } from "../src/access";
+import type { Entry } from "../src/history";
+import type { Catalog } from "../src/models";
+import type { Profile } from "../src/profile";
+import type { Result } from "../src/results";
+import type { Review } from "../src/review";
+
+// Synthetic data for the preview only: invented projects, tables and addresses on
+// example.com, so nothing here can be mistaken for a real database or a real person.
+
+const params = new URLSearchParams(location.search);
+const num = (key: string, fallback: number) => {
+  const raw = params.get(key);
+  return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
+};
+
+export const scenario = {
+  // 0 opens on the first connection screen.
+  profiles: Math.min(num("profiles", 2), 3),
+  agents: num("agents", 2),
+  queue: num("queue", 3),
+  history: num("history", 12),
+  // 1 shows the oldest pending read already running.
+  running: num("running", 0),
+  // How long an approved read runs before its result comes back.
+  delay: num("delay", 800),
+  auto: num("auto", 0),
+  service: params.get("service") ?? "running",
+  // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
+  open: params.get("open"),
+};
+
+export const NOW = Date.now();
+const MIN = 60_000;
+const DAY = 86_400_000;
+
+const CONNECTIONS = [
+  { name: "Billing", database: "billing", color: "Honey" },
+  { name: "Analytics", database: "analytics", color: "Sky" },
+  { name: "Warehouse", database: "warehouse", color: "Mint" },
+] as const;
+
+export function profiles(): Profile[] {
+  return CONNECTIONS.slice(0, scenario.profiles).map((c, i) => ({
+    name: c.name,
+    host: `${c.database}.db.example.com`,
+    port: 5432,
+    database: c.database,
+    user: "gatekeeper_test",
+    tls: "verify-full",
+    settings: { color: c.color, schemaAccess: i === 0, recentlyResolved: 20 },
+    profileId: `profile-${i + 1}`,
+    destinationRevision: `rev-${i + 1}`,
+    editId: `edit-${i + 1}-0`,
+    readOnly: true,
+    hasPassword: true,
+    caName: null,
+  }));
+}
+
+const HARNESSES = ["claude-code", "codex", "opencode"];
+const PROJECTS = [
+  "billing-api",
+  "analytics",
+  "web-app",
+  "etl-jobs",
+  "search-indexer",
+  "payments",
+  "notifications",
+  "admin-panel",
+];
+const TASKS = [
+  "Investigate duplicate invoices",
+  "Weekly retention report",
+  "Fix the slow product search",
+  "Backfill the October exports",
+  "Audit unused indexes",
+  "Reconcile refunds with the payment provider",
+];
+
+export function session(i: number) {
+  return {
+    sessionId: `sess_${(0x8f2c1d07 + i * 7919).toString(16)}`,
+    harness: HARNESSES[i % HARNESSES.length],
+    harnessVersion: null,
+    project: PROJECTS[i % PROJECTS.length],
+    sessionLabel: TASKS[i % TASKS.length],
+  };
+}
+
+export function agents(list: Profile[]): Agent[] {
+  return Array.from({ length: scenario.agents }, (_, i) => {
+    const s = session(i);
+    const allowed = list.map((p) => ({
+      generation: `grant-${i}-${p.profileId}`,
+      profileId: p.profileId,
+      destinationRevision: p.destinationRevision,
+    }));
+    return {
+      id: `agent-${i + 1}`,
+      name: s.project,
+      client: s.harness,
+      sessions: [
+        {
+          label: s.sessionLabel,
+          version: null,
+          active: i % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + i * 3) * MIN,
+          seen: Date.now() - 5_000,
+          targets: allowed.map((g) => g.generation),
+        },
+      ],
+      allowed,
+    };
+  });
+}
+
+export const SQL = {
+  plans: `SELECT p.name AS plan, SUM(i.amount_eur) AS revenue_eur
+FROM invoices i
+JOIN subscriptions s ON s.id = i.subscription_id
+JOIN plans p ON p.id = s.plan_id
+WHERE i.issued_at >= '2026-07-01' AND i.issued_at < '2026-10-01'
+GROUP BY p.name
+ORDER BY revenue_eur DESC`,
+  unpaid: `SELECT i.invoice_number, i.amount_eur, i.issued_at
+FROM invoices i
+LEFT JOIN payments p ON p.invoice_id = i.id
+WHERE p.id IS NULL
+ORDER BY i.issued_at DESC
+LIMIT 100`,
+  dup: `SELECT invoice_number, customer_id, customer_email, amount_eur, issued_at, copies
+FROM (
+  SELECT i.invoice_number, i.customer_id, c.email AS customer_email, i.amount_eur, i.issued_at,
+    COUNT(*) OVER (PARTITION BY i.invoice_number) AS copies
+  FROM invoices i
+  JOIN customers c ON c.id = i.customer_id
+  WHERE i.issued_at >= '2026-10-01'
+) d
+WHERE copies > 1
+ORDER BY invoice_number, issued_at`,
+  active: `SELECT date_trunc('week', o.created_at) AS week, COUNT(DISTINCT o.customer_id) AS active_customers
+FROM orders o
+WHERE o.created_at >= '2026-08-01'
+GROUP BY week
+ORDER BY week`,
+  status: "SELECT status, COUNT(*) AS invoices FROM invoices GROUP BY status",
+  contacts: `SELECT c.email, a.company_name, a.contract_value, a.headcount
+FROM customers c
+JOIN accounts a ON a.id = c.account_id
+WHERE c.phone LIKE '+33%'`,
+  notes:
+    "SELECT c.email, n.body FROM customers c JOIN support_notes n ON n.customer_id = c.id ORDER BY n.created_at DESC LIMIT 50",
+};
+
+const PENDING: [keyof typeof SQL, string][] = [
+  ["plans", "revenue per plan last quarter"],
+  ["unpaid", "list invoices that have no payment yet"],
+  ["contacts", "list customer contacts with their account"],
+  ["dup", "find duplicate invoices this month"],
+  ["notes", "read the latest support notes"],
+];
+
+export function reviews(list: Profile[]): Review[] {
+  const [first, second] = list;
+  if (!first) return [];
+  const rows: Review[] = Array.from({ length: scenario.queue }, (_, i) => {
+    const [key, intent] = PENDING[i % PENDING.length];
+    const s = session(i);
+    return {
+      id: `req_${(0xd05e7a1b3c96 + i * 104729).toString(16)}`,
+      reference: `ref-${i + 1}`,
+      profileId: first.profileId,
+      destinationRevision: first.destinationRevision,
+      sql: SQL[key],
+      intent,
+      createdAt: NOW - (25 - i * 4) * 1000,
+      expiresAt: NOW + (4.5 + i * 0.1) * MIN,
+      sessionId: s.sessionId,
+      session: s,
+      facts: null,
+      decision: null,
+    };
+  });
+  if (scenario.running && rows[0]) rows[0].startedAt = NOW - 4_000;
+  if (second && scenario.queue)
+    rows.push({
+      ...rows[0],
+      id: "req_5b0e2c7d9a14",
+      reference: "ref-other",
+      profileId: second.profileId,
+      destinationRevision: second.destinationRevision,
+      sql: SQL.active,
+      intent: "weekly active customers since August",
+      startedAt: undefined,
+    });
+  return rows;
+}
+
+const DECIDED: [keyof typeof SQL, string, Entry["state"], string | null][] = [
+  ["dup", "find duplicate invoices this month", "approved", null],
+  ["active", "weekly active customers since August", "approved", null],
+  ["status", "count invoices per status", "approved", null],
+  ["notes", "read the latest support notes", "rejected", "Ask for the ticket ids first"],
+  ["plans", "revenue per plan last quarter", "approved", null],
+  ["unpaid", "list invoices that have no payment yet", "expired", null],
+];
+
+export function history(list: Profile[]): Entry[] {
+  const [first] = list;
+  if (!first) return [];
+  return Array.from({ length: scenario.history }, (_, i) => {
+    const [key, intent, state, reason] = DECIDED[i % DECIDED.length];
+    const s = session(i + 1);
+    // Two a day for the latest ones, then spread over the past weeks.
+    const decidedAt = NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
+    const rows = state === "approved" ? result(SQL[key]) : null;
+    return {
+      id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
+      createdAt: decidedAt - 40_000,
+      decidedAt,
+      sessionId: s.sessionId,
+      harness: s.harness,
+      project: s.project,
+      sessionLabel: s.sessionLabel,
+      sql: SQL[key],
+      intent,
+      state,
+      reason,
+      error: null,
+      rowCount: rows?.rowCount ?? null,
+      affectedRows: null,
+      kept: state === "approved",
+      declinedBy: state === "rejected" ? "human" : undefined,
+      reasonTyped: state === "rejected" ? true : undefined,
+      sentCount: rows?.rows.length ?? null,
+      truncated: false,
+    };
+  });
+}
+
+const TEXT = 25;
+const NUMERIC = 1700;
+const DATE = 1082;
+const INT = 20;
+
+function table(fields: [string, number][], rows: (string | null)[][]): Result {
+  return {
+    fields: fields.map(([name, typeOid]) => ({ name, typeOid })),
+    rows,
+    truncated: false,
+    rowCount: rows.length,
+  };
+}
+
+// 18 duplicated invoice numbers and one triplicate: 39 rows, wide enough to exercise the grid.
+function duplicates() {
+  const names = [
+    "a.moreau",
+    "l.bernard",
+    "c.petit",
+    "m.durand",
+    "s.leroy",
+    "j.roux",
+    "e.fontaine",
+    "n.garnier",
+    "p.chevalier",
+    "h.lambert",
+    "r.faure",
+    "t.mercier",
+    "v.blanc",
+    "g.guerin",
+    "b.muller",
+    "o.henry",
+    "k.perrin",
+    "d.morel",
+    "f.girard",
+  ];
+  return names.flatMap((n, i) => {
+    const copies = i === 7 ? 3 : 2;
+    return Array.from({ length: copies }, (_, k) => [
+      `INV-2610-${String(1040 + i * 7).padStart(4, "0")}`,
+      String(10220 + i * 31),
+      `${n}@example.com`,
+      (180 + ((i * 137) % 1900)).toFixed(2),
+      `2026-10-${String(1 + ((i * 3) % 14)).padStart(2, "0")} ${String(8 + ((i + k) % 9)).padStart(2, "0")}:14:22+00`,
+      String(copies),
+    ]);
+  });
+}
+
+export function result(sql: string): Result {
+  if (sql === SQL.dup)
+    return table(
+      [
+        ["invoice_number", TEXT],
+        ["customer_id", INT],
+        ["customer_email", TEXT],
+        ["amount_eur", NUMERIC],
+        ["issued_at", 1184],
+        ["copies", INT],
+      ],
+      duplicates(),
+    );
+  if (sql === SQL.active)
+    return table(
+      [
+        ["week", DATE],
+        ["active_customers", INT],
+      ],
+      Array.from({ length: 11 }, (_, w) => [
+        new Date(Date.UTC(2026, 7, 3 + w * 7)).toISOString().slice(0, 10),
+        String(1180 + ((w * 97) % 260)),
+      ]),
+    );
+  if (sql === SQL.status)
+    return table(
+      [
+        ["status", TEXT],
+        ["invoices", INT],
+      ],
+      [
+        ["paid", "18342"],
+        ["open", "1207"],
+        ["void", "64"],
+      ],
+    );
+  return table(
+    [
+      ["plan", TEXT],
+      ["revenue_eur", NUMERIC],
+    ],
+    [
+      ["Business", "412880.00"],
+      ["Team", "198240.50"],
+      ["Starter", "40112.75"],
+    ],
+  );
+}
+
+// Descriptors as the service lists them (packages/server/app-only/{jev,gemini,laya}.ts).
+const cloud = {
+  location: "cloud",
+  disclosure: "sql",
+  credential: "apiKey",
+  downloadBytes: null,
+  state: "available",
+} as const;
+
+export function catalog(): Catalog {
+  return {
+    policy: "sql-v6",
+    available: [
+      {
+        ...cloud,
+        id: "jev-1.13.0",
+        name: "TypeSafe Jev",
+        provider: "TypeSafe",
+        defaults: {
+          personal_disclosure: 0.57,
+          organization_disclosure: 0.29,
+          action_danger: 0.65,
+          secret_disclosure: 0.355,
+          insufficient_context: 0.36,
+        },
+      },
+      {
+        ...cloud,
+        id: "gemini-decision-2",
+        name: "Gemini Decision",
+        provider: "Google",
+        defaults: {
+          personal_disclosure: 0.108568,
+          organization_disclosure: 0.155109,
+          action_danger: 0.724203,
+          secret_disclosure: 0.107092,
+          insufficient_context: 0.327763,
+        },
+      },
+    ],
+    automatic: scenario.auto ? ["profile-1"] : [],
+    saved: [],
+  };
+}
+
+export const TABLES = [
+  { schema: "public", table: "customers", columns: ["id", "email", "phone", "name", "account_id"] },
+  { schema: "public", table: "accounts", columns: ["id", "company_name", "contract_value"] },
+  {
+    schema: "public",
+    table: "invoices",
+    columns: ["id", "invoice_number", "customer_id", "amount_eur", "status", "issued_at"],
+  },
+  { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
+];
