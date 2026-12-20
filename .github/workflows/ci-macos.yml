@@ -59,7 +59,7 @@ jobs:
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
       - run: "cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib service::tests:: -- --ignored"
       - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
-      - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts
+      - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts src/native-write.test.ts
         env:
           GATEKEEPER_TEST_NATIVE: "1"
 

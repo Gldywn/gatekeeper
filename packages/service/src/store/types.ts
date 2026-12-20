@@ -9,7 +9,8 @@ export type StoreErrorCode =
   | "NOT_OWNER"
   | "LEASE_CONFLICT"
   | "INVALID_STATE"
-  | "IDEMPOTENCY_MISMATCH";
+  | "IDEMPOTENCY_MISMATCH"
+  | "BLOCKED";
 
 export class StoreError extends Error {
   constructor(
@@ -128,6 +129,10 @@ export interface ActivityEntry {
   kept: boolean;
   declinedBy?: import("@gatekeeper/shared").DeclinedBy;
   reasonTyped?: boolean;
+  // The classifier's verdict, the access the attempt was bound to and the mode armed at reservation.
+  verdict: string | null;
+  access: string | null;
+  armedMode: string | null;
 }
 
 export interface StoreOptions {

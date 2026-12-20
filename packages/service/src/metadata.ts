@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAX_WAIT_MS } from "./config.js";
 import { connectionScopeKey, sanitizeConnection } from "./connection.js";
-import { bindTarget, expireMetadata } from "./queue.js";
+import { bindTarget, currentMode, expireMetadata } from "./queue.js";
 import { sanitizeSchema } from "./schema.js";
 import { type SchemaFilter, schemaPayload } from "./schema-payload.js";
 import { queueTransaction, type StoreContext } from "./store/db.js";
+import type { Destination } from "./store/types.js";
 
 export const collected = z
   .object({
@@ -164,16 +165,29 @@ export function finishMetadata(
   registration: string,
 ) {
   const row = ctx.db
-    .prepare(`SELECT answer,filter,schema_access FROM current_metadata WHERE id=?
- AND session_id=? AND registration_id=? AND allowed AND expires>?`)
+    .prepare(`SELECT m.answer,m.filter,m.schema_access,p.read_only,m.profile_id AS profileId,
+ m.destination_revision AS destinationRevision FROM current_metadata m
+ JOIN profiles p USING (profile_id, destination_revision) WHERE m.id=?
+ AND m.session_id=? AND m.registration_id=? AND m.allowed AND m.expires>?`)
     .get(id, session, registration, ctx.now()) as
-    | { answer: string | null; filter: string | null; schema_access: number }
+    | (Destination & {
+        answer: string | null;
+        filter: string | null;
+        schema_access: number;
+        read_only: number;
+      })
     | undefined;
   forget(ctx, id);
   if (!row || (row.filter && !row.schema_access) || !row.answer) return null;
   const result = JSON.parse(row.answer);
   if (result?.end) return result;
-  return result && result.capturedAt <= ctx.now() && ctx.now() - result.capturedAt <= MAX_WAIT_MS
-    ? result
-    : null;
+  if (!result || result.capturedAt > ctx.now() || ctx.now() - result.capturedAt > MAX_WAIT_MS)
+    return null;
+  // The app's controls as they are at delivery, never the database's privileges.
+  if (!row.filter)
+    Object.assign(result, {
+      readOnly: !!row.read_only,
+      mode: currentMode(ctx, row)?.mode ?? "read",
+    });
+  return result;
 }

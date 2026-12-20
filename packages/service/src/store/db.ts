@@ -238,6 +238,10 @@ const MIGRATIONS = [
     created_at INTEGER NOT NULL
   );
   CREATE INDEX feedback_window ON feedback_receipts(registration_id, created_at);`,
+  // Kept with each decision so history never reclassifies past SQL with a newer parser.
+  `ALTER TABLE requests ADD COLUMN verdict TEXT;
+  ALTER TABLE requests ADD COLUMN access TEXT;
+  ALTER TABLE requests ADD COLUMN armed_mode TEXT;`,
 ];
 
 export class UnsupportedSchema extends Error {

@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { AccessMode } from "@gatekeeper/shared";
 import { z } from "zod";
+import { rank } from "../../sql/src/risk.js";
 import { LEASE_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
-import { postgresRoutines } from "./postgres-input.js";
-import { invalidate } from "./queue.js";
+import { postgresRoutines, postgresVerdict } from "./postgres-input.js";
+import { currentMode, invalidate } from "./queue.js";
 import type { StoreContext } from "./store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "./store/requests.js";
 
@@ -27,7 +29,9 @@ const binding = lease.omit({ attemptId: true }).extend({
 const attempt = binding.extend({
   source: z.enum(["human", "automatic"]),
   attemptId: z.string(),
-  access: z.literal("read"),
+  verdict: z.enum(["read", "write", "destructive", "unknown"]),
+  access: z.enum(["read", "write", "destructive"]),
+  modeGeneration: z.string().uuid().optional(),
 });
 const flags = z
   .object({
@@ -47,6 +51,7 @@ const result = z
       .max(1664),
     truncated: z.boolean(),
     rowCount: z.number().int().nonnegative().nullable(),
+    affectedRows: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict();
 export const maintain = z
@@ -64,6 +69,10 @@ export const review = z
         kind: z.literal("approve"),
         flags: flags.optional(),
         observation: observation.optional(),
+        // The second click on a statement the classifier could not read.
+        confirmed: z.literal(true).optional(),
+        // The mode the person approved a change, or confirmed an unknown statement, in.
+        modeGeneration: z.string().uuid().optional(),
       }),
       binding.extend({ kind: z.literal("evaluate") }),
       binding.extend({
@@ -142,7 +151,12 @@ export function decideReview(
     source,
   } = action;
   const row = requireLease(ctx, id, leaseId);
-  const fingerprint = (attemptId: string) =>
+  const fingerprint = (
+    attemptId: string,
+    verdict: string,
+    access: string,
+    modeGeneration?: string,
+  ) =>
     createHash("sha256")
       .update(
         JSON.stringify([
@@ -156,7 +170,9 @@ export function decideReview(
           destinationRevision,
           sql,
           source,
-          "read",
+          verdict,
+          access,
+          ...(modeGeneration ? [modeGeneration] : []),
         ]),
       )
       .digest("hex");
@@ -203,7 +219,10 @@ export function decideReview(
     action.kind === "evaluate"
   ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
-    if (action.kind === "evaluate") return models.inspect(leaseId);
+    // Classified again here, never taken from the card: only a read can be evaluated,
+    // run automatically or teach Remember mode.
+    const verdict = postgresVerdict(row.sql);
+    const read = verdict === "read";
     if (action.kind === "reject") {
       resolve(ctx, id, leaseId, {
         status: "rejected",
@@ -211,11 +230,40 @@ export function decideReview(
         reasonTyped: !!action.reason,
         declinedBy: action.source,
       });
-      if (action.observation && action.reason === undefined)
+      if (read && action.observation && action.reason === undefined)
         learn(ctx, action, id, "reject", action.observation);
       return {};
     }
-    const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
+    // The claim recorded the verdict the card shows. A different one is a stale decision.
+    if (ctx.db.prepare("SELECT verdict FROM requests WHERE id=?").pluck().get(id) !== verdict)
+      throw Error();
+    if (action.kind === "evaluate") {
+      if (!read) throw Error();
+      return models.inspect(leaseId);
+    }
+    const armed = currentMode(ctx, action);
+    const mode = armed?.mode ?? "read";
+    // A read runs read-only in every mode. A change needs the person's own approval in a mode
+    // that covers it, and an unknown statement runs in the mode it was confirmed in. Either way
+    // the approval names the current generation, Read's included, and the binding keeps it.
+    const human =
+      action.kind === "approve" && !!armed && action.modeGeneration === armed.generation;
+    let access: AccessMode;
+    if (read) access = "read";
+    else if (verdict === "unknown" && human && action.confirmed) access = mode;
+    else if (
+      (verdict === "write" || verdict === "destructive") &&
+      human &&
+      rank(mode) >= rank(verdict)
+    )
+      access = verdict;
+    else throw Error();
+    const modeGeneration = read ? undefined : armed?.generation;
+    // The confirmation of an unknown statement is part of the decision the person made.
+    const approval =
+      action.kind === "auto"
+        ? { source, decision: automatic() }
+        : { source, ...(verdict === "unknown" && { confirmed: true as const }) };
     const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
       requestId: id,
@@ -237,6 +285,7 @@ export function decideReview(
     );
     if (
       action.kind === "approve" &&
+      read &&
       action.observation &&
       policy?.permissionHold === leaseId &&
       policy.approval?.source === "automatic" &&
@@ -245,10 +294,16 @@ export function decideReview(
       learn(ctx, action, id, "approve", action.observation);
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
-        lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
-      .run(fingerprint(attemptId), ctx.now() + LEASE_MS, id);
+        lease_expires_at=max(lease_expires_at,?), access=?, armed_mode=? WHERE id=?`)
+      .run(
+        fingerprint(attemptId, verdict, access, modeGeneration),
+        ctx.now() + LEASE_MS,
+        access,
+        mode,
+        id,
+      );
     return {
-      bound: { ...bound, attemptId, access: "read" },
+      bound: { ...bound, attemptId, verdict, access, ...(modeGeneration && { modeGeneration }) },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
       marks: action.kind === "auto" ? rules(ctx, action).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
@@ -257,12 +312,20 @@ export function decideReview(
   if (
     row.state !== "executing" ||
     row.attemptId !== action.attemptId ||
-    (row.policy as { reservation?: string })?.reservation !== fingerprint(action.attemptId) ||
+    (row.policy as { reservation?: string })?.reservation !==
+      fingerprint(action.attemptId, action.verdict, action.access, action.modeGeneration) ||
     (row.policy as { approval?: { source: string } })?.approval?.source !== source
   )
     throw Error();
   if (action.kind === "dispatch") {
     if (!live || handedOff || row.expiresAt <= ctx.now()) throw Error();
+    // Any mode change, reset or protection change since the decision keeps it unsent.
+    // Only an ordinary read, bound without a generation, is independent of the mode.
+    if (
+      action.verdict !== "read" &&
+      (!action.modeGeneration || currentMode(ctx, action)?.generation !== action.modeGeneration)
+    )
+      throw Error();
     if (
       source === "automatic" &&
       !isDeepStrictEqual(
@@ -296,6 +359,8 @@ export function decideReview(
     if (
       !handedOff ||
       Buffer.byteLength(JSON.stringify(outcome)) > 8 * 1024 * 1024 ||
+      // A read is rolled back: it changed nothing it could count.
+      (outcome.affectedRows !== undefined && action.access === "read") ||
       outcome.rows.some((r) => r.length !== outcome.fields.length) ||
       (outcome.truncated
         ? outcome.rowCount !== null && outcome.rowCount <= outcome.rows.length

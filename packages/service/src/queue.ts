@@ -1,15 +1,41 @@
 import { randomUUID } from "node:crypto";
+import type { AccessMode } from "@gatekeeper/shared";
 import { analyzePg } from "../../sql/src/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
-import { postgresPermissions } from "./postgres-input.js";
+import { postgresPermissions, postgresVerdict } from "./postgres-input.js";
 import { handOffAlerts, remindAlerts } from "./store/alerts.js";
 import { logAudit } from "./store/audit.js";
 import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { claimNext, submit } from "./store/requests.js";
 import { type Destination, type GatekeeperRequest, StoreError } from "./store/types.js";
 
-export type Profile = Destination & { name: string; schemaAccess?: boolean };
+export type Profile = Destination & { name: string; schemaAccess?: boolean; readOnly?: boolean };
+
+// The armed mode stays in memory, so a restart or a new owner returns every connection to Read.
+// Every current profile has a row, Read included. Each change or reset rotates the generation,
+// so a decision bound to an earlier one never runs, even after a return to the same mode.
+export function armMode(ctx: StoreContext, target: Destination, mode: AccessMode) {
+  const row = ctx.db
+    .prepare(`SELECT m.read_only FROM modes m JOIN profiles p USING (profile_id, destination_revision)
+      WHERE m.profile_id=? AND m.destination_revision=?`)
+    .get(target.profileId, target.destinationRevision) as { read_only: number } | undefined;
+  if (!row || (mode !== "read" && row.read_only)) return null;
+  const generation = randomUUID();
+  ctx.db
+    .prepare("UPDATE modes SET mode=?, generation=? WHERE profile_id=? AND destination_revision=?")
+    .run(mode, generation, target.profileId, target.destinationRevision);
+  return { mode, generation };
+}
+
+export function currentMode(ctx: StoreContext, target: Destination) {
+  return ctx.db
+    .prepare(`SELECT m.mode, m.generation FROM modes m JOIN profiles p USING
+      (profile_id, destination_revision) WHERE m.profile_id=? AND m.destination_revision=?`)
+    .get(target.profileId, target.destinationRevision) as
+    | { mode: AccessMode; generation: string }
+    | undefined;
+}
 
 // Per-connection state that a restart drops: the directory, delegations and metadata waits.
 export function createTemporaryTables({ db }: StoreContext) {
@@ -21,7 +47,11 @@ export function createTemporaryTables({ db }: StoreContext) {
   END;
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
-    name TEXT NOT NULL, schema_access INTEGER NOT NULL
+    name TEXT NOT NULL, schema_access INTEGER NOT NULL, read_only INTEGER NOT NULL
+  );
+  CREATE TEMP TABLE modes (
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, read_only INTEGER NOT NULL,
+    mode TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(profile_id, destination_revision)
   );
   CREATE TEMP TABLE auto_modes (
     profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, activation TEXT NOT NULL,
@@ -109,9 +139,27 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
   // Preserve elapsed waits under the previous name before replacing the directory.
   expireMetadata(ctx);
   ctx.db.exec("DELETE FROM profiles");
-  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?)");
+  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?)");
   for (const p of profiles)
-    add.run(installationId, p.profileId, p.destinationRevision, p.name, Number(!!p.schemaAccess));
+    add.run(
+      installationId,
+      p.profileId,
+      p.destinationRevision,
+      p.name,
+      Number(!!p.schemaAccess),
+      // A host that does not say keeps the connection protected.
+      Number(p.readOnly !== false),
+    );
+  ctx.db.exec(`DELETE FROM modes WHERE NOT EXISTS (SELECT 1 FROM profiles p
+    WHERE p.profile_id = modes.profile_id AND p.destination_revision = modes.destination_revision)`);
+  // A new destination, or protection turned on or off, starts in Read under a new generation.
+  const start = ctx.db.prepare("INSERT OR REPLACE INTO modes VALUES (?, ?, ?, 'read', ?)");
+  for (const p of ctx.db
+    .prepare(`SELECT p.profile_id, p.destination_revision, p.read_only FROM profiles p
+      LEFT JOIN modes m USING (profile_id, destination_revision)
+      WHERE m.read_only IS NULL OR m.read_only != p.read_only`)
+    .all() as { profile_id: string; destination_revision: string; read_only: number }[])
+    start.run(p.profile_id, p.destination_revision, p.read_only, randomUUID());
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
   for (const table of ["auto_modes", "permissions", "recommendations", "dismissed"])
     ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM profiles p
@@ -279,6 +327,8 @@ export function opening(
   const finish = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
   for (const { id } of metadata.all(...args) as { id: string }[])
     finish.run(JSON.stringify({ end }), id);
+  // Disconnect or a lost route returns the connection to Read, with or without waiters.
+  armMode(ctx, target, "read");
   notifyDecision(ctx);
   return {};
 }
@@ -298,18 +348,22 @@ export function claim(
     | { generation: string; registrationId: string }
     | undefined;
   if (!binding || request.expiresAt <= ctx.now()) throw new Error();
+  // Recomputed for a ticket submitted before verdicts were recorded, or under another parser.
+  const verdict = postgresVerdict(request.sql);
+  ctx.db.prepare("UPDATE requests SET verdict = ? WHERE id = ?").run(verdict, request.id);
   // Only the first lease can use the delegation in effect at submission.
   // A reclaimed proposal must not trigger another evaluation or approval.
   const saved = request.policy as { activation?: string; modelChecked?: number } | null;
   const activation = saved?.activation;
-  const automatic = activation
-    ? (ctx.db
-        .prepare(`SELECT activation,revision FROM auto_modes
+  const automatic =
+    activation && verdict === "read"
+      ? (ctx.db
+          .prepare(`SELECT activation,revision FROM auto_modes
           WHERE profile_id=? AND destination_revision=? AND activation=?`)
-        .get(target.profileId, target.destinationRevision, activation) as
-        | { activation: string; revision: string }
-        | undefined)
-    : undefined;
+          .get(target.profileId, target.destinationRevision, activation) as
+          | { activation: string; revision: string }
+          | undefined)
+      : undefined;
   // An existing route can claim a later request without a waiting preview.
   if (target.opened) markOpening(ctx, [request]);
   if (request.leaseExpiresAt! > request.expiresAt) {
@@ -330,8 +384,12 @@ export function claim(
   } catch {
     // Missing annotations do not prevent review.
   }
+  const armed = currentMode(ctx, target);
   const row = {
     requestId: request.id,
+    verdict,
+    mode: armed?.mode,
+    modeGeneration: armed?.generation,
     permissionPlan: postgresPermissions(request.sql),
     automatic,
     relations,
@@ -352,7 +410,9 @@ export function claim(
   };
   // A stale selection consumes no paid check. Never transfer an activation
   // to a later lease, even if the current selection cannot be used.
-  const planned = saved?.modelChecked ? undefined : models?.plan(row, target.model);
+  // No change or unknown statement reaches a model.
+  const planned =
+    saved?.modelChecked || verdict !== "read" ? undefined : models?.plan(row, target.model);
   if (activation || planned)
     ctx.db
       .prepare(
@@ -457,6 +517,9 @@ export function submitTargeted(
       checkReplay(ctx, request, registrationId, input.target);
       return { request, created };
     }
+    // No approval in any mode can run it, so it never becomes a card.
+    const verdict = postgresVerdict(input.sql);
+    if (verdict === "blocked") throw new StoreError("BLOCKED", "Blocked statement.");
     const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
     const generation = match?.generation ?? null;
     const destination = {
@@ -466,12 +529,13 @@ export function submitTargeted(
     };
     const stamped = ctx.db
       .prepare(`UPDATE requests SET profile_id = ?, destination_revision = ?, released = ?,
-        alert_stage = ? WHERE id = ?`)
+        alert_stage = ?, verdict = ? WHERE id = ?`)
       .run(
         destination.profileId,
         destination.destinationRevision,
         Number(destination.released),
         destination.released ? 0 : 2,
+        verdict,
         request.id,
       );
     const bound = ctx.db
@@ -488,7 +552,8 @@ export function submitTargeted(
         generation,
       );
     if (!stamped.changes || !bound.changes || !ready()) throw new Error();
-    if (match)
+    // Only a read can run automatically, so only a read defers attention for Auto mode.
+    if (match && verdict === "read")
       ctx.db
         .prepare(`UPDATE requests SET policy_json=json_set(COALESCE(policy_json,'{}'),'$.activation',activation)
       FROM auto_modes WHERE auto_modes.profile_id=? AND auto_modes.destination_revision=?

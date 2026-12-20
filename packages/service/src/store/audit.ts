@@ -83,6 +83,7 @@ export function listActivity(
          ORDER BY decided_at DESC, id DESC LIMIT @limit
        )
        SELECT r.id, r.created_at, r.decided_at, r.session_id, r.sql, r.intent, r.state, r.policy_json,
+           r.verdict, r.access, r.armed_mode,
            s.harness, s.project, s.session_label,
            EXISTS (SELECT 1 FROM results k WHERE k.request_id = r.id) AS kept,
            r.row_count, r.affected_rows,
@@ -117,6 +118,9 @@ export function listActivity(
     project: string | null;
     session_label: string | null;
     kept: number;
+    verdict: string | null;
+    access: string | null;
+    armed_mode: string | null;
   }[];
   return rows.map((row) => {
     // A result decided by this version carries its counts in columns; only older or unapproved
@@ -159,6 +163,10 @@ export function listActivity(
         ? { reasonTyped: true }
         : {}),
       ...(policy?.heavy === true ? { heavy: true as const } : {}),
+      // Null on a request from before these were recorded: unknown, never reclassified.
+      verdict: row.verdict,
+      access: row.access,
+      armedMode: row.armed_mode,
     };
   });
 }

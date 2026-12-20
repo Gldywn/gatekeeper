@@ -5,13 +5,14 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 25] = [
+const OPERATIONS: [&str; 26] = [
     "attach",
     "heartbeat",
     "usage",
     "model",
     "permissions",
     "autoMode",
+    "mode",
     "attention",
     "drain",
     "setProfiles",

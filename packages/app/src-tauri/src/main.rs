@@ -305,8 +305,13 @@ fn main() {
             1
         });
     }
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read")) {
-        std::process::exit(if postgres::read::from_host().is_ok() {
+    let arg = std::env::args_os().nth(1);
+    if let Some(change) = match arg.as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--read") => Some(false),
+        Some("--write") => Some(true),
+        _ => None,
+    } {
+        std::process::exit(if postgres::read::from_host(change).is_ok() {
             0
         } else {
             1

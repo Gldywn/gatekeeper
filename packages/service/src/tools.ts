@@ -27,6 +27,7 @@ function exact(value: string) {
   return !value.includes("\0") && toUSVString(value) === value;
 }
 
+const single = "Provide one SQL statement.";
 const request_id = z.string().min(1).refine(exact);
 const target = z
   .string()
@@ -134,6 +135,7 @@ export function registerTools(
         if (error.code === "IDEMPOTENCY_MISMATCH")
           return fail("This idempotency_key was already used for a different query.");
         if (error.code === "INVALID_STATE") return fail("This query cannot be cancelled.");
+        if (error.code === "BLOCKED") return fail(single);
       } else if (!signal?.aborted && !responseSignal.getStore()?.aborted) {
         console.error("[gatekeeper] tool call failed");
       }
@@ -208,7 +210,7 @@ export function registerTools(
               tokens[0].v === ";" ||
               tokens.slice(0, -1).some(({ v }) => v === ";")))
         )
-          return "Provide one SQL statement.";
+          return single;
         const { request, created } = submitTargeted(ctx, registrationId, authorized, {
           sessionId,
           target,

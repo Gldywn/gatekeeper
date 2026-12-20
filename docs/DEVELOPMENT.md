@@ -118,6 +118,8 @@ To check the [read guarantees](APP-READS.md), build the `conformance` example
 first. Run `pnpm --filter @gatekeeper/executor test src/native-read.test.ts`
 with `GATEKEEPER_DISPOSABLE_PG_PORT` set to the port of a disposable PostgreSQL
 16 instance. The tests create a schema with synthetic data and routines.
+`src/native-write.test.ts` checks the native change path the same way, as a login
+role it creates and drops. Its observer session confirms each commit or rollback.
 Set `max_prepared_transactions` above zero at server startup to exercise the
 guard on a server that supports prepared transactions. Destroy the instance
 after testing.

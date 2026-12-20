@@ -268,6 +268,7 @@ impl Card {
         let binding = self.bound.as_object_mut().ok_or(())?;
         binding.remove("attemptId");
         binding.remove("access");
+        binding.remove("verdict");
         let view = self.view.as_object_mut().ok_or(())?;
         view.remove("startedAt");
         view.remove("automatic");
@@ -327,6 +328,21 @@ impl Reviews {
             },
         );
         reviews
+    }
+
+    /// Each card's reference, binding and whether an executor job holds it.
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> Vec<(Uuid, Value, bool)> {
+        let cards = self.cards.iter();
+        cards
+            .map(|(r, c)| (*r, c.bound.clone(), c.result.is_some()))
+            .collect()
+    }
+
+    // The next update renews leases and claims at once.
+    #[cfg(test)]
+    pub(super) fn renew_now(&mut self) {
+        self.next = None;
     }
 
     pub(super) fn running(&self) -> Option<Uuid> {
@@ -434,9 +450,11 @@ impl Reviews {
     }
 }
 
-fn capped(mut result: Value) -> Result<Value, ()> {
+fn capped(result: Value) -> Result<Value, ()> {
     if result["ok"] != true {
+        // Only PostgreSQL's confirmed rollback makes a failure without SQLSTATE certain.
         let uncertain = result["dispatched"] == true
+            && result["rolledBack"] != true
             && (result["kind"] == "connection" || result["code"].is_null());
         let error = if uncertain {
             "execution_unknown"
@@ -455,30 +473,7 @@ fn capped(mut result: Value) -> Result<Value, ()> {
         }
         return Ok(outcome);
     }
-    let rows = std::mem::take(&mut result["rows"]);
-    let rows = rows.as_array().ok_or(())?;
-    let total = (result["truncated"] != true).then_some(rows.len());
-    let mut outcome = json!({
-        "status": "approved", "fields": result["fields"], "rows": [],
-        "truncated": result["truncated"], "rowCount": total,
-    });
-    let mut size = serde_json::to_vec(&outcome).map_err(|_| ())?.len();
-    if size > MAX_BYTES {
-        return Err(());
-    }
-    let mut keep = 0;
-    for row in rows.iter().take(10000) {
-        size += serde_json::to_vec(row).map_err(|_| ())?.len() + usize::from(keep > 0);
-        if size > MAX_BYTES {
-            break;
-        }
-        keep += 1;
-    }
-    if keep < rows.len() {
-        outcome["truncated"] = json!(true);
-    }
-    outcome["rows"] = Value::Array(rows[..keep].to_vec());
-    Ok(outcome)
+    crate::executor::receipt(result, MAX_BYTES).ok_or(())
 }
 
 impl Host {
@@ -688,6 +683,8 @@ impl Host {
         }
         card.bound["attemptId"] = json!(attempt);
         card.bound["access"] = json!("read");
+        // The reservation must agree with the verdict the card was claimed under.
+        card.bound["verdict"] = card.view["verdict"].clone();
         if reply["bound"] != card.bound {
             return Err(());
         }
@@ -922,7 +919,7 @@ impl Host {
                 .ok_or(())?;
             let view = json!({
                 "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
-                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
+                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
                 "sessionId":reply["sessionId"], "session":{
                     "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
@@ -1345,7 +1342,7 @@ fn withdrawn_auto_attempt_keeps_only_the_human_binding() {
     card.model = Some(Uuid::new_v4());
     card.stop = Some(mpsc::channel().1);
     card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
-        "source":"automatic","access":"read","attemptId":"old"});
+        "source":"automatic","access":"read","verdict":"read","attemptId":"old"});
     card.view = json!({"id":"one","decision":{"concerns":[]},"automatic":true,
         "startedAt":1,"stop":"pending"});
     card.return_to_review(&json!({"kind":"routines","finding":"Review required."}))
@@ -1378,6 +1375,30 @@ fn distinguishes_unsent_failures_from_lost_results() {
         failed("database", true, Some("42703".into()))["sqlstate"],
         "42703"
     );
+    let mut rolled = crate::executor::failure("cancelled", true, None);
+    assert_eq!(
+        capped(rolled.clone()).unwrap()["error"],
+        "execution_unknown"
+    );
+    rolled["rolledBack"] = json!(true);
+    assert_eq!(
+        capped(rolled).unwrap(),
+        json!({"status":"failed","error":"Stop requested"})
+    );
+}
+
+#[test]
+fn keeps_a_change_receipt_past_the_cut() {
+    let change = json!({"ok":true,"fields":[{"name":"id","typeOid":23}],"rows":[["1"]],
+        "truncated":true,"rowCount":3,"affectedRows":3});
+    assert_eq!(
+        capped(change).unwrap(),
+        json!({"status":"approved","fields":[{"name":"id","typeOid":23}],"rows":[["1"]],
+            "truncated":true,"rowCount":3,"affectedRows":3})
+    );
+    let silent =
+        json!({"ok":true,"fields":[],"rows":[],"truncated":false,"rowCount":0,"affectedRows":2});
+    assert_eq!(capped(silent).unwrap()["affectedRows"], 2);
 }
 
 #[test]

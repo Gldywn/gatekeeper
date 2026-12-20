@@ -12,6 +12,7 @@ import { editPermissions, permissionCommand, rules } from "./permissions.js";
 import { lines } from "./private.js";
 import { MAX_INPUT } from "./protocol.js";
 import {
+  armMode,
   attention,
   claim,
   decide,
@@ -39,7 +40,14 @@ const value = z
 const destination = { profileId: value, destinationRevision: value };
 const agent = z.object({ harness: value, project: value }).strict();
 const profiles = z.array(
-  z.object({ ...destination, name: value, schemaAccess: z.boolean().optional() }).strict(),
+  z
+    .object({
+      ...destination,
+      name: value,
+      schemaAccess: z.boolean().optional(),
+      readOnly: z.boolean().optional(),
+    })
+    .strict(),
 );
 const command = z.discriminatedUnion("command", [
   z
@@ -60,6 +68,13 @@ const command = z.discriminatedUnion("command", [
       ...destination,
       activation: id.nullable(),
       revision: id,
+    })
+    .strict(),
+  z
+    .object({
+      command: z.literal("mode"),
+      ...destination,
+      mode: z.enum(["read", "write", "destructive"]),
     })
     .strict(),
   z.object({ command: z.literal("attention"), ready: z.array(id).default([]) }).strict(),
@@ -177,6 +192,8 @@ export function nativeHost(
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
+      // A new owner, or the same one after its lease lapsed, starts every connection in Read.
+      ctx.db.exec("DELETE FROM modes");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
       ctx.db.exec("DELETE FROM metadata");
@@ -293,6 +310,8 @@ export async function serveAdmin(
               .run(...destination);
           return {};
         });
+      case "mode":
+        return host.update(() => armMode(ctx, input, input.mode));
       case "setProfiles":
         return host.update(() => {
           setProfiles(ctx, identity.installationId, input.profiles);

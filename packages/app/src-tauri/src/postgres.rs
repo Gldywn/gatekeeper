@@ -23,7 +23,7 @@ pub fn probe() -> Result<(), ()> {
         connection: conn,
         structure,
     } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
-    let mut client = match Client::connect(&conn, 5000) {
+    let mut client = match Client::connect(&conn, 5000, false) {
         Ok(client) => client,
         // A rejected login requires a profile change, not automatic retries.
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
@@ -128,7 +128,7 @@ fn sqlstate(code: &str) -> Option<String> {
 }
 
 impl Client {
-    fn connect(config: &Connection, timeout: u32) -> Result<Self, ConnectError> {
+    fn connect(config: &Connection, timeout: u32, writable: bool) -> Result<Self, ConnectError> {
         let fields = &config.fields;
         if !fields.valid() {
             return Err(().into());
@@ -247,7 +247,12 @@ impl Client {
         {
             return Err(().into());
         }
-        client.command("BEGIN TRANSACTION READ ONLY")?;
+        // Only a change the service bound to write or destructive leaves the startup default.
+        client.command(if writable {
+            "BEGIN TRANSACTION READ WRITE"
+        } else {
+            "BEGIN TRANSACTION READ ONLY"
+        })?;
         client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;

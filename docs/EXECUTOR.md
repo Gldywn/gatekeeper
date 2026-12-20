@@ -24,6 +24,33 @@ A lost child after permission to send leaves the attempt uncertain. A stop in
 setup closes the session. After handoff, the child uses libpq's cancel handle
 for this session only. A sent cancel does not confirm that the statement stopped.
 
+## Native changes
+
+The native executor also runs a change the app's service bound to `write` or `destructive`.
+The contract's `run` never accepts one: the host calls a separate entry point, and the
+child starts with its own argument, so a read child cannot open a writable transaction.
+Nothing in the app calls it yet.
+
+The session keeps the read-only startup default and opens `BEGIN TRANSACTION READ WRITE`
+with the same timeouts and `WITH HOLD` cursor. Before dispatch, `session_user` and
+`current_user` must both be the saved login. The statement goes out once through the
+extended protocol. Rows past the caps are drained, not kept, so the statement completes
+and its total is known. Before it asks to commit, the child finalizes the receipt (fields,
+counts and cut) within the byte limit, measured as JSON the way the host measures it, and
+keeps at most 10,000 rows. If even a receipt without rows cannot fit, it rolls back instead.
+The child then asks the parent for leave to commit. Under the stop
+lock, any stop requested before that point makes the parent require a rollback. After leave,
+a stop answers `committing`. The child sends `COMMIT` and reports success only on
+PostgreSQL's `COMMIT` tag with the session back to idle.
+
+A statement error, a rejected commit with severity `ERROR`, or a confirmed `ROLLBACK`
+is a known failure (`rolledBack` marks the last two). A lost connection, a commit that
+never answers or a fatal error during the commit is uncertain: the host records
+`execution_unknown`. If the approved statement is itself `COMMIT` or `ROLLBACK`, it ends
+the transaction and the executor sends no second commit. `affectedRows` counts the rows
+an `INSERT`, `UPDATE`, `DELETE` or `MERGE` changed, never what a modifying CTE under an
+outer `SELECT`, a trigger or a cascade did.
+
 CI builds the example with `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example conformance`.
 On Linux, `GATEKEEPER_TEST_NATIVE=1` adds the libpq adapter to the same authenticated
 fixture as the reference suite. On macOS, the native test files exercise TLS,
