@@ -3,9 +3,9 @@
 process.env.TZ = "UTC";
 
 import { describe, expect, it, vi } from "vitest";
-import { AUTO_POLICY } from "../sql/auto";
-import { textSchema } from "../sql/output";
-import { visibleControls } from "../sql/sanitize";
+import { AUTO_POLICY } from "../../../sql/src/auto";
+import { textSchema } from "../../../sql/src/output";
+import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
 import {
   activityCsv,

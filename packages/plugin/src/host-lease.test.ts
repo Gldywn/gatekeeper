@@ -21,9 +21,9 @@ vi.mock("./schema-collect", () => ({
   }),
 }));
 
+import type { Card } from "../../ui/src/types";
 import { Gatekeeper } from "./app";
 import { BrokerClient } from "./net/broker";
-import type { Card } from "./types";
 
 const CONN = {
   id: 1,

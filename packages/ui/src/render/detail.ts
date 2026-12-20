@@ -1,3 +1,6 @@
+import { classifyQuery, type RiskClass } from "../../../sql/src/classify";
+import { countsRows, statementReceipt } from "../../../sql/src/inspect";
+import { parseStopNote } from "../../../sql/src/stop";
 import { canEncrypt } from "../archive-availability";
 import { capitalize, escapeHtml, escapeName, formatCount, sessionDisplayName } from "../html";
 import {
@@ -15,9 +18,6 @@ import {
   xCircleIcon,
   xIcon,
 } from "../icons";
-import { classifyQuery, type RiskClass } from "../sql/classify";
-import { countsRows, statementReceipt } from "../sql/inspect";
-import { parseStopNote } from "../sql/stop";
 import type { HistItem } from "../types";
 import { approvalHtml } from "./auto";
 import { flyoutMenu } from "./controls";

@@ -1,6 +1,5 @@
 import { host } from "#host";
-import type { HostBroker } from "../host/contract";
-import { dayKey } from "../html";
+import { dayKey } from "../../../ui/src/html";
 import {
   activityDayBodyHtml,
   activityDayChunks,
@@ -10,9 +9,10 @@ import {
   activityTailError,
   activityTailLoading,
   activityTailMore,
-} from "../render/activity";
-import { emptyListHtml } from "../render/inbox";
-import type { ActivityEntry } from "../types";
+} from "../../../ui/src/render/activity";
+import { emptyListHtml } from "../../../ui/src/render/inbox";
+import type { ActivityEntry } from "../../../ui/src/types";
+import type { HostBroker } from "../host/contract";
 
 // How far below the pane's fold the list end may sit and still start the next load.
 const PREFETCH_PX = 240;

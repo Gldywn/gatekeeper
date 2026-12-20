@@ -63,11 +63,14 @@ it.each([
 // that can set an Auto hold in the plugin sources and require each reason to survive.
 it("keeps every hold reason the plugin can record", () => {
   const src = new URL("../../plugin/src/", import.meta.url);
-  const files = [
-    ...readdirSync(new URL("sql/", src), { recursive: true })
+  const sources = (dir: URL) =>
+    readdirSync(dir, { recursive: true })
       .map(String)
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
-      .map((f) => `sql/${f}`),
+      .map((f) => new URL(f, dir).href);
+  const files = [
+    ...sources(new URL("../../sql/src/", import.meta.url)),
+    ...sources(new URL("sql/", src)),
     "annotate.ts",
     "app.ts",
   ];
@@ -82,7 +85,7 @@ it("keeps every hold reason the plugin can record", () => {
     const text = readFileSync(new URL(file, src), "utf8");
     const found = [
       ...shapes,
-      ...(file === "sql/read-analysis.ts" ? [/\breturn ["`]([^"`]+)/g] : []),
+      ...(file.endsWith("/sql/read-analysis.ts") ? [/\breturn ["`]([^"`]+)/g] : []),
     ]
       .flatMap((shape) => [...text.matchAll(shape)])
       .map((m) => m[1].split(/:|\$\{/)[0].trim());

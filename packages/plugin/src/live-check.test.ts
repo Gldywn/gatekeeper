@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Card } from "./types";
+import type { Card } from "../../ui/src/types";
 
 const { connection, query } = vi.hoisted(() => ({
   connection: vi.fn(),

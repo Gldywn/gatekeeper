@@ -1,8 +1,14 @@
+import { escapeHtml, formatCount } from "../../../ui/src/html";
+import {
+  alertTriangleIcon,
+  chevronDown,
+  downloadIcon,
+  xCircleIcon,
+  xIcon,
+} from "../../../ui/src/icons";
+import { activityTailError, dayCount, dayTitleHtml } from "../../../ui/src/render/activity";
+import { VERSION_MISMATCH } from "../../../ui/src/render/version";
 import type { ExportFormat, ExportMonth, ExportPeriod } from "../export";
-import { escapeHtml, formatCount } from "../html";
-import { alertTriangleIcon, chevronDown, downloadIcon, xCircleIcon, xIcon } from "../icons";
-import { activityTailError, dayCount, dayTitleHtml } from "./activity";
-import { VERSION_MISMATCH } from "./version";
 
 // The Audit Trail export: its trigger in the list pane's head, and the dialog that picks a period
 // or days and a format. Pure markup; views/export.ts owns the state and the updates.

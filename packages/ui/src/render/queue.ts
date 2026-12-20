@@ -1,3 +1,13 @@
+import { classifyQuery, type RiskClass } from "../../../sql/src/classify";
+import { engineFor } from "../../../sql/src/engine";
+import { layout, type Tok } from "../../../sql/src/format";
+import { highlight, isolateRuns } from "../../../sql/src/highlight";
+import { analyzeTableOps } from "../../../sql/src/inspect";
+import { crKeepsComments } from "../../../sql/src/lex";
+import type { Line, LoadResult, Segment } from "../../../sql/src/load";
+import { permits, type RiskMode } from "../../../sql/src/mode";
+import { visibleControls } from "../../../sql/src/sanitize";
+import type { SchemaContext } from "../../../sql/src/schema";
 import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
 import {
   checkIcon,
@@ -10,18 +20,7 @@ import {
   warnIcon,
   xCircleIcon,
 } from "../icons";
-
 import { SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
-import { classifyQuery, type RiskClass } from "../sql/classify";
-import { engineFor } from "../sql/engine";
-import { layout, type Tok } from "../sql/format";
-import { highlight, isolateRuns } from "../sql/highlight";
-import { analyzeTableOps } from "../sql/inspect";
-import { crKeepsComments } from "../sql/lex";
-import type { Line, LoadResult, Segment } from "../sql/load";
-import { permits, type RiskMode } from "../sql/mode";
-import { visibleControls } from "../sql/sanitize";
-import type { SchemaContext } from "../sql/schema";
 import type { Card, CardState, RunState } from "../types";
 import {
   AUTO_APPROVED,

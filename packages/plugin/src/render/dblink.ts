@@ -1,5 +1,5 @@
-import { escapeHtml } from "../html";
-import { alertTriangleIcon } from "../icons";
+import { escapeHtml } from "../../../ui/src/html";
+import { alertTriangleIcon } from "../../../ui/src/icons";
 
 export type DbLink = "none" | "pending" | "passed" | "failed" | "failing";
 

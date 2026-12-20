@@ -142,7 +142,7 @@ indexes as unknown.
 `catalog.*` serve the load check and Auto mode and exist for PostgreSQL only. They stay three
 operations because the core re-checks, between two of them, that the proposal is still the
 one being decided. `catalog.describe` returns the rows of the reference query in
-`packages/plugin/src/sql/pg/catalog.ts`, which the core validates field by field; a host that
+`packages/sql/src/pg/catalog.ts`, which the core validates field by field; a host that
 is not TypeScript ports that query.
 
 ### Broker

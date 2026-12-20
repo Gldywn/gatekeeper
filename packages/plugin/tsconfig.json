@@ -16,6 +16,6 @@
     "erasableSyntaxOnly": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src", "preview"],
+  "include": ["src", "preview", "../ui/src/tabulator-tables.d.ts"],
   "exclude": ["src/**/*.test.ts"]
 }

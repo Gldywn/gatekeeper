@@ -1,13 +1,13 @@
 // The same stylesheets, in the same order, as src/main.ts: Tabulator's base theme first.
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
-import "../src/style.css";
+import "../../ui/src/style.css";
 import { host } from "#host";
+import { registerEngines } from "../../sql/src/engine";
+import { nspEngine } from "../../sql/src/nsp/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
+import { wasmBytes } from "../../sql/src/pg/wasm";
 import { Gatekeeper, openMacShowcase } from "../src/app";
-import { registerEngines } from "../src/sql/engine";
-import { nspEngine } from "../src/sql/nsp/engine";
-import { pgEngine } from "../src/sql/pg/engine";
-import { loadPgParser } from "../src/sql/pg/parse";
-import { wasmBytes } from "../src/sql/pg/wasm";
 
 function applyTheme(cssString: string): void {
   const el = document.getElementById("app-theme");

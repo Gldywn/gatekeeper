@@ -215,7 +215,7 @@ references and anything the walker does not model. Unknown node types and unknow
 keys hold instead of being skipped. LIMIT and OFFSET must be nonnegative integers at most 1000000.
 Existing source/output-alias/JSON/literal detections run before sharing, over the whole query,
 filters and joins included (`analyzeSql`, `sensitiveLiterals`). The reviewer's annotation is a
-separate reading of the output alone (`sql/output.ts`): narrowing it never narrows these checks.
+separate reading of the output alone (`packages/sql/src/output.ts`): narrowing it never narrows these checks.
 IP addresses receive stricter treatment than display annotations.
 There is no automatic fallback for parse failures and no function is implicitly trusted.
 
@@ -270,7 +270,7 @@ case (`name-campaign-template`) was held. Seventeen synthetic cases are not a ca
 
 ### PostgreSQL catalog resolution
 
-The PostgreSQL specifics live in `packages/plugin/src/sql/pg/`: `parse.ts` loads
+The PostgreSQL specifics live in `packages/sql/src/pg/`: `parse.ts` loads
 PostgreSQL's grammar, `plan.ts` walks the statement and renders Jev's SQL, `catalog.ts`
 builds the metadata query and applies the resolution rules. `read-analysis.ts` is the shared entry point and refuses every other
 dialect before any catalog SQL. Before inference, the plugin runs two catalog-only reads
@@ -537,7 +537,7 @@ its own 15-second deadline passes after submission, and `response` when it refus
 the broker returned. A malformed `failure` or `model` reads as not recorded and leaves the
 hold standing. Neither keeps the provider's reply, a key, a server address or a policy: a
 Custom model named twice on two servers is not told apart. The history and the Markdown
-export say the outcome in one sentence (see `packages/plugin/DESIGN.md`); a refusal names the
+export say the outcome in one sentence (see `packages/ui/DESIGN.md`); a refusal names the
 questions that went over their recorded cutoffs, since the evaluator answers with one
 probability per question and no explanation.
 

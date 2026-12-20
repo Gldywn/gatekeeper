@@ -1,4 +1,4 @@
-import type { RunState } from "../types";
+import type { RunState } from "../../ui/src/types";
 import { runErrorText, type SqlAnswer } from "./readonly-probe";
 
 // Beekeeper's plugin API cannot cancel a runQuery, so a stop asks the database itself,

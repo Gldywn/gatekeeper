@@ -24,7 +24,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
   conformance({ name: "libpq", create: native, target, prepareCode: "0A000" });
   it("holds protected references before dispatch and honors independent column exceptions", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const executor = native(target);
@@ -188,7 +188,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     // on a hosted runner, and past the 5 s default on a slower one.
   }, 20_000);
   it("attributes a USING key to its join operands while checking every protected target", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const plan = postgresPermissions(
@@ -223,7 +223,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     });
   });
   it("resolves a USING key on both operands, including nested joins", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const resolve = (from: string) =>
@@ -248,7 +248,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     }
   });
   it("does not attribute a sort by output alias to a namesake input column", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const plan = postgresPermissions("SELECT id AS phone FROM users ORDER BY phone");
@@ -282,7 +282,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     ]);
   });
   it("holds built-ins that run SQL text or read a named relation before dispatch", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresRoutines } = await import("../../server/app-only/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const executor = native(target);
@@ -343,7 +343,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     }
   });
   it("holds a read through a view, but not one of a materialized view", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions, postgresRoutines } = await import(
       "../../server/app-only/postgres-input.ts"
     );

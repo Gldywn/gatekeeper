@@ -1,11 +1,11 @@
-import type { EvaluatorSettings } from "../evaluator";
-import { escapeHtml, withSqlKeywords } from "../html";
-import { gearIcon, schemaIcon, xIcon } from "../icons";
+import type { RiskMode } from "../../../sql/src/mode";
+import type { EvaluatorSettings } from "../../../ui/src/evaluator";
+import { escapeHtml, withSqlKeywords } from "../../../ui/src/html";
+import { gearIcon, schemaIcon, xIcon } from "../../../ui/src/icons";
+import { autoSettingsHtml, evaluatorPageHtml, SAVED_KEY_MASK } from "../../../ui/src/render/auto";
+import { modeDropdown, switchInput } from "../../../ui/src/render/controls";
 import { takeOver } from "../modal";
-import { autoSettingsHtml, evaluatorPageHtml, SAVED_KEY_MASK } from "../render/auto";
-import { modeDropdown, switchInput } from "../render/controls";
 import { AUTO_STOP_OPTIONS, RECENTLY_RESOLVED_OPTIONS, type Settings } from "../settings";
-import type { RiskMode } from "../sql/mode";
 
 interface SettingsViewDeps {
   root: HTMLElement;

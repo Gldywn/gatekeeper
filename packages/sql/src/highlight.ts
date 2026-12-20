@@ -1,4 +1,4 @@
-import { escapeSql } from "../html";
+import { escapeSql } from "../../ui/src/html";
 import type { Tok } from "./format";
 import { JSON_OPERATORS, jsonKeyNames } from "./schema";
 

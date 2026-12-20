@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@beekeeperstudio/plugin", () => ({ appStorage: {}, log: { error: vi.fn() } }));
 
-import { SAVED_KEY_MASK } from "../render/auto";
+import { SAVED_KEY_MASK } from "../../../ui/src/render/auto";
 import { SettingsView } from "./settings";
 
 // The few nodes showKey touches, without a DOM: the evaluator page's key field and its remove.

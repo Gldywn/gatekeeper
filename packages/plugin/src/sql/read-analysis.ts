@@ -1,10 +1,10 @@
 import type { EvaluationInput } from "@gatekeeper/shared";
-import { classifyQuery } from "./classify";
-import { analyzeSql, sensitiveLiterals } from "./inspect";
-import { catalogFirst, SEARCH_PATH_SQL } from "./pg/catalog";
-import { ordinaryBackslash, readPg } from "./pg/parse";
+import { classifyQuery } from "../../../sql/src/classify";
+import { analyzeSql, sensitiveLiterals } from "../../../sql/src/inspect";
+import { catalogFirst, SEARCH_PATH_SQL } from "../../../sql/src/pg/catalog";
+import { ordinaryBackslash, readPg } from "../../../sql/src/pg/parse";
+import { sensitiveReference } from "../../../sql/src/schema";
 import { type PgReadPlan, pgMetadataSql, planPg, resolvePg } from "./pg/plan";
-import { sensitiveReference } from "./schema";
 
 export { sensitiveReference };
 export type ReadPlan = PgReadPlan;

@@ -15,8 +15,8 @@ vi.mock("@beekeeperstudio/plugin", () => ({
 }));
 vi.mock("./anim", () => ({ enter: vi.fn(), reveal: vi.fn(), pulse: vi.fn() }));
 
+import { sqlBlockHtml } from "../../ui/src/render/queue";
 import { Gatekeeper } from "./app";
-import { sqlBlockHtml } from "./render/queue";
 
 // The button as the page holds it: its attribute read back as the HTML parser hands it over.
 function button(sql: string) {

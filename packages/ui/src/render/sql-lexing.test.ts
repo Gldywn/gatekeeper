@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { classifyQuery } from "../sql/classify";
-import { engineFor } from "../sql/engine";
-import { highlight } from "../sql/highlight";
+import { classifyQuery } from "../../../sql/src/classify";
+import { engineFor } from "../../../sql/src/engine";
+import { highlight } from "../../../sql/src/highlight";
 import { requestTitle, sqlBlockHtml, sqlBody } from "./queue";
 
 const marks = { tables: ["users"], pii: ["password", "email"], client: [], complete: true };

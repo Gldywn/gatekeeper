@@ -1,11 +1,11 @@
 import "./results.css";
 import type { RowComponent } from "tabulator-tables";
-import { formatCount } from "../../plugin/src/html";
-import { checkIcon, chevronRight, xCircleIcon } from "../../plugin/src/icons";
-import { resultsDialogHtml } from "../../plugin/src/render/detail";
-import { mountResultGrid } from "../../plugin/src/render/grid";
-import { resultCsv, resultMarkdown } from "../../plugin/src/render/resultexport";
-import type { HistItem } from "../../plugin/src/types";
+import { formatCount } from "../../ui/src/html";
+import { checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
+import { resultsDialogHtml } from "../../ui/src/render/detail";
+import { mountResultGrid } from "../../ui/src/render/grid";
+import { resultCsv, resultMarkdown } from "../../ui/src/render/resultexport";
+import type { HistItem } from "../../ui/src/types";
 import { relief } from "./appearance";
 import { rowFields, rowReader, rowTarget } from "./result-row";
 

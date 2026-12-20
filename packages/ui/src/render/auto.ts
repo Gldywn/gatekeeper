@@ -1,4 +1,5 @@
 import type { ApprovalAttribution, AutoEvaluation, EvaluationFailure } from "@gatekeeper/shared";
+import { AUTO_MODEL, AUTO_POLICY, AUTO_THRESHOLDS, recordedCutoffs } from "../../../sql/src/auto";
 import {
   AXES,
   AXIS_CONCERNS,
@@ -15,7 +16,6 @@ import {
 } from "../evaluator";
 import { escapeHtml } from "../html";
 import { chevronLeft, chevronRight, copyIcon, xIcon } from "../icons";
-import { AUTO_MODEL, AUTO_POLICY, AUTO_THRESHOLDS, recordedCutoffs } from "../sql/auto";
 import type { AutoHold } from "../types";
 
 export const autoIcon =

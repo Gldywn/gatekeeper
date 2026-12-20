@@ -11,12 +11,12 @@ import type {
   RequestState,
   SensitivityRecord,
 } from "@gatekeeper/shared";
-import type { ActiveEvaluator } from "../evaluator";
+import { AUTO_POLICY } from "../../../sql/src/auto";
+import type { ActiveEvaluator } from "../../../ui/src/evaluator";
+import type { ActivityEntry, Proposal, SessionRoster } from "../../../ui/src/types";
+import { SERVER_IDENTITY_HEADER } from "../../../ui/src/version";
 import type { HostStorage } from "../host/contract";
 import type { CollectedSchema } from "../schema-collect";
-import { AUTO_POLICY } from "../sql/auto";
-import type { ActivityEntry, Proposal, SessionRoster } from "../types";
-import { SERVER_IDENTITY_HEADER } from "../version";
 
 const STAGES = new Set([
   "timeout",

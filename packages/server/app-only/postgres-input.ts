@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { readPg, scanPg } from "../../plugin/src/sql/pg/parse.js";
+import { readPg, scanPg } from "../../sql/src/pg/parse.js";
 import type { ModelSql } from "./decision-input.js";
 
 type Node = Record<string, unknown>;

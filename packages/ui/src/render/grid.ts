@@ -1,7 +1,7 @@
 import { type CellComponent, type ColumnDefinition, TabulatorFull } from "tabulator-tables";
+import { classifyColumn } from "../../../sql/src/schema";
 import { formatCount } from "../html";
 import { type HistResult, resultColumns } from "../result";
-import { classifyColumn } from "../sql/schema";
 
 // Values are sampled, not fully scanned, to decide a column's alignment/sorter: enough
 // to classify without walking 100k held rows.

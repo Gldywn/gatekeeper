@@ -10,7 +10,8 @@ const node = readFileSync("service-node-version", "utf8").trim();
 if (process.versions.node !== node || process.arch !== "arm64")
   throw Error(`Node ${node} arm64 required`);
 const server = resolve("../../server");
-const plugin = createRequire(resolve("../../plugin/package.json"));
+const sql = createRequire(resolve("../../sql/package.json"));
+const ui = createRequire(resolve("../../ui/package.json"));
 const require = createRequire(resolve(server, "package.json"));
 const version = process.env.CARGO_PKG_VERSION;
 if (!version) throw Error("Missing Cargo version");
@@ -56,9 +57,9 @@ async function bundle(proof) {
     },
     resolve: {
       alias: {
-        "libpg-query": plugin.resolve("libpg-query/wasm/index.js"),
+        "libpg-query": sql.resolve("libpg-query/wasm/index.js"),
         "./libpg-query.js": resolve("pg-module.mjs"),
-        "pg-factory": plugin.resolve("libpg-query/wasm/libpg-query.js"),
+        "pg-factory": sql.resolve("libpg-query/wasm/libpg-query.js"),
         bindings: resolve("sqlite.cjs"),
       },
     },
@@ -96,7 +97,7 @@ async function bundle(proof) {
       main: relative(".", resolve(out, `${name}.mjs`)),
       mainFormat: "module",
       useCodeCache: true,
-      assets: { "libpg-query.wasm": plugin.resolve("libpg-query/wasm/libpg-query.wasm") },
+      assets: { "libpg-query.wasm": sql.resolve("libpg-query/wasm/libpg-query.wasm") },
       execArgv: ["--disable-sigusr1"],
       execArgvExtension: "none",
       disableExperimentalSEAWarning: true,
@@ -110,7 +111,7 @@ async function bundle(proof) {
 await bundle(false);
 if (debug) await bundle(true);
 for (const name of ["codex", "claude-code", "opencode"]) {
-  const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
+  const module = await import(pathToFileURL(ui.resolve(`@thesvg/icons/${name}`)).href);
   writeFileSync(
     `target/native/${name}.svg`,
     module.svg.replace(/ style="[^"]*"/g, "").replace("<svg ", '<svg width="64" height="64" '),

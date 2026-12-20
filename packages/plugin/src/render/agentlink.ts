@@ -1,4 +1,4 @@
-import type { ConnectionState } from "../types";
+import type { ConnectionState } from "../../../ui/src/types";
 
 // The link to the Gatekeeper server, where agents send their queries. There is no separate
 // health check: the plugin asks the server for work every second (GET /pending), and each

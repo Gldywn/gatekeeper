@@ -1,7 +1,6 @@
 import type { EvaluationInput } from "@gatekeeper/shared";
 import type { ParseResult, ScanToken } from "libpg-query";
 import { deparseSync } from "pgsql-deparser";
-import { sensitiveReference } from "../schema";
 import {
   type CallArg,
   type CallResult,
@@ -13,8 +12,9 @@ import {
   T,
   type Ty,
   validIdentifier,
-} from "./catalog";
-import { readPg } from "./parse";
+} from "../../../../sql/src/pg/catalog";
+import { readPg } from "../../../../sql/src/pg/parse";
+import { sensitiveReference } from "../../../../sql/src/schema";
 
 type Node = Record<string, unknown>;
 

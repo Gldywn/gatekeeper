@@ -1,26 +1,26 @@
 // The same stylesheets, in the same order, as src/main.ts: Tabulator's base theme first.
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
-import "../src/style.css";
+import "../../ui/src/style.css";
 import type { ActivityEntry, AutoEvaluation, SessionMeta } from "@gatekeeper/shared";
-import { capitalize, escapeHtml } from "../src/html";
-import { agentBadge } from "../src/icons";
-import { activityEntryHtml } from "../src/render/activity";
-import { CANCELLED_NOTE, detailHtml } from "../src/render/detail";
-import { mountResultGrid } from "../src/render/grid";
-import { recentRowHtml } from "../src/render/inbox";
-import { AUTO_EVALUATING, cardHtml } from "../src/render/queue";
-import { versionGroupHtml } from "../src/render/version";
-import { capResult, type HistResult } from "../src/result";
-import { AUTO_POLICY, AUTO_THRESHOLDS } from "../src/sql/auto";
-import { registerEngines } from "../src/sql/engine";
-import type { RiskMode } from "../src/sql/mode";
-import { nspEngine } from "../src/sql/nsp/engine";
-import { pgEngine } from "../src/sql/pg/engine";
-import { loadPgParser } from "../src/sql/pg/parse";
-import { wasmBytes } from "../src/sql/pg/wasm";
-import type { SchemaContext } from "../src/sql/schema";
-import type { Card, HistItem } from "../src/types";
-import { versionStatus } from "../src/version";
+import { AUTO_POLICY, AUTO_THRESHOLDS } from "../../sql/src/auto";
+import { registerEngines } from "../../sql/src/engine";
+import type { RiskMode } from "../../sql/src/mode";
+import { nspEngine } from "../../sql/src/nsp/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
+import { wasmBytes } from "../../sql/src/pg/wasm";
+import type { SchemaContext } from "../../sql/src/schema";
+import { capitalize, escapeHtml } from "../../ui/src/html";
+import { agentBadge } from "../../ui/src/icons";
+import { activityEntryHtml } from "../../ui/src/render/activity";
+import { CANCELLED_NOTE, detailHtml } from "../../ui/src/render/detail";
+import { mountResultGrid } from "../../ui/src/render/grid";
+import { recentRowHtml } from "../../ui/src/render/inbox";
+import { AUTO_EVALUATING, cardHtml } from "../../ui/src/render/queue";
+import { versionGroupHtml } from "../../ui/src/render/version";
+import { capResult, type HistResult } from "../../ui/src/result";
+import type { Card, HistItem } from "../../ui/src/types";
+import { versionStatus } from "../../ui/src/version";
 import { CONNECTION, duplicateRows, NOW, SQL, session, weekRows } from "./fixtures";
 
 // Every state a row, a pending card and a decided detail can take, drawn by the plugin's

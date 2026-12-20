@@ -305,12 +305,12 @@ See [`SECURITY.md`](../SECURITY.md).
 ## Where the risk gate lives
 
 The plugin is the only component that can call `runQuery`, so the gate lives there. It
-parses each query with a parser picked per engine in `sql/engine.ts`: PostgreSQL's grammar
+parses each query with a parser picked per engine in `packages/sql/src/engine.ts`: PostgreSQL's grammar
 (`libpg_query`, bundled as WebAssembly, loading attempted before the plugin starts) for a
 PostgreSQL connection, `node-sql-parser` for every other engine, in the engine's grammar
 when the library has one and in its PostgreSQL grammar otherwise. If PostgreSQL's grammar
 fails to load, the failure is logged and every PostgreSQL statement is unknown. Each engine
-module (`sql/pg/`, `sql/nsp/`) answers the same questions from its
+module (`packages/sql/src/pg/`, `packages/sql/src/nsp/`) answers the same questions from its
 own tree: the risk class, the tables and columns for the annotation, what the statement
 returns for the reviewer's flags, the sensitive literals, the receipt, the load check's
 reading. Where node-sql-parser's tree is not the statement the engine runs (a MySQL `/*!`
@@ -321,14 +321,14 @@ app. The gate classifies each query read / write / destructive
 (escalating on any embedded modify node, and leaves a statement it cannot parse unknown),
 and only lets the human approve a class the armed mode allows, or an unknown statement through
 its own confirmation. Auto mode exists only on
-PostgreSQL, so only `sql/pg/` builds evaluator input. The server also preflights with a
+PostgreSQL, so only `packages/sql/src/pg/` builds evaluator input. The server also preflights with a
 regex to block empty input, a `;` past the leading comments anywhere but at the end, and a lone
 carriage return, before enqueueing.
 
-The plugin also runs a local load check on each proposal (`sql/load.ts`, host calls in
+The plugin also runs a local load check on each proposal (`packages/sql/src/load.ts`, host calls in
 `annotate.ts`). It never runs or explains the proposal. It reads the SQL with the engine's own
-walker (`sql/pg/load.ts` on PostgreSQL's tree, `sql/nsp/load.ts` on node-sql-parser's) into a
-plan no parser shapes (`sql/load-plan.ts`) and, on PostgreSQL, one Gatekeeper-built catalog
+walker (`packages/sql/src/pg/load.ts` on PostgreSQL's tree, `packages/sql/src/nsp/load.ts` on node-sql-parser's) into a
+plan no parser shapes (`packages/sql/src/load-plan.ts`) and, on PostgreSQL, one Gatekeeper-built catalog
 query for row estimates. Its alert gates neither a manual approval nor Auto mode, which waits
 for the check only so that Auto-deny heavy queries, the one thing that blocks a flagged
 proposal, rejects it on arrival first. A decision posted while the card showed the alert
@@ -683,7 +683,7 @@ from `policy_json.sensitivity`, three booleans the plugin freezes from its card 
 `/executing` or `/result` records the decision (while the request is executing, a later
 `/result` never overwrites the `/executing` one), or from the SQL text alone when nothing was recorded, so opening the trail
 never queries the connected database. Flags computed now describe what the statement returns
-(`sql/output.ts`); a decision whose output could not be fully traced records the flags it found,
+(`packages/sql/src/output.ts`); a decision whose output could not be fully traced records the flags it found,
 or none when it found none, and Value is always false since literals stopped being flagged. Stored records are never rewritten, so
 an older one keeps the PII, Client and Value its rules computed, filters included; the detail
 recomputes the legend with the current rules. Each entry says whether its sealed rows were kept

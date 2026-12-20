@@ -8,9 +8,9 @@ import {
   schemaIcon,
   terminalIcon,
   xIcon,
-} from "../../plugin/src/icons";
-import { connTag, emptyListHtml, stepsHtml } from "../../plugin/src/render/inbox";
-import { versionDockHtml } from "../../plugin/src/render/version";
+} from "../../ui/src/icons";
+import { connTag, emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
+import { versionDockHtml } from "../../ui/src/render/version";
 import { relief } from "./appearance";
 import { identity } from "./rail";
 

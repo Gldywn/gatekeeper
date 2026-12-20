@@ -1,9 +1,9 @@
 import type { AccessMode, ApprovalAttribution, SensitivityRecord } from "@gatekeeper/shared";
+import type { Rel, StatRow } from "../../../sql/src/load";
+import type { CatalogRequest } from "../../../sql/src/pg/catalog";
+import type { ProbeOutcome } from "../../../sql/src/readonly-probe";
+import type { StopOutcome } from "../../../sql/src/stop";
 import type { BrokerClient } from "../net/broker";
-import type { Rel, StatRow } from "../sql/load";
-import type { CatalogRequest } from "../sql/pg/catalog";
-import type { ProbeOutcome } from "../sql/readonly-probe";
-import type { StopOutcome } from "../sql/stop";
 
 // The in-page binding of the host contract: one method per operation, a rejected promise for an
 // error answer, so a host outside the page can serve the same operations as JSON messages.

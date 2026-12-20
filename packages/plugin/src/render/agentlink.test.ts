@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ConnectionState } from "../types";
+import type { ConnectionState } from "../../../ui/src/types";
 import { agentLinkAge, agentLinkLabel, agentLinkStatusHtml, agentPopPlacement } from "./agentlink";
 
 const T = 1_800_000_000_000;

@@ -1,4 +1,7 @@
 import type { SensitivityRecord } from "@gatekeeper/shared";
+import { textSchema } from "../../../sql/src/output";
+import { escapeHiddenJson, visibleControls } from "../../../sql/src/sanitize";
+import { type SchemaContext, sensitivityOf } from "../../../sql/src/schema";
 import { csvFormulaGuard, csvQuote } from "../csv";
 import {
   activityLatency,
@@ -11,9 +14,6 @@ import {
 } from "../html";
 import { agentBadge, alertTriangleIcon, chevronDown } from "../icons";
 import { mdText } from "../markdown";
-import { textSchema } from "../sql/output";
-import { escapeHiddenJson, visibleControls } from "../sql/sanitize";
-import { type SchemaContext, sensitivityOf } from "../sql/schema";
 import type { ActivityEntry } from "../types";
 import { approvalLabel, autoOutcome, heldLocally } from "./auto";
 import { auditItem, doneRowHtml } from "./inbox";

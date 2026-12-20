@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@beekeeperstudio/plugin", () => ({ log: { error: vi.fn() }, requestFileSave: vi.fn() }));
 
+import type { ActivityEntry } from "../../ui/src/types";
 import {
   ExportFeed,
   emptyPick,
@@ -21,7 +22,6 @@ import {
   tickMonth,
   totals,
 } from "./export";
-import type { ActivityEntry } from "./types";
 
 const H = 3_600_000;
 let seq = 0;

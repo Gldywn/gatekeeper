@@ -18,8 +18,8 @@ import {
   runQuery,
   setTabTitle,
 } from "@beekeeperstudio/plugin";
+import { probeReadOnly } from "../../../sql/src/readonly-probe";
 import { BrokerClient } from "../net/broker";
-import { probeReadOnly } from "../sql/readonly-probe";
 import type { GatekeeperHost, HostEvents, HostStorage } from "./contract";
 import { sqlCatalog, sqlExecution } from "./sql";
 

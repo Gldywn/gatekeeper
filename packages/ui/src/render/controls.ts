@@ -1,6 +1,6 @@
+import type { ModeNeeds, RiskMode } from "../../../sql/src/mode";
 import { escapeHtml, withSqlKeywords } from "../html";
 import { alertTriangleIcon, checkIcon, chevronDown, pencilIcon, shieldCheckIcon } from "../icons";
-import type { ModeNeeds, RiskMode } from "../sql/mode";
 
 export interface FlyoutOption {
   fmt: string;

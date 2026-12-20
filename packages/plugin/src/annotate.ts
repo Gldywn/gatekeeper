@@ -1,5 +1,4 @@
-import type { Column, HostCatalog, TableIndex } from "./host/contract";
-import { analyzeSql } from "./sql/inspect";
+import { analyzeSql } from "../../sql/src/inspect";
 import {
   checkLoad,
   type Facts,
@@ -9,10 +8,11 @@ import {
   planLoad,
   relKey,
   type StatRow,
-} from "./sql/load";
-import { analyzeOutput, outputSchema } from "./sql/output";
+} from "../../sql/src/load";
+import { analyzeOutput, outputSchema } from "../../sql/src/output";
+import { formatRef, type SchemaContext, type TableRef } from "../../sql/src/schema";
+import type { Column, HostCatalog, TableIndex } from "./host/contract";
 import { planRead, type ReadSnapshot, resolveRead } from "./sql/read-analysis";
-import { formatRef, type SchemaContext, type TableRef } from "./sql/schema";
 
 const refKey = (ref: TableRef) => `${ref.schema ?? ""}.${ref.name}`;
 

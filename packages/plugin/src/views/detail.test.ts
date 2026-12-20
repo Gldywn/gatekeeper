@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import type { HistResult } from "../../../ui/src/result";
+import type { HistItem } from "../../../ui/src/types";
 import type { SchemaAnnotator } from "../annotate";
-import type { HistResult } from "../result";
-import type { HistItem } from "../types";
 
 vi.mock("@beekeeperstudio/plugin", () => ({
   clipboard: { writeText: vi.fn() },
@@ -9,7 +9,7 @@ vi.mock("@beekeeperstudio/plugin", () => ({
   requestFileSave: vi.fn(),
 }));
 
-import { NO_ENCRYPTION } from "../render/detail";
+import { NO_ENCRYPTION } from "../../../ui/src/render/detail";
 import { DetailView } from "./detail";
 
 const item = {

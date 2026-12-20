@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { Card } from "./types";
+import type { Card } from "../../ui/src/types";
 
 vi.mock("@beekeeperstudio/plugin", () => ({
   getConnectionInfo: vi.fn(),
@@ -15,13 +15,13 @@ vi.mock("@beekeeperstudio/plugin", () => ({
   setTabTitle: vi.fn(),
 }));
 vi.mock("./anim", () => ({ enter: vi.fn(), reveal: vi.fn(), pulse: vi.fn() }));
-vi.mock("./render/controls", async (original) => ({
-  ...(await original<typeof import("./render/controls")>()),
+vi.mock("../../ui/src/render/controls", async (original) => ({
+  ...(await original<typeof import("../../ui/src/render/controls")>()),
   patchAccessCue: vi.fn(),
 }));
 
+import { patchAccessCue } from "../../ui/src/render/controls";
 import { Gatekeeper } from "./app";
-import { patchAccessCue } from "./render/controls";
 
 const WRITE = "UPDATE invoices SET status = 'void' WHERE id = 1";
 const DELETE = "DELETE FROM invoices WHERE id = 1";
@@ -141,7 +141,7 @@ function rules(source: string) {
 }
 
 describe("access cue styles", () => {
-  const css = rules(readFileSync(new URL("./style.css", import.meta.url), "utf8"));
+  const css = rules(readFileSync(new URL("../../ui/src/style.css", import.meta.url), "utf8"));
   const cue = css.filter((r) => r.selector.includes(".access-cue"));
 
   it("moves the badge only when motion is welcome", () => {
@@ -199,7 +199,7 @@ describe("renderAccessCue", () => {
 });
 
 describe("status popover styles", () => {
-  const css = rules(readFileSync(new URL("./style.css", import.meta.url), "utf8"));
+  const css = rules(readFileSync(new URL("../../ui/src/style.css", import.meta.url), "utf8"));
   const opening = (selector: string) =>
     css.find((r) =>
       r.selector

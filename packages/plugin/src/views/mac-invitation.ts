@@ -1,5 +1,5 @@
 import { host } from "#host";
-import { externalLinkIcon, xIcon } from "../icons";
+import { externalLinkIcon, xIcon } from "../../../ui/src/icons";
 
 const key = "gatekeeper.macSurvey";
 

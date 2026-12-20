@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, it, vi } from "vitest";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { concerns, evaluate, policy } from "./decision.js";
 import { laya, layaId } from "./laya.js";
 import { postgresInput } from "./postgres-input.js";

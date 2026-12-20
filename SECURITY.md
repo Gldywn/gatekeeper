@@ -391,7 +391,7 @@ reach, and every tool answers `ISOLATED`.
 - **One request beyond loopback, read-only.** A release build of the plugin asks GitHub
   for the latest Gatekeeper release once when it starts:
   `GET https://api.github.com/repos/Gldywn/gatekeeper/releases/latest`, a constant in
-  `packages/plugin/src/version.ts`, with a 5-second timeout, no cookies and no referrer.
+  `packages/ui/src/version.ts`, with a 5-second timeout, no cookies and no referrer.
   Gatekeeper attaches no token, no session or build identifier, nothing about your
   connections and no SQL; GitHub receives the usual network and browser metadata (IP
   address, User-Agent, Origin). The plugin keeps only the release tag from the answer. No
@@ -472,7 +472,7 @@ reach, and every tool answers `ISOLATED`.
   Its Markdown, CSV, and JSON exports carry the SQL with trojan-source guards applied (markers
   in Markdown and CSV, `\u` escapes in JSON), the CSV with formula-injection guards too, and
   never include result rows. In Markdown, the trail export and Copy as Markdown on a result,
-  every text an agent or the database wrote is escaped (`mdText` in `packages/plugin/src/markdown.ts`)
+  every text an agent or the database wrote is escaped (`mdText` in `packages/ui/src/markdown.ts`)
   so that, in CommonMark and GFM, it adds no line, block, table cell, raw HTML, explicit link or
   image, and the SQL sits in a fence longer than any backtick run inside it. The guarantee covers
   CommonMark and GFM syntax, not a viewer's own extensions. A GFM viewer may still show a bare URL

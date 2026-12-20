@@ -8,9 +8,9 @@ import type {
   SessionMeta,
   SessionRoster,
 } from "@gatekeeper/shared";
+import type { LoadResult } from "../../sql/src/load";
+import type { SchemaContext } from "../../sql/src/schema";
 import type { HistResult } from "./result";
-import type { LoadResult } from "./sql/load";
-import type { SchemaContext } from "./sql/schema";
 
 // Re-export the shared wire contract so existing `./types` imports keep resolving here.
 export type { ActivityEntry, Proposal, RequestState, SessionMeta, SessionRoster };

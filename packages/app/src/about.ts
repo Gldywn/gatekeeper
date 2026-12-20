@@ -1,8 +1,8 @@
 import license from "../../../LICENSE?raw";
 import notices from "../../plugin/public/THIRD-PARTY-NOTICES.txt?raw";
-import logo from "../../plugin/src/assets/gatekeeper-logo.svg";
-import { escapeName } from "../../plugin/src/html";
-import { xIcon } from "../../plugin/src/icons";
+import logo from "../../ui/src/assets/gatekeeper-logo.svg";
+import { escapeName } from "../../ui/src/html";
+import { xIcon } from "../../ui/src/icons";
 
 export function about(version: string) {
   const dialog = document.createElement("dialog");

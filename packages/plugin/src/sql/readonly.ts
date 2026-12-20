@@ -1,4 +1,4 @@
-import { classifyQuery } from "./classify";
+import { classifyQuery } from "../../../sql/src/classify";
 
 // A thin shim over the risk classifier so existing call sites and tests stay put:
 // read-only means a read-class statement that is not blocked (multi-statement, etc.).

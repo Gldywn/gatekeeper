@@ -2,7 +2,7 @@ import { toUSVString } from "node:util";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Result } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { scanPg } from "../../plugin/src/sql/pg/parse.js";
+import { scanPg } from "../../sql/src/pg/parse.js";
 import { MAX_WAIT_MS, POLL_MS } from "../src/config.js";
 import { responseSignal } from "../src/mcp.js";
 import { toTicket } from "../src/service.js";

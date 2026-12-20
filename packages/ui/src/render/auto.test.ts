@@ -1,7 +1,7 @@
 import type { ApprovalAttribution } from "@gatekeeper/shared";
 import { describe, expect, it } from "vitest";
+import { AUTO_POLICY, AUTO_THRESHOLDS } from "../../../sql/src/auto";
 import { DEFAULT_SETTINGS, settingsFor } from "../evaluator";
-import { AUTO_POLICY, AUTO_THRESHOLDS } from "../sql/auto";
 import { activityEntryHtml } from "./activity";
 import { approvalHtml, autoPopHtml, autoSettingsHtml, evaluatorPageHtml } from "./auto";
 import { modeDropdown } from "./controls";

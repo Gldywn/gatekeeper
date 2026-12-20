@@ -1,10 +1,10 @@
-import { escapeHtml, escapeName, withSqlKeywords } from "../html";
-import { alertTriangleIcon } from "../icons";
+import type { Receipt, SchemaContext } from "../../../sql/src/schema";
+import { escapeHtml, escapeName, withSqlKeywords } from "../../../ui/src/html";
+import { alertTriangleIcon } from "../../../ui/src/icons";
+import { overflowCue, SCROLL_NOTE, SQL_MORE } from "../../../ui/src/overflow-cue";
+import { autoIcon } from "../../../ui/src/render/auto";
+import { sensitiveLegend, sqlBlockHtml } from "../../../ui/src/render/queue";
 import { takeOver } from "../modal";
-import { overflowCue, SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
-import type { Receipt, SchemaContext } from "../sql/schema";
-import { autoIcon } from "./auto";
-import { sensitiveLegend, sqlBlockHtml } from "./queue";
 
 // The tone tints only the heading and the confirm button; the modal border stays
 // neutral (no coloured top accent), so blue/amber/red reads as intent, not chrome. A statement

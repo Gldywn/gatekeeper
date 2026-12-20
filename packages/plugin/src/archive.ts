@@ -1,6 +1,6 @@
-import { canEncrypt } from "./archive-availability";
+import { canEncrypt } from "../../ui/src/archive-availability";
+import type { Field, HistResult } from "../../ui/src/result";
 import type { HostStorage } from "./host/contract";
-import type { Field, HistResult } from "./result";
 
 // Sealed here so the server stores rows it cannot read. Beekeeper keeps the key encrypted on
 // disk with its own on-disk key: safe from a copy of ~/.gatekeeper alone, not of the whole home.

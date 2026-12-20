@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { classifyQuery } from "../../../sql/src/classify";
+import { statementReceipt } from "../../../sql/src/inspect";
+import { cardHtml, UNTRACED_NOTE } from "../../../ui/src/render/queue";
 import { takeOver } from "../modal";
-import { classifyQuery } from "../sql/classify";
-import { statementReceipt } from "../sql/inspect";
 import { ConfirmModal, type ConfirmSpec, confirmHtml, runSentence } from "./confirm";
-import { cardHtml, UNTRACED_NOTE } from "./queue";
 
 const schema = {
   tables: ["audit.users"],

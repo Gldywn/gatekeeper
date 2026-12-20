@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 // hands it an in-memory one instead.
 vi.mock("@beekeeperstudio/plugin", () => ({ appStorage: {} }));
 
+import type { HistResult } from "../../ui/src/result";
 import { type KeyStorage, parseResult, ResultArchive } from "./archive";
-import type { HistResult } from "./result";
 
 // Each call yields to the event loop, as Beekeeper's storage does over postMessage, so two
 // archives sharing one store genuinely interleave.

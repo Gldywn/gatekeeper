@@ -1,8 +1,8 @@
+import { textSchema } from "../../sql/src/output";
+import { dayKey } from "../../ui/src/html";
+import { activityFlagLabels, entryFlags } from "../../ui/src/render/activity";
+import type { ActivityEntry } from "../../ui/src/types";
 import type { HostBroker } from "./host/contract";
-import { dayKey } from "./html";
-import { activityFlagLabels, entryFlags } from "./render/activity";
-import { textSchema } from "./sql/output";
-import type { ActivityEntry } from "./types";
 import { splitWholeDays } from "./views/activity";
 
 // The Audit Trail export's model, kept free of the DOM: what has been read from the broker,

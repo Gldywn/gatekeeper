@@ -3,7 +3,7 @@ import { mkdir, open, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { type DecisionModel, planInputs, policy, type Scores } from "../app-only/decision.js";
 import { gemini, geminiDefaults, geminiId } from "../app-only/gemini.js";
 import { laya, layaDefaults } from "../app-only/laya.js";

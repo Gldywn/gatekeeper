@@ -8,7 +8,7 @@ const pluginDir = fileURLToPath(new URL(".", import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.url), "utf8"));
 
 export default defineConfig({
-  // The grammar's WASM is inlined as bytes (src/sql/pg/wasm.ts): Beekeeper cannot fetch it.
+  // The grammar's WASM is inlined as bytes (packages/sql/src/pg/wasm.ts): Beekeeper cannot fetch it.
   assetsInclude: ["**/*.wasm"],
   define: {
     __GK_BUILD__: JSON.stringify(

@@ -1,5 +1,5 @@
-import { escapeName } from "../../plugin/src/html";
-import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../plugin/src/icons";
+import { escapeName } from "../../ui/src/html";
+import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
 import { heading, refreshIcon } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange } from "./profile";

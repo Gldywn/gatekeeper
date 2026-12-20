@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_POLICY, AUTO_THRESHOLDS, currentEvaluation, validEvaluation } from "./auto";
+import {
+  AUTO_POLICY,
+  AUTO_THRESHOLDS,
+  currentEvaluation,
+  validEvaluation,
+} from "../../../sql/src/auto";
 import { analyzeWithFixture } from "./pg/catalog-fixture";
 import { planRead, readMetadataSql, resolveRead } from "./read-analysis";
 

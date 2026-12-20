@@ -1,6 +1,6 @@
+import type { StopOutcome } from "../../../sql/src/stop";
+import type { Proposal } from "../../../ui/src/types";
 import type { BrokerClient } from "../net/broker";
-import type { StopOutcome } from "../sql/stop";
-import type { Proposal } from "../types";
 import type { HostExecution, QueryRows } from "./contract";
 
 // The reservation bookkeeping of the execution operations: what was delivered, the deadline as

@@ -3,9 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getSystemErrorMessage } from "node:util";
-import { outputPg } from "../../plugin/src/sql/pg/output.js";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
-import { clientColumns, piiColumns } from "../../plugin/src/sql/schema.js";
+import { outputPg } from "../../sql/src/pg/output.js";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
+import { clientColumns, piiColumns } from "../../sql/src/schema.js";
 import {
   type Concern,
   concerns,

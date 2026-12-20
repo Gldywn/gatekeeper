@@ -1,7 +1,3 @@
-import { escapeName } from "../../plugin/src/html";
-import { keyIcon } from "../../plugin/src/icons";
-import { sqlBody } from "../../plugin/src/render/queue";
-import type { Card } from "../../plugin/src/types";
 import {
   type Change,
   type Column,
@@ -9,6 +5,10 @@ import {
   permissions,
   type Rules,
 } from "../../server/app-only/marks";
+import { escapeName } from "../../ui/src/html";
+import { keyIcon } from "../../ui/src/icons";
+import { sqlBody } from "../../ui/src/render/queue";
+import type { Card } from "../../ui/src/types";
 import { failure } from "./appearance";
 import {
   destination,

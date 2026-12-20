@@ -1,6 +1,6 @@
 import type { AutoEvaluation } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Card } from "./types";
+import type { Card } from "../../ui/src/types";
 
 const { connection, query, storageRead, storageWrite } = vi.hoisted(() => ({
   connection: vi.fn(),
@@ -23,16 +23,16 @@ vi.mock("@beekeeperstudio/plugin", () => ({
 vi.mock("./anim", () => ({ enter: vi.fn(), reveal: vi.fn(), pulse: vi.fn() }));
 
 import { log } from "@beekeeperstudio/plugin";
+import { AUTO_MODEL, AUTO_THRESHOLDS as PLUGIN_CUTOFFS } from "../../sql/src/auto";
+import type { LoadResult } from "../../sql/src/load";
+import { activeEvaluator, DEFAULT_SETTINGS, settingsFor } from "../../ui/src/evaluator";
+import { AUTO_APPROVED } from "../../ui/src/render/auto";
+import { AUTO_EVALUATING, cardHtml } from "../../ui/src/render/queue";
 import { SchemaAnnotator } from "./annotate";
 import { Gatekeeper } from "./app";
-import { activeEvaluator, DEFAULT_SETTINGS, settingsFor } from "./evaluator";
 import { sqlCatalog, sqlExecution } from "./host/sql";
 import { EvaluatorFailure } from "./net/broker";
-import { AUTO_APPROVED } from "./render/auto";
 import { ConfirmModal } from "./render/confirm";
-import { AUTO_EVALUATING, cardHtml } from "./render/queue";
-import { AUTO_MODEL, AUTO_THRESHOLDS as PLUGIN_CUTOFFS } from "./sql/auto";
-import type { LoadResult } from "./sql/load";
 import { catalogRows } from "./sql/pg/catalog-fixture";
 import { planRead } from "./sql/read-analysis";
 

@@ -1,5 +1,5 @@
 import { host } from "#host";
-import type { SchemaContext } from "./sql/schema";
+import type { SchemaContext } from "../../sql/src/schema";
 
 // Per-connection host-side preferences; recentlyResolved is how many of the latest
 // decisions the Queue shows. None of this ever reaches the broker.

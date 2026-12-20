@@ -1,4 +1,4 @@
-import { visibleControls } from "./sql/sanitize";
+import { visibleControls } from "../../sql/src/sanitize";
 import type { ActivityEntry, SessionMeta } from "./types";
 
 export function escapeHtml(value: string): string {

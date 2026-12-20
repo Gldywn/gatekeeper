@@ -1,4 +1,4 @@
-import type { EndpointReadOnly } from "../sql/readonly-probe";
+import type { EndpointReadOnly } from "../../../sql/src/readonly-probe";
 
 export type LayerState = "ok" | "warn" | "mut";
 

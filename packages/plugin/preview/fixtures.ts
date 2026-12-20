@@ -1,7 +1,7 @@
 import type { ActivityEntry, Proposal, SessionMeta, SessionRoster } from "@gatekeeper/shared";
+import { capResult, type HistResult } from "../../ui/src/result";
+import type { HistItem } from "../../ui/src/types";
 import type { ConnectionInfo } from "../src/host/contract";
-import { capResult, type HistResult } from "../src/result";
-import type { HistItem } from "../src/types";
 
 // Synthetic data for the preview only: invented projects, tables and addresses on
 // example.com, so nothing here can be mistaken for a real database or a real person.

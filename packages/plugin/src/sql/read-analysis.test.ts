@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyQuery } from "./classify";
+import { classifyQuery } from "../../../sql/src/classify";
 import { analyzeWithFixture, type FixtureOptions } from "./pg/catalog-fixture";
 import {
   planRead,

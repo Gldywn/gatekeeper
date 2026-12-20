@@ -23,7 +23,7 @@ fn main() {
             "installer-fixture.c",
             "../../server/app-only",
             "../../server/src",
-            "../../plugin/src/sql",
+            "../../sql/src",
             "../../shared/src",
             "peer.m",
             "desktop.h",

@@ -10,8 +10,8 @@ vi.mock("@beekeeperstudio/plugin", () => ({
   },
 }));
 
+import type { SchemaContext } from "../../sql/src/schema";
 import { defaultSettings, filterSchema, normalizeSettings, SettingsStore } from "./settings";
-import type { SchemaContext } from "./sql/schema";
 
 const full: SchemaContext = {
   tables: ["audit.users"],

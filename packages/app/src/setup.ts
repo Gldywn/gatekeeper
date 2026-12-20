@@ -1,6 +1,6 @@
-import { escapeHtml } from "../../plugin/src/html";
-import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../plugin/src/icons";
-import { escapeHiddenJson } from "../../plugin/src/sql/sanitize";
+import { escapeHiddenJson } from "../../sql/src/sanitize";
+import { escapeHtml } from "../../ui/src/html";
+import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../ui/src/icons";
 import { heading } from "./appearance";
 import { askRow, askWindow, type Connect, setupHint } from "./ask";
 import type { Profile } from "./profile";

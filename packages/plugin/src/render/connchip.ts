@@ -1,5 +1,5 @@
-import { escapeHtml } from "../html";
-import { dbCylinderIcon } from "../icons";
+import { escapeHtml } from "../../../ui/src/html";
+import { dbCylinderIcon } from "../../../ui/src/icons";
 
 // Shared by the header chip and the audit-trail head so the two can never drift. Only the
 // header is live: its database glyph shows the check and opens the #connPop popover, and

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyQuery } from "../classify";
+import { classifyQuery } from "../../../../sql/src/classify";
 import { planRead, readMetadataSql, resolveRead } from "../read-analysis";
 import {
   ACCEPTANCE_QUERIES,

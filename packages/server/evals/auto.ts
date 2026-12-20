@@ -4,11 +4,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { registerEngines } from "../../plugin/src/sql/engine";
 import { analyzeWithFixture, type FixtureOptions } from "../../plugin/src/sql/pg/catalog-fixture";
-import { pgEngine } from "../../plugin/src/sql/pg/engine";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse";
 import { planRead } from "../../plugin/src/sql/read-analysis";
+import { registerEngines } from "../../sql/src/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
 import {
   AUTO_POLICY,
   AUTO_THRESHOLDS,

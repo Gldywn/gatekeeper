@@ -1,18 +1,18 @@
 import type { TabulatorFull } from "tabulator-tables";
 import { host } from "#host";
+import { classifyQuery } from "../../../sql/src/classify";
+import { textSchema } from "../../../sql/src/output";
+import { canEncrypt } from "../../../ui/src/archive-availability";
+import { dayKey, sessionDisplayName } from "../../../ui/src/html";
+import { checkIcon, copyIcon } from "../../../ui/src/icons";
+import { detailHtml, detailResultHtml, resultsDialogHtml } from "../../../ui/src/render/detail";
+import { mountResultGrid } from "../../../ui/src/render/grid";
+import { accessMatrix, paintLegend, sqlBody } from "../../../ui/src/render/queue";
+import { resultCsv, resultJson, resultMarkdown } from "../../../ui/src/render/resultexport";
+import type { HistResult } from "../../../ui/src/result";
+import type { HistItem } from "../../../ui/src/types";
 import type { SchemaAnnotator } from "../annotate";
-import { canEncrypt } from "../archive-availability";
-import { dayKey, sessionDisplayName } from "../html";
-import { checkIcon, copyIcon } from "../icons";
 import { takeOver } from "../modal";
-import { detailHtml, detailResultHtml, resultsDialogHtml } from "../render/detail";
-import { mountResultGrid } from "../render/grid";
-import { accessMatrix, paintLegend, sqlBody } from "../render/queue";
-import { resultCsv, resultJson, resultMarkdown } from "../render/resultexport";
-import type { HistResult } from "../result";
-import { classifyQuery } from "../sql/classify";
-import { textSchema } from "../sql/output";
-import type { HistItem } from "../types";
 
 // The grid's own header, pager and the row-count footer under it, so a grid scrolled into
 // view fits the pane whole; never smaller than a usable window of rows.

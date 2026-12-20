@@ -7,10 +7,29 @@ import type {
   SensitivityRecord,
 } from "@gatekeeper/shared";
 import { host } from "#host";
-import { enter, type Loop, pulse, reveal } from "./anim";
-import { SchemaAnnotator } from "./annotate";
-import { protectedKeys, ResultArchive } from "./archive";
-import { canEncrypt } from "./archive-availability";
+import { AUTO_THRESHOLDS, currentEvaluation, validEvaluation } from "../../sql/src/auto";
+import { classifyQuery, type RiskClass } from "../../sql/src/classify";
+import { engineFor } from "../../sql/src/engine";
+import { statementReceipt } from "../../sql/src/inspect";
+import { agentMessage, checkLoad, type LoadResult, planLoad } from "../../sql/src/load";
+import {
+  ceiling,
+  type ModeNeeds,
+  modeNeeds,
+  modeRank,
+  permits,
+  type RiskMode,
+} from "../../sql/src/mode";
+import { textSchema } from "../../sql/src/output";
+import {
+  type EndpointReadOnly,
+  hasProbe,
+  type ProbeOutcome,
+  runErrorText,
+} from "../../sql/src/readonly-probe";
+import { recordedSensitivity } from "../../sql/src/schema";
+import { type StopOutcome, stopNote, stopUnavailable } from "../../sql/src/stop";
+import { canEncrypt } from "../../ui/src/archive-availability";
 import {
   type ActiveEvaluator,
   AXES,
@@ -29,9 +48,8 @@ import {
   parseSettings,
   recipient,
   settingsFor,
-} from "./evaluator";
-import type { ConnectionInfo, HostBroker, HostExecution } from "./host/contract";
-import { capitalize, clock, countsLabel, escapeHtml, relAge } from "./html";
+} from "../../ui/src/evaluator";
+import { capitalize, clock, countsLabel, escapeHtml, relAge } from "../../ui/src/html";
 import {
   agentBadge,
   alertTriangleIcon,
@@ -52,33 +70,24 @@ import {
   terminalIcon,
   warnIcon,
   xIcon,
-} from "./icons";
-import { takeOver } from "./modal";
-import { evaluationFailure } from "./net/broker";
-import { connectionScopeKey } from "./net/scope";
-import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
-import { overflowCue } from "./overflow-cue";
-import { overlayScroll } from "./overlay-scroll";
-import { entryFlags } from "./render/activity";
+} from "../../ui/src/icons";
+import { overflowCue } from "../../ui/src/overflow-cue";
+import { entryFlags } from "../../ui/src/render/activity";
 import {
-  agentLinkAge,
-  agentLinkLabel,
-  agentLinkStatusHtml,
-  agentPopPlacement,
-} from "./render/agentlink";
-import { AUTO_APPROVED, autoIcon, autoPopHtml, refusalReason, SAVED_KEY_MASK } from "./render/auto";
-import { ConfirmModal, runSentence } from "./render/confirm";
-import { connChipInner } from "./render/connchip";
+  AUTO_APPROVED,
+  autoIcon,
+  autoPopHtml,
+  refusalReason,
+  SAVED_KEY_MASK,
+} from "../../ui/src/render/auto";
 import {
   accessSelector,
   cueLevel,
   modeDropdown,
   patchAccessCue,
   switchInput,
-} from "./render/controls";
-import { type DbCheck, dbLink, dbLinkLabel, dbStatusHtml, nextCheckText } from "./render/dblink";
-import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./render/detail";
-import { exportTriggerHtml } from "./render/export";
+} from "../../ui/src/render/controls";
+import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "../../ui/src/render/detail";
 import {
   agentsStripHtml,
   auditItem,
@@ -89,7 +98,7 @@ import {
   queueRowHtml,
   recentRowHtml,
   stepsHtml,
-} from "./render/inbox";
+} from "../../ui/src/render/inbox";
 import {
   AUTO_EVALUATING,
   accessMatrix,
@@ -105,33 +114,15 @@ import {
   runsDirectly,
   sqlBody,
   UNREAD_SENTENCE,
-} from "./render/queue";
-import { type LayerState, readOnlyView } from "./render/readonly";
-import { presence } from "./render/roster";
+} from "../../ui/src/render/queue";
+import { presence } from "../../ui/src/render/roster";
 import {
   VERSION_MISMATCH,
   versionDockHtml,
   versionDockTitle,
   versionGroupHtml,
-} from "./render/version";
-import { capResult, type HistResult } from "./result";
-import { collectSchema } from "./schema-collect";
-import { filterSchema, type Settings, SettingsStore } from "./settings";
-import { AUTO_THRESHOLDS, currentEvaluation, validEvaluation } from "./sql/auto";
-import { classifyQuery, type RiskClass } from "./sql/classify";
-import { engineFor } from "./sql/engine";
-import { statementReceipt } from "./sql/inspect";
-import { agentMessage, checkLoad, type LoadResult, planLoad } from "./sql/load";
-import { ceiling, type ModeNeeds, modeNeeds, modeRank, permits, type RiskMode } from "./sql/mode";
-import { textSchema } from "./sql/output";
-import {
-  type EndpointReadOnly,
-  hasProbe,
-  type ProbeOutcome,
-  runErrorText,
-} from "./sql/readonly-probe";
-import { recordedSensitivity } from "./sql/schema";
-import { type StopOutcome, stopNote, stopUnavailable } from "./sql/stop";
+} from "../../ui/src/render/version";
+import { capResult, type HistResult } from "../../ui/src/result";
 import type {
   Card,
   CardState,
@@ -142,13 +133,35 @@ import type {
   RequestState,
   RunState,
   SessionRoster,
-} from "./types";
+} from "../../ui/src/types";
 import {
   fetchLatestRelease,
   parseServerIdentity,
   type VersionStatus,
   versionStatus,
-} from "./version";
+} from "../../ui/src/version";
+import { enter, type Loop, pulse, reveal } from "./anim";
+import { SchemaAnnotator } from "./annotate";
+import { protectedKeys, ResultArchive } from "./archive";
+import type { ConnectionInfo, HostBroker, HostExecution } from "./host/contract";
+import { takeOver } from "./modal";
+import { evaluationFailure } from "./net/broker";
+import { connectionScopeKey } from "./net/scope";
+import { SingleInstance, type SingleInstanceWire } from "./net/singleinstance";
+import { overlayScroll } from "./overlay-scroll";
+import {
+  agentLinkAge,
+  agentLinkLabel,
+  agentLinkStatusHtml,
+  agentPopPlacement,
+} from "./render/agentlink";
+import { ConfirmModal, runSentence } from "./render/confirm";
+import { connChipInner } from "./render/connchip";
+import { type DbCheck, dbLink, dbLinkLabel, dbStatusHtml, nextCheckText } from "./render/dblink";
+import { exportTriggerHtml } from "./render/export";
+import { type LayerState, readOnlyView } from "./render/readonly";
+import { collectSchema } from "./schema-collect";
+import { filterSchema, type Settings, SettingsStore } from "./settings";
 import { ActivityView } from "./views/activity";
 import { DetailView } from "./views/detail";
 import { ExportDialog } from "./views/export";

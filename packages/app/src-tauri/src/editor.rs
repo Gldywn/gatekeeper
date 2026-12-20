@@ -86,7 +86,7 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
     }
     let data = serde_json::to_vec(&native).map_err(|_| ())?;
     let font =
-        include_bytes!("../../../plugin/src/assets/fonts/geist-mono-latin-wght-normal.woff2");
+        include_bytes!("../../../ui/src/assets/fonts/geist-mono-latin-wght-normal.woff2");
     window
         .with_webview(move |web| unsafe {
             layout_controls(

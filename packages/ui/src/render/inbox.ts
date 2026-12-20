@@ -1,4 +1,6 @@
 import type { SensitivityRecord } from "@gatekeeper/shared";
+import { classifyQuery, type RiskClass } from "../../../sql/src/classify";
+import { countsRows } from "../../../sql/src/inspect";
 import {
   capitalize,
   clock,
@@ -25,8 +27,6 @@ import {
   trashIcon,
   xCircleIcon,
 } from "../icons";
-import { classifyQuery, type RiskClass } from "../sql/classify";
-import { countsRows } from "../sql/inspect";
 import type { ActivityEntry, Card, HistItem, Presence, SessionRoster } from "../types";
 import { autoIcon } from "./auto";
 import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./detail";

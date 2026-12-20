@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AUTO_THRESHOLDS } from "../../sql/src/auto";
 import {
   activeEvaluator,
   agentPrompt,
@@ -11,7 +12,6 @@ import {
   recipient,
   settingsFor,
 } from "./evaluator";
-import { AUTO_THRESHOLDS } from "./sql/auto";
 
 const custom = (baseUrl: string, model = "kev-4b") => ({
   ...settingsFor("custom", model),

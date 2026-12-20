@@ -1,5 +1,5 @@
 import type { EvaluatorConfig } from "@gatekeeper/shared";
-import { AUTO_KEY, AUTO_MODEL, AUTO_THRESHOLDS } from "./sql/auto";
+import { AUTO_KEY, AUTO_MODEL, AUTO_THRESHOLDS } from "../../sql/src/auto";
 
 export type Axis = keyof typeof AUTO_THRESHOLDS;
 export type Cutoffs = Record<Axis, number>;

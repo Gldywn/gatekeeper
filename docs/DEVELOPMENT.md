@@ -475,19 +475,24 @@ packages/
       connection.ts  non-sensitive connection snapshot
       policy.ts      server-side advisory risk classifier (blocks empty input, a non-final `;`, a lone CR)
       config.ts      environment and constants
+  sql/               SQL analysis shared by the app and the plugin
+    src/
+      classify.ts    risk classifier (the execution gate), per engine
+      engine.ts      picks the parser per engine among those the host registers (pg/, nsp/)
+      sanitize.ts    surfaces bidi/invisible chars in displayed SQL
+      lex.ts         the display's cut per grammar where no scanner runs (colour, marks, bidi runs)
+  ui/                rendering, styles and fonts shared by the app and the plugin
+    src/
+      render/        queue, detail, history and result grid markup
+      result.ts      result cap (what the agent is sent, and the history keeps)
+      style.css
+    DESIGN.md        design system
   plugin/
     manifest.json
     index.html
     src/
       app.ts         UI, polling, lease renewal, approve / reject, history
-      sql/classify.ts  risk classifier (the execution gate), per engine
-      sql/engine.ts    picks the parser per engine among those the host registers (sql/pg/, sql/nsp/)
-      sql/sanitize.ts  surfaces bidi/invisible chars in displayed SQL
-      sql/lex.ts       the display's cut per grammar where no scanner runs (colour, marks, bidi runs)
-      result.ts      result cap (what the agent is sent, and the history keeps)
       archive.ts     seals and opens kept results (key in Beekeeper's encrypted storage)
-      style.css
-    DESIGN.md        plugin design system
   shared/
     src/index.ts     wire-contract types shared by server + plugin
     tokens.css       design tokens shared by plugin + landing

@@ -1,8 +1,8 @@
 import { PLUGIN_REQUEST_HEADERS } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { host } from "#host";
+import { compareVersions } from "../../../ui/src/version";
 import pluginPackage from "../../package.json";
-import { compareVersions } from "../version";
 import { BrokerClient, evaluationFailure } from "./broker";
 import { connectionScopeKey } from "./scope";
 

@@ -1,14 +1,14 @@
 // Tabulator's dark base theme first, so our token overrides in style.css cascade last.
 // The light default bled white through the rows; midnight starts dark, so we only re-tint.
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
-import "./style.css";
+import "../../ui/src/style.css";
 import { host } from "#host";
+import { registerEngines } from "../../sql/src/engine";
+import { nspEngine } from "../../sql/src/nsp/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
+import { wasmBytes } from "../../sql/src/pg/wasm";
 import { Gatekeeper, openMacShowcase } from "./app";
-import { registerEngines } from "./sql/engine";
-import { nspEngine } from "./sql/nsp/engine";
-import { pgEngine } from "./sql/pg/engine";
-import { loadPgParser } from "./sql/pg/parse";
-import { wasmBytes } from "./sql/pg/wasm";
 
 function applyTheme(cssString: string): void {
   const el = document.getElementById("app-theme");

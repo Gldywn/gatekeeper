@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { geminiHoldout } from "../evals/app-gemini-holdout.js";
 import { development, holdout, reconciliation } from "../evals/app-holdout.js";
 import {

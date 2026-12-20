@@ -11,8 +11,10 @@ Gatekeeper lets an AI agent propose SQL that a human approves and runs.
 tests live in `packages/server/app-only`.
 `packages/server/src` is the MCP server and loopback broker of the deprecated plugin route.
 The app's service reuses its store, MCP and policy code.
-`packages/plugin` is the deprecated Beekeeper Studio plugin. The app reuses its rendering,
-styles and SQL analysis. `packages/shared` holds the wire types and the design tokens.
+`packages/sql` holds the SQL analysis (parsing, risk classification, load and output checks)
+and `packages/ui` the rendering, styles, fonts and design system the app shares.
+`packages/plugin` is the deprecated Beekeeper Studio plugin, built on both.
+`packages/shared` holds the wire types and the design tokens.
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
 connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
@@ -22,7 +24,8 @@ and numbered 1.3.2.
 The Beekeeper Studio plugin and the npm MCP server are deprecated. Neither ships another
 release, not even a fix: release tooling no longer bumps or publishes them
 (`docs/RELEASING.md`). Everyone moves to the Mac app. The app keeps reusing the shared code in
-`packages/plugin` and `packages/server`, so that code still changes and its tests still run.
+`packages/sql`, `packages/ui` and `packages/server`, so that code still changes and its tests
+still run.
 Build nothing for the plugin route. Do not remove plugin-only code: that is a separate cleanup
 item. Do not announce the deprecation anywhere public (npm, the Beekeeper registry entry, the
 README, the landing) before the app launches: there is nothing to move to yet.
@@ -35,7 +38,7 @@ Read before changing:
 - risk classification, pairing, access modes, data handling: `SECURITY.md`
 - anything the plugin asks of Beekeeper (queries, schema, storage, the broker dialogue):
   `docs/HOST-CONTRACT.md`. The core imports `#host`, never the SDK.
-- any plugin UI: `packages/plugin/DESIGN.md`. Reuse its tokens and existing components
+- any UI: `packages/ui/DESIGN.md`. Reuse its tokens and existing components
   before adding a new treatment.
 - the executor or its conformance suite: `docs/EXECUTOR.md`.
 
@@ -59,20 +62,22 @@ on macOS. The recursive scripts cover only the web assets for this package.
 Use Node 24 for workspace tooling. The native build also needs the separate
 Node 26 version pinned in `packages/app/src-tauri/service-node-version`.
 
-One package at a time: `pnpm --filter @gatekeeper/plugin test` or
+One package at a time: `pnpm --filter @gatekeeper/sql test`, `pnpm --filter @gatekeeper/ui test`,
+`pnpm --filter @gatekeeper/plugin test` or
 `pnpm --filter @gldywn/gatekeeper-mcp-server test` (the server keeps its npm name, so
 `@gatekeeper/server` matches nothing and exits 0 without running a test), or
 `pnpm --filter @gatekeeper/executor test` (its conformance suite runs only with
 `GATEKEEPER_TEST_PG_PORT` set, see `docs/EXECUTOR.md`).
 
-## Proposing a plugin UI change
+## Proposing a UI change
 
 A new element, style or presentation starts with how strong products present the same
-information. Then propose several directions in a mock-up built on the plugin's real stylesheet,
+information. Then propose several directions in a mock-up built on the real stylesheet
+(`packages/ui/src/style.css`),
 each in its real states (wide and narrow, empty and full), next to the current design rebuilt
 from the same data, with a recommendation. The operator picks. Agree the implementation plan
 with an agent of another model family before writing code, not only at the final cross-read,
-and record the rules the operator sets in `packages/plugin/DESIGN.md`.
+and record the rules the operator sets in `packages/ui/DESIGN.md`.
 
 ## Seeing a UI change
 
@@ -156,7 +161,7 @@ nor the script, yourself.
   toward the next app release, shared code included.
 - `legacy/beekeeper-plugin` is the plugin build people install, checked in CI against its
   `SHA256SUMS`. Never edit, reformat or rebuild it.
-- `packages/plugin/src/sql/classify.ts` is the execution gate. A change there comes with a
+- `packages/sql/src/classify.ts` is the execution gate. A change there comes with a
   test for the new case and never relaxes an existing one.
 - Credentials, pairing tokens and result rows never go to logs, fixtures or MCP payloads
   beyond what `SECURITY.md` allows.
@@ -197,6 +202,6 @@ round finds the next entry. Do not build one, and do not extend one to answer a 
   per engine, or layers of small specialized models), not through longer rule lists. Keep the
   code ready for it: a few generic signals and a safe default, no catalogue to migrate.
 
-Example: the reviewer's flags (`packages/plugin/src/sql/output.ts`) once classified JSON
+Example: the reviewer's flags (`packages/sql/src/output.ts`) once classified JSON
 functions by name and argument role; five review rounds each added another engine's family.
 Now a JSON function is never interpreted and leaves what it returns untraced.

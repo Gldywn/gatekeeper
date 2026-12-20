@@ -5,7 +5,7 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
 import * as config from "../src/config.js";
 import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
 import { sweep } from "../src/store/requests.js";

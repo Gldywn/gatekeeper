@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { analyzePg } from "../../plugin/src/sql/pg/inspect.js";
+import { analyzePg } from "../../sql/src/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "../src/config.js";
 import { handOffAlerts, remindAlerts } from "../src/store/alerts.js";
 import { logAudit } from "../src/store/audit.js";

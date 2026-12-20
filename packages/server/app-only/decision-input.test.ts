@@ -1,5 +1,5 @@
 import { beforeAll, expect, it } from "vitest";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse.js";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { fits } from "./decision-input.js";
 import { postgresInput, postgresPermissions, postgresRoutines } from "./postgres-input.js";
 

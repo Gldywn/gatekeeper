@@ -11,13 +11,10 @@ on:
       - tsconfig.base.json
       - packages/app/**
       - packages/shared/**
-      # The app imports the plugin's styles, assets and rendering code.
-      - packages/plugin/package.json
-      - packages/plugin/tsconfig.json
-      - packages/plugin/src/*
-      - packages/plugin/src/assets/**
-      - packages/plugin/src/render/**
-      - packages/plugin/src/sql/**
+      # The app imports the shared SQL analysis, rendering code, styles and assets.
+      - packages/sql/**
+      - packages/ui/**
+      - packages/plugin/public/THIRD-PARTY-NOTICES.txt
       # Tauri reads icons from outside the app and bundles the app-only service.
       - landing/public/apple-touch-icon-256.png
       - packages/server/notifier/Gatekeeper.icns

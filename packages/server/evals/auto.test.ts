@@ -1,18 +1,18 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { planRead } from "../../plugin/src/sql/read-analysis";
 import {
   currentEvaluation,
   AUTO_MODEL as PLUGIN_MODEL,
   AUTO_POLICY as PLUGIN_POLICY,
   AUTO_THRESHOLDS as PLUGIN_THRESHOLDS,
-} from "../../plugin/src/sql/auto";
-import { registerEngines } from "../../plugin/src/sql/engine";
-import { analyzeSql, sensitiveLiterals } from "../../plugin/src/sql/inspect";
-import { pgEngine } from "../../plugin/src/sql/pg/engine";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse";
-import { planRead } from "../../plugin/src/sql/read-analysis";
-import { looksLikeClientData, looksLikePii } from "../../plugin/src/sql/schema";
+} from "../../sql/src/auto";
+import { registerEngines } from "../../sql/src/engine";
+import { analyzeSql, sensitiveLiterals } from "../../sql/src/inspect";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
+import { looksLikeClientData, looksLikePii } from "../../sql/src/schema";
 import {
   AUTO_MODEL,
   AUTO_POLICY,

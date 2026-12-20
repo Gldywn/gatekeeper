@@ -1,12 +1,10 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { helpCircleIcon } from "../icons";
-import { classifyQuery } from "../sql/classify";
-import { engineFor } from "../sql/engine";
-import { formatSql } from "../sql/format";
-import type { LoadResult } from "../sql/load";
-import type { Card, RunState, SessionMeta } from "../types";
-import { confirmHtml, runSentence } from "./confirm";
+import { classifyQuery } from "../../../sql/src/classify";
+import { engineFor } from "../../../sql/src/engine";
+import { formatSql } from "../../../sql/src/format";
+import type { LoadResult } from "../../../sql/src/load";
+import { helpCircleIcon } from "../../../ui/src/icons";
 import {
   accessMatrix,
   cardHtml,
@@ -18,7 +16,9 @@ import {
   sqlBlockHtml,
   sqlBody,
   UNTRACED_NOTE,
-} from "./queue";
+} from "../../../ui/src/render/queue";
+import type { Card, RunState, SessionMeta } from "../../../ui/src/types";
+import { confirmHtml, runSentence } from "./confirm";
 
 // What Copy SQL puts on the clipboard: the attribute as the HTML parser hands it over, read as JSON.
 const copiedSql = (html: string): string | undefined => {
@@ -600,7 +600,7 @@ describe("render/queue", () => {
   // Only this rule draws a lone CR's line break: without it, a DROP after one would sit on the
   // comment's line.
   it("keeps the style that draws a lone CR's line break", () => {
-    const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../../ui/src/style.css", import.meta.url), "utf8");
     expect(css).toMatch(/\n\.sql \.cr::after \{\n {2}content: "\\A";\n\}/);
   });
 });

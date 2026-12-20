@@ -3,8 +3,8 @@ process.env.TZ = "UTC";
 
 import type { ActivityPage } from "@gatekeeper/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActivityEntry } from "../../../ui/src/types";
 import type { BrokerClient } from "../net/broker";
-import type { ActivityEntry } from "../types";
 
 vi.mock("@beekeeperstudio/plugin", () => ({ log: { error: vi.fn() }, requestFileSave: vi.fn() }));
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { classifyQuery } from "../classify";
-import { analyzeSql, analyzeTableOps, sensitiveLiterals } from "../inspect";
+import { classifyQuery } from "../../../../sql/src/classify";
+import { analyzeSql, analyzeTableOps, sensitiveLiterals } from "../../../../sql/src/inspect";
+import { identifierLiteral, validIdentifier } from "../../../../sql/src/pg/catalog";
 import { planRead } from "../read-analysis";
-import { identifierLiteral, validIdentifier } from "./catalog";
 
 describe("PostgreSQL names on its own grammar", () => {
   it("folds unquoted names and keeps quoted ones as written", () => {

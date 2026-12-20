@@ -1,6 +1,6 @@
 import type { RunQueryResult } from "@beekeeperstudio/plugin";
 import { describe, expect, it } from "vitest";
-import type { RunState } from "../types";
+import type { RunState } from "../../ui/src/types";
 import { newStopToken, readStop, stopNote, stopStatement, stopTag, stopUnavailable } from "./stop";
 
 const rows = (...r: Record<string, unknown>[]) =>

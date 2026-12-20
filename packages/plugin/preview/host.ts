@@ -1,9 +1,9 @@
+import { AUTO_KEY } from "../../sql/src/auto";
+import { probeReadOnly, type SqlAnswer } from "../../sql/src/readonly-probe";
 import type { GatekeeperHost, HostStorage } from "../src/host/contract";
 import { type Runner, reservedExecution } from "../src/host/execution";
 import { sqlCatalog, sqlRunner } from "../src/host/sql";
 import { BrokerClient } from "../src/net/broker";
-import { AUTO_KEY } from "../src/sql/auto";
-import { probeReadOnly, type SqlAnswer } from "../src/sql/readonly-probe";
 import { installBroker } from "./broker";
 import { COLUMNS, CONNECTION, duplicateRows, SQL, scenario, weekRows } from "./fixtures";
 

@@ -2,7 +2,7 @@ process.env.TZ = "UTC";
 
 import type { ActivityPage } from "@gatekeeper/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActivityEntry } from "../types";
+import type { ActivityEntry } from "../../../ui/src/types";
 
 const save = vi.hoisted(() => vi.fn());
 vi.mock("@beekeeperstudio/plugin", () => ({ log: { error: vi.fn() }, requestFileSave: save }));

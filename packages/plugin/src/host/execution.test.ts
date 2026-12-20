@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Executor } from "../../../executor/src/contract.ts";
 import { type Fake, rowsReply, startFake } from "../../../executor/src/fake-peer.ts";
 import { createPgExecutor } from "../../../executor/src/pg.ts";
+import { capResult } from "../../../ui/src/result";
 import { BrokerClient } from "../net/broker";
-import { capResult } from "../result";
 import type { HostExecution, HostStorage } from "./contract";
 import { type ReservedExecution, type Runner, reservedExecution } from "./execution";
 

@@ -1,5 +1,5 @@
-import { escapeName } from "../../plugin/src/html";
-import { agentBadge, alertTriangleIcon, botIcon, chevronRight } from "../../plugin/src/icons";
+import { escapeName } from "../../ui/src/html";
+import { agentBadge, alertTriangleIcon, botIcon, chevronRight } from "../../ui/src/icons";
 import { heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
