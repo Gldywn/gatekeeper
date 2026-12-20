@@ -51,15 +51,8 @@ fn launch(_: Url) -> Result<(), ()> {
 }
 
 pub fn open(host: &Mutex<Host>, request: &Value) -> Result<Value, ()> {
-    let id = serde_json::from_value::<Option<u64>>(request["id"].clone()).map_err(|_| ())?;
-    let issue = &request["issue"];
-    if request != &json!({"action":"openIssue","issue":issue,"id":id}) {
-        return Err(());
-    }
-    launch(issue_url(issue)?)?;
-    // macOS may already have handed focus to the browser. Finish the same gesture here.
-    if let Some(id) = id {
-        let discard = json!({"action":"feedback","input":{"action":"discard","id":id}});
+    handoff(request, launch, |discard| {
+        // macOS may already have handed focus to the browser. Finish the same gesture here.
         if host
             .lock()
             .map_err(|_| ())
@@ -68,8 +61,48 @@ pub fn open(host: &Mutex<Host>, request: &Value) -> Result<Value, ()> {
         {
             eprintln!("Could not clear the feedback draft");
         }
+    })
+}
+
+fn handoff(
+    request: &Value,
+    launch: impl FnOnce(Url) -> Result<(), ()>,
+    discard: impl FnOnce(Value),
+) -> Result<Value, ()> {
+    let id = serde_json::from_value::<Option<u64>>(request["id"].clone()).map_err(|_| ())?;
+    let issue = &request["issue"];
+    if request != &json!({"action":"openIssue","issue":issue,"id":id}) {
+        return Err(());
+    }
+    launch(issue_url(issue)?)?;
+    if let Some(id) = id {
+        discard(json!({"action":"feedback","input":{"action":"discard","id":id}}));
     }
     Ok(true.into())
+}
+
+#[test]
+fn only_a_successful_handoff_discards_the_selected_draft() {
+    let issue = json!({"title":"a","body":"b"});
+    let request = json!({"action":"openIssue","issue":issue,"id":7});
+    let keep = |_| panic!("unexpected discard");
+    for bad in [
+        json!({"action":"openIssue","issue":issue}),
+        json!({"action":"openIssue","id":7}),
+        json!({"action":"openIssue","issue":issue,"id":7,"extra":true}),
+        json!({"action":"openIssue","issue":issue,"id":"7"}),
+    ] {
+        assert!(handoff(&bad, |_| panic!("unexpected launch"), keep).is_err());
+    }
+    assert!(handoff(&request, |_| Err(()), keep).is_err());
+    let mut removed = None;
+    handoff(&request, |_| Ok(()), |cmd| removed = Some(cmd)).unwrap();
+    assert_eq!(
+        removed,
+        Some(json!({"action":"feedback","input":{"action":"discard","id":7}}))
+    );
+    let personal = json!({"action":"openIssue","issue":null,"id":null});
+    handoff(&personal, |_| Ok(()), keep).unwrap();
 }
 
 #[test]
