@@ -12,6 +12,7 @@ use crate::{
     executor::Probes,
     profiles::{Profiles, Response},
 };
+pub use lifecycle::Exit;
 use process::Process;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -107,6 +108,8 @@ pub struct Host {
     stopped: bool,
     busy: bool,
     failed: bool,
+    updating: bool,
+    quit_waiting: bool,
     login: lifecycle::Login,
     access: access::Access,
     reviews: review::Reviews,
@@ -224,6 +227,8 @@ impl Host {
             stopped: false,
             busy: false,
             failed: false,
+            updating: false,
+            quit_waiting: false,
             login: Default::default(),
             access: access::Access::default(),
             reviews: Default::default(),

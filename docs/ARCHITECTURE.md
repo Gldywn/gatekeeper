@@ -138,7 +138,8 @@ local history store. While stopped, history and exports are unavailable.
 Restarting the service restores access to the saved entries.
 On a confirmed restart or disable, the child stops admitting work before it
 checks the queue. An active execution or a read preparing to run defers the
-change. Otherwise the child commits pending refusals, retains existing grants
+change. So do waiting requests when an update has not asked the person yet.
+Otherwise the child commits pending refusals, retains existing grants
 and closes sessions before the host replaces it. Retrying a failed startup
 cannot drain a recovered service. Only a SQLite lock reports a busy queue.
 

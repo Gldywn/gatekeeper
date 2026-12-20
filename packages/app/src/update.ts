@@ -12,7 +12,7 @@ export const causes = {
 } as const;
 
 type Cause = keyof typeof causes;
-type Reply = true | { running: string } | { failed: Cause };
+type Reply = true | { running: string } | { pending: number } | { failed: Cause };
 export type Ui = {
   shell: (body: object) => Promise<unknown>;
   ask: (
@@ -83,27 +83,42 @@ const dom: Ui = {
   failed,
 };
 
-// Like a service restart: pending requests are declined, and a running read holds it.
+const declining = (ui: Ui) =>
+  ui.ask(
+    "Install and restart?",
+    ["Agent sessions will end.", "Pending requests will be declined."],
+    "Install and restart",
+  );
+
+// Like a service restart: a running read holds it, and pending requests are declined only
+// with consent. Requests that arrive during the download are caught by the native host.
 export async function installUpdate(ui: Ui): Promise<void> {
-  const { reviews } = (await ui.shell({ action: "accesses" })) as Snapshot;
-  if (
-    reviews.some((r) => !r.startedAt) &&
-    !(await ui.ask(
-      "Install and restart?",
-      ["Agent sessions will end.", "Pending requests will be declined."],
-      "Install and restart",
-    ))
-  )
-    return;
-  const done = ui.updating();
-  const reply = (await ui.shell({ action: "installUpdate" }).catch(() => undefined)) as
-    | Reply
+  const snapshot = (await ui.shell({ action: "accesses" }).catch(() => undefined)) as
+    | Snapshot
     | undefined;
-  if (reply === true) return;
-  done();
-  if (reply && "running" in reply) return void (await waitForQuery(reply.running, ui.ask));
-  if (await ui.failed(reply && "failed" in reply ? reply.failed : "install"))
-    return installUpdate(ui);
+  if (!snapshot) {
+    if (await ui.failed("install")) return installUpdate(ui);
+    return;
+  }
+  let confirmed = snapshot.reviews.some((r) => !r.startedAt);
+  if (confirmed && !(await declining(ui))) return;
+  for (;;) {
+    const done = ui.updating();
+    const reply = (await ui.shell({ action: "installUpdate", confirmed }).catch(() => undefined)) as
+      | Reply
+      | undefined;
+    if (reply === true) return;
+    done();
+    if (reply && "pending" in reply && !confirmed) {
+      if (!(await declining(ui))) return;
+      confirmed = true;
+      continue;
+    }
+    if (reply && "running" in reply) return void (await waitForQuery(reply.running, ui.ask));
+    if (await ui.failed(reply && "failed" in reply ? reply.failed : "install"))
+      return installUpdate(ui);
+    return;
+  }
 }
 
 function notes() {
@@ -124,7 +139,7 @@ function notes() {
   return body;
 }
 
-export async function offerUpdate(main: HTMLElement) {
+async function offerUpdate(main: HTMLElement) {
   if (!(await confirmChange("An update is available.", notes(), "Install and restart", "Later")))
     return;
   main.inert = true;
@@ -135,10 +150,17 @@ export async function offerUpdate(main: HTMLElement) {
   }
 }
 
-let misplaced = false;
+let location: Promise<boolean> | undefined;
 
-// Set once at launch: the app cannot move while it runs.
-export const runsMisplaced = () => misplaced;
+// The location cannot change while the app runs, so it is asked once.
+export const misplacedHere = () =>
+  (location ??=
+    import.meta.env.MODE === "proof"
+      ? Promise.resolve(false)
+      : shell({ action: "updateState" }).then(
+          (state) => (state as { misplaced: boolean }).misplaced,
+          () => false,
+        ));
 
 const move = `<div class="move" aria-hidden="true"><svg class="arrow" viewBox="0 0 36 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11H32M24 3L32 11 24 19"/></svg><svg class="folder" viewBox="0 0 68 56"><defs><linearGradient id="applications-back" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#ace4ff"/><stop offset="1" stop-color="#4a9fda"/></linearGradient><linearGradient id="applications-front" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#88d1ff"/><stop offset="1" stop-color="#469ce4"/></linearGradient></defs><path d="M1 46V10Q1 4 7 4H21C25 4 26 9 30 9H61Q67 9 67 15V46Q67 52 61 52H7Q1 52 1 46" fill="url(#applications-back)"/><rect x="1" y="13" width="66" height="39" rx="6" fill="url(#applications-front)"/><path d="M1 20Q1 13 7 13H61Q67 13 67 20" fill="none" stroke="#e1f3ff" stroke-opacity=".62"/><path d="M25 42 36 23M32 23 43 42M22 37H46" fill="none" stroke="#23537c" stroke-width="3" stroke-linecap="round"/></svg></div>`;
 
@@ -159,29 +181,91 @@ export async function showMisplaced() {
   if (quit) await shell({ action: "quit" });
 }
 
-// Check for Updates… is the only check that answers when nothing is new.
-export async function checkForUpdates(main: HTMLElement, version: string): Promise<void> {
-  const state = await shell({ action: "checkUpdate" }).catch(() => "failed");
-  if (state === "available") return offerUpdate(main);
-  if (state === "misplaced") return showMisplaced();
-  if (state === "current") {
-    await decorated(
-      "You’re running the latest version of Gatekeeper.",
-      `Version ${version}`,
-      "OK",
-      "",
-      (dialog) => {
-        dialog.classList.add("current");
-        dialog.insertAdjacentHTML("afterbegin", relief);
-      },
-    );
-    return;
-  }
-  if (await failed("download")) return checkForUpdates(main, version);
+// Agent setup hands out the relay's path, which disappears with a disk image.
+export async function allowSetup(
+  misplaced: () => Promise<boolean> = misplacedHere,
+  explain: () => Promise<unknown> = showMisplaced,
+) {
+  if (!(await misplaced())) return true;
+  await explain();
+  return false;
 }
 
-export async function updateAtLaunch(main: HTMLElement) {
-  const state = (await shell({ action: "update" })) as { available: boolean; misplaced: boolean };
-  misplaced = state.misplaced;
-  if (state.available && !misplaced) await offerUpdate(main);
+export type Screen = {
+  shell: (body: object) => Promise<unknown>;
+  // A dialog, an inert view or an editor with unsaved changes is on screen.
+  busy: () => boolean;
+  whenFree: (then: () => void) => void;
+  offer: () => Promise<void>;
+  current: () => Promise<unknown>;
+  failed: () => Promise<boolean>;
+  misplaced: () => Promise<void>;
+};
+
+// An offer waits in the native host until the window is free, then is taken and shown once.
+// A manual check runs once however often the menu is chosen while it is under way.
+export function updater(screen: Screen) {
+  let waiting = false;
+  let checking: Promise<void> | undefined;
+  function later(then: () => void) {
+    if (waiting) return;
+    waiting = true;
+    screen.whenFree(() => {
+      waiting = false;
+      then();
+    });
+  }
+  function show() {
+    if (screen.busy()) return later(show);
+    void screen.offer();
+  }
+  async function present() {
+    if (screen.busy()) return later(() => void present());
+    if ((await screen.shell({ action: "updateOffer" })) === true) show();
+  }
+  async function check(): Promise<void> {
+    const state = await screen.shell({ action: "checkUpdate" }).catch(() => "failed");
+    if (state === "available") return present();
+    if (state === "misplaced") return screen.misplaced();
+    if (state === "current") return void (await screen.current());
+    if (await screen.failed()) return check();
+  }
+  return {
+    present,
+    check: () =>
+      (checking ??= check().finally(() => {
+        checking = undefined;
+      })),
+  };
+}
+
+export function screen(main: HTMLElement, version: string): Screen {
+  const busy = () =>
+    !!document.querySelector("dialog[open], [inert]") ||
+    !!main.querySelector(".profile, [data-deny-input]");
+  return {
+    shell,
+    busy,
+    whenFree(then) {
+      const timer = setInterval(() => {
+        if (busy()) return;
+        clearInterval(timer);
+        then();
+      }, 1000);
+    },
+    offer: () => offerUpdate(main),
+    current: () =>
+      decorated(
+        "You’re running the latest version of Gatekeeper.",
+        `Version ${version}`,
+        "OK",
+        "",
+        (dialog) => {
+          dialog.classList.add("current");
+          dialog.insertAdjacentHTML("afterbegin", relief);
+        },
+      ),
+    failed: () => failed("download"),
+    misplaced: showMisplaced,
+  };
 }

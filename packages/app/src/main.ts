@@ -28,13 +28,7 @@ import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
-import {
-  checkForUpdates,
-  offerUpdate,
-  runsMisplaced,
-  showMisplaced,
-  updateAtLaunch,
-} from "./update";
+import { misplacedHere, screen, showMisplaced, updater } from "./update";
 
 declare global {
   interface Window {
@@ -50,6 +44,7 @@ declare global {
 function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
+  const updates = updater(screen(main, version));
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   let roster: Roster = { agents: [], lost: [] };
@@ -143,7 +138,7 @@ function mount(version: string, profiles: Profile[]) {
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
-      if (runsMisplaced()) return showMisplaced();
+      if (await misplacedHere()) return showMisplaced();
       const { state } = await serviceStatus();
       if (opener.isConnected)
         showSettings(
@@ -253,13 +248,13 @@ function mount(version: string, profiles: Profile[]) {
         await window.__TAURI__.core.invoke("shell", { action: "quit", confirmed: true });
       return;
     }
+    if (payload === "update") return void updates.present().catch(() => {});
     if (document.querySelector("dialog[open], [inert]")) return;
     if (payload === "about") return about(version);
-    if (payload === "checkUpdate") return void checkForUpdates(main, version);
-    if ((payload === "connect" || payload === "agents") && runsMisplaced())
+    if (payload === "checkUpdate") return void updates.check();
+    if ((payload === "connect" || payload === "agents") && (await misplacedHere()))
       return void showMisplaced();
     if (main.querySelector(".profile, [data-deny-input]")) return;
-    if (payload === "update") return void offerUpdate(main);
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
@@ -296,7 +291,7 @@ function mount(version: string, profiles: Profile[]) {
     if (state === "busy" || state === "unavailable" || state === "permission") showSettings();
   });
   if (import.meta.env.MODE !== "proof")
-    void updateAtLaunch(main).catch(() => console.error("Could not read the update state"));
+    void updates.present().catch(() => console.error("Could not read the update state"));
   document.addEventListener("keydown", (event) => {
     if (event.metaKey && event.key === ",") {
       event.preventDefault();

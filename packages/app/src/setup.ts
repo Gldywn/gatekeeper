@@ -7,6 +7,7 @@ import type { Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 import { canManageAgents, serviceStatus } from "./service";
+import { allowSetup } from "./update";
 
 export const clients = {
   "codex-cli": "Codex CLI",
@@ -77,7 +78,9 @@ export const connectAgent =
     await setup(main, profile, back).catch(back);
   };
 
-export function setup(main: HTMLElement, profile: Profile, close: () => void) {
+export async function setup(main: HTMLElement, profile: Profile, close: () => void) {
+  // Before anything changes, so Cancel leaves the previous page as it was.
+  if (!(await allowSetup())) return false;
   function select(client: Client, first = false) {
     return revealTogether(main, async () => {
       const link = (await window.__TAURI__.core.invoke("shell", {

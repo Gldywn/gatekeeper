@@ -63,14 +63,12 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
             }
             #[cfg(not(feature = "proof"))]
             {
-                let updates = gatekeeper_app::update::enabled(app);
+                use gatekeeper_app::update::{Updates, schedule};
                 unsafe extern "C" {
                     fn start_desktop(invoke: extern "C" fn(i32), updates: bool);
                 }
-                unsafe { start_desktop(select, updates) };
-                if updates {
-                    gatekeeper_app::update::schedule(app.clone());
-                }
+                unsafe { start_desktop(select, app.state::<Updates>().listed()) };
+                schedule(app.clone());
             }
             Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver);
         }
@@ -88,13 +86,15 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
         RunEvent::ExitRequested { api, code, .. } => {
             let host = app.state::<Arc<Mutex<Host>>>();
             let Ok(mut host) = host.lock() else { return };
-            if host.executing() && code.unwrap_or_default() == 0 {
-                api.prevent_exit();
-                drop(host);
-                reveal(app);
-                let _ = app.emit_to("main", "desktop", "quit");
-            } else {
-                host.shutdown();
+            match host.exit_requested(code) {
+                Exit::Proceed => (),
+                Exit::Wait => api.prevent_exit(),
+                Exit::Confirm => {
+                    api.prevent_exit();
+                    drop(host);
+                    reveal(app);
+                    let _ = app.emit_to("main", "desktop", "quit");
+                }
             }
         }
         RunEvent::Exit => {

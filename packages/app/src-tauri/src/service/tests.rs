@@ -633,17 +633,70 @@ fn update_waits_for_a_running_read() {
     let profile = serde_json::from_value(saved["profileId"].clone()).unwrap();
     host.reviews = review::Reviews::with_read(profile);
     assert_eq!(
-        host.stop_for_update().unwrap(),
+        host.stop_for_update(false).unwrap(),
         Some(json!({"running":"Billing"}))
     );
     assert!(host.service.is_some() && !host.failed);
     assert_eq!(host.status()["state"], "running");
     host.reviews = Default::default();
-    assert_eq!(host.stop_for_update().unwrap(), None);
+    // Without consent the service holds waiting requests; with none waiting it drains.
+    assert_eq!(host.stop_for_update(false).unwrap(), None);
     assert!(host.service.is_none() && host.failed);
-    host.resume_after_update();
+    assert!(!host.resume_after_update());
     assert_eq!(host.status()["state"], "running");
     shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn quit_waits_for_the_installer_and_shuts_down_once() {
+    use crate::update::{Replaced, replace};
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let host = Arc::new(Mutex::new(start(&root)));
+    let sockets = host.lock().unwrap().sockets.clone();
+    let (entered, inside) = std::sync::mpsc::channel();
+    let (release, finish) = std::sync::mpsc::channel::<()>();
+    let installing = host.clone();
+    let installer = std::thread::spawn(move || {
+        replace(&installing, false, || {
+            entered.send(()).unwrap();
+            finish.recv().unwrap();
+            Ok(())
+        })
+    });
+    inside.recv().unwrap();
+    {
+        let mut host = host.lock().unwrap();
+        assert_eq!(host.exit_requested(Some(0)), Exit::Wait);
+        assert_eq!(host.exit_requested(None), Exit::Wait);
+        assert!(!host.quit_now());
+        assert!(host.stop_for_update(true).is_err());
+        assert!(host.change_service("restart").is_err());
+        assert!(!host.stopped && sockets.exists());
+    }
+    release.send(()).unwrap();
+    assert_eq!(
+        installer.join().unwrap(),
+        Ok(Replaced::Installed { quit: true })
+    );
+    let mut host = Arc::into_inner(host).unwrap().into_inner().unwrap();
+    assert_eq!(host.exit_requested(Some(0)), Exit::Proceed);
+    assert!(host.stopped && !sockets.exists());
+    drop(host);
+    // A failed install brings the service back and lets quitting go through again.
+    let host = Mutex::new(start(&root));
+    assert_eq!(
+        replace(&host, true, || Err(())),
+        Ok(Replaced::Failed { quit: false })
+    );
+    let mut host = host.into_inner().unwrap();
+    assert_eq!(host.status()["state"], "running");
+    assert_eq!(host.exit_requested(Some(i32::MAX)), Exit::Proceed);
+    assert!(host.stopped);
+    drop(host);
     fs::remove_dir_all(root).unwrap();
 }
 

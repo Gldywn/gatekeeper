@@ -62,7 +62,13 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("attention"), ready: z.array(id).default([]) }).strict(),
-  z.object({ command: z.literal("drain"), preparing: value.optional() }).strict(),
+  z
+    .object({
+      command: z.literal("drain"),
+      preparing: value.optional(),
+      keepPending: z.literal(true).optional(),
+    })
+    .strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
   z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
   z
@@ -198,11 +204,11 @@ export function nativeHost(
   }
   // A reattach on the same stream must not adopt a reservation from before sleep.
   const reviewer = () => digest(JSON.stringify([identity, ownerLease]));
-  function stopAdmission(preparing?: string) {
+  function stopAdmission(preparing?: string, keep = false) {
     accepting = false;
     try {
-      const status = update(() => (preparing ? { running: preparing } : drain(ctx)));
-      if ("running" in status) accepting = true;
+      const status = update(() => (preparing ? { running: preparing } : drain(ctx, keep)));
+      if (!("drained" in status)) accepting = true;
       return status;
     } catch (error) {
       accepting = true;
@@ -246,7 +252,7 @@ export async function serveAdmin(
       case "attention":
         return host.update(() => attention(ctx, models, new Set(input.ready)));
       case "drain": {
-        const status = host.stopAdmission(input.preparing);
+        const status = host.stopAdmission(input.preparing, input.keepPending);
         if ("drained" in status) await sessions.disconnect();
         return status;
       }

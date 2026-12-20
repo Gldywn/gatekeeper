@@ -4,7 +4,10 @@ mod editor;
 #[cfg(feature = "proof")]
 mod proof;
 
-use gatekeeper_app::{launch::Launch, service::Host};
+use gatekeeper_app::{
+    launch::Launch,
+    service::{Exit, Host},
+};
 use std::sync::{Arc, Mutex};
 use tauri::{
     Manager, TitleBarStyle, WebviewWindow, WebviewWindowBuilder,
@@ -87,16 +90,28 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return Ok(true.into());
     }
     #[cfg(not(feature = "proof"))]
-    if body == &serde_json::json!({"action":"update"}) {
-        return gatekeeper_app::update::status(window.app_handle());
-    }
-    #[cfg(not(feature = "proof"))]
-    if body == &serde_json::json!({"action":"checkUpdate"}) {
-        return gatekeeper_app::update::check_now(window.app_handle());
-    }
-    #[cfg(not(feature = "proof"))]
-    if body == &serde_json::json!({"action":"installUpdate"}) {
-        return gatekeeper_app::update::install(window.app_handle(), &host);
+    {
+        use gatekeeper_app::update;
+        let app = window.app_handle();
+        match body["action"].as_str() {
+            Some("updateState") if body == &serde_json::json!({"action":"updateState"}) => {
+                return Ok(update::state(app));
+            }
+            Some("updateOffer") if body == &serde_json::json!({"action":"updateOffer"}) => {
+                return Ok(update::offer(app));
+            }
+            Some("checkUpdate") if body == &serde_json::json!({"action":"checkUpdate"}) => {
+                return update::check_now(app);
+            }
+            Some("installUpdate") => {
+                let consent = body["confirmed"].as_bool().ok_or(())?;
+                if body != &serde_json::json!({"action":"installUpdate","confirmed":consent}) {
+                    return Err(());
+                }
+                return update::install(app, &host, consent);
+            }
+            _ => (),
+        }
     }
     // Through the menu's path, which asks first while a query runs.
     if body == &serde_json::json!({"action":"quit"}) {
@@ -104,8 +119,9 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return Ok(true.into());
     }
     if body == &serde_json::json!({"action":"quit","confirmed":true}) {
-        host.lock().map_err(|_| ())?.shutdown();
-        window.app_handle().exit(0);
+        if host.lock().map_err(|_| ())?.quit_now() {
+            window.app_handle().exit(0);
+        }
         return Ok(true.into());
     }
     if matches!(body["action"].as_str(), Some("export" | "copy")) {
@@ -173,14 +189,17 @@ fn setup(app: &tauri::App, _: &mut WindowConfig) -> tauri::Result<std::path::Pat
 }
 
 // A refused Keychain prompt is often a misclick: ask again rather than exit with nothing shown.
+// `None` means the person chose Quit.
 fn retry<T>(
     mut open: impl FnMut() -> Result<T, OpenError>,
     mut again: impl FnMut() -> bool,
-) -> Result<T, OpenError> {
+) -> Option<Result<T, ()>> {
     loop {
         match open() {
+            Ok(value) => return Some(Ok(value)),
             Err(OpenError::Refused) if again() => (),
-            result => return result,
+            Err(OpenError::Refused) => return None,
+            Err(OpenError::Other) => return Some(Err(())),
         }
     }
 }
@@ -212,17 +231,15 @@ fn a_refused_keychain_asks_again_until_declined() {
         },
         || true,
     );
-    assert_eq!(opened, Ok(3));
+    assert_eq!(opened, Some(Ok(3)));
     let mut asked = 0;
     let mut ask = || {
         asked += 1;
         asked < 2
     };
-    let refused = retry(|| Err::<(), _>(OpenError::Refused), &mut ask);
-    assert_eq!(refused, Err(OpenError::Refused));
+    assert_eq!(retry(|| Err::<(), _>(OpenError::Refused), &mut ask), None);
     let other = retry(|| Err::<(), _>(OpenError::Other), &mut ask);
-    assert_eq!(other, Err(OpenError::Other));
-    assert_eq!(asked, 2);
+    assert_eq!((other, asked), (Some(Err(())), 2));
 }
 
 fn fit_window(config: &mut WindowConfig, work: tauri::LogicalSize<f64>) {
@@ -295,11 +312,16 @@ fn main() {
             let root = setup(app, &mut config)?;
             match Launch::acquire(&root) {
                 Ok(launch) => {
-                    let profiles = retry(
+                    let opened = retry(
                         || profiles::Profiles::open(&root, launch.installation_id),
                         keychain_refused,
-                    )
-                    .map_err(|_| std::io::Error::other("profile storage unavailable"))?;
+                    );
+                    // Quit leaves before any window, as a second launch does.
+                    let Some(profiles) = opened else {
+                        std::process::exit(0)
+                    };
+                    let profiles = profiles
+                        .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
                     let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
                     let entry = relay.with_file_name(if cfg!(feature = "proof") {
                         "test-service"
@@ -322,6 +344,7 @@ fn main() {
             };
             #[cfg(not(feature = "proof"))]
             app.manage(gatekeeper_app::update::Updates::new(
+                gatekeeper_app::update::enabled(app.handle()),
                 gatekeeper_app::update::misplaced(&std::env::current_exe()?),
             ));
             WebviewWindowBuilder::from_config(app, &config)?

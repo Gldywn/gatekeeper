@@ -9,10 +9,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
 
 const RELEASES: &str = "https://github.com/Gldywn/gatekeeper/releases/download/";
 const TIMEOUT: Duration = Duration::from_secs(30);
+// Bounds a download that trickles in below the read timeout.
+const DOWNLOAD: Duration = Duration::from_secs(15 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 unsafe extern "C" {
@@ -36,9 +38,10 @@ impl Staged {
     // The plugin verifies the bytes it downloads. `app` is the bundle the update replaces.
     // Only an archive announced under `source` is fetched at all.
     pub async fn download(
-        update: Update,
+        mut update: Update,
         app: PathBuf,
         source: &str,
+        limit: Duration,
         accept: impl Fn(&Path) -> bool,
     ) -> Result<Self, Cause> {
         if !update.download_url.as_str().starts_with(source) {
@@ -48,6 +51,7 @@ impl Staged {
             );
             return Err("download");
         }
+        update.timeout = Some(limit);
         let bytes = update.download(|_, _| (), || ()).await.map_err(|e| {
             let signed = matches!(
                 e,
@@ -156,26 +160,6 @@ pub fn misplaced(path: &Path) -> bool {
     failed || volume.f_flags & libc::MNT_RDONLY as u32 != 0
 }
 
-pub struct Updates {
-    slot: Mutex<Slot>,
-    misplaced: bool,
-}
-
-#[derive(Default)]
-struct Slot {
-    found: Option<Update>,
-    staged: Option<Arc<Staged>>,
-}
-
-impl Updates {
-    pub fn new(misplaced: bool) -> Self {
-        Self {
-            slot: Mutex::default(),
-            misplaced,
-        }
-    }
-}
-
 // Ad hoc and proof builds have no team to require, and a build without the release key
 // cannot verify anything: neither ever checks.
 pub fn enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -184,21 +168,97 @@ pub fn enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
     keyed && unsafe { update_team() }
 }
 
-fn check<R: Runtime>(app: &AppHandle<R>) -> Result<bool, ()> {
-    let updater = app
-        .updater_builder()
-        .configure_client(|client| client.connect_timeout(TIMEOUT).read_timeout(TIMEOUT))
-        .build()
-        .map_err(|e| log("check", e))?;
-    let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| log("check", e))?;
-    let updates = app.state::<Updates>();
+pub struct Updates {
+    slot: Mutex<Slot>,
+    checking: Mutex<()>,
+    on: bool,
+    misplaced: bool,
+}
+
+#[derive(Default)]
+struct Slot {
+    found: Option<Update>,
+    staged: Option<Arc<Staged>>,
+    offer: bool,
+    installing: bool,
+}
+
+impl Updates {
+    pub fn new(on: bool, misplaced: bool) -> Self {
+        Self {
+            slot: Mutex::default(),
+            checking: Mutex::default(),
+            on,
+            misplaced,
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        self.on && !self.misplaced
+    }
+
+    // On a read-only volume the menu item stays, to explain the move.
+    pub fn listed(&self) -> bool {
+        self.on
+    }
+
+    // An offer waits until the window can show it, and is shown once.
+    pub fn take_offer(&self) -> bool {
+        self.slot
+            .lock()
+            .is_ok_and(|mut slot| std::mem::take(&mut slot.offer))
+    }
+
+    // One install at a time, until it fails or the app restarts. `None` means already staged.
+    fn begin(&self) -> Result<Option<Update>, ()> {
+        let mut slot = self.slot.lock().map_err(|_| ())?;
+        if slot.installing {
+            return Err(());
+        }
+        let wanted = match (&slot.found, &slot.staged) {
+            (_, Some(_)) => None,
+            (Some(update), None) => Some(update.clone()),
+            (None, None) => return Err(()),
+        };
+        slot.installing = true;
+        Ok(wanted)
+    }
+
+    fn end(&self) {
+        if let Ok(mut slot) = self.slot.lock() {
+            slot.installing = false;
+        }
+    }
+
+    // A check during the download may have found another release or none.
+    fn stage(&self, staged: Staged) -> Result<Arc<Staged>, ()> {
+        let mut slot = self.slot.lock().map_err(|_| ())?;
+        if slot.found.as_ref().map(|u| &u.version) != Some(&staged.update.version) {
+            return Err(());
+        }
+        Ok(slot.staged.insert(Arc::new(staged)).clone())
+    }
+}
+
+// One check at a time, so a slower check cannot overwrite a newer result.
+fn check(updates: &Updates, updater: Result<Updater, ()>) -> Result<bool, ()> {
+    let _turn = updates.checking.lock().map_err(|_| ())?;
+    let found = tauri::async_runtime::block_on(updater?.check()).map_err(|e| log("check", e))?;
     let mut slot = updates.slot.lock().map_err(|_| ())?;
     // A release pointed back to an older one withdraws what was downloaded.
     if slot.staged.as_ref().map(|s| &s.update.version) != found.as_ref().map(|u| &u.version) {
         slot.staged = None;
     }
+    slot.offer = found.is_some();
     slot.found = found;
-    Ok(slot.found.is_some())
+    Ok(slot.offer)
+}
+
+fn updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, ()> {
+    app.updater_builder()
+        .configure_client(|client| client.connect_timeout(TIMEOUT).read_timeout(TIMEOUT))
+        .build()
+        .map_err(|e| log("check", e))
 }
 
 // A command runs on the async runtime, which cannot block on itself.
@@ -206,20 +266,31 @@ fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
     std::thread::spawn(work).join().map_err(|_| ())
 }
 
-// At launch, then once a day while the app runs, silently unless there is an update. A
-// monotonic clock stops while the Mac sleeps, so the wall clock decides when a day passed.
+// A monotonic clock stops while the Mac sleeps, so the wall clock decides when a day passed.
+pub struct Schedule(SystemTime);
+
+impl Schedule {
+    fn due(&mut self, now: SystemTime) -> bool {
+        if now < self.0 {
+            return false;
+        }
+        self.0 = now + DAY;
+        true
+    }
+}
+
+// At launch, then once a day while the app runs, silently unless there is an update.
 pub fn schedule<R: Runtime>(app: AppHandle<R>) {
-    if app.state::<Updates>().misplaced {
+    if !app.state::<Updates>().on() {
         return;
     }
     std::thread::spawn(move || {
-        let mut next = SystemTime::now();
+        let mut next = Schedule(SystemTime::now());
         loop {
-            if SystemTime::now() >= next {
-                next = SystemTime::now() + DAY;
-                if check(&app) == Ok(true) {
-                    let _ = app.emit_to("main", "desktop", "update");
-                }
+            if next.due(SystemTime::now())
+                && check(&app.state::<Updates>(), updater(&app)) == Ok(true)
+            {
+                let _ = app.emit_to("main", "desktop", "update");
             }
             std::thread::sleep(Duration::from_secs(600));
         }
@@ -228,64 +299,117 @@ pub fn schedule<R: Runtime>(app: AppHandle<R>) {
 
 // Check for Updates… is the only check that answers when nothing is new.
 pub fn check_now<R: Runtime>(app: &AppHandle<R>) -> Result<Value, ()> {
-    if app.state::<Updates>().misplaced {
+    let updates = app.state::<Updates>();
+    if updates.on && updates.misplaced {
         return Ok(json!("misplaced"));
     }
+    if !updates.on() {
+        return Err(());
+    }
     let app = app.clone();
-    let found = off_runtime(move || check(&app))??;
+    let found = off_runtime(move || check(&app.state::<Updates>(), updater(&app)))??;
     Ok(json!(if found { "available" } else { "current" }))
 }
 
-pub fn status<R: Runtime>(app: &AppHandle<R>) -> Result<Value, ()> {
-    let updates = app.state::<Updates>();
-    let available = updates.slot.lock().map_err(|_| ())?.found.is_some();
-    Ok(json!({"available": available, "misplaced": updates.misplaced}))
+pub fn state<R: Runtime>(app: &AppHandle<R>) -> Value {
+    json!({"misplaced": app.state::<Updates>().misplaced})
 }
 
-// Checks the update first, then lets the service go as its restart does: a running read
-// keeps everything as it is, and the reply names its connection.
-pub fn install<R: Runtime>(app: &AppHandle<R>, host: &Mutex<Host>) -> Result<Value, ()> {
+pub fn offer<R: Runtime>(app: &AppHandle<R>) -> Value {
+    json!(app.state::<Updates>().take_offer())
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Replaced {
+    Held(Value),
+    Failed { quit: bool },
+    Installed { quit: bool },
+}
+
+// The service lets go as for a restart, and a quit during the installer waits for it.
+pub(crate) fn replace(
+    host: &Mutex<Host>,
+    consent: bool,
+    install: impl FnOnce() -> Result<(), ()>,
+) -> Result<Replaced, ()> {
+    if let Some(reply) = host.lock().map_err(|_| ())?.stop_for_update(consent)? {
+        return Ok(Replaced::Held(reply));
+    }
+    if install().is_err() {
+        let quit = host.lock().map_err(|_| ())?.resume_after_update();
+        return Ok(Replaced::Failed { quit });
+    }
+    let quit = host.lock().map_err(|_| ())?.finish_update();
+    Ok(Replaced::Installed { quit })
+}
+
+// Without `consent`, waiting requests hold the install and the reply says so: the person
+// decides before any is declined.
+pub fn install<R: Runtime>(
+    app: &AppHandle<R>,
+    host: &Mutex<Host>,
+    consent: bool,
+) -> Result<Value, ()> {
     let updates = app.state::<Updates>();
-    let wanted = {
-        let slot = updates.slot.lock().map_err(|_| ())?;
-        match (&slot.found, &slot.staged) {
-            (_, Some(_)) => None,
-            (Some(update), None) => Some(update.clone()),
-            (None, None) => return Err(()),
+    if !updates.on() {
+        return Err(());
+    }
+    let wanted = updates.begin()?;
+    let result = run(app, host, &updates, wanted, consent);
+    if !matches!(result, Ok((_, true))) {
+        updates.end();
+    }
+    result.map(|(reply, _)| reply)
+}
+
+fn run<R: Runtime>(
+    app: &AppHandle<R>,
+    host: &Mutex<Host>,
+    updates: &Updates,
+    wanted: Option<Update>,
+    consent: bool,
+) -> Result<(Value, bool), ()> {
+    let staged = match wanted {
+        Some(update) => {
+            let current = tauri::utils::platform::current_exe().map_err(|_| ())?;
+            let path =
+                tauri_plugin_updater::extract_path_from_executable(&current).map_err(|_| ())?;
+            let download = move || {
+                tauri::async_runtime::block_on(Staged::download(
+                    update, path, RELEASES, DOWNLOAD, accepted,
+                ))
+            };
+            match off_runtime(download)? {
+                Ok(staged) => updates.stage(staged)?,
+                Err(cause) => return Ok((json!({"failed": cause}), false)),
+            }
         }
+        None => updates
+            .slot
+            .lock()
+            .map_err(|_| ())?
+            .staged
+            .clone()
+            .ok_or(())?,
     };
-    if let Some(update) = wanted {
-        let current = tauri::utils::platform::current_exe().map_err(|_| ())?;
-        let path = tauri_plugin_updater::extract_path_from_executable(&current).map_err(|_| ())?;
-        let download = move || {
-            tauri::async_runtime::block_on(Staged::download(update, path, RELEASES, accepted))
-        };
-        let staged = match off_runtime(download)? {
-            Ok(staged) => staged,
-            Err(cause) => return Ok(json!({"failed": cause})),
-        };
-        let mut slot = updates.slot.lock().map_err(|_| ())?;
-        if slot.found.as_ref().map(|u| &u.version) != Some(&staged.update.version) {
-            return Err(());
+    match replace(host, consent, || staged.install())? {
+        Replaced::Held(reply) => Ok((reply, false)),
+        Replaced::Failed { quit } => {
+            if quit {
+                app.exit(0);
+            }
+            Ok((json!({"failed": "install"}), false))
         }
-        slot.staged = Some(Arc::new(staged));
+        Replaced::Installed { quit } => {
+            // A quit asked during the install leaves the new version for the next launch.
+            if quit {
+                app.exit(0);
+            } else {
+                app.request_restart();
+            }
+            Ok((true.into(), true))
+        }
     }
-    let staged = updates
-        .slot
-        .lock()
-        .map_err(|_| ())?
-        .staged
-        .clone()
-        .ok_or(())?;
-    if let Some(reply) = host.lock().map_err(|_| ())?.stop_for_update()? {
-        return Ok(reply);
-    }
-    if staged.install().is_err() {
-        host.lock().map_err(|_| ())?.resume_after_update();
-        return Ok(json!({"failed": "install"}));
-    }
-    app.request_restart();
-    Ok(true.into())
 }
 
 #[cfg(test)]

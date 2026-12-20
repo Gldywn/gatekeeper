@@ -649,13 +649,14 @@ lengths before predicting and never truncates the input.
 Updates come only through this repository's GitHub Releases. A Developer ID build reads
 `latest.json` from the latest release at launch, once a day and on Check for Updates….
 The requests carry the updater's User-Agent and nothing about the installation. The app
-fetches no archive announced outside this repository's release downloads. An update
-must be newer than the running version. Its archive must carry a minisign signature from
+fetches no archive announced outside this repository's release downloads, and gives up on
+a download after 15 minutes. An update must be newer than the running version. Its archive must carry a minisign signature from
 the release key that names the announced version. The app then unpacks those same bytes
 into a private folder, as the updater will, and refuses an entry that could leave the
 bundle. The bundle must have the app's identifier and a Developer ID signature from its
 team. Only then does the service drain as for a restart, and the updater install the
-bytes. A stolen release key alone cannot ship code. Ad hoc builds, proof builds, builds
+bytes. Pending requests are declined only once the person agrees, and quitting waits for
+the installer. A stolen release key alone cannot ship code. Ad hoc builds, proof builds, builds
 without the release key and a copy running from a read-only volume never check.
 
 The driver checks its signed parent and uses a fresh connection. It begins

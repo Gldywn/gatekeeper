@@ -78,6 +78,21 @@ bool helper_signature(const char *path, const char *identity, bool fixture) {
     }
 }
 
+// Reads back the rule a helper or an update must satisfy, so a test can pin every clause.
+bool requirement_text(const char *identity, const char *teamID, char *text, size_t size) {
+    @autoreleasepool {
+        SecRequirementRef requirement = identity_requirement([NSString stringWithUTF8String:identity],
+            teamID ? [NSString stringWithUTF8String:teamID] : nil);
+        CFStringRef rule = NULL;
+        bool copied = requirement &&
+            SecRequirementCopyString(requirement, kSecCSDefaultFlags, &rule) == errSecSuccess &&
+            CFStringGetCString(rule, text, (CFIndex)size, kCFStringEncodingUTF8);
+        if (rule) CFRelease(rule);
+        if (requirement) CFRelease(requirement);
+        return copied;
+    }
+}
+
 // An update must carry this app's own team and identifier. An ad hoc build has no
 // team to require, so it never checks for updates.
 bool update_team(void) {

@@ -1,16 +1,21 @@
 import { expect, it } from "vitest";
-import { causes, installUpdate, type Ui } from "./update";
+import { allowSetup, causes, installUpdate, type Screen, type Ui, updater } from "./update";
 
-function fake(replies: unknown[], answers: boolean[] = [], reviews: object[] = []) {
+const declining = [
+  "Install and restart?",
+  "Agent sessions will end.",
+  "Pending requests will be declined.",
+];
+
+function fake(replies: unknown[], answers: boolean[] = [], snapshots: unknown[] = [[]]) {
   const calls: string[] = [];
   const ui: Ui = {
     async shell(body) {
-      const { action } = body as { action: string };
-      calls.push(action);
-      if (action === "accesses") return { reviews, ready: [] };
-      const reply = replies.shift();
+      const { action, confirmed } = body as { action: string; confirmed?: boolean };
+      calls.push(action === "installUpdate" ? `installUpdate:${confirmed}` : action);
+      const reply = action === "accesses" ? snapshots.shift() : replies.shift();
       if (reply instanceof Error) throw reply;
-      return reply;
+      return action === "accesses" ? { reviews: reply, ready: [] } : reply;
     },
     async ask(heading, body) {
       calls.push(heading, ...[body].flat());
@@ -31,37 +36,51 @@ function fake(replies: unknown[], answers: boolean[] = [], reviews: object[] = [
 it("installs at once under the progress shield when nothing holds the restart", async () => {
   const { ui, calls } = fake([true]);
   await installUpdate(ui);
-  expect(calls).toEqual(["accesses", "updating", "installUpdate"]);
+  expect(calls).toEqual(["accesses", "updating", "installUpdate:false"]);
 });
 
-it("asks before declining pending requests", async () => {
-  const confirm = [
-    "Install and restart?",
-    "Agent sessions will end.",
-    "Pending requests will be declined.",
-  ];
-  const kept = fake([true], [false], [{ startedAt: null }]);
+it("asks before declining requests already pending", async () => {
+  const kept = fake([true], [false], [[{ startedAt: null }]]);
   await installUpdate(kept.ui);
-  expect(kept.calls).toEqual(["accesses", ...confirm]);
-  const declined = fake([true], [true], [{ startedAt: null }]);
+  expect(kept.calls).toEqual(["accesses", ...declining]);
+  const declined = fake([true], [true], [[{ startedAt: null }]]);
   await installUpdate(declined.ui);
-  expect(declined.calls).toEqual(["accesses", ...confirm, "updating", "installUpdate"]);
-  const started = fake([true], [], [{ startedAt: 1 }]);
+  expect(declined.calls).toEqual(["accesses", ...declining, "updating", "installUpdate:true"]);
+  const started = fake([true], [], [[{ startedAt: 1 }]]);
   await installUpdate(started.ui);
-  expect(started.calls).toEqual(["accesses", "updating", "installUpdate"]);
+  expect(started.calls).toEqual(["accesses", "updating", "installUpdate:false"]);
 });
 
-it("keeps screen 48 when a read runs", async () => {
-  const { ui, calls } = fake([{ running: "Billing" }]);
-  await installUpdate(ui);
-  expect(calls).toEqual([
+it("asks when a request arrives during the download, and keeps it on Cancel", async () => {
+  const kept = fake([{ pending: 1 }], [false]);
+  await installUpdate(kept.ui);
+  expect(kept.calls).toEqual([
     "accesses",
     "updating",
-    "installUpdate",
+    "installUpdate:false",
     "hidden",
+    ...declining,
+  ]);
+  const declined = fake([{ pending: 1 }, true], [true]);
+  await installUpdate(declined.ui);
+  expect(declined.calls.slice(-2)).toEqual(["updating", "installUpdate:true"]);
+  expect(declined.calls.filter((c) => c.startsWith("installUpdate"))).toEqual([
+    "installUpdate:false",
+    "installUpdate:true",
+  ]);
+});
+
+it("keeps screen 48 when a read runs, even one that starts before the confirmation", async () => {
+  const wait = [
     "A query is running on Billing",
     "Wait for it to finish before restarting Gatekeeper.",
-  ]);
+  ];
+  const running = fake([{ running: "Billing" }]);
+  await installUpdate(running.ui);
+  expect(running.calls).toEqual(["accesses", "updating", "installUpdate:false", "hidden", ...wait]);
+  const late = fake([{ pending: 1 }, { running: "Billing" }], [true]);
+  await installUpdate(late.ui);
+  expect(late.calls.slice(-5)).toEqual(["updating", "installUpdate:true", "hidden", ...wait]);
 });
 
 it("names the step that failed and tries again on request", async () => {
@@ -78,7 +97,140 @@ it("names the step that failed and tries again on request", async () => {
   const unreachable = fake([new Error()]);
   await installUpdate(unreachable.ui);
   expect(unreachable.calls.at(-1)).toBe(`failed: ${causes.install}`);
-  const retried = fake([{ failed: "download" }, true], [true]);
+  const retried = fake([{ failed: "download" }, true], [true], [[], []]);
   await installUpdate(retried.ui);
-  expect(retried.calls.filter((c) => c === "installUpdate")).toHaveLength(2);
+  expect(retried.calls.filter((c) => c.startsWith("installUpdate"))).toHaveLength(2);
+});
+
+it("shows the failure when the queue cannot be read, and installs nothing on that try", async () => {
+  const closed = fake([true], [false], [new Error()]);
+  await installUpdate(closed.ui);
+  expect(closed.calls).toEqual(["accesses", `failed: ${causes.install}`]);
+  const retried = fake([true], [true], [new Error(), []]);
+  await installUpdate(retried.ui);
+  expect(retried.calls).toEqual([
+    "accesses",
+    `failed: ${causes.install}`,
+    "accesses",
+    "updating",
+    "installUpdate:false",
+  ]);
+});
+
+function screenFor(offers: boolean[], checks: unknown[] = []) {
+  const calls: string[] = [];
+  let busy = false;
+  let free: (() => void) | undefined;
+  const pending: ((value: unknown) => void)[] = [];
+  const screen: Screen = {
+    async shell(body) {
+      const { action } = body as { action: string };
+      calls.push(action);
+      if (action === "updateOffer") return offers.shift() ?? false;
+      const reply = checks.shift();
+      return reply === "deferred" ? new Promise((resolve) => pending.push(resolve)) : reply;
+    },
+    busy: () => busy,
+    whenFree: (then) => {
+      calls.push("waiting");
+      free = then;
+    },
+    async offer() {
+      calls.push("offer");
+    },
+    async current() {
+      calls.push("current");
+    },
+    async failed() {
+      calls.push("failed");
+      return false;
+    },
+    async misplaced() {
+      calls.push("misplaced");
+    },
+  };
+  return {
+    calls,
+    screen,
+    setBusy: (value: boolean) => {
+      busy = value;
+    },
+    release: () => {
+      const then = free;
+      free = undefined;
+      then?.();
+    },
+    answer: (value: unknown) => pending.shift()?.(value),
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+it("shows each automatic offer once, at launch or from the daily check", async () => {
+  const view = screenFor([true, false]);
+  const updates = updater(view.screen);
+  await updates.present();
+  await updates.present();
+  expect(view.calls).toEqual(["updateOffer", "offer", "updateOffer"]);
+});
+
+it("keeps an offer in the native host while the window is busy", async () => {
+  const view = screenFor([true]);
+  const updates = updater(view.screen);
+  view.setBusy(true);
+  await updates.present();
+  await updates.present();
+  expect(view.calls).toEqual(["waiting"]);
+  view.setBusy(false);
+  view.release();
+  await settle();
+  expect(view.calls).toEqual(["waiting", "updateOffer", "offer"]);
+});
+
+it("runs one manual check however often the menu is chosen", async () => {
+  const view = screenFor([], ["deferred"]);
+  const updates = updater(view.screen);
+  const first = updates.check();
+  const second = updates.check();
+  view.answer("current");
+  await Promise.all([first, second]);
+  expect(view.calls).toEqual(["checkUpdate", "current"]);
+});
+
+it("offers a manually found update only once the editor is closed, in either order", async () => {
+  const before = screenFor([true], ["available"]);
+  before.setBusy(true);
+  await updater(before.screen).check();
+  expect(before.calls).toEqual(["checkUpdate", "waiting"]);
+  before.setBusy(false);
+  before.release();
+  await settle();
+  expect(before.calls.slice(-2)).toEqual(["updateOffer", "offer"]);
+  const during = screenFor([true], ["deferred"]);
+  const check = updater(during.screen).check();
+  during.setBusy(true);
+  during.answer("available");
+  await check;
+  expect(during.calls).toEqual(["checkUpdate", "waiting"]);
+  during.setBusy(false);
+  during.release();
+  await settle();
+  expect(during.calls.slice(-2)).toEqual(["updateOffer", "offer"]);
+});
+
+it("finds the update again with a manual check after Later", async () => {
+  const view = screenFor([true, true], ["available"]);
+  const updates = updater(view.screen);
+  await updates.present();
+  await updates.check();
+  expect(view.calls).toEqual(["updateOffer", "offer", "checkUpdate", "updateOffer", "offer"]);
+});
+
+it("explains the location instead of opening Agent setup from a disk image", async () => {
+  const shown: string[] = [];
+  const explain = async () => void shown.push("Finish installing Gatekeeper");
+  expect(await allowSetup(async () => true, explain)).toBe(false);
+  expect(shown).toEqual(["Finish installing Gatekeeper"]);
+  expect(await allowSetup(async () => false, explain)).toBe(true);
+  expect(shown).toHaveLength(1);
 });

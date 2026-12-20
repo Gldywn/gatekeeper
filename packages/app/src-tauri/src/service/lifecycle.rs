@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Debug, PartialEq)]
+pub enum Exit {
+    Proceed,
+    Confirm,
+    Wait,
+}
+
 #[derive(Default)]
 pub(super) struct Login {
     #[cfg(any(test, feature = "proof"))]
@@ -101,8 +108,9 @@ impl Host {
         Some(name.to_string())
     }
 
-    // A running read keeps the service as it is, and the reply names its connection.
-    fn drain(&mut self) -> Result<Option<Value>, ()> {
+    // A running read keeps the service as it is, and the reply names its connection. So do
+    // waiting requests when `keep` asks the service to hold rather than decline them.
+    fn drain(&mut self, keep: bool) -> Result<Option<Value>, ()> {
         if self.service.is_none() {
             return Ok(None);
         }
@@ -110,8 +118,11 @@ impl Host {
         if let Some(name) = self.running() {
             command["preparing"] = json!(name);
         }
+        if keep {
+            command["keepPending"] = json!(true);
+        }
         let reply = self.service()?.call(command)?;
-        if reply["running"].is_string() {
+        if reply["running"].is_string() || reply["pending"].is_u64() {
             return Ok(Some(reply));
         }
         if reply != json!({"drained":true}) {
@@ -124,24 +135,61 @@ impl Host {
         Ok(None)
     }
 
-    // Supervision must not restart a drained service while the update replaces the app.
-    pub fn stop_for_update(&mut self) -> Result<Option<Value>, ()> {
-        if self.stopped {
+    // Supervision must not restart a drained service while the update replaces the app,
+    // and a quit must wait: the installer can leave no app at all if stopped halfway.
+    pub fn stop_for_update(&mut self, consent: bool) -> Result<Option<Value>, ()> {
+        if self.stopped || self.updating {
             return Err(());
         }
-        let reply = self.drain()?;
-        self.failed |= reply.is_none();
+        let reply = self.drain(!consent)?;
+        if reply.is_none() {
+            self.failed = true;
+            self.updating = true;
+        }
         Ok(reply)
     }
 
-    pub fn resume_after_update(&mut self) {
+    // Returns whether a quit waited for the install.
+    pub fn resume_after_update(&mut self) -> bool {
+        self.updating = false;
         if !self.stopped && !self.profiles.registry().disabled {
             let _ = self.restart();
         }
+        std::mem::take(&mut self.quit_waiting)
+    }
+
+    pub fn finish_update(&mut self) -> bool {
+        self.updating = false;
+        std::mem::take(&mut self.quit_waiting)
+    }
+
+    // Tauri's own restart exits with another code and always proceeds.
+    pub fn exit_requested(&mut self, code: Option<i32>) -> Exit {
+        if code.unwrap_or_default() == 0 {
+            if self.updating {
+                self.quit_waiting = true;
+                return Exit::Wait;
+            }
+            if self.executing() {
+                return Exit::Confirm;
+            }
+        }
+        self.shutdown();
+        Exit::Proceed
+    }
+
+    // A quit confirmed over a running query still waits for an install.
+    pub fn quit_now(&mut self) -> bool {
+        if self.updating {
+            self.quit_waiting = true;
+            return false;
+        }
+        self.shutdown();
+        true
     }
 
     pub(super) fn change_service(&mut self, operation: &str) -> Result<Value, ()> {
-        if self.stopped {
+        if self.stopped || self.updating {
             return Err(());
         }
         if operation == "permission" && self.login.item(0) == 2 {
@@ -172,7 +220,7 @@ impl Host {
         } else {
             None
         };
-        if let Some(reply) = self.drain()? {
+        if let Some(reply) = self.drain(false)? {
             return Ok(reply);
         }
         // Keep a failed disable stopped in this launch even if storage or macOS refuses.
