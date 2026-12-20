@@ -1,12 +1,12 @@
-// Marks from the icon set the plugin draws agents with (@thesvg/icons, MIT), its own dependency.
-import { svg as beekeeper } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/beekeeper-studio.js";
-import { svg as claude } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/claude-code.js";
-import { svg as codex } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/codex.js";
-import { svg as cursor } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/cursor.js";
-import { svg as gemini } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/gemini.js";
-import { svg as github } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/github.js";
-import { svg as kimi } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/kimi.js";
-import { svg as opencode } from "../../../packages/plugin/node_modules/@thesvg/icons/dist/opencode.js";
+// Marks from the icon set the app draws agents with (@thesvg/icons, MIT).
+import { svg as beekeeper } from "@thesvg/icons/beekeeper-studio";
+import { svg as claude } from "@thesvg/icons/claude-code";
+import { svg as codex } from "@thesvg/icons/codex";
+import { svg as cursor } from "@thesvg/icons/cursor";
+import { svg as gemini } from "@thesvg/icons/gemini";
+import { svg as github } from "@thesvg/icons/github";
+import { svg as kimi } from "@thesvg/icons/kimi";
+import { svg as opencode } from "@thesvg/icons/opencode";
 
 // Strip the brand files' embedded styles so each section can color its own marks.
 const mark = (svg: string) =>

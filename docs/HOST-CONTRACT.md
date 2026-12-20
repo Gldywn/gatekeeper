@@ -251,8 +251,8 @@ renewals move it, single use and withdrawal (`reservedExecution`). A host suppli
 `packages/plugin/src/host/sql.ts` holds the runner and the catalog operations of a host that
 can only run SQL (stop by tagged statement), which both adapters use.
 
-The demo on the marketing site (`landing/src/demo/`) is not an adapter yet: it runs the
-shipped adapter over an in-page stand-in for the client's SDK.
+The demo on the marketing site (`landing/public/plugin-demo/`) is not an adapter: it is a
+compiled build of the shipped adapter over an in-page stand-in for the client's SDK.
 
 `packages/executor` is not an adapter either: it is a reference executor for PostgreSQL, for a
 host that holds the connection itself, and the conformance suite another executor runs. It

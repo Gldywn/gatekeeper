@@ -29,6 +29,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: 5.3.0
         version: 5.3.0
+      '@thesvg/icons':
+        specifier: 3.2.8
+        version: 3.2.8
       '@vercel/analytics':
         specifier: 2.0.1
         version: 2.0.1
@@ -44,10 +47,16 @@ importers:
       botid:
         specifier: 1.5.14
         version: 1.5.14
+      tabulator-tables:
+        specifier: 6.5.2
+        version: 6.5.2
     devDependencies:
       '@gatekeeper/shared':
         specifier: workspace:*
         version: link:../packages/shared
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
 
   packages/app:
     devDependencies:

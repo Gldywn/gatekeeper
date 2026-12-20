@@ -1,6 +1,8 @@
 ---
-// The real plugin on a test database (src/pages/plugin-demo.astro): it plays a scripted session
-// and visitors can use it; the script waits while they do.
+// The plugin replaying a scripted session on a test database; visitors can use it and the script
+// waits while they do. It is the compiled replay, kept as it rendered: public/plugin-demo/ with
+// its files in public/_astro/, where they keep the names the page and its scripts load. A direct
+// visit goes to /#demo, and only this origin may frame it (vercel.json).
 ---
 <section class="w showcase" id="demo" aria-label="The Gatekeeper plugin">
   <p class="desc">A working demo of the Gatekeeper plugin in Beekeeper Studio, on a test database, with Auto mode on. A write waits for Write mode and a read that returns customer emails waits for review. New reads arrive and Auto mode evaluates and approves each one.</p>

@@ -5,3 +5,7 @@ packages/server/notifier/Info.plist -text
 # The frozen plugin build is checked byte for byte against its SHA256SUMS, and is not ours to
 # count in the repository's languages.
 legacy/** -text linguist-vendored
+# The landing's compiled plugin replay, kept byte for byte as it was built.
+landing/public/_astro/** -text linguist-vendored
+landing/public/plugin-demo/** -text linguist-vendored
+landing/public/libpg-query.wasm binary

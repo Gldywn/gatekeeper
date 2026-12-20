@@ -1,0 +1,1 @@
+let r;function o(e){r=e}function t(e){const n=e==="postgresql"?r?.postgresql:r?.others?.(e);if(!n)throw new Error(`No SQL engine registered for "${e}"`);return n}export{t as engineFor,o as registerEngines};
