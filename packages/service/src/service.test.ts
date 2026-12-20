@@ -288,6 +288,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await call(client, name, draft)).toEqual(pending);
     await first.close();
     const app = await start(dir);
+    app.ctx.now = () => now;
     const next = (await connect(app, secret)).client;
     const other = (await connect(app, secret)).client;
     const review = (input: object) => app.send({ command: "feedback", input });
@@ -322,11 +323,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     const independent = (await connect(app, app.accesses.register("relay").secret)).client;
     expect(await call(independent, name, draft)).toEqual(pending);
+    const receipts = app.ctx.db.prepare("SELECT count(*) FROM feedback_receipts").pluck();
     app.ctx.now = () => now + 86_400_000 - 1;
     await app.send({ command: "attach", profiles: [], operations: supported() });
+    requests.sweep(app.ctx);
+    expect(receipts.get()).toBe(4);
     expect(await call(other, name, draft)).toEqual(pending);
     expect((await app.send({ command: "roster" })).drafts).toBe(3);
     app.ctx.now = () => now + 86_400_000;
+    requests.sweep(app.ctx);
+    expect(receipts.get()).toBe(0);
     expect(await call(other, name, draft)).toEqual(pending);
     expect((await app.send({ command: "roster" })).drafts).toBe(4);
     expect(await app.grants()).toEqual([]);
