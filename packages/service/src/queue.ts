@@ -13,28 +13,27 @@ import { type Destination, type GatekeeperRequest, StoreError } from "./store/ty
 export type Profile = Destination & { name: string; schemaAccess?: boolean; readOnly?: boolean };
 
 // The armed mode stays in memory, so a restart or a new owner returns every connection to Read.
-// No row is Read. Each arm rotates the generation, so an approval bound to an earlier one never
-// runs, even after a return to the same mode.
+// Every current profile has a row, Read included. Each change or reset rotates the generation,
+// so a decision bound to an earlier one never runs, even after a return to the same mode.
 export function armMode(ctx: StoreContext, target: Destination, mode: AccessMode) {
-  const at = [target.profileId, target.destinationRevision];
-  const profile = ctx.db
-    .prepare("SELECT read_only FROM profiles WHERE profile_id=? AND destination_revision=?")
-    .get(...at) as { read_only: number } | undefined;
-  if (!profile || (mode !== "read" && profile.read_only)) return null;
-  ctx.db.prepare("DELETE FROM modes WHERE profile_id=? AND destination_revision=?").run(...at);
-  if (mode === "read") return { mode };
+  const row = ctx.db
+    .prepare(`SELECT m.read_only FROM modes m JOIN profiles p USING (profile_id, destination_revision)
+      WHERE m.profile_id=? AND m.destination_revision=?`)
+    .get(target.profileId, target.destinationRevision) as { read_only: number } | undefined;
+  if (!row || (mode !== "read" && row.read_only)) return null;
   const generation = randomUUID();
-  ctx.db.prepare("INSERT INTO modes VALUES (?, ?, ?, ?)").run(...at, mode, generation);
+  ctx.db
+    .prepare("UPDATE modes SET mode=?, generation=? WHERE profile_id=? AND destination_revision=?")
+    .run(mode, generation, target.profileId, target.destinationRevision);
   return { mode, generation };
 }
 
 export function currentMode(ctx: StoreContext, target: Destination) {
   return ctx.db
     .prepare(`SELECT m.mode, m.generation FROM modes m JOIN profiles p USING
-      (profile_id, destination_revision) WHERE m.profile_id=? AND m.destination_revision=?
-      AND NOT p.read_only`)
+      (profile_id, destination_revision) WHERE m.profile_id=? AND m.destination_revision=?`)
     .get(target.profileId, target.destinationRevision) as
-    | { mode: "write" | "destructive"; generation: string }
+    | { mode: AccessMode; generation: string }
     | undefined;
 }
 
@@ -51,8 +50,8 @@ export function createTemporaryTables({ db }: StoreContext) {
     name TEXT NOT NULL, schema_access INTEGER NOT NULL, read_only INTEGER NOT NULL
   );
   CREATE TEMP TABLE modes (
-    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, mode TEXT NOT NULL,
-    generation TEXT NOT NULL, PRIMARY KEY(profile_id, destination_revision)
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, read_only INTEGER NOT NULL,
+    mode TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(profile_id, destination_revision)
   );
   CREATE TEMP TABLE auto_modes (
     profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, activation TEXT NOT NULL,
@@ -151,10 +150,16 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
       // A host that does not say keeps the connection protected.
       Number(p.readOnly !== false),
     );
-  // A destination change or protection turned on returns the connection to Read.
   ctx.db.exec(`DELETE FROM modes WHERE NOT EXISTS (SELECT 1 FROM profiles p
-    WHERE p.profile_id = modes.profile_id AND p.destination_revision = modes.destination_revision
-    AND NOT p.read_only)`);
+    WHERE p.profile_id = modes.profile_id AND p.destination_revision = modes.destination_revision)`);
+  // A new destination, or protection turned on or off, starts in Read under a new generation.
+  const start = ctx.db.prepare("INSERT OR REPLACE INTO modes VALUES (?, ?, ?, 'read', ?)");
+  for (const p of ctx.db
+    .prepare(`SELECT p.profile_id, p.destination_revision, p.read_only FROM profiles p
+      LEFT JOIN modes m USING (profile_id, destination_revision)
+      WHERE m.read_only IS NULL OR m.read_only != p.read_only`)
+    .all() as { profile_id: string; destination_revision: string; read_only: number }[])
+    start.run(p.profile_id, p.destination_revision, p.read_only, randomUUID());
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
   for (const table of ["auto_modes", "permissions", "recommendations", "dismissed"])
     ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM profiles p
@@ -377,9 +382,12 @@ export function claim(
   } catch {
     // Missing annotations do not prevent review.
   }
+  const armed = currentMode(ctx, target);
   const row = {
     requestId: request.id,
     verdict,
+    mode: armed?.mode,
+    modeGeneration: armed?.generation,
     permissionPlan: postgresPermissions(request.sql),
     automatic,
     relations,

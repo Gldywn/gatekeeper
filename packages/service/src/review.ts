@@ -237,9 +237,10 @@ export function decideReview(
     const armed = currentMode(ctx, action);
     const mode = armed?.mode ?? "read";
     // A read runs read-only in every mode. A change needs the person's own approval in a mode
-    // that covers it, and an unknown statement runs in the mode it was confirmed in.
-    // Either way the approval must name the mode still armed.
-    const human = action.kind === "approve" && action.modeGeneration === armed?.generation;
+    // that covers it, and an unknown statement runs in the mode it was confirmed in. Either way
+    // the approval names the current generation, Read's included, and the binding keeps it.
+    const human =
+      action.kind === "approve" && !!armed && action.modeGeneration === armed.generation;
     let access: AccessMode;
     if (read) access = "read";
     else if (verdict === "unknown" && human && action.confirmed) access = mode;
@@ -250,7 +251,7 @@ export function decideReview(
     )
       access = verdict;
     else throw Error();
-    const modeGeneration = access === "read" ? undefined : armed?.generation;
+    const modeGeneration = read ? undefined : armed?.generation;
     const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
     const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
@@ -301,9 +302,10 @@ export function decideReview(
     throw Error();
   if (action.kind === "dispatch") {
     if (!live || handedOff || row.expiresAt <= ctx.now()) throw Error();
-    // Lowering, rearming or protecting the connection since the approval keeps it unsent.
+    // Any mode change, reset or protection change since the decision keeps it unsent.
+    // Only an ordinary read, bound without a generation, is independent of the mode.
     if (
-      action.access !== "read" &&
+      (action.access !== "read" || action.modeGeneration !== undefined) &&
       (!action.modeGeneration || currentMode(ctx, action)?.generation !== action.modeGeneration)
     )
       throw Error();

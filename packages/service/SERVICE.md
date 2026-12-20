@@ -152,13 +152,13 @@ again. No command, output or driver credential crosses the service channel.
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
-| `mode` | Destination and `mode` (`read`, `write` or `destructive`) | `mode`, with a new `generation` for `write` or `destructive`, or `null` on an unknown or protected profile |
+| `mode` | Destination and `mode` (`read`, `write` or `destructive`) | `mode` and a new `generation`, or `null` on an unknown profile or a raise on a protected one |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
@@ -221,8 +221,9 @@ The classifier's verdict (`read`, `write`, `destructive`, `unknown` or
 host. Only a read can be evaluated, approved automatically, held for Auto mode
 or counted by Remember mode. Each connection starts in Read. `mode` raises it
 on a profile saved with `readOnly: false`, or lowers it. The mode lives in
-memory: a restart, every `attach`, a destination change and turning protection
-on return the connection to Read. Every raise gets a new `generation`.
+memory: a restart, every `attach`, a destination change and any protection
+change return the connection to Read. Every change and reset, Read included,
+gets a new `generation`.
 
 | Verdict | Approval and mode | Bound `access` |
 | --- | --- | --- |
@@ -232,7 +233,7 @@ on return the connection to Read. Every raise gets a new `generation`.
 | `unknown` | `approve` with `confirmed: true` | the current mode |
 | `blocked` | none | none |
 
-A change, and an unknown statement in a raised mode, need the approval to name
+A change and every unknown statement need the approval to name
 the current `modeGeneration`. The binding then carries it, and dispatch is
 refused once that generation is no longer current. A sent attempt still settles.
 An approved resolution may include `affectedRows`, never for `read` access.
