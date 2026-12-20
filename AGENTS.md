@@ -16,7 +16,8 @@ styles and SQL analysis. `packages/shared` holds the wire types and the design t
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
 connection itself, with its conformance suite; nothing shipped imports it.
 `skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
-`legacy/beekeeper-plugin` is the released build of the Beekeeper Studio plugin, 1.3.1.
+`legacy/beekeeper-plugin` is the frozen Beekeeper Studio plugin: the 1.3.1 release, patched once
+and numbered 1.3.2.
 
 The Beekeeper Studio plugin and the npm MCP server are deprecated. Neither ships another
 release, not even a fix: release tooling no longer bumps or publishes them

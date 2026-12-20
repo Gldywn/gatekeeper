@@ -126,8 +126,9 @@ Both read `GET /repos/Gldywn/gatekeeper/releases/latest`. Once an app release is
 - Beekeeper Studio's plugin manager finds no `manifest.json` asset on it. Its automatic update
   check fails, Beekeeper logs the error and keeps the installed plugin as it is. Installing
   Gatekeeper from the plugin manager fails.
-- The plugin's version indicator reads that release's tag and shows the app's version as a
-  newer release, which the plugin manager cannot install.
+- The version indicator of a plugin installed from the `v1.3.1` release reads that release's
+  tag and shows the app's version as a newer release, which the plugin manager cannot install.
+  The build in `legacy/beekeeper-plugin` never looks the latest release up.
 
 Nothing protects them, on purpose: everyone moves to the app.
 
