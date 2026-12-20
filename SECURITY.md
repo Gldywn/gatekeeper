@@ -58,9 +58,14 @@ The local view is trusted to display the original SQL and report the human
 gesture. IPC checks the focused window and document but cannot prove intent
 if the renderer is compromised. The view supplies no SQL or access class
 for execution. PostgreSQL enforces the read-only transaction and the single
-statement limit after approval. The parser does not grant or refuse manual
-approval. The reservation binds the statement, lease, owner,
-approval source, attempt, registration, grant generation, profile and revision.
+statement limit after approval. The service classifies the original SQL at
+submission, at claim and again at reservation. It refuses several statements
+at submission. A change needs the person's approval in an armed mode that
+covers it. A statement the classifier cannot read needs the person's
+confirmation. Only a read can be approved automatically. The reservation
+binds the statement, lease, owner, approval source, attempt, registration,
+grant generation, profile and revision, with the verdict, the bound access
+and, for a change or an unparsed statement, the mode generation.
 
 Auto mode delegates eligible reads for one connection to the app. It covers
 new proposals from all agents granted access, including agents allowed later.
