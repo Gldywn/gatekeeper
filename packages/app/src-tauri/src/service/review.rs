@@ -428,6 +428,9 @@ impl Reviews {
             })
             .collect();
         for old in stale {
+            if self.confirmation.is_some_and(|(id, _)| id == old) {
+                self.confirmation = None;
+            }
             let mut card = self.cards.remove(&old).unwrap();
             let reference = Uuid::new_v4();
             card.view["reference"] = json!(reference);
@@ -582,6 +585,7 @@ impl Host {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
         if card.bound != *bound
             || card.stop.is_some()
+            || !self.access.ready().any(|id| id == card.profile)
             || (bound["access"] != "read" && !self.can_write(card.profile, card.revision))
         {
             return Err(());
@@ -626,9 +630,10 @@ impl Host {
         let mut expected = json!({"action":"review","reference":reference,"decision":decision});
         if decision == "run" || decision == "dismiss" {
             let token: Uuid = serde_json::from_value(body["token"].clone()).map_err(|_| ())?;
-            if self.reviews.confirmation.take() != Some((reference, token)) {
+            if self.reviews.confirmation != Some((reference, token)) {
                 return Err(());
             }
+            self.reviews.confirmation = None;
             if decision == "dismiss" {
                 return Ok(Value::Null);
             }
@@ -1132,6 +1137,36 @@ fn corrections_keep_the_review_and_disarm_only_this_request() {
     let mut action = json!({});
     card.observe(&mut action, false);
     assert_eq!(action, json!({}));
+}
+
+#[test]
+fn a_mode_change_invalidates_only_that_profiles_waiting_changes_and_confirmation() {
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(a);
+    reviews.cards.append(&mut Reviews::with_read(b).cards);
+    for card in reviews.cards.values_mut() {
+        card.result = None;
+        card.view = json!({"verdict":"unknown","mode":"read","modeGeneration":"old"});
+    }
+    let reference = |reviews: &Reviews, profile| {
+        *reviews
+            .cards
+            .iter()
+            .find(|(_, c)| c.profile == profile)
+            .unwrap()
+            .0
+    };
+    let first = reference(&reviews, a);
+    let second = reference(&reviews, b);
+    reviews.confirmation = Some((first, Uuid::new_v4()));
+    reviews.refresh_mode(b, &json!("write"), &json!("new"));
+    assert_ne!(reference(&reviews, b), second);
+    assert_eq!(reference(&reviews, a), first);
+    assert_eq!(reviews.confirmation.unwrap().0, first);
+    reviews.refresh_mode(a, &json!("read"), &json!("new"));
+    assert_ne!(reference(&reviews, a), first);
+    assert!(reviews.confirmation.is_none());
 }
 
 #[test]

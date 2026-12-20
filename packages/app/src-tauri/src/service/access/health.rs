@@ -1,7 +1,7 @@
 use super::*;
 
 const PERIOD: Duration = Duration::from_secs(15);
-const RETRY: Duration = Duration::from_secs(3);
+pub(super) const RETRY: Duration = Duration::from_secs(3);
 
 pub(super) struct Watch {
     revision: Uuid,
@@ -144,6 +144,13 @@ impl Host {
         for id in connected {
             let revision = self.profiles.revision(id).ok_or(())?;
             let route = self.access.route_id(id, revision);
+            let edit = self.profiles.edit_id(id).ok_or(())?;
+            if self.access.catalog_rejected((id, edit), revision) {
+                if self.access.watches.remove(&id).is_some() {
+                    self.set_mode(id, revision, "read", None)?;
+                }
+                continue;
+            }
             let Some(conn) = self.access.connection(&self.profiles, id, revision) else {
                 continue;
             };
@@ -160,8 +167,7 @@ impl Host {
             if watch.probe.as_ref().is_some_and(|p| p.is_finished()) {
                 let value = watch.probe.take().unwrap().join().unwrap_or(Err(()));
                 if matches!(value, Ok(Value::Null)) {
-                    self.access
-                        .reject_catalog((id, self.profiles.edit_id(id).ok_or(())?), revision);
+                    self.access.reject_catalog((id, edit), revision);
                     self.access.watches.remove(&id);
                     self.set_mode(id, revision, "read", None)?;
                 } else if watch.result(now, value.ok().and_then(|v| v["readOnly"].as_bool())) {

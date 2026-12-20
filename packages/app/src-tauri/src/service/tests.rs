@@ -1139,6 +1139,47 @@ fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn an_unknown_in_read_requires_a_current_second_action() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let draft = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":1,"database":"ledger","user":"analyst","tls":"disable"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let saved = host.handle(&draft).unwrap().finish(|_| panic!());
+    let id: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let access = host.setup("codex-cli").unwrap();
+    attach_with_grant(
+        &mut host,
+        access["reference"].as_str().unwrap(),
+        true,
+        &["SELEKT 1"],
+    );
+    host.access
+        .mark_ready((id, host.profiles.edit_id(id).unwrap()));
+    host.update_reviews().unwrap();
+    let reference = host.reviews.waiting()[0].0;
+    let confirm = json!({"action":"review","reference":reference,"decision":"confirm"});
+    let first = host.review_command(&confirm).unwrap();
+    let dismiss =
+        json!({"action":"review","reference":reference,"decision":"dismiss","token":first});
+    host.review_command(&dismiss).unwrap();
+    let mut run = json!({"action":"review","reference":reference,"decision":"run","token":first});
+    assert!(host.review_command(&run).is_err());
+    run["token"] = host.review_command(&confirm).unwrap();
+    assert!(host.review_command(&dismiss).is_err());
+    host.review_command(&run).unwrap();
+    assert!(host.review_command(&run).is_err());
+    let (_, bound, running) = host.reviews.waiting().pop().unwrap();
+    assert!(running);
+    assert_eq!(bound["access"], "read");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn mode_changes_fence_confirmations_and_unsent_approvals() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
