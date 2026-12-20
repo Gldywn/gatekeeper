@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["cdg1"],
+  "rewrites": [
+    { "source": "/v1/ping", "destination": "/api/ping" },
+    { "source": "/v1/events", "destination": "/api/events" }
+  ]
+}
