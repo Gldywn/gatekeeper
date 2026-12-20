@@ -28,7 +28,7 @@ import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
-import { misplacedHere, screen, showMisplaced, updater } from "./update";
+import { allowSetup, screen, updater } from "./update";
 
 declare global {
   interface Window {
@@ -138,7 +138,7 @@ function mount(version: string, profiles: Profile[]) {
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
-      if (await misplacedHere()) return showMisplaced();
+      if (!(await allowSetup())) return;
       const { state } = await serviceStatus();
       if (opener.isConnected)
         showSettings(
@@ -252,8 +252,7 @@ function mount(version: string, profiles: Profile[]) {
     if (document.querySelector("dialog[open], [inert]")) return;
     if (payload === "about") return about(version);
     if (payload === "checkUpdate") return void updates.check();
-    if ((payload === "connect" || payload === "agents") && (await misplacedHere()))
-      return void showMisplaced();
+    if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
     if (main.querySelector(".profile, [data-deny-input]")) return;
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {

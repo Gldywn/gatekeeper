@@ -35,7 +35,7 @@ fn status(bundle: &Path, team: *const c_char) -> i32 {
     unsafe { check_helper(path.as_ptr(), ID.as_ptr(), team) }
 }
 
-fn same_identifier(bundle: &Path) -> bool {
+pub(crate) fn same_identifier(bundle: &Path) -> bool {
     status(bundle, std::ptr::null()) == 0
 }
 
@@ -51,7 +51,7 @@ fn cli() -> Command {
     command
 }
 
-fn temp() -> PathBuf {
+pub(crate) fn temp() -> PathBuf {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir(&dir).unwrap();
     dir.canonicalize().unwrap()
@@ -75,18 +75,43 @@ fn throwaway() -> &'static (PathBuf, String) {
 // Each CLI call starts Node: one release at a time keeps the timed opening tests on time.
 static TURN: Mutex<()> = Mutex::new(());
 
-struct Release {
+// Holds manifest answers until opened, so a test controls when a check finishes.
+#[derive(Default)]
+pub(crate) struct Gate {
+    closed: Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    pub(crate) fn close(&self) {
+        *self.closed.lock().unwrap() = true;
+    }
+
+    pub(crate) fn open(&self) {
+        *self.closed.lock().unwrap() = false;
+        self.opened.notify_all();
+    }
+
+    fn pass(&self) {
+        let closed = self.closed.lock().unwrap();
+        drop(self.opened.wait_while(closed, |closed| *closed).unwrap());
+    }
+}
+
+pub(crate) struct Release {
     _turn: std::sync::MutexGuard<'static, ()>,
     dir: PathBuf,
     key: &'static Path,
     pubkey: &'static str,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    requests: Arc<Mutex<Vec<String>>>,
+    pub(crate) requests: Arc<Mutex<Vec<String>>>,
+    pub(crate) gate: Arc<Gate>,
+    trickle: Arc<std::sync::atomic::AtomicBool>,
     url: String,
 }
 
 impl Release {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = temp();
         let (key, pubkey) = throwaway();
@@ -94,10 +119,17 @@ impl Release {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::<Mutex<Vec<String>>>::default();
-        let (served, asked) = (files.clone(), requests.clone());
+        let gate = Arc::<Gate>::default();
+        let trickle = Arc::<std::sync::atomic::AtomicBool>::default();
+        let server = (
+            files.clone(),
+            requests.clone(),
+            gate.clone(),
+            trickle.clone(),
+        );
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
-                let (served, asked) = (served.clone(), asked.clone());
+                let (served, asked, gate, trickle) = server.clone();
                 std::thread::spawn(move || {
                     let mut request = Vec::new();
                     let mut byte = [0];
@@ -112,20 +144,22 @@ impl Release {
                         .unwrap_or_default()
                         .to_owned();
                     asked.lock().unwrap().push(path.clone());
+                    let manifest = path == "/latest.json";
+                    if manifest {
+                        gate.pass();
+                    }
                     let body = served.lock().unwrap().get(&path).cloned();
                     let (status, body) =
                         body.map_or(("404 Not Found", Vec::new()), |b| ("200 OK", b));
-                    // A stalled archive trickles one byte, then nothing for longer than any test.
-                    let length = if path.ends_with(STALLED) {
-                        body.len() * 2
-                    } else {
-                        body.len()
-                    };
+                    // A trickle sends one byte, then nothing for longer than any test.
+                    let stalled = path.ends_with(STALLED)
+                        || manifest && trickle.load(std::sync::atomic::Ordering::Acquire);
+                    let length = if stalled { body.len() * 2 } else { body.len() };
                     let _ = write!(
                         stream,
                         "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
                     );
-                    if path.ends_with(STALLED) {
+                    if stalled {
                         let _ = stream.write_all(&body[..1]);
                         std::thread::sleep(Duration::from_secs(10));
                     }
@@ -140,11 +174,13 @@ impl Release {
             pubkey: pubkey.as_str(),
             files,
             requests,
+            gate,
+            trickle,
             url,
         }
     }
 
-    fn sign(&self, archive: &[u8], version: &str) -> String {
+    pub(crate) fn sign(&self, archive: &[u8], version: &str) -> String {
         self.sign_with(archive, &["--app-version", version])
     }
 
@@ -169,7 +205,7 @@ impl Release {
         fs::read_to_string(file.with_extension("gz.sig")).unwrap()
     }
 
-    fn publish(&self, version: &str, archive: &[u8], signature: &str) {
+    pub(crate) fn publish(&self, version: &str, archive: &[u8], signature: &str) {
         self.announce(version, ARCHIVE, archive, signature);
     }
 
@@ -181,7 +217,7 @@ impl Release {
         files.insert(path.into(), archive.to_vec());
     }
 
-    fn stage(
+    pub(crate) fn stage(
         &self,
         update: Update,
         app: &Path,
@@ -204,7 +240,7 @@ impl Release {
     }
 
     // The app's own updater settings, with the throwaway key and the loopback endpoint.
-    fn updater(&self, app: &Path) -> Updater {
+    pub(crate) fn app(&self) -> tauri::App<tauri::test::MockRuntime> {
         let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
         let mut settings = config["plugins"]["updater"].clone();
         settings["pubkey"] = json!(self.pubkey);
@@ -216,18 +252,23 @@ impl Release {
             .0
             .insert("updater".into(), settings);
         context.package_info_mut().version = "1.4.0".parse().unwrap();
-        let mock = tauri::test::mock_builder()
+        tauri::test::mock_builder()
             .plugin(tauri_plugin_updater::Builder::new().build())
             .build(context)
-            .unwrap();
-        mock.updater_builder()
-            .executable_path(app.join("Contents/MacOS/gatekeeper-app"))
-            .no_proxy()
-            .build()
             .unwrap()
     }
 
-    fn bundle(&self, release: &str) -> PathBuf {
+    pub(crate) fn updater(&self, app: &Path) -> Updater {
+        self.updater_within(app, CHECK)
+    }
+
+    fn updater_within(&self, app: &Path, limit: Duration) -> Updater {
+        let builder = self.app().updater_builder();
+        let builder = builder.executable_path(app.join("Contents/MacOS/gatekeeper-app"));
+        settings(builder.no_proxy(), limit).build().unwrap()
+    }
+
+    pub(crate) fn bundle(&self, release: &str) -> PathBuf {
         bundle_in(&self.dir, release, ID)
     }
 }
@@ -258,7 +299,7 @@ fn gzip() -> tar::Builder<flate2::write::GzEncoder<Vec<u8>>> {
     ))
 }
 
-fn archive(app: &Path) -> Vec<u8> {
+pub(crate) fn archive(app: &Path) -> Vec<u8> {
     let mut tar = gzip();
     tar.append_dir_all("Gatekeeper.app", app).unwrap();
     tar.into_inner().unwrap().finish().unwrap()
@@ -289,7 +330,7 @@ fn release(app: &Path) -> String {
     fs::read_to_string(app.join("Contents/Resources/release")).unwrap()
 }
 
-fn check(updater: &Updater) -> Option<Update> {
+pub(crate) fn check(updater: &Updater) -> Option<Update> {
     tauri::async_runtime::block_on(updater.check()).unwrap()
 }
 
@@ -440,13 +481,14 @@ fn refuses_links_before_the_updater_unpacks() {
     let installed = server.bundle("installed");
     let updater = server.updater(&installed);
     let unreached = |_: &Path| -> bool { unreachable!("refused before the Developer ID check") };
-    let outside = temp();
-    let target = outside.to_str().unwrap();
+    // Relative, short and beside the scratch folder: a long temporary path overflows the field.
+    let escape = format!("escape-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let target = format!("../../{escape}");
     for entries in [
         vec![(
             "Gatekeeper.app/Contents/link",
             tar::EntryType::Symlink,
-            target,
+            target.as_str(),
         )],
         vec![(
             "Gatekeeper.app/Contents/hard",
@@ -454,7 +496,11 @@ fn refuses_links_before_the_updater_unpacks() {
             "/etc/hosts",
         )],
         vec![
-            ("Gatekeeper.app/Contents/x", tar::EntryType::Symlink, target),
+            (
+                "Gatekeeper.app/Contents/x",
+                tar::EntryType::Symlink,
+                target.as_str(),
+            ),
             (
                 "Gatekeeper.app/Contents/x/file",
                 tar::EntryType::Regular,
@@ -471,7 +517,7 @@ fn refuses_links_before_the_updater_unpacks() {
             Some("signature")
         );
     }
-    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert!(!std::env::temp_dir().join(&escape).exists());
     assert_eq!(release(&installed), "installed");
 }
 
@@ -500,15 +546,33 @@ fn gives_up_on_a_download_that_runs_out_of_time() {
     let unreached = |_: &Path| -> bool { unreachable!("refused before the Developer ID check") };
     let path = format!("{ARCHIVE}{STALLED}");
     server.announce("1.4.1", &path, &next, &server.sign(&next, "1.4.1"));
+    let update = check(&updater).unwrap();
     let started = std::time::Instant::now();
-    let staged = server.stage_within(
-        check(&updater).unwrap(),
-        &installed,
-        Duration::from_millis(500),
-        unreached,
-    );
+    let staged = server.stage_within(update, &installed, Duration::from_millis(500), unreached);
     assert_eq!(staged.err(), Some("download"));
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn gives_up_on_a_manifest_that_trickles_and_checks_again() {
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    let updates = Updates::new(true, false);
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    server
+        .trickle
+        .store(true, std::sync::atomic::Ordering::Release);
+    let limit = Duration::from_millis(500);
+    let started = std::time::Instant::now();
+    let updater = Ok(server.updater_within(&installed, limit));
+    assert_eq!(super::check(&updates, updates.started(), updater), Err(()));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    server
+        .trickle
+        .store(false, std::sync::atomic::Ordering::Release);
+    let updater = Ok(server.updater_within(&installed, limit));
+    assert_eq!(super::check(&updates, updates.started(), updater), Ok(true));
 }
 
 #[test]
@@ -518,23 +582,31 @@ fn checks_one_at_a_time_and_offers_each_find_once() {
     let next = archive(&server.bundle("next"));
     let updates = Updates::new(true, false);
     server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
-    assert_eq!(
-        super::check(&updates, Ok(server.updater(&installed))),
-        Ok(true)
-    );
-    assert!(updates.take_offer());
-    assert!(!updates.take_offer());
-    // A held turn keeps a second check from reaching the endpoint.
-    let turn = updates.checking.lock().unwrap();
-    let asked = server.requests.lock().unwrap().len();
-    let updater = server.updater(&installed);
+    // The launch check is in flight, held at the endpoint, when a manual check is asked for.
+    server.gate.close();
+    let (launch_at, manual_at) = (updates.started(), updates.started());
+    let (launch, manual) = (server.updater(&installed), server.updater(&installed));
     std::thread::scope(|scope| {
-        let second = scope.spawn(|| super::check(&updates, Ok(updater)));
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(server.requests.lock().unwrap().len(), asked);
-        drop(turn);
+        let first = scope.spawn(|| super::check(&updates, launch_at, Ok(launch)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while server.requests.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(updates.checking.try_lock().is_err());
+        let second = scope.spawn(|| super::check(&updates, manual_at, Ok(manual)));
+        server.gate.open();
+        assert_eq!(first.join().unwrap(), Ok(true));
+        // The window shows the launch offer, and its dialog is open.
+        assert!(updates.take_offer());
         assert_eq!(second.join().unwrap(), Ok(true));
     });
+    // The manual check answered from the launch result: one request, no second offer after Later.
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    assert!(!updates.take_offer());
+    // A fresh manual check after Later asks again and offers again.
+    let updater = Ok(server.updater(&installed));
+    assert_eq!(super::check(&updates, updates.started(), updater), Ok(true));
     assert!(updates.take_offer());
     // One install at a time, until it fails or the app restarts.
     assert!(matches!(updates.begin(), Ok(Some(_))));
@@ -544,8 +616,9 @@ fn checks_one_at_a_time_and_offers_each_find_once() {
     updates.end();
     // A release pointed back withdraws the offer and what it found.
     server.publish("1.4.0", &next, &server.sign(&next, "1.4.0"));
+    let updater = Ok(server.updater(&installed));
     assert_eq!(
-        super::check(&updates, Ok(server.updater(&installed))),
+        super::check(&updates, updates.started(), updater),
         Ok(false)
     );
     assert!(!updates.take_offer());
@@ -569,13 +642,15 @@ fn turns_off_where_it_cannot_install() {
     assert!(Updates::new(true, true).listed());
     assert!(Updates::new(true, false).on());
     // The window cannot start a check in a build that never checks.
+    let server = Release::new();
     for (on, misplaced, answer) in [
         (false, false, Err(())),
         (false, true, Err(())),
         (true, true, Ok(json!("misplaced"))),
     ] {
-        let app = tauri::test::mock_app();
+        let app = server.app();
         app.manage(Updates::new(on, misplaced));
         assert_eq!(check_now(app.handle()), answer);
     }
+    assert!(server.requests.lock().unwrap().is_empty());
 }

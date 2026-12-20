@@ -9,11 +9,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, Updater, UpdaterBuilder, UpdaterExt};
 
 const RELEASES: &str = "https://github.com/Gldywn/gatekeeper/releases/download/";
 const TIMEOUT: Duration = Duration::from_secs(30);
-// Bounds a download that trickles in below the read timeout.
+// Bound transfers that trickle in below the read timeout, so one cannot hold every later check.
+const CHECK: Duration = Duration::from_secs(60);
 const DOWNLOAD: Duration = Duration::from_secs(15 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -181,6 +182,8 @@ struct Slot {
     staged: Option<Arc<Staged>>,
     offer: bool,
     installing: bool,
+    committed: bool,
+    checks: u64,
 }
 
 impl Updates {
@@ -209,8 +212,13 @@ impl Updates {
             .is_ok_and(|mut slot| std::mem::take(&mut slot.offer))
     }
 
+    // Taken when a check is asked for: a check that ends in between answers for both.
+    pub(crate) fn started(&self) -> u64 {
+        self.slot.lock().map_or(0, |slot| slot.checks)
+    }
+
     // One install at a time, until it fails or the app restarts. `None` means already staged.
-    fn begin(&self) -> Result<Option<Update>, ()> {
+    pub(crate) fn begin(&self) -> Result<Option<Update>, ()> {
         let mut slot = self.slot.lock().map_err(|_| ())?;
         if slot.installing {
             return Err(());
@@ -224,27 +232,54 @@ impl Updates {
         Ok(wanted)
     }
 
-    fn end(&self) {
+    pub(crate) fn end(&self) {
         if let Ok(mut slot) = self.slot.lock() {
             slot.installing = false;
+            slot.committed = false;
         }
     }
 
     // A check during the download may have found another release or none.
-    fn stage(&self, staged: Staged) -> Result<Arc<Staged>, ()> {
+    pub(crate) fn stage(&self, staged: Staged) -> Result<Arc<Staged>, ()> {
         let mut slot = self.slot.lock().map_err(|_| ())?;
         if slot.found.as_ref().map(|u| &u.version) != Some(&staged.update.version) {
             return Err(());
         }
         Ok(slot.staged.insert(Arc::new(staged)).clone())
     }
+
+    // The one point where an install binds to its release, with the host held and before the
+    // drain: a release withdrawn meanwhile installs nothing, and no check withdraws it after.
+    pub(crate) fn commit(&self, staged: &Arc<Staged>) -> bool {
+        let Ok(mut slot) = self.slot.lock() else {
+            return false;
+        };
+        slot.committed = slot.staged.as_ref().is_some_and(|s| Arc::ptr_eq(s, staged))
+            && slot.found.as_ref().map(|u| &u.version) == Some(&staged.update.version);
+        slot.committed
+    }
 }
 
 // One check at a time, so a slower check cannot overwrite a newer result.
-fn check(updates: &Updates, updater: Result<Updater, ()>) -> Result<bool, ()> {
+pub(crate) fn check(
+    updates: &Updates,
+    started: u64,
+    updater: Result<Updater, ()>,
+) -> Result<bool, ()> {
     let _turn = updates.checking.lock().map_err(|_| ())?;
+    {
+        let slot = updates.slot.lock().map_err(|_| ())?;
+        // The check that ended meanwhile already raised its offer, so it shows once.
+        if slot.checks != started || slot.committed {
+            return Ok(slot.found.is_some());
+        }
+    }
     let found = tauri::async_runtime::block_on(updater?.check()).map_err(|e| log("check", e))?;
     let mut slot = updates.slot.lock().map_err(|_| ())?;
+    slot.checks += 1;
+    if slot.committed {
+        return Ok(slot.found.is_some());
+    }
     // A release pointed back to an older one withdraws what was downloaded.
     if slot.staged.as_ref().map(|s| &s.update.version) != found.as_ref().map(|u| &u.version) {
         slot.staged = None;
@@ -254,9 +289,14 @@ fn check(updates: &Updates, updater: Result<Updater, ()>) -> Result<bool, ()> {
     Ok(slot.offer)
 }
 
-fn updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, ()> {
-    app.updater_builder()
+fn settings(builder: UpdaterBuilder, limit: Duration) -> UpdaterBuilder {
+    builder
         .configure_client(|client| client.connect_timeout(TIMEOUT).read_timeout(TIMEOUT))
+        .timeout(limit)
+}
+
+fn updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, ()> {
+    settings(app.updater_builder(), CHECK)
         .build()
         .map_err(|e| log("check", e))
 }
@@ -287,10 +327,11 @@ pub fn schedule<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         let mut next = Schedule(SystemTime::now());
         loop {
-            if next.due(SystemTime::now())
-                && check(&app.state::<Updates>(), updater(&app)) == Ok(true)
-            {
-                let _ = app.emit_to("main", "desktop", "update");
+            if next.due(SystemTime::now()) {
+                let updates = app.state::<Updates>();
+                if check(&updates, updates.started(), updater(&app)) == Ok(true) {
+                    let _ = app.emit_to("main", "desktop", "update");
+                }
             }
             std::thread::sleep(Duration::from_secs(600));
         }
@@ -306,8 +347,9 @@ pub fn check_now<R: Runtime>(app: &AppHandle<R>) -> Result<Value, ()> {
     if !updates.on() {
         return Err(());
     }
+    let started = updates.started();
     let app = app.clone();
-    let found = off_runtime(move || check(&app.state::<Updates>(), updater(&app)))??;
+    let found = off_runtime(move || check(&app.state::<Updates>(), started, updater(&app)))??;
     Ok(json!(if found { "available" } else { "current" }))
 }
 
@@ -321,6 +363,7 @@ pub fn offer<R: Runtime>(app: &AppHandle<R>) -> Value {
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Replaced {
+    Withdrawn,
     Held(Value),
     Failed { quit: bool },
     Installed { quit: bool },
@@ -330,10 +373,17 @@ pub(crate) enum Replaced {
 pub(crate) fn replace(
     host: &Mutex<Host>,
     consent: bool,
+    commit: impl FnOnce() -> bool,
     install: impl FnOnce() -> Result<(), ()>,
 ) -> Result<Replaced, ()> {
-    if let Some(reply) = host.lock().map_err(|_| ())?.stop_for_update(consent)? {
-        return Ok(Replaced::Held(reply));
+    {
+        let mut host = host.lock().map_err(|_| ())?;
+        if !commit() {
+            return Ok(Replaced::Withdrawn);
+        }
+        if let Some(reply) = host.stop_for_update(consent)? {
+            return Ok(Replaced::Held(reply));
+        }
     }
     if install().is_err() {
         let quit = host.lock().map_err(|_| ())?.resume_after_update();
@@ -392,7 +442,13 @@ fn run<R: Runtime>(
             .clone()
             .ok_or(())?,
     };
-    match replace(host, consent, || staged.install())? {
+    match replace(
+        host,
+        consent,
+        || updates.commit(&staged),
+        || staged.install(),
+    )? {
+        Replaced::Withdrawn => Ok((json!({"failed": "install"}), false)),
         Replaced::Held(reply) => Ok((reply, false)),
         Replaced::Failed { quit } => {
             if quit {
@@ -413,4 +469,4 @@ fn run<R: Runtime>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

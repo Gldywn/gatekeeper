@@ -655,19 +655,28 @@ fn quit_waits_for_the_installer_and_shuts_down_once() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
     let root = path.canonicalize().unwrap();
+    // An installer that waits for the test, then succeeds or fails as told.
+    let barrier = |host: Arc<Mutex<Host>>, outcome: Result<(), ()>| {
+        let (entered, inside) = std::sync::mpsc::channel();
+        let (release, finish) = std::sync::mpsc::channel::<()>();
+        let installer = std::thread::spawn(move || {
+            replace(
+                &host,
+                false,
+                || true,
+                || {
+                    entered.send(()).unwrap();
+                    finish.recv().unwrap();
+                    outcome
+                },
+            )
+        });
+        inside.recv().unwrap();
+        (installer, release)
+    };
     let host = Arc::new(Mutex::new(start(&root)));
     let sockets = host.lock().unwrap().sockets.clone();
-    let (entered, inside) = std::sync::mpsc::channel();
-    let (release, finish) = std::sync::mpsc::channel::<()>();
-    let installing = host.clone();
-    let installer = std::thread::spawn(move || {
-        replace(&installing, false, || {
-            entered.send(()).unwrap();
-            finish.recv().unwrap();
-            Ok(())
-        })
-    });
-    inside.recv().unwrap();
+    let (installer, release) = barrier(host.clone(), Ok(()));
     {
         let mut host = host.lock().unwrap();
         assert_eq!(host.exit_requested(Some(0)), Exit::Wait);
@@ -686,10 +695,23 @@ fn quit_waits_for_the_installer_and_shuts_down_once() {
     assert_eq!(host.exit_requested(Some(0)), Exit::Proceed);
     assert!(host.stopped && !sockets.exists());
     drop(host);
-    // A failed install brings the service back and lets quitting go through again.
+    // A failed install with a quit waiting leaves without starting the service again.
+    let host = Arc::new(Mutex::new(start(&root)));
+    let (installer, release) = barrier(host.clone(), Err(()));
+    assert_eq!(host.lock().unwrap().exit_requested(Some(0)), Exit::Wait);
+    release.send(()).unwrap();
+    assert_eq!(
+        installer.join().unwrap(),
+        Ok(Replaced::Failed { quit: true })
+    );
+    let mut host = Arc::into_inner(host).unwrap().into_inner().unwrap();
+    assert!(host.service.is_none());
+    assert_eq!(host.exit_requested(Some(0)), Exit::Proceed);
+    drop(host);
+    // Without a quit, a failed install brings the service back and quitting goes through.
     let host = Mutex::new(start(&root));
     assert_eq!(
-        replace(&host, true, || Err(())),
+        replace(&host, true, || true, || Err(())),
         Ok(Replaced::Failed { quit: false })
     );
     let mut host = host.into_inner().unwrap();
@@ -697,6 +719,100 @@ fn quit_waits_for_the_installer_and_shuts_down_once() {
     assert_eq!(host.exit_requested(Some(i32::MAX)), Exit::Proceed);
     assert!(host.stopped);
     drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_release_withdrawn_before_the_drain_installs_nothing() {
+    use crate::update::tests::{Release, archive, same_identifier};
+    use crate::update::{Replaced, Updates, replace};
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let updates = Updates::new(true, false);
+    let started = updates.started();
+    assert_eq!(
+        crate::update::check(&updates, started, Ok(server.updater(&installed))),
+        Ok(true)
+    );
+    let update = updates.begin().unwrap().unwrap();
+    let staged = server.stage(update, &installed, same_identifier).unwrap();
+    let staged = updates.stage(staged).unwrap();
+    let host = Mutex::new(start(&root));
+    let installed_called = std::sync::atomic::AtomicBool::new(false);
+    let held = host.lock().unwrap();
+    std::thread::scope(|scope| {
+        let installer = scope.spawn(|| {
+            replace(
+                &host,
+                true,
+                || updates.commit(&staged),
+                || {
+                    installed_called.store(true, std::sync::atomic::Ordering::Release);
+                    Ok(())
+                },
+            )
+        });
+        // While the host is busy, the release is pointed back and a check withdraws it.
+        server.publish("1.4.0", &next, &server.sign(&next, "1.4.0"));
+        let started = updates.started();
+        let updater = Ok(server.updater(&installed));
+        assert_eq!(crate::update::check(&updates, started, updater), Ok(false));
+        drop(held);
+        assert_eq!(installer.join().unwrap(), Ok(Replaced::Withdrawn));
+    });
+    assert!(!installed_called.load(std::sync::atomic::Ordering::Acquire));
+    let mut host = host.into_inner().unwrap();
+    assert!(host.service.is_some() && !host.failed);
+    assert_eq!(host.status()["state"], "running");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_failed_install_can_be_tried_again() {
+    use crate::update::tests::{Release, archive};
+    use crate::update::{Updates, install};
+    use tauri::Manager;
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let app = server.app();
+    app.manage(Updates::new(true, false));
+    let updates = app.state::<Updates>();
+    let updater = Ok(server.updater(&installed));
+    assert_eq!(
+        crate::update::check(&updates, updates.started(), updater),
+        Ok(true)
+    );
+    let host = Mutex::new(start(&root));
+    // The loopback archive is not one of this repository's releases, so each try fails
+    // before the download, and the next try is let through.
+    for _ in 0..2 {
+        assert_eq!(
+            install(app.handle(), &host, false),
+            Ok(json!({"failed": "download"}))
+        );
+    }
+    assert!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| p == "/latest.json")
+    );
+    shutdown(host.into_inner().unwrap());
     fs::remove_dir_all(root).unwrap();
 }
 

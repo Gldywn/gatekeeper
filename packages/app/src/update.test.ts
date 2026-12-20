@@ -1,5 +1,13 @@
-import { expect, it } from "vitest";
-import { allowSetup, causes, installUpdate, type Screen, type Ui, updater } from "./update";
+import { expect, it, vi } from "vitest";
+import {
+  allowSetup,
+  causes,
+  installUpdate,
+  locator,
+  type Screen,
+  type Ui,
+  updater,
+} from "./update";
 
 const declining = [
   "Install and restart?",
@@ -233,4 +241,24 @@ it("explains the location instead of opening Agent setup from a disk image", asy
   expect(shown).toEqual(["Finish installing Gatekeeper"]);
   expect(await allowSetup(async () => false, explain)).toBe(true);
   expect(shown).toHaveLength(1);
+});
+
+it("asks for the location again after a failed read, and opens no setup on either attempt", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  let reads = 0;
+  const where = locator(async () => {
+    reads++;
+    if (reads === 1) throw Error("closed");
+    return { misplaced: true };
+  });
+  const shown: string[] = [];
+  const explain = async () => void shown.push("Finish installing Gatekeeper");
+  expect(await allowSetup(where, explain)).toBe(false);
+  expect(shown).toEqual([]);
+  expect(error).toHaveBeenCalledOnce();
+  expect(await allowSetup(where, explain)).toBe(false);
+  expect(shown).toEqual(["Finish installing Gatekeeper"]);
+  expect(await allowSetup(where, explain)).toBe(false);
+  expect(reads).toBe(2);
+  error.mockRestore();
 });

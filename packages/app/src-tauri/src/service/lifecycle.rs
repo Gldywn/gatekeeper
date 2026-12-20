@@ -149,13 +149,14 @@ impl Host {
         Ok(reply)
     }
 
-    // Returns whether a quit waited for the install.
+    // Returns whether a quit waited for the install: the app then leaves without the service.
     pub fn resume_after_update(&mut self) -> bool {
         self.updating = false;
-        if !self.stopped && !self.profiles.registry().disabled {
+        let quit = std::mem::take(&mut self.quit_waiting);
+        if !quit && !self.stopped && !self.profiles.registry().disabled {
             let _ = self.restart();
         }
-        std::mem::take(&mut self.quit_waiting)
+        quit
     }
 
     pub fn finish_update(&mut self) -> bool {

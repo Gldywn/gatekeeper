@@ -150,17 +150,21 @@ async function offerUpdate(main: HTMLElement) {
   }
 }
 
-let location: Promise<boolean> | undefined;
+// The location cannot change while the app runs, so the first answer is kept. A failed read
+// is not an answer: it rejects, and the next call asks again.
+export function locator(read: () => Promise<unknown>) {
+  let known: boolean | undefined;
+  return async () => {
+    known ??= ((await read()) as { misplaced: boolean }).misplaced === true;
+    return known;
+  };
+}
 
-// The location cannot change while the app runs, so it is asked once.
-export const misplacedHere = () =>
-  (location ??=
-    import.meta.env.MODE === "proof"
-      ? Promise.resolve(false)
-      : shell({ action: "updateState" }).then(
-          (state) => (state as { misplaced: boolean }).misplaced,
-          () => false,
-        ));
+const misplacedHere = locator(() =>
+  import.meta.env.MODE === "proof"
+    ? Promise.resolve({ misplaced: false })
+    : shell({ action: "updateState" }),
+);
 
 const move = `<div class="move" aria-hidden="true"><svg class="arrow" viewBox="0 0 36 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11H32M24 3L32 11 24 19"/></svg><svg class="folder" viewBox="0 0 68 56"><defs><linearGradient id="applications-back" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#ace4ff"/><stop offset="1" stop-color="#4a9fda"/></linearGradient><linearGradient id="applications-front" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#88d1ff"/><stop offset="1" stop-color="#469ce4"/></linearGradient></defs><path d="M1 46V10Q1 4 7 4H21C25 4 26 9 30 9H61Q67 9 67 15V46Q67 52 61 52H7Q1 52 1 46" fill="url(#applications-back)"/><rect x="1" y="13" width="66" height="39" rx="6" fill="url(#applications-front)"/><path d="M1 20Q1 13 7 13H61Q67 13 67 20" fill="none" stroke="#e1f3ff" stroke-opacity=".62"/><path d="M25 42 36 23M32 23 43 42M22 37H46" fill="none" stroke="#23537c" stroke-width="3" stroke-linecap="round"/></svg></div>`;
 
@@ -186,7 +190,13 @@ export async function allowSetup(
   misplaced: () => Promise<boolean> = misplacedHere,
   explain: () => Promise<unknown> = showMisplaced,
 ) {
-  if (!(await misplaced())) return true;
+  try {
+    if (!(await misplaced())) return true;
+  } catch {
+    // Without its location the app cannot tell whether the relay path will last.
+    console.error("Could not read where Gatekeeper runs from");
+    return false;
+  }
   await explain();
   return false;
 }
