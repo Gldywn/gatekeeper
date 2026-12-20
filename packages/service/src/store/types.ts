@@ -9,7 +9,8 @@ export type StoreErrorCode =
   | "NOT_OWNER"
   | "LEASE_CONFLICT"
   | "INVALID_STATE"
-  | "IDEMPOTENCY_MISMATCH";
+  | "IDEMPOTENCY_MISMATCH"
+  | "BLOCKED";
 
 export class StoreError extends Error {
   constructor(

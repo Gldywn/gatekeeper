@@ -370,7 +370,7 @@ export function editPermissions(
       !db
         .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory','corrected')
      WHERE id=? AND released=1 AND profile_id=? AND destination_revision=? AND lease_id=?
-     AND state='leased' AND lease_expires_at>? AND expires_at>?
+     AND state='leased' AND lease_expires_at>? AND expires_at>? AND verdict='read'
      AND EXISTS(SELECT 1 FROM current_targets WHERE request_id=requests.id AND allowed)`)
         .run(
           input.requestId,

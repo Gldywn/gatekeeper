@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { analyzePg } from "../../sql/src/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
-import { postgresPermissions } from "./postgres-input.js";
+import { postgresPermissions, postgresVerdict } from "./postgres-input.js";
 import { handOffAlerts, remindAlerts } from "./store/alerts.js";
 import { logAudit } from "./store/audit.js";
 import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
@@ -298,18 +298,22 @@ export function claim(
     | { generation: string; registrationId: string }
     | undefined;
   if (!binding || request.expiresAt <= ctx.now()) throw new Error();
+  // Recomputed for a ticket submitted before verdicts were recorded, or under another parser.
+  const verdict = postgresVerdict(request.sql);
+  ctx.db.prepare("UPDATE requests SET verdict = ? WHERE id = ?").run(verdict, request.id);
   // Only the first lease can use the delegation in effect at submission.
   // A reclaimed proposal must not trigger another evaluation or approval.
   const saved = request.policy as { activation?: string; modelChecked?: number } | null;
   const activation = saved?.activation;
-  const automatic = activation
-    ? (ctx.db
-        .prepare(`SELECT activation,revision FROM auto_modes
+  const automatic =
+    activation && verdict === "read"
+      ? (ctx.db
+          .prepare(`SELECT activation,revision FROM auto_modes
           WHERE profile_id=? AND destination_revision=? AND activation=?`)
-        .get(target.profileId, target.destinationRevision, activation) as
-        | { activation: string; revision: string }
-        | undefined)
-    : undefined;
+          .get(target.profileId, target.destinationRevision, activation) as
+          | { activation: string; revision: string }
+          | undefined)
+      : undefined;
   // An existing route can claim a later request without a waiting preview.
   if (target.opened) markOpening(ctx, [request]);
   if (request.leaseExpiresAt! > request.expiresAt) {
@@ -332,6 +336,7 @@ export function claim(
   }
   const row = {
     requestId: request.id,
+    verdict,
     permissionPlan: postgresPermissions(request.sql),
     automatic,
     relations,
@@ -352,7 +357,9 @@ export function claim(
   };
   // A stale selection consumes no paid check. Never transfer an activation
   // to a later lease, even if the current selection cannot be used.
-  const planned = saved?.modelChecked ? undefined : models?.plan(row, target.model);
+  // No change or unknown statement reaches a model.
+  const planned =
+    saved?.modelChecked || verdict !== "read" ? undefined : models?.plan(row, target.model);
   if (activation || planned)
     ctx.db
       .prepare(
@@ -457,6 +464,9 @@ export function submitTargeted(
       checkReplay(ctx, request, registrationId, input.target);
       return { request, created };
     }
+    // No approval in any mode can run it, so it never becomes a card.
+    const verdict = postgresVerdict(input.sql);
+    if (verdict === "blocked") throw new StoreError("BLOCKED", "Blocked statement.");
     const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
     const generation = match?.generation ?? null;
     const destination = {
@@ -466,12 +476,13 @@ export function submitTargeted(
     };
     const stamped = ctx.db
       .prepare(`UPDATE requests SET profile_id = ?, destination_revision = ?, released = ?,
-        alert_stage = ? WHERE id = ?`)
+        alert_stage = ?, verdict = ? WHERE id = ?`)
       .run(
         destination.profileId,
         destination.destinationRevision,
         Number(destination.released),
         destination.released ? 0 : 2,
+        verdict,
         request.id,
       );
     const bound = ctx.db
@@ -488,7 +499,8 @@ export function submitTargeted(
         generation,
       );
     if (!stamped.changes || !bound.changes || !ready()) throw new Error();
-    if (match)
+    // Only a read can run automatically, so only a read defers attention for Auto mode.
+    if (match && verdict === "read")
       ctx.db
         .prepare(`UPDATE requests SET policy_json=json_set(COALESCE(policy_json,'{}'),'$.activation',activation)
       FROM auto_modes WHERE auto_modes.profile_id=? AND auto_modes.destination_revision=?

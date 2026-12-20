@@ -4,7 +4,7 @@ import { z } from "zod";
 import { LEASE_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
-import { postgresRoutines } from "./postgres-input.js";
+import { postgresRoutines, postgresVerdict } from "./postgres-input.js";
 import { invalidate } from "./queue.js";
 import type { StoreContext } from "./store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "./store/requests.js";
@@ -64,6 +64,8 @@ export const review = z
         kind: z.literal("approve"),
         flags: flags.optional(),
         observation: observation.optional(),
+        // The second click on a statement the classifier could not read.
+        confirmed: z.literal(true).optional(),
       }),
       binding.extend({ kind: z.literal("evaluate") }),
       binding.extend({
@@ -142,7 +144,7 @@ export function decideReview(
     source,
   } = action;
   const row = requireLease(ctx, id, leaseId);
-  const fingerprint = (attemptId: string) =>
+  const fingerprint = (attemptId: string, access: string, modeGeneration?: string) =>
     createHash("sha256")
       .update(
         JSON.stringify([
@@ -156,7 +158,8 @@ export function decideReview(
           destinationRevision,
           sql,
           source,
-          "read",
+          access,
+          ...(modeGeneration ? [modeGeneration] : []),
         ]),
       )
       .digest("hex");
@@ -203,7 +206,10 @@ export function decideReview(
     action.kind === "evaluate"
   ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
-    if (action.kind === "evaluate") return models.inspect(leaseId);
+    // Classified again here, never taken from the card: only a read can be evaluated,
+    // run automatically or teach Remember mode.
+    const verdict = postgresVerdict(row.sql);
+    const read = verdict === "read";
     if (action.kind === "reject") {
       resolve(ctx, id, leaseId, {
         status: "rejected",
@@ -211,10 +217,20 @@ export function decideReview(
         reasonTyped: !!action.reason,
         declinedBy: action.source,
       });
-      if (action.observation && action.reason === undefined)
+      if (read && action.observation && action.reason === undefined)
         learn(ctx, action, id, "reject", action.observation);
       return {};
     }
+    // The claim recorded the verdict the card shows. A different one is a stale decision.
+    if (ctx.db.prepare("SELECT verdict FROM requests WHERE id=?").pluck().get(id) !== verdict)
+      throw Error();
+    if (action.kind === "evaluate") {
+      if (!read) throw Error();
+      return models.inspect(leaseId);
+    }
+    const access = "read";
+    if (!read && !(verdict === "unknown" && action.kind === "approve" && action.confirmed))
+      throw Error();
     const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
     const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
@@ -237,6 +253,7 @@ export function decideReview(
     );
     if (
       action.kind === "approve" &&
+      read &&
       action.observation &&
       policy?.permissionHold === leaseId &&
       policy.approval?.source === "automatic" &&
@@ -245,10 +262,10 @@ export function decideReview(
       learn(ctx, action, id, "approve", action.observation);
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
-        lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
-      .run(fingerprint(attemptId), ctx.now() + LEASE_MS, id);
+        lease_expires_at=max(lease_expires_at,?), access=?, armed_mode=? WHERE id=?`)
+      .run(fingerprint(attemptId, access), ctx.now() + LEASE_MS, access, "read", id);
     return {
-      bound: { ...bound, attemptId, access: "read" },
+      bound: { ...bound, attemptId, access },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
       marks: action.kind === "auto" ? rules(ctx, action).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
@@ -257,7 +274,8 @@ export function decideReview(
   if (
     row.state !== "executing" ||
     row.attemptId !== action.attemptId ||
-    (row.policy as { reservation?: string })?.reservation !== fingerprint(action.attemptId) ||
+    (row.policy as { reservation?: string })?.reservation !==
+      fingerprint(action.attemptId, action.access) ||
     (row.policy as { approval?: { source: string } })?.approval?.source !== source
   )
     throw Error();

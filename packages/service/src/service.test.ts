@@ -369,6 +369,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       { ...proposal, profileId: "a" },
     ])
       await invalid(args);
+    // Its statement boundaries depend on a server setting, so no mode could ever approve it.
+    const ambiguous = { ...proposal, sql: "SELECT 'a\\', 'b'" };
+    expect((await client.callTool({ name: propose, arguments: ambiguous })).content).toEqual([
+      { type: "text", text: "Provide one SQL statement." },
+    ]);
     expect(await call(client, poll)).toEqual({ results: [], pending: 0 });
     for (const target of ["billing", "Billing ", "Warehouse", "Billing"]) {
       const input = { ...proposal, target, idempotency_key: target };
@@ -529,8 +534,17 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     };
     const act = (action: object) => app.send({ command: "review", action });
     const reject = async () => expect(await act(await request())).toEqual({});
-    const first = await request();
     const change = { ...column, property: "personal_data", value: true };
+    // A change or an unknown never teaches Remember mode and accepts no correction.
+    for (const sql of ["UPDATE contacts SET email = 'x'", "SELEKT email FROM contacts"]) {
+      const unread = await request(sql);
+      const { requestId, leaseId } = unread;
+      const correction = { kind: "correct", requestId, leaseId, changes: [change], revision: null };
+      expect(await invoke(correction)).toBeNull();
+      expect(await act(unread)).toEqual({});
+    }
+    expect(await memory()).toEqual([]);
+    const first = await request();
     const correct = {
       kind: "correct",
       requestId: first.requestId,
@@ -928,9 +942,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(JSON.stringify(get(app.ctx, first.requestId)?.policy)).not.toContain(key);
     for (const text of [
-      "DELETE FROM lab.orders",
       "SELECT * FROM lab.orders",
-      "SELECT status FROM lab.orders FOR UPDATE",
       "SELECT status FROM lab.orders",
       "SELECT a.status FROM lab.orders a JOIN lab.orders b ON a.id=b.id",
       "SELECT count(*) FROM lab.orders",
@@ -940,10 +952,27 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(approved.bound).toMatchObject({ access: "read", sql: text });
       expect(approved.routineCheck).toBeInstanceOf(Array);
     }
+    // Neither a change, a locking read nor an unparsed statement reaches the model or Auto mode.
+    for (const [text, verdict] of [
+      ["DELETE FROM lab.orders", "destructive"],
+      ["SELECT status FROM lab.orders FOR UPDATE", "write"],
+      ["SELEKT status FROM lab.orders", "unknown"],
+    ]) {
+      await submit(app.client, text);
+      const claimed = await claim();
+      expect(claimed).toMatchObject({ sql: text, verdict });
+      expect(claimed.automatic).toBeUndefined();
+      expect(claimed.planned).toBeUndefined();
+      const { requestId, leaseId, generation, registrationId } = claimed;
+      const action = { requestId, leaseId, generation, registrationId, ...target, sql: text };
+      expect(await act({ ...action, kind: "evaluate", source: "human" })).toBeNull();
+      expect(await act({ ...action, kind: "auto", source: "automatic" })).toBeNull();
+      expect(await act({ ...action, kind: "reject", source: "human" })).toEqual({});
+    }
     const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
     await submit(app.client, unknown);
     expect((await act(await check(unknown))).bound.sql).toEqual(unknown);
-    expect(bodies).toHaveLength(8);
+    expect(bodies).toHaveLength(6);
     expect(bodies.at(-1)).toContain("Dupont");
     const literal = "SELECT email FROM lab.orders WHERE status='a;b'";
     await submit(app.client, literal);
@@ -1309,18 +1338,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("counts a write immediately when an armed connection cannot claim proposals", async () => {
     const app = await labeled();
     const target = { profileId: "a", destinationRevision: "1" };
-    await app.send({
-      command: "autoMode",
-      ...target,
-      revision: randomUUID(),
-      activation: randomUUID(),
-    });
+    const activation = randomUUID();
+    await app.send({ command: "autoMode", ...target, revision: randomUUID(), activation });
     await call(app.client, propose, { ...proposal, sql: "DELETE FROM lab.orders WHERE id=3" });
     await app.answer("allow");
     expect(await app.send({ command: "attention", ready: [randomUUID()] })).toEqual({
       count: 1,
       alert: true,
     });
+    // A connection ready for Auto mode holds back only the read, never a change or an unknown.
+    for (const sql of ["UPDATE lab.orders SET status='x'", "SELEKT 1", "SELECT 2"])
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: sql });
+    expect((await app.send({ command: "attention", ready: [activation] })).count).toBe(3);
   });
 
   it.each(["unavailable", "withdrawn"])(
@@ -1593,20 +1622,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     },
   );
 
-  it("leaves SQL enforcement to the read-only backend, refuses a stale review and never reoffers an uncertain dispatch", async () => {
+  it("classifies at reservation, refuses a stale review and never reoffers an uncertain dispatch", async () => {
     const app = await labeled();
     const { send, ctx } = app;
     const act = (action: object) => send({ command: "review", action });
     const sessionId = ctx.db.prepare("SELECT session_id FROM sessions").pluck().get() as string;
-    for (const sql of ["SELECT '", "DELETE FROM invoices", "SELECT 1; SELECT 2", "SELECT 1"]) {
+    // The stored policy is not authority: only the classifier decides what a reservation binds.
+    const offer = (sql: string) =>
       submitTargeted(ctx, app.registrationId, () => true, {
         sessionId,
         target: billing.name,
         sql,
         policy: { class: "read", ok: true },
       });
+    expect(() => offer("SELECT 1; SELECT 2")).toThrow("BLOCKED");
+    expect(ctx.db.prepare("SELECT count(*) FROM requests").pluck().get()).toBe(0);
+    for (const [sql, verdict] of [
+      ["SELECT '", "unknown"],
+      ["DELETE FROM invoices", "destructive"],
+      ["CREATE TABLE extra (id int)", "destructive"],
+      ["CREATE INDEX extra_id ON extra (id)", "destructive"],
+      ["INSERT INTO invoices VALUES (1)", "write"],
+      ["WITH gone AS (DELETE FROM invoices RETURNING id) SELECT id FROM gone", "destructive"],
+      ["SELECT 'DELETE FROM invoices; DROP TABLE invoices'", "read"],
+    ]) {
+      offer(sql);
       if (!(await app.grants())[0].allowed) await app.answer("allow");
-      const { requestId, leaseId, generation, registrationId } = await app.claim(billing);
+      // As for a ticket submitted before verdicts were recorded: the claim classifies it again.
+      ctx.db.exec("UPDATE requests SET verdict = NULL");
+      const claimed = await app.claim(billing);
+      expect(claimed.verdict).toBe(verdict);
+      const { requestId, leaseId, generation, registrationId } = claimed;
       const approve = {
         kind: "approve",
         requestId,
@@ -1618,22 +1664,48 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         destinationRevision: "1",
         source: "human",
       };
+      if (verdict === "read") {
+        // The card showed another verdict than the reservation finds: a stale decision.
+        const shown = ctx.db.prepare("UPDATE requests SET verdict=? WHERE id=?");
+        shown.run("write", requestId);
+        expect(await act(approve)).toBeNull();
+        shown.run("read", requestId);
+      }
       const answer = await act(approve);
-      if (sql !== "SELECT 1") {
-        expect(answer.bound).toMatchObject({ sql, source: "human", access: "read" });
-        expect(await act({ ...answer.bound, kind: "dispatch" })).toBeTruthy();
+      if (verdict !== "read") {
+        // A clear refusal that leaves the card under its lease, still open to a decision.
+        expect(answer).toBeNull();
+        expect(get(ctx, requestId)).toMatchObject({ state: "leased", leaseId, attemptId: null });
+        expect(
+          ctx.db.prepare("SELECT access FROM requests WHERE id=?").pluck().get(requestId),
+        ).toBeNull();
+      }
+      if (verdict === "unknown") {
+        const confirmed = await act({ ...approve, confirmed: true });
+        expect(confirmed.bound).toEqual({
+          ...approve,
+          kind: undefined,
+          attemptId: expect.any(String),
+          access: "read",
+        });
+        expect(await act({ ...confirmed.bound, kind: "dispatch" })).toBeTruthy();
         expect(
           await act({
-            ...answer.bound,
+            ...confirmed.bound,
             kind: "resolve",
             outcome: {
               status: "failed",
               error: "The query failed at execution.",
-              sqlstate: sql.startsWith("DELETE") ? "25006" : "42601",
+              sqlstate: "42601",
             },
           }),
         ).toEqual({});
         expect(get(ctx, requestId)?.state).toBe("failed");
+        continue;
+      }
+      if (verdict !== "read") {
+        expect(await act({ ...approve, kind: "reject" })).toEqual({});
+        expect(get(ctx, requestId)).toMatchObject({ state: "rejected", leaseId: null });
         continue;
       }
       const { bound } = answer;
@@ -2087,14 +2159,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { requestId } = await call(client, propose, proposal);
     await app.close();
     const path = join(dir, "app.sqlite");
-    const stamp = (version: number) => {
+    const stamp = (version?: number) => {
       const db = new Database(path);
       try {
+        if (version === undefined) return db.pragma("user_version", { simple: true }) as number;
         db.pragma(`user_version = ${version}`);
       } finally {
         db.close();
       }
     };
+    const current = stamp()!;
     // Tables at version 0 come from before schema versions, a higher version from a newer app.
     for (const version of [0, 99]) {
       stamp(version);
@@ -2104,7 +2178,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       );
       expect(fs.readFileSync(path).equals(before)).toBe(true);
     }
-    stamp(1);
+    stamp(current);
     const next = await start(dir, undefined, [billing]);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(

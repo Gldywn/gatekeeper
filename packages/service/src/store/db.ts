@@ -223,6 +223,10 @@ const MIGRATIONS = [
     tally INTEGER NOT NULL,
     UNIQUE(profile_id, destination_revision, schema_name, table_name, column_name, property)
   );`,
+  // Kept with each decision so history never reclassifies past SQL with a newer parser.
+  `ALTER TABLE requests ADD COLUMN verdict TEXT;
+  ALTER TABLE requests ADD COLUMN access TEXT;
+  ALTER TABLE requests ADD COLUMN armed_mode TEXT;`,
 ];
 
 export class UnsupportedSchema extends Error {
