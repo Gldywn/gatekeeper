@@ -16,7 +16,7 @@ export interface RawRow {
   state: RequestState;
   lease_id: string | null;
   lease_expires_at: number | null;
-  plugin_id: string | null;
+  lease_holder: string | null;
   decided_at: number | null;
   result_json: string | null;
   policy_json: string | null;
@@ -33,7 +33,6 @@ export interface SessionRow {
   created_at: number;
   last_seen: number;
   last_active: number | null;
-  connection: string | null;
   left_at: number | null;
   session_label: string | null;
 }
@@ -46,7 +45,7 @@ export interface RawAudit {
   from_state: string | null;
   to_state: string;
   session_id: string | null;
-  plugin_id: string | null;
+  lease_holder: string | null;
   sql_digest: string | null;
   detail: string | null;
 }
@@ -62,7 +61,7 @@ export function toRequest(raw: RawRow): GatekeeperRequest {
     state: raw.state,
     leaseId: raw.lease_id,
     leaseExpiresAt: raw.lease_expires_at,
-    pluginId: raw.plugin_id,
+    leaseHolder: raw.lease_holder,
     decidedAt: raw.decided_at,
     result: raw.result_json === null ? null : JSON.parse(raw.result_json),
     policy: raw.policy_json === null ? null : JSON.parse(raw.policy_json),
@@ -80,9 +79,8 @@ export function toSessionMeta(row: SessionRow): SessionMeta {
     project: row.project,
     createdAt: row.created_at,
     lastSeen: row.last_seen,
-    // Rows created before the presence columns fall back to last_seen.
+    // A session that never acted counts as active when last seen.
     lastActive: row.last_active ?? row.last_seen,
-    connection: row.connection,
     leftAt: row.left_at,
     sessionLabel: row.session_label,
   };
@@ -97,7 +95,7 @@ export function toAudit(raw: RawAudit): AuditEntry {
     fromState: raw.from_state,
     toState: raw.to_state,
     sessionId: raw.session_id,
-    pluginId: raw.plugin_id,
+    leaseHolder: raw.lease_holder,
     sqlDigest: raw.sql_digest,
     detail: raw.detail,
   };

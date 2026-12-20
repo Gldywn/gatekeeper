@@ -36,7 +36,7 @@ import { SESSION_HEARTBEAT_MS } from "./config.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { MAX_INPUT } from "./protocol.js";
-import { migrateTargets, profileScope, setProfiles } from "./queue.js";
+import { createTemporaryTables, profileScope, setProfiles } from "./queue.js";
 import { appSessions } from "./service.js";
 import { MAX_SESSIONS_PER_ACCESS, type ServiceSessions } from "./sessions.js";
 import { listenSocket, serviceProof } from "./socket.js";
@@ -100,7 +100,7 @@ beforeEach(() => {
   ctx = createContext({ now: () => Date.now() });
   migrate(ctx.db);
   accesses = new AccessRegistry(ctx.db);
-  migrateTargets(ctx);
+  createTemporaryTables(ctx);
   setProfiles(ctx, "installation", [database]);
   relayAccess = register("relay");
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -162,6 +162,7 @@ it("keeps the registration across restart and renewal, never across revocation",
   const { dir } = socketPath();
   const path = join(dir, "registry");
   const original = new Database(path);
+  migrate(original);
   const first = new AccessRegistry(original).register("https");
   original.close();
   const db = new Database(path);

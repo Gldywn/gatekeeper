@@ -188,14 +188,14 @@ function seed(ctx: StoreContext, name: string) {
   const lease = claimNext(ctx, name, 30_000)!.leaseId!;
   markExecuting(ctx, request.id, lease);
   resolve(ctx, request.id, lease, { status: "approved", rows: [name], fields: [] });
-  ctx.db.prepare("INSERT OR REPLACE INTO alerts (id, auto_scope) VALUES (1, ?)").run(name);
+  ctx.db.exec("INSERT OR REPLACE INTO alerts (id, last_alert_at) VALUES (1, 1234)");
   return request.id;
 }
 
 function canaries(db: Database.Database) {
   return {
     requests: db.prepare("SELECT id, sql, result_json FROM requests").all(),
-    alerts: db.prepare("SELECT auto_scope FROM alerts").pluck().all(),
+    alerts: db.prepare("SELECT last_alert_at FROM alerts").pluck().all(),
   };
 }
 
@@ -299,7 +299,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(roster.sessions.map((s: { targets: string[] }) => s.targets)).toEqual(
       Array(2).fill([(await app.grants())[0].generation]),
     );
-    expect(app.ctx.db.prepare("SELECT * FROM db_schema").all()).toEqual([]);
     expect(app.ctx.db.prepare("SELECT * FROM requests").all()).toEqual([]);
   });
 
@@ -389,7 +388,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(app.ctx.db.prepare("SELECT id FROM requests WHERE connection IS NULL").all()).toEqual(
       [],
     );
-    expect(app.ctx.db.prepare("SELECT * FROM connection").all()).toEqual([]);
   });
 
   it("keeps the original registration and revision through name reuse, parallel claims and restart", async () => {
@@ -1907,9 +1905,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const result = call(client, read, { request_id: sent.requestId, wait_ms: 25000 });
     const status = call(client, poll, { wait_ms: 25000 });
     await vi.waitFor(() => expect(ctx.waiters.size).toBe(2));
-    ctx.db.exec("INSERT INTO db_schema VALUES (1, '{}')");
     expect(await answer("withdraw", generation)).toEqual({});
-    expect(ctx.db.prepare("SELECT * FROM db_schema").all()).toEqual([]);
     expect(await result).toMatchObject({ state: "rejected" });
     expect(await status).toMatchObject({
       pending: 0,
@@ -1973,7 +1969,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       idempotency_key: "other",
     });
     ctx.db.exec("UPDATE sessions SET last_active = 0");
-    expect(listSessions(ctx, null)).toEqual([]);
+    expect(listSessions(ctx)).toEqual([]);
     const renewed = await app.send({ command: "renew", registrationId });
     app.peer.end();
     await vi.waitFor(() => expect(ctx.db.open).toBe(false));
@@ -2023,7 +2019,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await grants()).toEqual([]);
   });
 
-  it("retains attribution without adopting a pre-grant fixture on migration", async () => {
+  it("refuses an app.sqlite its migrations did not write and leaves the file as it was", async () => {
     const dir = root();
     const app = await start(dir, undefined, [billing]);
     const access = app.accesses.register("relay");
@@ -2031,18 +2027,27 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     const { requestId } = await call(client, propose, proposal);
     await app.close();
-    const db = new Database(join(dir, "app.sqlite"));
-    try {
-      db.exec(`DROP TABLE grants;
-        DROP INDEX idx_target_generation;
-        ALTER TABLE request_targets DROP COLUMN installation_id;
-        ALTER TABLE request_targets DROP COLUMN generation`);
-    } finally {
-      db.close();
+    const path = join(dir, "app.sqlite");
+    const stamp = (version: number) => {
+      const db = new Database(path);
+      try {
+        db.pragma(`user_version = ${version}`);
+      } finally {
+        db.close();
+      }
+    };
+    // Tables at version 0 come from before schema versions, a higher version from a newer app.
+    for (const version of [0, 99]) {
+      stamp(version);
+      const before = fs.readFileSync(path);
+      await expect(startAppService(options(dir))).rejects.toThrow(
+        `Unsupported queue schema version ${version}.`,
+      );
+      expect(fs.readFileSync(path).equals(before)).toBe(true);
     }
+    stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(await next.grants()).toEqual([]);
-    expect(get(next.ctx, requestId)?.state).toBe("rejected");
+    expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
     );
@@ -2243,7 +2248,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       });
       await client.connect(transport);
       await checkTools(client);
-      const [{ sessionId }] = listSessions(ctx, null);
+      const [{ sessionId }] = listSessions(ctx);
       const renewed = await send({ command: "renew", registrationId });
       expect((await fetch(url, { headers })).status).toBe(401);
       headers.authorization = `Bearer ${renewed.secret}`;
@@ -2318,7 +2323,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       sessionLabel: label.arguments.label,
       leftAt: null,
     });
-    expect(app.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
     await client.close();
     expect(app.sessions.registrationFor(sessionId)).toBeUndefined();
     expect(getSession(app.ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
@@ -2330,7 +2334,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(fresh.sessionId).not.toBe(sessionId);
     expect(next.sessions.registrationFor(fresh.sessionId)).toBe(access.registrationId);
     expect(getSession(next.ctx, fresh.sessionId)?.sessionLabel).toBeNull();
-    expect(next.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
   });
 
   it("registers presence once and checks the session binding on each call", async () => {
@@ -2369,11 +2372,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const access = first.accesses.register("relay");
     const id = seed(first.ctx, "app");
     const own = canaries(first.ctx.db);
-    expect(own.alerts).toEqual(["app"]);
+    expect(own.alerts).toEqual([1234]);
     for (const launch of [1, 2]) {
       const app = launch === 1 ? first : await start(dir);
       expect(app.accesses.authenticate("relay", access.secret)).toBe(access.registrationId);
-      expect(app.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
       expect(get(app.ctx, id)?.result).toMatchObject({ rows: ["app"] });
       expect(canaries(app.ctx.db)).toEqual(own);
       await app.close();

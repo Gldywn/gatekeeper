@@ -11,7 +11,7 @@ import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import * as config from "./config.js";
 import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
-import { expireMetadata, invalidate, migrateTargets } from "./queue.js";
+import { createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
 import { migrate, queueTransaction, type StoreContext } from "./store/db.js";
@@ -206,7 +206,7 @@ export async function startAppService(options: {
           invalidate(store, "revoke");
         }),
       );
-      migrateTargets(store);
+      createTemporaryTables(store);
       // Only history needs attribution after a restart.
       store.db.exec(
         "DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM requests WHERE requests.session_id = sessions.session_id)",

@@ -1,10 +1,7 @@
-import { connectionScopeKey } from "../connection.js";
 import { logAudit } from "./audit.js";
-import { getConnection } from "./connection.js";
 import {
   digest,
   isUniqueViolation,
-  LEGACY_SCOPE,
   notifyDecision,
   OPEN_STATES,
   queueTransaction,
@@ -42,13 +39,13 @@ export function submit(
       if (!input.idempotencyKey) return;
       const match = ctx.db
         .prepare(
-          `SELECT *, ${LEGACY_SCOPE} AS supported FROM requests
+          `SELECT * FROM requests
              WHERE session_id = ? AND idempotency_key = ?`,
         )
-        .get(input.sessionId, input.idempotencyKey) as (RawRow & { supported: number }) | undefined;
+        .get(input.sessionId, input.idempotencyKey) as RawRow | undefined;
       if (!match) return;
       // A retry must never return an approval for another scope or statement.
-      if (!match.supported || match.sql !== input.sql) {
+      if (match.sql !== input.sql) {
         throw new StoreError(
           "IDEMPOTENCY_MISMATCH",
           "This idempotency_key was already used for a different statement.",
@@ -72,8 +69,6 @@ export function submit(
     }
 
     const now = ctx.now();
-    const conn = getConnection(ctx);
-    const connection = conn ? connectionScopeKey(conn) : null;
     const row: RawRow = {
       id: token("req"),
       created_at: now,
@@ -84,22 +79,22 @@ export function submit(
       state: "pending",
       lease_id: null,
       lease_expires_at: null,
-      plugin_id: null,
+      lease_holder: null,
       decided_at: null,
       result_json: null,
       policy_json: input.policy === undefined ? null : JSON.stringify(input.policy),
       expires_at: now + ctx.ttl,
-      connection,
+      connection: null,
     };
     try {
       ctx.db
         .prepare(
           `INSERT INTO requests
               (id, created_at, session_id, sql, intent, idempotency_key, state,
-               lease_id, lease_expires_at, plugin_id, decided_at, result_json, policy_json, expires_at, connection, alert_stage)
+               lease_id, lease_expires_at, lease_holder, decided_at, result_json, policy_json, expires_at, connection, alert_stage)
              VALUES
               (@id, @created_at, @session_id, @sql, @intent, @idempotency_key, @state,
-               @lease_id, @lease_expires_at, @plugin_id, @decided_at, @result_json, @policy_json, @expires_at, @connection, @alert_stage)`,
+               @lease_id, @lease_expires_at, @lease_holder, @decided_at, @result_json, @policy_json, @expires_at, @connection, @alert_stage)`,
         )
         .run({ ...row, alert_stage: 1 });
     } catch (err) {
@@ -123,7 +118,7 @@ export function submit(
 /** Claim the oldest pending proposal under a fresh lease (non-destructive). */
 export function claimNext(
   ctx: StoreContext,
-  pluginId: string,
+  holder: string,
   leaseMs: number,
   connection: string | null = null,
 ): GatekeeperRequest | null {
@@ -149,10 +144,10 @@ export function claimNext(
     const info = ctx.db
       .prepare(
         `UPDATE requests
-             SET state = 'leased', lease_id = ?, lease_expires_at = ?, plugin_id = ?
+             SET state = 'leased', lease_id = ?, lease_expires_at = ?, lease_holder = ?
            WHERE id = ? AND state = 'pending'`,
       )
-      .run(leaseId, now + leaseMs, pluginId, oldest.id);
+      .run(leaseId, now + leaseMs, holder, oldest.id);
     if (info.changes !== 1) {
       return null;
     }
@@ -161,14 +156,14 @@ export function claimNext(
       event: "claimed",
       fromState: "pending",
       toState: "leased",
-      pluginId,
+      leaseHolder: holder,
     });
     return toRequest({
       ...oldest,
       state: "leased",
       lease_id: leaseId,
       lease_expires_at: now + leaseMs,
-      plugin_id: pluginId,
+      lease_holder: holder,
     });
   });
 }
@@ -345,7 +340,7 @@ export function cancel(ctx: StoreContext, id: string, sessionId: string): Gateke
     const info = ctx.db
       .prepare(
         `UPDATE requests SET state = 'cancelled', decided_at = ?, lease_id = NULL, lease_expires_at = NULL
-             WHERE id = ? AND session_id = ? AND state IN ('pending', 'leased') AND ${LEGACY_SCOPE}`,
+             WHERE id = ? AND session_id = ? AND state IN ('pending', 'leased')`,
       )
       .run(now, id, sessionId);
     if (info.changes !== 1) {
@@ -363,9 +358,7 @@ export function cancel(ctx: StoreContext, id: string, sessionId: string): Gateke
 }
 
 export function get(ctx: StoreContext, id: string): GatekeeperRequest | null {
-  const row = ctx.db.prepare(`SELECT * FROM requests WHERE id = ? AND ${LEGACY_SCOPE}`).get(id) as
-    | RawRow
-    | undefined;
+  const row = ctx.db.prepare("SELECT * FROM requests WHERE id = ?").get(id) as RawRow | undefined;
   return row ? toRequest(row) : null;
 }
 
@@ -390,7 +383,7 @@ export function listSessionRequests(
   return ctx.db
     .prepare(
       `SELECT id, intent, state FROM requests
-           WHERE session_id = @sessionId AND ${LEGACY_SCOPE}
+           WHERE session_id = @sessionId
              AND (state IN ('pending', 'leased', 'executing') OR decided_at >= @cutoff)
            ORDER BY created_at ASC`,
     )
@@ -402,7 +395,7 @@ export function listSessionRequests(
 export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
   const reoffered = ctx.db
     .prepare(
-      "UPDATE requests SET state = 'pending', lease_id = NULL, lease_expires_at = NULL, plugin_id = NULL WHERE state = 'leased' AND lease_expires_at < ? RETURNING id",
+      "UPDATE requests SET state = 'pending', lease_id = NULL, lease_expires_at = NULL, lease_holder = NULL WHERE state = 'leased' AND lease_expires_at < ? RETURNING id",
     )
     .all(now) as { id: string }[];
   for (const row of reoffered) {

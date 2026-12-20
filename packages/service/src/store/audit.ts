@@ -25,15 +25,15 @@ export function logAudit(
     fromState?: string | null;
     toState: string;
     sessionId?: string | null;
-    pluginId?: string | null;
+    leaseHolder?: string | null;
     sqlDigest?: string | null;
     detail?: string | null;
   },
 ): void {
   ctx.db
     .prepare(
-      `INSERT INTO audit (ts, request_id, event, from_state, to_state, session_id, plugin_id, sql_digest, detail)
-         VALUES (@ts, @request_id, @event, @from_state, @to_state, @session_id, @plugin_id, @sql_digest, @detail)`,
+      `INSERT INTO audit (ts, request_id, event, from_state, to_state, session_id, lease_holder, sql_digest, detail)
+         VALUES (@ts, @request_id, @event, @from_state, @to_state, @session_id, @lease_holder, @sql_digest, @detail)`,
     )
     .run({
       ts: ctx.now(),
@@ -42,7 +42,7 @@ export function logAudit(
       from_state: entry.fromState ?? null,
       to_state: entry.toState,
       session_id: entry.sessionId ?? null,
-      plugin_id: entry.pluginId ?? null,
+      lease_holder: entry.leaseHolder ?? null,
       sql_digest: entry.sqlDigest ?? null,
       detail: entry.detail ?? null,
     });

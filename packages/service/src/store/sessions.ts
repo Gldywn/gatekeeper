@@ -1,5 +1,3 @@
-import { connectionScopeKey } from "../connection.js";
-import { getConnection } from "./connection.js";
 import { OPEN_STATES, type StoreContext } from "./db.js";
 import { type SessionRow, toSessionMeta } from "./rows.js";
 import type { SessionMeta, SessionRoster } from "./types.js";
@@ -15,19 +13,16 @@ export function upsertSession(
   },
 ): void {
   const now = ctx.now();
-  const conn = getConnection(ctx);
-  const connection = conn ? connectionScopeKey(conn) : null;
   ctx.db
     .prepare(
-      `INSERT INTO sessions (session_id, harness, harness_version, project, created_at, last_seen, last_active, connection, left_at)
-         VALUES (@session_id, @harness, @harness_version, @project, @now, @now, @now, @connection, NULL)
+      `INSERT INTO sessions (session_id, harness, harness_version, project, created_at, last_seen, last_active, left_at)
+         VALUES (@session_id, @harness, @harness_version, @project, @now, @now, @now, NULL)
          ON CONFLICT(session_id) DO UPDATE SET
            harness = COALESCE(excluded.harness, sessions.harness),
            harness_version = COALESCE(excluded.harness_version, sessions.harness_version),
            project = COALESCE(excluded.project, sessions.project),
            last_seen = excluded.last_seen,
            last_active = excluded.last_active,
-           connection = COALESCE(excluded.connection, sessions.connection),
            left_at = NULL`,
     )
     .run({
@@ -35,15 +30,12 @@ export function upsertSession(
       harness: input.harness ?? null,
       harness_version: input.harnessVersion ?? null,
       project: input.project ?? null,
-      connection,
       now,
     });
 }
 
-/** Presence ping: keep last_seen fresh while the agent's stdio pipe is open. */
+/** Presence ping: keep last_seen fresh while the agent's stream is open. */
 export function heartbeatSession(ctx: StoreContext, sessionId: string): void {
-  // Liveness only: never re-tag the session's connection here, or a passive
-  // agent would be dragged onto whatever connection Beekeeper currently shows.
   ctx.db
     .prepare("UPDATE sessions SET last_seen = ? WHERE session_id = ?")
     .run(ctx.now(), sessionId);
@@ -61,30 +53,25 @@ export function setSessionLabel(ctx: StoreContext, sessionId: string, label: str
     .run(label, sessionId);
 }
 
-/** Sessions for a connection, each with its count of still-open requests. */
-export function listSessions(ctx: StoreContext, connection: string | null): SessionRoster[] {
+/** Labeled sessions still active, each with its count of still-open requests. */
+export function listSessions(ctx: StoreContext): SessionRoster[] {
   // Idle past the TTL (on last action, or last_seen if it never acted) drops
   // from the roster; it returns on its next action.
   const idleCutoff = ctx.now() - ctx.rosterIdleTtl;
-  // Scope pending_count to the queried connection so it matches what claimNext
-  // would actually offer there, not the session's total across connections.
   const rows = ctx.db
     .prepare(
       `SELECT s.*,
            (SELECT count(*) FROM requests r
-              WHERE r.session_id = s.session_id AND r.state IN ${OPEN_STATES}
-                AND (r.connection IS NULL OR r.connection = @connection)) AS pending_count,
+              WHERE r.session_id = s.session_id AND r.state IN ${OPEN_STATES}) AS pending_count,
            (SELECT r2.intent FROM requests r2
               WHERE r2.session_id = s.session_id
-                AND (r2.connection IS NULL OR r2.connection = @connection)
               ORDER BY r2.created_at DESC LIMIT 1) AS last_intent
          FROM sessions s
-         WHERE (s.connection IS NULL OR s.connection = @connection)
-           AND COALESCE(s.last_active, s.last_seen) >= @idleCutoff
+         WHERE COALESCE(s.last_active, s.last_seen) >= @idleCutoff
            AND s.session_label IS NOT NULL AND trim(s.session_label) != ''
          ORDER BY s.created_at ASC`,
     )
-    .all({ connection, idleCutoff }) as (SessionRow & {
+    .all({ idleCutoff }) as (SessionRow & {
     pending_count: number;
     last_intent: string | null;
   })[];

@@ -112,7 +112,7 @@ export function maintainLeases(
   const renew = ctx.db.prepare(`UPDATE requests SET lease_expires_at =
     MAX(lease_expires_at, CASE WHEN state='executing'
     THEN @until ELSE MIN(expires_at,@until) END)
-    WHERE id=@requestId AND plugin_id=@child AND lease_id=@leaseId AND lease_expires_at>@now
+    WHERE id=@requestId AND lease_holder=@child AND lease_id=@leaseId AND lease_expires_at>@now
     AND attempt_id IS @attemptId AND state IN ('leased','executing')
     RETURNING lease_expires_at AS deadline`);
   return leases.map(
@@ -165,7 +165,7 @@ export function decideReview(
     .prepare(`SELECT 1 FROM current_targets WHERE request_id=? AND allowed`)
     .get(id);
   if (
-    row.pluginId !== child ||
+    row.leaseHolder !== child ||
     row.sql !== sql ||
     row.connection !== profileScope(action) ||
     !ctx.db

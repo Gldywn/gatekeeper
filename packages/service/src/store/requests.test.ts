@@ -175,7 +175,7 @@ describe("lease recovery", () => {
     clock.t += LEASE + 1;
     const reclaimed = store.claimNext("plugin-b", LEASE);
     expect(reclaimed?.id).toBe(req.id);
-    expect(reclaimed?.pluginId).toBe("plugin-b");
+    expect(reclaimed?.leaseHolder).toBe("plugin-b");
   });
 
   it("never offers a stale card, even when the claim itself releases its lease", () => {
@@ -612,13 +612,65 @@ describe("desktop alerts", () => {
 });
 
 describe("migration", () => {
-  it("fails at startup when a column cannot be added, instead of running without it", () => {
+  const objects = (ctx: ReturnType<typeof createContext>) =>
+    ctx.db
+      .prepare("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all() as { type: string; name: string }[];
+
+  it("fails at startup when a step cannot apply, instead of running without it", () => {
     const ctx = createContext();
     try {
       ctx.db.exec("CREATE VIEW alerts AS SELECT 1 AS id, 0 AS last_alert_at");
       expect(() => migrate(ctx.db)).toThrow(/view/i);
+      // The failed step leaves neither part of the schema nor a version behind.
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(0);
+      expect(objects(ctx)).toEqual([{ type: "view", name: "alerts" }]);
     } finally {
       ctx.db.close();
+    }
+  });
+
+  it("creates only the service's own tables, once, and records the version", () => {
+    const ctx = createContext();
+    try {
+      migrate(ctx.db);
+      const created = objects(ctx);
+      migrate(ctx.db);
+      expect(objects(ctx)).toEqual(created);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(1);
+      expect(created.filter((o) => o.type === "table").map((o) => o.name)).toEqual([
+        "alerts",
+        "audit",
+        "grants",
+        "permission_proposals",
+        "permissions",
+        "recommendations",
+        "registrations",
+        "request_targets",
+        "requests",
+        "results",
+        "sessions",
+      ]);
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("refuses a store from before schema versions or from a newer version, unchanged", () => {
+    for (const [setup, version] of [
+      ["CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)", 0],
+      ["PRAGMA user_version = 2", 2],
+    ] as const) {
+      const ctx = createContext();
+      try {
+        ctx.db.exec(setup);
+        const before = objects(ctx);
+        expect(() => migrate(ctx.db)).toThrow(`Unsupported queue schema version ${version}.`);
+        expect(objects(ctx)).toEqual(before);
+        expect(ctx.db.pragma("user_version", { simple: true })).toBe(version);
+      } finally {
+        ctx.db.close();
+      }
     }
   });
 });

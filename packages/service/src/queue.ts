@@ -12,48 +12,9 @@ import { type GatekeeperRequest, StoreError } from "./store/types.js";
 type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };
 
-export function migrateTargets({ db }: StoreContext) {
-  // Attribution must survive both session EOF and deletion of the registration.
-  db.exec(`CREATE TABLE IF NOT EXISTS request_targets (
-    request_id TEXT PRIMARY KEY REFERENCES requests(id),
-    registration_id TEXT NOT NULL,
-    target TEXT NOT NULL,
-    profile_id TEXT,
-    destination_revision TEXT,
-    CHECK ((profile_id IS NULL) = (destination_revision IS NULL))
-  );
-  CREATE INDEX IF NOT EXISTS idx_open_session ON requests(session_id, id)
-    WHERE state IN ${OPEN_STATES};
-  CREATE INDEX IF NOT EXISTS idx_session_decisions ON requests(session_id, decided_at)
-    WHERE decided_at IS NOT NULL`);
-
-  // Earlier fixtures have attribution but no installation or grant. Never adopt them.
-  for (const column of ["installation_id", "generation"]) {
-    if (
-      !db.prepare("SELECT 1 FROM pragma_table_info('request_targets') WHERE name = ?").get(column)
-    )
-      db.exec(`ALTER TABLE request_targets ADD COLUMN ${column} TEXT`);
-  }
-  db.exec(`CREATE TABLE IF NOT EXISTS grants (
-    installation_id TEXT NOT NULL, registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
-    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL,
-    generation TEXT PRIMARY KEY, allowed INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(installation_id, registration_id, profile_id, destination_revision)
-  );
-  CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
-  CREATE TABLE IF NOT EXISTS permissions (
-    scope TEXT PRIMARY KEY, revision TEXT NOT NULL, marks TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS permission_proposals (
-    id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
-    reason TEXT NOT NULL, changes TEXT NOT NULL, fingerprint TEXT
-  );
-  CREATE TABLE IF NOT EXISTS recommendations (
-    id TEXT PRIMARY KEY, scope TEXT NOT NULL, schema_name TEXT NOT NULL,
-    table_name TEXT NOT NULL, column_name TEXT NOT NULL, property TEXT NOT NULL,
-    tally INTEGER NOT NULL, UNIQUE(scope,schema_name,table_name,column_name,property)
-  );
-  CREATE TEMP TABLE dismissed AS SELECT * FROM recommendations WHERE 0;
+// Per-connection state that a restart drops: the directory, delegations and metadata waits.
+export function createTemporaryTables({ db }: StoreContext) {
+  db.exec(`CREATE TEMP TABLE dismissed AS SELECT * FROM recommendations WHERE 0;
   CREATE TEMP TRIGGER invalidate_dismissal AFTER INSERT ON recommendations BEGIN
     DELETE FROM dismissed WHERE scope=NEW.scope AND schema_name=NEW.schema_name
       AND table_name=NEW.table_name AND column_name=NEW.column_name AND property=NEW.property;
@@ -85,12 +46,6 @@ export function migrateTargets({ db }: StoreContext) {
     JOIN requests r ON r.id = t.request_id
     WHERE (g.allowed AND r.connection = g.scope)
        OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
-  if (
-    !db
-      .prepare("SELECT 1 FROM pragma_table_info('permission_proposals') WHERE name='fingerprint'")
-      .get()
-  )
-    db.exec("ALTER TABLE permission_proposals ADD COLUMN fingerprint TEXT");
 }
 
 const unavailable = { reason: "Database unavailable." };
@@ -132,7 +87,6 @@ function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirem
 
 // Always in the transaction removing authority. Executing work may still settle for history.
 export function invalidate(ctx: StoreContext, cause: Retirement) {
-  ctx.db.exec("DELETE FROM db_schema");
   ctx.db.exec(
     "DELETE FROM metadata_timeouts WHERE generation NOT IN (SELECT generation FROM current_grants)",
   );
