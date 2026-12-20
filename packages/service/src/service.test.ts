@@ -1473,7 +1473,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await act({ ...next.bound, kind: "dispatch" })).toBeNull();
     expect(await act({ ...next.bound, kind: "withdraw" })).toBeNull();
     await app.answer("withdraw", generation);
-    expect(await send({ command: "drain" })).toEqual({ running: "Billing" });
+    expect(await send({ command: "drain" })).toEqual({
+      running: "Billing",
+      profileId: "a",
+      destinationRevision: "1",
+    });
     expect(await act(result)).toBeNull();
     expect(await act({ ...result, ...next.bound })).toEqual({});
     expect(await act({ ...result, ...next.bound })).toBeNull();

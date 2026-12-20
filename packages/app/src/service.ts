@@ -1,8 +1,9 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
-import { heading, refreshIcon } from "./appearance";
+import { mention } from "../../ui/src/render/connection";
+import { type Color, heading, refreshIcon } from "./appearance";
 import { tabs } from "./models";
-import { confirmChange } from "./profile";
+import { confirmChange, type Message } from "./profile";
 
 type Service = {
   state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable";
@@ -10,18 +11,21 @@ type Service = {
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
+export type Running = { running: string; color?: Color };
 // A running read holds both a service restart and an update.
 export const waitForQuery = (
-  name: string,
+  { running: name, color }: Running,
   ask: (
-    heading: string,
+    heading: Message,
     body: string,
     action: string,
     cancel: string,
   ) => Promise<boolean> = confirmChange,
 ) =>
   ask(
-    `A query is running on ${name}`,
+    color
+      ? { html: `A query is running on${mention({ name, settings: { color } })}` }
+      : `A query is running on ${name}`,
     "Wait for it to finish before restarting Gatekeeper.",
     "OK",
     "",
@@ -103,9 +107,9 @@ export function service(
       const reply = (await window.__TAURI__.core.invoke("shell", {
         action: "serviceAction",
         operation,
-      })) as Service & { running?: string };
+      })) as Service | Running;
       failed = false;
-      if (reply.running) await waitForQuery(reply.running);
+      if ("running" in reply) await waitForQuery(reply);
     } catch {
       failed = true;
     } finally {

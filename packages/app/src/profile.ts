@@ -9,6 +9,7 @@ import {
   trashIcon,
   xCircleIcon,
 } from "../../ui/src/icons";
+import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
 import { brand, type Color, palette, selector } from "./appearance";
 import { commandRows, layout, opening, type Reply, startEditor } from "./controls";
@@ -95,18 +96,21 @@ export function sheet(profile?: Profile, imported?: Imported) {
 
 const connected = `<section class="testresult"><div>${checkIcon}Connected</div></section>`;
 
+export type Message = string | { html: string };
+const messageHtml = (text: Message) => (typeof text === "string" ? escapeName(text) : text.html);
+
 export function confirmChange(
-  heading: string,
-  body: string | DocumentFragment,
+  heading: Message,
+  body: Message | DocumentFragment,
   action: string,
   cancel = "Cancel",
 ) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
   dialog.setAttribute("aria-labelledby", "question");
-  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
-    ${typeof body === "string" && body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
-  if (typeof body !== "string") dialog.querySelector("form")!.before(body);
+  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${messageHtml(heading)}</h2>
+    ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+  if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {
     dialog.onclose = () => {
@@ -245,7 +249,7 @@ export function editProfile(
         if (
           await confirmChange(
             "Delete the saved password?",
-            `This removes the password for ${profile.name} from Keychain.`,
+            { html: `This removes the password for${mention(profile, " ")}from Keychain.` },
             "Delete",
           )
         )
@@ -254,7 +258,7 @@ export function editProfile(
     find(".remove").onclick = async () => {
       if (
         await confirmChange(
-          `Remove ${profile.name}?`,
+          { html: `Remove${mention(profile, "?")}` },
           "This removes the connection and its saved password from this Mac.",
           "Remove",
         )

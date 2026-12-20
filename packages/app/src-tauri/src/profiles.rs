@@ -85,7 +85,7 @@ struct Preference {
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
-enum Color {
+pub(crate) enum Color {
     #[default]
     Graphite,
     Honey,
@@ -93,6 +93,19 @@ enum Color {
     Mint,
     Sky,
     Iris,
+}
+
+impl Color {
+    pub(crate) fn rgb(self) -> u32 {
+        match self {
+            Self::Graphite => 0xbdbfca,
+            Self::Honey => 0xf6c56f,
+            Self::Rose => 0xff968c,
+            Self::Mint => 0x83d7b8,
+            Self::Sky => 0x8fc6ff,
+            Self::Iris => 0xc3a7ff,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -447,6 +460,14 @@ impl Profiles {
             .profiles
             .get(&id)
             .map(|p| p.destination_revision)
+    }
+
+    pub(crate) fn color(&self, id: Uuid) -> Option<Color> {
+        self.directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.settings.color)
     }
 
     pub(crate) fn shares_schema(&self, id: Uuid) -> bool {

@@ -97,7 +97,7 @@ impl Host {
         self.reviews.running().is_some()
     }
 
-    fn running(&self) -> Option<String> {
+    fn running(&self) -> Option<(Uuid, String)> {
         let profile = self.reviews.running()?;
         let targets = self.profiles.targets();
         let name = targets
@@ -105,7 +105,7 @@ impl Host {
             .iter()
             .find(|p| p["profileId"] == json!(profile))?["name"]
             .as_str()?;
-        Some(name.to_string())
+        Some((profile, name.to_string()))
     }
 
     // A running read keeps the service as it is, and the reply names its connection. So do
@@ -115,14 +115,29 @@ impl Host {
             return Ok(None);
         }
         let mut command = json!({"command":"drain"});
-        if let Some(name) = self.running() {
+        let preparing = self.running();
+        if let Some((_, name)) = &preparing {
             command["preparing"] = json!(name);
         }
         if keep {
             command["keepPending"] = json!(true);
         }
         let reply = self.service()?.call(command)?;
-        if reply["running"].is_string() || reply["pending"].is_u64() {
+        if let Some(name) = reply["running"].as_str() {
+            // A name can be reused after a rename. Only colour the original destination.
+            let profile = preparing.map(|(id, _)| id).or_else(|| {
+                let id = serde_json::from_value(reply["profileId"].clone()).ok()?;
+                let revision = serde_json::from_value(reply["destinationRevision"].clone()).ok()?;
+                let connection = self.profiles.current(id, revision)?;
+                (connection.fields.name == name).then_some(id)
+            });
+            let mut active = json!({"running":name});
+            if let Some(color) = profile.and_then(|id| self.profiles.color(id)) {
+                active["color"] = json!(color);
+            }
+            return Ok(Some(active));
+        }
+        if reply["pending"].is_u64() {
             return Ok(Some(reply));
         }
         if reply != json!({"drained":true}) {

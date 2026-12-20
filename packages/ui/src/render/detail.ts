@@ -20,6 +20,7 @@ import {
 } from "../icons";
 import type { HistItem } from "../types";
 import { approvalHtml } from "./auto";
+import { mention } from "./connection";
 import { flyoutMenu } from "./controls";
 import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from "./queue";
 
@@ -298,7 +299,11 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass, parts
   const meta = [
     escapeHtml(item.id),
     item.session?.sessionId ? escapeHtml(item.session.sessionId) : "",
-    item.connection ? `on ${escapeHtml(item.connection)}` : "",
+    item.connection
+      ? typeof item.connection === "string"
+        ? `on ${escapeHtml(item.connection)}`
+        : `on${mention(item.connection)}`
+      : "",
   ].filter(Boolean);
   return `<div class="pd-who">${agentBadge(harness)}<span class="pd-name">${escapeHtml(sessionDisplayName(item.session, item.id))}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>
         <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${requestTitle(item, databaseType)}</span></div>

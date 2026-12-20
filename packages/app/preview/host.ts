@@ -78,6 +78,12 @@ function shell(body: Body): unknown {
       };
     case "service":
       return { state: scenario.service };
+    case "serviceAction": {
+      const row = pending.find((r) => r.startedAt);
+      const profile = directory.find((p) => p.profileId === row?.profileId);
+      if (profile) return { running: profile.name, color: profile.settings.color };
+      return { state: scenario.service };
+    }
     case "history":
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
     case "rows": {

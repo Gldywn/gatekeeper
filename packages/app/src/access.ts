@@ -1,5 +1,6 @@
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, alertTriangleIcon, botIcon, chevronRight } from "../../ui/src/icons";
+import { mention } from "../../ui/src/render/connection";
 import { heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
@@ -149,8 +150,12 @@ export function accesses(
     busy = true;
     try {
       const accepted = await confirmChange(
-        profile ? `Revoke access to ${profile.name}?` : `Revoke ${agent.name}?`,
-        profile ? `${agent.name}\n${profile.host}/${profile.database}` : "",
+        profile ? { html: `Revoke access to${mention(profile, "?")}` } : `Revoke ${agent.name}?`,
+        profile
+          ? {
+              html: `${escapeName(agent.name)}\n${escapeName(profile.host)}/<code class="database">${escapeName(profile.database)}</code>`,
+            }
+          : "",
         "Revoke",
       );
       if (!accepted || !live) return;
