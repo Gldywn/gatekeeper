@@ -35,7 +35,10 @@ The session keeps the read-only startup default and opens `BEGIN TRANSACTION REA
 with the same timeouts and `WITH HOLD` cursor. Before dispatch, `session_user` and
 `current_user` must both be the saved login. The statement goes out once through the
 extended protocol. Rows past the caps are drained, not kept, so the statement completes
-and its total is known. The child then asks the parent for leave to commit. Under the stop
+and its total is known. Before it asks to commit, the child finalizes the receipt (fields,
+counts and cut) within the byte limit, measured as JSON the way the host measures it, and
+keeps at most 10,000 rows. If even a receipt without rows cannot fit, it rolls back instead.
+The child then asks the parent for leave to commit. Under the stop
 lock, any stop requested before that point makes the parent require a rollback. After leave,
 a stop answers `committing`. The child sends `COMMIT` and reports success only on
 PostgreSQL's `COMMIT` tag with the session back to idle.

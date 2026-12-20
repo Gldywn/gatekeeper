@@ -174,9 +174,16 @@ pub fn child(change: bool) -> Result<(), ()> {
                     .execute(&sql, job.request.max_rows, job.request.max_bytes, change)
                     .unwrap_or_else(|_| (failure("connection", true, None), false, String::new()));
                 if change && result["ok"] == true {
-                    client
-                        .settle(result, &tag)
-                        .unwrap_or_else(|_| failure("connection", true, None))
+                    // The receipt is final, cut and counts included, before PostgreSQL commits.
+                    match crate::executor::receipt(result, job.request.max_bytes) {
+                        Some(mut receipt) => {
+                            receipt.as_object_mut().ok_or(())?.remove("status");
+                            receipt["ok"] = json!(true);
+                            client.settle(receipt, &tag)
+                        }
+                        None => client.abandon(&tag),
+                    }
+                    .unwrap_or_else(|_| failure("connection", true, None))
                 } else {
                     if complete {
                         cleanup = Some(client);
@@ -271,11 +278,30 @@ impl Client {
             .then_some(rows)
     }
 
+    /// Even the receipt without rows cannot fit: never ask to commit, roll the change back.
+    fn abandon(&mut self, tag: &str) -> Result<Value, ()> {
+        // After the statement's own COMMIT or ROLLBACK a rollback proves nothing.
+        if ends_transaction(tag)
+            || unsafe { pq::PQtransactionStatus(self.0) }
+                != pq::PGTransactionStatusType::PQTRANS_INTRANS
+        {
+            return Err(());
+        }
+        let mut failed = failure("database", true, None);
+        if self
+            .end(c"ROLLBACK")
+            .is_some_and(|r| r.confirms("ROLLBACK"))
+        {
+            failed["rolledBack"] = json!(true);
+        }
+        Ok(failed)
+    }
+
     /// The approved statement completed in the open transaction. Commit it only with the
     /// parent's leave, and call it done only on PostgreSQL's own confirmation.
     fn settle(&mut self, result: Value, tag: &str) -> Result<Value, ()> {
         // The statement ended the executor's transaction itself: never a second commit.
-        if matches!(tag.split(' ').next(), Some("COMMIT" | "ROLLBACK")) {
+        if ends_transaction(tag) {
             return Ok(result);
         }
         if unsafe { pq::PQtransactionStatus(self.0) }
@@ -424,6 +450,7 @@ impl Client {
         let mut error = None;
         let mut cancelled = None;
         let mut total = 0_u64;
+        let (bound, mut encoded) = (remaining, 0_usize);
         let mut tag = String::new();
         let mut changed = None;
         loop {
@@ -453,6 +480,15 @@ impl Client {
                             // Closing the session drops a read without draining unbounded rows.
                             if !drain {
                                 break;
+                            }
+                        } else if drain && !data.truncated {
+                            // Escaped cells can outgrow their text: bound a change's prefix by
+                            // the encoding its receipt is judged by.
+                            let row = data.rows.last().ok_or(())?;
+                            encoded += serde_json::to_vec(row).map_err(|_| ())?.len() + 1;
+                            if encoded > bound {
+                                data.rows.pop();
+                                data.truncated = true;
                             }
                         }
                     }
@@ -493,4 +529,9 @@ impl Client {
         }
         Ok((result, finished, tag))
     }
+}
+
+// The statement kinds that end the transaction they run in, AND CHAIN included.
+fn ends_transaction(tag: &str) -> bool {
+    matches!(tag.split(' ').next(), Some("COMMIT" | "ROLLBACK"))
 }

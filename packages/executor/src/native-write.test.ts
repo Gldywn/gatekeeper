@@ -111,6 +111,8 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
       expect(await exec.run(write)).toMatchObject({ kind: "refused", dispatched: false });
       const read = { ...change(), access: "read" } as unknown as ChangeRequest;
       expect(await exec.change(read)).toMatchObject({ kind: "refused", dispatched: false });
+      // A receipt holds at most the 10,000 rows the service accepts.
+      expect(await exec.change(change({ maxRows: 10_001 }))).toMatchObject({ kind: "refused" });
       expect(server.connections).toHaveLength(0);
     } finally {
       await exec.close();
@@ -151,6 +153,130 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
         affectedRows: 3,
       });
       expect(server.connections[0]?.simple.at(-1)).toBe("COMMIT");
+    } finally {
+      await server.close();
+    }
+  });
+
+  // The statement's reply with these rows and an UPDATE tag for all of them.
+  const updating = (columns: [string, number][], rows: (string | null)[][]) => {
+    const [parse, bind, description, ...rest] = rowsReply(columns, rows);
+    rest.splice(-2, 1, backend.commandComplete(`UPDATE ${rows.length}`));
+    return [parse!, bind!, description!, ...rest];
+  };
+
+  it("bounds the receipt by its encoding and commits a valid cut", async () => {
+    // 500 bytes of text that take 3,000 once escaped.
+    const cell = "\u0001".repeat(500);
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updating([["v", 25]], [[cell], [cell], [cell]])),
+    });
+    try {
+      const outcome = await once(server.port, change({ maxBytes: 4096 }));
+      expect(outcome).toEqual({
+        ok: true,
+        fields: [{ name: "v", typeOid: 25 }],
+        rows: [[cell]],
+        truncated: true,
+        rowCount: 3,
+        affectedRows: 3,
+      });
+      expect(Buffer.byteLength(JSON.stringify(outcome))).toBeLessThanOrEqual(4096);
+      expect(server.connections[0]?.simple.at(-1)).toBe("COMMIT");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("finalizes the counts before the cut, even when they push the last row out", async () => {
+    const limit = 1000;
+    const fields = [{ name: "v", typeOid: 25 }];
+    // The receipt as the service stores it, keys in the order the host encodes them.
+    const size = (cell: string, n: number) =>
+      Buffer.byteLength(
+        JSON.stringify({
+          affectedRows: n,
+          fields,
+          rows: [[cell]],
+          rowCount: n,
+          status: "approved",
+          truncated: false,
+        }),
+      );
+    const cell = "a".repeat(limit - size("", 1));
+    expect(size(cell, 1)).toBe(limit);
+    let rows: string[][] = [];
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updating([["v", 25]], rows)),
+    });
+    try {
+      rows = [[cell]];
+      expect(await once(server.port, change({ maxBytes: limit }))).toEqual({
+        ok: true,
+        fields,
+        rows,
+        truncated: false,
+        rowCount: 1,
+        affectedRows: 1,
+      });
+      // Ten rows make both counts two digits long: the first row no longer fits.
+      rows = [[cell], ...Array.from({ length: 9 }, () => ["b"])];
+      expect(await once(server.port, change({ maxBytes: limit }))).toEqual({
+        ok: true,
+        fields,
+        rows: [],
+        truncated: true,
+        rowCount: 10,
+        affectedRows: 10,
+      });
+      for (const seen of server.connections) expect(seen.simple.at(-1)).toBe("COMMIT");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("refuses to commit when even the receipt without rows cannot fit", async () => {
+    const name = "\u0001".repeat(200);
+    const columns = Array.from({ length: 4 }, (): [string, number] => [name, 25]);
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updating(columns, [[null, null, null, null]])),
+    });
+    try {
+      expect(await once(server.port, change({ maxBytes: 4096 }))).toMatchObject({
+        ok: false,
+        kind: "database",
+        dispatched: true,
+        rolledBack: true,
+      });
+      expect(server.connections[0]?.simple).toEqual([...setup(), "ROLLBACK"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("never commits after a late error, even past the cut", async () => {
+    const cell = "x".repeat(600);
+    const server = await peer({
+      onStatement(_sql, reply) {
+        reply.send(
+          backend.parseComplete(),
+          backend.bindComplete(),
+          backend.rowDescription([["v", 25]]),
+          ...[cell, cell, cell].map((v) => backend.dataRow([v])),
+          backend.error("22012", "division by zero"),
+          backend.ready("E"),
+        );
+      },
+    });
+    try {
+      expect(await once(server.port, change({ maxBytes: 1000 }))).toMatchObject({
+        ok: false,
+        kind: "database",
+        code: "22012",
+        dispatched: true,
+      });
+      await server.connections[0]?.closed;
+      expect(server.connections[0]?.simple).toEqual([...setup(), "ROLLBACK"]);
     } finally {
       await server.close();
     }

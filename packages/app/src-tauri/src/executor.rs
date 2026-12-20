@@ -75,13 +75,53 @@ impl Run {
             || run.sql.contains('\0')
             || run.deadline <= now()
             || !(1..=i32::MAX as u32).contains(&run.timeout_ms)
-            || !(1..=100_000).contains(&run.max_rows)
+            || !(1..=if change { MAX_ROWS } else { 100_000 }).contains(&run.max_rows)
             || !(1..=8_388_608).contains(&run.max_bytes)
         {
             return Err(());
         }
         Ok(run)
     }
+}
+
+/// Rows a receipt keeps, as the service accepts them.
+pub const MAX_ROWS: usize = 10_000;
+
+/// The approved outcome as the service stores it: fields, counts and the longest prefix of rows
+/// whose JSON encoding fits in `limit` bytes. None when even the outcome without rows does not.
+/// The child finalizes a change with it before asking to commit, and the host caps every result
+/// with it, so both cut at the same row.
+pub(crate) fn receipt(mut result: Value, limit: usize) -> Option<Value> {
+    let rows = std::mem::take(&mut result["rows"]);
+    let rows = rows.as_array()?;
+    // A change drains its rows, so it knows the total even past the cut.
+    let total = result["rowCount"]
+        .as_u64()
+        .or((result["truncated"] != true).then_some(rows.len() as u64));
+    let mut outcome = json!({
+        "status": "approved", "fields": result["fields"], "rows": [],
+        "truncated": result["truncated"], "rowCount": total,
+    });
+    if let Some(changed) = result["affectedRows"].as_u64() {
+        outcome["affectedRows"] = json!(changed);
+    }
+    let mut size = serde_json::to_vec(&outcome).ok()?.len();
+    if size > limit {
+        return None;
+    }
+    let mut keep = 0;
+    for row in rows.iter().take(MAX_ROWS) {
+        size += serde_json::to_vec(row).ok()?.len() + usize::from(keep > 0);
+        if size > limit {
+            break;
+        }
+        keep += 1;
+    }
+    if keep < rows.len() {
+        outcome["truncated"] = json!(true);
+    }
+    outcome["rows"] = Value::Array(rows[..keep].to_vec());
+    Some(outcome)
 }
 
 pub fn failure(kind: &str, dispatched: bool, code: Option<String>) -> Value {
@@ -570,4 +610,41 @@ fn accepts_a_change_only_through_its_explicit_parse() {
         assert!(Run::parse_change(&automatic, u64::MAX).is_err());
     }
     assert!(Run::parse_change(&run, now()).is_err());
+}
+
+#[test]
+fn caps_a_change_at_the_rows_its_receipt_can_hold() {
+    let run = json!({"attemptId":"a","sql":"UPDATE t SET v = 1","access":"write","timeoutMs":3000,"deadline":now()+60_000,"maxRows":MAX_ROWS,"maxBytes":1});
+    assert!(Run::parse_change(&run, u64::MAX).is_ok());
+    let mut more = run.clone();
+    more["maxRows"] = json!(MAX_ROWS + 1);
+    assert!(Run::parse_change(&more, u64::MAX).is_err());
+    more["access"] = json!("read");
+    assert!(Run::parse(&more, u64::MAX).is_ok());
+}
+
+#[test]
+fn receipt_cuts_where_the_encoding_stops_fitting() {
+    let result = |rows: Value, total: u64| {
+        json!({"ok":true,"fields":[{"name":"v","typeOid":25}],"rows":rows,"truncated":false,
+            "rowCount":total,"affectedRows":total})
+    };
+    let one = receipt(result(json!([["a"]]), 1), usize::MAX).unwrap();
+    let limit = serde_json::to_vec(&one).unwrap().len();
+    assert_eq!(one["rows"], json!([["a"]]));
+    assert_eq!(receipt(result(json!([["a"]]), 1), limit).unwrap(), one);
+    // A longer count alone pushes the only row out, and the cut is recorded with the total.
+    let cut = receipt(result(json!([["a"]]), 10), limit).unwrap();
+    assert_eq!(cut["rows"], json!([]));
+    assert_eq!(
+        (cut["truncated"].clone(), cut["rowCount"].clone()),
+        (json!(true), json!(10))
+    );
+    // Without room for the fields and counts there is no receipt at all.
+    assert!(receipt(result(json!([]), 1), 20).is_none());
+    // The host caps the child's finalized receipt to the same rows.
+    let mut finished = cut.clone();
+    finished.as_object_mut().unwrap().remove("status");
+    finished["ok"] = json!(true);
+    assert_eq!(receipt(finished, limit).unwrap(), cut);
 }

@@ -435,7 +435,7 @@ impl Reviews {
     }
 }
 
-fn capped(mut result: Value) -> Result<Value, ()> {
+fn capped(result: Value) -> Result<Value, ()> {
     if result["ok"] != true {
         // Only PostgreSQL's confirmed rollback makes a failure without SQLSTATE certain.
         let uncertain = result["dispatched"] == true
@@ -458,36 +458,7 @@ fn capped(mut result: Value) -> Result<Value, ()> {
         }
         return Ok(outcome);
     }
-    let rows = std::mem::take(&mut result["rows"]);
-    let rows = rows.as_array().ok_or(())?;
-    // A change drains its rows, so it knows the total even past the cut.
-    let total = result["rowCount"]
-        .as_u64()
-        .or((result["truncated"] != true).then_some(rows.len() as u64));
-    let mut outcome = json!({
-        "status": "approved", "fields": result["fields"], "rows": [],
-        "truncated": result["truncated"], "rowCount": total,
-    });
-    if let Some(changed) = result["affectedRows"].as_u64() {
-        outcome["affectedRows"] = json!(changed);
-    }
-    let mut size = serde_json::to_vec(&outcome).map_err(|_| ())?.len();
-    if size > MAX_BYTES {
-        return Err(());
-    }
-    let mut keep = 0;
-    for row in rows.iter().take(10000) {
-        size += serde_json::to_vec(row).map_err(|_| ())?.len() + usize::from(keep > 0);
-        if size > MAX_BYTES {
-            break;
-        }
-        keep += 1;
-    }
-    if keep < rows.len() {
-        outcome["truncated"] = json!(true);
-    }
-    outcome["rows"] = Value::Array(rows[..keep].to_vec());
-    Ok(outcome)
+    crate::executor::receipt(result, MAX_BYTES).ok_or(())
 }
 
 impl Host {
