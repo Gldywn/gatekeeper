@@ -1370,6 +1370,21 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       }),
     ).toHaveProperty("bound");
     expect(await app.send(status)).toEqual({ count: 3, alert: false });
+    const day = Math.floor(now / 86_400_000);
+    expect(await app.send({ command: "usage", day })).toEqual({
+      requests: 4,
+      automatic: 0,
+      denied: 0,
+      requested: 1,
+      decided: 1,
+    });
+    expect(await app.send({ command: "usage", day: day - 1 })).toEqual({
+      requests: 0,
+      automatic: 0,
+      denied: 0,
+      requested: 1,
+      decided: 1,
+    });
     await app.close();
     const next = await start(dir, undefined, [billing]);
     expect(await next.send(status)).toEqual({ count: 3, alert: false });

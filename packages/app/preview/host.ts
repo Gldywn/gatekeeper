@@ -18,6 +18,7 @@ const decided = new Map<string, Entry[]>(
 );
 const listeners = new Map<string, Handler[]>();
 const PAGE = 20;
+let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
   const all = decided.get(id) ?? [];
@@ -42,6 +43,7 @@ function settle(reference: string, decision: string, reason?: string) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
+      approval: state === "approved" ? { source: "human" } : undefined,
       reason: reason ?? null,
       error: null,
       rowCount: rows?.rowCount ?? null,
@@ -77,7 +79,17 @@ function shell(body: Body): unknown {
         automatic: scenario.auto && directory[0] ? [directory[0].profileId] : [],
       };
     case "service":
-      return { state: scenario.service };
+      return { state: scenario.service, usage: !!usage };
+    case "offerUsage":
+      if (usage !== undefined) return false;
+      usage = false;
+      return true;
+    case "setUsage":
+      if (scenario.usage === "error") throw Error();
+      usage = body.enabled === true;
+      return usage;
+    case "usageCommand":
+      return true;
     case "history":
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
     case "rows": {

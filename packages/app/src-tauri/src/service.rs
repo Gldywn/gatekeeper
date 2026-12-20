@@ -6,6 +6,7 @@ mod models;
 mod permissions;
 mod process;
 mod review;
+mod statistics;
 
 use crate::launch::{Launch, Owner, private};
 use crate::{
@@ -93,6 +94,7 @@ struct Pending {
 }
 
 pub struct Host {
+    usage: statistics::Statistics,
     pub probes: Arc<Probes>,
     service: Option<Process>,
     launch: Launch,
@@ -212,6 +214,7 @@ impl Host {
             })
             .collect();
         let mut host = Self {
+            usage: statistics::Statistics::open(&root),
             probes: Arc::default(),
             service: None,
             launch,
@@ -250,6 +253,7 @@ impl Host {
         self.busy = false;
         self.failed = self.start_child().is_err();
         if self.failed {
+            self.failure(crate::usage::Failure::ServiceStart);
             self.service.take();
             return Err(());
         }
@@ -387,6 +391,7 @@ impl Host {
                     continue;
                 }
                 next = Instant::now() + Duration::from_millis(500);
+                state.collect_usage();
                 let ready: Vec<_> = state
                     .access
                     .ready()
@@ -607,6 +612,15 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if body == &json!({"action":"offerUsage"}) {
+            return self.usage.offer().map(|offer| Response::Done(json!(offer)));
+        }
+        if let Some(enabled) = body["enabled"].as_bool()
+            && body == &json!({"action":"setUsage","enabled":enabled})
+        {
+            self.usage.choose(enabled)?;
+            return Ok(Response::Done(json!(enabled)));
+        }
         if body["action"] == "autoMode" {
             return self.change_mode(body);
         }
@@ -625,7 +639,9 @@ impl Host {
             return self.model_command(body).map(Response::Done);
         }
         if body == &json!({"action":"service"}) {
-            return Ok(Response::Done(self.status()));
+            let mut status = self.status();
+            status["usage"] = json!(self.usage.enabled());
+            return Ok(Response::Done(status));
         }
         if let Some(action) = body["operation"].as_str()
             && body == &json!({"action":"serviceAction","operation":action})

@@ -57,6 +57,8 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "export"
                 | "copy"
                 | "settings"
+                | "setUsage"
+                | "usageCommand"
                 | "serviceAction"
                 | "quit"
                 | "saveModel"
@@ -78,6 +80,16 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
     ) {
         return editor::layout(&window, body);
+    }
+    if body == &serde_json::json!({"action":"usageCommand"}) {
+        #[cfg(not(feature = "proof"))]
+        unsafe {
+            unsafe extern "C" {
+                fn usage_command();
+            }
+            usage_command();
+        }
+        return Ok(true.into());
     }
     if body == &serde_json::json!({"action":"releaseNotes"}) {
         #[cfg(not(feature = "proof"))]

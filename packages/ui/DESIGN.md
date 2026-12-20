@@ -365,6 +365,9 @@ The outcome comes first, then what was asked.
   rows."). A DDL's conventional zero and a write's empty result are left out. This is the one
   place for the outcome's count; counts that were not recorded add no sentence of their own.
 - Set field names in uppercase Geist Mono and reserve space alongside for the sort arrow.
+  In the Mac app, use muted italic “Column N” for a confirmed unnamed expression.
+  Keep its original position in the grid and row reader. Preserve aliases and uncertain
+  names, and always use the original fields for copy and export.
 - **Rows**: only a real table of rows gets a framed surface. Its top bar holds Copy and Export
   on the left, on the data they act on (the rows kept for this request, exactly what the agent
   was sent), then Enlarge, the position in those rows ("1–50 of 2,000", "11 of 11") and the pages
@@ -517,6 +520,14 @@ beyond ASCII is its own isolate instead: nothing moves across an ASCII character
 of several right-to-left words then reads word by word.
 
 ## Empty states
+
+The Mac app asks about usage statistics once, after the person closes a successful read
+they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
+space below the recent rows on a narrow window. Never focus either choice. A new request
+dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
+Keep the switch off until the person opts in. In Settings, place the card below Version
+in Service, even while stopped. Both places open What we send. Explain the daily ping
+and link to its command there alone. Give each optional event one help button.
 
 The Beekeeper installation that was already paired can show one Gatekeeper for Mac
 invitation after the update. Wait for the active host to recover its leases and find an

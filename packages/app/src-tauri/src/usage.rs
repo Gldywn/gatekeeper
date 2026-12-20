@@ -10,16 +10,16 @@ unsafe extern "C" {
     fn usage_post(ping: bool, bytes: *const u8, count: usize) -> bool;
 }
 
-fn release() -> bool {
+pub(crate) fn release() -> bool {
     !cfg!(any(debug_assertions, test, feature = "proof")) && unsafe { usage_release() }
 }
 
-fn post(ping: bool, value: &Value) -> bool {
+pub(crate) fn post(ping: bool, value: &Value) -> bool {
     let body = value.to_string();
     unsafe { usage_post(ping, body.as_ptr(), body.len()) }
 }
 
-fn date(seconds: i64) -> String {
+pub(crate) fn date(seconds: i64) -> String {
     let mut time: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::gmtime_r(&seconds, &mut time) };
     format!(
@@ -30,7 +30,7 @@ fn date(seconds: i64) -> String {
     )
 }
 
-fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let draft = path.with_extension("new");
     let mut file = File::options()
         .write(true)
@@ -77,6 +77,18 @@ pub fn schedule(root: PathBuf, version: String) {
             std::thread::sleep(Duration::from_secs(600));
         }
     });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Failure {
+    ServiceStart,
+    UpdateDownload,
+    UpdateVerify,
+    UpdateInstall,
+    ModelDownload,
+    ModelCheck,
+    ConnectionTest,
 }
 
 #[cfg(test)]

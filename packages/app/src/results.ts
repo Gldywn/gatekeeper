@@ -1,5 +1,6 @@
 import "./results.css";
 import type { RowComponent } from "tabulator-tables";
+import { unnamedPg } from "../../sql/src/pg/inspect";
 import { formatCount } from "../../ui/src/html";
 import { checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
 import { resultsDialogHtml } from "../../ui/src/render/detail";
@@ -40,6 +41,13 @@ export function showGrid(
   table: ReturnType<typeof positional>,
   showQueue: () => void,
 ) {
+  const unnamed = unnamedPg(
+    item.sql,
+    data.fields.map((f) => f.name),
+  );
+  const labels = data.fields.map((field, i) =>
+    unnamed.has(i) ? { ...field, name: `Column ${i + 1}`, unnamed: true } : field,
+  );
   const wrapper = pane.querySelector<HTMLElement>("#detail-grid")!;
   const find = (s: string) => wrapper.querySelector<HTMLElement>(s)!;
   let order: RowComponent[] = [];
@@ -58,7 +66,7 @@ export function showGrid(
     table,
     Math.max(150, pane.clientHeight - 225),
     { pager: find("[data-grid-pager]"), count: find("[data-grid-count]"), separator: "-" },
-    data.fields.map((f) => f.name),
+    labels,
     {
       title: "",
       width: 30,
@@ -129,7 +137,7 @@ export function showGrid(
     selected = row;
     row.getElement().classList.add("reading");
     const keys = grid.getColumns().flatMap((column) => column.getField() || []);
-    reader.render(order.indexOf(row), rowFields(data.fields, keys, row.getData()), target);
+    reader.render(order.indexOf(row), rowFields(labels, keys, row.getData()), target);
   }
   function reveal(row: RowComponent, focus: boolean) {
     // Scrolling to a page's first row clears both axes in Tabulator's virtual renderer.

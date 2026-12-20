@@ -1,5 +1,10 @@
 import Foundation
 
+@_cdecl("usage_system_version")
+public func usageSystemVersion() -> Int {
+    ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+}
+
 private final class UsageRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let done = DispatchSemaphore(value: 0)
     var success = false

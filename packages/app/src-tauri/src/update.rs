@@ -400,6 +400,17 @@ pub fn install<R: Runtime>(
     }
     let wanted = updates.begin()?;
     let result = run(app, host, &updates, wanted, consent);
+    if let Ok((reply, _)) = &result
+        && let Some(cause) = reply["failed"].as_str()
+        && let Ok(mut host) = host.lock()
+    {
+        use crate::usage::Failure;
+        host.failure(match cause {
+            "download" => Failure::UpdateDownload,
+            "signature" => Failure::UpdateVerify,
+            _ => Failure::UpdateInstall,
+        });
+    }
     if !matches!(result, Ok((_, true))) {
         updates.end();
     }
