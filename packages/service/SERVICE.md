@@ -238,7 +238,8 @@ the current `modeGeneration`. The binding carries the verdict, the bound access
 and that generation, and dispatch is refused once that generation is no longer current. A sent attempt still settles.
 An approved resolution may include `affectedRows`, never for `read` access.
 The request keeps its verdict, bound access and armed mode for history, and the
-approval of an unknown statement records its confirmation. Keep the returned binding intact through
+approval of an unknown statement records its confirmation. A withdrawal clears
+the bound access and armed mode. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
 The optional approval flags record the sensitivity and load indicators shown
 at the time of approval. They do not determine the verdict or authorize SQL.

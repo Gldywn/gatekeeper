@@ -229,9 +229,11 @@ export function markExecuting(
 export function withdrawExecution(ctx: StoreContext, id: string, leaseId: string): void {
   const row = requireLease(ctx, id, leaseId);
   if (row.state !== "executing") throw new StoreError("INVALID_STATE", "Not executing");
+  // Nothing ran under this binding, so history must not record it.
   ctx.db
     .prepare(
-      "UPDATE requests SET state = 'leased', attempt_id = NULL WHERE id = ? AND lease_id = ? AND state = 'executing'",
+      `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL
+       WHERE id = ? AND lease_id = ? AND state = 'executing'`,
     )
     .run(id, leaseId);
   logAudit(ctx, {

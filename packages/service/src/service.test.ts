@@ -1831,6 +1831,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         if (access !== "read")
           expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
         expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+        // A withdrawn attempt ran nothing, so history keeps no binding for it.
+        expect(facts(approve.requestId)).toEqual({ verdict, access: null, armed_mode: null });
         expect(await act({ ...approve, kind: "reject" })).toEqual({});
       }
     }
@@ -1856,6 +1858,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
       expect(await act({ ...bound, kind: "resolve", outcome: unsent })).toEqual({});
       expect(get(ctx, approve.requestId)?.state).toBe("failed");
+      expect(facts(approve.requestId)).toEqual({
+        verdict: "write",
+        access: null,
+        armed_mode: null,
+      });
     }
     expect(await arm("write")).toBeNull();
     expect((await app.grants())[0].allowed).toBe(1);
