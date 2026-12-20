@@ -53,8 +53,9 @@ unsent work. Retry opens the connection without repeating any request.
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
 The focused local view sends a review reference and a decision. The service
-reserves the original SQL only on a live grant. PostgreSQL enforces the
-read-only restriction. Auto mode also requires a complete model decision
+classifies the original SQL again and reserves it only on a live grant. Until
+a connection is armed in Write or Destructive it reserves only reads and
+confirmed unknown statements, and PostgreSQL enforces the read-only restriction. Auto mode also requires a complete model decision
 and a catalog check of calls in the execution session. Rust checks the returned statement and attempt against
 the claim. It authorizes dispatch under the same lock as profile changes,
 withdrawal and Stop. A child process runs one statement on a fresh connection.

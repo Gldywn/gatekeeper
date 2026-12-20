@@ -1676,6 +1676,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         // A clear refusal that leaves the card under its lease, still open to a decision.
         expect(answer).toBeNull();
         expect(get(ctx, requestId)).toMatchObject({ state: "leased", leaseId, attemptId: null });
+        const lease = { requestId, leaseId, attemptId: null };
+        expect((await send({ command: "maintain", leases: [lease] }))[0]).toBeGreaterThan(
+          ctx.now(),
+        );
         expect(
           ctx.db.prepare("SELECT access FROM requests WHERE id=?").pluck().get(requestId),
         ).toBeNull();
@@ -1720,6 +1724,199 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await app.claim(billing)).toBeNull();
       expect(get(ctx, requestId)?.result).toEqual({ error: "execution_unknown" });
     }
+  });
+
+  it("binds each class to the armed mode, its generation and the saved protection", async () => {
+    const open = { ...billing, readOnly: false };
+    const app = await labeled(root(), [open, warehouse]);
+    const { send, ctx, client } = app;
+    const act = (action: object) => send({ command: "review", action });
+    const arm = (mode: string, profile: Profile = open) =>
+      send({
+        command: "mode",
+        profileId: profile.profileId,
+        destinationRevision: profile.destinationRevision,
+        mode,
+      });
+    // A profile whose protection the host leaves out stays protected. Read stays available.
+    expect(await arm("write", warehouse)).toBeNull();
+    expect(await arm("read", warehouse)).toEqual({ mode: "read" });
+    expect(await arm("write", { ...open, destinationRevision: "2" })).toBeNull();
+    let allowed = false;
+    const card = async (sql: string) => {
+      await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      if (!allowed) await app.answer("allow");
+      allowed = true;
+      const { requestId, leaseId, generation, registrationId } = await app.claim(open);
+      return {
+        kind: "approve",
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        profileId: "a",
+        destinationRevision: "1",
+        source: "human",
+      };
+    };
+    const facts = (id: string) =>
+      ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests WHERE id=?").get(id);
+    const cases = [
+      ["SELECT 1", "read", { read: "read", write: "read", destructive: "read" }],
+      [
+        "UPDATE invoices SET paid = true",
+        "write",
+        { read: null, write: "write", destructive: "write" },
+      ],
+      [
+        "DELETE FROM invoices",
+        "destructive",
+        { read: null, write: null, destructive: "destructive" },
+      ],
+      ["SELEKT 1", "unknown", { read: "read", write: "write", destructive: "destructive" }],
+    ] as const;
+    for (const mode of ["read", "write", "destructive"] as const) {
+      const armed = await arm(mode);
+      expect(armed).toEqual(mode === "read" ? { mode } : { mode, generation: expect.any(String) });
+      const modeGeneration = armed.generation;
+      for (const [sql, verdict, expected] of cases) {
+        const approve = await card(sql);
+        const access = expected[mode];
+        const decision = { ...approve, modeGeneration };
+        if (verdict === "unknown") {
+          // The first click only opens the confirmation.
+          expect(await act(decision)).toBeNull();
+          Object.assign(decision, { confirmed: true });
+        }
+        if (access === null) {
+          expect(await act(decision)).toBeNull();
+          expect(await act({ ...approve, kind: "reject" })).toEqual({});
+          continue;
+        }
+        if (access !== "read")
+          expect(await act({ ...decision, modeGeneration: randomUUID() })).toBeNull();
+        const { bound } = await act(decision);
+        expect(bound).toEqual({
+          ...approve,
+          kind: undefined,
+          attemptId: expect.any(String),
+          access,
+          ...(access !== "read" && { modeGeneration }),
+        });
+        expect(facts(approve.requestId)).toEqual({ verdict, access, armed_mode: mode });
+        if (access !== "read")
+          expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
+        expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+        expect(await act({ ...approve, kind: "reject" })).toEqual({});
+      }
+    }
+    // Lowering, rearming or protecting the connection keeps an approved change unsent.
+    const update = "UPDATE invoices SET paid = true";
+    const unsent = {
+      status: "failed",
+      error: "The connection check failed or approval authority changed before execution.",
+    };
+    for (const change of ["lower", "rearm", "protect"]) {
+      const { generation: modeGeneration } = await arm("write");
+      const approve = await card(update);
+      const { bound } = await act({ ...approve, modeGeneration });
+      if (change !== "protect") await arm("read");
+      if (change === "rearm") expect((await arm("write")).generation).not.toBe(modeGeneration);
+      if (change === "protect")
+        expect(
+          await send({
+            command: "setProfiles",
+            profiles: [{ ...open, readOnly: true }, warehouse],
+          }),
+        ).toEqual({});
+      expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+      expect(await act({ ...bound, kind: "resolve", outcome: unsent })).toEqual({});
+      expect(get(ctx, approve.requestId)?.state).toBe("failed");
+    }
+    expect(await arm("write")).toBeNull();
+    expect((await app.grants())[0].allowed).toBe(1);
+    // Turning protection off again starts in Read, with the grant kept.
+    expect(await send({ command: "setProfiles", profiles: [open, warehouse] })).toEqual({});
+    expect(ctx.db.prepare("SELECT count(*) FROM modes").pluck().get()).toBe(0);
+    const { generation: modeGeneration } = await arm("write");
+    const approve = await card(update);
+    const { bound } = await act({ ...approve, modeGeneration });
+    expect(await act({ ...bound, kind: "dispatch" })).toMatchObject({ attemptId: bound.attemptId });
+    expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+    // Once sent, the change settles for history whatever the mode does next.
+    await arm("read");
+    const receipt = {
+      status: "approved",
+      rows: [],
+      fields: [],
+      truncated: false,
+      rowCount: 0,
+      affectedRows: 2,
+    };
+    expect(await act({ ...bound, kind: "resolve", outcome: receipt })).toEqual({});
+    const { status, ...counts } = receipt;
+    expect((await call(client, read, { request_id: approve.requestId })).terminal).toEqual({
+      status,
+      ...counts,
+    });
+    ctx.db
+      .prepare("UPDATE requests SET decided_at = decided_at - ? WHERE id = ?")
+      .run(ctx.resultTtl, approve.requestId);
+    expect((await call(client, read, { request_id: approve.requestId })).terminal).toEqual({
+      status,
+      purged: true,
+      rows: [],
+      fields: [],
+      rowCount: 0,
+      affectedRows: 2,
+    });
+    const history = { command: "history", profileId: "a", destinationRevision: "1" };
+    const { page } = await send(history);
+    expect(page.find((e: { id: string }) => e.id === approve.requestId)).toMatchObject({
+      id: approve.requestId,
+      verdict: "write",
+      access: "write",
+      armedMode: "write",
+      rowCount: 0,
+      affectedRows: 2,
+    });
+    // A read is rolled back, so it cannot report changed rows.
+    const select = await card("SELECT 1");
+    const { bound: reading } = await act(select);
+    expect(await act({ ...reading, kind: "dispatch" })).toBeTruthy();
+    expect(await act({ ...reading, kind: "resolve", outcome: receipt })).toBeNull();
+    const { affectedRows, ...rows } = receipt;
+    expect(await act({ ...reading, kind: "resolve", outcome: rows })).toEqual({});
+    // A host that lost its lease attaches again to a connection back in Read.
+    await arm("destructive");
+    vi.spyOn(ctx, "now").mockReturnValue(ctx.now() + 31_000);
+    const profiles = [open, warehouse];
+    expect(await send({ command: "attach", profiles, operations: supported() })).not.toBeNull();
+    expect(ctx.db.prepare("SELECT count(*) FROM modes").pluck().get()).toBe(0);
+  });
+
+  it("reports the saved protection and the current mode in connection information", async () => {
+    const open = { ...billing, readOnly: false };
+    const app = await start(root(), undefined, [open]);
+    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const scope = { profileId: "a", destinationRevision: "1" };
+    const ask = async () => {
+      const info = call(client, "get_connection_info", { target: billing.name });
+      await vi.waitFor(() =>
+        expect(app.ctx.db.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(1),
+      );
+      if (!(await app.grants())[0].allowed) await app.answer("allow");
+      const { batch } = await app.send({ command: "collect" });
+      const result = { databaseName: "ledger", schema: "public", capturedAt: app.ctx.now() };
+      expect(await app.send({ command: "collected", batch, ...scope, result })).toEqual({});
+      return info;
+    };
+    expect(await ask()).toMatchObject({ readOnly: false, mode: "read" });
+    await app.send({ command: "mode", ...scope, mode: "destructive" });
+    expect(await ask()).toMatchObject({ readOnly: false, mode: "destructive" });
+    await app.send({ command: "setProfiles", profiles: [billing] });
+    expect(await ask()).toMatchObject({ readOnly: true, mode: "read" });
   });
 
   it.each(["sleep", "disconnect"])("fences each review stage across %s", async (event) => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AccessMode } from "@gatekeeper/shared";
 import { analyzePg } from "../../sql/src/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
@@ -9,7 +10,33 @@ import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from
 import { claimNext, submit } from "./store/requests.js";
 import { type Destination, type GatekeeperRequest, StoreError } from "./store/types.js";
 
-export type Profile = Destination & { name: string; schemaAccess?: boolean };
+export type Profile = Destination & { name: string; schemaAccess?: boolean; readOnly?: boolean };
+
+// The armed mode stays in memory, so a restart or a new owner returns every connection to Read.
+// No row is Read. Each arm rotates the generation, so an approval bound to an earlier one never
+// runs, even after a return to the same mode.
+export function armMode(ctx: StoreContext, target: Destination, mode: AccessMode) {
+  const at = [target.profileId, target.destinationRevision];
+  const profile = ctx.db
+    .prepare("SELECT read_only FROM profiles WHERE profile_id=? AND destination_revision=?")
+    .get(...at) as { read_only: number } | undefined;
+  if (!profile || (mode !== "read" && profile.read_only)) return null;
+  ctx.db.prepare("DELETE FROM modes WHERE profile_id=? AND destination_revision=?").run(...at);
+  if (mode === "read") return { mode };
+  const generation = randomUUID();
+  ctx.db.prepare("INSERT INTO modes VALUES (?, ?, ?, ?)").run(...at, mode, generation);
+  return { mode, generation };
+}
+
+export function currentMode(ctx: StoreContext, target: Destination) {
+  return ctx.db
+    .prepare(`SELECT m.mode, m.generation FROM modes m JOIN profiles p USING
+      (profile_id, destination_revision) WHERE m.profile_id=? AND m.destination_revision=?
+      AND NOT p.read_only`)
+    .get(target.profileId, target.destinationRevision) as
+    | { mode: "write" | "destructive"; generation: string }
+    | undefined;
+}
 
 // Per-connection state that a restart drops: the directory, delegations and metadata waits.
 export function createTemporaryTables({ db }: StoreContext) {
@@ -21,7 +48,11 @@ export function createTemporaryTables({ db }: StoreContext) {
   END;
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
-    name TEXT NOT NULL, schema_access INTEGER NOT NULL
+    name TEXT NOT NULL, schema_access INTEGER NOT NULL, read_only INTEGER NOT NULL
+  );
+  CREATE TEMP TABLE modes (
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, mode TEXT NOT NULL,
+    generation TEXT NOT NULL, PRIMARY KEY(profile_id, destination_revision)
   );
   CREATE TEMP TABLE auto_modes (
     profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, activation TEXT NOT NULL,
@@ -109,9 +140,21 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
   // Preserve elapsed waits under the previous name before replacing the directory.
   expireMetadata(ctx);
   ctx.db.exec("DELETE FROM profiles");
-  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?)");
+  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?)");
   for (const p of profiles)
-    add.run(installationId, p.profileId, p.destinationRevision, p.name, Number(!!p.schemaAccess));
+    add.run(
+      installationId,
+      p.profileId,
+      p.destinationRevision,
+      p.name,
+      Number(!!p.schemaAccess),
+      // A host that does not say keeps the connection protected.
+      Number(p.readOnly !== false),
+    );
+  // A destination change or protection turned on returns the connection to Read.
+  ctx.db.exec(`DELETE FROM modes WHERE NOT EXISTS (SELECT 1 FROM profiles p
+    WHERE p.profile_id = modes.profile_id AND p.destination_revision = modes.destination_revision
+    AND NOT p.read_only)`);
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
   for (const table of ["auto_modes", "permissions", "recommendations", "dismissed"])
     ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM profiles p

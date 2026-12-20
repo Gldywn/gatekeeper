@@ -50,6 +50,9 @@ referenced by history keep their attribution and cannot reconnect.
 
 `submit_query` takes the exact saved name in `target` (up to 200 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
+The service classifies the statement with PostgreSQL's grammar. Several
+statements, or one whose boundaries depend on a server setting, get the
+same refusal as an empty one and never become a request.
 Each new request returns a pending ticket. Missing, ambiguous and declined
 destinations get the same rejection on follow-up. No tool lists profiles or
 uses the currently displayed database.
@@ -76,7 +79,9 @@ five-character PostgreSQL `sqlstate`. Server messages stay private.
 
 Use the exact saved name as `target` with `get_connection_info`
 or `get_schema`. Each can request access before the first query.
-The first returns the database, engine, default schema and read mode.
+The first returns the database, engine and default schema, with the saved
+protection (`readOnly`) and the connection's current `mode` as they are at
+delivery. Both describe the app's controls, never database privileges.
 The second also requires Schema access for this destination. Filter with
 an optional schema and up to 100 unqualified table names. Each call times
 out after 25 seconds without stopping an authorized opening, so another
@@ -115,7 +120,8 @@ until settlement or expiry.
 
 Each profile supplies `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
-(off by default). IDs must be unique. The native
+(off by default) and `readOnly` (on when omitted). Changing only `readOnly`
+keeps the revision. IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
 Omitting a profile or changing its revision deletes its grants, pending
 permission proposals and saved permission settings. Change the revision on
@@ -146,12 +152,13 @@ again. No command, output or driver credential crosses the service channel.
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
+| `mode` | Destination and `mode` (`read`, `write` or `destructive`) | `mode`, with a new `generation` for `write` or `destructive`, or `null` on an unknown or protected profile |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
@@ -207,7 +214,29 @@ lease IDs to release individual checks. Changing model settings requires
 
 The service checks the original SQL, live grant and approval inside the
 reservation transaction. Automatic approval also requires an active delegation
-with a passing decision on that lease. Keep the returned binding intact through
+with a passing decision on that lease.
+
+The classifier's verdict (`read`, `write`, `destructive`, `unknown` or
+`blocked`) is computed again at claim and at reservation, never taken from the
+host. Only a read can be evaluated, approved automatically, held for Auto mode
+or counted by Remember mode. Each connection starts in Read. `mode` raises it
+on a profile saved with `readOnly: false`, or lowers it. The mode lives in
+memory: a restart, every `attach`, a destination change and turning protection
+on return the connection to Read. Every raise gets a new `generation`.
+
+| Verdict | Approval and mode | Bound `access` |
+| --- | --- | --- |
+| `read` | `approve` in any mode, or `auto` | `read` |
+| `write` | `approve` in Write or Destructive | `write` |
+| `destructive` | `approve` in Destructive | `destructive` |
+| `unknown` | `approve` with `confirmed: true` | the current mode |
+| `blocked` | none | none |
+
+A change, and an unknown statement in a raised mode, need the approval to name
+the current `modeGeneration`. The binding then carries it, and dispatch is
+refused once that generation is no longer current. A sent attempt still settles.
+An approved resolution may include `affectedRows`, never for `read` access.
+The request keeps its verdict, bound access and armed mode for history. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
 The optional approval flags record the sensitivity and load indicators shown
 at the time of approval. They do not determine the verdict or authorize SQL.
