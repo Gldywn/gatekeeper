@@ -39,7 +39,9 @@ registerEngines({ postgresql: pgEngine });
 if (!(await loadPgParser())) throw new Error("PostgreSQL parser failed to load");
 
 const allCases = corpusSchema.parse(
-  JSON.parse(await readFile(new URL("auto-cases.json", import.meta.url), "utf8")),
+  JSON.parse(
+    await readFile(new URL("../../service/evals/auto-cases.json", import.meta.url), "utf8"),
+  ),
 );
 const freshCases = corpusSchema.parse(
   JSON.parse(await readFile(new URL("auto-fresh-cases.json", import.meta.url), "utf8")),

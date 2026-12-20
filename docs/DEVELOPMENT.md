@@ -17,9 +17,9 @@ server says so at startup rather than staying quiet.
 The Beekeeper plugin uses the npm server built from `packages/server/src`. Each agent
 starts its own server over stdio. One of those processes runs the plugin's HTTP broker.
 
-The server suite also tests the standalone app's unpublished
+The service suite (`pnpm --filter @gatekeeper/service test`) tests the standalone app's
 [shared service transports](ARCHITECTURE.md#shared-service-transports-standalone-app-only)
-in `packages/server/app-only/transports.test.ts`. The HTTPS and socket listeners,
+in `packages/service/src/transports.test.ts`. The HTTPS and socket listeners,
 `relay.swift`, `AccessRegistry` and `ServiceSessions` stay outside the npm build.
 
 The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificates.
@@ -170,7 +170,7 @@ Removing the model file must disarm Auto mode. This removes the disposable downl
 
 ### Decision model calibration
 
-Run `pnpm --filter @gldywn/gatekeeper-mcp-server exec node --import tsx evals/app-jev.ts`
+Run `pnpm --filter @gatekeeper/service exec node --import tsx evals/app-jev.ts`
 from the root with `--development` to count the 120 synthetic sql-v6 development
 cases offline. Without a switch the command uses the historical corpus.
 A live run requires the operator's authorization. Append `--live` with
@@ -460,8 +460,8 @@ packages/
     src/             local interface and test snapshots
     src-tauri/       Mac host, window policy and installation identity
     preview/         the window in a browser over a fixture host
+  service/           the app's service, transports and decision-model evaluations (bundled into the app)
   server/
-    app-only/        unpublished standalone app transports and their tests
     test/beekeeper.test.ts  plugin compatibility with the npm server
     src/
       index.ts       npm entry, stdio and process shutdown

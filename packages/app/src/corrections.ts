@@ -1,10 +1,4 @@
-import {
-  type Change,
-  type Column,
-  key,
-  permissions,
-  type Rules,
-} from "../../server/app-only/marks";
+import { type Change, type Column, key, permissions, type Rules } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { keyIcon } from "../../ui/src/icons";
 import { sqlBody } from "../../ui/src/render/queue";

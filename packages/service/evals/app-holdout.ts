@@ -1,4 +1,4 @@
-import type { Concern } from "../app-only/decision.js";
+import type { Concern } from "../src/decision.js";
 
 // Fixed before collecting any scores. Only synthetic identifiers and values.
 // These four originals remain transport regression tests only.

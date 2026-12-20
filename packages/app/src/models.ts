@@ -1,5 +1,5 @@
 import jev from "../../../landing/src/assets/typesafe-mark.svg?raw";
-import type { Adapter, Concern, Scores } from "../../server/app-only/decision";
+import type { Adapter, Concern, Scores } from "../../service/src/decision";
 import { escapeName } from "../../ui/src/html";
 import {
   botIcon,

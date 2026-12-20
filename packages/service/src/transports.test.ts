@@ -29,9 +29,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SESSION_HEARTBEAT_MS } from "../src/config.js";
-import { startRuntime } from "../src/runtime.js";
-import type { RequestStore } from "../src/store.js";
+import { SESSION_HEARTBEAT_MS } from "../../server/src/config.js";
+import { startRuntime } from "../../server/src/runtime.js";
+import type { RequestStore } from "../../server/src/store.js";
 import { AccessRegistry } from "./access.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
@@ -55,7 +55,7 @@ function headers(secret: string): Record<string, string> {
 }
 
 const fetchLocal: FetchLike = (url, init) => trustLocal(identity.ca)(url, init);
-vi.mock("../src/broker.js", () => ({
+vi.mock("../../server/src/broker.js", () => ({
   createBroker(queue: RequestStore) {
     store = queue;
     return Object.assign(new EventEmitter(), {

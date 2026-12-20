@@ -1,6 +1,6 @@
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { Socket } from "node:net";
-import { SERVER_IDENTITY } from "../src/version.js";
+import { SERVER_IDENTITY } from "../../server/src/version.js";
 import { postgresInput } from "./postgres-input.js";
 import { startAppService } from "./service.js";
 

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { MAX_WAIT_MS } from "../src/config.js";
-import { connectionScopeKey, sanitizeConnection } from "../src/connection.js";
-import { type SchemaFilter, schemaPayload } from "../src/mcp.js";
-import { sanitizeSchema } from "../src/schema.js";
-import { queueTransaction, type StoreContext } from "../src/store/db.js";
+import { MAX_WAIT_MS } from "../../server/src/config.js";
+import { connectionScopeKey, sanitizeConnection } from "../../server/src/connection.js";
+import { type SchemaFilter, schemaPayload } from "../../server/src/mcp.js";
+import { sanitizeSchema } from "../../server/src/schema.js";
+import { queueTransaction, type StoreContext } from "../../server/src/store/db.js";
 import { bindTarget, expireMetadata } from "./queue.js";
 
 export const collected = z

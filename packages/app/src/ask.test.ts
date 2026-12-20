@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { Proposal } from "../../server/app-only/marks";
+import type { Proposal } from "../../service/src/marks";
 import { firstConnection, missing, permissionPrompt, switchSchemaAccess } from "./ask";
 import { batch, quoted } from "./permissions";
 import type { Directory, Profile } from "./profile";

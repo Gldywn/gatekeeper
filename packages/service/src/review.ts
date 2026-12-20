@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { LEASE_MS } from "../src/config.js";
-import type { StoreContext } from "../src/store/db.js";
-import { markExecuting, requireLease, resolve, withdrawExecution } from "../src/store/requests.js";
+import { LEASE_MS } from "../../server/src/config.js";
+import type { StoreContext } from "../../server/src/store/db.js";
+import {
+  markExecuting,
+  requireLease,
+  resolve,
+  withdrawExecution,
+} from "../../server/src/store/requests.js";
 import type { ModelReviews } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines } from "./postgres-input.js";

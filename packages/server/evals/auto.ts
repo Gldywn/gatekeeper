@@ -626,7 +626,7 @@ async function main() {
     return;
   }
   const corpus = corpusSchema.parse(
-    await load(values.corpus ?? "packages/server/evals/auto-cases.json"),
+    await load(values.corpus ?? "packages/service/evals/auto-cases.json"),
   );
   const questions = questionSchema.parse(
     values.questions ? await load(values.questions) : evaluationQuestions,

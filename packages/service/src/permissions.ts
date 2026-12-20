@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { toUSVString } from "node:util";
 import { z } from "zod";
-import { queueTransaction, type StoreContext } from "../src/store/db.js";
+import { queueTransaction, type StoreContext } from "../../server/src/store/db.js";
 import {
   type Change,
   type Column,

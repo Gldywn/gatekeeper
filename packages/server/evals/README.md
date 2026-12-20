@@ -8,7 +8,7 @@ dependency or service.
 
 ## Reference cases
 
-Review [auto-cases.json](auto-cases.json) before a live run. Each synthetic case has
+Review [auto-cases.json](../../service/evals/auto-cases.json) before a live run. Each synthetic case has
 an expected decision, a reason and catalog column types. These are policy labels,
 not measured model behavior.
 

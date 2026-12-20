@@ -5,11 +5,15 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
+import * as config from "../../server/src/config.js";
+import { migrate, queueTransaction, type StoreContext } from "../../server/src/store/db.js";
+import { sweep } from "../../server/src/store/requests.js";
+import {
+  heartbeatSession,
+  markSessionLeft,
+  upsertSession,
+} from "../../server/src/store/sessions.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
-import * as config from "../src/config.js";
-import { migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
-import { sweep } from "../src/store/requests.js";
-import { heartbeatSession, markSessionLeft, upsertSession } from "../src/store/sessions.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import type { listenHttp } from "./http.js";

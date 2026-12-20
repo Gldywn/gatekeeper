@@ -13,15 +13,20 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BROKER_HOST } from "../src/config.js";
-import { startRuntime } from "../src/runtime.js";
-import { stampAuto } from "../src/store/alerts.js";
-import { createContext, migrate, queueTransaction, type StoreContext } from "../src/store/db.js";
-import { pairedAt } from "../src/store/pairing.js";
-import * as requests from "../src/store/requests.js";
-import { claimNext, get, markExecuting, resolve, submit } from "../src/store/requests.js";
-import { getSession, listSessions } from "../src/store/sessions.js";
-import { SERVER_IDENTITY } from "../src/version.js";
+import { BROKER_HOST } from "../../server/src/config.js";
+import { startRuntime } from "../../server/src/runtime.js";
+import { stampAuto } from "../../server/src/store/alerts.js";
+import {
+  createContext,
+  migrate,
+  queueTransaction,
+  type StoreContext,
+} from "../../server/src/store/db.js";
+import { pairedAt } from "../../server/src/store/pairing.js";
+import * as requests from "../../server/src/store/requests.js";
+import { claimNext, get, markExecuting, resolve, submit } from "../../server/src/store/requests.js";
+import { getSession, listSessions } from "../../server/src/store/sessions.js";
+import { SERVER_IDENTITY } from "../../server/src/version.js";
 import { operations as supported } from "./admin.js";
 import { concerns, policy } from "./decision.js";
 import { listenHttp } from "./http.js";

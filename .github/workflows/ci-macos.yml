@@ -15,13 +15,13 @@ on:
       - packages/sql/**
       - packages/ui/**
       - packages/plugin/public/THIRD-PARTY-NOTICES.txt
-      # Tauri reads icons from outside the app and bundles the app-only service.
+      # Tauri reads icons from outside the app and bundles the service.
       - landing/public/apple-touch-icon-256.png
       - packages/server/notifier/Gatekeeper.icns
       - packages/server/package.json
       - packages/server/tsconfig.json
       - packages/server/src/**
-      - packages/server/app-only/**
+      - packages/service/**
       - packages/executor/package.json
       - packages/executor/tsconfig.json
       - packages/executor/src/contract.ts
@@ -31,7 +31,7 @@ on:
       - "!packages/**/*.test.ts"
       - packages/executor/src/native*.ts
       - packages/server/test/beekeeper.test.ts
-      - packages/server/app-only/transports.test.ts
+      - packages/service/src/transports.test.ts
   push:
     branches: [main]
 
@@ -99,4 +99,4 @@ jobs:
           GATEKEEPER_TEST_PLUGIN_1_2: "1"
       - run: |
           xcode-select -p
-          pnpm --filter @gldywn/gatekeeper-mcp-server test app-only/transports.test.ts
+          pnpm --filter @gatekeeper/service test src/transports.test.ts

@@ -7,8 +7,8 @@ know on top of it.
 ## What this is
 
 Gatekeeper lets an AI agent propose SQL that a human approves and runs.
-`packages/app` is the Mac app, the product, not published yet. Its service transports and
-tests live in `packages/server/app-only`.
+`packages/app` is the Mac app, the product, not published yet. Its service, transports and
+evaluations live in `packages/service`.
 `packages/server/src` is the MCP server and loopback broker of the deprecated plugin route.
 The app's service reuses its store, MCP and policy code.
 `packages/sql` holds the SQL analysis (parsing, risk classification, load and output checks)

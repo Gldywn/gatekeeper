@@ -80,7 +80,7 @@ the native host reads the catalog. Review annotations use a fixed query
 with relation names bound separately. The service rechecks the grant
 and Schema access before returning structure. A destination change resets
 the settings and revokes existing grants.
-See [service control](../packages/server/app-only/SERVICE.md).
+See [service control](../packages/service/SERVICE.md).
 The app-only service stores permission settings under the profile and
 destination revision. Agent proposals reference an existing grant generation.
 The host supplies the agent label and rechecks the catalog outside its
@@ -126,7 +126,7 @@ never checks.
 ## Shared service transports (standalone app only)
 
 The shared MCP service, its HTTPS listener, native relay and per-client registrations
-are for the standalone app only. They live in `packages/server/app-only/` and
+are for the standalone app only. They live in `packages/service/src/` and
 stay out of the npm package. Only the test harness enables HTTPS.
 The signed app must provision credentials and the service identity through a trusted channel.
 

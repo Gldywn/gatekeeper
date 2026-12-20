@@ -194,7 +194,7 @@ a reference is unresolved, a mark applies or the read names a view,
 withdraw the attempt and show the hold for human review. The service rechecks the settings revision
 at dispatch. Use `drop` with
 lease IDs to release individual checks. Changing model settings requires
-`clear`, which also disarms every connection. See the [read guarantees](../../../docs/APP-READS.md).
+`clear`, which also disarms every connection. See the [read guarantees](../../docs/APP-READS.md).
 
 The service checks the original SQL, live grant and approval inside the
 reservation transaction. Automatic approval also requires an active delegation

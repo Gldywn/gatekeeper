@@ -12,7 +12,8 @@ if (process.versions.node !== node || process.arch !== "arm64")
 const server = resolve("../../server");
 const sql = createRequire(resolve("../../sql/package.json"));
 const ui = createRequire(resolve("../../ui/package.json"));
-const require = createRequire(resolve(server, "package.json"));
+const service = resolve("../../service");
+const require = createRequire(resolve(service, "package.json"));
 const version = process.env.CARGO_PKG_VERSION;
 if (!version) throw Error("Missing Cargo version");
 const native = "target/native";
@@ -74,7 +75,7 @@ async function bundle(proof) {
       },
     ],
     build: {
-      ssr: proof ? resolve("proof-service.mjs") : resolve(server, "app-only/child.ts"),
+      ssr: proof ? resolve("proof-service.mjs") : resolve(service, "src/child.ts"),
       target: "node26",
       commonjsOptions: { include: [/node_modules/, /sqlite\.cjs$/] },
       outDir: out,
