@@ -31,7 +31,11 @@ or its contents. The service checks ownership and mode bits only.
 SQLite connection. `socketDir/relay.sock` accepts authenticated relay streams.
 `PRAGMA user_version` counts the schema steps applied to the file. Startup
 applies the missing steps in one transaction. It refuses a file from an unknown
-version, including one created before versions, and leaves it unchanged.
+version, including one created before versions. It reads the version from the
+file header before SQLite opens the file, so the refused file and its folder stay
+unchanged. The exception is a file a crash left with a journal or WAL frames whose
+newer state is the unsupported one: SQLite recovers it before the refusal, and
+keeps its data.
 Startup waits for migration, the first sweep and the private listener. A busy
 store or socket fails startup immediately. Wait for the previous child to exit
 before relaunching. Control EOF alone does not mean shutdown has finished.

@@ -2056,6 +2056,35 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     );
   });
 
+  it("refuses a file from before versions or from a newer app, leaving its bytes and folder as they were", async () => {
+    const before = "CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)";
+    const newer = "CREATE TABLE requests (id TEXT PRIMARY KEY); PRAGMA user_version = 99";
+    for (const [journal, setup, version] of [
+      ["delete", before, 0],
+      ["wal", before, 0],
+      ["delete", newer, 99],
+      ["wal", newer, 99],
+    ] as const) {
+      const dir = root();
+      const path = join(dir, "app.sqlite");
+      const db = new Database(path);
+      try {
+        db.pragma(`journal_mode = ${journal}`);
+        db.exec(setup);
+      } finally {
+        db.close();
+      }
+      fs.chmodSync(path, 0o600);
+      const bytes = fs.readFileSync(path);
+      expect(fs.readdirSync(dir)).toEqual(["app.sqlite"]);
+      await expect(startAppService(options(dir))).rejects.toThrow(
+        `Unsupported queue schema version ${version}.`,
+      );
+      expect(fs.readdirSync(dir)).toEqual(["app.sqlite"]);
+      expect(fs.readFileSync(path).equals(bytes)).toBe(true);
+    }
+  });
+
   it("rolls back the reservation, audit and decision signal together", async () => {
     const { ctx, client, grants } = await labeled();
     ctx.db.exec(

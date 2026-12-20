@@ -265,8 +265,10 @@ The service is the only process that opens its queue, `app.sqlite`, under an exc
 Its schema is one ordered list of migrations in `packages/service/src/store/db.ts`, and
 `PRAGMA user_version` records how many have run. A schema change adds a step. A step a release
 has shipped is never edited, since every store that release opened has already run it.
-A file from an unknown version, newer or from before versions, is refused at startup and left
-unchanged. Each request records its destination (profile ID and revision) in typed columns and
+A file from an unknown version, newer or from before versions, is refused at startup. The version
+comes from the file header, read before SQLite opens the file, so the file stays unchanged
+apart from SQLite's own recovery after a crash.
+Each request records its destination (profile ID and revision) in typed columns and
 whether a grant released it. A claim, the history and an archive read only released requests of
 their own destination.
 

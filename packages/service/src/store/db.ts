@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { closeSync, openSync, readSync } from "node:fs";
 import Database from "better-sqlite3";
 import type { StoreOptions } from "./types.js";
 
@@ -214,17 +215,43 @@ const MIGRATIONS = [
   );`,
 ];
 
+export class UnsupportedSchema extends Error {
+  constructor(version: number) {
+    super(`Unsupported queue schema version ${version}.`);
+    this.name = "UnsupportedSchema";
+  }
+}
+
 // A file these steps did not write is refused, never adapted or replaced: one from before
-// schema versions has tables at version 0, and a newer app may have changed what a column means.
+// schema versions has a schema at version 0, and a newer app may have changed a column's meaning.
+function refuseUnknown(version: number, hasSchema: boolean) {
+  if (version > MIGRATIONS.length || (version === 0 && hasSchema))
+    throw new UnsupportedSchema(version);
+}
+
+// Runs before SQLite opens the file for writing, which can already change it: converting the
+// journal mode, rolling back a journal or checkpointing a WAL on close. It reads the main file
+// only, so the locked check in migrate stays the authority.
+export function checkStoreFile(path: string): void {
+  const header = Buffer.alloc(105);
+  const fd = openSync(path, "r");
+  let length: number;
+  try {
+    length = readSync(fd, header, 0, header.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+  // A new file is empty, and SQLite itself refuses a file that is not a database.
+  if (length < header.length || header.toString("latin1", 0, 16) !== "SQLite format 3\0") return;
+  // Page 1 holds sqlite_master: an empty one is a leaf page without cells.
+  refuseUnknown(header.readUInt32BE(60), header[100] !== 0x0d || header.readUInt16BE(103) > 0);
+}
+
 // One transaction, so a failing step leaves the file as it found it.
 export function migrate(db: Database.Database): void {
   db.transaction(() => {
     const version = db.pragma("user_version", { simple: true }) as number;
-    if (
-      version > MIGRATIONS.length ||
-      (version === 0 && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table'").get())
-    )
-      throw new Error(`Unsupported queue schema version ${version}.`);
+    refuseUnknown(version, !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table'").get());
     for (let step = version; step < MIGRATIONS.length; step++) {
       db.exec(MIGRATIONS[step]);
       db.pragma(`user_version = ${step + 1}`);
