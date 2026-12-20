@@ -7,6 +7,8 @@ dist/
 .gatekeeper/
 .dev-skills
 packages/server/notifier.noindex/
+# Its launcher is gone too. Copy .mcp.json.example to set up your own client.
+/.mcp.json
 .env
 .env.*
 *.log
