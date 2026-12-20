@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { analyzePg } from "../../sql/src/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
@@ -7,62 +7,26 @@ import { handOffAlerts, remindAlerts } from "./store/alerts.js";
 import { logAudit } from "./store/audit.js";
 import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { claimNext, submit } from "./store/requests.js";
-import { type GatekeeperRequest, StoreError } from "./store/types.js";
+import { type Destination, type GatekeeperRequest, StoreError } from "./store/types.js";
 
-type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };
 
-export function migrateTargets({ db }: StoreContext) {
-  // Attribution must survive both session EOF and deletion of the registration.
-  db.exec(`CREATE TABLE IF NOT EXISTS request_targets (
-    request_id TEXT PRIMARY KEY REFERENCES requests(id),
-    registration_id TEXT NOT NULL,
-    target TEXT NOT NULL,
-    profile_id TEXT,
-    destination_revision TEXT,
-    CHECK ((profile_id IS NULL) = (destination_revision IS NULL))
-  );
-  CREATE INDEX IF NOT EXISTS idx_open_session ON requests(session_id, id)
-    WHERE state IN ${OPEN_STATES};
-  CREATE INDEX IF NOT EXISTS idx_session_decisions ON requests(session_id, decided_at)
-    WHERE decided_at IS NOT NULL`);
-
-  // Earlier fixtures have attribution but no installation or grant. Never adopt them.
-  for (const column of ["installation_id", "generation"]) {
-    if (
-      !db.prepare("SELECT 1 FROM pragma_table_info('request_targets') WHERE name = ?").get(column)
-    )
-      db.exec(`ALTER TABLE request_targets ADD COLUMN ${column} TEXT`);
-  }
-  db.exec(`CREATE TABLE IF NOT EXISTS grants (
-    installation_id TEXT NOT NULL, registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
-    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL,
-    generation TEXT PRIMARY KEY, allowed INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(installation_id, registration_id, profile_id, destination_revision)
-  );
-  CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
-  CREATE TABLE IF NOT EXISTS permissions (
-    scope TEXT PRIMARY KEY, revision TEXT NOT NULL, marks TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS permission_proposals (
-    id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
-    reason TEXT NOT NULL, changes TEXT NOT NULL, fingerprint TEXT
-  );
-  CREATE TABLE IF NOT EXISTS recommendations (
-    id TEXT PRIMARY KEY, scope TEXT NOT NULL, schema_name TEXT NOT NULL,
-    table_name TEXT NOT NULL, column_name TEXT NOT NULL, property TEXT NOT NULL,
-    tally INTEGER NOT NULL, UNIQUE(scope,schema_name,table_name,column_name,property)
-  );
-  CREATE TEMP TABLE dismissed AS SELECT * FROM recommendations WHERE 0;
+// Per-connection state that a restart drops: the directory, delegations and metadata waits.
+export function createTemporaryTables({ db }: StoreContext) {
+  db.exec(`CREATE TEMP TABLE dismissed AS SELECT * FROM recommendations WHERE 0;
   CREATE TEMP TRIGGER invalidate_dismissal AFTER INSERT ON recommendations BEGIN
-    DELETE FROM dismissed WHERE scope=NEW.scope AND schema_name=NEW.schema_name
+    DELETE FROM dismissed WHERE profile_id=NEW.profile_id
+      AND destination_revision=NEW.destination_revision AND schema_name=NEW.schema_name
       AND table_name=NEW.table_name AND column_name=NEW.column_name AND property=NEW.property;
   END;
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
-    name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
+    name TEXT NOT NULL, schema_access INTEGER NOT NULL
   );
-  CREATE TEMP TABLE auto_modes (scope TEXT PRIMARY KEY, activation TEXT NOT NULL, revision TEXT NOT NULL);
+  CREATE TEMP TABLE auto_modes (
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, activation TEXT NOT NULL,
+    revision TEXT NOT NULL, PRIMARY KEY(profile_id, destination_revision)
+  );
   CREATE TEMP TABLE session_targets (
     session_id TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(session_id,generation)
   );
@@ -74,7 +38,7 @@ export function migrateTargets({ db }: StoreContext) {
   CREATE INDEX temp.metadata_grant ON metadata(generation);
   CREATE TEMP TABLE metadata_timeouts (generation TEXT PRIMARY KEY, expires INTEGER NOT NULL);
   CREATE TEMP VIEW current_grants AS
-    SELECT g.*, p.scope,p.name,p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
+    SELECT g.*, p.name, p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
     JOIN profiles p USING (installation_id, profile_id, destination_revision);
   CREATE TEMP VIEW current_metadata AS
     SELECT m.*,g.allowed,g.profile_id,g.destination_revision,g.schema_access,g.registration_id
@@ -83,14 +47,9 @@ export function migrateTargets({ db }: StoreContext) {
     SELECT t.request_id, g.* FROM request_targets t
     JOIN current_grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
     JOIN requests r ON r.id = t.request_id
-    WHERE (g.allowed AND r.connection = g.scope)
-       OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
-  if (
-    !db
-      .prepare("SELECT 1 FROM pragma_table_info('permission_proposals') WHERE name='fingerprint'")
-      .get()
-  )
-    db.exec("ALTER TABLE permission_proposals ADD COLUMN fingerprint TEXT");
+    WHERE r.profile_id = g.profile_id AND r.destination_revision = g.destination_revision
+      AND ((g.allowed AND r.released = 1)
+        OR (NOT g.allowed AND r.released = 0 AND r.state = 'pending'));`);
 }
 
 const unavailable = { reason: "Database unavailable." };
@@ -135,7 +94,6 @@ function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirem
 
 // Always in the transaction removing authority. Executing work may still settle for history.
 export function invalidate(ctx: StoreContext, cause: Retirement) {
-  ctx.db.exec("DELETE FROM db_schema");
   ctx.db.exec(
     "DELETE FROM metadata_timeouts WHERE generation NOT IN (SELECT generation FROM current_grants)",
   );
@@ -151,20 +109,13 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
   // Preserve elapsed waits under the previous name before replacing the directory.
   expireMetadata(ctx);
   ctx.db.exec("DELETE FROM profiles");
-  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?)");
+  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?)");
   for (const p of profiles)
-    add.run(
-      installationId,
-      p.profileId,
-      p.destinationRevision,
-      p.name,
-      profileScope(p),
-      Number(!!p.schemaAccess),
-    );
+    add.run(installationId, p.profileId, p.destinationRevision, p.name, Number(!!p.schemaAccess));
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
-  ctx.db.exec("DELETE FROM auto_modes WHERE scope NOT IN (SELECT scope FROM profiles)");
-  for (const table of ["permissions", "recommendations", "dismissed"])
-    ctx.db.exec(`DELETE FROM ${table} WHERE scope NOT IN (SELECT scope FROM profiles)`);
+  for (const table of ["auto_modes", "permissions", "recommendations", "dismissed"])
+    ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM profiles p
+      WHERE p.profile_id = ${table}.profile_id AND p.destination_revision = ${table}.destination_revision)`);
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
     (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
   invalidate(ctx, "reconcile");
@@ -234,11 +185,10 @@ export function decide(
     return {};
   }
   const released = ctx.db
-    .prepare(`UPDATE requests SET alert_stage = 0, connection =
-    (SELECT scope FROM current_grants WHERE generation = ?)
+    .prepare(`UPDATE requests SET alert_stage = 0, released = 1
     WHERE state = 'pending' AND expires_at > ? AND id IN
       (SELECT request_id FROM current_targets WHERE generation = ? AND NOT allowed)`)
-    .run(generation, ctx.now(), generation);
+    .run(ctx.now(), generation);
   if (
     !released.changes &&
     !ctx.db
@@ -296,16 +246,22 @@ export function opening(
   target: Destination & { after?: string },
   end?: "failed" | "cancelled",
 ) {
-  const scope = profileScope(target);
   const now = ctx.now();
   const pending = ctx.db
     .prepare(`SELECT r.id,r.state,r.intent,r.created_at AS createdAt,r.expires_at AS expiresAt,
     t.registration_id AS registrationId, r.session_id AS sessionId,s.session_label AS sessionLabel
     FROM requests r JOIN current_targets t ON t.request_id=r.id
     LEFT JOIN sessions s ON s.session_id=r.session_id
-    WHERE t.scope=? AND t.allowed AND r.state IN ('pending','leased') AND r.expires_at>?
+    WHERE t.profile_id=? AND t.destination_revision=? AND t.allowed
+    AND r.state IN ('pending','leased') AND r.expires_at>?
     AND r.id>? ORDER BY r.id LIMIT ?`)
-    .all(scope, now, end ? "" : (target.after ?? ""), end ? -1 : 33) as Unsent[];
+    .all(
+      target.profileId,
+      target.destinationRevision,
+      now,
+      end ? "" : (target.after ?? ""),
+      end ? -1 : 33,
+    ) as Unsent[];
   const metadata =
     ctx.db.prepare(`SELECT id FROM current_metadata WHERE profile_id=? AND destination_revision=?
     AND allowed AND expires>? AND answer IS NULL AND (filter IS NULL OR schema_access)`);
@@ -333,13 +289,14 @@ export function claim(
   target: Destination & { opened?: boolean; model?: unknown },
   models?: ModelReviews,
 ) {
-  const scope = profileScope(target);
-  const request = claimNext(ctx, child, LEASE_MS, scope);
+  const request = claimNext(ctx, child, LEASE_MS, target);
   if (!request) return null;
   const binding = ctx.db
     .prepare(`SELECT generation, registration_id AS registrationId FROM current_targets
-    WHERE request_id = ? AND scope = ? AND allowed`)
-    .get(request.id, scope) as { generation: string; registrationId: string } | undefined;
+    WHERE request_id = ? AND profile_id = ? AND destination_revision = ? AND allowed`)
+    .get(request.id, target.profileId, target.destinationRevision) as
+    | { generation: string; registrationId: string }
+    | undefined;
   if (!binding || request.expiresAt <= ctx.now()) throw new Error();
   // Only the first lease can use the delegation in effect at submission.
   // A reclaimed proposal must not trigger another evaluation or approval.
@@ -347,8 +304,11 @@ export function claim(
   const activation = saved?.activation;
   const automatic = activation
     ? (ctx.db
-        .prepare("SELECT activation,revision FROM auto_modes WHERE scope=? AND activation=?")
-        .get(scope, activation) as { activation: string; revision: string } | undefined)
+        .prepare(`SELECT activation,revision FROM auto_modes
+          WHERE profile_id=? AND destination_revision=? AND activation=?`)
+        .get(target.profileId, target.destinationRevision, activation) as
+        | { activation: string; revision: string }
+        | undefined)
     : undefined;
   // An existing route can claim a later request without a waiting preview.
   if (target.opened) markOpening(ctx, [request]);
@@ -435,16 +395,6 @@ export function pollSession(ctx: StoreContext, sessionId: string) {
   };
 }
 
-export function profileScope({ profileId, destinationRevision }: Destination) {
-  return createHash("sha256")
-    .update(JSON.stringify([profileId, destinationRevision]))
-    .digest("hex");
-}
-
-function waiting(scope: string | null) {
-  return `waiting:${scope ?? ""}`;
-}
-
 function checkReplay(
   ctx: StoreContext,
   request: GatekeeperRequest,
@@ -455,11 +405,13 @@ function checkReplay(
   const binding = ctx.db
     .prepare(`SELECT profile_id AS profileId, destination_revision AS destinationRevision
     FROM request_targets WHERE request_id = ? AND registration_id = ? AND target = ?`)
-    .get(request.id, registrationId, target) as Destination | undefined;
-  const scope = binding?.profileId ? profileScope(binding) : null;
+    .get(request.id, registrationId, target) as
+    | { profileId: string | null; destinationRevision: string | null }
+    | undefined;
   if (
     !binding ||
-    (request.connection !== waiting(scope) && !(scope && request.connection === scope))
+    binding.profileId !== request.profileId ||
+    binding.destinationRevision !== request.destinationRevision
   )
     throw new StoreError("IDEMPOTENCY_MISMATCH", "Target mismatch.");
 }
@@ -474,7 +426,6 @@ export function bindTarget(
     installation_id: string;
     profile_id: string;
     destination_revision: string;
-    scope: string;
   }[];
   if (matches.length !== 1) return null;
   const match = matches[0];
@@ -508,10 +459,21 @@ export function submitTargeted(
     }
     const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
     const generation = match?.generation ?? null;
-    const scope = match?.allowed ? match.scope : waiting(match?.scope ?? null);
+    const destination = {
+      profileId: match?.profile_id ?? null,
+      destinationRevision: match?.destination_revision ?? null,
+      released: !!match?.allowed,
+    };
     const stamped = ctx.db
-      .prepare("UPDATE requests SET connection = ?, alert_stage = ? WHERE id = ?")
-      .run(scope, match?.allowed ? 0 : 2, request.id);
+      .prepare(`UPDATE requests SET profile_id = ?, destination_revision = ?, released = ?,
+        alert_stage = ? WHERE id = ?`)
+      .run(
+        destination.profileId,
+        destination.destinationRevision,
+        Number(destination.released),
+        destination.released ? 0 : 2,
+        request.id,
+      );
     const bound = ctx.db
       .prepare(`INSERT INTO request_targets
       (request_id, registration_id, target, profile_id, destination_revision, installation_id, generation)
@@ -520,8 +482,8 @@ export function submitTargeted(
         request.id,
         registrationId,
         input.target,
-        match?.profile_id ?? null,
-        match?.destination_revision ?? null,
+        destination.profileId,
+        destination.destinationRevision,
         match?.installation_id ?? null,
         generation,
       );
@@ -529,11 +491,12 @@ export function submitTargeted(
     if (match)
       ctx.db
         .prepare(`UPDATE requests SET policy_json=json_set(COALESCE(policy_json,'{}'),'$.activation',activation)
-      FROM auto_modes WHERE auto_modes.scope=? AND requests.id=?`)
-        .run(match.scope, request.id);
+      FROM auto_modes WHERE auto_modes.profile_id=? AND auto_modes.destination_revision=?
+      AND requests.id=?`)
+        .run(match.profile_id, match.destination_revision, request.id);
     if (!match) reject(ctx, request.id, "pending", "unmatched");
     // Every new submission returns the reservation, even when already declined.
-    return { request: { ...request, connection: scope }, created };
+    return { request: { ...request, ...destination }, created };
   });
 }
 
@@ -544,7 +507,8 @@ export function attention(ctx: StoreContext, models: ModelReviews, ready: Set<st
     .prepare(`SELECT r.id, r.alert_stage, r.lease_id, m.activation,
       r.created_at + r.expires_at <= 2 * @now AS halfway
     FROM requests r JOIN current_targets t ON t.request_id=r.id
-    LEFT JOIN auto_modes m ON m.scope=t.scope AND m.activation=json_extract(r.policy_json, '$.activation')
+    LEFT JOIN auto_modes m ON m.profile_id=t.profile_id AND m.destination_revision=t.destination_revision
+      AND m.activation=json_extract(r.policy_json, '$.activation')
     WHERE t.allowed AND r.state IN ('pending','leased') AND r.expires_at>@now`)
     .iterate({ now: ctx.now() }) as Iterable<{
     id: string;

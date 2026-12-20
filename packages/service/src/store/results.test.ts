@@ -3,9 +3,11 @@ import { toTicket } from "../ticket.js";
 import { listActivity, readArchive } from "./audit.js";
 import { createContext, migrate, type StoreContext } from "./db.js";
 import { claimNext, get, resolve, submit, sweep } from "./requests.js";
+import type { Destination } from "./types.js";
 
 // Opaque to the server: any bytes of an accepted size stand in for the plugin's envelope.
 const SEALED = Buffer.alloc(64, 7);
+const HOME: Destination = { profileId: "home", destinationRevision: "1" };
 
 let ctx: StoreContext;
 let clock: number;
@@ -21,8 +23,13 @@ afterEach(() => {
 });
 
 function claim(): { id: string; leaseId: string } {
-  submit(ctx, { sessionId: "s1", sql: "SELECT 1" });
-  const claimed = claimNext(ctx, "p", 30_000)!;
+  const { request } = submit(ctx, { sessionId: "s1", sql: "SELECT 1" });
+  ctx.db
+    .prepare(
+      "UPDATE requests SET profile_id = ?, destination_revision = ?, released = 1 WHERE id = ?",
+    )
+    .run(HOME.profileId, HOME.destinationRevision, request.id);
+  const claimed = claimNext(ctx, "p", 30_000, HOME)!;
   return { id: claimed.id, leaseId: claimed.leaseId! };
 }
 
@@ -46,8 +53,8 @@ describe("kept results", () => {
       purged: true,
       rows: [],
     });
-    expect(readArchive(ctx, id, null)).toEqual(SEALED);
-    expect(listActivity(ctx, null)[0]).toMatchObject({ id, kept: true });
+    expect(readArchive(ctx, id, HOME)).toEqual(SEALED);
+    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, kept: true });
   });
 
   it("keeps an approved result's counts beside it and lists them from there", () => {
@@ -62,7 +69,7 @@ describe("kept results", () => {
     ctx.db
       .prepare("UPDATE requests SET row_count = 5, affected_rows = 2, result_json = ? WHERE id = ?")
       .run(JSON.stringify({ rows: [{ ok: 1 }], fields: [], rowCount: 9 }), id);
-    expect(listActivity(ctx, null)[0]).toMatchObject({ id, rowCount: 5, affectedRows: 2 });
+    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, rowCount: 5, affectedRows: 2 });
   });
 
   it("runs no JSON function over a result whose counts are in their columns", () => {
@@ -73,41 +80,18 @@ describe("kept results", () => {
       return 1;
     });
     const id = approve(SEALED);
-    listActivity(ctx, null);
+    listActivity(ctx, HOME);
     expect(parsed).toEqual([]);
     // A decision from before the columns still has its counts read through result_json.
     ctx.db.prepare("UPDATE requests SET row_count = NULL WHERE id = ?").run(id);
-    expect(listActivity(ctx, null)[0].rowCount).toBe(1);
+    expect(listActivity(ctx, HOME)[0].rowCount).toBe(1);
     expect(parsed.length).toBeGreaterThan(0);
-  });
-
-  it("adds the count columns to a store created before them", () => {
-    const old = createContext();
-    try {
-      old.db.exec(`CREATE TABLE requests (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
-        session_id TEXT NOT NULL, sql TEXT NOT NULL, intent TEXT, idempotency_key TEXT,
-        state TEXT NOT NULL, lease_id TEXT, lease_expires_at INTEGER, plugin_id TEXT,
-        decided_at INTEGER, result_json TEXT, policy_json TEXT, expires_at INTEGER NOT NULL,
-        connection TEXT)`);
-      old.db
-        .prepare(`INSERT INTO requests (id, created_at, session_id, sql, state, decided_at, result_json, expires_at)
-          VALUES ('old', 1, 's1', 'SELECT 1', 'approved', 2, '{"purged":true,"rowCount":3}', 3)`)
-        .run();
-      migrate(old.db);
-      const columns = (
-        old.db.prepare("PRAGMA table_info(requests)").all() as { name: string }[]
-      ).map((c) => c.name);
-      expect(columns).toEqual(expect.arrayContaining(["row_count", "affected_rows"]));
-      expect(listActivity(old, null)[0]).toMatchObject({ id: "old", rowCount: 3, kept: false });
-    } finally {
-      old.db.close();
-    }
   });
 
   it("says nothing is kept for a result sent without its sealed rows", () => {
     const id = approve();
-    expect(readArchive(ctx, id, null)).toBeNull();
-    expect(listActivity(ctx, null)[0]).toMatchObject({ id, kept: false });
+    expect(readArchive(ctx, id, HOME)).toBeNull();
+    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, kept: false });
   });
 
   it("records neither the decision nor the rows when the rows cannot be written", () => {
@@ -123,14 +107,15 @@ describe("kept results", () => {
     });
   });
 
-  it("serves the rows to the request's own connection and to unscoped requests only", () => {
+  it("serves the rows to the request's own released destination only", () => {
     const scoped = approve(SEALED);
-    const legacy = approve(SEALED);
-    ctx.db.prepare("UPDATE requests SET connection = 'alpha' WHERE id = ?").run(scoped);
-    expect(readArchive(ctx, scoped, "alpha")).toEqual(SEALED);
-    expect(readArchive(ctx, scoped, "beta")).toBeNull();
-    expect(readArchive(ctx, scoped, null)).toBeNull();
-    expect(readArchive(ctx, legacy, "beta")).toEqual(SEALED);
+    const alpha = { profileId: "alpha", destinationRevision: "1" };
+    ctx.db.prepare("UPDATE requests SET profile_id = 'alpha' WHERE id = ?").run(scoped);
+    expect(readArchive(ctx, scoped, alpha)).toEqual(SEALED);
+    expect(readArchive(ctx, scoped, { ...alpha, profileId: "beta" })).toBeNull();
+    expect(readArchive(ctx, scoped, { ...alpha, destinationRevision: "2" })).toBeNull();
+    ctx.db.prepare("UPDATE requests SET released = 0 WHERE id = ?").run(scoped);
+    expect(readArchive(ctx, scoped, alpha)).toBeNull();
   });
 
   it("serves nothing for a request that did not complete", () => {
@@ -138,8 +123,8 @@ describe("kept results", () => {
     resolve(ctx, id, leaseId, { status: "rejected" });
     // Only a token holder writing the table directly could attach rows to a declined request.
     ctx.db.prepare("INSERT INTO results VALUES (?, ?, 1)").run(id, SEALED);
-    expect(readArchive(ctx, id, null)).toBeNull();
-    expect(listActivity(ctx, null)[0]).toMatchObject({ id, kept: false });
+    expect(readArchive(ctx, id, HOME)).toBeNull();
+    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, kept: false });
   });
 
   it("overwrites what the sweep frees", () => {
@@ -151,7 +136,7 @@ describe("who declined", () => {
   it.each(["human", "gate", "load"] as const)("records a %s decline and serves it back", (by) => {
     const { id, leaseId } = claim();
     resolve(ctx, id, leaseId, { status: "rejected", reason: "no", declinedBy: by });
-    expect(listActivity(ctx, null)[0]).toMatchObject({ id, reason: "no", declinedBy: by });
+    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, reason: "no", declinedBy: by });
   });
 
   it("reads an unknown stored author as not recorded", () => {
@@ -160,7 +145,7 @@ describe("who declined", () => {
     ctx.db
       .prepare(`UPDATE requests SET policy_json = '{"declinedBy":"someone"}' WHERE id = ?`)
       .run(id);
-    expect(listActivity(ctx, null)[0].declinedBy).toBeUndefined();
+    expect(listActivity(ctx, HOME)[0].declinedBy).toBeUndefined();
   });
 
   it("reads a malformed stored Auto mode hold as not recorded, and a bad diagnostic as none", () => {
@@ -171,9 +156,9 @@ describe("who declined", () => {
         .prepare("UPDATE requests SET policy_json = ? WHERE id = ?")
         .run(JSON.stringify({ autoHold }), id);
     store({ sent: "yes", reason: "Metadata unavailable" });
-    expect(listActivity(ctx, null)[0].autoHold).toBeUndefined();
+    expect(listActivity(ctx, HOME)[0].autoHold).toBeUndefined();
     store({ sent: true, reason: "Metadata unavailable", failure: { stage: "http", status: "x" } });
-    expect(listActivity(ctx, null)[0].autoHold).toEqual({
+    expect(listActivity(ctx, HOME)[0].autoHold).toEqual({
       sent: true,
       reason: "Metadata unavailable",
     });
@@ -187,7 +172,7 @@ describe("who declined", () => {
       declinedBy: "human",
       reasonTyped: true,
     });
-    const listed = (id: string) => listActivity(ctx, null).find((e) => e.id === id);
+    const listed = (id: string) => listActivity(ctx, HOME).find((e) => e.id === id);
     expect(listed(typed.id)).toMatchObject({ declinedBy: "human", reasonTyped: true });
     const hintsOnly = claim();
     resolve(ctx, hintsOnly.id, hintsOnly.leaseId, {

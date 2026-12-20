@@ -906,6 +906,39 @@ fn a_failed_install_can_be_tried_again() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn a_store_from_another_version_stays_unchanged_and_unavailable() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    // A database header at version 99 with an empty schema: the service reads no further.
+    let mut page = vec![0u8; 4096];
+    page[..16].copy_from_slice(b"SQLite format 3\0");
+    page[16..18].copy_from_slice(&4096u16.to_be_bytes());
+    page[18..20].copy_from_slice(&[1, 1]);
+    page[60..64].copy_from_slice(&99u32.to_be_bytes());
+    page[100] = 0x0d;
+    let store = root.join("app.sqlite");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&store)
+        .unwrap()
+        .write_all(&page)
+        .unwrap();
+    let mut host = start(&root);
+    assert_eq!(host.status()["state"], "unavailable");
+    assert_eq!(fs::read(&store).unwrap(), page);
+    for side in ["-wal", "-shm", "-journal"] {
+        assert!(!root.join(format!("app.sqlite{side}")).exists());
+    }
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn service_lifecycle() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

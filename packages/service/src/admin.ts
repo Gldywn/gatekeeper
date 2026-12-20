@@ -19,7 +19,6 @@ import {
   interruptOpenings,
   listGrants,
   opening,
-  profileScope,
   setProfiles,
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
@@ -247,6 +246,9 @@ export async function serveAdmin(
     }
     if (!host.ready()) return null;
     const { ctx, identity } = host;
+    const hasProfile = ctx.db.prepare(
+      "SELECT 1 FROM profiles WHERE profile_id=? AND destination_revision=?",
+    );
     switch (input.command) {
       case "permissions":
         return host.update(() => editPermissions(ctx, input.input));
@@ -276,14 +278,17 @@ export async function serveAdmin(
         return models.settings(input.input);
       case "autoMode":
         return host.update(() => {
-          const scope = profileScope(input);
-          if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+          const destination = [input.profileId, input.destinationRevision];
+          if (!hasProfile.get(...destination)) return null;
           models.disarm(input.profileId);
           if (input.activation)
             ctx.db
-              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?)")
-              .run(scope, input.activation, input.revision);
-          else ctx.db.prepare("DELETE FROM auto_modes WHERE scope=?").run(scope);
+              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?,?)")
+              .run(...destination, input.activation, input.revision);
+          else
+            ctx.db
+              .prepare("DELETE FROM auto_modes WHERE profile_id=? AND destination_revision=?")
+              .run(...destination);
           return {};
         });
       case "setProfiles":
@@ -299,7 +304,7 @@ export async function serveAdmin(
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
           if (!row) return null;
-          const reply = { ...row, ...rules(ctx, profileScope(input)) };
+          const reply = { ...row, ...rules(ctx, input) };
           // SQL, intent, relations and marks fit the host frame even when
           // escaped. The derived plan can repeat identifiers from the SQL.
           if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
@@ -320,27 +325,27 @@ export async function serveAdmin(
       case "collected":
         return host.update(() => complete(ctx, input));
       case "archive": {
-        const scope = profileScope(input);
         if (
           !ctx.db
-            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON p.scope=r.connection
-          JOIN results k ON k.request_id=r.id WHERE p.scope=? AND r.id=? AND length(k.payload)<=?`)
-            .get(scope, input.requestId, 9 * 1024 * 1024)
+            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
+          AND r.destination_revision=p.destination_revision JOIN results k ON k.request_id=r.id
+          WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
+            .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
         )
           return null;
-        return readArchive(ctx, input.requestId, scope)?.toString("base64") ?? null;
+        return readArchive(ctx, input.requestId, input)?.toString("base64") ?? null;
       }
       case "history": {
-        const scope = profileScope(input);
-        if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
-        const entries = listActivity(ctx, scope, 21, input.before);
+        if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+        const entries = listActivity(ctx, input, 21, input.before);
         let remaining = 1024 * 1024 - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated FROM requests WHERE id=? AND connection=?`)
-            .get(entry.id, scope) as
+            json_extract(policy_json,'$.truncated') AS truncated FROM requests
+            WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?`)
+            .get(entry.id, input.profileId, input.destinationRevision) as
             | { sentCount: number | null; truncated: number | null }
             | undefined;
           if (!meta) throw Error();

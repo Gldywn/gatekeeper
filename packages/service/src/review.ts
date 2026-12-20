@@ -5,7 +5,7 @@ import { LEASE_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines } from "./postgres-input.js";
-import { invalidate, profileScope } from "./queue.js";
+import { invalidate } from "./queue.js";
 import type { StoreContext } from "./store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "./store/requests.js";
 
@@ -112,7 +112,7 @@ export function maintainLeases(
   const renew = ctx.db.prepare(`UPDATE requests SET lease_expires_at =
     MAX(lease_expires_at, CASE WHEN state='executing'
     THEN @until ELSE MIN(expires_at,@until) END)
-    WHERE id=@requestId AND plugin_id=@child AND lease_id=@leaseId AND lease_expires_at>@now
+    WHERE id=@requestId AND lease_holder=@child AND lease_id=@leaseId AND lease_expires_at>@now
     AND attempt_id IS @attemptId AND state IN ('leased','executing')
     RETURNING lease_expires_at AS deadline`);
   return leases.map(
@@ -165,9 +165,11 @@ export function decideReview(
     .prepare(`SELECT 1 FROM current_targets WHERE request_id=? AND allowed`)
     .get(id);
   if (
-    row.pluginId !== child ||
+    row.leaseHolder !== child ||
     row.sql !== sql ||
-    row.connection !== profileScope(action) ||
+    !row.released ||
+    row.profileId !== profileId ||
+    row.destinationRevision !== destinationRevision ||
     !ctx.db
       .prepare(
         `SELECT 1 FROM request_targets WHERE request_id=? AND registration_id=? AND generation=? AND profile_id=? AND destination_revision=?`,
@@ -187,11 +189,12 @@ export function decideReview(
     const decision = models.automatic(leaseId, row.sql);
     if (
       !ctx.db
-        .prepare("SELECT 1 FROM auto_modes WHERE scope=? AND activation=? AND revision=?")
-        .get(row.connection, decision.activation, decision.revision)
+        .prepare(`SELECT 1 FROM auto_modes WHERE profile_id=? AND destination_revision=?
+          AND activation=? AND revision=?`)
+        .get(profileId, destinationRevision, decision.activation, decision.revision)
     )
       throw Error();
-    return { ...decision, permissionRevision: rules(ctx, row.connection!).revision };
+    return { ...decision, permissionRevision: rules(ctx, action).revision };
   };
   if (
     action.kind === "approve" ||
@@ -209,7 +212,7 @@ export function decideReview(
         declinedBy: action.source,
       });
       if (action.observation && action.reason === undefined)
-        learn(ctx, row.connection!, id, "reject", action.observation);
+        learn(ctx, action, id, "reject", action.observation);
       return {};
     }
     const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
@@ -239,7 +242,7 @@ export function decideReview(
       policy.approval?.source === "automatic" &&
       policy.approval.decision?.permissionRevision === action.observation.heldRevision
     )
-      learn(ctx, row.connection!, id, "approve", action.observation);
+      learn(ctx, action, id, "approve", action.observation);
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
         lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
@@ -247,7 +250,7 @@ export function decideReview(
     return {
       bound: { ...bound, attemptId, access: "read" },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
-      marks: action.kind === "auto" ? rules(ctx, row.connection!).marks : undefined,
+      marks: action.kind === "auto" ? rules(ctx, action).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }

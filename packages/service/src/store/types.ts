@@ -21,12 +21,10 @@ export class StoreError extends Error {
   }
 }
 
-// A host turned away by the host lease: its message is the wire's `error` as is.
-export class HostRefusal extends Error {
-  constructor(readonly code: "NOT_HOLDER" | "SNAPSHOT_REQUIRED") {
-    super(code === "NOT_HOLDER" ? "not the active host" : "connection snapshot required");
-    this.name = "HostRefusal";
-  }
+// A saved profile at one revision: what a grant, a claim and the history are bound to.
+export interface Destination {
+  profileId: string;
+  destinationRevision: string;
 }
 
 export interface GatekeeperRequest {
@@ -39,12 +37,14 @@ export interface GatekeeperRequest {
   state: RequestState;
   leaseId: string | null;
   leaseExpiresAt: number | null;
-  pluginId: string | null;
+  leaseHolder: string | null;
   decidedAt: number | null;
   result: unknown;
   policy: unknown;
   expiresAt: number;
-  connection: string | null;
+  profileId: string | null;
+  destinationRevision: string | null;
+  released: boolean;
   // The one reservation an executing request is under; null in every other state.
   attemptId: string | null;
 }
@@ -57,7 +57,7 @@ export interface AuditEntry {
   fromState: string | null;
   toState: string;
   sessionId: string | null;
-  pluginId: string | null;
+  leaseHolder: string | null;
   sqlDigest: string | null;
   detail: string | null;
 }
@@ -96,7 +96,6 @@ export interface SessionMeta {
   createdAt: number;
   lastSeen: number;
   lastActive: number;
-  connection: string | null;
   leftAt: number | null;
   sessionLabel: string | null;
 }

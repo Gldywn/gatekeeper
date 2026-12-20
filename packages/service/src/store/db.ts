@@ -1,11 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
+import { closeSync, openSync, readSync } from "node:fs";
 import Database from "better-sqlite3";
 import type { StoreOptions } from "./types.js";
 
 export const OPEN_STATES = "('pending','leased','executing')";
-// A newer writer may store an opaque scope. An id or lease alone must not
-// make that row available to readers that only understand text and NULL.
-export const LEGACY_SCOPE = "typeof(connection) IN ('text', 'null')";
 
 // The state every module function shares: the one database handle, the injectable
 // clock, and the resolved TTL/backpressure knobs. The facade builds it once and
@@ -74,156 +72,201 @@ export function queueTransaction<T>(ctx: StoreContext, fn: () => T): T {
   return result;
 }
 
-export function migrate(db: Database.Database): void {
-  db.exec(`
-      CREATE TABLE IF NOT EXISTS requests (
-        id TEXT PRIMARY KEY,
-        created_at INTEGER NOT NULL,
-        session_id TEXT NOT NULL,
-        sql TEXT NOT NULL,
-        intent TEXT,
-        idempotency_key TEXT,
-        state TEXT NOT NULL,
-        lease_id TEXT,
-        lease_expires_at INTEGER,
-        plugin_id TEXT,
-        decided_at INTEGER,
-        result_json TEXT,
-        policy_json TEXT,
-        expires_at INTEGER NOT NULL,
-        connection TEXT,
-        alert_stage INTEGER NOT NULL DEFAULT 1,
-        row_count INTEGER,
-        affected_rows INTEGER,
-        attempt_id TEXT
-      );
-      CREATE INDEX IF NOT EXISTS idx_requests_state ON requests(state, created_at);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_idem
-        ON requests(session_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+// The service's own schema, one step per version: PRAGMA user_version counts the steps applied.
+// Add a step for each change. Never edit one a release has shipped: its stores already ran it.
+const MIGRATIONS = [
+  `CREATE TABLE requests (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    sql TEXT NOT NULL,
+    intent TEXT,
+    idempotency_key TEXT,
+    state TEXT NOT NULL,
+    lease_id TEXT,
+    lease_expires_at INTEGER,
+    -- The reviewer holding the lease: one service child under one native owner lease.
+    lease_holder TEXT,
+    decided_at INTEGER,
+    result_json TEXT,
+    policy_json TEXT,
+    expires_at INTEGER NOT NULL,
+    -- The destination the request was proposed for, null when no profile matched its target.
+    -- request_targets keeps the same binding with its attribution, and a replay checks both.
+    profile_id TEXT,
+    destination_revision TEXT,
+    -- 1 once a grant released the request for review on that destination. Only a released
+    -- request can be claimed or appear in the destination's history.
+    released INTEGER NOT NULL DEFAULT 0,
+    -- 0: the alert waits for the host, 1: alerted, 2: reminded.
+    alert_stage INTEGER NOT NULL DEFAULT 1,
+    -- An approved result's counts beside it, so the history never parses its rows.
+    -- row_count is -1 when the host cut the rows and the total is unknown: never sum it.
+    row_count INTEGER,
+    affected_rows INTEGER,
+    attempt_id TEXT,
+    CHECK ((profile_id IS NULL) = (destination_revision IS NULL)),
+    CHECK (released = 0 OR (released = 1 AND profile_id IS NOT NULL))
+  );
+  CREATE INDEX idx_requests_state ON requests(state, created_at);
+  CREATE UNIQUE INDEX idx_requests_idem
+    ON requests(session_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+  CREATE INDEX idx_requests_session ON requests(session_id);
+  CREATE INDEX idx_open_session ON requests(session_id, id)
+    WHERE state IN ('pending','leased','executing');
+  CREATE INDEX idx_session_decisions ON requests(session_id, decided_at)
+    WHERE decided_at IS NOT NULL;
+  CREATE INDEX idx_requests_activity
+    ON requests(profile_id, destination_revision, decided_at DESC, id DESC)
+    WHERE decided_at IS NOT NULL AND released = 1;
+  -- Only results still holding rows, so each sweep skips the growing retained history.
+  CREATE INDEX idx_requests_result_purge
+    ON requests(state, decided_at) WHERE state = 'approved' AND decided_at IS NOT NULL
+      AND result_json GLOB '{"rows":*';
+  -- Request history is kept for good, whatever statement tries to delete it.
+  CREATE TRIGGER requests_keep BEFORE DELETE ON requests
+  BEGIN
+    SELECT RAISE(ABORT, 'Request history is kept.');
+  END;
 
-      CREATE TABLE IF NOT EXISTS audit (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        ts INTEGER NOT NULL,
-        request_id TEXT NOT NULL,
-        event TEXT NOT NULL,
-        from_state TEXT,
-        to_state TEXT NOT NULL,
-        session_id TEXT,
-        plugin_id TEXT,
-        sql_digest TEXT,
-        detail TEXT
-      );
-      CREATE INDEX IF NOT EXISTS idx_audit_request ON audit(request_id, id);
+  CREATE TABLE audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    from_state TEXT,
+    to_state TEXT NOT NULL,
+    session_id TEXT,
+    lease_holder TEXT,
+    sql_digest TEXT,
+    detail TEXT
+  );
+  CREATE INDEX idx_audit_request ON audit(request_id, id);
+  CREATE INDEX idx_audit_ts ON audit(ts);
 
-      CREATE TABLE IF NOT EXISTS connection (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        snapshot_json TEXT NOT NULL
-      );
+  CREATE TABLE alerts (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last_alert_at INTEGER NOT NULL DEFAULT 0,
+    last_remind_at INTEGER NOT NULL DEFAULT 0
+  );
 
-      CREATE TABLE IF NOT EXISTS db_schema (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        schema_json TEXT NOT NULL
-      );
+  CREATE TABLE sessions (
+    session_id TEXT PRIMARY KEY,
+    harness TEXT,
+    harness_version TEXT,
+    project TEXT,
+    created_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    last_active INTEGER,
+    left_at INTEGER,
+    session_label TEXT
+  );
+  CREATE INDEX idx_sessions_last_seen ON sessions(last_seen);
 
-      CREATE TABLE IF NOT EXISTS pairing (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        code TEXT,
-        expires_at INTEGER,
-        attempts INTEGER NOT NULL DEFAULT 0,
-        paired_at INTEGER,
-        budget REAL NOT NULL DEFAULT 0,
-        budget_at INTEGER NOT NULL DEFAULT 0,
-        seen_at INTEGER
-      );
+  -- The rows of an approved result, sealed by the native host with a key the service never
+  -- holds. Written with the decision, read only by the host, never by an MCP tool or the sweep.
+  CREATE TABLE results (
+    request_id TEXT PRIMARY KEY REFERENCES requests(id),
+    payload BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+  );
 
-      -- The one host allowed to claim and execute, never deleted: generation only grows.
-      CREATE TABLE IF NOT EXISTS host_lease (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        host_id TEXT NOT NULL,
-        name TEXT,
-        generation INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL
-      );
+  CREATE TABLE registrations (
+    id TEXT PRIMARY KEY, channel TEXT NOT NULL, digest BLOB NOT NULL UNIQUE
+  );
 
-      CREATE TABLE IF NOT EXISTS alerts (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        last_alert_at INTEGER NOT NULL DEFAULT 0,
-        auto_seen_at INTEGER NOT NULL DEFAULT 0,
-        auto_scope TEXT,
-        last_remind_at INTEGER NOT NULL DEFAULT 0
-      );
+  -- Attribution must survive both session EOF and deletion of the registration.
+  CREATE TABLE request_targets (
+    request_id TEXT PRIMARY KEY REFERENCES requests(id),
+    registration_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    profile_id TEXT,
+    destination_revision TEXT,
+    installation_id TEXT,
+    generation TEXT,
+    CHECK ((profile_id IS NULL) = (destination_revision IS NULL))
+  );
+  CREATE INDEX idx_target_generation ON request_targets(generation);
 
-      CREATE TABLE IF NOT EXISTS sessions (
-        session_id TEXT PRIMARY KEY,
-        harness TEXT,
-        harness_version TEXT,
-        project TEXT,
-        created_at INTEGER NOT NULL,
-        last_seen INTEGER NOT NULL,
-        last_active INTEGER,
-        connection TEXT,
-        left_at INTEGER,
-        session_label TEXT
-      );
+  CREATE TABLE grants (
+    installation_id TEXT NOT NULL,
+    registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+    profile_id TEXT NOT NULL,
+    destination_revision TEXT NOT NULL,
+    generation TEXT PRIMARY KEY,
+    allowed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(installation_id, registration_id, profile_id, destination_revision)
+  );
 
-      -- The rows of an approved result, sealed by the plugin with a key the server never holds.
-      -- Written with the decision, read only by the plugin, never by an MCP tool or the sweep.
-      CREATE TABLE IF NOT EXISTS results (
-        request_id TEXT PRIMARY KEY REFERENCES requests(id),
-        payload BLOB NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-    `);
-  // Add columns introduced after the first release to pre-existing databases.
-  for (const alter of [
-    "ALTER TABLE requests ADD COLUMN connection TEXT",
-    // An approved result's counts beside it, so the activity view never parses its rows.
-    // row_count is -1 when the host cut the rows and the total is unknown: never sum it.
-    "ALTER TABLE requests ADD COLUMN row_count INTEGER",
-    "ALTER TABLE requests ADD COLUMN affected_rows INTEGER",
-    "ALTER TABLE sessions ADD COLUMN last_active INTEGER",
-    "ALTER TABLE sessions ADD COLUMN connection TEXT",
-    "ALTER TABLE sessions ADD COLUMN left_at INTEGER",
-    // 0: the alert waits for the plugin, 1: alerted, 2: reminded. Rows inserted by an older
-    // server, which alerts at submission, read as alerted.
-    "ALTER TABLE requests ADD COLUMN alert_stage INTEGER NOT NULL DEFAULT 1",
-    "ALTER TABLE alerts ADD COLUMN auto_seen_at INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE alerts ADD COLUMN auto_scope TEXT",
-    "ALTER TABLE alerts ADD COLUMN last_remind_at INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE requests ADD COLUMN attempt_id TEXT",
-    "ALTER TABLE pairing ADD COLUMN seen_at INTEGER",
-    // A fresh DB is already session_label, so this throws and is swallowed;
-    // an existing DB still on session_intent is renamed in place.
-    "ALTER TABLE sessions RENAME COLUMN session_intent TO session_label",
-  ]) {
-    try {
-      db.exec(alter);
-    } catch (err) {
-      // Only "already migrated" is expected. Anything else (a lock held past the busy timeout, a
-      // full disk) would leave this process on a schema its queries need: fail at startup.
-      if (!/duplicate column name|no such column/.test(String((err as Error).message))) throw err;
-    }
+  CREATE TABLE permissions (
+    profile_id TEXT NOT NULL,
+    destination_revision TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    marks TEXT NOT NULL,
+    PRIMARY KEY (profile_id, destination_revision)
+  );
+  CREATE TABLE permission_proposals (
+    id TEXT PRIMARY KEY,
+    generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    changes TEXT NOT NULL,
+    fingerprint TEXT
+  );
+  CREATE TABLE recommendations (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    destination_revision TEXT NOT NULL,
+    schema_name TEXT NOT NULL,
+    table_name TEXT NOT NULL,
+    column_name TEXT NOT NULL,
+    property TEXT NOT NULL,
+    tally INTEGER NOT NULL,
+    UNIQUE(profile_id, destination_revision, schema_name, table_name, column_name, property)
+  );`,
+];
+
+export class UnsupportedSchema extends Error {
+  constructor(version: number) {
+    super(`Unsupported queue schema version ${version}.`);
+    this.name = "UnsupportedSchema";
   }
-  // Apply after legacy columns have been migrated. The purge index contains only
-  // results still holding rows, so each sweep skips the growing retained history.
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_requests_activity
-      ON requests(connection, decided_at DESC, id DESC) WHERE decided_at IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS idx_requests_result_purge
-      ON requests(state, decided_at) WHERE state = 'approved' AND decided_at IS NOT NULL
-        AND result_json GLOB '{"rows":*';
-    CREATE INDEX IF NOT EXISTS idx_requests_session ON requests(session_id);
-    CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
-    CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen);
-  `);
-  // Request history is kept for good. Servers before 0.3.0 still delete decisions older than a
-  // day; on a store a current server has opened, their delete now fails instead.
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS requests_keep BEFORE DELETE ON requests
-    BEGIN
-      SELECT RAISE(ABORT, 'Request history is kept: this Gatekeeper server is outdated, update it.');
-    END;
-  `);
+}
+
+// A file these steps did not write is refused, never adapted or replaced: one from before
+// schema versions has a schema at version 0, and a newer app may have changed a column's meaning.
+function refuseUnknown(version: number, hasSchema: boolean) {
+  if (version > MIGRATIONS.length || (version === 0 && hasSchema))
+    throw new UnsupportedSchema(version);
+}
+
+// Runs before SQLite opens the file for writing, which can already change it: converting the
+// journal mode, rolling back a journal or checkpointing a WAL on close. It reads the main file
+// only, so the locked check in migrate stays the authority.
+export function checkStoreFile(path: string): void {
+  const header = Buffer.alloc(105);
+  const fd = openSync(path, "r");
+  let length: number;
+  try {
+    length = readSync(fd, header, 0, header.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+  // A new file is empty, and SQLite itself refuses a file that is not a database.
+  if (length < header.length || header.toString("latin1", 0, 16) !== "SQLite format 3\0") return;
+  // Page 1 holds sqlite_master: an empty one is a leaf page without cells.
+  refuseUnknown(header.readUInt32BE(60), header[100] !== 0x0d || header.readUInt16BE(103) > 0);
+}
+
+// One transaction, so a failing step leaves the file as it found it.
+export function migrate(db: Database.Database): void {
+  db.transaction(() => {
+    const version = db.pragma("user_version", { simple: true }) as number;
+    refuseUnknown(version, !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table'").get());
+    for (let step = version; step < MIGRATIONS.length; step++) {
+      db.exec(MIGRATIONS[step]);
+      db.pragma(`user_version = ${step + 1}`);
+    }
+  })();
 }
 
 export function token(prefix: string): string {

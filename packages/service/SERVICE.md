@@ -29,6 +29,13 @@ or its contents. The service checks ownership and mode bits only.
 
 `stateDir/app.sqlite` holds the queue and registration digests on one exclusive
 SQLite connection. `socketDir/relay.sock` accepts authenticated relay streams.
+`PRAGMA user_version` counts the schema steps applied to the file. Startup
+applies the missing steps in one transaction. It refuses a file from an unknown
+version, including one created before versions. It reads the version from the
+file header before SQLite opens the file, so the refused file and its folder stay
+unchanged. The exception is a file a crash left with a journal or WAL frames whose
+newer state is the unsupported one: SQLite recovers it before the refusal, and
+keeps its data.
 Startup waits for migration, the first sweep and the private listener. A busy
 store or socket fails startup immediately. Wait for the previous child to exit
 before relaunching. Control EOF alone does not mean shutdown has finished.
@@ -49,7 +56,9 @@ uses the currently displayed database.
 
 The reservation and its `request_targets` row commit together. The row records
 the installation, registration, original name, profile ID, destination revision
-and generation for a match. A retry in the same session must match the SQL,
+and generation for a match. The request keeps the same profile ID and revision,
+and whether a grant released it. Only a released request can be claimed, and
+only for its own destination. A retry in the same session must match the SQL,
 name and stored binding. It never looks up the name again.
 Never resubmit automatically after losing a reply.
 
@@ -220,8 +229,8 @@ When `allowed` and `pending` are both 1 the native host can open the
 profile on demand, even after relaunch. No foreground selection is required.
 Roster inactivity, disconnect and registration renewal preserve grants.
 
-Withdrawal, deletion or a changed revision rejects unsent work and invalidates
-the cached schema. `policy_json.targetRejection` keeps the cause of an access
+Withdrawal, deletion or a changed revision rejects unsent work and prevents
+delivery of metadata for the old grant. `policy_json.targetRejection` keeps the cause of an access
 refusal for local history. Agents get the same refusal for all targets.
 A sent attempt can still settle for history. Agent reads,
 polls and retries check the original generation at transport handoff. A new

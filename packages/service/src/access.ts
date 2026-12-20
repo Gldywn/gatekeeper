@@ -7,18 +7,15 @@ function digest(secret: string) {
   return createHash("sha256").update(secret).digest();
 }
 
-// One service owns the registry. The manager gets the secret only at issuance.
+// One service owns the registry, in the store's `registrations` table. The manager gets the
+// secret only at issuance.
 export class AccessRegistry {
   private readonly changes = new Set<(id: string, revoked: boolean) => void>();
 
   constructor(
     private readonly db: Database.Database,
     private readonly revokeTransaction: (remove: () => void) => void = (remove) => remove(),
-  ) {
-    db.exec(`CREATE TABLE IF NOT EXISTS registrations (
-      id TEXT PRIMARY KEY, channel TEXT NOT NULL, digest BLOB NOT NULL UNIQUE
-    )`);
-  }
+  ) {}
 
   register(channel: Channel) {
     const registrationId = randomUUID();

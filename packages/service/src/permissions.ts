@@ -10,8 +10,8 @@ import {
   type Recommendation,
   type Rules,
 } from "./marks.js";
-import { profileScope } from "./queue.js";
 import { queueTransaction, type StoreContext } from "./store/db.js";
+import type { Destination } from "./store/types.js";
 
 const identifier = z
   .string()
@@ -95,8 +95,10 @@ export const permissionCommand = z
   })
   .strict();
 
-export function rules({ db }: StoreContext, scope: string): Rules {
-  const row = db.prepare("SELECT revision,marks FROM permissions WHERE scope=?").get(scope) as
+export function rules({ db }: StoreContext, destination: Destination): Rules {
+  const row = db
+    .prepare("SELECT revision,marks FROM permissions WHERE profile_id=? AND destination_revision=?")
+    .get(destination.profileId, destination.destinationRevision) as
     | { revision: string; marks: string }
     | undefined;
   return row
@@ -120,9 +122,9 @@ export function proposePermissions(
     const { db } = ctx;
     const grant = db
       .prepare(
-        "SELECT generation,scope FROM current_grants WHERE allowed AND registration_id=? AND name=? AND (SELECT count(*) FROM profiles WHERE name=?)=1",
+        "SELECT generation,profile_id AS profileId,destination_revision AS destinationRevision FROM current_grants WHERE allowed AND registration_id=? AND name=? AND (SELECT count(*) FROM profiles WHERE name=?)=1",
       )
-      .get(registration, target, target) as { generation: string; scope: string } | undefined;
+      .get(registration, target, target) as (Destination & { generation: string }) | undefined;
     if (!grant) return "Database unavailable.";
     // The displayed differences can shrink when the person saves a setting.
     const fingerprint = createHash("sha256")
@@ -142,7 +144,7 @@ export function proposePermissions(
         .get(grant.generation) as number) >= 4
     )
       return "Too many pending proposals.";
-    const delta = differences(rules(ctx, grant.scope), changes);
+    const delta = differences(rules(ctx, grant), changes);
     if (!delta.length) return { ok: true };
     db.prepare(
       "INSERT INTO permission_proposals(id,generation,reason,changes,fingerprint) VALUES(?,?,?,?,?)",
@@ -151,14 +153,20 @@ export function proposePermissions(
   });
 }
 
-function pending({ db }: StoreContext, scope?: string) {
+function pending({ db }: StoreContext, destination?: Destination) {
   const rows = db
     .prepare(
-      "SELECT id,scope,profile_id AS profileId,destination_revision AS destinationRevision,registration_id AS registrationId,reason,changes FROM permission_proposals p JOIN current_grants USING(generation) WHERE allowed AND (? IS NULL OR scope=?) ORDER BY p.rowid",
+      `SELECT id,profile_id AS profileId,destination_revision AS destinationRevision,
+      registration_id AS registrationId,reason,changes
+      FROM permission_proposals p JOIN current_grants USING(generation) WHERE allowed
+      AND (@profileId IS NULL OR (profile_id=@profileId AND destination_revision=@revision))
+      ORDER BY p.rowid`,
     )
-    .all(scope ?? null, scope ?? null) as {
+    .all({
+      profileId: destination?.profileId ?? null,
+      revision: destination?.destinationRevision ?? null,
+    }) as {
     id: string;
-    scope: string;
     profileId: string;
     destinationRevision: string;
     registrationId: string;
@@ -173,22 +181,29 @@ function pending({ db }: StoreContext, scope?: string) {
 function recommendations(
   { db }: StoreContext,
   pending: boolean,
-  scope?: string,
+  destination?: Destination,
   after = "",
   id?: string,
 ) {
   const rows = db
-    .prepare(`SELECT r.id, r.scope, p.profile_id AS profileId, p.destination_revision AS destinationRevision,
+    .prepare(`SELECT r.id, r.profile_id AS profileId, r.destination_revision AS destinationRevision,
   r.schema_name AS "schema", r.table_name AS "table", r.column_name AS "column", r.property,
-  r.tally AS count, s.revision FROM recommendations r JOIN profiles p USING(scope)
-  LEFT JOIN permissions s USING(scope)
-  WHERE r.tally ${pending ? "=" : "<>"} 3 AND r.id>? AND (? IS NULL OR r.scope=?) AND (? IS NULL OR r.id=?)
+  r.tally AS count, s.revision FROM recommendations r
+  JOIN profiles p USING(profile_id, destination_revision)
+  LEFT JOIN permissions s USING(profile_id, destination_revision)
+  WHERE r.tally ${pending ? "=" : "<>"} 3 AND r.id>@after
+  AND (@profileId IS NULL OR (r.profile_id=@profileId AND r.destination_revision=@revision))
+  AND (@id IS NULL OR r.id=@id)
   ORDER BY r.id LIMIT 128`)
-    .all(after, scope ?? null, scope ?? null, id ?? null, id ?? null) as (Column & {
+    .all({
+      after,
+      profileId: destination?.profileId ?? null,
+      revision: destination?.destinationRevision ?? null,
+      id: id ?? null,
+    }) as (Column & {
     property: Change["property"];
     count: number;
     id: string;
-    scope: string;
     profileId: string;
     destinationRevision: string;
     revision: string | null;
@@ -201,27 +216,30 @@ function recommendations(
 
 export function learn(
   ctx: StoreContext,
-  scope: string,
+  destination: Destination,
   requestId: string,
   decision: "approve" | "reject",
   observed: z.infer<typeof observation>,
 ) {
-  const current = rules(ctx, scope);
+  const current = rules(ctx, destination);
   if (observed.revision !== current.revision) return;
   const { db } = ctx;
   // A withdrawn reservation can return to review with the same request ID.
   if (
     !db
       .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory',?)
-   WHERE id=? AND connection=? AND json_extract(policy_json,'$.memory') IS NULL`)
-      .run(decision, requestId, scope).changes
+   WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?
+   AND json_extract(policy_json,'$.memory') IS NULL`)
+      .run(decision, requestId, destination.profileId, destination.destinationRevision).changes
   )
     return;
   const read = permissions(current.marks);
-  const add =
-    db.prepare(`INSERT INTO recommendations(id,scope,schema_name,table_name,column_name,property,tally)
- VALUES(?,?,?,?,?,?,1) ON CONFLICT(scope,schema_name,table_name,column_name,property)
+  const add = db.prepare(`INSERT INTO recommendations
+ (id,profile_id,destination_revision,schema_name,table_name,column_name,property,tally)
+ VALUES(?,?,?,?,?,?,?,1)
+ ON CONFLICT(profile_id,destination_revision,schema_name,table_name,column_name,property)
  DO UPDATE SET tally=tally+1,id=excluded.id WHERE tally BETWEEN 1 AND 2`);
+  const at = [destination.profileId, destination.destinationRevision];
   const seen = new Set<string>();
   for (const column of observed.columns) {
     const { schema, table, column: name } = column;
@@ -230,27 +248,29 @@ export function learn(
     seen.add(target);
     const marks = properties.filter((p) => read(column, p));
     if (decision === "approve") {
-      for (const mark of marks) add.run(randomUUID(), scope, schema, table, name, mark);
-    } else if (!marks.length) add.run(randomUUID(), scope, schema, table, name, "always_ask");
+      for (const mark of marks) add.run(randomUUID(), ...at, schema, table, name, mark);
+    } else if (!marks.length) add.run(randomUUID(), ...at, schema, table, name, "always_ask");
   }
 }
 
 function dismiss(
   { db }: StoreContext,
-  scope: string,
+  destination: Destination,
   id: string,
   kind: "forget" | "resume" | "undo",
 ) {
   const from = kind === "undo" ? "dismissed" : "recommendations";
   const into = kind === "undo" ? "recommendations" : "dismissed";
   const valid = kind === "forget" ? "tally BETWEEN 1 AND 2" : kind === "resume" ? "tally=-1" : "1";
+  const at = [destination.profileId, destination.destinationRevision, id];
   const copied = db
-    .prepare(
-      `INSERT OR IGNORE INTO ${into} SELECT * FROM ${from} WHERE scope=? AND id=? AND ${valid}`,
-    )
-    .run(scope, id);
+    .prepare(`INSERT OR IGNORE INTO ${into} SELECT * FROM ${from}
+      WHERE profile_id=? AND destination_revision=? AND id=? AND ${valid}`)
+    .run(...at);
   if (!copied.changes) return null;
-  db.prepare(`DELETE FROM ${from} WHERE scope=? AND id=?`).run(scope, id);
+  db.prepare(`DELETE FROM ${from} WHERE profile_id=? AND destination_revision=? AND id=?`).run(
+    ...at,
+  );
   return {};
 }
 
@@ -262,33 +282,44 @@ export function editPermissions(
   if (input.kind === "pending") {
     const agents = input.after
       ? []
-      : pending(ctx).map(({ scope, ...row }) => ({ ...row, revision: rules(ctx, scope).revision }));
+      : pending(ctx).map((row) => ({ ...row, revision: rules(ctx, row).revision }));
     const items = recommendations(ctx, true, undefined, input.after).map(
-      ({ change, count, scope, ...row }) => ({ ...row, remember: true, changes: [change] }),
+      ({ change, count, ...row }) => ({ ...row, remember: true, changes: [change] }),
     );
     return [...items, ...agents];
   }
-  const scope = profileScope(input);
-  if (!db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+  const destination = {
+    profileId: input.profileId,
+    destinationRevision: input.destinationRevision,
+  };
+  if (
+    !db
+      .prepare("SELECT 1 FROM profiles WHERE profile_id=? AND destination_revision=?")
+      .get(input.profileId, input.destinationRevision)
+  )
+    return null;
   if (input.kind === "memory")
-    return recommendations(ctx, false, scope, input.after).map(
+    return recommendations(ctx, false, destination, input.after).map(
       ({ id, change, count }): Recommendation => ({ id, change, count }),
     );
   if (input.kind === "forget" || input.kind === "resume" || input.kind === "undo")
-    return dismiss(ctx, scope, input.id, input.kind);
-  const current = rules(ctx, scope);
+    return dismiss(ctx, destination, input.id, input.kind);
+  const current = rules(ctx, destination);
   // The tables list only needs to know whether the history can be opened.
   const settings = (row: Rules) => ({
     ...row,
     hasMemory: !!db
-      .prepare("SELECT 1 FROM recommendations WHERE scope=? AND tally<>3 LIMIT 1")
-      .get(scope),
+      .prepare(`SELECT 1 FROM recommendations WHERE profile_id=? AND destination_revision=?
+        AND tally<>3 LIMIT 1`)
+      .get(input.profileId, input.destinationRevision),
   });
   if (input.kind === "get") return settings(current);
-  const batch = pending(ctx, scope);
+  const batch = pending(ctx, destination);
   const proposal = "id" in input ? batch.find((p) => p.id === input.id) : undefined;
   const memory =
-    "id" in input && !proposal ? recommendations(ctx, true, scope, "", input.id)[0] : undefined;
+    "id" in input && !proposal
+      ? recommendations(ctx, true, destination, "", input.id)[0]
+      : undefined;
   if ("id" in input && !proposal && !memory) return null;
   const discard = db.prepare("DELETE FROM permission_proposals WHERE id=?");
   if (input.kind === "reject") {
@@ -338,19 +369,29 @@ export function editPermissions(
     if (
       !db
         .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory','corrected')
-     WHERE id=? AND connection=? AND lease_id=? AND state='leased' AND lease_expires_at>? AND expires_at>?
+     WHERE id=? AND released=1 AND profile_id=? AND destination_revision=? AND lease_id=?
+     AND state='leased' AND lease_expires_at>? AND expires_at>?
      AND EXISTS(SELECT 1 FROM current_targets WHERE request_id=requests.id AND allowed)`)
-        .run(input.requestId, scope, input.leaseId, ctx.now(), ctx.now()).changes
+        .run(
+          input.requestId,
+          input.profileId,
+          input.destinationRevision,
+          input.leaseId,
+          ctx.now(),
+          ctx.now(),
+        ).changes
     )
       return null;
   }
   for (const table of ["recommendations", "dismissed"]) {
     const clear = db.prepare(
-      `DELETE FROM ${table} WHERE scope=? AND schema_name=? AND table_name=? AND (? IS NULL OR column_name=?) AND tally>0 AND (? IS NULL OR property=?)`,
+      `DELETE FROM ${table} WHERE profile_id=? AND destination_revision=? AND schema_name=?
+      AND table_name=? AND (? IS NULL OR column_name=?) AND tally>0 AND (? IS NULL OR property=?)`,
     );
     for (const c of changes)
       clear.run(
-        scope,
+        input.profileId,
+        input.destinationRevision,
         c.schema,
         c.table,
         c.column ?? null,
@@ -360,8 +401,10 @@ export function editPermissions(
       );
   }
   db.prepare(
-    "INSERT INTO permissions(scope,revision,marks) VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,marks=excluded.marks",
-  ).run(scope, next.revision, json);
+    `INSERT INTO permissions(profile_id,destination_revision,revision,marks) VALUES(?,?,?,?)
+    ON CONFLICT(profile_id,destination_revision)
+    DO UPDATE SET revision=excluded.revision,marks=excluded.marks`,
+  ).run(input.profileId, input.destinationRevision, next.revision, json);
   // Never let an old proposal reinstate a setting the person already settled.
   for (const row of batch) {
     const remaining = differences(next, row.changes);

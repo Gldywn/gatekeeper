@@ -1,8 +1,8 @@
-import { LEGACY_SCOPE, type StoreContext } from "./db.js";
+import type { StoreContext } from "./db.js";
 
 // Nobody decided yet and the proposal is still alive. A leased row can outlive its TTL, since
 // a sweep only expires pending rows, so the deadline is checked here too.
-const WAITING = `state IN ('pending', 'leased') AND expires_at > @now AND ${LEGACY_SCOPE}`;
+const WAITING = "state IN ('pending', 'leased') AND expires_at > @now";
 // Half a proposal's life: a request still waiting rings by then, whatever else holds it.
 const PAST_HALF = "created_at + expires_at <= 2 * @now";
 
