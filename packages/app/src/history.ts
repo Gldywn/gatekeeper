@@ -51,7 +51,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
       ? '<div class="act-tail-row act-tail-err" role="status">Unavailable</div>'
       : entries.length
         ? activityDaysHtml(entries, selected(), "postgresql")
-        : emptyListHtml("audit", profile.name, vignette);
+        : emptyListHtml("audit", profile, vignette);
     const tail = unavailable
       ? ""
       : failed

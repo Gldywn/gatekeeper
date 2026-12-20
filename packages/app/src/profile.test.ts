@@ -21,7 +21,7 @@ it("keeps the color picker in the connection forms and the saved color on the ra
   };
   const [selected] = labeled([profile, { ...profile, name: "Broker" }]);
   expect(settingsHtml(selected)).toContain(`data-color="Sky"`);
-  expect(settingsHtml(selected)).toContain(`<span>${selected.label}</span>`);
+  expect(settingsHtml(selected)).toContain(`data-label="${selected.label}"`);
   expect(settingsHtml(selected)).toContain(">ledger</code>");
   expect(sheet()).toContain("tone-selector");
   expect(sheet(profile)).toContain("tone-selector");

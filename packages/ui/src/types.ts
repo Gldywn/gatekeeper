@@ -99,6 +99,8 @@ export interface StopState {
   error?: string;
 }
 
+export type ConnectionName = { name: string; settings?: { color?: string }; label?: string };
+
 export interface HistItem {
   id: string;
   status: "approved" | "rejected" | "failed" | "expired";
@@ -112,7 +114,7 @@ export interface HistItem {
   kept?: boolean;
   sql: string;
   resolvedAt: number;
-  connection: string | null;
+  connection: ConnectionName | string | null;
   session: SessionMeta | null;
   intent?: string;
   result?: HistResult;

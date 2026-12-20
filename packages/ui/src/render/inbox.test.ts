@@ -285,16 +285,20 @@ describe("empty states", () => {
     expect(emptyListHtml("pending", "")).toContain('<div class="em-hive-wrap compact">');
     expect(emptyListHtml("pending", "")).toContain("<b>Queue is empty</b>");
     expect(emptyListHtml("audit", "shop<db>")).toContain(
-      'Every decision on <span class="em-conn">',
+      'Every decision on<span class="word-gap"> </span><span class="mention-unit">',
     );
-    expect(emptyListHtml("audit", "shop<db>")).toContain("shop&lt;db&gt;</span> is kept here.");
+    expect(emptyListHtml("audit", "shop<db>")).toContain(
+      'shop&lt;db&gt;</span></span><span class="word-gap"> </span>is kept here.',
+    );
     expect(emptyListHtml("audit", "")).toContain("Every decision on this connection is kept here.");
   });
 
   it("walks through a first proposal while no agent is there, then waits with who is", () => {
     const none = paneEmptyHtml(0, "queue", ctx);
     expect(none).toContain('<div class="em-steps-title">Nothing to review yet</div>');
-    expect(none).toContain("shop&lt;db&gt;</span> and the result goes back to the agent.");
+    expect(none).toContain(
+      'shop&lt;db&gt;</span></span><span class="word-gap"> </span>and the result goes back to the agent.',
+    );
     expect(none).toContain("No agent connected</span>");
     expect(paneEmptyHtml(0, "queue", { ...ctx, agents: 1 })).toContain("1 agent connected");
     const two = paneEmptyHtml(0, "queue", { ...ctx, agents: 2 });

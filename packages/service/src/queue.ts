@@ -101,9 +101,12 @@ type Retirement = "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
 export function drain(ctx: StoreContext, keep = false) {
   // Revocation or a profile edit may already have removed the grant while a read finishes.
   const active = ctx.db
-    .prepare(`SELECT t.target AS running FROM requests r
+    .prepare(`SELECT t.target AS running, t.profile_id AS profileId,
+    t.destination_revision AS destinationRevision FROM requests r
     LEFT JOIN request_targets t ON t.request_id=r.id WHERE r.state='executing' LIMIT 1`)
-    .get() as { running: string | null } | undefined;
+    .get() as
+    | { running: string | null; profileId: string | null; destinationRevision: string | null }
+    | undefined;
   if (active) {
     if (!active.running) throw Error();
     return active;

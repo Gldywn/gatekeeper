@@ -1,8 +1,8 @@
 import { escapeHiddenJson } from "../../sql/src/sanitize";
-import { escapeHtml } from "../../ui/src/html";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../ui/src/icons";
+import type { ConnectionName } from "../../ui/src/types";
 import { heading } from "./appearance";
-import { askRow, askWindow, type Connect, setupHint } from "./ask";
+import { askRow, askWindow, type Connect, instruction, setupHint, snippet } from "./ask";
 import type { Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
@@ -23,14 +23,20 @@ function shell(value: string) {
 }
 
 const config = "~/.config/opencode/opencode.json";
-export function instructions(client: Client, { reference, relay }: Link, name: string) {
+export function instructions(client: Client, { reference, relay }: Link, profile: ConnectionName) {
+  const { name } = profile;
   // A name with a hidden character, even one counted as a letter, goes quoted with its escapes.
   const quoted = escapeHiddenJson(JSON.stringify(name));
   const target =
     /^[\p{Letter}\p{Number} _-]+$/u.test(name) && quoted === JSON.stringify(name) ? name : quoted;
   if (client === "other")
     return [
-      `Add a local stdio MCP server named "gatekeeper" to this client's MCP settings. Use ${JSON.stringify(relay)} as the command and ["--access", ${JSON.stringify(reference)}] as its arguments. Preserve the other entries. Do not print the access reference. If you need a restart, tell me how to reconnect. Then use Gatekeeper to propose SELECT 1 on ${target}. Wait for my approval and confirm that it returns 1.`,
+      instruction(
+        profile,
+        `Add a local stdio MCP server named "gatekeeper" to this client's MCP settings. Use ${JSON.stringify(relay)} as the command and ["--access", ${JSON.stringify(reference)}] as its arguments. Preserve the other entries. Do not print the access reference. If you need a restart, tell me how to reconnect. Then use Gatekeeper to propose SELECT 1 on`,
+        target,
+        ". Wait for my approval and confirm that it returns 1.",
+      ),
     ];
   const command = `${shell(relay)} --access ${shell(reference)}`;
   const settings =
@@ -44,13 +50,18 @@ export function instructions(client: Client, { reference, relay }: Link, name: s
   "enabled": true
 } } }`;
   const skill = "npx skills add Gldywn/gatekeeper";
-  const test = `Run SELECT 1 through Gatekeeper on ${target}.`;
-  const instruction =
+  const test = "Run SELECT 1 through Gatekeeper on";
+  const intro =
     client === "opencode"
       ? `Merge this MCP entry into ${config}.`
       : "Run this command to add the MCP server.";
-  const prompt = `${instruction}\n${settings}\n\nInstall the gatekeeper skill for ${clients[client]}.\n${skill}\n\n${test}`;
-  return [prompt, settings, skill, test];
+  const prompt = `${intro}\n${settings}\n\nInstall the gatekeeper skill for ${clients[client]}.\n${skill}\n\n${test}`;
+  return [
+    instruction(profile, prompt, target, "."),
+    snippet(settings),
+    snippet(skill),
+    instruction(profile, test, target, "."),
+  ];
 }
 
 export function setupIntro(client: Client) {
@@ -87,16 +98,9 @@ export async function setup(main: HTMLElement, profile: Profile, close: () => vo
         action: "setup",
         client,
       })) as Link;
-      const text = instructions(client, link, profile.name);
+      const text = instructions(client, link, profile);
       const block = (heading: string, i: number) =>
-        `<section class="setup-step"><b>${heading}</b><div class="snippet"><pre>${text[i]
-          .split(/(\s+)/)
-          .map((word) =>
-            word.includes("-") ? `<span>${escapeHtml(word)}</span>` : escapeHtml(word),
-          )
-          .join(
-            "",
-          )}</pre><button type="button" class="plain copy">${copyIcon}Copy</button></div></section>`;
+        `<section class="setup-step"><b>${heading}</b><div class="snippet"><pre>${text[i].html}</pre><button type="button" class="plain copy">${copyIcon}Copy</button></div></section>`;
       const tabs = (Object.keys(clients) as Client[])
         .map(
           (id) =>
@@ -132,7 +136,7 @@ export async function setup(main: HTMLElement, profile: Profile, close: () => vo
           button.onclick = async () => {
             const mark = button.querySelector("svg")!;
             try {
-              await navigator.clipboard.writeText(text[index + 1]);
+              await navigator.clipboard.writeText(text[index + 1].text);
               mark.outerHTML = checkIcon;
             } catch {
               mark.outerHTML = xCircleIcon;
