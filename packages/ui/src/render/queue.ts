@@ -5,7 +5,7 @@ import { highlight, isolateRuns } from "../../../sql/src/highlight";
 import { analyzeTableOps } from "../../../sql/src/inspect";
 import type { Line, LoadResult, Segment } from "../../../sql/src/load";
 import { permits, type RiskMode } from "../../../sql/src/mode";
-import { visibleControls } from "../../../sql/src/sanitize";
+import { hasHidden, visibleControls } from "../../../sql/src/sanitize";
 import type { SchemaContext } from "../../../sql/src/schema";
 import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
 import {
@@ -100,7 +100,7 @@ export function sqlBody(
   databaseType: string | undefined,
   marks?: SchemaContext | null,
 ): string {
-  const hidden = visibleControls(sql) !== sql;
+  const hidden = hasHidden(sql);
   const engine = databaseType ? engineFor(databaseType) : null;
   const scan = verbatim ? null : (engine?.scan ?? null);
   // A cut refused on the text as sent refuses its layout too. Only the scanner's tokens carry its

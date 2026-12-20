@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { z as schema } from "zod/v4";
 import { descriptionLimit, feedbackKinds, titleLimit } from "../../../shared/src/feedback.js";
-import { HIDDEN } from "../../../sql/src/sanitize.js";
+import { hasHidden } from "../../../sql/src/sanitize.js";
 import { digest, queueTransaction, type StoreContext } from "./db.js";
 import type { SessionMeta } from "./types.js";
 
@@ -20,7 +20,7 @@ function editable(value: string) {
 }
 
 function plain(value: string, field: "title" | "description") {
-  if (value !== value.trim() || !value.isWellFormed() || value.search(HIDDEN) >= 0) return false;
+  if (value !== value.trim() || !value.isWellFormed() || hasHidden(value)) return false;
   if (field === "title") return !/[\r\n\t]| {2}/.test(value);
   return !/\n[ \t]*\n[ \t]*\n/.test(value.replace(/\r\n?/g, "\n"));
 }
