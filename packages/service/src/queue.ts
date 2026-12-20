@@ -327,6 +327,8 @@ export function opening(
   const finish = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
   for (const { id } of metadata.all(...args) as { id: string }[])
     finish.run(JSON.stringify({ end }), id);
+  // Disconnect or a lost route returns the connection to Read, with or without waiters.
+  armMode(ctx, target, "read");
   notifyDecision(ctx);
   return {};
 }

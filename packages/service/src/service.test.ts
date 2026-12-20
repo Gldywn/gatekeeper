@@ -1978,6 +1978,63 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(ctx.db.prepare("SELECT count(*) FROM modes").pluck().get()).toBe(2);
   });
 
+  it.each(["cancelled", "failed"])(
+    "returns a connection to Read when its opening ends %s",
+    async (end) => {
+      const open = { ...billing, readOnly: false };
+      const other = { ...warehouse, readOnly: false };
+      const app = await labeled(root(), [open, other]);
+      const { send, ctx, client } = app;
+      const act = (action: object) => send({ command: "review", action });
+      const arm = (mode: string, profile: Profile = open) =>
+        send({ command: "mode", ...scopeOf(profile), mode });
+      const finish = () => send({ command: "opening", ...scopeOf(open), end });
+      let allowed = false;
+      const reserve = async () => {
+        const sql = "UPDATE invoices SET paid = true";
+        await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+        if (!allowed) await app.answer("allow");
+        allowed = true;
+        const claimed = await app.claim(open);
+        const { generation: modeGeneration } = await arm("write");
+        const { requestId, leaseId, generation, registrationId } = claimed;
+        const approve = { requestId, leaseId, generation, registrationId, sql, ...scopeOf(open) };
+        const { bound } = await act({
+          ...approve,
+          kind: "approve",
+          source: "human",
+          modeGeneration,
+        });
+        return { claimed, bound };
+      };
+      await arm("destructive", other);
+      // With nothing waiting, the connection still returns to Read under a new generation.
+      const { generation: before } = await arm("write");
+      expect(await finish()).toEqual({});
+      expect(currentMode(ctx, open)).toEqual({ mode: "read", generation: expect.any(String) });
+      expect(currentMode(ctx, open)?.generation).not.toBe(before);
+      // The next request reopens in Read. Its reservation, made before the end, stays unsent.
+      const unsent = await reserve();
+      expect(unsent.claimed).toMatchObject({ mode: "read" });
+      expect(await finish()).toEqual({});
+      expect(await act({ ...unsent.bound, kind: "dispatch" })).toBeNull();
+      const refused = {
+        status: "failed",
+        error: "The connection check failed or approval authority changed before execution.",
+      };
+      expect(await act({ ...unsent.bound, kind: "resolve", outcome: refused })).toEqual({});
+      expect(get(ctx, unsent.bound.requestId)?.state).toBe("failed");
+      // A sent attempt still settles for history after the end.
+      const sent = await reserve();
+      expect(await act({ ...sent.bound, kind: "dispatch" })).toBeTruthy();
+      expect(await finish()).toEqual({});
+      const receipt = { status: "approved", rows: [], fields: [], truncated: false, rowCount: 0 };
+      expect(await act({ ...sent.bound, kind: "resolve", outcome: receipt })).toEqual({});
+      expect(get(ctx, sent.bound.requestId)?.state).toBe("approved");
+      expect(currentMode(ctx, other)?.mode).toBe("destructive");
+    },
+  );
+
   it("reports the saved protection and the current mode in connection information", async () => {
     const open = { ...billing, readOnly: false };
     const app = await start(root(), undefined, [open]);

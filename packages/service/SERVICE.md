@@ -221,9 +221,9 @@ The classifier's verdict (`read`, `write`, `destructive`, `unknown` or
 host. Only a read can be evaluated, approved automatically, held for Auto mode
 or counted by Remember mode. Each connection starts in Read. `mode` raises it
 on a profile saved with `readOnly: false`, or lowers it. The mode lives in
-memory: a restart, every `attach`, a destination change and any protection
-change return the connection to Read. Every change and reset, Read included,
-gets a new `generation`.
+memory: a restart, every `attach`, an `opening` with `end`, a destination change
+and any protection change return the connection to Read. Every change and
+reset, Read included, gets a new `generation`.
 
 | Verdict | Approval and mode | Bound `access` |
 | --- | --- | --- |
