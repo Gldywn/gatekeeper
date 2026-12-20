@@ -30,12 +30,14 @@ test("only the event name and checked values reach Analytics", async (t) => {
     ["ping", { kind: "install", version: "0.1.0" }],
     ["ping", { kind: "day", version: "1.2.3" }],
     ["ping", { kind: "month", version: "1.0.0" }],
+    ["ping", { kind: "day", version: "9999.9999.9999" }],
     ["day", { requests: "50+", age: "week-1" }],
     ["review", { auto: "off", denied: "most" }],
     ["setup_step", { step: "agent" }],
     ["agent", { client: "claude-code" }],
     ["model", { choice: "gemini-decision-2", auto_mode: "on" }],
     ["platform", { app: "1.3", macos: "26" }],
+    ["platform", { app: "9999.9999", macos: "other" }],
     ["failure", { step: "update_verify" }],
   ]) {
     const response =
@@ -64,6 +66,9 @@ test("reject malformed, oversized and open-ended input before tracking", async (
     [],
     { ...data, id: "private" },
     { ...data, version: "1.2.3-beta" },
+    { ...data, version: "10000.1.1" },
+    { ...data, version: "1.10000.1" },
+    { ...data, version: "1.1.10000" },
     { ...data, kind: "event" },
     JSON.stringify(data).padEnd(513),
   ]) {
@@ -83,6 +88,8 @@ test("reject malformed, oversized and open-ended input before tracking", async (
     { name: "day", props: { requests: 0, age: "later" } },
     { name: "model", props: { choice: "custom", auto_mode: "on" } },
     { name: "platform", props: { macos: "15", app: "1.2.3" } },
+    { name: "platform", props: { macos: "15", app: "10000.1" } },
+    { name: "platform", props: { macos: "15", app: "1.10000" } },
   ]) {
     assert.equal((await send(events, body)).status, 400);
   }

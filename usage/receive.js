@@ -10,7 +10,10 @@ const events = {
   setup_step: { step: ["connection", "agent", "first_request", "first_decision"] },
   agent: { client: ["claude-code", "codex-cli", "opencode", "other"] },
   model: { choice: ["none", "jev-1.13.0", "gemini-decision-2"], auto_mode: ["on", "off"] },
-  platform: { app: /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/, macos: ["13", "14", "15", "26", "other"] },
+  platform: {
+    app: /^(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})$/,
+    macos: ["13", "14", "15", "26", "other"],
+  },
   failure: {
     step: [
       "service_start",
@@ -25,7 +28,7 @@ const events = {
 };
 const ping = {
   kind: ["install", "month", "day"],
-  version: /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/,
+  version: /^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}$/,
 };
 
 function matches(object, shape) {

@@ -110,7 +110,8 @@ time as the host. The planned Vercel Pro configuration has a
 [one-day runtime log window](https://vercel.com/docs/logs/runtime).
 The handlers write no request logs. The analytics SDK can log delivery errors.
 
-The functions accept only JSON POST bodies up to 512 bytes. A 400 response
+The functions accept only JSON POST bodies up to 512 bytes. Each number in
+`version` and `app` has at most four digits. A 400 response
 means rejection. A 204 means the endpoint accepted the request. Delivery to
 Vercel Web Analytics is best effort. The server calls `track()` with a fixed
 User-Agent and empty IP and cookie headers. The SDK adds the request URL and
@@ -122,6 +123,20 @@ URL, configure [Protection Bypass for Automation](https://vercel.com/docs/deploy
 for the server's analytics call (`VERCEL_AUTOMATION_BYPASS_SECRET`), or set
 `VERCEL_WEB_ANALYTICS_ENDPOINT` to the public
 `https://usage.trygatekeeper.dev/_vercel/insights/event`. Never ship a secret in the app.
+
+## Verify ingestion
+
+Rate limit `/v1/*` and the underlying `/api/*` routes in Vercel Firewall.
+On the first preview deployment, verify that custom events sent directly to
+`/_vercel/insights/event` are rejected and that validated events still reach
+Web Analytics. Check the dashboard as well as the HTTP responses.
+
+If direct events appear, restrict ingestion to the server's analytics calls
+and repeat both checks. If the deployment cannot enforce that restriction,
+tell dashboard readers that counts may include unvalidated events. Do not
+rely on those totals as verified app usage.
+
+## Contact
 
 Data controller: [to be completed before release]
 
