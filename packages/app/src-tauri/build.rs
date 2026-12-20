@@ -29,6 +29,7 @@ fn main() {
             "editor.h",
             "archive.swift",
             "laya.swift",
+            "usage.swift",
         ] {
             println!("cargo:rerun-if-changed={path}");
         }
@@ -104,6 +105,7 @@ fn main() {
                     "-emit-object",
                     "archive.swift",
                     "laya.swift",
+                    "usage.swift",
                     "-o"
                 ])
                 .arg(&archive)

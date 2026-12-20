@@ -329,12 +329,13 @@ fn main() {
                         "gatekeeper-service"
                     });
                     let host = Arc::new(Mutex::new(
-                        Host::start(root, launch, profiles, relay, entry)
+                        Host::start(root.clone(), launch, profiles, relay, entry)
                             .map_err(|_| std::io::Error::other("service unavailable"))?,
                     ));
                     #[cfg(feature = "proof")]
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
+                    gatekeeper_app::usage::schedule(root, app.package_info().version.to_string());
                     app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
