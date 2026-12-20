@@ -25,8 +25,10 @@ The first successful ping is `install`. The first in each later calendar month i
 on January 30, January 31 and February 2 sends `install`, `day` and `month`.
 
 Only the last successful UTC date is saved in `daily-ping` in the app data folder.
-It stays on the Mac. A failure leaves the date unchanged. The next check tries
-again for the current day. There is no queue or catch-up. Deleting the file makes
+It stays on the Mac. If the clock moves back, a future date resets to today.
+The running app stops trying for the day after a 204 or a 4xx response, even
+if it cannot save the date. A 4xx does not count as a success. Network failures
+and server errors retry at the next check. There is no queue or catch-up. Deleting the file makes
 the next ping count as an install. GitHub counts release downloads separately.
 
 ## Stop the daily ping

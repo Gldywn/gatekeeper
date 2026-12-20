@@ -82,7 +82,7 @@ impl Statistics {
                     if active.strong_count() == 0 {
                         break;
                     }
-                    post(false, &event);
+                    post(&event);
                 }
             });
         }

@@ -7,7 +7,7 @@ public func usageSystemVersion() -> Int {
 
 private final class UsageRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let done = DispatchSemaphore(value: 0)
-    var success = false
+    var status = 0
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -16,20 +16,20 @@ private final class UsageRequest: NSObject, URLSessionDataDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        success = error == nil && (task.response as? HTTPURLResponse)?.statusCode == 204
+        if error == nil { status = (task.response as? HTTPURLResponse)?.statusCode ?? 0 }
         done.signal()
     }
 }
 
 @_cdecl("usage_post")
-public func usagePost(_ ping: Bool, _ bytes: UnsafePointer<UInt8>, _ count: Int) -> Bool {
+public func usagePost(_ ping: Bool, _ bytes: UnsafePointer<UInt8>, _ count: Int) -> Int {
     autoreleasepool {
         let domain = "dev.trygatekeeper.desktop"
-        guard Bundle.main.bundleIdentifier == domain, count <= 512 else { return false }
+        guard Bundle.main.bundleIdentifier == domain, count <= 512 else { return 0 }
         if ping {
-            guard let defaults = UserDefaults(suiteName: domain) else { return false }
+            let defaults = UserDefaults.standard
             if defaults.object(forKey: "DailyPing") != nil && !defaults.bool(forKey: "DailyPing") {
-                return false
+                return 0
             }
         }
         let base = URL(string: "https://usage.trygatekeeper.dev/v1/")!
@@ -48,6 +48,6 @@ public func usagePost(_ ping: Bool, _ bytes: UnsafePointer<UInt8>, _ count: Int)
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         session.dataTask(with: request).resume()
-        return delegate.done.wait(timeout: .now() + 12) == .success && delegate.success
+        return delegate.done.wait(timeout: .now() + 12) == .success ? delegate.status : 0
     }
 }
