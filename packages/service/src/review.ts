@@ -142,6 +142,7 @@ export function decideReview(
     source,
   } = action;
   const row = requireLease(ctx, id, leaseId);
+  const scope = profileScope(action);
   const fingerprint = (attemptId: string) =>
     createHash("sha256")
       .update(
@@ -167,7 +168,9 @@ export function decideReview(
   if (
     row.leaseHolder !== child ||
     row.sql !== sql ||
-    row.connection !== profileScope(action) ||
+    !row.released ||
+    row.profileId !== profileId ||
+    row.destinationRevision !== destinationRevision ||
     !ctx.db
       .prepare(
         `SELECT 1 FROM request_targets WHERE request_id=? AND registration_id=? AND generation=? AND profile_id=? AND destination_revision=?`,
@@ -188,10 +191,10 @@ export function decideReview(
     if (
       !ctx.db
         .prepare("SELECT 1 FROM auto_modes WHERE scope=? AND activation=? AND revision=?")
-        .get(row.connection, decision.activation, decision.revision)
+        .get(scope, decision.activation, decision.revision)
     )
       throw Error();
-    return { ...decision, permissionRevision: rules(ctx, row.connection!).revision };
+    return { ...decision, permissionRevision: rules(ctx, scope).revision };
   };
   if (
     action.kind === "approve" ||
@@ -209,7 +212,7 @@ export function decideReview(
         declinedBy: action.source,
       });
       if (action.observation && action.reason === undefined)
-        learn(ctx, row.connection!, id, "reject", action.observation);
+        learn(ctx, action, id, "reject", action.observation);
       return {};
     }
     const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
@@ -239,7 +242,7 @@ export function decideReview(
       policy.approval?.source === "automatic" &&
       policy.approval.decision?.permissionRevision === action.observation.heldRevision
     )
-      learn(ctx, row.connection!, id, "approve", action.observation);
+      learn(ctx, action, id, "approve", action.observation);
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
         lease_expires_at=max(lease_expires_at,?) WHERE id=?`)
@@ -247,7 +250,7 @@ export function decideReview(
     return {
       bound: { ...bound, attemptId, access: "read" },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
-      marks: action.kind === "auto" ? rules(ctx, row.connection!).marks : undefined,
+      marks: action.kind === "auto" ? rules(ctx, scope).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }

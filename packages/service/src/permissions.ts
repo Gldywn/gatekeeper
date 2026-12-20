@@ -12,6 +12,7 @@ import {
 } from "./marks.js";
 import { profileScope } from "./queue.js";
 import { queueTransaction, type StoreContext } from "./store/db.js";
+import type { Destination } from "./store/types.js";
 
 const identifier = z
   .string()
@@ -201,11 +202,12 @@ function recommendations(
 
 export function learn(
   ctx: StoreContext,
-  scope: string,
+  destination: Destination,
   requestId: string,
   decision: "approve" | "reject",
   observed: z.infer<typeof observation>,
 ) {
+  const scope = profileScope(destination);
   const current = rules(ctx, scope);
   if (observed.revision !== current.revision) return;
   const { db } = ctx;
@@ -213,8 +215,9 @@ export function learn(
   if (
     !db
       .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory',?)
-   WHERE id=? AND connection=? AND json_extract(policy_json,'$.memory') IS NULL`)
-      .run(decision, requestId, scope).changes
+   WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?
+   AND json_extract(policy_json,'$.memory') IS NULL`)
+      .run(decision, requestId, destination.profileId, destination.destinationRevision).changes
   )
     return;
   const read = permissions(current.marks);
@@ -338,9 +341,17 @@ export function editPermissions(
     if (
       !db
         .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),'$.memory','corrected')
-     WHERE id=? AND connection=? AND lease_id=? AND state='leased' AND lease_expires_at>? AND expires_at>?
+     WHERE id=? AND released=1 AND profile_id=? AND destination_revision=? AND lease_id=?
+     AND state='leased' AND lease_expires_at>? AND expires_at>?
      AND EXISTS(SELECT 1 FROM current_targets WHERE request_id=requests.id AND allowed)`)
-        .run(input.requestId, scope, input.leaseId, ctx.now(), ctx.now()).changes
+        .run(
+          input.requestId,
+          input.profileId,
+          input.destinationRevision,
+          input.leaseId,
+          ctx.now(),
+          ctx.now(),
+        ).changes
     )
       return null;
   }

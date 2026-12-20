@@ -307,27 +307,28 @@ export async function serveAdmin(
       case "collected":
         return host.update(() => complete(ctx, input));
       case "archive": {
-        const scope = profileScope(input);
         if (
           !ctx.db
-            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON p.scope=r.connection
-          JOIN results k ON k.request_id=r.id WHERE p.scope=? AND r.id=? AND length(k.payload)<=?`)
-            .get(scope, input.requestId, 9 * 1024 * 1024)
+            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
+          AND r.destination_revision=p.destination_revision JOIN results k ON k.request_id=r.id
+          WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
+            .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
         )
           return null;
-        return readArchive(ctx, input.requestId, scope)?.toString("base64") ?? null;
+        return readArchive(ctx, input.requestId, input)?.toString("base64") ?? null;
       }
       case "history": {
         const scope = profileScope(input);
         if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
-        const entries = listActivity(ctx, scope, 21, input.before);
+        const entries = listActivity(ctx, input, 21, input.before);
         let remaining = 1024 * 1024 - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated FROM requests WHERE id=? AND connection=?`)
-            .get(entry.id, scope) as
+            json_extract(policy_json,'$.truncated') AS truncated FROM requests
+            WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?`)
+            .get(entry.id, input.profileId, input.destinationRevision) as
             | { sentCount: number | null; truncated: number | null }
             | undefined;
           if (!meta) throw Error();

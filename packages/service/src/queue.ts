@@ -7,9 +7,8 @@ import { handOffAlerts, remindAlerts } from "./store/alerts.js";
 import { logAudit } from "./store/audit.js";
 import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { claimNext, submit } from "./store/requests.js";
-import { type GatekeeperRequest, StoreError } from "./store/types.js";
+import { type Destination, type GatekeeperRequest, StoreError } from "./store/types.js";
 
-type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };
 
 // Per-connection state that a restart drops: the directory, delegations and metadata waits.
@@ -44,8 +43,9 @@ export function createTemporaryTables({ db }: StoreContext) {
     SELECT t.request_id, g.* FROM request_targets t
     JOIN current_grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
     JOIN requests r ON r.id = t.request_id
-    WHERE (g.allowed AND r.connection = g.scope)
-       OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
+    WHERE r.profile_id = g.profile_id AND r.destination_revision = g.destination_revision
+      AND ((g.allowed AND r.released = 1)
+        OR (NOT g.allowed AND r.released = 0 AND r.state = 'pending'));`);
 }
 
 const unavailable = { reason: "Database unavailable." };
@@ -185,11 +185,10 @@ export function decide(
     return {};
   }
   const released = ctx.db
-    .prepare(`UPDATE requests SET alert_stage = 0, connection =
-    (SELECT scope FROM current_grants WHERE generation = ?)
+    .prepare(`UPDATE requests SET alert_stage = 0, released = 1
     WHERE state = 'pending' AND expires_at > ? AND id IN
       (SELECT request_id FROM current_targets WHERE generation = ? AND NOT allowed)`)
-    .run(generation, ctx.now(), generation);
+    .run(ctx.now(), generation);
   if (
     !released.changes &&
     !ctx.db
@@ -285,7 +284,7 @@ export function claim(
   models?: ModelReviews,
 ) {
   const scope = profileScope(target);
-  const request = claimNext(ctx, child, LEASE_MS, scope);
+  const request = claimNext(ctx, child, LEASE_MS, target);
   if (!request) return null;
   const binding = ctx.db
     .prepare(`SELECT generation, registration_id AS registrationId FROM current_targets
@@ -392,10 +391,6 @@ export function profileScope({ profileId, destinationRevision }: Destination) {
     .digest("hex");
 }
 
-function waiting(scope: string | null) {
-  return `waiting:${scope ?? ""}`;
-}
-
 function checkReplay(
   ctx: StoreContext,
   request: GatekeeperRequest,
@@ -406,11 +401,13 @@ function checkReplay(
   const binding = ctx.db
     .prepare(`SELECT profile_id AS profileId, destination_revision AS destinationRevision
     FROM request_targets WHERE request_id = ? AND registration_id = ? AND target = ?`)
-    .get(request.id, registrationId, target) as Destination | undefined;
-  const scope = binding?.profileId ? profileScope(binding) : null;
+    .get(request.id, registrationId, target) as
+    | { profileId: string | null; destinationRevision: string | null }
+    | undefined;
   if (
     !binding ||
-    (request.connection !== waiting(scope) && !(scope && request.connection === scope))
+    binding.profileId !== request.profileId ||
+    binding.destinationRevision !== request.destinationRevision
   )
     throw new StoreError("IDEMPOTENCY_MISMATCH", "Target mismatch.");
 }
@@ -459,10 +456,21 @@ export function submitTargeted(
     }
     const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
     const generation = match?.generation ?? null;
-    const scope = match?.allowed ? match.scope : waiting(match?.scope ?? null);
+    const destination = {
+      profileId: match?.profile_id ?? null,
+      destinationRevision: match?.destination_revision ?? null,
+      released: !!match?.allowed,
+    };
     const stamped = ctx.db
-      .prepare("UPDATE requests SET connection = ?, alert_stage = ? WHERE id = ?")
-      .run(scope, match?.allowed ? 0 : 2, request.id);
+      .prepare(`UPDATE requests SET profile_id = ?, destination_revision = ?, released = ?,
+        alert_stage = ? WHERE id = ?`)
+      .run(
+        destination.profileId,
+        destination.destinationRevision,
+        Number(destination.released),
+        destination.released ? 0 : 2,
+        request.id,
+      );
     const bound = ctx.db
       .prepare(`INSERT INTO request_targets
       (request_id, registration_id, target, profile_id, destination_revision, installation_id, generation)
@@ -471,8 +479,8 @@ export function submitTargeted(
         request.id,
         registrationId,
         input.target,
-        match?.profile_id ?? null,
-        match?.destination_revision ?? null,
+        destination.profileId,
+        destination.destinationRevision,
         match?.installation_id ?? null,
         generation,
       );
@@ -484,7 +492,7 @@ export function submitTargeted(
         .run(match.scope, request.id);
     if (!match) reject(ctx, request.id, "pending", "unmatched");
     // Every new submission returns the reservation, even when already declined.
-    return { request: { ...request, connection: scope }, created };
+    return { request: { ...request, ...destination }, created };
   });
 }
 

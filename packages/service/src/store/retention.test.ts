@@ -3,6 +3,16 @@ import { toTicket } from "../ticket.js";
 import { listActivity } from "./audit.js";
 import { createContext, migrate } from "./db.js";
 import { get, sweep } from "./requests.js";
+import type { Destination } from "./types.js";
+
+const HOME: Destination = { profileId: "home", destinationRevision: "1" };
+const ALPHA: Destination = { profileId: "alpha", destinationRevision: "1" };
+const BETA: Destination = { profileId: "beta", destinationRevision: "1" };
+
+// As a grant would, so the activity view of HOME lists them.
+function releaseAll(ctx: ReturnType<typeof createContext>) {
+  ctx.db.exec("UPDATE requests SET profile_id = 'home', destination_revision = '1', released = 1");
+}
 
 // One decided request with this raw result_json, read back through the activity view.
 function factsOf(state: string, resultJson: string | null) {
@@ -13,7 +23,8 @@ function factsOf(state: string, resultJson: string | null) {
       .prepare(`INSERT INTO requests (id, created_at, session_id, sql, state, decided_at, result_json, expires_at)
         VALUES ('r', 1, 's1', 'SELECT 1', ?, 2, ?, 3)`)
       .run(state, resultJson);
-    const [e] = listActivity(ctx, null);
+    releaseAll(ctx);
+    const [e] = listActivity(ctx, HOME);
     return { reason: e.reason, error: e.error, rowCount: e.rowCount, affectedRows: e.affectedRows };
   } finally {
     ctx.db.close();
@@ -82,8 +93,9 @@ describe("durable audit counts", () => {
         rowCount: 9_000,
       });
       for (let i = 0; i < 20; i++) insert.run(`r${i}`, i + 2, big);
+      releaseAll(ctx);
       parse.mockClear();
-      const activity = listActivity(ctx, null, 20);
+      const activity = listActivity(ctx, HOME, 20);
       expect(activity.map((e) => e.rowCount)).toEqual(Array(20).fill(9_000));
       const largest = Math.max(0, ...parse.mock.calls.map(([text]) => String(text).length));
       expect(largest).toBeLessThan(1_024);
@@ -104,7 +116,8 @@ describe("durable audit counts", () => {
         .run();
       migrate(ctx.db);
       sweep(ctx);
-      expect(listActivity(ctx, null)[0]).toMatchObject({ rowCount: null, affectedRows: null });
+      releaseAll(ctx);
+      expect(listActivity(ctx, HOME)[0]).toMatchObject({ rowCount: null, affectedRows: null });
       expect(toTicket(get(ctx, "old")!, ctx.now() - ctx.resultTtl).terminal).toEqual({
         status: "approved",
         purged: true,
@@ -145,8 +158,10 @@ describe("durable audit counts", () => {
         VALUES ('s1', 1, 1, 'Synthetic retained session')`)
         .run();
       const insert = ctx.db.prepare(`INSERT INTO requests
-        (id, created_at, session_id, sql, intent, state, decided_at, result_json, policy_json, expires_at, connection)
-        VALUES (?, 1, 's1', ?, ?, 'approved', ?, '{"purged":true,"rowCount":5,"affectedRows":0}', ?, 3, ?)`);
+        (id, created_at, session_id, sql, intent, state, decided_at, result_json, policy_json, expires_at,
+          profile_id, destination_revision, released)
+        VALUES (?, 1, 's1', ?, ?, 'approved', ?, '{"purged":true,"rowCount":5,"affectedRows":0}', ?, 3,
+          ?, '1', 1)`);
       ctx.db.transaction(() => {
         for (let i = 0; i < 100_000; i++) {
           insert.run(
@@ -155,7 +170,7 @@ describe("durable audit counts", () => {
             "Review synthetic grouped commercial totals for the monthly report",
             Math.floor(i / 2),
             policy,
-            [null, "alpha", "beta"][i % 3],
+            ["alpha", "alpha", "beta"][i % 3],
           );
         }
         // Every tenth decision kept its sealed rows, so the kept flag has both answers to find.
@@ -169,7 +184,7 @@ describe("durable audit counts", () => {
         Number(ctx.db.pragma("page_size", { simple: true }));
       const prepare = vi.spyOn(ctx.db, "prepare");
       const started = performance.now();
-      const activity = listActivity(ctx, "alpha");
+      const activity = listActivity(ctx, ALPHA);
       const elapsed = performance.now() - started;
       expect(activity).toHaveLength(200);
       const expectedIds = Array.from({ length: 100_000 }, (_, i) => i)
@@ -185,18 +200,18 @@ describe("durable audit counts", () => {
         evaluation,
       });
       expect(activity.every((entry) => entry.kept === (Number(entry.id) % 10 === 0))).toBe(true);
-      expect(listActivity(ctx, null)).toHaveLength(200);
-      expect(listActivity(ctx, null).every((entry) => Number(entry.id) % 3 === 0)).toBe(true);
+      expect(listActivity(ctx, BETA)).toHaveLength(200);
+      expect(listActivity(ctx, BETA).every((entry) => Number(entry.id) % 3 === 2)).toBe(true);
       sweep(ctx);
       const statements = prepare.mock.calls.map(([sql]) => sql);
       prepare.mockRestore();
       const activitySql = statements.find((sql) => sql.includes("WITH recent"))!;
       const activityPlan = ctx.db
         .prepare(`EXPLAIN QUERY PLAN ${activitySql}`)
-        .all({ connection: "alpha", limit: 200 });
+        .all({ ...ALPHA, limit: 200 });
       expect(
         JSON.stringify(activityPlan).match(/USING COVERING INDEX idx_requests_activity/g),
-      ).toHaveLength(2);
+      ).toHaveLength(1);
       // The kept flag is one primary-key probe per served entry, never a scan of the payloads.
       expect(JSON.stringify(activityPlan)).toContain(
         "SEARCH k USING COVERING INDEX sqlite_autoindex_results_1 (request_id=?)",
@@ -212,7 +227,7 @@ describe("durable audit counts", () => {
       expect(sessionsPlan).toContain("idx_sessions_last_seen");
       expect(sessionsPlan).toContain("idx_requests_session");
       expect(ctx.db.prepare("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 100_000 });
-      expect(listActivity(ctx, "alpha")[0].sessionLabel).toBe("Synthetic retained session");
+      expect(listActivity(ctx, ALPHA)[0].sessionLabel).toBe("Synthetic retained session");
       console.info(
         `Synthetic audit: ${Math.round((afterBytes - beforeBytes) / 100_000)} bytes/decision including indexes, 200 entries read in ${elapsed.toFixed(1)} ms`,
       );
@@ -228,13 +243,14 @@ describe("activity paging", () => {
     try {
       migrate(ctx.db);
       const insert = ctx.db.prepare(`INSERT INTO requests
-        (id, created_at, session_id, sql, state, decided_at, result_json, expires_at, connection)
-        VALUES (?, 1, 's1', 'SELECT 1', 'rejected', ?, '{"reason":null}', 3, ?)`);
+        (id, created_at, session_id, sql, state, decided_at, result_json, expires_at,
+          profile_id, destination_revision, released)
+        VALUES (?, 1, 's1', 'SELECT 1', 'rejected', ?, '{"reason":null}', 3, ?, '1', 1)`);
       const id = (i: number) => `req_${i.toString(16).padStart(12, "0")}`;
       ctx.db.transaction(() => {
         for (let i = 0; i < 450; i++) {
-          // Three rows per timestamp, one per scope, so every page edge cuts a tie.
-          insert.run(id(i), Math.floor(i / 3), [null, "alpha", "beta"][i % 3]);
+          // Three rows per timestamp, two of them for alpha, so every page edge cuts a tie.
+          insert.run(id(i), Math.floor(i / 3), ["alpha", "alpha", "beta"][i % 3]);
         }
       })();
       const expected = Array.from({ length: 450 }, (_, i) => i)
@@ -244,11 +260,11 @@ describe("activity paging", () => {
 
       const prepare = vi.spyOn(ctx.db, "prepare");
       const seen: string[] = [];
-      let page = listActivity(ctx, "alpha", 199);
+      let page = listActivity(ctx, ALPHA, 199);
       while (page.length) {
         seen.push(...page.map((e) => e.id));
         const last = page[page.length - 1];
-        page = listActivity(ctx, "alpha", 199, { decidedAt: last.decidedAt!, id: last.id });
+        page = listActivity(ctx, ALPHA, 199, { decidedAt: last.decidedAt!, id: last.id });
       }
       expect(seen).toEqual(expected);
 
@@ -258,16 +274,16 @@ describe("activity paging", () => {
       prepare.mockRestore();
       const plan = ctx.db
         .prepare(`EXPLAIN QUERY PLAN ${cursorSql}`)
-        .all({ connection: "alpha", limit: 199, beforeAt: 100, beforeId: id(300) });
+        .all({ ...ALPHA, limit: 199, beforeAt: 100, beforeId: id(300) });
       expect(
         JSON.stringify(plan).match(/USING COVERING INDEX idx_requests_activity/g),
-      ).toHaveLength(2);
-      // A seek, not a filtered scan: both branches bound the index range by the cursor.
+      ).toHaveLength(1);
+      // A seek, not a filtered scan: the cursor bounds the index range.
       expect(
         plan.filter((step) =>
           String((step as { detail: string }).detail).includes("(decided_at,id)<(?,?)"),
         ),
-      ).toHaveLength(2);
+      ).toHaveLength(1);
     } finally {
       ctx.db.close();
     }
@@ -284,7 +300,8 @@ describe("sensitivity record read back", () => {
           (id, created_at, session_id, sql, state, decided_at, result_json, policy_json, expires_at)
           VALUES ('req_000000000001', 1, 's1', 'SELECT 1', 'rejected', 2, '{"reason":null}', ?, 3)`)
         .run(JSON.stringify({ sensitivity: { pii: "yes", value: false, client: false } }));
-      expect(listActivity(ctx, null)[0].sensitivity).toBeUndefined();
+      releaseAll(ctx);
+      expect(listActivity(ctx, HOME)[0].sensitivity).toBeUndefined();
     } finally {
       ctx.db.close();
     }

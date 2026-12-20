@@ -9,7 +9,13 @@ import {
   token,
 } from "./db.js";
 import { knownCount, type RawRow, toRequest } from "./rows.js";
-import { type GatekeeperRequest, type Outcome, type RequestState, StoreError } from "./types.js";
+import {
+  type Destination,
+  type GatekeeperRequest,
+  type Outcome,
+  type RequestState,
+  StoreError,
+} from "./types.js";
 
 // `created` is false when an idempotency key replayed an existing proposal. The
 // desktop alert keys off it, so a retry never raises a second banner.
@@ -84,17 +90,21 @@ export function submit(
       result_json: null,
       policy_json: input.policy === undefined ? null : JSON.stringify(input.policy),
       expires_at: now + ctx.ttl,
-      connection: null,
+      profile_id: null,
+      destination_revision: null,
+      released: 0,
     };
     try {
       ctx.db
         .prepare(
           `INSERT INTO requests
               (id, created_at, session_id, sql, intent, idempotency_key, state,
-               lease_id, lease_expires_at, lease_holder, decided_at, result_json, policy_json, expires_at, connection, alert_stage)
+               lease_id, lease_expires_at, lease_holder, decided_at, result_json, policy_json, expires_at,
+               profile_id, destination_revision, released, alert_stage)
              VALUES
               (@id, @created_at, @session_id, @sql, @intent, @idempotency_key, @state,
-               @lease_id, @lease_expires_at, @lease_holder, @decided_at, @result_json, @policy_json, @expires_at, @connection, @alert_stage)`,
+               @lease_id, @lease_expires_at, @lease_holder, @decided_at, @result_json, @policy_json, @expires_at,
+               @profile_id, @destination_revision, @released, @alert_stage)`,
         )
         .run({ ...row, alert_stage: 1 });
     } catch (err) {
@@ -120,20 +130,19 @@ export function claimNext(
   ctx: StoreContext,
   holder: string,
   leaseMs: number,
-  connection: string | null = null,
+  destination: Destination,
 ): GatekeeperRequest | null {
   return queueTransaction(ctx, (): GatekeeperRequest | null => {
     settleQueue(ctx);
-    // Offer a proposal only if it is unstamped or stamped with the plugin's
-    // current connection, so a query submitted for one database never runs on
-    // another after a connection switch.
+    // Offer only a proposal a grant released for this destination, so a query proposed for
+    // one database never runs on another.
     const oldest = ctx.db
       .prepare(
         `SELECT * FROM requests
-             WHERE state = 'pending' AND (connection IS NULL OR connection = ?)
+             WHERE state = 'pending' AND released = 1 AND profile_id = ? AND destination_revision = ?
            ORDER BY created_at ASC LIMIT 1`,
       )
-      .get(connection) as RawRow | undefined;
+      .get(destination.profileId, destination.destinationRevision) as RawRow | undefined;
     if (!oldest) {
       return null;
     }

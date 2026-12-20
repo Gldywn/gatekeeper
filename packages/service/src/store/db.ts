@@ -90,14 +90,22 @@ const MIGRATIONS = [
     result_json TEXT,
     policy_json TEXT,
     expires_at INTEGER NOT NULL,
-    connection TEXT,
+    -- The destination the request was proposed for, null when no profile matched its target.
+    -- request_targets keeps the same binding with its attribution, and a replay checks both.
+    profile_id TEXT,
+    destination_revision TEXT,
+    -- 1 once a grant released the request for review on that destination. Only a released
+    -- request can be claimed or appear in the destination's history.
+    released INTEGER NOT NULL DEFAULT 0,
     -- 0: the alert waits for the host, 1: alerted, 2: reminded.
     alert_stage INTEGER NOT NULL DEFAULT 1,
     -- An approved result's counts beside it, so the history never parses its rows.
     -- row_count is -1 when the host cut the rows and the total is unknown: never sum it.
     row_count INTEGER,
     affected_rows INTEGER,
-    attempt_id TEXT
+    attempt_id TEXT,
+    CHECK ((profile_id IS NULL) = (destination_revision IS NULL)),
+    CHECK (released = 0 OR (released = 1 AND profile_id IS NOT NULL))
   );
   CREATE INDEX idx_requests_state ON requests(state, created_at);
   CREATE UNIQUE INDEX idx_requests_idem
@@ -108,7 +116,8 @@ const MIGRATIONS = [
   CREATE INDEX idx_session_decisions ON requests(session_id, decided_at)
     WHERE decided_at IS NOT NULL;
   CREATE INDEX idx_requests_activity
-    ON requests(connection, decided_at DESC, id DESC) WHERE decided_at IS NOT NULL;
+    ON requests(profile_id, destination_revision, decided_at DESC, id DESC)
+    WHERE decided_at IS NOT NULL AND released = 1;
   -- Only results still holding rows, so each sweep skips the growing retained history.
   CREATE INDEX idx_requests_result_purge
     ON requests(state, decided_at) WHERE state = 'approved' AND decided_at IS NOT NULL

@@ -21,6 +21,12 @@ export class StoreError extends Error {
   }
 }
 
+// A saved profile at one revision: what a grant, a claim and the history are bound to.
+export interface Destination {
+  profileId: string;
+  destinationRevision: string;
+}
+
 export interface GatekeeperRequest {
   id: string;
   createdAt: number;
@@ -36,7 +42,9 @@ export interface GatekeeperRequest {
   result: unknown;
   policy: unknown;
   expiresAt: number;
-  connection: string | null;
+  profileId: string | null;
+  destinationRevision: string | null;
+  released: boolean;
   // The one reservation an executing request is under; null in every other state.
   attemptId: string | null;
 }

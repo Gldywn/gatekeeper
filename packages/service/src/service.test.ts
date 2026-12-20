@@ -23,7 +23,7 @@ import { forget, requestMetadata } from "./metadata.js";
 import { ModelReviews } from "./models.js";
 import * as postgres from "./postgres-input.js";
 import { lines } from "./private.js";
-import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
+import { decide, type Profile, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
@@ -185,7 +185,13 @@ async function connect(app: App, secret: string) {
 
 function seed(ctx: StoreContext, name: string) {
   const { request } = submit(ctx, { sessionId: name, sql: `SELECT '${name}'` });
-  const lease = claimNext(ctx, name, 30_000)!.leaseId!;
+  const destination = { profileId: name, destinationRevision: "1" };
+  ctx.db
+    .prepare(
+      "UPDATE requests SET profile_id = ?, destination_revision = ?, released = 1 WHERE id = ?",
+    )
+    .run(name, "1", request.id);
+  const lease = claimNext(ctx, name, 30_000, destination)!.leaseId!;
   markExecuting(ctx, request.id, lease);
   resolve(ctx, request.id, lease, { status: "approved", rows: [name], fields: [] });
   ctx.db.exec("INSERT OR REPLACE INTO alerts (id, last_alert_at) VALUES (1, 1234)");
@@ -385,9 +391,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         targetRejection: target === billing.name ? "decline" : "unmatched",
       });
     }
-    expect(app.ctx.db.prepare("SELECT id FROM requests WHERE connection IS NULL").all()).toEqual(
-      [],
-    );
+    expect(app.ctx.db.prepare("SELECT id FROM requests WHERE released = 1").all()).toEqual([]);
   });
 
   it("keeps the original registration and revision through name reuse, parallel claims and restart", async () => {
@@ -410,8 +414,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect((await a.client.callTool({ name: propose, arguments: input })).isError).toBe(true);
     for (const name of [cancel, read])
       expect((await b.client.callTool({ name, arguments: { request_id: id } })).isError).toBe(true);
-    const claim = (profile: Profile) => claimNext(ctx, "native", 30_000, profileScope(profile));
-    expect(claimNext(ctx, "native", 30_000)).toBeNull();
+    const claim = (profile: Profile) => claimNext(ctx, "native", 30_000, profile);
     expect(claim(billing)).toBeNull();
     const edited = { ...billing, destinationRevision: "2" };
     profiles[0] = { ...billing, profileId: "replacement" };
@@ -2149,7 +2152,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { ctx, client, answer } = await labeled();
     const { requestId } = await call(client, propose, proposal);
     expect(await answer("allow")).toEqual({});
-    const lease = claimNext(ctx, "native", 30_000, profileScope(billing))!.leaseId!;
+    const lease = claimNext(ctx, "native", 30_000, billing)!.leaseId!;
     const rows = Array(1000).fill({ values: Array(3000).fill(0) });
     const { decidedAt } = resolve(ctx, requestId, lease, {
       status: "approved",

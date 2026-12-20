@@ -21,7 +21,9 @@ export interface RawRow {
   result_json: string | null;
   policy_json: string | null;
   expires_at: number;
-  connection: string | null;
+  profile_id: string | null;
+  destination_revision: string | null;
+  released: number;
   attempt_id?: string | null;
 }
 
@@ -66,7 +68,9 @@ export function toRequest(raw: RawRow): GatekeeperRequest {
     result: raw.result_json === null ? null : JSON.parse(raw.result_json),
     policy: raw.policy_json === null ? null : JSON.parse(raw.policy_json),
     expiresAt: raw.expires_at,
-    connection: raw.connection,
+    profileId: raw.profile_id,
+    destinationRevision: raw.destination_revision,
+    released: raw.released === 1,
     attemptId: raw.attempt_id ?? null,
   };
 }
