@@ -4,8 +4,8 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/../../.."
 : "${GATEKEEPER_SIGNING_IDENTITY:?Choose a Developer ID Application identity}"
 : "${GATEKEEPER_NOTARY_PROFILE:?Choose a notarytool keychain profile}"
-if [[ $GATEKEEPER_SIGNING_IDENTITY == - || $# != 0 ]]; then
-  echo "Release requires Developer ID signing and takes no arguments." >&2
+if [[ $GATEKEEPER_SIGNING_IDENTITY == - || $# -gt 1 || ($# == 1 && $1 != --upload) ]]; then
+  echo "Release requires Developer ID signing. Usage: release.sh [--upload]" >&2
   exit 1
 fi
 profile=$GATEKEEPER_NOTARY_PROFILE
@@ -108,5 +108,23 @@ xcrun stapler validate "$dmg"
 codesign --verify --strict --verbose=2 "$dmg" 2>&1
 assess -t open --context context:primary-signature "$dmg"
 shasum -a 256 "$dmg"
+check_source
+scripts/plugin-zip.sh "$run"
+cp legacy/beekeeper-plugin/manifest.json "$run/manifest.json"
+plugin="$run/gatekeeper-$(jq -er .version "$run/manifest.json").zip"
+check_source
 echo "Verified $dmg"
 echo "Verified $dmg" >&3
+
+if [[ ${1:-} == --upload ]]; then
+  repo=Gldywn/gatekeeper
+  tag="v$(jq -er .version package.json)"
+  tagged=$(gh api "repos/$repo/commits/$tag" --jq .sha)
+  if [[ $tagged != "$revision" ]] ||
+    ! gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft | grep -Fxq true; then
+    echo "Expected a draft release for $tag at $revision." >&2
+    exit 1
+  fi
+  gh release upload "$tag" --repo "$repo" "$dmg" "$run/manifest.json" "$plugin"
+  echo "Attached the disk image and Beekeeper plugin to draft $tag." >&3
+fi

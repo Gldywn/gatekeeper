@@ -62,7 +62,7 @@ only at Apple's secure prompt.
 Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
 at its root to use the same pinned dependencies as CI. The script compares the
 lockfile with the copy in the default pnpm virtual store. Keep the checkout
-unchanged until the script prints `Verified`.
+unchanged until the script exits.
 From the repository root in zsh, select the identity by its certificate hash
 from the first command and enter the saved profile name.
 
@@ -96,7 +96,8 @@ The script prints each submission ID before waiting for Apple. If notarization
 fails or Apple reports issues, the terminal shows the available summary and issues.
 Keep `release.log` and both `*.notary.json` reports in the private run directory
 under `.orch/`. Only use `Gatekeeper.dmg` after the script prints
-`Verified`. The ZIP is the submission to Apple. Nothing is published by this script.
+`Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
+The command above prepares the files without uploading them to GitHub.
 
 ## PostgreSQL TLS roots
 
@@ -108,9 +109,9 @@ Node, compare the certificates added and removed before changing that digest.
 Run the [native TLS test](DEVELOPMENT.md#mac-app) after rebuilding. A custom CA
 replaces the embedded roots for that connection.
 
-### Kev helper
+## Kev helper
 
-The same script signs the Kev helper, `GatekeeperKev.app`, built separately (see
+`packages/app/scripts/sign.sh` signs the Kev helper, `GatekeeperKev.app`, built separately (see
 [DEVELOPMENT.md](DEVELOPMENT.md#kev-helper)). It signs exactly the Mach-O files that
 `packages/app/kev/helper.json` lists under `code`, libraries first, each with an identifier
 derived from its path, then the bundle, which signs the launcher. A Developer ID build hardens
@@ -166,8 +167,9 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
   (`force-tag-creation`), with no assets. Nobody sees a release until a human publishes it.
 - **Signing stays on the owner's Mac.** The Developer ID identity and the notarization
   credentials live in the owner's login keychain and never enter the repository or CI. The
-  release script signs, notarizes and staples the app and its disk image. The signed
-  update archive and draft uploads are still pending.
+  release script signs, notarizes and staples the app and its disk image. With
+  `--upload` it attaches the disk image and frozen plugin to the draft.
+  The signed update archive is still pending.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
 
@@ -184,8 +186,15 @@ Beekeeper's community registry then keep installing the plugin, and Beekeeper's 
 update, on by default for a plugin installed from its plugin manager, moves installed 1.3.1
 copies to 1.3.2.
 
-The release script does not attach them yet. Wire that step before the first app release is
-published.
+CI and `release.sh` run the same packaging script. It checks the frozen file list,
+SHA-256 checksums, plugin ID and version, then tests the ZIP and compares its
+manifest with the standalone file.
+
+For a release, sign in with GitHub CLI and append `--upload` to the
+`packages/app/scripts/release.sh` command above. The script checks that the tag
+for the root `package.json` version points to the built commit and that the
+release is a draft. It uploads `Gatekeeper.dmg`, `manifest.json` and
+`gatekeeper-1.3.2.zip` together. It never publishes the draft or replaces assets.
 
 The frozen build never looks up the latest release, so it does not offer app versions as
 plugin updates. Until a copy installed from the `v1.3.1` release moves to 1.3.2, its version
@@ -239,7 +248,8 @@ These need a human with account access. None of them are in the repo.
    It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json` and
    the app's `Cargo.toml` and `Cargo.lock`, with the same version in all of them.
 3. Merge it. release-please creates the draft release and its tag.
-4. Run the release script on the owner's Mac against that tag, and attach its assets.
+4. From that tag on the owner's Mac, run the release script with `--upload`.
+   Check that the draft includes the disk image, both plugin files and the update assets.
 5. Publish the draft as the latest release, not a prerelease.
 
 If a step needs a retry, delete the draft's assets and run the script again; the draft and

@@ -1,6 +1,26 @@
 #!/bin/bash
 set -euo pipefail
 
+case ${0##*/} in
+  dmg.sh) touch "$2"; exit 0 ;;
+  git)
+    if [[ $1 == rev-parse ]]; then echo test-commit; fi
+    exit 0 ;;
+  gh)
+    case "$1 $2" in
+      'api repos/Gldywn/gatekeeper/commits/v1.4.0') echo "$tagged" ;;
+      'release view')
+        [[ $3 == v1.4.0 && $4 == --repo && $5 == Gldywn/gatekeeper ]]
+        echo "$draft" ;;
+      'release upload')
+        [[ $3 == v1.4.0 && $4 == --repo && $5 == Gldywn/gatekeeper && $# == 8 ]]
+        mkdir attached
+        cp "$6" "$7" "$8" attached/ ;;
+      *) exit 1 ;;
+    esac
+    exit 0 ;;
+esac
+
 if [[ ${0##*/} == spctl ]]; then
   echo 'source=Notarized Developer ID'
   exit 0
@@ -36,22 +56,29 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-mkdir -p bin packages/app/scripts packages/app/src-tauri node_modules/.pnpm
+mkdir -p bin packages/app/scripts packages/app/src-tauri node_modules/.pnpm legacy scripts
 cp "$scripts/release.sh" packages/app/scripts/
+cp "$scripts/../../../scripts/plugin-zip.sh" scripts/
+cp -R "$scripts/../../../legacy/beekeeper-plugin" legacy/
+cp "$scripts/../../../LICENSE" .
+echo '{"version":"1.4.0"}' > package.json
 touch packages/app/src-tauri/service-node-version pnpm-lock.yaml node_modules/.pnpm/lock.yaml
-ln -s "$scripts/release.test.sh" bin/xcrun
-ln -s "$scripts/release.test.sh" bin/spctl
+ln -s "$scripts/release.test.sh" packages/app/scripts/dmg.sh
+for tool in git gh xcrun spctl; do
+  ln -s "$scripts/release.test.sh" "bin/$tool"
+done
 # Never fall back to the real Apple tools if a stub is missing.
-for tool in dirname cmp mkdir mktemp cat jq grep tee; do
+for tool in dirname cmp mkdir mktemp cat jq grep tee bash cp touch rm diff cut find sed sort zip unzip shasum; do
   ln -s "$(command -v "$tool")" "bin/$tool"
 done
-for tool in git sw_vers xcodebuild rustc cargo node pnpm ditto codesign syspolicy_check osascript bash plutil shasum; do
+for tool in sw_vers xcodebuild rustc cargo node pnpm ditto codesign syspolicy_check osascript plutil; do
   ln -s /usr/bin/true "bin/$tool"
 done
 
 run() {
-  env -i PATH="$work/bin" result="$1" GATEKEEPER_SIGNING_IDENTITY=test \
-    GATEKEEPER_NOTARY_PROFILE=test-profile /bin/bash packages/app/scripts/release.sh >terminal 2>&1
+  env -i PATH="$work/bin" result="$1" draft="${draft:-true}" tagged="${tagged:-test-commit}" \
+    GATEKEEPER_SIGNING_IDENTITY=test \
+    GATEKEEPER_NOTARY_PROFILE=test-profile /bin/bash packages/app/scripts/release.sh "${@:2}" >terminal 2>&1
 }
 if run Rejected; then exit 1; fi
 grep -F 'Team is not yet configured for notarization.' terminal
@@ -64,3 +91,23 @@ grep -F 'test-zip. Waiting for Apple.' terminal
 grep -F 'test-dmg. Waiting for Apple.' terminal
 grep -F 'Verified ' terminal
 jq -e '.status == "Accepted" and .issues == []' .orch/release.*/Gatekeeper.dmg.notary.json
+test ! -e attached
+if draft=false run Accepted --upload; then exit 1; fi
+if tagged=other-commit run Accepted --upload; then exit 1; fi
+test ! -e attached
+run Accepted --upload
+test -f attached/Gatekeeper.dmg
+cmp legacy/beekeeper-plugin/manifest.json attached/manifest.json
+unzip -q attached/gatekeeper-1.3.2.zip -d extracted
+cmp extracted/manifest.json attached/manifest.json
+(cd extracted && shasum -a 256 -c --quiet ../legacy/beekeeper-plugin/SHA256SUMS)
+mv attached verified
+touch legacy/beekeeper-plugin/dist/extra
+if run Accepted --upload; then exit 1; fi
+grep -F dist/extra .orch/release.*/release.log
+test ! -e attached
+mv legacy/beekeeper-plugin/dist/extra .
+echo changed >> legacy/beekeeper-plugin/dist/index.html
+if run Accepted --upload; then exit 1; fi
+grep -F 'dist/index.html: FAILED' .orch/release.*/release.log
+test ! -e attached
