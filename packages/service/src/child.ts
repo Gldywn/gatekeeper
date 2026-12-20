@@ -2,6 +2,7 @@ import { createPrivateKey, createPublicKey } from "node:crypto";
 import { Socket } from "node:net";
 import { postgresInput } from "./postgres-input.js";
 import { startAppService } from "./service.js";
+import { UnsupportedSchema } from "./store/db.js";
 import { SERVER_IDENTITY } from "./version.js";
 
 async function start() {
@@ -47,4 +48,8 @@ async function start() {
     `${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey, parser })}\n`,
   );
 }
-void start().catch(() => process.exit(process.exitCode === 75 ? 75 : 1));
+// The host keeps no stderr from this process: 75 tells it the store is busy, 65 that the store
+// comes from another version, which no retry fixes.
+void start().catch((error) =>
+  process.exit(process.exitCode === 75 ? 75 : error instanceof UnsupportedSchema ? 65 : 1),
+);

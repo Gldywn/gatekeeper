@@ -207,7 +207,13 @@ impl Process {
             .exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
             "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))
         else {
-            *busy = service.stop() == Some(75);
+            let status = service.stop();
+            *busy = status == Some(75);
+            // Every launch fails the same way until someone moves the file, and the child's
+            // stderr is discarded.
+            if status == Some(65) {
+                eprintln!("service start failed: app.sqlite comes from another app version");
+            }
             #[cfg(test)]
             if let Some(status) = service.child.status {
                 eprintln!(
