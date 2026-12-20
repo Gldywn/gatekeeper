@@ -29,6 +29,9 @@ or its contents. The service checks ownership and mode bits only.
 
 `stateDir/app.sqlite` holds the queue and registration digests on one exclusive
 SQLite connection. `socketDir/relay.sock` accepts authenticated relay streams.
+`PRAGMA user_version` counts the schema steps applied to the file. Startup
+applies the missing steps in one transaction. It refuses a file from an unknown
+version, including one created before versions, and leaves it unchanged.
 Startup waits for migration, the first sweep and the private listener. A busy
 store or socket fails startup immediately. Wait for the previous child to exit
 before relaunching. Control EOF alone does not mean shutdown has finished.
@@ -49,7 +52,9 @@ uses the currently displayed database.
 
 The reservation and its `request_targets` row commit together. The row records
 the installation, registration, original name, profile ID, destination revision
-and generation for a match. A retry in the same session must match the SQL,
+and generation for a match. The request keeps the same profile ID and revision,
+and whether a grant released it. Only a released request can be claimed, and
+only for its own destination. A retry in the same session must match the SQL,
 name and stored binding. It never looks up the name again.
 Never resubmit automatically after losing a reply.
 

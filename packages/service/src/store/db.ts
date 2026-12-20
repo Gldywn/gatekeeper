@@ -72,7 +72,7 @@ export function queueTransaction<T>(ctx: StoreContext, fn: () => T): T {
 }
 
 // The service's own schema, one step per version: PRAGMA user_version counts the steps applied.
-// Add a step for each change and never edit one a release has shipped: history is kept for good.
+// Add a step for each change. Never edit one a release has shipped: its stores already ran it.
 const MIGRATIONS = [
   `CREATE TABLE requests (
     id TEXT PRIMARY KEY,

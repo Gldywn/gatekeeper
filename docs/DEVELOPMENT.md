@@ -37,6 +37,11 @@ bundled roots, compiles libpq, OpenSSL and the Swift relay, and builds
 `better_sqlite3.node` against the service headers in a separate directory.
 The app needs neither Node nor the workspace at runtime.
 
+The service refuses an `app.sqlite` written by a development build from before the queue had
+a schema version, and the app then runs without its service. Move `app.sqlite` and its
+`-wal` and `-shm` files out of the app's data folder to start with an empty queue. Agents
+must register again.
+
 Run `cargo test --locked --offline` from `packages/app/src-tauri`.
 Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
