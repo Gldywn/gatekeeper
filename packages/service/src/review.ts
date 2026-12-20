@@ -29,6 +29,7 @@ const binding = lease.omit({ attemptId: true }).extend({
 const attempt = binding.extend({
   source: z.enum(["human", "automatic"]),
   attemptId: z.string(),
+  verdict: z.enum(["read", "write", "destructive", "unknown"]),
   access: z.enum(["read", "write", "destructive"]),
   modeGeneration: z.string().uuid().optional(),
 });
@@ -150,7 +151,12 @@ export function decideReview(
     source,
   } = action;
   const row = requireLease(ctx, id, leaseId);
-  const fingerprint = (attemptId: string, access: string, modeGeneration?: string) =>
+  const fingerprint = (
+    attemptId: string,
+    verdict: string,
+    access: string,
+    modeGeneration?: string,
+  ) =>
     createHash("sha256")
       .update(
         JSON.stringify([
@@ -164,6 +170,7 @@ export function decideReview(
           destinationRevision,
           sql,
           source,
+          verdict,
           access,
           ...(modeGeneration ? [modeGeneration] : []),
         ]),
@@ -252,7 +259,11 @@ export function decideReview(
       access = verdict;
     else throw Error();
     const modeGeneration = read ? undefined : armed?.generation;
-    const approval = action.kind === "auto" ? { source, decision: automatic() } : { source };
+    // The confirmation of an unknown statement is part of the decision the person made.
+    const approval =
+      action.kind === "auto"
+        ? { source, decision: automatic() }
+        : { source, ...(verdict === "unknown" && { confirmed: true as const }) };
     const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
       requestId: id,
@@ -284,9 +295,15 @@ export function decideReview(
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.reservation',?),
         lease_expires_at=max(lease_expires_at,?), access=?, armed_mode=? WHERE id=?`)
-      .run(fingerprint(attemptId, access, modeGeneration), ctx.now() + LEASE_MS, access, mode, id);
+      .run(
+        fingerprint(attemptId, verdict, access, modeGeneration),
+        ctx.now() + LEASE_MS,
+        access,
+        mode,
+        id,
+      );
     return {
-      bound: { ...bound, attemptId, access, ...(modeGeneration && { modeGeneration }) },
+      bound: { ...bound, attemptId, verdict, access, ...(modeGeneration && { modeGeneration }) },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
       marks: action.kind === "auto" ? rules(ctx, action).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
@@ -296,7 +313,7 @@ export function decideReview(
     row.state !== "executing" ||
     row.attemptId !== action.attemptId ||
     (row.policy as { reservation?: string })?.reservation !==
-      fingerprint(action.attemptId, action.access, action.modeGeneration) ||
+      fingerprint(action.attemptId, action.verdict, action.access, action.modeGeneration) ||
     (row.policy as { approval?: { source: string } })?.approval?.source !== source
   )
     throw Error();
@@ -305,7 +322,7 @@ export function decideReview(
     // Any mode change, reset or protection change since the decision keeps it unsent.
     // Only an ordinary read, bound without a generation, is independent of the mode.
     if (
-      (action.access !== "read" || action.modeGeneration !== undefined) &&
+      action.verdict !== "read" &&
       (!action.modeGeneration || currentMode(ctx, action)?.generation !== action.modeGeneration)
     )
       throw Error();

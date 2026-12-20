@@ -268,6 +268,7 @@ impl Card {
         let binding = self.bound.as_object_mut().ok_or(())?;
         binding.remove("attemptId");
         binding.remove("access");
+        binding.remove("verdict");
         let view = self.view.as_object_mut().ok_or(())?;
         view.remove("startedAt");
         view.remove("automatic");
@@ -696,6 +697,8 @@ impl Host {
         }
         card.bound["attemptId"] = json!(attempt);
         card.bound["access"] = json!("read");
+        // The reservation must agree with the verdict the card was claimed under.
+        card.bound["verdict"] = card.view["verdict"].clone();
         if reply["bound"] != card.bound {
             return Err(());
         }
@@ -930,7 +933,7 @@ impl Host {
                 .ok_or(())?;
             let view = json!({
                 "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
-                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
+                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
                 "sessionId":reply["sessionId"], "session":{
                     "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
@@ -1353,7 +1356,7 @@ fn withdrawn_auto_attempt_keeps_only_the_human_binding() {
     card.model = Some(Uuid::new_v4());
     card.stop = Some(mpsc::channel().1);
     card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
-        "source":"automatic","access":"read","attemptId":"old"});
+        "source":"automatic","access":"read","verdict":"read","attemptId":"old"});
     card.view = json!({"id":"one","decision":{"concerns":[]},"automatic":true,
         "startedAt":1,"stop":"pending"});
     card.return_to_review(&json!({"kind":"routines","finding":"Review required."}))

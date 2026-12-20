@@ -1698,6 +1698,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           ...approve,
           kind: undefined,
           attemptId: expect.any(String),
+          verdict: "unknown",
           access: "read",
           modeGeneration,
         });
@@ -1810,9 +1811,22 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           ...approve,
           kind: undefined,
           attemptId: expect.any(String),
+          verdict,
           access,
           ...(verdict !== "read" && { modeGeneration }),
         });
+        // The verdict is part of the binding: changed or left out, it names no reservation.
+        const { verdict: _shown, ...unclassed } = bound;
+        const other = verdict === "read" ? "write" : "read";
+        const stale = { status: "failed", error: "stale" };
+        for (const step of [
+          { kind: "dispatch" },
+          { kind: "withdraw" },
+          { kind: "resolve", outcome: stale },
+        ]) {
+          expect(await act({ ...bound, verdict: other, ...step })).toBeNull();
+          expect(await act({ ...unclassed, ...step })).toBeNull();
+        }
         expect(facts(approve.requestId)).toEqual({ verdict, access, armed_mode: mode });
         if (access !== "read")
           expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
@@ -1908,7 +1922,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("binds every unknown statement to the generation it was confirmed under", async () => {
     const open = { ...billing, readOnly: false };
-    const app = await labeled(root(), [open, warehouse]);
+    const dir = root();
+    const app = await labeled(dir, [open, warehouse]);
     const { send, ctx, client } = app;
     const act = (action: object) => send({ command: "review", action });
     const arm = (mode: string) => send({ command: "mode", ...scopeOf(open), mode });
@@ -1976,6 +1991,25 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await arm("read");
     expect(await act({ ...reading, kind: "dispatch" })).toBeTruthy();
     expect(ctx.db.prepare("SELECT count(*) FROM modes").pluck().get()).toBe(2);
+    // The approval records the confirmation, and history keeps what was decided after a restart.
+    const receipt = { status: "approved", rows: [], fields: [], truncated: false, rowCount: 0 };
+    expect(await act({ ...again.bound, kind: "resolve", outcome: receipt })).toEqual({});
+    const recorded = again.bound.requestId;
+    expect(get(ctx, recorded)?.policy).toMatchObject({
+      approval: { source: "human", confirmed: true },
+    });
+    await app.close();
+    const next = await start(dir, undefined, [open, warehouse]);
+    // History reads the recorded verdict, never a later classification of the same SQL.
+    next.ctx.db.prepare("UPDATE requests SET verdict = 'destructive' WHERE id = ?").run(recorded);
+    const history = { command: "history", ...scopeOf(open) };
+    const { page } = await next.send(history);
+    expect(page.find((e: { id: string }) => e.id === recorded)).toMatchObject({
+      verdict: "destructive",
+      access: "read",
+      armedMode: "read",
+      approval: { source: "human", confirmed: true },
+    });
   });
 
   it.each(["cancelled", "failed"])(

@@ -234,10 +234,11 @@ reset, Read included, gets a new `generation`.
 | `blocked` | none | none |
 
 A change and every unknown statement need the approval to name
-the current `modeGeneration`. The binding then carries it, and dispatch is
-refused once that generation is no longer current. A sent attempt still settles.
+the current `modeGeneration`. The binding carries the verdict, the bound access
+and that generation, and dispatch is refused once that generation is no longer current. A sent attempt still settles.
 An approved resolution may include `affectedRows`, never for `read` access.
-The request keeps its verdict, bound access and armed mode for history. Keep the returned binding intact through
+The request keeps its verdict, bound access and armed mode for history, and the
+approval of an unknown statement records its confirmation. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
 The optional approval flags record the sensitivity and load indicators shown
 at the time of approval. They do not determine the verdict or authorize SQL.
