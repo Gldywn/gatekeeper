@@ -57,6 +57,8 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "export"
                 | "copy"
                 | "settings"
+                | "setUsage"
+                | "usageCommand"
                 | "serviceAction"
                 | "quit"
                 | "saveModel"
@@ -78,6 +80,16 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
     ) {
         return editor::layout(&window, body);
+    }
+    if body == &serde_json::json!({"action":"usageCommand"}) {
+        #[cfg(not(feature = "proof"))]
+        unsafe {
+            unsafe extern "C" {
+                fn usage_command();
+            }
+            usage_command();
+        }
+        return Ok(true.into());
     }
     if body == &serde_json::json!({"action":"releaseNotes"}) {
         #[cfg(not(feature = "proof"))]
@@ -329,12 +341,13 @@ fn main() {
                         "gatekeeper-service"
                     });
                     let host = Arc::new(Mutex::new(
-                        Host::start(root, launch, profiles, relay, entry)
+                        Host::start(root.clone(), launch, profiles, relay, entry)
                             .map_err(|_| std::io::Error::other("service unavailable"))?,
                     ));
                     #[cfg(feature = "proof")]
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
+                    gatekeeper_app::usage::schedule(root, app.package_info().version.to_string());
                     app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

@@ -28,6 +28,7 @@ export const scenario = {
   service: params.get("service") ?? "running",
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
+  usage: params.get("usage"),
 };
 
 export const NOW = Date.now();
@@ -213,7 +214,8 @@ export function history(list: Profile[]): Entry[] {
     const s = session(i + 1);
     // Two a day for the latest ones, then spread over the past weeks.
     const decidedAt = NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
-    const rows = state === "approved" ? result(SQL[key]) : null;
+    const sql = scenario.usage === "columns" && i === 0 ? "SELECT 1, 2 AS total, 3" : SQL[key];
+    const rows = state === "approved" ? result(sql) : null;
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -222,9 +224,10 @@ export function history(list: Profile[]): Entry[] {
       harness: s.harness,
       project: s.project,
       sessionLabel: s.sessionLabel,
-      sql: SQL[key],
-      intent,
+      sql,
+      intent: sql === SQL[key] ? intent : "Check three values",
       state,
+      approval: state === "approved" ? { source: "human" as const } : undefined,
       reason,
       error: null,
       rowCount: rows?.rowCount ?? null,
@@ -289,6 +292,15 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
+  if (sql === "SELECT 1, 2 AS total, 3")
+    return table(
+      [
+        ["?column?", INT],
+        ["total", INT],
+        ["?column?", INT],
+      ],
+      [["1", "2", "3"]],
+    );
   if (sql === SQL.dup)
     return table(
       [

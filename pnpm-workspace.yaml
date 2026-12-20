@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
   - landing
+  - usage
 
 # Supply chain: refuse any dependency version published less than 7 days ago.
 minimumReleaseAge: 10080

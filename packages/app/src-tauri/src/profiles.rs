@@ -448,6 +448,10 @@ impl Profiles {
         self.directory.profiles.get(&id)?.setup.as_ref()
     }
 
+    pub(crate) fn has_connections(&self) -> bool {
+        !self.directory.profiles.is_empty()
+    }
+
     pub(crate) fn configured(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.directory
             .profiles

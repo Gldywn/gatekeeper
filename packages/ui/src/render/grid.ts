@@ -18,14 +18,16 @@ export function mountResultGrid(
   maxHeight: number,
   // The result bar: Tabulator's pager mounts in `pager`, the position is written to `count`.
   bar?: { pager: HTMLElement; count: HTMLElement; separator?: string },
-  labels?: string[],
+  labels?: { name: string; unnamed?: boolean }[],
   rowHeader?: ColumnDefinition,
 ): TabulatorFull {
   const names = resultColumns(result);
   const table = new TabulatorFull(host, {
     data: result.rows,
     ...(rowHeader && { rowHeader }),
-    columns: names.map((name, i) => columnDef(name, result.rows, labels?.[i])),
+    columns: names.map((name, i) =>
+      columnDef(name, result.rows, labels?.[i]?.name, labels?.[i]?.unnamed),
+    ),
     // fitColumns fills the overlay width so there's no dead gutter; many columns keep
     // their minWidth and scroll horizontally rather than squashing unreadably.
     layout: "fitColumns",
@@ -85,6 +87,7 @@ export function columnDef(
   field: string,
   rows: Record<string, unknown>[],
   name = field,
+  unnamed = false,
 ): ColumnDefinition {
   const numeric = isNumericColumn(field, rows);
   // The pii/client accent rides the same cssClass that Tabulator applies to header and
@@ -93,7 +96,7 @@ export function columnDef(
   return {
     title: name,
     // Tabulator writes a plain title as HTML, and a column name is whatever the query aliased.
-    titleFormatter: () => span("gk-col-name", name),
+    titleFormatter: () => span(unnamed ? "gk-col-name unnamed" : "gk-col-name", name),
     field,
     hozAlign: numeric ? "right" : "left",
     headerHozAlign: numeric ? "right" : "left",

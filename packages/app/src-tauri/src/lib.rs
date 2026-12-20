@@ -17,3 +17,5 @@ pub mod profiles;
 pub mod service;
 #[cfg(target_os = "macos")]
 pub mod update;
+#[cfg(target_os = "macos")]
+pub mod usage;

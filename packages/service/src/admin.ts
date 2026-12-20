@@ -51,6 +51,7 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
+  z.object({ command: z.literal("usage"), day: z.number().int().nonnegative() }).strict(),
   modelCommand,
   permissionCommand,
   z
@@ -258,6 +259,18 @@ export async function serveAdmin(
       }
       case "heartbeat":
         return host.heartbeat();
+      case "usage": {
+        const start = input.day * 86_400_000;
+        return ctx.db
+          .prepare(`SELECT count(*) AS requests,
+          count(*) FILTER (WHERE json_extract(policy_json, '$.approval.source') = 'automatic') AS automatic,
+          count(*) FILTER (WHERE state = 'rejected' AND json_extract(policy_json, '$.declinedBy') = 'human') AS denied,
+          EXISTS(SELECT 1 FROM requests) AS requested,
+          EXISTS(SELECT 1 FROM requests WHERE json_extract(policy_json, '$.approval.source') = 'human'
+            OR json_extract(policy_json, '$.declinedBy') = 'human') AS decided
+          FROM requests WHERE created_at >= ? AND created_at < ?`)
+          .get(start, start + 86_400_000);
+      }
       case "model":
         if (input.input.kind === "clear") ctx.db.exec("DELETE FROM auto_modes");
         return models.settings(input.input);

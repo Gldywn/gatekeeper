@@ -62,7 +62,9 @@ See [PostgreSQL reads in the Mac app](APP-READS.md) for what the database enforc
 and which effects can survive rollback.
 Ordered fields and array rows preserve duplicate column names. Rust caps the
 response once for the agent and the sealed archive. The grid uses column
-positions internally and the original labels for display and export.
+positions internally. If the PostgreSQL syntax tree confirms an unnamed
+expression, the grid displays an italic `Column N` using its original position.
+Ambiguous labels, copies and exports keep the names returned by PostgreSQL.
 The same grants guard connection information and schema requests. Only
 the native host reads the catalog. Review annotations use a fixed query
 with relation names bound separately. The service rechecks the grant
@@ -113,6 +115,13 @@ app's own identifier and team. Only then does the
 service drain as for a restart: a running read keeps everything as it is. The plugin swaps
 the bundle, shutdown releases the data directory lock, and Tauri relaunches the app through
 LaunchServices.
+
+The native host handles [usage data](USAGE-DATA.md). The window can request
+the one-time invitation and change the preference. It cannot supply an event
+body or destination. With consent, the private `usage` command returns only
+daily request counts and setup flags from the local service. Rust converts
+counts into ranges before sending them. The daily version ping runs separately
+and never consults the service.
 
 ## Shared service transports (standalone app only)
 

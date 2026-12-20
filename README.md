@@ -68,5 +68,6 @@ Version 1.3.0 is the final feature release for the plugin and its MCP server. La
 | Trace a query through the system | [Architecture](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/ARCHITECTURE.md) · [Host contract](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/HOST-CONTRACT.md) |
 | Configure the server and evaluator | [Configuration](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/CONFIGURATION.md) · [Auto mode](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/AUTO-MODE.md) |
 | Check permissions and data handling | [Security](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/SECURITY.md) |
+| Inspect Mac app usage requests or stop the daily ping | [Usage data](docs/USAGE-DATA.md) |
 | Develop and test | [AGENTS.md](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/AGENTS.md) · [Development](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/DEVELOPMENT.md) · [Executor](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/EXECUTOR.md) |
 | Publish a release | [Releasing](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/RELEASING.md) |

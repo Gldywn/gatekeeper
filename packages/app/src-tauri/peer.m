@@ -101,6 +101,18 @@ bool update_team(void) {
     }
 }
 
+bool usage_release(void) {
+    @autoreleasepool {
+        SecRequirementRef requirement = NULL;
+        if (!team_requirement(@"", &requirement) || !requirement) return false;
+        SecCodeRef code = NULL;
+        bool valid = !SecCodeCopySelf(0, &code) && !SecCodeCheckValidity(code, 0, requirement);
+        if (code) CFRelease(code);
+        CFRelease(requirement);
+        return valid;
+    }
+}
+
 bool update_signature(const char *path) {
     @autoreleasepool {
         NSDictionary *own = own_signature();

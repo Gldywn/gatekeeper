@@ -2,8 +2,23 @@ import { describe, expect, it } from "vitest";
 import { classifyQuery } from "../classify";
 import { analyzeSql, analyzeTableOps, sensitiveLiterals } from "../inspect";
 import { identifierLiteral, validIdentifier } from "./catalog";
+import { unnamedPg } from "./inspect";
 
 describe("PostgreSQL names on its own grammar", () => {
+  it("only replaces confirmed unnamed result fields at their original positions", () => {
+    const name = "?column?";
+    expect([...unnamedPg("SELECT 1, 2 AS total, 1 + 2", [name, "total", name])]).toEqual([0, 2]);
+    for (const sql of [
+      'SELECT 1 AS "?column?"',
+      'SELECT "?column?" FROM t',
+      "SELECT * FROM t",
+      "SELECT 1, 2",
+      "SELECT 1; SELECT 2",
+      "SELECT (",
+    ]) {
+      expect(unnamedPg(sql, [name]).size).toBe(0);
+    }
+  });
   it("folds unquoted names and keeps quoted ones as written", () => {
     expect(
       analyzeSql(

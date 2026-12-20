@@ -185,6 +185,24 @@ copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
 
+## Network
+
+The Mac app makes the following outbound requests.
+
+| Destination | When |
+| --- | --- |
+| The configured PostgreSQL server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
+| `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
+| Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
+| This repository's GitHub Releases | Update checks and installation. The app can also open the releases page and usage instructions in your browser on request. |
+| `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
+| `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a Developer ID build. |
+
+The native host sends both [usage requests](docs/USAGE-DATA.md) without
+cookies, credentials or redirects. The webview has no permission to contact
+the endpoint. Neither request contains database information or identifiers
+for users, devices or sessions.
+
 ## Supply-chain policy
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed

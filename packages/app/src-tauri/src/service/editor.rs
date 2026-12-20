@@ -121,8 +121,13 @@ impl Host {
             self.access.draft.take();
             return Ok(json!({"connected":true}));
         }
+        let failed = matches!(state.stage, Stage::Failed(_));
         drop(state);
-        Ok(attempt.view(false, true))
+        let view = attempt.view(false, true);
+        if failed {
+            self.failure(crate::usage::Failure::ConnectionTest);
+        }
+        Ok(view)
     }
 
     pub fn local_action(&mut self, action: &str, attempt: Uuid) -> Result<Value, ()> {

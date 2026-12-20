@@ -257,7 +257,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     } else if let Some(
         id @ ("03" | "04" | "08" | "05" | "05a" | "32" | "33" | "34" | "35" | "36" | "37" | "39"
         | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38" | "43"
-        | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
+        | "09" | "10" | "11" | "Usage" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
         | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
         | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
         | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"

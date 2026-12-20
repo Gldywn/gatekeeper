@@ -17,7 +17,11 @@ export function rowTarget<T>(order: T[], current: T, step: number, size: number)
   return { row: order[index], page: Math.floor(index / size) + 1 };
 }
 
-export function rowFields(fields: Result["fields"], keys: string[], row: Record<string, unknown>) {
+export function rowFields(
+  fields: (Result["fields"][number] & { unnamed?: boolean })[],
+  keys: string[],
+  row: Record<string, unknown>,
+) {
   return keys.map((key) => {
     const field = fields[Number(key.slice(1))];
     const value = row[key] as string | null;
@@ -100,10 +104,11 @@ export function rowReader(
     prev.disabled = index === 0;
     next.disabled = index === total - 1;
     list.replaceChildren();
-    for (const { key, name, typeOid, value, label } of fields) {
+    for (const { key, name, typeOid, value, label, unnamed } of fields) {
       const line = document.createElement("div");
       const term = document.createElement("dt");
       term.textContent = name;
+      if (unnamed) term.className = "unnamed";
       term.id = `row-${key}`;
       const content = document.createElement("dd");
       line.append(term, content);

@@ -21,6 +21,7 @@ import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
 import { positional, type Result, showGrid } from "./results";
+import { invitation } from "./usage";
 
 const engine = "postgresql";
 export type Review = Pick<
@@ -146,17 +147,70 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     pane.scrollTop = 0;
   }
+  let prompt: HTMLElement | undefined;
+  let resize: ResizeObserver | undefined;
+  let visible: IntersectionObserver | undefined;
+  function dismiss() {
+    visible?.disconnect();
+    resize?.disconnect();
+    prompt?.remove();
+    prompt = undefined;
+    empty.classList.remove("with-prompt");
+    list.classList.remove("with-prompt");
+  }
+  function place() {
+    if (!prompt) return;
+    const narrow = !pane.offsetWidth;
+    const parent = narrow ? list : empty;
+    if (prompt.parentElement !== parent) parent.append(prompt);
+    list.classList.toggle("with-prompt", narrow);
+    empty.classList.toggle("with-prompt", !narrow);
+  }
   function exit() {
     const id = selected;
+    const entry = trail.find(id);
     selected = "";
     paint();
     (
       (audit.hidden ? list : audit).querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`) ??
       find('.pane-tab[aria-selected="true"]')
     ).focus();
+    if (
+      audit.hidden &&
+      !rows.length &&
+      entry?.state === "approved" &&
+      entry.approval?.source === "human"
+    ) {
+      const closed = generation;
+      void invoke("offerUsage", {})
+        .then((offer) => {
+          if (
+            !offer ||
+            !live ||
+            generation !== closed ||
+            rows.length ||
+            selected ||
+            !audit.hidden ||
+            !panel.isConnected
+          )
+            return;
+          prompt = invitation(dismiss);
+          resize = new ResizeObserver(place);
+          resize.observe(frame);
+          place();
+          visible = new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.target === prompt && entry.isIntersecting)) return;
+            observer.disconnect();
+            void invoke("usageShown", {}).catch(() => {});
+          });
+          visible.observe(prompt);
+        })
+        .catch(() => {});
+    }
   }
   back.onclick = close.onclick = exit;
   function tab(history: boolean) {
+    dismiss();
     audit.hidden = !history;
     list.hidden = history;
     for (const [button, active] of [
@@ -180,6 +234,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
   };
   function paint() {
+    if (prompt && (rows.length || selected || !audit.hidden)) dismiss();
     const pending = rows.filter((r) => !r.startedAt).length;
     find("#queueCount").textContent = pending ? String(pending) : "";
     const badge = find("[data-results-queue]");
@@ -238,7 +293,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     empty.hidden = !!next;
     const noDecisions = !audit.hidden && trail.empty();
     find(".inbox-panes").classList.toggle("no-decisions", noDecisions);
-    if (!next) {
+    if (!next && !prompt) {
       const agents = panel.querySelectorAll(".agent-chip").length;
       const waiting =
         !audit.hidden || pending
@@ -258,6 +313,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         audit.hidden && !!rows.length && rows.every((r) => r.waiting),
       );
     }
+    if (prompt) place();
     const draft =
       row &&
       !row.startedAt &&
@@ -505,11 +561,16 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       paint();
     },
     escape() {
+      if (prompt) {
+        dismiss();
+        return true;
+      }
       if (!selected) return false;
       exit();
       return true;
     },
     destroy() {
+      dismiss();
       live = false;
       clear();
     },
