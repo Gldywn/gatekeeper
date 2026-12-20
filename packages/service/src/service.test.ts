@@ -1962,6 +1962,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
         expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
         // A withdrawn attempt ran nothing, so history keeps no binding for it.
+        expect(get(ctx, approve.requestId)?.policy).not.toHaveProperty("approval.confirmed");
         expect(facts(approve.requestId)).toEqual({ verdict, access: null, armed_mode: null });
         expect(await act({ ...approve, kind: "reject" })).toEqual({});
       }

@@ -232,7 +232,8 @@ export function withdrawExecution(ctx: StoreContext, id: string, leaseId: string
   // Nothing ran under this binding, so history must not record it.
   ctx.db
     .prepare(
-      `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL
+      `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL,
+       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.reservation')
        WHERE id = ? AND lease_id = ? AND state = 'executing'`,
     )
     .run(id, leaseId);
