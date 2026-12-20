@@ -1,7 +1,17 @@
 import { version } from "../../../package.json";
 import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
-import { agents, catalog, history, profiles, result, reviews, scenario, TABLES } from "./fixtures";
+import {
+  agents,
+  catalog,
+  feedbackDrafts,
+  history,
+  profiles,
+  result,
+  reviews,
+  scenario,
+  TABLES,
+} from "./fixtures";
 
 // The window reaches its host only through the shell command and the desktop and controls
 // events (src/main.ts). This stands in for the native host and its service with fixtures, so
@@ -13,6 +23,8 @@ type Handler = (event: { payload: string }) => void;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
+let drafts = feedbackDrafts();
+let openFailed = false;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
@@ -67,10 +79,30 @@ function shell(body: Body): unknown {
   switch (body.action) {
     case "version":
       return version;
+    case "systemVersion":
+      return "15.6";
+    case "feedback": {
+      const { action, id, ...fields } = body.input as Body;
+      if (action === "list") return { page: drafts, more: false };
+      const row = drafts.find((d) => d.id === id);
+      if (!row) throw Error("unknown draft");
+      if (action === "get") return { ...row };
+      if (action === "save") Object.assign(row, fields);
+      if (action === "discard") drafts = drafts.filter((d) => d !== row);
+      return {};
+    }
+    case "openIssue":
+      if (scenario.feedback === "error" && !openFailed) {
+        openFailed = true;
+        throw Error("open failed");
+      }
+      drafts = drafts.filter((d) => d.id !== body.id);
+      return true;
     case "profiles":
       return directory;
     case "accesses":
       return {
+        drafts: drafts.length,
         agents: roster,
         lost: [],
         routes: [],
@@ -138,10 +170,12 @@ function shell(body: Body): unknown {
       return { misplaced: false };
     case "checkUpdate":
       return "current";
+    case "copy":
+      if (scenario.feedback === "copy-error") throw Error("copy failed");
+      return true;
     case "editor":
     case "layout":
     case "cancelOpening":
-    case "copy":
     case "releaseNotes":
     case "quit":
       return true;

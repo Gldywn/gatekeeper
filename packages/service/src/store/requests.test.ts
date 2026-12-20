@@ -652,10 +652,12 @@ describe("migration", () => {
       const created = objects(ctx);
       migrate(ctx.db);
       expect(objects(ctx)).toEqual(created);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(1);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(2);
       expect(created.filter((o) => o.type === "table").map((o) => o.name)).toEqual([
         "alerts",
         "audit",
+        "feedback_drafts",
+        "feedback_receipts",
         "grants",
         "permission_proposals",
         "permissions",
@@ -674,7 +676,7 @@ describe("migration", () => {
   it("refuses a store from before schema versions or from a newer version, unchanged", () => {
     for (const [setup, version] of [
       ["CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)", 0],
-      ["PRAGMA user_version = 2", 2],
+      ["PRAGMA user_version = 99", 99],
     ] as const) {
       const ctx = createContext();
       try {

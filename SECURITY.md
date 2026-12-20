@@ -187,6 +187,14 @@ in the system save panel.
 
 ## Network
 
+Feedback drafts contain free text. Check the title and description for private
+details before continuing. On Continue to GitHub the Mac opens this repository's
+new issue form in your browser. A prefilled link contains the reviewed text
+and can appear in browser history even if you never publish. A bug report
+includes the displayed app and macOS versions unless you turn them off.
+When the form cannot be prefilled, continuing copies the full text to the
+clipboard and opens a blank form. The app holds no GitHub token.
+
 The Mac app makes the following outbound requests.
 
 | Destination | When |

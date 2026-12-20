@@ -288,6 +288,13 @@ int save_result(const char *format, const void *bytes, size_t count) {
     return result;
 }
 
+void system_version(size_t *major, size_t *minor, size_t *patch) {
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    *major = version.majorVersion;
+    *minor = version.minorVersion;
+    *patch = version.patchVersion;
+}
+
 bool copy_result(const void *bytes, size_t count) {
     @autoreleasepool {
         NSString *text = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
