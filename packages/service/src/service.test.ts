@@ -242,6 +242,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       { ...valid, extra: "private" },
       { ...valid, title: 42 },
       { ...valid, title: " " },
+      { ...valid, title: " Shortcuts" },
+      { ...valid, title: "Shortcuts " },
+      { ...valid, title: "Two  spaces" },
+      { ...valid, title: `Crash on start${" ".repeat(170)}More text` },
+      { ...valid, description: "\tIndented" },
+      { ...valid, description: "Trailing line\n" },
+      { ...valid, description: `Looks fine.${"\n".repeat(400)}More text` },
+      { ...valid, description: "First\r\n \r\n\t\r\nLast" },
+      { ...valid, description: "First\r\r\rLast" },
       { ...valid, title: "first\nsecond" },
       ...["\r", "\t", "\u0085", "\v", "\u2028", "\u202e"].map((ch) => ({
         ...valid,
@@ -266,6 +275,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await call(client, name, args)).toEqual({ status: "invalid" });
     }
     expect((await app.send({ command: "roster" })).drafts).toBe(0);
+    expect(await call(client, name, { ...valid, description: "First\r\n\r\n  Indented" })).toEqual({
+      status: "pending_review",
+    });
     expect(
       await call(client, name, { ...valid, title: "a".repeat(200), description: "b".repeat(8000) }),
     ).toEqual({ status: "pending_review" });

@@ -50,9 +50,11 @@ referenced by history keep their attribution and cannot reconnect.
 
 `propose_feedback` takes exactly `kind` (`Bug report`, `Feature idea` or `Feedback`),
 a single-line `title` and a `description`. Both texts are required. The limits are
-200 and 8,000 UTF-16 code units respectively. Hidden characters are refused,
-including formatting characters used in some emoji sequences. Tabs and line
-breaks are allowed only in the description. No connection or grant is involved.
+200 and 8,000 UTF-16 code units respectively. The service refuses leading or
+trailing whitespace and hidden characters, including formatting characters
+used in some emoji sequences. Use single spaces in the title. The description
+allows indentation and at most one blank line between paragraphs.
+No connection or grant is involved.
 Each registration can propose three drafts in a rolling 24 hours across sessions.
 The only reply field is `status`, one of `pending_review`, `invalid` or `rate_limited`.
 Repeating an accepted proposal during those 24 hours returns `pending_review`

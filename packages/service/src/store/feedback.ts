@@ -19,8 +19,10 @@ function editable(value: string) {
   return !!value.trim() && !value.includes("\0") && value.isWellFormed();
 }
 
-function plain(value: string) {
-  return !!value.trim() && value.isWellFormed() && value.search(HIDDEN) < 0;
+function plain(value: string, field: "title" | "description") {
+  if (value !== value.trim() || !value.isWellFormed() || value.search(HIDDEN) >= 0) return false;
+  if (field === "title") return !/[\r\n\t]| {2}/.test(value);
+  return !/\n[ \t]*\n[ \t]*\n/.test(value.replace(/\r\n?/g, "\n"));
 }
 
 export function proposeFeedback(
@@ -32,7 +34,7 @@ export function proposeFeedback(
   const parsed = proposal.safeParse(raw);
   if (!parsed.success) return { status: "invalid" };
   const { kind, title, description } = parsed.data;
-  if (/[\r\n\t]/.test(title) || !plain(title) || !plain(description)) return { status: "invalid" };
+  if (!plain(title, "title") || !plain(description, "description")) return { status: "invalid" };
   const fingerprint = digest(JSON.stringify([kind, title, description]));
   return queueTransaction(ctx, () => {
     const now = ctx.now();
