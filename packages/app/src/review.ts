@@ -276,7 +276,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
-    const item = entry && auditItem(entry, profile.name);
+    const item = entry && auditItem(entry, profile);
     const next = row
       ? JSON.stringify([
           row.reference,
@@ -298,7 +298,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const waiting =
         !audit.hidden || pending
           ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
-              connection: profile.name,
+              connection: profile,
               agents,
               active: false,
               auditEmpty: noDecisions,
@@ -554,7 +554,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
       rows = localReviews(snapshot.reviews, profile);
       history = recent.map((entry) => ({
-        ...auditItem(entry, profile.name),
+        ...auditItem(entry, profile),
         sensitivity: entry.sensitivity,
       }));
       if (advance(afterDecision(rows, current, trail.find(selected)?.state))) return;

@@ -84,8 +84,13 @@ Inside prose, things are named in their own style:
 - **Names** (`code.name`): table and column names in plain mono.
 - **Agent tools and skills** (`code.tool`): a neutral mono chip, never amber, so
   a tool name never reads as SQL.
-- **The connection** (`.em-conn`, from `connTag`): the database glyph and the connection name,
-  wherever a sentence names the connection.
+- **The connection** (`connectionName` and `mention`): keep its outlined hexagon, letter and
+  name together in the saved colour. Leave 3px between the mark and name and 6px to adjacent
+  words. Before a question mark leave 3px, before other punctuation none. Quotes enclose the
+  whole token. Punctuation keeps the sentence colour. The mark is decorative and never copied.
+  Keep the database separate in mono, with the cylinder in full identities. Queue shows the
+  database below the name and Settings beside it. In the native access alert the question starts
+  in the title and ends in the accessory, with one accessible question.
 
 ## Words
 

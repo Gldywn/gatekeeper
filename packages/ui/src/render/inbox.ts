@@ -15,7 +15,6 @@ import {
   botIcon,
   checkIcon,
   clockIcon,
-  dbCylinderIcon,
   gaugeIcon,
   harnessIcon,
   helpCircleIcon,
@@ -27,8 +26,16 @@ import {
   trashIcon,
   xCircleIcon,
 } from "../icons";
-import type { ActivityEntry, Card, HistItem, Presence, SessionRoster } from "../types";
+import type {
+  ActivityEntry,
+  Card,
+  ConnectionName,
+  HistItem,
+  Presence,
+  SessionRoster,
+} from "../types";
 import { autoIcon } from "./auto";
+import { mention } from "./connection";
 import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./detail";
 import { AUTO_EVALUATING, busyLabel, evalNote, requestTitle, UNKNOWN_WORD } from "./queue";
 import { rosterRow } from "./roster";
@@ -235,7 +242,7 @@ export function groupHeadHtml(label: string, count: number, hot = false): string
 
 // The server's record of a decision, shaped for Recently resolved, the Audit Trail and the shared
 // detail. No rows: /activity serves only the counts and whether the sealed rows were kept.
-export function auditItem(e: ActivityEntry, connection: string | null): HistItem {
+export function auditItem(e: ActivityEntry, connection: HistItem["connection"]): HistItem {
   const status =
     e.state === "approved" || e.state === "rejected" || e.state === "failed" ? e.state : "expired";
   // The row's one fact: what an approved write changed, else what the query returned, never a
@@ -326,18 +333,20 @@ export function agentsStripHtml(rows: { s: SessionRoster; p: Presence }[], live:
     </span>`;
 }
 
-// The connection as the header names it: its cylinder and its name, set apart in a sentence.
-export function connTag(name: string): string {
-  return name
-    ? `<span class="em-conn">${dbCylinderIcon}${escapeHtml(name)}</span>`
-    : "this connection";
+function connTag(connection: string | ConnectionName, trailing = false): string {
+  return connection
+    ? mention(
+        typeof connection === "string" ? { name: connection } : connection,
+        trailing ? " " : "",
+      )
+    : ` this connection${trailing ? " " : ""}`;
 }
 
 // An empty list is one composition on the header's honeycomb; its group heads arrive with the
 // first row. With decisions below it, an empty Pending approval keeps its head over a smaller one.
 export function emptyListHtml(
   list: "queue" | "pending" | "audit",
-  connection: string,
+  connection: ConnectionName | string,
   illustration?: (icon: string) => string,
 ): string {
   const [icon, title, sub] =
@@ -345,7 +354,7 @@ export function emptyListHtml(
       ? [
           historyIcon,
           "Audit Trail is empty",
-          `Every decision on ${connTag(connection)} is kept here.`,
+          `Every decision on${connTag(connection, true)}is kept here.`,
         ]
       : [clockIcon, "Queue is empty", "Proposals waiting for your review<br>show up here."];
   return `<div class="em-hive-wrap${list === "pending" ? " compact" : ""}">
@@ -377,7 +386,7 @@ export interface PaneEmptyContext {
   active: boolean;
   // The Audit Trail loaded and holds no decision for this connection.
   auditEmpty: boolean;
-  connection: string;
+  connection: ConnectionName | string;
   illustration?: string;
 }
 
@@ -388,10 +397,9 @@ export function paneEmptyHtml(
   tab: "queue" | "audit",
   ctx: PaneEmptyContext,
 ): string {
-  const conn = connTag(ctx.connection);
   if (tab === "audit") {
     return ctx.auditEmpty
-      ? stepsHtml(`What the Audit Trail keeps for ${conn}`, [
+      ? stepsHtml(`What the Audit Trail keeps for${connTag(ctx.connection)}`, [
           [messageIcon, "What was asked", "the SQL, the agent's intent and its session."],
           [checkIcon, "Who decided", "you or Auto mode, and when."],
           [
@@ -416,7 +424,11 @@ export function paneEmptyHtml(
           "through the Gatekeeper MCP server it is configured with.",
         ],
         [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
-        [terminalIcon, "Beekeeper runs it", `on ${conn} and the result goes back to the agent.`],
+        [
+          terminalIcon,
+          "Beekeeper runs it",
+          `on${connTag(ctx.connection, true)}and the result goes back to the agent.`,
+        ],
       ],
       agentsLine(0, false),
     );

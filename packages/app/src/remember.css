@@ -60,6 +60,9 @@
   padding: 6px;
   box-sizing: border-box;
   width: 288px;
+}
+.memory-menu,
+.destination-line .dd-menu {
   background: linear-gradient(140deg, #32333b, #27282f);
   border-radius: 14px;
   border: 1px solid #ffffff26;

@@ -634,7 +634,7 @@ fn update_waits_for_a_running_read() {
     host.reviews = review::Reviews::with_read(profile);
     assert_eq!(
         host.stop_for_update(false).unwrap(),
-        Some(json!({"running":"Billing"}))
+        Some(json!({"running":"Billing","color":"Graphite"}))
     );
     assert!(host.service.is_some() && !host.failed);
     assert_eq!(host.status()["state"], "running");

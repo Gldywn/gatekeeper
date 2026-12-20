@@ -249,14 +249,19 @@ impl Host {
             .fields
             .name
             .clone();
+        if name.is_empty() {
+            return Err(());
+        }
         let icon: &[u8] = match access.client.as_str() {
             "codex-cli" => include_bytes!("../../target/native/codex.svg"),
             "claude-code" => include_bytes!("../../target/native/claude-code.svg"),
             "opencode" => include_bytes!("../../target/native/opencode.svg"),
             _ => &[],
         };
-        let question = std::ffi::CString::new(format!("Allow {} to use {name}?", access.name()))
-            .map_err(|_| ())?;
+        let color = self.profiles.color(grant.profile_id).ok_or(())?.rgb();
+        let connection = std::ffi::CString::new(name.as_str()).map_err(|_| ())?;
+        let question =
+            std::ffi::CString::new(format!("Allow {} to use", access.name())).map_err(|_| ())?;
         let (tx, answer) = mpsc::channel();
         #[cfg(feature = "proof")]
         let capture = std::ffi::CString::new(
@@ -285,6 +290,8 @@ impl Host {
             unsafe extern "C" {
                 fn ask_access(
                     question: *const libc::c_char,
+                    connection: *const libc::c_char,
+                    color: u32,
                     icon: *const u8,
                     len: usize,
                     capture: *const libc::c_char,
@@ -294,7 +301,16 @@ impl Host {
             let path = capture.as_ptr();
             #[cfg(not(feature = "proof"))]
             let path = std::ptr::null();
-            let allowed = unsafe { ask_access(question.as_ptr(), icon.as_ptr(), icon.len(), path) };
+            let allowed = unsafe {
+                ask_access(
+                    question.as_ptr(),
+                    connection.as_ptr(),
+                    color,
+                    icon.as_ptr(),
+                    icon.len(),
+                    path,
+                )
+            };
             let _ = tx.send(allowed);
         });
         Ok(())

@@ -307,7 +307,59 @@ bool copy_result(const void *bytes, size_t count) {
     }
 }
 
-bool ask_access(const char *question, const void *svg, size_t length, const char *capture) {
+static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *question) {
+    NSColor *tone = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
+                                      blue:(rgb & 255) / 255.0 alpha:1];
+    NSString *initial = [name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString;
+    NSImage *mark = [NSImage imageWithSize:NSMakeSize(16, 18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        [path moveToPoint:NSMakePoint(8, 0.5)];
+        [path lineToPoint:NSMakePoint(15.5, 4.7)];
+        [path lineToPoint:NSMakePoint(15.5, 13.3)];
+        [path lineToPoint:NSMakePoint(8, 17.5)];
+        [path lineToPoint:NSMakePoint(0.5, 13.3)];
+        [path lineToPoint:NSMakePoint(0.5, 4.7)];
+        [path closePath];
+        path.lineJoinStyle = NSLineJoinStyleRound;
+        [[tone colorWithAlphaComponent:0.15] setFill];
+        [[tone colorWithAlphaComponent:0.85] setStroke];
+        [path fill];
+        [path stroke];
+        NSDictionary *style = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:9], NSForegroundColorAttributeName: tone };
+        NSSize size = [initial sizeWithAttributes:style];
+        [initial drawAtPoint:NSMakePoint((16 - size.width) / 2, (18 - size.height) / 2) withAttributes:style];
+        return YES;
+    }];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:name
+        attributes:@{NSForegroundColorAttributeName:tone}];
+    [text addAttribute:NSKernAttributeName value:@3 range:[name rangeOfComposedCharacterSequenceAtIndex:name.length - 1]];
+    [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"?"
+        attributes:@{NSForegroundColorAttributeName:NSColor.labelColor}]];
+    NSTextField *label = [NSTextField wrappingLabelWithString:@""];
+    [text addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:15] range:NSMakeRange(0, text.length)];
+    label.attributedStringValue = text;
+    label.lineBreakMode = NSLineBreakByCharWrapping;
+    label.maximumNumberOfLines = 0;
+    NSSize size = [label.cell cellSizeForBounds:NSMakeRect(0, 0, 230, CGFLOAT_MAX)];
+    CGFloat width = MIN(230, ceil(size.width));
+    CGFloat height = MAX(18, ceil(size.height));
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 252, height)];
+    CGFloat x = floor((252 - width - 19) / 2);
+    NSImageView *image = [NSImageView imageViewWithImage:mark];
+    image.frame = NSMakeRect(x, height - 18, 16, 18);
+    label.frame = NSMakeRect(x + 19, 0, width, height);
+    [view addSubview:image];
+    [view addSubview:label];
+    // The mark and the visual line break must not split the spoken question.
+    view.accessibilityElement = YES;
+    view.accessibilityRole = NSAccessibilityStaticTextRole;
+    view.accessibilityLabel = question;
+    view.accessibilityChildren = @[];
+    return view;
+}
+
+bool ask_access(const char *question, const char *connection, uint32_t rgb,
+                const void *svg, size_t length, const char *capture) {
     __block bool allowed = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSAlert *alert = [[NSAlert alloc] init];
@@ -318,12 +370,18 @@ bool ask_access(const char *question, const void *svg, size_t length, const char
             alert.icon = icon;
         }
         alert.messageText = [NSString stringWithUTF8String:question];
+        NSString *name = [NSString stringWithUTF8String:connection];
+        NSString *sentence = [NSString stringWithFormat:@"%@ %@?", alert.messageText, name];
+        alert.accessoryView = connection_accessory(name, rgb, sentence);
         NSButton *decline = [alert addButtonWithTitle:@"Decline"];
         [alert addButtonWithTitle:@"Allow"];
         decline.keyEquivalent = @"\e";
         #ifdef PROOF
         NSString *file = [NSString stringWithUTF8String:capture];
         NSTimer *timer = [NSTimer timerWithTimeInterval:0.4 repeats:NO block:^(NSTimer *sender) {
+            NSCAssert([alert.accessoryView.accessibilityLabel isEqualToString:sentence] &&
+                      alert.accessoryView.isAccessibilityElement && [decline.keyEquivalent isEqualToString:@"\e"],
+                      @"Expected the complete access question and the Decline shortcut");
             NSView *view = alert.window.contentView;
             NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
             [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];

@@ -424,3 +424,19 @@ fn retry_after_failed_write_and_reject_bad_endpoints() {
     store.vault.0 = path;
     assert!(store.handle(&request, no_test).is_ok());
 }
+
+#[test]
+fn native_connection_colors_match_the_window() {
+    let css = include_str!("../../../src/appearance.css");
+    for rule in css.split("[data-color=\"").skip(1) {
+        let (name, value) = rule.split_once("\"]").unwrap();
+        let color: Color = serde_json::from_value(json!(name)).unwrap();
+        assert!(
+            value
+                .split('}')
+                .next()
+                .unwrap()
+                .contains(&format!("#{:06x}", color.rgb()))
+        );
+    }
+}

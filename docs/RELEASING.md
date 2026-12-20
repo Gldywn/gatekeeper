@@ -117,8 +117,7 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
 
-The release script and the updater are being built. Until they land, leave the Release PR
-open: merging it would create a draft with nothing to attach.
+Leave the Release PR open until the release script can produce the signed assets.
 
 ## The Beekeeper Studio plugin in app releases
 
@@ -143,6 +142,8 @@ indicator shows the app's version as a newer release.
 - **Where installed copies look.** A Developer ID build reads
   `https://github.com/Gldywn/gatekeeper/releases/latest/download/latest.json` at launch, once
   a day and on Check for Updates…. Ad hoc and proof builds never do.
+  Until the latest release includes `latest.json`,
+  automatic checks stay silent and a manual check shows **Update failed**.
 - **`latest.json`.** It names the `version` and one platform, `darwin-aarch64`, with the
   archive's `url` and the content of its `.sig` file as `signature`. The `url` must start
   with `https://github.com/Gldywn/gatekeeper/releases/download/`: the app fetches nothing else.
@@ -150,8 +151,8 @@ indicator shows the app's version as a newer release.
   with regular files and folders only. Sign it with
   `tauri signer sign --app-version <version>`: the app refuses a signature that names
   another version than `latest.json`.
-- **The updater key.** Its public half is `plugins.updater.pubkey` in
-  `packages/app/src-tauri/tauri.conf.json`. An empty key turns updates off. The private key
+- **The updater key.** `plugins.updater.pubkey` in `packages/app/src-tauri/tauri.conf.json`
+  contains the public key for minisign key ID `77B521D79EE0AE8B`. The private key
   never leaves the owner's Mac. Losing it means installed copies never update again and
   people reinstall from the disk image.
 - **The Developer ID check.** Before installing, the app requires the new bundle to carry its

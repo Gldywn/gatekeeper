@@ -26,7 +26,7 @@ function fake(replies: unknown[], answers: boolean[] = [], snapshots: unknown[] 
       return action === "accesses" ? { reviews: reply, ready: [] } : reply;
     },
     async ask(heading, body) {
-      calls.push(heading, ...[body].flat());
+      calls.push(typeof heading === "string" ? heading : heading.html, ...[body].flat());
       return answers.shift() ?? false;
     },
     updating() {
@@ -86,6 +86,10 @@ it("keeps screen 48 when a read runs, even one that starts before the confirmati
   const running = fake([{ running: "Billing" }]);
   await installUpdate(running.ui);
   expect(running.calls).toEqual(["accesses", "updating", "installUpdate:false", "hidden", ...wait]);
+  const known = fake([{ running: "Sales <EU>", color: "Sky" }]);
+  await installUpdate(known.ui);
+  expect(known.calls.at(-2)).toContain('data-color="Sky"');
+  expect(known.calls.at(-2)).toContain("Sales &lt;EU&gt;");
   const late = fake([{ pending: 1 }, { running: "Billing" }], [true]);
   await installUpdate(late.ui);
   expect(late.calls.slice(-5)).toEqual(["updating", "installUpdate:true", "hidden", ...wait]);

@@ -9,7 +9,8 @@ import {
   terminalIcon,
   xIcon,
 } from "../../ui/src/icons";
-import { connTag, emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
+import { mention } from "../../ui/src/render/connection";
+import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
 import { versionDockHtml } from "../../ui/src/render/version";
 import { relief } from "./appearance";
 import { identity } from "./rail";
@@ -57,14 +58,14 @@ export const sidebar = `<aside aria-labelledby="connections"><strong id="connect
     </button></div>
   </aside>`;
 
-function instructions(name: string) {
+function instructions(profile: { name: string }) {
   const help = stepsHtml("Nothing to review yet", [
     [botIcon, "An agent proposes SQL", "through the Gatekeeper MCP server it is configured with."],
     [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
     [
       terminalIcon,
       "It runs once approved",
-      `on ${connTag(name)} and the result goes back to the agent.`,
+      `on${mention(profile, " ")}and the result goes back to the agent.`,
     ],
   ]);
   return `<section class="pane pane-detail" aria-label="Selected"><div class="pane-body" id="detailBody">
@@ -99,7 +100,7 @@ export function queue(version: string, profile?: { name: string; database: strin
         <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "", vignette)}</div>
         <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
-      ${profile ? instructions(profile.name) : ""}
+      ${profile ? instructions(profile) : ""}
     </div></div>
     <footer class="status-bar">
       <span class="ver-dock ${chip.cls}">${chip.html}</span>
