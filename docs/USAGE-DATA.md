@@ -138,6 +138,4 @@ rely on those totals as verified app usage.
 
 ## Contact
 
-Data controller: [to be completed before release]
-
-Privacy contact: [to be completed before release]
+Questions about usage data? Email [hello@trygatekeeper.dev](mailto:hello@trygatekeeper.dev).
