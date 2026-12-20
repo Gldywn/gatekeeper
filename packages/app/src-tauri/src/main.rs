@@ -30,6 +30,31 @@ fn local_request<'a>(
     }
 }
 
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+static GESTURE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+
+extern "C" fn record_gesture(data: *const u8, len: usize) {
+    if let Ok(mut pending) = GESTURE.lock() {
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        *pending = serde_json::from_slice(bytes)
+            .ok()
+            .map(|value| (Instant::now(), value));
+    }
+}
+
+fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Result<(), ()> {
+    let (at, action) = pending.take().ok_or(())?;
+    let mut expected = body.clone();
+    if expected["action"] == "review" {
+        expected.as_object_mut().ok_or(())?.remove("flags");
+    }
+    (at.elapsed() <= Duration::from_secs(1) && expected == action)
+        .then_some(())
+        .ok_or(())
+}
+
 #[tauri::command(async)]
 fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Value, ()> {
     let body = local_request(
@@ -58,6 +83,10 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         body["action"].as_str(),
         Some(
             "review"
+                | "connect"
+                | "disconnect"
+                | "mode"
+                | "dismissSchema"
                 | "export"
                 | "copy"
                 | "feedback"
@@ -80,6 +109,17 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());
+    }
+    if matches!(
+        body["action"].as_str(),
+        Some("mode" | "autoMode" | "connect")
+    ) || (body["action"] == "review"
+        && matches!(
+            body["decision"].as_str(),
+            Some("approve" | "confirm" | "run")
+        ))
+    {
+        consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
     }
     if matches!(
         body["action"].as_str(),
@@ -186,6 +226,19 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         (host.handle(body)?, host.probes.clone())
     };
     Ok(response.finish(|connection| probes.test(connection)))
+}
+
+#[test]
+fn a_gesture_is_short_lived_and_single_use_for_exactly_one_action() {
+    let action = serde_json::json!({"action":"review","reference":"one","decision":"approve"});
+    let mut gesture = Some((Instant::now(), action.clone()));
+    assert!(consume_gesture(&serde_json::json!({"action":"mode"}), &mut gesture).is_err());
+    assert!(consume_gesture(&action, &mut gesture).is_err());
+    gesture = Some((Instant::now() - Duration::from_secs(2), action.clone()));
+    assert!(consume_gesture(&action, &mut gesture).is_err());
+    gesture = Some((Instant::now(), action.clone()));
+    assert!(consume_gesture(&action, &mut gesture).is_ok());
+    assert!(consume_gesture(&action, &mut gesture).is_err());
 }
 
 #[test]
@@ -374,7 +427,7 @@ fn main() {
                 gatekeeper_app::update::enabled(app.handle()),
                 gatekeeper_app::update::misplaced(&std::env::current_exe()?),
             ));
-            WebviewWindowBuilder::from_config(app, &config)?
+            let window = WebviewWindowBuilder::from_config(app, &config)?
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(15., 17.))
@@ -384,6 +437,16 @@ fn main() {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|_, _| false)
                 .build()?;
+            window.with_webview(|web| unsafe {
+                unsafe extern "C" {
+                    fn bind_gestures(
+                        ptr: *mut std::ffi::c_void,
+                        accept: extern "C" fn(*const u8, usize),
+                        proof: bool,
+                    );
+                }
+                bind_gestures(web.inner().cast(), record_gesture, cfg!(feature = "proof"));
+            })?;
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -341,6 +341,7 @@ impl Host {
             .ok_or(())?
             .settled(reply, end)
         {
+            self.access.watches.remove(&id);
             self.reviews.retire(id);
         }
         Ok(())
@@ -375,6 +376,13 @@ impl Host {
             };
             input["after"] = json!(after);
         }
+    }
+
+    pub(super) fn connect_route(&mut self, key: (Uuid, Uuid)) -> Result<(), ()> {
+        if self.access.routes.contains_key(&key) || self.access.closing().any(|id| id == key.0) {
+            return Err(());
+        }
+        self.launch_route(key, Admission::Manual, vec![], BTreeMap::new())
     }
 
     fn launch_route(

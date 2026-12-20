@@ -1,3 +1,4 @@
+mod health;
 mod routes;
 
 use super::*;
@@ -72,6 +73,8 @@ impl Opening {
 #[derive(Default)]
 pub(super) struct Access {
     prompt: Option<Prompt>,
+    watches: BTreeMap<Uuid, health::Watch>,
+    manual: BTreeSet<(Uuid, Uuid)>,
     next: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
@@ -105,6 +108,10 @@ impl Access {
     }
 
     pub(super) fn ready(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.connected()
+            .filter(|id| !self.watches.get(id).is_some_and(health::Watch::lost))
+    }
+    fn connected(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.openings
             .iter()
             .filter_map(|(&(id, _), state)| matches!(state, Opening::Ready).then_some(id))
@@ -115,6 +122,8 @@ impl Access {
             )
     }
     pub fn reset(&mut self) {
+        self.watches.clear();
+        self.manual.clear();
         for route in self.routes.values_mut() {
             route.close();
             route.attempt.cancel();
@@ -128,6 +137,7 @@ impl Access {
                 route.close();
             }
         }
+        self.keep_current(profiles);
         self.invalidate();
     }
 
@@ -136,8 +146,9 @@ impl Access {
             prompt.stale = true;
         }
         self.pending.clear();
-        self.openings
-            .retain(|_, state| !matches!(state, Opening::Ready));
+        self.openings.retain(|(id, _), state| {
+            !matches!(state, Opening::Ready) || self.watches.contains_key(id)
+        });
         self.next = None;
     }
 
@@ -451,6 +462,18 @@ impl Host {
         }
         self.refresh_routes(&grants)?;
         self.collect_metadata(now)?;
+        for (id, revision) in self.access.manual.clone() {
+            if let (Some(edit), Some(conn)) = (
+                self.profiles.edit_id(id),
+                self.profiles.current(id, revision),
+            ) {
+                let probes = self.probes.clone();
+                self.access.open((id, edit), now, || {
+                    let conn = conn.clone();
+                    std::thread::spawn(move || probes.test(conn))
+                });
+            }
+        }
         for grant in grants {
             if grant.pending != 1 {
                 continue;
@@ -482,10 +505,10 @@ impl Host {
         }
         self.access.openings.retain(|key, state| match state {
             Opening::Checking(..) => true,
-            Opening::Ready => self.access.pending.contains(key),
+            Opening::Ready => self.profiles.edit_id(key.0) == Some(key.1),
             _ => self.profiles.edit_id(key.0) == Some(key.1),
         });
-        Ok(())
+        self.check_connections(now)
     }
 
     fn snapshot(&mut self) -> Result<Value, ()> {
@@ -531,10 +554,11 @@ impl Host {
                 Some(json!({"id":id,"seconds":seconds}))
             })
             .collect();
+        let modes = self.connection_modes(&roster)?;
         let mut reviews = self.reviews.snapshot();
         let routes = self.access.snapshot(&mut reviews);
         Ok(
-            json!({"agents":agents,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
+            json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
         )
     }
 
@@ -543,6 +567,9 @@ impl Host {
             return Some(self.snapshot());
         }
         let action = body["action"].as_str()?;
+        if matches!(action, "mode" | "connect" | "disconnect" | "dismissSchema") {
+            return Some(self.connection_command(body));
+        }
         if !matches!(action, "withdraw" | "revoke") {
             return None;
         }

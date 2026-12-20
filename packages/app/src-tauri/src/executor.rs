@@ -288,6 +288,17 @@ impl Executor {
         }));
     }
 
+    pub(crate) fn committing(&self, id: &str) -> bool {
+        self.used
+            .get(id)
+            .and_then(|s| s.try_lock().ok())
+            .is_some_and(|s| {
+                s.outcome
+                    .as_ref()
+                    .is_some_and(|v| v["kind"] == "committing")
+            })
+    }
+
     pub fn cancel(&self, id: &str) -> mpsc::Receiver<Value> {
         let (tx, rx) = mpsc::channel();
         if let Some(stop) = self.used.get(id) {
@@ -649,7 +660,7 @@ fn receipt_cuts_where_the_encoding_stops_fitting() {
     assert_eq!(empty["rows"], json!([]));
     assert_eq!(empty["truncated"], true);
     assert!(receipt(result(json!([["a"]]), 1), 114).is_none());
-    let prefix = receipt(result(json!([["a"],["b"]]), 2), limit - 1).unwrap();
+    let prefix = receipt(result(json!([["a"], ["b"]]), 2), limit - 1).unwrap();
     assert_eq!(prefix["rows"], json!([["a"]]));
     assert_eq!(prefix["truncated"], true);
     // Without room for the fields and counts there is no receipt at all.

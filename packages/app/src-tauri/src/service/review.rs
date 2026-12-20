@@ -67,6 +67,7 @@ pub(super) struct Reviews {
     pub host: Weak<Mutex<Host>>,
     executor: Executor,
     cards: BTreeMap<Uuid, Card>,
+    confirmation: Option<(Uuid, Uuid)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
     next: Option<Instant>,
 }
@@ -111,7 +112,8 @@ impl Card {
                         .is_some_and(|a| a.contains(&change["property"]))
                 })
         };
-        if self.profile != profile
+        if self.view["verdict"].as_str().is_some_and(|v| v != "read")
+            || self.profile != profile
             || self.result.is_some()
             || self.view["permissionRevision"] != input["revision"]
             || self.view["permissions"]["refreshing"] == true
@@ -219,7 +221,10 @@ impl Card {
 
     fn observe(&self, action: &mut Value, approval: bool) {
         let check = &self.view["permissions"];
-        if self.corrected || check["unresolved"] != false {
+        if self.view["verdict"].as_str().is_some_and(|v| v != "read")
+            || self.corrected
+            || check["unresolved"] != false
+        {
             return;
         }
         let Some(columns) = check["columns"].as_array().filter(|c| !c.is_empty()) else {
@@ -410,12 +415,35 @@ impl Reviews {
         }
     }
 
+    pub(super) fn refresh_mode(&mut self, profile: Uuid, mode: &Value, generation: &Value) {
+        let stale: Vec<_> = self
+            .cards
+            .iter()
+            .filter_map(|(id, c)| {
+                (c.profile == profile
+                    && c.result.is_none()
+                    && c.view["verdict"] != "read"
+                    && c.view["modeGeneration"] != *generation)
+                    .then_some(*id)
+            })
+            .collect();
+        for old in stale {
+            let mut card = self.cards.remove(&old).unwrap();
+            let reference = Uuid::new_v4();
+            card.view["reference"] = json!(reference);
+            card.view["mode"] = mode.clone();
+            card.view["modeGeneration"] = generation.clone();
+            self.cards.insert(reference, card);
+        }
+    }
+
     pub(super) fn retire(&mut self, id: Uuid) {
         self.cards
             .retain(|_, card| card.profile != id || card.result.is_some());
     }
 
     pub fn reset(&mut self) {
+        self.confirmation = None;
         self.cards.clear();
         self.executor = Executor::default();
     }
@@ -550,9 +578,12 @@ impl Host {
         Ok(input)
     }
 
-    fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
+    pub(super) fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
-        if card.bound != *bound || card.stop.is_some() {
+        if card.bound != *bound
+            || card.stop.is_some()
+            || (bound["access"] != "read" && !self.can_write(card.profile, card.revision))
+        {
             return Err(());
         }
         self.check(card)?;
@@ -593,7 +624,17 @@ impl Host {
         let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;
         let decision = body["decision"].as_str().ok_or(())?;
         let mut expected = json!({"action":"review","reference":reference,"decision":decision});
-        if decision == "approve"
+        if decision == "run" || decision == "dismiss" {
+            let token: Uuid = serde_json::from_value(body["token"].clone()).map_err(|_| ())?;
+            if self.reviews.confirmation.take() != Some((reference, token)) {
+                return Err(());
+            }
+            if decision == "dismiss" {
+                return Ok(Value::Null);
+            }
+            expected["token"] = json!(token);
+        }
+        if matches!(decision, "approve" | "run")
             && let Some(flags) = body.get("flags")
         {
             let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
@@ -629,7 +670,16 @@ impl Host {
             }
             return Ok(Value::Null);
         }
-        if !matches!(decision, "reject" | "approve") || card.result.is_some() {
+        if decision == "confirm"
+            && card.result.is_none()
+            && card.view["verdict"] == "unknown"
+            && card.view["parser"] == true
+        {
+            let token = Uuid::new_v4();
+            self.reviews.confirmation = Some((reference, token));
+            return Ok(json!(token));
+        }
+        if !matches!(decision, "reject" | "approve" | "run") || card.result.is_some() {
             return Err(());
         }
         if decision == "reject" {
@@ -643,6 +693,9 @@ impl Host {
             return (self.review_call(action, "reject")? == json!({}))
                 .then_some(Value::Null)
                 .ok_or(());
+        }
+        if (decision == "run") != (card.view["verdict"] == "unknown") {
+            return Err(());
         }
         self.approve_card(reference, body.get("flags"), false)
     }
@@ -667,6 +720,32 @@ impl Host {
             return Err(());
         }
         let mut approval = card.bound.clone();
+        let access = match card.view["verdict"].as_str() {
+            Some("read") => "read",
+            Some("unknown") if !automatic => {
+                approval["confirmed"] = json!(true);
+                card.view["mode"].as_str().ok_or(())?
+            }
+            Some("write")
+                if !automatic
+                    && matches!(card.view["mode"].as_str(), Some("write" | "destructive")) =>
+            {
+                "write"
+            }
+            Some("destructive") if !automatic && card.view["mode"] == "destructive" => {
+                "destructive"
+            }
+            _ => return Err(()),
+        }
+        .to_owned();
+        if card.view["parser"] != true
+            || (access != "read" && !self.can_write(card.profile, card.revision))
+        {
+            return Err(());
+        }
+        if card.view["verdict"] != "read" {
+            approval["modeGeneration"] = card.view["modeGeneration"].clone();
+        }
         if automatic {
             approval["source"] = json!("automatic");
         } else {
@@ -682,7 +761,10 @@ impl Host {
             card.reserve_automatic();
         }
         card.bound["attemptId"] = json!(attempt);
-        card.bound["access"] = json!("read");
+        card.bound["access"] = json!(access);
+        if card.view["verdict"] != "read" {
+            card.bound["modeGeneration"] = card.view["modeGeneration"].clone();
+        }
         // The reservation must agree with the verdict the card was claimed under.
         card.bound["verdict"] = card.view["verdict"].clone();
         if reply["bound"] != card.bound {
@@ -692,7 +774,7 @@ impl Host {
             .check(&card)
             .unwrap_or_default()
             .min(reply["deadline"].as_u64().ok_or(())?);
-        let mut job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let mut job = json!({"attemptId":attempt,"access":access,"sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
         if automatic {
             // A missing plan must never turn an automatic job into a manual one.
             job["routineCheck"] = reply
@@ -730,11 +812,15 @@ impl Host {
         card.result = Some(rx);
         card.view["startedAt"] = json!(now());
         self.reviews.cards.insert(reference, card);
-        self.reviews
-            .executor
-            .run(conn, &job, deadline, Some(handoff), move |value| {
-                let _ = tx.send(value);
-            });
+        let reply = move |value| {
+            let _ = tx.send(value);
+        };
+        let executor = &mut self.reviews.executor;
+        if access == "read" {
+            executor.run(conn, &job, deadline, Some(handoff), reply);
+        } else {
+            executor.run_change(conn, &job, deadline, Some(handoff), reply);
+        }
         Ok(Value::Null)
     }
 
@@ -768,6 +854,13 @@ impl Host {
         self.reviews.collect_checks();
         let mut finished = vec![];
         for (reference, card) in &mut self.reviews.cards {
+            if card.result.is_some()
+                && card.bound["attemptId"]
+                    .as_str()
+                    .is_some_and(|id| self.reviews.executor.committing(id))
+            {
+                card.view["stop"] = json!("committing");
+            }
             if let Some(Ok(stop)) = card.stop.as_ref().map(Receiver::try_recv) {
                 card.view["stop"] = stop["kind"].clone();
                 if stop["kind"] == "error" {
@@ -918,6 +1011,7 @@ impl Host {
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
             let view = json!({
+                "mode":reply["mode"],"modeGeneration":reply["modeGeneration"],"parser":reply["parser"],
                 "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
                 "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
@@ -926,7 +1020,7 @@ impl Host {
                     "project":agent.name(), "harness":agent.client, "harnessVersion":null,
                 }
             });
-            let model = model.filter(|_| reply["planned"] == true);
+            let model = model.filter(|_| reply["planned"] == true && reply["verdict"] == "read");
             self.reviews.cards.insert(
                 reference,
                 Card {

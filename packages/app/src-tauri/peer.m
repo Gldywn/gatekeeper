@@ -271,6 +271,39 @@ bool relay_peer(int fd, const char *path) {
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "editor.h"
 
+// The page cannot post to this content world or synthesize a trusted click.
+@interface GKGesture : NSObject <WKScriptMessageHandler>
+@property void (*accept)(const void *,size_t);
+@end
+@implementation GKGesture
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    WKWebView *web = message.webView;
+    if (!message.frameInfo.mainFrame || ![web.URL.absoluteString isEqual:@"tauri://localhost/"] ||
+        !web.window.keyWindow || !web.window.visible || ![message.body isKindOfClass:NSString.class]) return;
+    NSData *data = [message.body dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length <= 2048) self.accept(data.bytes, data.length);
+}
+@end
+
+void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof) {
+    WKWebView *web = (__bridge WKWebView *)ptr;
+    WKContentWorld *world = [WKContentWorld worldWithName:@"GatekeeperActions"];
+    WKUserContentController *controller = web.configuration.userContentController;
+    GKGesture *handler = [GKGesture new];
+    handler.accept = accept;
+    [controller addScriptMessageHandler:handler contentWorld:world name:@"gesture"];
+    NSString *source = [NSString stringWithFormat:
+        @"if (!window.bound) { window.bound = true; addEventListener('click', e => {"
+         "if ((!e.isTrusted && !%@) || e.detail > 1) return;"
+         "const el = e.target.closest('button[data-gesture],input[data-gesture]');"
+         "if (el && !el.disabled && !el.closest('[inert]') && el.getClientRects().length)"
+         "window.webkit.messageHandlers.gesture.postMessage(el.dataset.gesture);"
+         "},true); }", proof ? @"true" : @"false"];
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:source
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
+    [web evaluateJavaScript:source inFrame:nil inContentWorld:world completionHandler:nil];
+}
+
 int save_result(const char *format, const void *bytes, size_t count) {
     __block int result = -1;
     dispatch_sync(dispatch_get_main_queue(), ^{

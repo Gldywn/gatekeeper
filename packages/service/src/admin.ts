@@ -15,6 +15,7 @@ import {
   armMode,
   attention,
   claim,
+  currentMode,
   decide,
   drain,
   interruptOpenings,
@@ -73,6 +74,7 @@ const command = z.discriminatedUnion("command", [
   z
     .object({
       command: z.literal("mode"),
+      expected: id.optional(),
       ...destination,
       mode: z.enum(["read", "write", "destructive"]),
     })
@@ -133,6 +135,7 @@ const command = z.discriminatedUnion("command", [
     .strict(),
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("roster") }).strict(),
+  z.object({ command: z.literal("dismissSchema"), ...destination }).strict(),
   feedbackCommand,
   z.object({ command: z.literal("renew"), registrationId }).strict(),
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
@@ -311,7 +314,18 @@ export async function serveAdmin(
           return {};
         });
       case "mode":
-        return host.update(() => armMode(ctx, input, input.mode));
+        return host.update(() => {
+          if (input.expected && currentMode(ctx, input)?.generation !== input.expected) return null;
+          return armMode(ctx, input, input.mode);
+        });
+      case "dismissSchema":
+        return host.update(() => {
+          if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+          ctx.db
+            .prepare("INSERT OR IGNORE INTO schema_hint_closed VALUES (?)")
+            .run(input.profileId);
+          return {};
+        });
       case "setProfiles":
         return host.update(() => {
           setProfiles(ctx, identity.installationId, input.profiles);
@@ -325,7 +339,7 @@ export async function serveAdmin(
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
           if (!row) return null;
-          const reply = { ...row, ...rules(ctx, input) };
+          const reply = { ...row, ...rules(ctx, input), parser: host.parser };
           // SQL, intent, relations and marks fit the host frame even when
           // escaped. The derived plan can repeat identifiers from the SQL.
           if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
@@ -384,6 +398,8 @@ export async function serveAdmin(
         return input.reviews ? { deadlines, reviews } : deadlines;
       }
       case "review": {
+        if (!host.parser && (input.action.kind === "approve" || input.action.kind === "auto"))
+          return null;
         const reply = host.update(() => decideReview(ctx, host.reviewer(), input.action, models));
         if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
           models.drop(input.action.leaseId);
@@ -405,6 +421,10 @@ export async function serveAdmin(
           AND COALESCE(last_active,created_at)>=? ORDER BY created_at`)
           .all(ctx.now() - ctx.rosterIdleTtl) as { session_id: string }[];
         return {
+          modes: ctx.db
+            .prepare(`SELECT profile_id AS profileId, destination_revision AS destinationRevision,
+            mode, generation, profile_id NOT IN (SELECT profile_id FROM schema_hint_closed) AS offer FROM modes`)
+            .all(),
           drafts: ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get(),
           sessions: rows.flatMap(({ session_id, ...row }) => {
             const registrationId = sessions.registrationFor(session_id);

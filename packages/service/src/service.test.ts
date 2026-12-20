@@ -2658,6 +2658,26 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await grants()).toEqual([]);
   });
 
+  it("remembers closing or enabling Schema access per profile across restart", async () => {
+    const dir = root();
+    const other = { ...billing, profileId: "other", name: "Other", schemaAccess: true };
+    const app = await start(dir, undefined, [{ ...billing, schemaAccess: false }, other]);
+    const offers = async (server: typeof app) =>
+      (await server.send({ command: "roster" })).modes.filter((m: { offer: number }) => m.offer);
+    expect(await offers(app)).toMatchObject([{ profileId: billing.profileId }]);
+    expect(
+      await app.send({
+        command: "dismissSchema",
+        profileId: billing.profileId,
+        destinationRevision: billing.destinationRevision,
+      }),
+    ).toEqual({});
+    expect(await offers(app)).toEqual([]);
+    await app.close();
+    const next = await start(dir, undefined, [billing, { ...other, schemaAccess: false }]);
+    expect(await offers(next)).toEqual([]);
+  });
+
   it("refuses an app.sqlite its migrations did not write and leaves the file as it was", async () => {
     const dir = root();
     const app = await start(dir, undefined, [billing]);
@@ -2686,13 +2706,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
+    previous.exec(`DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
       ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
       ALTER TABLE requests DROP COLUMN armed_mode`);
     previous.close();
     stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(3);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(4);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
