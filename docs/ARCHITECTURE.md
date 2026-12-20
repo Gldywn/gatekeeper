@@ -231,6 +231,8 @@ The MCP tool `propose_feedback` stores a suggestion in `feedback_drafts` in
 for 24 hours to enforce the limit and ignore duplicates. The regular sweep
 clears old receipts. Drafts have no timeout and never enter the SQL queue,
 notifications or Audit Trail.
+Removing an agent leaves its drafts on the Mac until the person discards
+them or continues to GitHub.
 
 The window reads the count with the roster. Opening the feedback bubble
 loads titles through the private `feedback` command, then the selected draft.
