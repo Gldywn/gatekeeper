@@ -337,10 +337,9 @@ packages/
   service/           the app's service, transports and decision-model evaluations (bundled into the app)
   sql/               SQL analysis shared by the window and the service
     src/
-      classify.ts    risk classifier, per engine
-      engine.ts      picks the parser per engine among those the host registers (pg/, nsp/)
+      classify.ts    risk classifier
+      engine.ts      maps a connection to the parser of its engine (PostgreSQL only: pg/)
       sanitize.ts    surfaces bidi/invisible chars in displayed SQL
-      lex.ts         the display's cut per grammar where no scanner runs (colour, marks, bidi runs)
   ui/                rendering, styles and fonts of the window
     src/
       render/        queue, detail, history and result grid markup

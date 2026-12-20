@@ -483,20 +483,13 @@ says what the file holds and that result rows never are.
 
 **SQL formatting** is for display only: SET, RETURNING and each top-level AND or OR of a
 condition start a line; subqueries and parenthesised groups stay on one. It moves only the
-whitespace between the tokens of the engine's own scanner (PostgreSQL's), so a string, a quoted
-name, a dollar-quoted body or a comment always reads as written; a layout that does not scan back
-to the same tokens, kind and text alike, falls back to the statement as written. On an engine
-with no scanner loaded, a statement a parser read shows as written, coloured (operator decision,
-2026-12-07), along its grammar's documented lexical rules at default settings: MySQL, MariaDB,
-SQL Server, SQLite, BigQuery and Snowflake. Colour, marks and the right-to-left runs below follow
-the engine's own cut, never a guess: where a setting could move a boundary (a backslash before a
-closing quote, a MariaDB bracket, an executable comment, Snowflake's `//`), where a value or a
-comment is left open, and on any other engine, the statement shows plain. A double-quoted token
-whose role a setting decides (MySQL, MariaDB, SQL Server, SQLite) is neither a value nor a marked
-name. A statement a parser read, shown as written, marks two or more blank lines in a row
-as one line, "[3 blank lines]": on PostgreSQL only between tokens, never inside a value; without a
-scanner everywhere, values included, since nothing there tells a value from a gap (operator
-decision, 2026-12-07). A statement no parser read keeps its own rule (uncoloured, every run
+whitespace between the tokens of PostgreSQL's own scanner, so a string, a quoted name, a
+dollar-quoted body or a comment always reads as written; a layout that does not scan back to the
+same tokens, kind and text alike, falls back to the statement as written. Colour, marks and the
+right-to-left runs below follow the scanner's own cut, never a guess: where a value or a comment
+is left open, the statement shows plain. A statement a parser read, shown as written, marks two
+or more blank lines in a row as one line, "[3 blank lines]", only between tokens, never inside a
+value (operator decision, 2026-12-07). A statement no parser read keeps its own rule (uncoloured, every run
 marked; see the unread statement above), since its tokens are not known.
 
 **Hidden characters** show as a marker, `[U+00A0]`: every control but tab, LF and CR, every Unicode
@@ -507,16 +500,13 @@ holding one shows as written, never laid out or coloured, as a statement no pars
 marker's own brackets would split the name it sits in, and the colouring would find a keyword
 there. The names the panel takes from the SQL (the table matrix, the legend, the load notes, the
 run confirm, the receipt) show the same markers, and so do the SQL of the Markdown and CSV
-exports, which also fold every run of two or more blank lines, values included. Both exports
-show each lone CR as `[U+000D]` on MySQL, MariaDB and SQLite, where it leaves a line comment
-open. Elsewhere it stays a line break. CRLF always stays a line break.
+exports, which also fold every run of two or more blank lines, values included. In both exports
+a lone CR and a CRLF stay line breaks.
 The markers are for reading only: Copy SQL and the JSON export carry the statement exactly as it runs,
 hidden characters included, the JSON writing each as its `\u` escape (operator decisions,
-2026-12-07). A lone CR the cut places inside a comment shows as `[U+000D]`, without a break: MySQL and
-SQLite read the comment on past it, and a break would draw its tail as a line that runs. Where no
-cut holds on MySQL, MariaDB or SQLite, every lone CR shows so: none ends a line comment there. Elsewhere
-the break stays, as a CR may end a comment (operator
-decision, 2026-12-10).
+2026-12-07). A lone CR the cut places inside a comment shows as `[U+000D]`, without a break: the
+comment reads on past it, and a break would draw its tail as a line that runs. Elsewhere the break
+stays, as a CR may end a comment (operator decision, 2026-12-10).
 
 **Right-to-left text** in SQL never reorders the tokens around it: the SQL block and the one-line
 title run left to right, and each token holding a character beyond ASCII (a value, a quoted or

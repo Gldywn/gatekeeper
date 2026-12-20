@@ -17,7 +17,7 @@ import { mdText } from "../markdown";
 import type { ActivityEntry } from "../types";
 import { approvalLabel, autoOutcome, heldLocally } from "./auto";
 import { auditItem, doneRowHtml } from "./inbox";
-import { markBlankRuns, plainCRs } from "./queue";
+import { markBlankRuns } from "./queue";
 
 // The Audit Trail in the Inbox's left pane: its rows, then the tail that loads older days.
 export function activityShell(): string {
@@ -285,7 +285,6 @@ export function activityMarkdownDays(
   entries: ActivityEntry[],
   connectionName: string,
   flags: ActivityFlagMap = new Map(),
-  grammar?: string,
 ): string {
   const oldestFirst = [...entries].reverse();
   const days = new Map<string, Map<string, ActivityEntry[]>>();
@@ -331,7 +330,7 @@ export function activityMarkdownDays(
       }
       lines.push("");
       for (const e of list) {
-        lines.push(...entryMarkdown(e, flags, grammar));
+        lines.push(...entryMarkdown(e, flags));
       }
     }
   }
@@ -346,7 +345,7 @@ function statusLabel(e: ActivityEntry): string {
 
 // One decision under its session: its time, outcome and intent, the facts recorded with it, then
 // its SQL fenced so no backtick run inside can close the block early.
-function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap, grammar?: string): string[] {
+function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap): string[] {
   const ts = e.decidedAt ?? e.createdAt;
   const status = capitalize(statusLabel(e));
   const intent = e.intent?.trim();
@@ -385,7 +384,7 @@ function entryMarkdown(e: ActivityEntry, flags: ActivityFlagMap, grammar?: strin
   if (e.error?.trim()) {
     lines.push(`- Error: ${mdText(e.error.trim())}`);
   }
-  const sqlBody = readableSql(e.sql, grammar);
+  const sqlBody = readableSql(e.sql);
   const fence = codeFence(sqlBody);
   lines.push("", `${fence}sql`, sqlBody, fence, "");
   return lines;
@@ -412,21 +411,16 @@ function csvField(value: string): string {
   return csvQuote(csvFormulaGuard(value));
 }
 
-// CommonMark treats a lone CR as a line end. Where a comment continues past it, mark it
-// before trimming or folding blank lines. CRLF makes the remaining breaks visible in LF-only viewers.
-function readableSql(sql: string, grammar?: string): string {
-  const marked = plainCRs(visibleControls(sql), grammar);
-  return markBlankRuns(marked.trim()).replace(/\r(?!\n)/g, "\r\n");
+// CommonMark treats a lone CR as a line end, and LF-only viewers do not: CRLF shows the break
+// in both.
+function readableSql(sql: string): string {
+  return markBlankRuns(visibleControls(sql).trim()).replace(/\r(?!\n)/g, "\r\n");
 }
 
 // session_id leads so exports merge across sessions, and a UTF-8 BOM leads the file so Excel
 // reads accented intents as UTF-8. The SQL keeps its line breaks inside its quoted field:
 // flattened, a -- comment would run on over the next line and read as hiding it.
-export function activityCsv(
-  entries: ActivityEntry[],
-  flags: ActivityFlagMap = new Map(),
-  grammar?: string,
-): string {
+export function activityCsv(entries: ActivityEntry[], flags: ActivityFlagMap = new Map()): string {
   const rows = [...entries].reverse().map((e) => {
     const ts = e.decidedAt ?? e.createdAt;
     const latency =
@@ -445,7 +439,7 @@ export function activityCsv(
       e.affectedRows != null ? `${e.affectedRows}` : "",
       e.reason?.trim() ?? "",
       e.error?.trim() ?? "",
-      readableSql(e.sql, grammar),
+      readableSql(e.sql),
     ]
       .map(csvField)
       .join(",");

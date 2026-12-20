@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { highlight as render } from "./highlight";
-import { tokenize } from "./lex";
 import { lexPg } from "./pg/parse";
 
-// The renderer over PostgreSQL's own cut, or another grammar's where named.
-const highlight = (sql: string, pii?: string[], client?: string[], grammar?: string) =>
-  render((grammar ? tokenize(sql, grammar) : lexPg(sql)) ?? [], { pii, client });
+// The renderer over PostgreSQL's own cut.
+const highlight = (sql: string, pii?: string[], client?: string[]) =>
+  render(lexPg(sql) ?? [], { pii, client });
 
 describe("highlight (pinned output for the Phase 2 rewrite)", () => {
   it("wraps SQL keywords in kw", () => {
@@ -81,12 +80,6 @@ describe("highlight (pinned output for the Phase 2 rewrite)", () => {
       ),
     ).toBe(
       '<span class="kw">SELECT</span> <span class="pii-col" title="Possible PII">email</span>, <span class="client-col" title="Client data">company_name</span> <span class="kw">FROM</span> users <span class="kw">WHERE</span> plan = <span class="st">\'enterprise\'</span>',
-    );
-  });
-
-  it("keeps a backtick-quoted pii identifier flagged (MySQL)", () => {
-    expect(highlight("SELECT `email` FROM users", ["email"], [], "mysql")).toBe(
-      '<span class="kw">SELECT</span> `<span class="pii-col" title="Possible PII">email</span>` <span class="kw">FROM</span> users',
     );
   });
 

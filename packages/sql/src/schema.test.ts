@@ -17,16 +17,6 @@ import {
 describe("analyzeTableOps", () => {
   const pg = "postgresql";
 
-  it.each(["mysql", "redshift"])("lists no CTE among the tables on node-sql-parser: %s", (db) => {
-    const sql =
-      "WITH pay AS (SELECT id FROM po.attempt) SELECT e.id FROM po.event e JOIN pay ON pay.id = e.id";
-    expect(analyzeSql(sql, db)?.tables).toEqual([
-      { schema: "po", name: "attempt" },
-      { schema: "po", name: "event" },
-    ]);
-    expect(analyzeTableOps(sql, db)?.reads).toEqual(["po.attempt", "po.event"]);
-  });
-
   it("returns no write targets for a plain read", () => {
     expect(analyzeTableOps("SELECT * FROM audit.users", pg)).toEqual({
       writes: [],
@@ -77,19 +67,6 @@ describe("analyzeTableOps", () => {
     });
   });
 
-  it("names the target of a SELECT ... INTO in T-SQL, including a temporary table", () => {
-    expect(analyzeTableOps("SELECT * INTO staging_copy FROM crm.people", "sqlserver")).toEqual({
-      writes: ["staging_copy"],
-      reads: ["crm.people"],
-      writeOp: "create",
-    });
-    expect(analyzeTableOps("SELECT * INTO #staging_copy FROM crm.people", "sqlserver")).toEqual({
-      writes: ["#staging_copy"],
-      reads: ["crm.people"],
-      writeOp: "create",
-    });
-  });
-
   it("names a SELECT ... INTO target carried by a later UNION branch", () => {
     expect(
       analyzeTableOps(
@@ -108,38 +85,6 @@ describe("analyzeTableOps", () => {
       writes: ["Staging Copy"],
       reads: ["crm.people"],
       writeOp: "create",
-    });
-  });
-
-  it("names the file a MySQL INTO OUTFILE/DUMPFILE writes to, whatever quotes it uses", () => {
-    expect(
-      analyzeTableOps("SELECT id, email INTO OUTFILE '/tmp/people.csv' FROM crm.people", "mysql"),
-    ).toEqual({
-      writes: ["/tmp/people.csv"],
-      reads: ["crm.people"],
-      writeOp: "export",
-    });
-    expect(
-      analyzeTableOps("SELECT id INTO DUMPFILE '/tmp/people.bin' FROM crm.people", "mysql"),
-    ).toEqual({
-      writes: ["/tmp/people.bin"],
-      reads: ["crm.people"],
-      writeOp: "export",
-    });
-    expect(
-      analyzeTableOps('SELECT id INTO OUTFILE "/tmp/people.tsv" FROM crm.people', "mysql"),
-    ).toEqual({
-      writes: ["/tmp/people.tsv"],
-      reads: ["crm.people"],
-      writeOp: "export",
-    });
-  });
-
-  it("does not report INTO @variable as a write target", () => {
-    expect(analyzeTableOps("SELECT id INTO @handle FROM crm.people", "mysql")).toEqual({
-      writes: [],
-      reads: ["crm.people"],
-      writeOp: null,
     });
   });
 
@@ -369,13 +314,6 @@ describe("analyzeSql", () => {
         ["contact", "email"],
       ],
       ["postgresql", "SELECT id FROM crm.people WHERE profile->>'email' IS NOT NULL", ["email"]],
-      ["mysql", "SELECT profile->>'$.email' FROM people", ["email"]],
-      ["mysql", "SELECT profile->'$.contact.email' FROM people", ["contact", "email"]],
-      ["mysql", "SELECT JSON_EXTRACT(profile, '$.email') FROM people", ["email"]],
-      ["mariadb", "SELECT JSON_EXTRACT(profile, '$.email') FROM people", ["email"]],
-      ["sqlite", "SELECT json_extract(profile, '$.email') FROM people", ["email"]],
-      ["sqlserver", "SELECT JSON_VALUE(profile, '$.email') FROM people", ["email"]],
-      ["bigquery", "SELECT JSON_EXTRACT_SCALAR(profile, '$.email') FROM people", ["email"]],
     ];
     for (const [dialect, sql, keys] of cases) {
       expect(analyzeSql(sql, dialect)?.jsonKeys, sql).toEqual(keys);
@@ -385,7 +323,6 @@ describe("analyzeSql", () => {
 
   it("reports no key for an array index or a plain column", () => {
     expect(analyzeSql("SELECT tags->0 FROM crm.people", "postgresql")?.jsonKeys).toEqual([]);
-    expect(analyzeSql("SELECT profile->>'$' FROM people", "mysql")?.jsonKeys).toEqual([]);
     expect(analyzeSql("SELECT id, email FROM crm.people", "postgresql")?.jsonKeys).toEqual([]);
   });
 
@@ -406,7 +343,6 @@ describe("analyzeSql", () => {
   it("reads a subscripted key and an array path operand", () => {
     const cases: Array<[string, string, string[]]> = [
       ["postgresql", "SELECT profile['email'] FROM crm.people", ["email"]],
-      ["snowflake", "SELECT profile['contact']['email'] FROM crm.people", ["contact", "email"]],
       [
         "postgresql",
         "SELECT profile #> ARRAY['contact','email'] FROM crm.people",
@@ -432,9 +368,6 @@ describe("analyzeSql", () => {
     // written, not one being exposed.
     expect(
       analyzeSql("SELECT json_build_object('email', 1) FROM t", "postgresql")?.jsonKeys,
-    ).toEqual([]);
-    expect(
-      analyzeSql('SELECT PARSE_JSON(\'{"email":"x"}\') FROM t', "snowflake")?.jsonKeys,
     ).toEqual([]);
   });
 
@@ -500,7 +433,6 @@ describe("analyzeSql", () => {
         "postgresql",
         ["contact_email"],
       ],
-      ["SELECT * FROM firms, UNNEST(tags) AS contact_email", "bigquery", ["contact_email"]],
     ];
     for (const [sql, dialect, aliases] of cases) {
       expect(analyzeSql(sql, dialect)?.aliases, sql).toEqual(aliases);
@@ -665,22 +597,8 @@ describe("sensitiveLiterals", () => {
     ).toEqual(["ACME", "BETA"]);
   });
 
-  it("reads MySQL's INSERT ... SET and ON DUPLICATE KEY UPDATE assignments", () => {
-    expect(
-      sensitiveLiterals("INSERT INTO firms SET id = 1, company_name = 'ACME'", "mysql"),
-    ).toEqual(["ACME"]);
-    expect(
-      sensitiveLiterals(
-        `INSERT INTO firms (id, company_name) VALUES (1, 'ACME')
-           ON DUPLICATE KEY UPDATE company_name = 'BETA'`,
-        "mysql",
-      ).sort(),
-    ).toEqual(["ACME", "BETA"]);
-  });
-
-  it("flags a written literal through REPLACE, a CTE-wrapped UPDATE, a quoted column, and a PII target", () => {
+  it("flags a written literal through a CTE-wrapped UPDATE, a quoted column, and a PII target", () => {
     const cases: Array<[string, string, string[]]> = [
-      ["REPLACE INTO firms (id, company_name) VALUES (1, 'ACME')", "mysql", ["ACME"]],
       [
         "WITH x AS (UPDATE billing.firms SET company_name = 'ACME' RETURNING id) SELECT * FROM x",
         "postgresql",
@@ -712,12 +630,11 @@ describe("sensitiveLiterals", () => {
   });
 
   it("reads the same value forms in a write as in a filter", () => {
-    // One reader serves both paths, so a write sees the E-string, dollar-quoted and
-    // per-dialect spellings too, and an assigned empty value stays unreported.
+    // One reader serves both paths, so a write sees the E-string and dollar-quoted
+    // spellings too, and an assigned empty value stays unreported.
     const cases: Array<[string, string, string[]]> = [
       ["postgresql", "UPDATE billing.firms SET company_name = E'ACME' WHERE id = 1", ["ACME"]],
       ["postgresql", "UPDATE billing.firms SET company_name = $$ACME$$ WHERE id = 1", ["ACME"]],
-      ["sqlserver", "INSERT INTO billing.firms (company_name) VALUES (N'ACME')", ["ACME"]],
       ["postgresql", "UPDATE billing.firms SET company_name = '' WHERE id = 1", []],
     ];
     for (const [dialect, sql, literals] of cases) {
@@ -744,12 +661,6 @@ describe("sensitiveLiterals", () => {
         "postgresql",
       ).sort(),
     ).toEqual(["ACME", "BETA"]);
-    expect(
-      sensitiveLiterals(
-        "SELECT id FROM people WHERE JSON_EXTRACT(profile, '$.company_name') = 'ACME'",
-        "mysql",
-      ),
-    ).toEqual(["ACME"]);
   });
 
   it("flags a literal compared to a subscripted key", () => {
@@ -839,30 +750,6 @@ describe("sensitiveLiterals", () => {
     ];
     for (const [sql, literals] of cases) {
       expect(sensitiveLiterals(sql, "postgresql").sort(), sql).toEqual(literals);
-    }
-  });
-
-  it("reads the string literal a dialect spells its own way", () => {
-    expect(
-      sensitiveLiterals("SELECT id FROM firms WHERE company_name = N'ACME'", "sqlserver"),
-    ).toEqual(["ACME"]);
-    expect(
-      sensitiveLiterals('SELECT id FROM firms WHERE company_name = "ACME"', "bigquery"),
-    ).toEqual(["ACME"]);
-  });
-
-  it("flags a literal compared with a MySQL or SQLite pattern operator", () => {
-    const cases: Array<[string, string]> = [
-      ["mysql", "REGEXP"],
-      ["mysql", "NOT REGEXP"],
-      ["mysql", "RLIKE"],
-      ["mysql", "NOT RLIKE"],
-      ["sqlite", "GLOB"],
-      ["sqlite", "IS NOT"],
-    ];
-    for (const [dialect, op] of cases) {
-      const sql = `SELECT id FROM firms WHERE company_name ${op} 'acme'`;
-      expect(sensitiveLiterals(sql, dialect), sql).toEqual(["acme"]);
     }
   });
 

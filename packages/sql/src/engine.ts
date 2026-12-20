@@ -3,7 +3,7 @@ import type { LoadWalk } from "./load-plan";
 import type { RiskVerdict } from "./risk";
 import type { Columns, ParsedQuery, QueryOutput, Receipt, TableOps } from "./schema";
 
-// What the plugin needs from a SQL parser, whichever engine's grammar backs it. Each method
+// What Gatekeeper needs from a SQL parser, whichever engine's grammar backs it. Each method
 // answers from that engine's own parse and returns null (or empty) when it cannot read the
 // statement; the shared callers decide what an unread statement means.
 export interface SqlEngine {
@@ -32,12 +32,12 @@ type Engines = { postgresql: SqlEngine; others?: (databaseType: string) => SqlEn
 let registered: Engines | undefined;
 
 // Each host registers the engine modules it ships, so a bundle carries only the parsers its host
-// reads with: the Mac app's window registers PostgreSQL's alone and leaves node-sql-parser out.
+// reads with. PostgreSQL is the only engine for now: another one registers under `others`.
 export function registerEngines(engines: Engines): void {
   registered = engines;
 }
 
-// The single place that maps Beekeeper's databaseType to a parser. Only a real PostgreSQL
+// The single place that maps a connection's databaseType to a parser. Only a real PostgreSQL
 // connection gets PostgreSQL's own grammar: Redshift or DuckDB merely look like it.
 export function engineFor(databaseType: string): SqlEngine {
   const engine =

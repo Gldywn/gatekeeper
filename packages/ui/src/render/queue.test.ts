@@ -247,16 +247,6 @@ describe("render/queue", () => {
     expect(roles(html, "crm.people")).toEqual(["read", "-", "-"]);
   });
 
-  it("names the file a MySQL INTO OUTFILE exports to", () => {
-    const html = cardHtml(
-      ready("q9", "SELECT id, email INTO OUTFILE '/tmp/people.csv' FROM crm.people"),
-      "mysql",
-      noDrafts,
-      "destructive",
-    );
-    expect(roles(html, "/tmp/people.csv")).toEqual(["-", "write", "-"]);
-  });
-
   it("keeps a multi-statement query blocked even in destructive mode", () => {
     const html = cardHtml(
       ready("q7", "SELECT 1; DROP TABLE t"),
@@ -286,9 +276,9 @@ describe("render/queue", () => {
 
   // No class is guessed: the same card, in every mode, with Approve opening its confirmation.
   it("guesses no class for a statement no parser read, whatever the mode", () => {
-    const sql = "SELECT j.v FROM t JOIN JSON_TABLE(t.doc, '$[*]' COLUMNS (v INT PATH '$')) j";
+    const sql = "SELECT * FROM t WHERE";
     for (const mode of ["read", "write", "destructive"] as const) {
-      const html = cardHtml(ready("q12", sql), "mysql", noDrafts, mode, true);
+      const html = cardHtml(ready("q12", sql), "postgresql", noDrafts, mode, true);
       expect(html, mode).toContain('class="card unknown"');
       expect(html, mode).toContain('<span class="risk-badge unknown">Unknown</span>');
       expect(html, mode).toContain(
@@ -301,23 +291,23 @@ describe("render/queue", () => {
       expect(html, mode).not.toMatch(/classification is a guess|Destructive mode is required/);
     }
     // A batch it cannot read stays blocked, and a parsed statement carries no note.
-    const batch = cardHtml(ready("q13", `${sql}; DROP TABLE t`), "mysql", noDrafts, "destructive");
+    const batch = cardHtml(
+      ready("q13", `${sql}; DROP TABLE t`),
+      "postgresql",
+      noDrafts,
+      "destructive",
+    );
     expect(batch).toContain('class="card unknown blocked"');
     expect(batch).toContain("A single, non-empty SQL statement is required.");
     expect(cardHtml(card, "postgresql", denyDrafts)).not.toContain("cannot read this statement");
   });
 
-  // No scanner reads SQL Server's brackets: read or not, [a  b\c] shows as written.
+  // Where a server setting decides how a backslash ends a string, nothing may colour the rest as
+  // part of one: a statement no parser read shows as written, uncoloured.
   it("shows a statement no parser read as written", () => {
-    const sql = "SELECT [a  b\\c] FROM t";
-    const text = (html: string) =>
-      /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1].replace(/<[^>]+>/g, "");
-    expect(text(cardHtml(ready("q14", sql), "sqlserver", noDrafts))).toBe(sql);
-    // SQL Server ends the string at the second quote and runs the DROP: nothing may colour it
-    // as part of a string, so a statement no parser read carries no colour at all.
     const hidden = "SELECT '\\' DROP TABLE users -- '";
     const body = /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(
-      cardHtml(ready("q15", hidden), "sqlserver", noDrafts),
+      cardHtml(ready("q15", hidden), "postgresql", noDrafts),
     )?.[1];
     expect(body).toBe(hidden);
   });
@@ -370,13 +360,14 @@ describe("render/queue", () => {
     expect(shown(card)).toBe("SELECT\n  id,\n  'a\r\nb' AS note\nFROM t");
 
     // A statement no parser read is shown as sent, every line break its own.
-    const unread = "SELECT [a  b]\r\nFROM t\r\n\r\nWHERE x = 1\nAND y = 2\rKILL 52\r\n";
-    const unreadCard = cardHtml(ready("q18", unread), "sqlserver", noDrafts);
+    const unread = "SELECT *\r\nFROM t\r\n\r\nWHERE x = 1\nAND y = 2\rKILL 52\r\n";
+    const unreadCard = cardHtml(ready("q18", unread), "postgresql", noDrafts);
+    expect(unreadCard).toContain('class="card unknown"');
     expect(copied(unreadCard)).toBe(unread);
     expect(shown(unreadCard)).toBe(unread);
     // Runs of blank lines keep their marker, with the break the run ended on.
     expect(
-      shown(cardHtml(ready("q19", "SELECT 1\r\n\r\n\r\n\r\nKILL 52"), "sqlserver", noDrafts)),
+      shown(cardHtml(ready("q19", "SELECT 1\r\n\r\n\r\n\r\nKILL 52"), "postgresql", noDrafts)),
     ).toBe("SELECT 1\r\n[3 blank lines]\r\nKILL 52");
 
     // A lone CR keeps its own line on screen: PostgreSQL ends the comment there and runs the DROP.
@@ -411,7 +402,6 @@ describe("render/queue", () => {
     // An LF statement is untouched.
     const lf = "SELECT [a  b]\nFROM t\n";
     expect(sqlBody(lf, true, "postgresql")).toBe(lf);
-    expect(copied(cardHtml(ready("q20", lf), "sqlserver", noDrafts))).toBe(lf);
 
     // SQL that spells the reference or the mark itself stays text, on both paths.
     const spelled = `SELECT '&#13;<span class="cr">'`;
@@ -440,10 +430,6 @@ describe("render/queue", () => {
     // A line comment ends where its line does: a layout would join the next token to it.
     ["postgresql", "SELECT a -- c\n, b FROM t", ["-- c\n"], false],
     ["postgresql", "SELECT (1 -- c\n)", ["-- c\n"], false],
-    // Engines read by a parser whose scanner is not loaded.
-    ["mysql", "SELECT a # c  d\nFROM t", ["# c  d\n"], false],
-    ["sqlserver", "SELECT N'é  x' AS n, [a  b] FROM t", ["N'é  x'", "[a  b]"], false],
-    ["sqlserver", "SELECT a /* a /* b */  c  */ FROM t", ["/* a /* b */  c  */"], false],
   ] as const)("never changes what a value holds: %s %j", (databaseType, sql, values, laidOut) => {
     expect(classifyQuery(sql, databaseType).class).not.toBe("unknown");
     const layout = formatSql(sql, engineFor(databaseType).scan);
@@ -462,7 +448,7 @@ describe("render/queue", () => {
   });
 
   // Shown as written, a read statement marks its runs of blank lines where its engine's scanner
-  // proves them between tokens. Without one, a value's own runs are marked too: the known limit.
+  // proves them between tokens.
   it("marks blank lines between tokens only, where a scanner tells them from a value", () => {
     const shown = (sql: string, databaseType: string) =>
       (
@@ -477,11 +463,6 @@ describe("render/queue", () => {
       "SELECT $$a\n\n\nb$$ AS note, N'x' AS label\n[3 blank lines]\nFROM t\n[2 blank lines]\n",
     );
     expect(shown("\n\n\nSELECT N'x'", "postgresql")).toBe("[3 blank lines]\nSELECT N'x'");
-    const mysql = "SELECT 'a\n\n\nb' AS note\n\n\nFROM t";
-    expect(classifyQuery(mysql, "mysql").class).not.toBe("unknown");
-    expect(shown(mysql, "mysql")).toBe(
-      "SELECT 'a\n[2 blank lines]\nb' AS note\n[2 blank lines]\nFROM t",
-    );
   });
 
   // SECURITY: PostgreSQL reads a no-break space as part of the name, so this deletes every row
@@ -523,7 +504,7 @@ describe("render/queue", () => {
 
     // A visible character beyond ASCII is part of the name too: no keyword is coloured in it.
     const dotted = "SELECT ssn FROM users u·WHERE·false";
-    for (const engine of ["postgresql", "mysql"]) {
+    for (const engine of ["postgresql"]) {
       const html = cardHtml(ready("q24", dotted), engine, noDrafts);
       expect(body(html), engine).not.toMatch(/<span class="kw">WHERE/);
       expect(text(body(html) ?? ""), engine).toContain("u·WHERE·false");

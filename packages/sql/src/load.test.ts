@@ -31,31 +31,21 @@ function facts(entries: Record<string, Partial<RelFacts>>): Facts {
   return map;
 }
 
-function check(sql: string, f: Facts | "pending" | "timeout" = new Map(), dialect = "postgresql") {
-  const result = checkLoad(planLoad(sql, dialect), f);
+function check(sql: string, f: Facts | "pending" | "timeout" = new Map()) {
+  const result = checkLoad(planLoad(sql, "postgresql"), f);
   return { ...result, lines: result.lines.map(text), notes: result.notes.map(text) };
 }
 
 const BIG = 41_200_000;
 
 describe("rows changed", () => {
-  it("flags UPDATE and DELETE without WHERE whatever the size, in every dialect", () => {
-    for (const dialect of ["postgresql", "mysql"]) {
-      expect(check("DELETE FROM sessions", new Map(), dialect).lines).toEqual([
-        "DELETE without WHERE removes every row of `sessions`",
-      ]);
-      expect(check("UPDATE sessions SET a = 1", new Map(), dialect).lines).toEqual([
-        "UPDATE without WHERE changes every row of `sessions`",
-      ]);
-    }
-  });
-
-  it("does not call a joined MySQL write unbounded", () => {
-    for (const sql of [
-      "UPDATE a JOIN b ON a.id = b.a_id SET a.x = 1",
-      "DELETE a FROM a JOIN b ON a.id = b.a_id",
-    ])
-      expect(check(sql, new Map(), "mysql").lines).toEqual([]);
+  it("flags UPDATE and DELETE without WHERE whatever the size", () => {
+    expect(check("DELETE FROM sessions", new Map()).lines).toEqual([
+      "DELETE without WHERE removes every row of `sessions`",
+    ]);
+    expect(check("UPDATE sessions SET a = 1", new Map()).lines).toEqual([
+      "UPDATE without WHERE changes every row of `sessions`",
+    ]);
   });
 
   it("reads WHERE TRUE and WHERE 1 = 1 as no WHERE", () => {
@@ -239,14 +229,6 @@ describe("scans", () => {
     expect(late.notes).toEqual(["Statistics did not return within 5 seconds"]);
   });
 
-  it("applies no size rule outside PostgreSQL, even on an engine read with its grammar", () => {
-    for (const engine of ["mysql", "redshift"]) {
-      const r = check("SELECT * FROM payment_attempt", f, engine);
-      expect(r.lines, engine).toEqual([]);
-      expect(r.complete, engine).toBe(true);
-    }
-  });
-
   it("reads the queries a statement runs inside it", () => {
     const big = facts({ "public.big": { rows: BIG }, "public.small": { rows: 10 } });
     for (const sql of [
@@ -308,8 +290,6 @@ describe("joins", () => {
     expect(check(comma).lines).toEqual([
       "Missing join condition pairs every row of `a` with every row of `c`",
     ]);
-    // node-sql-parser's PostgreSQL grammar swallows a comma after JOIN ... ON into the ON clause.
-    expect(check(comma, new Map(), "redshift").complete).toBe(false);
   });
 
   it("flags an explicit CROSS JOIN only when both sizes make it large", () => {
@@ -365,11 +345,6 @@ describe("locks", () => {
       "REFRESH MATERIALIZED VIEW without CONCURRENTLY blocks reads of `mv`",
     ]);
     expect(check("/* VACUUM FULL */ SELECT 1", f).lines).toEqual([]);
-  });
-
-  it("leaves DDL alone outside PostgreSQL", () => {
-    expect(check("ALTER TABLE big ADD COLUMN x int", new Map(), "mysql").lines).toEqual([]);
-    expect(check("ALTER TABLE public.big ADD COLUMN x int", f, "redshift").lines).toEqual([]);
   });
 });
 
@@ -566,9 +541,6 @@ describe("coverage", () => {
     ]);
     expect(planLoad("UPDATE public.t SET x = 1 FROM public.u", "postgresql").hints).toContain(
       "The UPDATE has no WHERE clause.",
-    );
-    expect(check("UPDATE a, b SET a.x = 1 WHERE a.id = b.id", new Map(), "mysql").complete).toBe(
-      false,
     );
   });
 

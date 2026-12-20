@@ -146,10 +146,7 @@ describe("analyzeOutput", () => {
       ],
       ["postgresql", "INSERT INTO people (email) VALUES ('known@example.invalid')", null, [], true],
       ["postgresql", "INSERT INTO archive (email) SELECT email FROM people", null, [], true],
-      ["mysql", "REPLACE INTO people (email) VALUES ('known@example.invalid')", null, [], true],
       ["postgresql", "SELECT email INTO staging_copy FROM people", null, [], true],
-      ["mysql", "SELECT email INTO OUTFILE '/tmp/people.csv' FROM people", null, [], true],
-      ["mysql", "SELECT email INTO @handle FROM people", null, [], true],
       ["postgresql", "CREATE TABLE staging_copy AS SELECT email FROM people", null, [], true],
       ["postgresql", "CREATE VIEW people_v AS SELECT email FROM people", null, [], true],
       ["postgresql", "DELETE FROM people WHERE email IS NOT NULL", null, [], true],
@@ -238,21 +235,7 @@ describe("analyzeOutput", () => {
         ["profile", "contact", "email", "e"],
         true,
       ],
-      [
-        "mysql",
-        "SELECT profile->>'$.email' AS e FROM people",
-        null,
-        ["profile", "email", "e"],
-        true,
-      ],
       ["postgresql", "SELECT profile['email'] FROM crm.people", null, ["profile", "email"], true],
-      [
-        "snowflake",
-        "SELECT profile['contact']['email'] FROM crm.people",
-        null,
-        ["profile", "contact", "email"],
-        true,
-      ],
     ]);
   });
 
@@ -262,10 +245,6 @@ describe("analyzeOutput", () => {
     const e = (dialect: string, sql: string): Case => [dialect, sql, null, ["profile", "e"], false];
     check([
       e("postgresql", "SELECT jsonb_extract_path_text(profile, 'email') AS e FROM people"),
-      e("mysql", "SELECT JSON_EXTRACT(profile, '$.email') AS e FROM people"),
-      e("sqlite", "SELECT json_extract(profile, '$.email') AS e FROM people"),
-      e("sqlserver", "SELECT JSON_VALUE(profile, '$.email') AS e FROM people"),
-      e("bigquery", "SELECT JSON_EXTRACT_SCALAR(profile, '$.email') AS e FROM people"),
       [
         "postgresql",
         "SELECT json_build_object('contact', email) AS payload FROM people",
@@ -280,34 +259,6 @@ describe("analyzeOutput", () => {
         ["id", "email", "payload"],
         false,
       ],
-      [
-        "mysql",
-        "SELECT JSON_OBJECT('contact', email) AS payload FROM people",
-        null,
-        ["email", "payload"],
-        false,
-      ],
-      [
-        "sqlite",
-        "SELECT json_object('contact', email) AS payload FROM people",
-        null,
-        ["email", "payload"],
-        false,
-      ],
-      [
-        "sqlserver",
-        "SELECT JSON_MODIFY(profile, '$.contact', email) AS payload FROM people",
-        null,
-        ["profile", "email", "payload"],
-        false,
-      ],
-      [
-        "mysql",
-        "SELECT JSON_SET(profile, '$.contact', email) AS payload FROM people",
-        null,
-        ["profile", "email", "payload"],
-        false,
-      ],
     ]);
   });
 
@@ -320,6 +271,7 @@ describe("analyzeOutput", () => {
         ["id", "email", "v"],
         true,
       ],
+      ["postgresql", "SELECT array_agg(email) AS x FROM people", null, ["email", "x"], true],
     ]);
   });
 
@@ -380,34 +332,12 @@ describe("analyzeOutput", () => {
         ["email", "F"],
         true,
       ],
-      // MySQL names it by its text: the reference cannot be matched, so it stays unknown.
-      ["mysql", "SELECT s.v FROM (SELECT lower(email) FROM people) s", null, ["email", "v"], false],
     ]);
   });
 
-  it("treats a quoted or qualified function named not as a function, and an interval amount as a value", () => {
+  it("treats a quoted or qualified function named not as a function", () => {
     check([
       ["postgresql", 'SELECT public."not"(email) AS v FROM people', null, ["email", "v"], true],
-      ["mysql", "SELECT now() + INTERVAL salary DAY AS v FROM people", null, ["salary", "v"], true],
-      [
-        "bigquery",
-        "SELECT DATE_ADD(CURRENT_DATE(), INTERVAL salary DAY) AS v FROM people",
-        null,
-        ["salary", "v"],
-        true,
-      ],
-    ]);
-  });
-
-  it("keeps every source when quoted names differ only by case outside PostgreSQL", () => {
-    check([
-      [
-        "snowflake",
-        'SELECT s."value" FROM (SELECT id AS "Value", email AS "value" FROM people) s',
-        null,
-        ["id", "email", "value", "Value"],
-        true,
-      ],
     ]);
   });
 
@@ -494,20 +424,6 @@ describe("analyzeOutput", () => {
       ],
       ["postgresql", "SELECT * FROM people", null, [], false],
       ["postgresql", "SELECT count(*) AS n FROM people", { people: ["id", "email"] }, ["n"], true],
-      [
-        "bigquery",
-        "SELECT * EXCEPT (email) FROM people",
-        { people: ["id", "email", "phone"] },
-        ["id", "phone"],
-        true,
-      ],
-      [
-        "snowflake",
-        "SELECT * EXCLUDE (email) FROM people",
-        { people: ["id", "email", "phone"] },
-        ["id", "phone"],
-        true,
-      ],
       [
         "postgresql",
         "SELECT p FROM people p",
@@ -715,16 +631,6 @@ describe("analyzeOutput", () => {
         ["id", "email"],
         true,
       ],
-      ["sqlite", "UPDATE people SET id = 1 RETURNING email", null, ["email"], true],
-      [
-        "sqlite",
-        "DELETE FROM people WHERE id = 1 RETURNING *",
-        { people: ["id", "email"] },
-        ["id", "email"],
-        true,
-      ],
-      ["mariadb", "INSERT INTO people (id) VALUES (1) RETURNING email", null, ["email"], true],
-      ["mariadb", "DELETE FROM people WHERE id = 1 RETURNING email", null, ["email"], true],
     ]);
   });
 
@@ -737,17 +643,7 @@ describe("analyzeOutput", () => {
         [],
         false,
       ],
-      ["mysql", "SHOW COLUMNS FROM people", null, [], false],
-      ["mysql", "DESCRIBE people", null, [], false],
       ["postgresql", "CALL p(1)", null, [], false],
-      // node-sql-parser reads T-SQL's OUTPUT clause as a run of variable assignments.
-      [
-        "sqlserver",
-        "INSERT INTO t (email) OUTPUT inserted.email VALUES ('known@example.invalid')",
-        null,
-        [],
-        false,
-      ],
       ["postgresql", "SELECT * FROM generate_series(1, 3)", null, ["generate_series"], false],
       [
         "postgresql",
@@ -893,7 +789,6 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
         ["memo", "email"],
         true,
       ],
-      ["sqlite", "UPDATE people SET memo = email RETURNING memo", null, ["memo", "email"], true],
       [
         "postgresql",
         "UPDATE people p SET memo = c.email FROM contacts c WHERE c.id = p.id RETURNING p.memo",
@@ -958,25 +853,6 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
         ["id", "company_name", "email", "data"],
         false,
       ],
-      [
-        "snowflake",
-        "SELECT * FROM firms f, LATERAL FLATTEN(input => f.data) x",
-        live,
-        ["id", "company_name"],
-        false,
-      ],
-    ]);
-  });
-
-  it("reads BigQuery's ARRAY_AGG argument, three-part names and double-quoted identifiers", () => {
-    check([
-      ["bigquery", "SELECT ARRAY_AGG(email) AS x FROM people", null, ["email", "x"], true],
-      ["snowflake", "SELECT * FROM db.sch.people", live, ["id", "email"], true],
-      ["sqlite", 'SELECT "email" FROM people', null, ["email"], true],
-      ["sqlserver", 'SELECT "email" FROM people', null, ["email"], true],
-      ["snowflake", 'SELECT "EMAIL" FROM people', null, ["EMAIL"], true],
-      // MySQL and BigQuery read double quotes as a string, which the agent wrote.
-      ["mysql", 'SELECT "email" FROM people', null, [], true],
     ]);
   });
 
@@ -1031,14 +907,14 @@ describe("analyzeOutput, round 2 of the cross-review", () => {
         false,
       ],
       [
-        "sqlite",
+        "postgresql",
         "INSERT INTO archive VALUES (1, (SELECT email FROM people LIMIT 1)) RETURNING memo",
         null,
         ["memo", "email"],
         false,
       ],
       // A row of values the agent typed carries nothing it did not know.
-      ["sqlite", "INSERT INTO archive VALUES (1, 'x') RETURNING memo", null, ["memo"], true],
+      ["postgresql", "INSERT INTO archive VALUES (1, 'x') RETURNING memo", null, ["memo"], true],
     ]);
   });
 
@@ -1056,26 +932,6 @@ describe("analyzeOutput, round 2 of the cross-review", () => {
         "SELECT (SELECT x FROM t2 LIMIT 1) AS y FROM (SELECT email AS x FROM people) s",
         { t2: ["x"] },
         ["x", "y"],
-        true,
-      ],
-    ]);
-  });
-
-  it("reads BigQuery struct fields and subscripts", () => {
-    check([
-      ["bigquery", "SELECT t.user.email FROM events t", null, ["user", "email"], true],
-      [
-        "bigquery",
-        "SELECT s.email FROM (SELECT t.user.email FROM events t) s",
-        null,
-        ["user", "email"],
-        true,
-      ],
-      [
-        "bigquery",
-        "SELECT p.profile['email'] AS v FROM people p",
-        null,
-        ["profile", "email", "v"],
         true,
       ],
     ]);
@@ -1100,25 +956,6 @@ describe("analyzeOutput, round 2 of the cross-review", () => {
         true,
       ],
       ["postgresql", "SELECT zz.email FROM people p", null, ["email"], false],
-    ]);
-  });
-
-  it("puts BigQuery's REPLACE value in the column it replaces, and only it", () => {
-    check([
-      [
-        "bigquery",
-        "SELECT aa.* REPLACE (bb.email AS note) FROM aa, bb",
-        { aa: ["id", "note"], bb: ["id", "email"] },
-        ["id", "note", "email"],
-        true,
-      ],
-      [
-        "bigquery",
-        "SELECT s.* REPLACE (1 AS note) FROM (SELECT id, email AS note FROM people) s",
-        null,
-        ["id", "note"],
-        true,
-      ],
     ]);
   });
 });
@@ -1157,13 +994,6 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
         "SELECT u FROM users u WHERE u.profile->>'email' IS NOT NULL",
         users,
         ["u", "id", "profile", "email"],
-        true,
-      ],
-      [
-        "mysql",
-        "SELECT profile FROM users WHERE profile->>'$.email' IS NOT NULL",
-        null,
-        ["profile", "email"],
         true,
       ],
       [
@@ -1265,40 +1095,10 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
         ["jsonb_agg", "profile", "email"],
         false,
       ],
-      [
-        "mysql",
-        "SELECT profile FROM users WHERE JSON_SET(profile, '$.note', 'email') IS NOT NULL",
-        users,
-        ["profile"],
-        false,
-      ],
-      [
-        "mysql",
-        "SELECT profile FROM users WHERE JSON_EXTRACT(profile, '$.email') IS NOT NULL",
-        users,
-        ["profile"],
-        false,
-      ],
-      // JSON aggregates reach the parser as calls, so they are JSON functions too.
-      ["mysql", "SELECT JSON_ARRAYAGG(profile) AS a FROM users", users, ["a", "profile"], false],
-      [
-        "mysql",
-        "SELECT JSON_OBJECTAGG(id, profile) AS a FROM users",
-        users,
-        ["a", "id", "profile"],
-        false,
-      ],
-      [
-        "mysql",
-        "SELECT profile FROM users GROUP BY profile HAVING JSON_ARRAYAGG(profile) IS NOT NULL",
-        users,
-        ["profile"],
-        false,
-      ],
       // Only the document the call read: another returned column stays traced.
       [
-        "mysql",
-        "SELECT id FROM users WHERE JSON_EXTRACT(profile, '$.email') IS NOT NULL",
+        "postgresql",
+        "SELECT id FROM users WHERE jsonb_extract_path_text(profile, 'email') IS NOT NULL",
         users,
         ["id"],
         true,
@@ -1344,18 +1144,6 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
   const users = { users: ["id", "profile"] };
   const where = "WHERE profile->>'email' IS NOT NULL";
 
-  it("reads BigQuery's bracket array literal", () => {
-    check([
-      [
-        "bigquery",
-        "SELECT id, [email, phone] AS c FROM users",
-        null,
-        ["id", "c", "email", "phone"],
-        true,
-      ],
-    ]);
-  });
-
   it("finds the document a key is read from through what hands it back whole", () => {
     check([
       [
@@ -1398,13 +1186,6 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
         `SELECT jsonb_build_array(profile, 'ssn') AS a FROM users ${where}`,
         users,
         ["a", "profile", "email"],
-        false,
-      ],
-      [
-        "mysql",
-        "SELECT JSON_ARRAY(profile, 'ssn') FROM users WHERE JSON_EXTRACT(profile, '$.email') IS NOT NULL",
-        users,
-        ["profile"],
         false,
       ],
       [
@@ -1509,35 +1290,6 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
     ]);
   });
 
-  it("reads Snowflake and BigQuery fields hung on a column", () => {
-    check([
-      ["snowflake", "SELECT profile:email AS e FROM users", null, ["e", "profile", "email"], true],
-      [
-        "snowflake",
-        "SELECT id, profile FROM users WHERE profile:email IS NOT NULL",
-        null,
-        ["id", "profile", "email"],
-        true,
-      ],
-      [
-        "bigquery",
-        "SELECT * FROM events WHERE contact.email IS NOT NULL",
-        { events: ["id", "contact"] },
-        ["id", "contact", "email"],
-        true,
-      ],
-      [
-        "bigquery",
-        "SELECT user.email FROM events",
-        { events: ["id", "user"] },
-        ["user", "email"],
-        true,
-      ],
-      // No column of that name in reach: a misspelt qualifier, not a field.
-      ["bigquery", "SELECT zz.email FROM events", { events: ["id", "user"] }, ["email"], false],
-    ]);
-  });
-
   it("learns the keys a key-test operator names, never the values", () => {
     const sql = (test: string) => `SELECT profile FROM users WHERE ${test}`;
     check([
@@ -1620,37 +1372,6 @@ describe("analyzeOutput, round 4 of the cross-review", () => {
       ],
     ]);
   });
-
-  it("reads Snowflake paths through their qualifier, nested fields and named indexes", () => {
-    const join = "FROM users u JOIN accounts a ON a.id = u.id WHERE u.profile:ssn IS NOT NULL";
-    check([
-      ["snowflake", `SELECT u.id, u.profile ${join}`, null, ["id", "profile", "ssn"], true],
-      ["snowflake", `SELECT a.profile ${join}`, null, ["profile"], true],
-      [
-        "snowflake",
-        "SELECT id, profile FROM users WHERE profile:contact.email IS NOT NULL",
-        null,
-        ["id", "profile", "contact", "email"],
-        true,
-      ],
-      [
-        "snowflake",
-        "SELECT id, profile FROM users WHERE profile:contacts[0].email IS NOT NULL",
-        null,
-        ["id", "profile", "contacts", "email"],
-        true,
-      ],
-      // A function whose name says nothing of JSON is an ordinary one: a known limit.
-      [
-        "snowflake",
-        "SELECT id, profile FROM users WHERE GET_PATH(profile, 'contact.email') IS NOT NULL",
-        null,
-        ["id", "profile"],
-        true,
-      ],
-    ]);
-  });
-
   it("learns keys read through what a FROM function unpacks, or past an opaque neighbour", () => {
     check([
       [
@@ -1914,10 +1635,7 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("never lets a CTE named alike hide another one's columns", () => {
     const sql =
       'WITH "X" AS (SELECT email AS v FROM people), "x" AS (SELECT id AS v FROM people) SELECT v FROM "X"';
-    check([
-      ["postgresql", sql, null, ["v", "email"], true],
-      ["redshift", sql, null, ["v", "id", "email"], false],
-    ]);
+    check([["postgresql", sql, null, ["v", "email"], true]]);
   });
 
   // SECURITY: a name no known column answers to means the walker misread something, an implicit

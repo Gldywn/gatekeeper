@@ -134,9 +134,9 @@ meant one more rewrite; the fix was to parse PostgreSQL with its own grammar (`p
 
 ## No exception lists
 
-Gatekeeper serves several engines, so a list of engine-specific cases (function names,
-argument positions, dialect spellings, one patch per query shape) never ends: every review
-round finds the next entry. Do not build one, and do not extend one to answer a finding.
+Gatekeeper reads PostgreSQL today and is built for more engines, so a list of engine-specific
+cases (function names, argument positions, dialect spellings, one patch per query shape) never
+ends: every review round finds the next entry. Do not build one, and do not extend one to answer a finding.
 
 - Use one generic rule that holds across engines, read from the grammar or the live catalog,
   never from a name.
