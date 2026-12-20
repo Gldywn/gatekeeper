@@ -46,6 +46,21 @@ Each stream gets a new MCP session. Call `set_session_label` before proposing SQ
 A restart preserves registrations and drops unreferenced sessions. Sessions
 referenced by history keep their attribution and cannot reconnect.
 
+## Feedback
+
+`propose_feedback` takes exactly `kind` (`Bug report`, `Feature idea` or `Feedback`),
+a single-line `title` and a `description`. Both texts are required. The limits are
+200 and 8,000 UTF-16 code units respectively. The service refuses leading or
+trailing whitespace and hidden characters, including formatting characters
+used in some emoji sequences. Use single spaces in the title. The description
+allows indentation and at most one blank line between paragraphs.
+No connection or grant is involved.
+Each registration can propose three drafts in a rolling 24 hours across sessions.
+The only reply field is `status`, one of `pending_review`, `invalid` or `rate_limited`.
+Repeating an accepted proposal during those 24 hours returns `pending_review`
+without adding a draft or using another slot, even after edits or removal.
+There is no MCP operation to read a draft or check what happened to it.
+
 ## Targeted requests
 
 `submit_query` takes the exact saved name in `target` (up to 200 UTF-16
@@ -154,7 +169,8 @@ again. No command, output or driver credential crosses the service channel.
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
 | `mode` | Destination and `mode` (`read`, `write` or `destructive`) | `mode` and a new `generation`, or `null` on an unknown profile or a raise on a protected one |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
-| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
+| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps, plus the separate `drafts` count |
+| `feedback` | `input.action` of `list` (optional `after`), `get`, `save` or `discard` by draft ID | `page` of summaries and `more`, one draft, or `{}` after a change |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |

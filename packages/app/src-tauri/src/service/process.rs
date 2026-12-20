@@ -5,7 +5,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 25] = [
+const OPERATIONS: [&str; 26] = [
     "attach",
     "heartbeat",
     "usage",
@@ -29,6 +29,7 @@ const OPERATIONS: [&str; 25] = [
     "register",
     "list",
     "roster",
+    "feedback",
     "renew",
     "revoke",
 ];

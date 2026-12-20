@@ -652,10 +652,12 @@ describe("migration", () => {
       const created = objects(ctx);
       migrate(ctx.db);
       expect(objects(ctx)).toEqual(created);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(2);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(3);
       expect(created.filter((o) => o.type === "table").map((o) => o.name)).toEqual([
         "alerts",
         "audit",
+        "feedback_drafts",
+        "feedback_receipts",
         "grants",
         "permission_proposals",
         "permissions",
@@ -666,20 +668,30 @@ describe("migration", () => {
         "results",
         "sessions",
       ]);
+      expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").all()).toEqual([]);
     } finally {
       ctx.db.close();
     }
   });
 
-  it("adds the decision facts to a version 1 store and keeps its requests unknown", () => {
+  // An older store, as a released version left it: without the decision facts, and at version 1
+  // also without the feedback tables.
+  const older = (ctx: ReturnType<typeof createContext>, version: 1 | 2) => {
+    migrate(ctx.db);
+    ctx.db.exec(`ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
+      ALTER TABLE requests DROP COLUMN armed_mode`);
+    if (version === 1) ctx.db.exec("DROP TABLE feedback_drafts; DROP TABLE feedback_receipts");
+    ctx.db.pragma(`user_version = ${version}`);
+  };
+
+  it("upgrades a version 1 store with a pending request through both later steps", () => {
     const ctx = createContext();
     try {
-      migrate(ctx.db);
-      ctx.db.exec(`ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
-        ALTER TABLE requests DROP COLUMN armed_mode; PRAGMA user_version = 1`);
+      older(ctx, 1);
       const { request } = submit(ctx, { sessionId: "s", sql: "DELETE FROM t" });
       migrate(ctx.db);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(2);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(3);
+      expect(ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get()).toBe(0);
       expect(ctx.db.prepare("SELECT sql, verdict, access, armed_mode FROM requests").get()).toEqual(
         { sql: "DELETE FROM t", verdict: null, access: null, armed_mode: null },
       );
@@ -689,9 +701,31 @@ describe("migration", () => {
     }
   });
 
+  it("adds the decision facts to a version 2 store and keeps its feedback drafts", () => {
+    const ctx = createContext();
+    try {
+      older(ctx, 2);
+      ctx.db.exec(`INSERT INTO feedback_drafts (agent, kind, title, description)
+        VALUES ('agent', 'bug', 'Title', 'Description')`);
+      const { request } = submit(ctx, { sessionId: "s", sql: "UPDATE t SET v = 1" });
+      migrate(ctx.db);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(3);
+      expect(ctx.db.prepare("SELECT title FROM feedback_drafts").pluck().all()).toEqual(["Title"]);
+      expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").get()).toEqual({
+        verdict: null,
+        access: null,
+        armed_mode: null,
+      });
+      expect(get(ctx, request.id)?.state).toBe("pending");
+    } finally {
+      ctx.db.close();
+    }
+  });
+
   it("refuses a store from before schema versions or from a newer version, unchanged", () => {
     for (const [setup, version] of [
       ["CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)", 0],
+      ["PRAGMA user_version = 4", 4],
       ["PRAGMA user_version = 99", 99],
     ] as const) {
       const ctx = createContext();

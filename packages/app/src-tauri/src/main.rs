@@ -1,6 +1,7 @@
 use gatekeeper_app::{postgres, profiles, profiles::OpenError};
 mod desktop;
 mod editor;
+mod feedback;
 #[cfg(feature = "proof")]
 mod proof;
 
@@ -50,12 +51,17 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
+    if body == &serde_json::json!({"action":"systemVersion"}) {
+        return Ok(feedback::system_version().into());
+    }
     if matches!(
         body["action"].as_str(),
         Some(
             "review"
                 | "export"
                 | "copy"
+                | "feedback"
+                | "openIssue"
                 | "settings"
                 | "setUsage"
                 | "usageCommand"
@@ -167,6 +173,9 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 _ => Err(()),
             };
         }
+    }
+    if body["action"] == "openIssue" {
+        return feedback::open(&host, body);
     }
     if body["action"] == "permissions" {
         return Host::permissions(&host, &body["input"]);

@@ -402,6 +402,16 @@ The outcome comes first, then what was asked.
 
 ## Overlays
 
+The Mac app keeps feedback in the status line. With no agent drafts,
+hover or focus reveals Give feedback. A count keeps the bubble expanded.
+One draft still opens the list so the person can start a separate one.
+Show the title, kind and agent on each row. Keep feedback out of Settings
+and the SQL counts. Close and Escape keep edits. Discard removes the draft.
+Only Bug report offers Include versions, on by default. Keep Continue to
+GitHub as the primary action even when the link is too long or opening
+failed. Show the warning or error above the buttons. Copy text never opens
+the browser.
+
 Every overlay window (Settings, the export, the confirms, the database notice, the enlarged
 rows) is a modal dialog: `role="dialog"`, `aria-modal`, the visible elements beside it inert
 while open, the focus inside, then back on the control that opened

@@ -11,3 +11,7 @@ A request can stay pending while Gatekeeper opens its connection. Keep waiting. 
 5. On denial or connection loss, stop and tell the user. Never switch tools, servers or targets to get around a refusal. If a submission or execution is uncertain, never resubmit it. Ask the user to check the Audit Trail and the database.
 
 If asked to suggest settings, use `propose_permissions` after access is granted. Give the exact schema, table and optional column for each change. Set `always_ask`, `personal_data` or `client_data` to true or false. The user reviews the batch in Pending changes. Submitting it grants no access.
+
+Use `propose_feedback` for feedback about Gatekeeper. Set `kind` to `Bug report`, `Feature idea` or `Feedback`. Write a short `title` and a `description`. Never include connection names, SQL, results or anything about the user's databases. Leave out personal data and secrets. Do not report vulnerabilities here.
+
+The draft stays on the Mac for the user to review. Only the user can publish it on GitHub. Do not poll or repeat a proposal. You cannot see what the user decided.

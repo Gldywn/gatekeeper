@@ -201,8 +201,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
         | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish"
-        | "targets" | "sentinels" | "permission" | "busy" | "about" | "quit" | "hide"
-        | "reopen" | "settings" | "login" | "restart"),
+        | "feedback" | "targets" | "sentinels" | "permission" | "busy" | "about" | "quit"
+        | "hide" | "reopen" | "settings" | "login" | "restart"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -448,7 +448,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     }
     if matches!(
         client,
-        "metadata" | "verify" | "queue" | "decisions" | "targets" | "sentinels"
+        "metadata" | "verify" | "queue" | "decisions" | "targets" | "sentinels" | "feedback"
     ) {
         let child = samples.last_mut().ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
@@ -486,6 +486,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             )
             .map_err(|_| ())
         };
+        if client == "feedback" {
+            let result = call(
+                80,
+                json!({"name":"propose_feedback","arguments":{
+                    "kind":"Bug report","title":"Audit Trail","description":"The list jumps."
+                }}),
+            )?;
+            return (result == json!({"status":"pending_review"}))
+                .then_some(())
+                .ok_or(());
+        }
         if client == "metadata" {
             let request = json!({"name":"get_connection_info","arguments":{"target":"Billing"}});
             let start = std::time::Instant::now();

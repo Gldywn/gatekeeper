@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { visibleControls } from "./sanitize";
+import { hasHidden, visibleControls } from "./sanitize";
 
 const marker = (cp: number) => `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]`;
 const range = (lo: number, hi: number) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
 
 // Every space separator but U+0020 (Unicode's Zs), written out so the test does not restate the rule.
 const SPACES = [0x00a0, 0x1680, ...range(0x2000, 0x200a), 0x202f, 0x205f, 0x3000];
+
+it("detects hidden characters independently on every call", () => {
+  expect(hasHidden("text\u200b")).toBe(true);
+  expect(hasHidden("\u200b")).toBe(true);
+  expect(hasHidden("plain text\n\t")).toBe(false);
+});
 
 describe("visibleControls", () => {
   it("surfaces a bidi override that would reorder the reviewer's view", () => {
