@@ -3,11 +3,8 @@ import { once } from "node:events";
 import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
-import { BROKER_HOST, LEASE_MS } from "../../server/src/config.js";
-import { listActivity, readArchive } from "../../server/src/store/audit.js";
-import { digest, queueTransaction, type StoreContext } from "../../server/src/store/db.js";
-import { settleQueue } from "../../server/src/store/requests.js";
 import type { AccessRegistry } from "./access.js";
+import { BROKER_HOST, LEASE_MS } from "./config.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
 import { ModelReviews, modelCommand } from "./models.js";
@@ -27,6 +24,9 @@ import {
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
+import { listActivity, readArchive } from "./store/audit.js";
+import { digest, queueTransaction, type StoreContext } from "./store/db.js";
+import { settleQueue } from "./store/requests.js";
 
 const registrationId = z.string().uuid().toLowerCase();
 const id = z.string().uuid();

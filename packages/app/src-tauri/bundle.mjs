@@ -9,7 +9,6 @@ import { build } from "vite";
 const node = readFileSync("service-node-version", "utf8").trim();
 if (process.versions.node !== node || process.arch !== "arm64")
   throw Error(`Node ${node} arm64 required`);
-const server = resolve("../../server");
 const sql = createRequire(resolve("../../sql/package.json"));
 const ui = createRequire(resolve("../../ui/package.json"));
 const service = resolve("../../service");
@@ -21,7 +20,7 @@ const out = process.env.OUT_DIR;
 mkdirSync(`${native}/MacOS`, { recursive: true });
 mkdirSync(`${native}/Frameworks`, { recursive: true });
 
-// Keep the workspace's Node 24 binding intact for server tests.
+// Keep the workspace's Node 24 binding intact for service tests.
 const sqlite = dirname(require.resolve("better-sqlite3/package.json"));
 // Tauri watches the generated sidecars, so even a second cargo test reruns this build.
 const debug = process.env.PROFILE === "debug";
@@ -69,7 +68,7 @@ async function bundle(proof) {
       {
         name: "app-service-build",
         load(id) {
-          if (id === resolve(server, "src/version.ts"))
+          if (id === resolve(service, "src/version.ts"))
             return `export const SERVER_IDENTITY = ${JSON.stringify({ version })};`;
         },
       },

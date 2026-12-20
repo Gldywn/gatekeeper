@@ -5,22 +5,18 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
-import * as config from "../../server/src/config.js";
-import { migrate, queueTransaction, type StoreContext } from "../../server/src/store/db.js";
-import { sweep } from "../../server/src/store/requests.js";
-import {
-  heartbeatSession,
-  markSessionLeft,
-  upsertSession,
-} from "../../server/src/store/sessions.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
+import * as config from "./config.js";
 import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
 import { expireMetadata, invalidate, migrateTargets } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
+import { migrate, queueTransaction, type StoreContext } from "./store/db.js";
+import { sweep } from "./store/requests.js";
+import { heartbeatSession, markSessionLeft, upsertSession } from "./store/sessions.js";
 import { instructions, registerTools } from "./tools.js";
 
 const controls = new WeakSet<Duplex>();
@@ -44,10 +40,11 @@ function databasePath(dir: string) {
   return path;
 }
 
-function appSessions(
+// The transports suite drives these sessions over each listener.
+export function appSessions(
   ctx: StoreContext,
   version: string,
-  { ready, agents }: ReturnType<typeof nativeHost>,
+  { ready, agents }: Pick<ReturnType<typeof nativeHost>, "ready" | "agents">,
 ) {
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((active, registrationId) => {

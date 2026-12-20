@@ -1,18 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "../../server/src/config.js";
-import { handOffAlerts, remindAlerts } from "../../server/src/store/alerts.js";
-import { logAudit } from "../../server/src/store/audit.js";
-import {
-  notifyDecision,
-  OPEN_STATES,
-  queueTransaction,
-  type StoreContext,
-} from "../../server/src/store/db.js";
-import { claimNext, submit } from "../../server/src/store/requests.js";
-import { type GatekeeperRequest, StoreError } from "../../server/src/store/types.js";
 import { analyzePg } from "../../sql/src/pg/inspect.js";
+import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { postgresPermissions } from "./postgres-input.js";
+import { handOffAlerts, remindAlerts } from "./store/alerts.js";
+import { logAudit } from "./store/audit.js";
+import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { claimNext, submit } from "./store/requests.js";
+import { type GatekeeperRequest, StoreError } from "./store/types.js";
 
 type Destination = { profileId: string; destinationRevision: string };
 export type Profile = Destination & { name: string; schemaAccess?: boolean };

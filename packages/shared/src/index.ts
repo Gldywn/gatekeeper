@@ -96,13 +96,6 @@ export interface SensitivityRecord {
   client: boolean;
 }
 
-// One page of GET /activity, newest first. A broker from before paging sends no `more`:
-// its single page may have been cut, so an absent `more` never means "nothing older".
-export interface ActivityPage {
-  activity: ActivityEntry[];
-  more?: boolean;
-}
-
 export interface AutoHold {
   /** The plugin attempted provider submission, not proof of provider receipt. */
   sent: boolean;
@@ -117,22 +110,6 @@ export interface EvaluationFailure {
   stage: "timeout" | "network" | "http" | "response" | "input" | "cancelled" | "internal";
   /** The provider's HTTP status, never the broker's own. */
   status?: number;
-}
-
-export interface EvaluationInput {
-  dialect: "postgresql";
-  sql: string;
-  // output: the value is returned or shapes a returned value. control: it filters, joins,
-  // groups or orders. Both remain privacy-relevant.
-  dependencies: {
-    schema: string;
-    table: string;
-    column: string;
-    type: string;
-    usage: "output" | "control" | "both";
-  }[];
-  /** String and numeric values were replaced with stable positional parameters for sharing only. */
-  withheldLiterals?: true;
 }
 
 export interface AutoEvaluation {
@@ -171,11 +148,6 @@ export interface ApprovalAttribution {
   evaluation?: AutoEvaluation;
 }
 
-/** What TypeSafe said about an API key: accepted, refused (401/403), or not reachable. */
-export type KeyStatus = "valid" | "invalid" | "unavailable";
-/** A connection test, which also says when the evaluator does not offer the chosen model. */
-export type EvaluatorStatus = KeyStatus | "model-missing";
-
 // The plugin POSTs ConnectionInput; the server stamps capturedAt and serves/stores the
 // ConnectionSnapshot. Never carries host, user, or credentials; informational only.
 export interface ConnectionInput {
@@ -195,19 +167,8 @@ export interface ConnectionSnapshot extends ConnectionInput {
   capturedAt: number;
 }
 
-// Stamped by scripts/build-identity.mjs; no `dev` means a release-workflow build. The
-// server sends its own on every authenticated answer as X-Gatekeeper-Server.
+// A component's version; `dev` marks a build from a checkout rather than a release.
 export interface BuildIdentity {
   version: string;
   dev?: { sha?: string; branch?: string };
 }
-
-// Each request header the plugin sends, with the release whose server first allowed it, checked
-// by a test on each side (docs/ARCHITECTURE.md, Compatibility). Test-only: no server ships it.
-export const PLUGIN_REQUEST_HEADERS: Readonly<Record<string, string>> = {
-  Authorization: "0.1.0",
-  "Content-Type": "0.1.0",
-  "X-Gatekeeper-Connection": "0.1.0",
-  "X-Gatekeeper-Generation": "1.2.0",
-  "X-Gatekeeper-Host": "1.2.0",
-};

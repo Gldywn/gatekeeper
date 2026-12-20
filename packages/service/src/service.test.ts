@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:c
 import { once } from "node:events";
 import * as fs from "node:fs";
 import { createServer as httpServer } from "node:http";
-import { type AddressInfo, createConnection, createServer } from "node:net";
+import { type AddressInfo, createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -13,21 +13,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BROKER_HOST } from "../../server/src/config.js";
-import { startRuntime } from "../../server/src/runtime.js";
-import { stampAuto } from "../../server/src/store/alerts.js";
-import {
-  createContext,
-  migrate,
-  queueTransaction,
-  type StoreContext,
-} from "../../server/src/store/db.js";
-import { pairedAt } from "../../server/src/store/pairing.js";
-import * as requests from "../../server/src/store/requests.js";
-import { claimNext, get, markExecuting, resolve, submit } from "../../server/src/store/requests.js";
-import { getSession, listSessions } from "../../server/src/store/sessions.js";
-import { SERVER_IDENTITY } from "../../server/src/version.js";
 import { operations as supported } from "./admin.js";
+import { BROKER_HOST } from "./config.js";
 import { concerns, policy } from "./decision.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
@@ -40,6 +27,11 @@ import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
+import { stampAuto } from "./store/alerts.js";
+import { createContext, queueTransaction, type StoreContext } from "./store/db.js";
+import * as requests from "./store/requests.js";
+import { claimNext, get, markExecuting, resolve, submit } from "./store/requests.js";
+import { getSession, listSessions } from "./store/sessions.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const info = { name: "test", version: "1" };
@@ -2327,7 +2319,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       sessionLabel: label.arguments.label,
       leftAt: null,
     });
-    expect(pairedAt(app.ctx)).toBeNull();
+    expect(app.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
     await client.close();
     expect(app.sessions.registrationFor(sessionId)).toBeUndefined();
     expect(getSession(app.ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
@@ -2339,7 +2331,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(fresh.sessionId).not.toBe(sessionId);
     expect(next.sessions.registrationFor(fresh.sessionId)).toBe(access.registrationId);
     expect(getSession(next.ctx, fresh.sessionId)?.sessionLabel).toBeNull();
-    expect(pairedAt(next.ctx)).toBeNull();
+    expect(next.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
   });
 
   it("registers presence once and checks the session binding on each call", async () => {
@@ -2367,68 +2359,26 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(getSession(app.ctx, fresh.sessionId)?.leftAt).toEqual(expect.any(Number));
   });
 
-  it("isolates both queues, results, alert stamps and credentials across relaunch", async () => {
+  it("keeps its queue, results, alert stamps and credentials across relaunch", async () => {
     const dir = root();
-    const path = join(root(), "requests.db");
-    const token = randomBytes(32).toString("base64url");
-    const reservation = createServer().listen(0, BROKER_HOST);
-    await once(reservation, "listening");
-    const { port } = reservation.address() as AddressInfo;
-    await new Promise<void>((done) => reservation.close(() => done()));
-    vi.stubEnv("GATEKEEPER_BROKER_PORT", String(port));
-    vi.stubEnv("GATEKEEPER_BROKER_SOCKET", "");
-    vi.stubEnv("GATEKEEPER_DB", path);
-    vi.stubEnv("GATEKEEPER_TOKEN", token);
-    vi.stubEnv("GATEKEEPER_NOTIFY", "off");
-    const plugin = createContext({ path });
-    migrate(plugin.db);
-    seed(plugin, "plugin");
-    const expected = canaries(plugin.db);
-    const shared = settings(plugin.db);
-    plugin.db.close();
+    const shared = createContext({ path: join(root(), "requests.db") });
+    const expected = settings(shared.db);
+    shared.db.close();
 
     const first = await start(dir);
-    expect(settings(first.ctx.db)).toEqual(shared);
+    expect(settings(first.ctx.db)).toEqual(expected);
     const access = first.accesses.register("relay");
     const id = seed(first.ctx, "app");
     const own = canaries(first.ctx.db);
     expect(own.alerts).toEqual(["app"]);
-    expect(expected.alerts).toEqual(["plugin"]);
     for (const launch of [1, 2]) {
-      const runtime = await startRuntime();
-      const reader = new Database(path, { readonly: true });
-      try {
-        const app = launch === 1 ? first : await start(dir);
-        const sessions = (proof: string) =>
-          fetch(`http://${BROKER_HOST}:${port}/sessions`, {
-            headers: {
-              authorization: `Bearer ${proof}`,
-              "X-Gatekeeper-Host": "test-host",
-              connection: "close",
-            },
-          });
-        expect((await sessions(access.secret)).status).toBe(401);
-        const response = await sessions(token);
-        expect(
-          JSON.parse(decodeURIComponent(response.headers.get("X-Gatekeeper-Server")!)),
-        ).toEqual(SERVER_IDENTITY);
-        expect(await response.json()).toEqual({ sessions: [] });
-        expect(app.accesses.authenticate("relay", token)).toBeUndefined();
-        expect(app.accesses.authenticate("relay", access.secret)).toBe(access.registrationId);
-        expect(pairedAt(app.ctx)).toBeNull();
-        expect(get(app.ctx, id)?.result).toMatchObject({ rows: ["app"] });
-        expect(canaries(app.ctx.db)).toEqual(own);
-        expect(canaries(reader)).toEqual(expected);
-        expect(
-          reader.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'registrations'").get(),
-        ).toBeUndefined();
-        await app.close();
-      } finally {
-        reader.close();
-        runtime.close();
-      }
+      const app = launch === 1 ? first : await start(dir);
+      expect(app.accesses.authenticate("relay", access.secret)).toBe(access.registrationId);
+      expect(app.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
+      expect(get(app.ctx, id)?.result).toMatchObject({ rows: ["app"] });
+      expect(canaries(app.ctx.db)).toEqual(own);
+      await app.close();
     }
-    await expect(fetch(`http://${BROKER_HOST}:${port}/sessions`)).rejects.toThrow();
   });
 
   it("checks proof on a real relay stream and drains the connection before closing twice", async () => {

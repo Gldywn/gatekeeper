@@ -622,3 +622,64 @@ describe("rank", () => {
     expect(rank("write")).toBeLessThan(rank("destructive"));
   });
 });
+
+// Gate cases that once lived in the plugin's PostgreSQL acceptance suite.
+describe("PostgreSQL spellings at the gate", () => {
+  const parsed = (sql: string) => classifyQuery(sql, pg);
+
+  it.each([
+    "timestamp with time zone",
+    "TIMESTAMP  WITHOUT TIME ZONE",
+    "timestamptz",
+    "uuid",
+    "jsonb",
+    "json",
+    "numeric",
+    "int8",
+    "bigint",
+    "integer",
+    "text",
+    "boolean",
+    "bool",
+    "inet",
+  ])("parses the built-in typed literal %s 'value' as a single read", (type) => {
+    expect(parsed(`SELECT id FROM public.orders WHERE note = ${type} 'v'`)).toEqual({
+      class: "read",
+      blocked: false,
+    });
+  });
+  it.each([
+    "note = mood 'happy'",
+    "note = public.text 'a'",
+    "note = timetz '10:00+00'",
+    "id > 0 ORDER BY id FETCH FIRST 5 ROWS WITH TIES",
+  ])("reads %s with PostgreSQL's grammar", (where) => {
+    expect(parsed(`SELECT id FROM public.orders WHERE ${where}`)).toEqual({
+      class: "read",
+      blocked: false,
+    });
+  });
+  it.each([
+    "SELECT sku, product_name FROM public.products FETCH FIRST 3 ROWS ONLY",
+    "SELECT sku FROM public.products WHERE price > numeric '5' LIMIT 3",
+  ])("reads %s", (sql) => {
+    expect(parsed(sql)).toMatchObject({ class: "read" });
+  });
+  it("reads ordinary backslash strings and refuses ambiguous escaped quotes", () => {
+    const phone =
+      "SELECT regexp_replace(a.phone, '\\D', '', 'g') = regexp_replace(b.phone, '\\D', '', 'g') AS same_phone FROM public.users a, public.users b WHERE a.id = 1 AND b.id = 2 LIMIT 1";
+    expect(parsed(phone)).toMatchObject({ class: "read" });
+    const sql = "SELECT sku FROM public.products WHERE sku = '\\D' LIMIT 1";
+    expect(parsed(sql)).toMatchObject({ class: "read" });
+    expect(parsed(sql.replace("'\\D'", "E'\\D'"))).toMatchObject({ class: "read" });
+    expect(
+      parsed("SELECT sku FROM public.products WHERE sku = 'it''s \\D' LIMIT 1").class,
+    ).not.toBe("unknown");
+    expect(parsed("SELECT sku FROM public.products WHERE sku = 'a\\'b' LIMIT 1").class).toBe(
+      "unknown",
+    );
+    expect(
+      parsed("SELECT sku FROM public.products WHERE sku = '\\D'; DELETE FROM public.products"),
+    ).toMatchObject({ blocked: true });
+  });
+});

@@ -1,10 +1,12 @@
-# Gatekeeper plugin design system
+# Gatekeeper design system
 
-The rules the plugin UI keeps, for anyone about to change it. The plugin renders inside
-Beekeeper Studio and should read as native to it: amber on dark, terse, every element there for
-a reason. Values live in `packages/shared/tokens.css` and `packages/ui/src/style.css`; reuse
-them and the existing treatments before adding one. How to render and check a change is in
-`AGENTS.md`.
+The rules the panel UI keeps, for anyone about to change it: the queue, detail, history and
+result treatments of `packages/ui`, which the Mac app window renders. They were drawn for the
+Beekeeper Studio plugin, whose own surfaces (its Settings, the database notice, the Mac
+invitation, the access menu) still appear below as the frozen plugin shows them. Amber on dark,
+terse, every element there for a reason. Values live in `packages/shared/tokens.css` and
+`packages/ui/src/style.css`; reuse them and the existing treatments before adding one. How to
+render and check a change is in `AGENTS.md`.
 
 ## Core rules
 
@@ -394,7 +396,7 @@ The outcome comes first, then what was asked.
 
 Every overlay window (Settings, the export, the confirms, the database notice, the enlarged
 rows) is a modal dialog: `role="dialog"`, `aria-modal`, the visible elements beside it inert
-while open (`takeOver` in `packages/plugin/src/modal.ts`), the focus inside, then back on the control that opened
+while open, the focus inside, then back on the control that opened
 it, or on a fallback when that control is gone (the gear for Settings, the
 open tab for the notice, which opens on its own, and for the export). Every action in it is a real
 button, reachable by keyboard. The database notice opens on Continue and stays until one of its
@@ -566,9 +568,9 @@ Motion serves a purpose and respects `prefers-reduced-motion`; content is visibl
 and never waits on an animation.
 
 - Durations and easings come from `tokens.css` (`--ease-out` in, `--ease-in` out,
-  `--ease-in-out` toggles, `--dur-micro/short/long`); `packages/plugin/src/anim.ts` mirrors them for JS.
-- JS entrances go through the `anim.ts` helpers: `reveal` staggers the panel at mount, `enter`
-  brings in a fresh row, `pulse` drives the waiting mark. CSS keyframes handle the rest (the
+  `--ease-in-out` toggles, `--dur-micro/short/long`).
+- JS entrances stagger the panel at mount, bring in a fresh row and drive the waiting mark
+  from the same tokens. CSS keyframes handle the rest (the
   executing spinner, the overlay entrance, the evaluating dot, skeletons, a decided row leaving
   Pending approval).
 - The selected tab underline expands and fades in over 160ms. An unselected row changes

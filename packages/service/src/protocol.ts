@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   isInitializeRequest,
   isJSONRPCRequest,
@@ -17,3 +18,6 @@ export function supported(msg: unknown) {
     : LATEST_PROTOCOL_VERSION;
   return ["2025-11-25", "2025-06-18"].includes(negotiated);
 }
+
+// A response stream can close independently of its MCP session.
+export const responseSignal = new AsyncLocalStorage<AbortSignal>();

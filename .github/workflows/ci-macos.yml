@@ -14,13 +14,8 @@ on:
       # The app imports the shared SQL analysis, rendering code, styles and assets.
       - packages/sql/**
       - packages/ui/**
-      - packages/plugin/public/THIRD-PARTY-NOTICES.txt
       # Tauri reads icons from outside the app and bundles the service.
       - landing/public/apple-touch-icon-256.png
-      - packages/server/notifier/Gatekeeper.icns
-      - packages/server/package.json
-      - packages/server/tsconfig.json
-      - packages/server/src/**
       - packages/service/**
       - packages/executor/package.json
       - packages/executor/tsconfig.json
@@ -30,7 +25,6 @@ on:
       # Only these Vitest suites run on macOS, along with the native adapter.
       - "!packages/**/*.test.ts"
       - packages/executor/src/native*.ts
-      - packages/server/test/beekeeper.test.ts
       - packages/service/src/transports.test.ts
   push:
     branches: [main]
@@ -82,21 +76,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - name: Check out the v1.2.0 plugin client
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          ref: cdfadc0f17c6e936cc49ac7d076685569462e7b0
-          path: .scratch/plugin-v1.2.0
-          sparse-checkout: |
-            packages/plugin/src/net/broker.ts
-            packages/plugin/src/sql/auto.ts
-            packages/plugin/src/version.ts
-          sparse-checkout-cone-mode: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter "@gldywn/gatekeeper-mcp-server" test test/beekeeper.test.ts
-        env:
-          GATEKEEPER_TEST_PLUGIN_1_2: "1"
       - run: |
           xcode-select -p
           pnpm --filter @gatekeeper/service test src/transports.test.ts

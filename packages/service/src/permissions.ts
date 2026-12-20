@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { toUSVString } from "node:util";
 import { z } from "zod";
-import { queueTransaction, type StoreContext } from "../../server/src/store/db.js";
 import {
   type Change,
   type Column,
@@ -12,6 +11,7 @@ import {
   type Rules,
 } from "./marks.js";
 import { profileScope } from "./queue.js";
+import { queueTransaction, type StoreContext } from "./store/db.js";
 
 const identifier = z
   .string()

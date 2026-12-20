@@ -2,17 +2,17 @@ import { toUSVString } from "node:util";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Result } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { MAX_WAIT_MS, POLL_MS } from "../../server/src/config.js";
-import { responseSignal } from "../../server/src/mcp.js";
-import { toTicket } from "../../server/src/service.js";
-import { OPEN_STATES, queueTransaction, type StoreContext } from "../../server/src/store/db.js";
-import { cancel, getForSession, settleQueue } from "../../server/src/store/requests.js";
-import { getSession, setSessionLabel, upsertSession } from "../../server/src/store/sessions.js";
-import { type GatekeeperRequest, StoreError } from "../../server/src/store/types.js";
 import { scanPg } from "../../sql/src/pg/parse.js";
+import { MAX_WAIT_MS, POLL_MS } from "./config.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { proposalFields, proposePermissions } from "./permissions.js";
+import { responseSignal } from "./protocol.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
+import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { cancel, getForSession, settleQueue } from "./store/requests.js";
+import { getSession, setSessionLabel, upsertSession } from "./store/sessions.js";
+import { type GatekeeperRequest, StoreError } from "./store/types.js";
+import { toTicket } from "./ticket.js";
 
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +

@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getSystemErrorMessage } from "node:util";
-import { type Case, corpusSchema } from "../../server/evals/auto.js";
 import { outputPg } from "../../sql/src/pg/output.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { clientColumns, piiColumns } from "../../sql/src/schema.js";
@@ -22,6 +21,7 @@ import { geminiId } from "../src/gemini.js";
 import { jev, jevAdapter, jevId } from "../src/jev.js";
 import { postgresInput } from "../src/postgres-input.js";
 import { development, holdout } from "./app-holdout.js";
+import { type Case, corpusSchema } from "./corpus.js";
 
 type Label = Concern | "allow" | "local";
 type Example = Pick<Case, "id" | "sql"> & { label: Label; split: Case["split"] | "holdout" };

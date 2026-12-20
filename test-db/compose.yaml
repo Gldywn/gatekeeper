@@ -1,6 +1,6 @@
 # Gatekeeper local test databases. Dev only, synthetic data, never a real target.
-# Host ports are deliberately unusual (54329, 33069) so this never collides with a
-# real local Postgres/MySQL. Add an engine by dropping a service here plus a
+# The host port is deliberately unusual (54329) so this never collides with a
+# real local Postgres. Add an engine by dropping a service here plus a
 # <engine>/ directory of init SQL mounted at /docker-entrypoint-initdb.d.
 name: gatekeeper-test
 
@@ -23,24 +23,5 @@ services:
       timeout: 3s
       retries: 12
 
-  mysql:
-    image: mysql:8
-    environment:
-      MYSQL_DATABASE: gatekeeper_test
-      MYSQL_USER: gatekeeper_test
-      MYSQL_PASSWORD: gatekeeper_test
-      MYSQL_ROOT_PASSWORD: gatekeeper_test_root
-    ports:
-      - "33069:3306"
-    volumes:
-      - ./mysql:/docker-entrypoint-initdb.d:ro
-      - mysql_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "gatekeeper_test", "-pgatekeeper_test"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-
 volumes:
   pg_data:
-  mysql_data:

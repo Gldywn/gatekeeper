@@ -10,7 +10,7 @@ release. The repository keeps that plugin build, patched once and numbered 1.3.2
 `legacy/beekeeper-plugin`, and `scripts/plugin-zip.sh <output directory>` zips it as
 `gatekeeper-1.3.2.zip`, with the file set of the release's `gatekeeper-1.3.1.zip`. The
 workflows that built and published them (`release-plugin.yml`, `publish-server.yml`,
-`publish-registry.yml`) are disabled until the plugin route cleanup.
+`publish-registry.yml`) are gone from `main`, with the plugin and server sources.
 
 ## The app's version
 
@@ -18,15 +18,14 @@ workflows that built and published them (`release-plugin.yml`, `publish-server.y
 bumps three files from one source of truth: the root `package.json`, and the app's
 `Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`. The app bundle, About and
 the embedded service all use the Cargo version. The service checks that the
-host sends that version at startup. Its build does not read the npm server's version.
+host sends that version at startup.
 
-The plugin manifest, `packages/server`, `packages/shared`, `server.json` and the skills stay at
-1.3.1. Nothing bumps them any more.
+`packages/shared`, `server.json` and the skills stay at 1.3.1. Nothing bumps them any more.
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
-counts toward the next app release, including commits to code the app shares with the plugin
-and the server, because the app bundles it. Commits that only touch `landing/` or `legacy/` do
-not.
+counts toward the next app release, including commits to the shared packages
+(`packages/sql`, `packages/ui`, `packages/shared`), because the app bundles them. Commits that
+only touch `landing/` or `legacy/` do not.
 
 ## App signing
 
@@ -172,7 +171,7 @@ These need a human with account access. None of them are in the repo.
       `notarytool` keychain profile, and the updater signing key. The release script reads the
       identity and profile names from the environment. It never stores them.
 - [ ] **Disable `release-plugin`, `publish-server` and `publish-registry`** in the Actions tab
-      (each workflow's menu -> Disable workflow). Their files on `main` can no longer publish,
+      (each workflow's menu -> Disable workflow). Their files are gone from `main`,
       but a manual run can still pick an older tag, such as `v1.3.1`, whose copy of the
       workflow still can.
 - [ ] **npm.** Remove trusted publishing for this repository and `NPM_TOKEN`: nothing uses

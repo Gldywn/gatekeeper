@@ -3,10 +3,11 @@ import {
   createPrivateKey,
   generateKeyPairSync,
   randomBytes,
+  randomUUID,
   sign,
   X509Certificate,
 } from "node:crypto";
-import { EventEmitter, getEventListeners, once } from "node:events";
+import { once } from "node:events";
 import {
   chmodSync,
   mkdirSync,
@@ -25,28 +26,34 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SESSION_HEARTBEAT_MS } from "../../server/src/config.js";
-import { startRuntime } from "../../server/src/runtime.js";
-import type { RequestStore } from "../../server/src/store.js";
 import { AccessRegistry } from "./access.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { MAX_INPUT } from "./protocol.js";
-import { MAX_SESSIONS_PER_ACCESS, ServiceSessions } from "./sessions.js";
+import { migrateTargets, profileScope, setProfiles } from "./queue.js";
+import { appSessions } from "./service.js";
+import { MAX_SESSIONS_PER_ACCESS, type ServiceSessions } from "./sessions.js";
 import { listenSocket, serviceProof } from "./socket.js";
+import { createContext, migrate, type StoreContext } from "./store/db.js";
+import { claimNext, get, listSessionRequests, resolve } from "./store/requests.js";
+import { getSession } from "./store/sessions.js";
 
-let runtime: Awaited<ReturnType<typeof startRuntime>>;
+// The transports carry the app's own MCP sessions (appSessions in service.ts) over a store
+// with one saved database, "test", that every registration below is allowed to read.
+let ctx: StoreContext;
 let service: ServiceSessions;
-let store: RequestStore;
+let resume: () => void;
 let accesses: AccessRegistry;
 let relayAccess: ReturnType<AccessRegistry["register"]>;
 const signing = generateKeyPairSync("ed25519");
 let identity: Awaited<ReturnType<typeof issueIdentity>>;
 const helper = fileURLToPath(new URL("./headers-fixture.mjs", import.meta.url));
+const database = { profileId: "profile", destinationRevision: "revision", name: "test" };
 
 function headers(secret: string): Record<string, string> {
   const result = spawnSync(process.execPath, [helper], { input: secret });
@@ -54,20 +61,30 @@ function headers(secret: string): Record<string, string> {
   return JSON.parse(result.stdout.toString());
 }
 
+function register(channel: "https" | "relay") {
+  const access = accesses.register(channel);
+  ctx.db
+    .prepare(`INSERT INTO grants
+      (installation_id, registration_id, profile_id, destination_revision, generation, allowed)
+      VALUES ('installation', ?, ?, ?, ?, 1)`)
+    .run(access.registrationId, database.profileId, database.destinationRevision, randomUUID());
+  return access;
+}
+
+// Sessions in the order they connected.
+const sessionIds = () =>
+  ctx.db.prepare("SELECT session_id FROM sessions ORDER BY rowid").pluck().all() as string[];
+const submissions = () => ctx.db.prepare("SELECT COUNT(*) FROM requests").pluck().get() as number;
+const claim = () => claimNext(ctx, "test", 30_000, profileScope(database));
+
 const fetchLocal: FetchLike = (url, init) => trustLocal(identity.ca)(url, init);
-vi.mock("../../server/src/broker.js", () => ({
-  createBroker(queue: RequestStore) {
-    store = queue;
-    return Object.assign(new EventEmitter(), {
-      listen: (_port: number, _host: string, ready: () => void) => ready(),
-      close() {},
-    });
-  },
-}));
 
 const cleanup: (() => unknown)[] = [];
 const clientInfo = { name: "test", version: "0" };
-const submit = { name: "submit_query", arguments: { sql: "SELECT 1", idempotency_key: "same" } };
+const submit = {
+  name: "submit_query",
+  arguments: { target: "test", sql: "SELECT 1", idempotency_key: "same" },
+};
 const label = { name: "set_session_label", arguments: { label: "same" } };
 const initialize = {
   jsonrpc: "2.0",
@@ -77,27 +94,26 @@ const initialize = {
 };
 const initialized = { jsonrpc: "2.0", method: "notifications/initialized" };
 
-beforeEach(async () => {
-  const db = new Database(":memory:");
-  cleanup.push(() => db.close());
-  accesses = new AccessRegistry(db);
-  relayAccess = accesses.register("relay");
-  vi.stubEnv("GATEKEEPER_DB", ":memory:");
-  vi.stubEnv("GATEKEEPER_TOKEN", "test-token");
-  vi.stubEnv("GATEKEEPER_NOTIFY", "off");
-  vi.stubEnv("GATEKEEPER_BROKER_PORT", "0");
-  vi.stubEnv("GATEKEEPER_BROKER_SOCKET", "");
+beforeEach(() => {
+  // Read the clock on each call, so a test that fakes Date moves the store with it.
+  ctx = createContext({ now: () => Date.now() });
+  migrate(ctx.db);
+  accesses = new AccessRegistry(ctx.db);
+  migrateTargets(ctx);
+  setProfiles(ctx, "installation", [database]);
+  relayAccess = register("relay");
   vi.spyOn(console, "error").mockImplementation(() => {});
-  runtime = await startRuntime();
-  service = new ServiceSessions((present) => runtime.createSession(null, present));
-  store.markPaired();
+  ({ sessions: service, resume } = appSessions(ctx, "0.0.0", {
+    ready: () => true,
+    agents: new Map(),
+  }));
 });
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
-  runtime.close();
+  await service.disconnect();
+  ctx.db.close();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 const httpsTest = it.runIf(hasOpenSSL);
@@ -111,7 +127,7 @@ async function http() {
   identity ??= await issueIdentity();
   const listener = await listenHttp(service, accesses, identity);
   cleanup.push(listener.close);
-  const access = accesses.register("https");
+  const access = register("https");
   const auth = headers(access.secret);
   const connect = async (proof = auth, info = clientInfo, fetch = fetchLocal) => {
     const client = new Client(info);
@@ -181,7 +197,7 @@ httpsTest("discards the issuer and refuses a new CA on the same port", async () 
   expect(leaf.checkIP("127.0.0.1")).toBe("127.0.0.1");
   expect(leaf.checkHost("localhost")).toBeUndefined();
   const listener = await listenHttp(service, accesses, identity);
-  const auth = headers(accesses.register("https").secret);
+  const auth = headers(register("https").secret);
   const { url } = listener;
   expect(url.hostname).toBe("127.0.0.1");
   expect((await fetchLocal(url, { headers: auth })).status).toBe(400);
@@ -206,16 +222,15 @@ httpsTest("discards the issuer and refuses a new CA on the same port", async () 
 });
 
 httpsTest("keeps the bearer credential out of SDK tool metadata", async () => {
-  const create = runtime.createSession;
+  const connectServer = McpServer.prototype.connect;
   let stripped = false;
-  vi.spyOn(runtime, "createSession").mockImplementationOnce((...args) => {
-    const session = create(...args);
-    session.server.registerTool("probe", {}, async ({ requestInfo }) => {
+  vi.spyOn(McpServer.prototype, "connect").mockImplementationOnce(function (this: McpServer, t) {
+    this.registerTool("probe", {}, async ({ requestInfo }) => {
       const headers = requestInfo?.headers;
       stripped = !!headers?.["mcp-session-id"] && !("authorization" in headers);
       return { content: [] };
     });
-    return session;
+    return connectServer.call(this, t);
   });
   const { connect } = await http();
   const { client } = await connect();
@@ -225,7 +240,7 @@ httpsTest("keeps the bearer credential out of SDK tool metadata", async () => {
 
 httpsTest("rejects foreign hosts, origins and unregistered clients", async () => {
   const { auth, post, url } = await http();
-  const sessions = vi.spyOn(runtime, "createSession");
+  const sessions = vi.spyOn(service, "open");
   for (const host of ["127.0.0.1", "127.0.0.1:1", `localhost:${url.port}`]) {
     expect(await post(initialize, { ...auth, host })).toBe(421);
   }
@@ -263,20 +278,25 @@ const proposal = {
   method: "tools/call",
   params: {
     name: "submit_query",
-    arguments: { sql: "SELECT 1" },
+    arguments: { target: "test", sql: "SELECT 1" },
   },
 };
+const waitFor = (request_id: string) => ({
+  ...proposal,
+  params: { name: "get_query_result", arguments: { request_id, wait_ms: 25000 } },
+});
+const submitters = () =>
+  ctx.db.prepare("SELECT session_id FROM requests ORDER BY rowid").pluck().all() as string[];
 
 httpsTest("dispatches a keyless submit once when the client refreshes headers on 401", async () => {
   const { connect, access, auth } = await http();
   let replacement: string | undefined;
-  const write = vi.spyOn(store, "submitNew");
   const refresh = vi.fn(headers);
   const { client } = await connect(auth, clientInfo, async (url, init) => {
     const response = await fetchLocal(url, init);
     if (response.status !== 401 || !replacement) return response;
     await response.text();
-    expect(write).not.toHaveBeenCalled();
+    expect(submissions()).toBe(0);
     const renewed = new Headers(init?.headers);
     renewed.set("Authorization", refresh(replacement).Authorization);
     return fetchLocal(url, { ...init, headers: renewed });
@@ -284,36 +304,35 @@ httpsTest("dispatches a keyless submit once when the client refreshes headers on
   replacement = accesses.renew(access.registrationId);
   expect((await client.callTool(proposal.params)).isError).toBeFalsy();
   expect(refresh).toHaveBeenCalledOnce();
-  expect(write).toHaveBeenCalledOnce();
-  expect(service.registrationFor(write.mock.calls[0][0].sessionId)).toBe(access.registrationId);
+  expect(submissions()).toBe(1);
+  expect(service.registrationFor(submitters()[0])).toBe(access.registrationId);
 });
 
 httpsTest("records only the retry after 401 or 404 without a repetition key", async () => {
   const { connect, post, access, auth } = await http();
   const a = await connect();
   const id = { "mcp-session-id": a.transport.sessionId! };
-  const write = vi.spyOn(store, "submitNew");
   const fresh = headers(accesses.renew(access.registrationId)!);
   expect(await post(proposal, { ...id, ...auth })).toBe(401);
-  expect(write).not.toHaveBeenCalled();
+  expect(submissions()).toBe(0);
   expect(await post(proposal, { ...id, ...fresh })).toBe(200);
-  expect(write).toHaveBeenCalledOnce();
+  expect(submissions()).toBe(1);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.now() + 30 * 60_000 + 1);
   expect(await post(proposal, { ...id, ...fresh })).toBe(404);
-  expect(write).toHaveBeenCalledOnce();
+  expect(submissions()).toBe(1);
   const b = await connect(fresh);
   expect(await post(proposal, { ...fresh, "mcp-session-id": b.transport.sessionId! })).toBe(200);
-  expect(write).toHaveBeenCalledTimes(2);
-  for (const [{ sessionId }] of write.mock.calls) {
-    expect(store.listSessionRequests(sessionId)).toHaveLength(1);
+  expect(submissions()).toBe(2);
+  for (const sessionId of submitters()) {
+    expect(listSessionRequests(ctx, sessionId)).toHaveLength(1);
   }
 });
 
 httpsTest("rechecks access after upload and closes a revoked session before a retry", async () => {
   const { connect, url, access, auth } = await http();
   const { transport } = await connect();
-  const { sessionId } = store.listSessions(null)[0];
+  const [sessionId] = sessionIds();
   const req = request(url, {
     method: "POST",
     ca: identity.ca,
@@ -335,59 +354,59 @@ httpsTest("rechecks access after upload and closes a revoked session before a re
   const [response] = await reply;
   response.resume();
   expect(response.statusCode).toBe(401);
-  expect(store.getSession(sessionId)?.leftAt).toEqual(expect.any(Number));
-  expect(store.listSessionRequests(sessionId)).toEqual([]);
+  expect(getSession(ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
+  expect(listSessionRequests(ctx, sessionId)).toEqual([]);
 });
 
 httpsTest("keeps the proposal on revocation during a wait without prompting retry", async () => {
   const { connect, post, access, auth } = await http();
-  const { transport } = await connect();
-  const { sessionId } = store.listSessions(null)[0];
-  const call = { ...proposal, params: { ...proposal.params, name: "run_query" } };
-  const waits = vi.spyOn(store, "waitForDecision");
-  const pending = post(call, { ...auth, "mcp-session-id": transport.sessionId! });
-  await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+  const { client, transport } = await connect();
+  const [sessionId] = sessionIds();
+  const { requestId } = await call(client, proposal.params);
+  const wait = waitFor(requestId);
+  const pending = post(wait, { ...auth, "mcp-session-id": transport.sessionId! });
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
   accesses.revoke(access.registrationId);
   expect(await pending).toBe(200);
-  const signal = waits.mock.calls[0][1]!;
-  expect(signal.aborted).toBe(true);
-  expect(getEventListeners(signal, "abort")).toHaveLength(0);
-  expect(store.listSessionRequests(sessionId).map((row) => row.state)).toEqual(["pending"]);
+  expect(ctx.waiters.size).toBe(0);
+  expect(listSessionRequests(ctx, sessionId).map((row) => row.state)).toEqual(["pending"]);
 });
 
+// The app's tools answer a refused call with a fixed text rather than a coded JSON error.
 async function call(client: Client, tool: Parameters<Client["callTool"]>[0]) {
-  const { content } = await client.callTool({ arguments: {}, ...tool });
+  const { content, isError } = await client.callTool({ arguments: {}, ...tool });
   if (!Array.isArray(content)) throw new Error();
   const item = content[0];
   if (item.type !== "text") throw new Error();
-  return JSON.parse(item.text);
+  return isError ? { error: item.text } : JSON.parse(item.text);
 }
+const unavailable = { error: "Request unavailable." };
 
 async function checkOwners(clients: Client[], registrations: string[]) {
   const ids = await Promise.all(
     clients.map(async (client) => (await call(client, submit)).requestId),
   );
   expect(new Set(ids).size).toBe(clients.length);
-  const sessions = ids.map((id) => store.get(id)!.sessionId);
+  const sessions = ids.map((id) => get(ctx, id)!.sessionId);
   expect(sessions.map((id) => service.registrationFor(id))).toEqual(registrations);
   for (const id of sessions) {
-    expect(store.getSession(id)).toMatchObject({ project: null, sessionLabel: "same" });
+    expect(getSession(ctx, id)).toMatchObject({ project: null, sessionLabel: "same" });
   }
   await call(clients[0], { ...label, arguments: { label: "changed" } });
-  expect(sessions.map((id) => store.getSession(id)?.sessionLabel)).toEqual(
+  expect(sessions.map((id) => getSession(ctx, id)?.sessionLabel)).toEqual(
     clients.map((_, i) => (i ? "same" : "changed")),
   );
   for (const [i, client] of clients.entries()) {
     for (const request_id of ids) {
       if (request_id === ids[i]) continue;
       expect(await call(client, { name: "cancel_query", arguments: { request_id } })).toMatchObject(
-        { error: { code: "NOT_OWNER" } },
+        unavailable,
       );
     }
   }
   for (const _ of ids) {
-    const { id, leaseId } = store.claimNext("test", 30_000)!;
-    store.resolve(id, leaseId!, {
+    const { id, leaseId } = claim()!;
+    resolve(ctx, id, leaseId!, {
       status: "approved",
       rows: [{ value: ids.indexOf(id) }],
       fields: [],
@@ -402,7 +421,7 @@ async function checkOwners(clients: Client[], registrations: string[]) {
     for (const request_id of ids) {
       expect(
         await call(client, { name: "get_query_result", arguments: { request_id } }),
-      ).toMatchObject(request_id === ids[i] ? own : { error: { code: "NOT_OWNER" } });
+      ).toMatchObject(request_id === ids[i] ? own : unavailable);
     }
   }
   return ids;
@@ -412,7 +431,7 @@ httpsTest(
   "isolates sessions across matching names, registrations and a changed clientInfo",
   async () => {
     const { connect, access, auth } = await http();
-    const other = accesses.register("https");
+    const other = register("https");
     const clients = [
       await connect(),
       await connect(),
@@ -430,43 +449,40 @@ httpsTest("checks access and session before dispatch, including after DELETE", a
   const { connect, post, auth } = await http();
   const a = await connect();
   const b = await connect();
-  const first = store.listSessions(null)[0];
-  expect(first.project).toBeNull();
-  expect(a.transport.sessionId).not.toBe(first.sessionId);
+  const [first] = sessionIds();
+  expect(getSession(ctx, first)?.project).toBeNull();
+  expect(a.transport.sessionId).not.toBe(first);
   const id = { "mcp-session-id": a.transport.sessionId! };
   const request = { jsonrpc: "2.0", id: 8, method: "tools/call", params: submit };
-  const write = vi.spyOn(store, "submitNew");
   expect(await post(request, id)).toBe(401);
-  const other = headers(accesses.register("https").secret);
+  const other = headers(register("https").secret);
   expect(await post(request, { ...id, ...other })).toBe(404);
   expect(await post(request, { ...id, ...auth, origin: "null" })).toBe(403);
   expect(await post(request, auth)).toBe(400);
   expect(await post(initialize, auth)).toBe(200);
-  expect(write).not.toHaveBeenCalled();
+  expect(submissions()).toBe(0);
 
   for (const { client } of [a, b]) expect((await client.callTool(submit)).isError).toBeFalsy();
-  const [ours, theirs] = write.mock.calls.map(([{ sessionId }]) => ({
+  const [ours, theirs] = submitters().map((sessionId) => ({
     sessionId,
-    ...store.listSessionRequests(sessionId)[0],
+    ...listSessionRequests(ctx, sessionId)[0],
   }));
   expect(ours.id).not.toBe(theirs.id);
   for (const name of ["get_query_result", "cancel_query"]) {
-    const reply = await b.client.callTool({ name, arguments: { request_id: ours.id } });
-    expect(JSON.stringify(reply.content)).toContain("NOT_OWNER");
+    expect(await call(b.client, { name, arguments: { request_id: ours.id } })).toEqual(unavailable);
   }
   await a.transport.terminateSession();
   expect(service.registrationFor(ours.sessionId)).toBeUndefined();
-  expect(store.getSession(ours.sessionId)?.leftAt).toEqual(expect.any(Number));
+  expect(getSession(ctx, ours.sessionId)?.leftAt).toEqual(expect.any(Number));
   expect(await post(request, { ...id, ...auth })).toBe(404);
-  expect(write).toHaveBeenCalledTimes(2);
+  expect(submissions()).toBe(2);
   expect((await b.client.callTool(submit)).isError).toBeFalsy();
-  expect(store.listSessionRequests(theirs.sessionId)).toHaveLength(1);
+  expect(listSessionRequests(ctx, theirs.sessionId)).toHaveLength(1);
   const fresh = await connect();
   expect((await call(fresh.client, { name: "poll_results" })).results).toEqual([]);
   expect(
-    (await call(fresh.client, { name: "get_query_result", arguments: { request_id: ours.id } }))
-      .error.code,
-  ).toBe("NOT_OWNER");
+    await call(fresh.client, { name: "get_query_result", arguments: { request_id: ours.id } }),
+  ).toEqual(unavailable);
 });
 
 httpsTest("bounds silent handshakes per registration and reclaims them on wake", async () => {
@@ -475,10 +491,10 @@ httpsTest("bounds silent handshakes per registration and reclaims them on wake",
     toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
   });
   const { transport } = await connect();
-  const id = store.listSessions(null)[0].sessionId;
+  const id = sessionIds()[0];
   for (let i = 1; i < MAX_SESSIONS_PER_ACCESS; i++) expect(await post(initialize, auth)).toBe(200);
   expect(await post(initialize, auth)).toBe(503);
-  expect(await post(initialize, headers(accesses.register("https").secret))).toBe(200);
+  expect(await post(initialize, headers(register("https").secret))).toBe(200);
   await transport.terminateSession();
   expect(service.registrationFor(id)).toBeUndefined();
   expect(await post(initialize, auth)).toBe(200);
@@ -487,40 +503,33 @@ httpsTest("bounds silent handshakes per registration and reclaims them on wake",
   expect(await post(initialize, auth)).toBe(200);
 });
 
-httpsTest("expires an idle session despite heartbeats and an open event stream", async () => {
+httpsTest("expires an idle session despite pings and an open event stream", async () => {
   const { connect, post, auth } = await http();
   vi.useFakeTimers({
     toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
   });
-  const heartbeat = vi.spyOn(store, "heartbeatSession");
   const { client, transport } = await connect();
-  const { sessionId } = store.listSessions(null)[0];
+  const [sessionId] = sessionIds();
   const { requestId } = await call(client, submit);
   await vi.advanceTimersByTimeAsync(60_000);
   await call(client, { name: "poll_results" });
   await vi.advanceTimersByTimeAsync(30 * 60_000 - 1000);
-  expect(store.getSession(sessionId)?.leftAt).toBeNull();
+  expect(getSession(ctx, sessionId)?.leftAt).toBeNull();
   await client.ping();
   await vi.advanceTimersByTimeAsync(1000);
-  expect(store.getSession(sessionId)?.leftAt).toEqual(expect.any(Number));
-  expect(heartbeat).toHaveBeenCalled();
-  heartbeat.mockClear();
-  await vi.advanceTimersByTimeAsync(20_000);
-  expect(heartbeat).not.toHaveBeenCalled();
+  expect(getSession(ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
   expect(await post(initialize, { "mcp-session-id": transport.sessionId!, ...auth })).toBe(404);
   const replacement = await connect();
   expect(replacement.transport.sessionId).not.toEqual(transport.sessionId);
   expect((await call(replacement.client, { name: "poll_results" })).results).toEqual([]);
   expect(
-    (
-      await call(replacement.client, {
-        name: "get_query_result",
-        arguments: { request_id: requestId },
-      })
-    ).error.code,
-  ).toBe("NOT_OWNER");
+    await call(replacement.client, {
+      name: "get_query_result",
+      arguments: { request_id: requestId },
+    }),
+  ).toEqual(unavailable);
   expect((await replacement.client.callTool(submit)).isError).toBeFalsy();
-  expect(store.get(requestId)?.sessionId).toBe(sessionId);
+  expect(get(ctx, requestId)?.sessionId).toBe(sessionId);
 });
 
 const waiting = (id: number | string) => ({
@@ -535,34 +544,35 @@ const cancel = (requestId: number) => ({
   params: { requestId },
 });
 
-httpsTest("skips stale presence after sleep and lets the pending call finish", async () => {
+httpsTest("skips stale presence after sleep and ends the pending call", async () => {
   const { connect, post, auth } = await http();
   vi.useFakeTimers({
     toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
   });
-  const heartbeat = vi.spyOn(store, "heartbeatSession");
+  const seen = (id: string) =>
+    ctx.db.prepare("SELECT last_seen FROM sessions WHERE session_id = ?").pluck().get(id);
   await connect();
-  const idle = store.listSessions(null)[0].sessionId;
+  const idle = sessionIds()[0];
   const { client, transport } = await connect();
   const { requestId } = await call(client, submit);
-  const sessionId = store.get(requestId)!.sessionId;
-  const waits = vi.spyOn(store, "waitForDecision");
+  const sessionId = get(ctx, requestId)!.sessionId;
   const pending = call(client, waiting(10).params);
-  await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
   vi.setSystemTime(Date.now() + 30 * 60_000);
   expect(await post(proposal, { ...auth, "mcp-session-id": transport.sessionId! })).toBe(404);
-  expect(waits.mock.calls[0][1]!.aborted).toBe(false);
-  await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
-  expect(await pending).toMatchObject({ results: [{ requestId }] });
-  expect(heartbeat).not.toHaveBeenCalled();
+  expect(ctx.waiters.size).toBe(1);
+  const before = [seen(idle), seen(sessionId)];
+  // What the app runs on wake and on its heartbeat interval.
+  resume();
+  expect([seen(idle), seen(sessionId)]).toEqual(before);
+  await vi.advanceTimersByTimeAsync(25_000);
+  expect(await pending).toEqual({ error: "Session unavailable." });
   expect(service.registrationFor(idle)).toBeUndefined();
-  expect(store.getSession(idle)?.leftAt).toEqual(expect.any(Number));
+  await vi.waitFor(() => expect(getSession(ctx, idle)?.leftAt).toEqual(expect.any(Number)));
   await vi.waitFor(() => expect(service.registrationFor(sessionId)).toBeUndefined());
 });
 
 it("keeps streams on one registration independent and drops presence with the last stream", async () => {
-  vi.useFakeTimers();
-  const heartbeat = vi.spyOn(store, "heartbeatSession");
   async function connect() {
     const client = new Client(clientInfo);
     cleanup.push(() => client.close());
@@ -578,18 +588,14 @@ it("keeps streams on one registration independent and drops presence with the la
     [a.client, b.client],
     [relayAccess.registrationId, relayAccess.registrationId],
   );
-  expect(vi.getTimerCount()).toBe(1);
-  await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
-  expect(heartbeat.mock.calls).toEqual([[a.sessionId], [b.sessionId]]);
   await a.client.close();
-  heartbeat.mockClear();
-  await vi.advanceTimersByTimeAsync(SESSION_HEARTBEAT_MS);
-  expect(heartbeat.mock.calls).toEqual([[b.sessionId]]);
-  expect(service.registrationFor(a.sessionId)).toBeUndefined();
-  expect(store.getSession(a.sessionId)?.leftAt).toEqual(expect.any(Number));
-  expect(store.get(ids[0])?.state).toBe("approved");
+  await vi.waitFor(() => expect(service.registrationFor(a.sessionId)).toBeUndefined());
+  expect(getSession(ctx, a.sessionId)?.leftAt).toEqual(expect.any(Number));
+  expect(service.registrationFor(b.sessionId)).toBe(relayAccess.registrationId);
+  expect(getSession(ctx, b.sessionId)?.leftAt).toBeNull();
+  expect(get(ctx, ids[0])?.state).toBe("approved");
   await b.client.close();
-  expect(vi.getTimerCount()).toBe(0);
+  await vi.waitFor(() => expect(getSession(ctx, b.sessionId)?.leftAt).toEqual(expect.any(Number)));
 });
 
 it.each([false, true])(
@@ -597,41 +603,41 @@ it.each([false, true])(
   async (waitingOnQuery) => {
     vi.useFakeTimers();
     const [remote, local] = InMemoryTransport.createLinkedPair();
-    const session = service.open(local, "http", accesses.register("https").registrationId)!;
+    const session = service.open(local, "http", register("https").registrationId)!;
     const client = new Client(clientInfo);
     cleanup.push(() => client.close());
     await Promise.all([session.connected, client.connect(remote)]);
     await client.callTool(label);
-    const write = vi.spyOn(store, "submitNew");
     if (waitingOnQuery) {
-      const waits = vi.spyOn(store, "waitForDecision");
-      const pending = call(client, { name: "run_query", arguments: { sql: "SELECT 1" } });
+      const { requestId } = await call(client, submit);
+      const pending = call(client, waitFor(requestId).params);
       await vi.advanceTimersByTimeAsync(0);
-      expect(waits).toHaveBeenCalledOnce();
+      expect(ctx.waiters.size).toBe(1);
       vi.setSystemTime(Date.now() + 30 * 60_000);
       expect(session.expired()).toBe(true);
       await vi.advanceTimersByTimeAsync(250);
-      expect(await pending).toMatchObject({ state: "pending" });
-      expect(write).toHaveBeenCalledOnce();
+      expect(await pending).toEqual({ error: "Session unavailable." });
+      expect(get(ctx, requestId)?.state).toBe("pending");
+      expect(submissions()).toBe(1);
       expect(service.registrationFor(session.sessionId)).toBeUndefined();
       return;
     }
     vi.setSystemTime(Date.now() + 30 * 60_000);
     await expect(client.callTool(submit)).rejects.toThrow();
-    expect(write).not.toHaveBeenCalled();
-    expect(store.listSessionRequests(session.sessionId)).toEqual([]);
+    expect(submissions()).toBe(0);
+    expect(listSessionRequests(ctx, session.sessionId)).toEqual([]);
   },
 );
 
 it("caps sessions per registration and expires idle HTTP sessions", async () => {
   vi.useFakeTimers();
-  const { registrationId } = accesses.register("https");
+  const { registrationId } = register("https");
   const open = (id: string = registrationId) =>
     service.open(InMemoryTransport.createLinkedPair()[1], "http", id);
   expect(open("")).toBeUndefined();
   for (let i = 0; i < MAX_SESSIONS_PER_ACCESS; i++) await open()!.connected;
   expect(open()).toBeUndefined();
-  await open(accesses.register("https").registrationId)!.connected;
+  await open(register("https").registrationId)!.connected;
   await vi.advanceTimersByTimeAsync(30 * 60_000);
   expect(vi.getTimerCount()).toBe(0);
   const next = open()!;
@@ -646,19 +652,16 @@ httpsTest.each([0, "", 10])(
     const { connect, post, auth } = await http();
     const { client, transport } = await connect();
     await client.callTool(submit);
-    const waits = vi.spyOn(store, "waitForDecision");
     const controller = new AbortController();
     const pending = post(
       waiting(id),
       { "mcp-session-id": transport.sessionId!, ...auth },
       controller.signal,
     );
-    await vi.waitFor(() => expect(waits).toHaveBeenCalled());
-    const signal = waits.mock.calls[0][1]!;
+    await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
     controller.abort();
     await expect(pending).rejects.toThrow();
-    await vi.waitFor(() => expect(signal.aborted).toBe(true));
-    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    await vi.waitFor(() => expect(ctx.waiters.size).toBe(0));
     await client.ping();
   },
 );
@@ -667,13 +670,12 @@ httpsTest("closes a cancelled HTTP wait without cancelling the proposal", async 
   const { connect, post, auth } = await http();
   const { client, transport } = await connect();
   await client.callTool(submit);
-  const reads = vi.spyOn(store, "listSessionRequests");
   const headers = { "mcp-session-id": transport.sessionId!, ...auth };
   const pending = post(waiting(10), headers);
-  await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
   expect(await post(cancel(10), headers)).toBe(202);
   expect(await pending).toBe(200);
-  expect(store.listSessionRequests(store.listSessions(null)[0].sessionId)[0].state).toBe("pending");
+  expect(listSessionRequests(ctx, sessionIds()[0])[0].state).toBe("pending");
 });
 
 function socketPath() {
@@ -710,7 +712,7 @@ it.skipIf(process.platform === "win32")(
     cleanup.push(listener.close);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     await expect(startSocket(path)).rejects.toMatchObject({ code: "EADDRINUSE" });
-    const sessions = vi.spyOn(runtime, "createSession");
+    const sessions = vi.spyOn(service, "open");
     async function send(line: string) {
       const socket = createConnection(path);
       cleanup.push(() => socket.destroy());
@@ -734,7 +736,7 @@ it.skipIf(process.platform === "win32")(
     const { path } = socketPath();
     const listener = await startSocket(path);
     cleanup.push(listener.close);
-    const create = vi.spyOn(runtime, "createSession");
+    const create = vi.spyOn(service, "open");
     async function connect(access = relayAccess) {
       const connection = stream(path, 1, undefined, access.secret);
       await connection.read();
@@ -744,13 +746,13 @@ it.skipIf(process.platform === "win32")(
     }
     const first = await connect();
     for (let i = 1; i < MAX_SESSIONS_PER_ACCESS; i++) await connect();
-    const writes = vi.spyOn(store, "upsertSession");
+    const known = sessionIds().length;
     const full = stream(path, 1);
     expect(await full.read()).toBeTruthy();
     expect(await full.read()).toBeUndefined();
-    expect(create).toHaveBeenCalledTimes(MAX_SESSIONS_PER_ACCESS);
-    expect(writes).not.toHaveBeenCalled();
-    await connect(accesses.register("relay"));
+    expect(create.mock.results.filter(({ value }) => value)).toHaveLength(MAX_SESSIONS_PER_ACCESS);
+    expect(sessionIds()).toHaveLength(known);
+    await connect(register("relay"));
     first.end();
     await once(first, "close");
     await connect();
@@ -766,9 +768,9 @@ it.skipIf(process.platform === "win32")(
     chmodSync(dir, 0o700);
     const listener = await startSocket(path);
     cleanup.push(listener.close);
-    const sessions = vi.spyOn(runtime, "createSession");
+    const sessions = vi.spyOn(service, "open");
     expect(await stream(path, 2).read()).toBe("Unsupported");
-    const wrong = stream(path, 1, undefined, accesses.register("https").secret);
+    const wrong = stream(path, 1, undefined, register("https").secret);
     await wrong.read();
     expect(await wrong.read()).toBe("Denied");
     expect(sessions).not.toHaveBeenCalled();
@@ -782,17 +784,17 @@ it.skipIf(process.platform === "win32")(
       expect(await connection.read()).toBe("Gatekeeper/1");
       expect(JSON.parse(await connection.read()).result.protocolVersion).toBe(expected);
     }
-    const [first, second] = sessions.mock.results.map((result) => result.value.sessionId);
+    const [first, second] = sessions.mock.results.map((result) => result.value!.sessionId);
     expect(first).not.toEqual(second);
     a.socket.end();
     await once(a.socket, "close");
-    await vi.waitFor(() => expect(store.getSession(first)?.leftAt).toEqual(expect.any(Number)));
+    await vi.waitFor(() => expect(getSession(ctx, first)?.leftAt).toEqual(expect.any(Number)));
     expect(service.registrationFor(first)).toBeUndefined();
     expect(service.registrationFor(second)).toBe(relayAccess.registrationId);
-    expect(store.getSession(second)?.leftAt).toBeNull();
+    expect(getSession(ctx, second)?.leftAt).toBeNull();
     accesses.revoke(relayAccess.registrationId);
     await once(b.socket, "close");
-    await vi.waitFor(() => expect(store.getSession(second)?.leftAt).toEqual(expect.any(Number)));
+    await vi.waitFor(() => expect(getSession(ctx, second)?.leftAt).toEqual(expect.any(Number)));
   },
 );
 
@@ -834,7 +836,7 @@ it.runIf(nativeRelay)(
     const command = buildRelay(dir);
     const listener = await startSocket(path);
     cleanup.push(listener.close);
-    const other = accesses.register("relay");
+    const other = register("relay");
     const registrations = [relayAccess, relayAccess, other, relayAccess];
     const clients = await Promise.all(
       registrations.map(async (access, i) => {
@@ -1026,9 +1028,9 @@ it.runIf(nativeRelay)(
       await transport.send(cancel(id));
     }
     await client.ping();
-    const { id, leaseId } = store.claimNext("test", 30000)!;
+    const { id, leaseId } = claim()!;
     const rows = Array(1000).fill({ values: Array(3000).fill(0) });
-    store.resolve(id, leaseId!, { status: "approved", rows, fields: [] });
+    resolve(ctx, id, leaseId!, { status: "approved", rows, fields: [] });
     const reply = await client.callTool({
       name: "get_query_result",
       arguments: { request_id: id },
@@ -1045,43 +1047,37 @@ it.runIf(nativeRelay)(
   async () => {
     const { path, dir } = socketPath();
     const command = buildRelay(dir);
-    const createSession = runtime.createSession;
-    const sessions = vi.spyOn(runtime, "createSession");
-    const write = vi.spyOn(store, "submitNew");
-    let service = await startSocket(path);
-    cleanup.push(() => service.close());
+    const sessions = vi.spyOn(service, "open");
+    let listener = await startSocket(path);
+    cleanup.push(() => listener.close());
     const client = new Client(clientInfo);
     cleanup.push(() => client.close());
     await client.connect(relayTransport(command, path), { timeout: 6500 });
     await client.callTool(label);
-    await client.callTool(submit);
-    const previous = write.mock.calls[0][0].sessionId;
-    const original = store.listSessionRequests(previous)[0];
-    write.mockClear();
-    const lost = expect(
-      client.callTool({ name: "run_query", arguments: { sql: "SELECT 1" } }),
-    ).rejects.toThrow("Audit Trail");
-    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
-    await service.close();
+    const { requestId } = await call(client, submit);
+    const original = get(ctx, requestId)!;
+    const lost = expect(client.callTool(waitFor(requestId).params)).rejects.toThrow("Audit Trail");
+    await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
+    await listener.close();
     await lost;
     await expect(client.callTool(submit)).rejects.toThrow("unavailable");
-    sessions.mockImplementationOnce((...args) => {
-      const session = createSession(...args);
-      session.server.server.registerCapabilities({ prompts: {} });
-      return session;
+    const connectServer = McpServer.prototype.connect;
+    vi.spyOn(McpServer.prototype, "connect").mockImplementationOnce(function (this: McpServer, t) {
+      this.server.registerCapabilities({ prompts: {} });
+      return connectServer.call(this, t);
     });
-    service = await startSocket(path);
+    listener = await startSocket(path);
     await vi.waitFor(() => expect(sessions).toHaveBeenCalledTimes(2), { timeout: 3000 });
-    const fresh = sessions.mock.results[1].value.sessionId;
-    await vi.waitFor(() => expect(store.getSession(fresh)).toBeTruthy());
+    const fresh = sessions.mock.results[1].value!.sessionId;
+    await vi.waitFor(() => expect(getSession(ctx, fresh)).toBeTruthy());
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
-    expect(JSON.stringify(await client.callTool(submit))).toContain("NO_SESSION_LABEL");
-    expect(write).toHaveBeenCalledOnce();
-    expect(store.listSessionRequests(fresh)).toEqual([]);
+    expect(JSON.stringify(await client.callTool(submit))).toContain("set_session_label");
+    expect(submissions()).toBe(1);
+    expect(listSessionRequests(ctx, fresh)).toEqual([]);
     await client.callTool(label);
     await client.callTool(submit);
-    expect(store.listSessionRequests(fresh)[0].id).not.toBe(original.id);
-    expect(store.get(original.id)?.state).toBe("pending");
+    expect(listSessionRequests(ctx, fresh)[0].id).not.toBe(original.id);
+    expect(get(ctx, original.id)?.state).toBe("pending");
   },
   30000,
 );

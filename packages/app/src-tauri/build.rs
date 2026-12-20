@@ -22,7 +22,6 @@ fn main() {
             "../../../pnpm-lock.yaml",
             "installer-fixture.c",
             "../../service/src",
-            "../../server/src",
             "../../sql/src",
             "../../shared/src",
             "peer.m",

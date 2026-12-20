@@ -9,11 +9,8 @@ know on top of it.
 Gatekeeper lets an AI agent propose SQL that a human approves and runs.
 `packages/app` is the Mac app, the product, not published yet. Its service, transports and
 evaluations live in `packages/service`.
-`packages/server/src` is the MCP server and loopback broker of the deprecated plugin route.
-The app's service reuses its store, MCP and policy code.
 `packages/sql` holds the SQL analysis (parsing, risk classification, load and output checks)
-and `packages/ui` the rendering, styles, fonts and design system the app shares.
-`packages/plugin` is the deprecated Beekeeper Studio plugin, built on both.
+and `packages/ui` the rendering, styles, fonts and design system of the window.
 `packages/shared` holds the wire types and the design tokens.
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
 connection itself, with its conformance suite; nothing shipped imports it.
@@ -21,23 +18,19 @@ connection itself, with its conformance suite; nothing shipped imports it.
 `legacy/beekeeper-plugin` is the frozen Beekeeper Studio plugin: the 1.3.1 release, patched once
 and numbered 1.3.2.
 
-The Beekeeper Studio plugin and the npm MCP server are deprecated. Neither ships another
-release, not even a fix: release tooling no longer bumps or publishes them
-(`docs/RELEASING.md`). Everyone moves to the Mac app. The app keeps reusing the shared code in
-`packages/sql`, `packages/ui` and `packages/server`, so that code still changes and its tests
-still run.
-Build nothing for the plugin route. Do not remove plugin-only code: that is a separate cleanup
-item. Do not announce the deprecation anywhere public (npm, the Beekeeper registry entry, the
-README, the landing) before the app launches: there is nothing to move to yet.
+The Beekeeper Studio plugin and the npm MCP server (1.3.1, the last release of each) keep
+working where they are installed, and the plugin stays installable, but neither ships another
+release (`docs/RELEASING.md`). Their sources are gone; the `v1.3.1` tag has them. Build
+nothing for that route. Do not announce its end anywhere public (npm, the Beekeeper registry
+entry, the README, the landing) before the app launches: there is nothing to move to yet.
 
 Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
 - the relay, the service or the store: `docs/ARCHITECTURE.md`, Compatibility. A relay of the
   previous minor version must keep working with the next service.
-- risk classification, pairing, access modes, data handling: `SECURITY.md`
-- anything the plugin asks of Beekeeper (queries, schema, storage, the broker dialogue):
-  `docs/HOST-CONTRACT.md`. The core imports `#host`, never the SDK.
+- what PostgreSQL enforces on a read, and what survives rollback: `docs/APP-READS.md`
+- trust boundaries and data handling: `SECURITY.md`
 - any UI: `packages/ui/DESIGN.md`. Reuse its tokens and existing components
   before adding a new treatment.
 - the executor or its conformance suite: `docs/EXECUTOR.md`.
@@ -63,9 +56,7 @@ Use Node 24 for workspace tooling. The native build also needs the separate
 Node 26 version pinned in `packages/app/src-tauri/service-node-version`.
 
 One package at a time: `pnpm --filter @gatekeeper/sql test`, `pnpm --filter @gatekeeper/ui test`,
-`pnpm --filter @gatekeeper/plugin test` or
-`pnpm --filter @gldywn/gatekeeper-mcp-server test` (the server keeps its npm name, so
-`@gatekeeper/server` matches nothing and exits 0 without running a test), or
+`pnpm --filter @gatekeeper/service test`, `pnpm --filter @gatekeeper/app test` or
 `pnpm --filter @gatekeeper/executor test` (its conformance suite runs only with
 `GATEKEEPER_TEST_PG_PORT` set, see `docs/EXECUTOR.md`).
 
@@ -84,7 +75,7 @@ and record the rules the operator sets in `packages/ui/DESIGN.md`.
 Agents judge UI work in the fixture preview: the app's real window code and stylesheets in a
 browser, over a fixture host that stands in for the native host and its service, fed with
 synthetic data (`packages/app/preview/`, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)). It
-starts no service and touches none of the machine-wide state below. It listens on port 5199 and
+starts no service and touches no machine-wide state. It listens on port 5199 and
 refuses a taken port, so a second worktree adds `--port 5200` (any free port) and uses that
 port in its URLs.
 
@@ -110,50 +101,10 @@ The preview does not draw what the native host draws (the window frame, the conn
 editor's native fields, menus, alerts) and runs no service. The native pass (`pnpm run
 native-pass`, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#native-read-proof)) checks the real app.
 
-## Seeing a plugin change in Beekeeper Studio
-
-The human checks the real plugin inside Beekeeper Studio once before merging:
-
-1. `pnpm dev:link` builds, then points Beekeeper's plugin slot and the agents' user-level
-   `gatekeeper` MCP entries (Claude Code, Codex) at this checkout, stops the published servers
-   and lists the agent sessions to restart. The installed release and the original entries are
-   set aside and `pnpm dev:unlink` puts them back. `pnpm dev:status` shows what points where
-   and warns when the broker or an agent runs something else than the plugin's checkout.
-2. `pnpm --filter @gatekeeper/plugin dev` starts Vite with hot reload inside Beekeeper
-   (`pnpm dev` also starts the Docker test databases first). Restart Beekeeper once after
-   linking. `pnpm dev` stops every other Gatekeeper server, so start it before restarting the
-   agent sessions `dev:link` listed. From a linked worktree, check with an agent session
-   started outside the repo: Claude Code, OpenCode and Codex sessions inside it stay isolated
-   (see below).
-3. Connect Beekeeper to the test databases from `pnpm db:up` (synthetic data), never to a
-   real database.
-
-Never set `BKS_FORCE_INSTALL=1`: the Beekeeper Vite plugin then deletes whatever sits in the
-slot, installed release included, with no backup. When Vite stops, `dist/index.html` is still
-the dev shim, so run `pnpm build` before testing a real install.
-
-## The MCP server and the shared queue
-
-`.mcp.json`, `opencode.jsonc` and `.codex/config.toml` start this checkout's
-`packages/server/dist/index.js`, through `scripts/mcp-server.mjs`, whenever an agent session
-opens in the repo (Codex: only in a project it trusts, started at the checkout root). In the
-primary checkout (a standalone clone with its `.git` folder inside counts as one) it takes over
-nothing: while the human's `pnpm dev` holds the broker port it runs MCP-only and shares
-`~/.gatekeeper/requests.db` with it. In a linked worktree, or any checkout whose `.git` is a
-file, it gets its own database and token (state in the checkout's gitignored `.gatekeeper/`)
-and no broker, never touches the shared ones, and every tool answers `ISOLATED`. Your MCP tools
-are therefore this branch's last build, not its current sources: an MCP change reaches you only
-after `pnpm --filter @gldywn/gatekeeper-mcp-server build` and a reconnect, so tell the user
-before reconnecting. A worktree with no build has no Gatekeeper tools.
-
-`pnpm dev` and `pnpm dev:server` run `scripts/dev-server.mjs`, which kills every other
-Gatekeeper server on the machine, then keeps the broker port until it stops. Never run them,
-nor the script, yourself.
-
 ## Conventions
 
 - English for code, comments, docs and commits. Comments explain why, not what.
-- Keep messages in the Beekeeper plugin, standalone app, notifications and pairing page
+- Keep messages in the app, its notifications and its agent replies
   version-neutral. Never tell people to upgrade to use a feature. If Gatekeeper components
   do not match, show one generic message and let the update and restart flow fix it.
 - Conventional Commits: release-please derives the app's version and changelog from them
@@ -161,9 +112,9 @@ nor the script, yourself.
   toward the next app release, shared code included.
 - `legacy/beekeeper-plugin` is the plugin build people install, checked in CI against its
   `SHA256SUMS`. Never edit, reformat or rebuild it.
-- `packages/sql/src/classify.ts` is the execution gate. A change there comes with a
+- `packages/sql/src/classify.ts` is the risk classifier. A change there comes with a
   test for the new case and never relaxes an existing one.
-- Credentials, pairing tokens and result rows never go to logs, fixtures or MCP payloads
+- Credentials, access secrets and result rows never go to logs, fixtures or MCP payloads
   beyond what `SECURITY.md` allows.
 - Throwaway experiments go in `.scratch/` (gitignored).
 
@@ -179,7 +130,7 @@ chose, documented where it lives, with a tracked ticket to remove it.
 
 Example: the plugin used to rewrite PostgreSQL (`sql/pg/syntax.ts`) so that node-sql-parser,
 a third-party reconstruction of each SQL dialect, could read it. Each unsupported spelling
-meant one more rewrite; the fix was to parse PostgreSQL with its own grammar (`sql/pg/`).
+meant one more rewrite; the fix was to parse PostgreSQL with its own grammar (`packages/sql/src/pg/`).
 
 ## No exception lists
 

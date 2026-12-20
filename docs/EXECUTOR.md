@@ -2,10 +2,9 @@
 
 `packages/executor` runs one approved read on PostgreSQL for a host that holds the database
 connection itself, and ships the conformance suite any other executor must pass. It is an
-internal, unpublished package: no shipped host uses it yet, and neither the plugin nor the
-server imports it.
+internal, unpublished package: nothing shipped imports it.
 
-Read [the host contract](HOST-CONTRACT.md) first: the executor sits behind its execution
+It was written for the plugin's [host contract](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/HOST-CONTRACT.md): the executor sits behind its execution
 operations, on the privileged side of a host, and never on the side a UI can reach.
 
 ## Native reads
@@ -114,7 +113,7 @@ the executor can refuse earlier than the host would, never later.
 A read-only transaction lets some maintenance commands run: `ANALYZE`, and `CLUSTER` or
 `REINDEX` on a table. Part of what they change, such as the planner's statistics and estimates
 for the table, is not undone by the rollback, and they lock the table while they run. The
-plugin's gate never classifies these commands as reads, so they reach the executor only through
+risk classifier (`packages/sql/src/classify.ts`) never classifies these commands as reads, so they reach the executor only through
 a host that skips it; then the role's rights decide whether they run.
 
 A read-only transaction does not sandbox functions either. Depending on the role, a statement can
@@ -245,24 +244,3 @@ shows. Each executor must also prove by its own means what the suite cannot see:
 checks, that its driver's ambient defaults (environment, files) cannot change a session, that
 it streams rows rather than buffering a whole result before applying the caps, where its
 dispatch boundary lies, and that its cancel goes over TLS when the run does.
-
-## Composing it with the host contract
-
-A host built on this executor keeps the reservation of the host contract above it: it hands
-`reservedExecution` (`packages/plugin/src/host/execution.ts`) a runner over the executor, and
-the shared bookkeeping does the rest (delivery, renewals, deadline, single use, withdrawal).
-
-- The runner's `prepare(attempt)` returns a hand-off that calls `run` with the attempt's own
-  `attemptId`, `sql` and `deadline`, the host's caps and `access: "read"`. The bookkeeping
-  checks the deadline before the hand-off; the executor checks it again where it dispatches.
-- An `ok` outcome maps to the contract's rows, and `truncated` passes on as is: the core then
-  reports an unknown total, never the length of the rows. A failure rejects with its message.
-- `stop` calls `cancel` and returns its result as is. `stoppable` is ignored: such a host can
-  always stop a run.
-
-`packages/plugin/src/host/execution.test.ts` builds this host over the executor and its fake
-peer, and runs the same bookkeeping suite as the shipped adapter. The executor's rows are
-positional; mapping them to the contract's name-keyed rows, which lose a duplicate column name,
-is the host's step, and a known limit of the contract. Every executor cap can cut a result, so
-before such a host runs, every server process sharing the store runs a version that keeps an
-unknown total ([host contract](HOST-CONTRACT.md#executing-an-approved-request)).

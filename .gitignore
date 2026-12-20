@@ -2,8 +2,11 @@ node_modules/
 dist/
 # The frozen plugin build is committed as published.
 !/legacy/beekeeper-plugin/dist/
-# Gatekeeper state of a secondary checkout's agent sessions (scripts/mcp-server.mjs)
+# Left in older checkouts by the removed npm server tooling: agent session state with a token,
+# a dev skill list and the built notification helper. Never commit them.
 .gatekeeper/
+.dev-skills
+packages/server/notifier.noindex/
 .env
 .env.*
 *.log
@@ -20,15 +23,9 @@ dist/
 .orch/
 skills-lock.json
 
-# Local: rulesync input, and every .codex/ folder (one can hold Codex credentials) except the
-# committed project config. Keep CODEX_HOME outside the checkout: its config.toml would be the
-# tracked file.
+# Local: rulesync input, and every .codex/ folder (one can hold Codex credentials).
 .rulesync/
 **/.codex/*
-!/.codex/config.toml
-
-# Machine-specific dev skill target(s) read by scripts/dev.mjs
-.dev-skills
 
 # Pre-release cleanup backup (local, not part of the product)
 .precleanup-backup/
@@ -43,5 +40,3 @@ design/
 # Local planning notes, never shipped
 /TODO.md
 
-# Built macOS notification helper (produced by packages/server/notifier/build.sh)
-packages/server/notifier.noindex/
