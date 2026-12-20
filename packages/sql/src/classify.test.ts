@@ -380,6 +380,16 @@ describe("PostgreSQL spellings at the gate", () => {
   ])("reads %s", (sql) => {
     expect(parsed(sql)).toMatchObject({ class: "read" });
   });
+  it.each([
+    "SELECT id, provider, \"createdAt\" FROM public.account_holders WHERE owner_id = 'synthetic-id' AND owner_type = 'company' ORDER BY \"createdAt\"",
+    'SELECT id, "userId", "companyId" FROM public.account_holders WHERE "companyId" = \'synthetic-id\' AND "userId" IN (\'first-id\', \'second-id\')',
+    "SELECT id FROM public.account_holders WHERE owner_id IN (SELECT id FROM public.account_holders WHERE owner_id = 'synthetic-id') ORDER BY \"createdAt\"",
+  ])(
+    "reads an ordinary investigation read with quoted names, IN lists and IN subqueries: %s",
+    (sql) => {
+      expect(parsed(sql)).toEqual({ class: "read", blocked: false });
+    },
+  );
   it("reads ordinary backslash strings and refuses ambiguous escaped quotes", () => {
     const phone =
       "SELECT regexp_replace(a.phone, '\\D', '', 'g') = regexp_replace(b.phone, '\\D', '', 'g') AS same_phone FROM public.users a, public.users b WHERE a.id = 1 AND b.id = 2 LIMIT 1";
