@@ -7,7 +7,7 @@ import {
   sign,
   X509Certificate,
 } from "node:crypto";
-import { once } from "node:events";
+import { getEventListeners, once } from "node:events";
 import {
   chmodSync,
   mkdirSync,
@@ -32,6 +32,7 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccessRegistry } from "./access.js";
+import { SESSION_HEARTBEAT_MS } from "./config.js";
 import { listenHttp } from "./http.js";
 import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { MAX_INPUT } from "./protocol.js";
@@ -358,17 +359,45 @@ httpsTest("rechecks access after upload and closes a revoked session before a re
   expect(listSessionRequests(ctx, sessionId)).toEqual([]);
 });
 
+// The signals a decision wait listens on, found by its listener's name (waitForDecision in
+// tools.ts), so a test can check the wait let go of each one.
+function waitSignals() {
+  const seen = new Set<AbortSignal>();
+  const add = EventTarget.prototype.addEventListener;
+  vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(function (
+    this: EventTarget,
+    type,
+    listener,
+    options,
+  ) {
+    if (type === "abort" && typeof listener === "function" && listener.name === "wake")
+      seen.add(this as AbortSignal);
+    return add.call(this, type, listener, options);
+  });
+  return seen;
+}
+
+function expectReleased(signals: Set<AbortSignal>) {
+  expect(signals.size).toBe(1);
+  for (const signal of signals) {
+    expect(signal.aborted).toBe(true);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  }
+}
+
 httpsTest("keeps the proposal on revocation during a wait without prompting retry", async () => {
   const { connect, post, access, auth } = await http();
   const { client, transport } = await connect();
   const [sessionId] = sessionIds();
   const { requestId } = await call(client, proposal.params);
   const wait = waitFor(requestId);
+  const signals = waitSignals();
   const pending = post(wait, { ...auth, "mcp-session-id": transport.sessionId! });
   await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
   accesses.revoke(access.registrationId);
   expect(await pending).toBe(200);
   expect(ctx.waiters.size).toBe(0);
+  expectReleased(signals);
   expect(listSessionRequests(ctx, sessionId).map((row) => row.state)).toEqual(["pending"]);
 });
 
@@ -594,6 +623,19 @@ it("keeps streams on one registration independent and drops presence with the la
   expect(service.registrationFor(b.sessionId)).toBe(relayAccess.registrationId);
   expect(getSession(ctx, b.sessionId)?.leftAt).toBeNull();
   expect(get(ctx, ids[0])?.state).toBe("approved");
+  // The next heartbeat refreshes the surviving stream's presence alone, never its activity.
+  const seen = (id: string) =>
+    ctx.db.prepare("SELECT last_seen, last_active FROM sessions WHERE session_id = ?").get(id) as {
+      last_seen: number;
+      last_active: number | null;
+    };
+  const [gone, survivor] = [seen(a.sessionId), seen(b.sessionId)];
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + SESSION_HEARTBEAT_MS);
+  resume();
+  expect(seen(a.sessionId)).toEqual(gone);
+  expect(seen(b.sessionId)).toEqual({ last_seen: Date.now(), last_active: survivor.last_active });
+  vi.useRealTimers();
   await b.client.close();
   await vi.waitFor(() => expect(getSession(ctx, b.sessionId)?.leftAt).toEqual(expect.any(Number)));
 });
@@ -653,6 +695,7 @@ httpsTest.each([0, "", 10])(
     const { client, transport } = await connect();
     await client.callTool(submit);
     const controller = new AbortController();
+    const signals = waitSignals();
     const pending = post(
       waiting(id),
       { "mcp-session-id": transport.sessionId!, ...auth },
@@ -662,6 +705,7 @@ httpsTest.each([0, "", 10])(
     controller.abort();
     await expect(pending).rejects.toThrow();
     await vi.waitFor(() => expect(ctx.waiters.size).toBe(0));
+    expectReleased(signals);
     await client.ping();
   },
 );
