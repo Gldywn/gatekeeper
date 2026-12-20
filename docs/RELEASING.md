@@ -6,8 +6,11 @@ published in this repository's GitHub Releases, where installed copies find thei
 The Beekeeper Studio plugin and the npm MCP server are deprecated
 ([AGENTS.md](../AGENTS.md#what-this-is)). Neither ships another release, not even a fix. Their
 last version, 1.3.1, stays where it is: on npm, on the MCP Registry and on the `v1.3.1` GitHub
-release. The workflows that built and published them (`release-plugin.yml`,
-`publish-server.yml`, `publish-registry.yml`) are disabled until the plugin route cleanup.
+release. The repository keeps that plugin build, patched once and numbered 1.3.2, in
+`legacy/beekeeper-plugin`, and `scripts/plugin-zip.sh <output directory>` zips it as
+`gatekeeper-1.3.2.zip`, with the file set of the release's `gatekeeper-1.3.1.zip`. The
+workflows that built and published them (`release-plugin.yml`, `publish-server.yml`,
+`publish-registry.yml`) are gone from `main`, with the plugin and server sources.
 
 ## The app's version
 
@@ -15,14 +18,14 @@ release. The workflows that built and published them (`release-plugin.yml`,
 bumps three files from one source of truth: the root `package.json`, and the app's
 `Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`. The app bundle, About and
 the embedded service all use the Cargo version. The service checks that the
-host sends that version at startup. Its build does not read the npm server's version.
+host sends that version at startup.
 
-The plugin manifest, `packages/server`, `packages/shared`, `server.json` and the skills stay at
-1.3.1. Nothing bumps them any more.
+`packages/shared`, `server.json` and the skills stay at 1.3.1. Nothing bumps them any more.
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
-counts toward the next app release, including commits to code the app shares with the plugin
-and the server, because the app bundles it. Commits that only touch `landing/` do not.
+counts toward the next app release, including commits to the shared packages
+(`packages/sql`, `packages/ui`, `packages/shared`), because the app bundles them. Commits that
+only touch `landing/` or `legacy/` do not.
 
 ## App signing
 
@@ -117,17 +120,23 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
 The release script and the updater are being built. Until they land, leave the Release PR
 open: merging it would create a draft with nothing to attach.
 
-## What an app release does to installed plugins
+## The Beekeeper Studio plugin in app releases
 
-Both read `GET /repos/Gldywn/gatekeeper/releases/latest`. Once an app release is the latest:
+Beekeeper Studio's plugin manager installs Gatekeeper from this repository's latest release
+(`GET /repos/Gldywn/gatekeeper/releases/latest`): it takes the `manifest.json` asset, then
+`gatekeeper-<version>.zip` with the version that manifest names. So every app release also
+carries the frozen plugin 1.3.2: `legacy/beekeeper-plugin/manifest.json` and
+`gatekeeper-1.3.2.zip`, built by `scripts/plugin-zip.sh`. The Install button and the entry in
+Beekeeper's community registry then keep installing the plugin, and Beekeeper's automatic
+update, on by default for a plugin installed from its plugin manager, moves installed 1.3.1
+copies to 1.3.2.
 
-- Beekeeper Studio's plugin manager finds no `manifest.json` asset on it. Its automatic update
-  check fails, Beekeeper logs the error and keeps the installed plugin as it is. Installing
-  Gatekeeper from the plugin manager fails.
-- The plugin's version indicator reads that release's tag and shows the app's version as a
-  newer release, which the plugin manager cannot install.
+The release script does not attach them yet. Wire that step before the first app release is
+published.
 
-Nothing protects them, on purpose: everyone moves to the app.
+The frozen build never looks up the latest release, so it does not offer app versions as
+plugin updates. Until a copy installed from the `v1.3.1` release moves to 1.3.2, its version
+indicator shows the app's version as a newer release.
 
 ## Updates
 
@@ -162,7 +171,7 @@ These need a human with account access. None of them are in the repo.
       `notarytool` keychain profile, and the updater signing key. The release script reads the
       identity and profile names from the environment. It never stores them.
 - [ ] **Disable `release-plugin`, `publish-server` and `publish-registry`** in the Actions tab
-      (each workflow's menu -> Disable workflow). Their files on `main` can no longer publish,
+      (each workflow's menu -> Disable workflow). Their files are gone from `main`,
       but a manual run can still pick an older tag, such as `v1.3.1`, whose copy of the
       workflow still can.
 - [ ] **npm.** Remove trusted publishing for this repository and `NPM_TOKEN`: nothing uses
@@ -189,7 +198,7 @@ release-please only bumps on `feat:` and `fix:`. A `docs:`, `ci:` or `chore:` co
 `main` and opens nothing, which is usually what you want.
 
 To force a release anyway, end a commit message with `Release-As: x.y.z` as its **last
-paragraph**, in a pull request that changes at least one file outside `landing/`:
+paragraph**, in a pull request that changes at least one file outside `landing/` and `legacy/`:
 
 ```bash
 git commit -m "chore: release 1.4.1" -m "Release-As: 1.4.1"
@@ -210,10 +219,10 @@ The release owner completes these steps when Gatekeeper for Mac launches, not be
 then there is nothing to move to.
 
 1. Deprecate `@gldywn/gatekeeper-mcp-server` on npm with a message that points to the app.
-2. Update or remove the Gatekeeper entry in Beekeeper Studio's community registry,
+2. Keep the Gatekeeper entry in Beekeeper Studio's community registry,
    `community-plugins.json` in
    [`beekeeper-studio/beekeeper-studio-plugins`](https://github.com/beekeeper-studio/beekeeper-studio-plugins),
-   through a pull request to that repository.
+   which installs the frozen plugin. Change it only through a pull request to that repository.
 3. Point the README, `docs/INSTALL.md` and the landing to the app.
 4. Retire the landing survey (below).
 

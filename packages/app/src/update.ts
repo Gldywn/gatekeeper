@@ -1,4 +1,4 @@
-import { externalLinkIcon, xCircleIcon } from "../../plugin/src/icons";
+import { externalLinkIcon, xCircleIcon } from "../../ui/src/icons";
 import { relief } from "./appearance";
 import { confirmChange } from "./profile";
 import { delay, seal } from "./readiness";

@@ -1,5 +1,5 @@
-import { checkLoad, type Facts, planLoad, relKey } from "../../plugin/src/sql/load";
-import { analyzeOutput, outputSchema, textSchema } from "../../plugin/src/sql/output";
+import { checkLoad, type Facts, planLoad, relKey } from "../../sql/src/load";
+import { analyzeOutput, outputSchema, textSchema } from "../../sql/src/output";
 
 export type TableFacts = {
   name: string;

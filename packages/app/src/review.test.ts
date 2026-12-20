@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { registerEngines } from "../../plugin/src/sql/engine";
-import { pgEngine } from "../../plugin/src/sql/pg/engine";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse";
+import { registerEngines } from "../../sql/src/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
 import { formatted, positional } from "./results";
 import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";

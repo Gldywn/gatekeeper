@@ -7,18 +7,21 @@
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
     "test": "node --no-experimental-require-module --test test/*.test.mjs",
-    "typecheck": "pnpm --filter @gatekeeper/plugin exec tsc --noEmit -p ../../landing/tsconfig.json"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
+    "@thesvg/icons": "3.2.8",
     "@vercel/analytics": "2.0.1",
     "@vercel/blob": "2.9.0",
     "@vercel/speed-insights": "2.0.0",
     "astro": "5.18.2",
-    "botid": "1.5.14"
+    "botid": "1.5.14",
+    "tabulator-tables": "6.5.2"
   },
   "devDependencies": {
-    "@gatekeeper/shared": "workspace:*"
+    "@gatekeeper/shared": "workspace:*",
+    "typescript": "5.8.3"
   }
 }

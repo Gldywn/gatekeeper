@@ -1,5 +1,5 @@
-import logo from "../../plugin/src/assets/gatekeeper-logo.svg";
-import { checkIcon, chevronDown, chevronLeft, xIcon } from "../../plugin/src/icons";
+import logo from "../../ui/src/assets/gatekeeper-logo.svg";
+import { checkIcon, chevronDown, chevronLeft, xIcon } from "../../ui/src/icons";
 
 function pattern() {
   const cells = [];

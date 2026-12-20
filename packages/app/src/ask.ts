@@ -1,4 +1,5 @@
-import { escapeName } from "../../plugin/src/html";
+import { escapeHiddenJson } from "../../sql/src/sanitize";
+import { escapeName } from "../../ui/src/html";
 import {
   botIcon,
   checkIcon,
@@ -8,9 +9,8 @@ import {
   keyIcon,
   schemaIcon,
   xIcon,
-} from "../../plugin/src/icons";
-import { switchInput } from "../../plugin/src/render/controls";
-import { escapeHiddenJson } from "../../plugin/src/sql/sanitize";
+} from "../../ui/src/icons";
+import { switchInput } from "../../ui/src/render/controls";
 import type { Agent } from "./access";
 import { failure, relief } from "./appearance";
 import { tableGrid } from "./models";

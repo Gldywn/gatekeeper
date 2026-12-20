@@ -29,7 +29,8 @@ const stage = `:host{position:absolute;inset:0}
 @media (prefers-reduced-motion:reduce){.c,.c *{animation:none}}`;
 
 // The evaluator's answers for this read: sample values under the built-in cutoffs
-// (docs/AUTO-MODE.md). The track runs from 0 to 0.5, so a cutoff of 0.20 sits at 40 %.
+// (docs/AUTO-MODE.md in the v1.3.1 sources). The track runs from 0 to 0.5, so a cutoff of 0.20
+// sits at 40 %.
 const scores = [
   { q: "Personal data", v: 0.03, cut: 0.2 },
   { q: "Organization data", v: 0.02, cut: 0.15 },
@@ -37,8 +38,9 @@ const scores = [
   { q: "Missing context", v: 0.12, cut: 0.45 },
 ];
 const pct = (n: number) => `${n * 200}%`;
-// What the local analysis checks on your machine before anything leaves it (docs/AUTO-MODE.md,
-// "Supported SQL"): the read that runs passes all four, the held read fails the last one.
+// What the local analysis checks on your machine before anything leaves it (docs/AUTO-MODE.md in
+// the v1.3.1 sources, "Supported SQL"): the read that runs passes all four, the held read fails
+// the last one.
 const checks = [
   "A single SELECT",
   "Tables named explicitly",

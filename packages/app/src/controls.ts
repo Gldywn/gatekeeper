@@ -1,5 +1,5 @@
-import { escapeName } from "../../plugin/src/html";
-import { chevronDown, terminalIcon, xCircleIcon } from "../../plugin/src/icons";
+import { escapeName } from "../../ui/src/html";
+import { chevronDown, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import type { Directory, Profile } from "./profile";
 
 export type Route = {

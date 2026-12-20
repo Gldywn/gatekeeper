@@ -12,8 +12,8 @@
 
 <p align="center">
   <a href="https://github.com/Gldywn/gatekeeper#getting-started"><strong>Get started</strong></a> &nbsp;·&nbsp;
-  <a href="docs/AUTO-MODE.md">Auto mode</a> &nbsp;·&nbsp;
-  <a href="SECURITY.md">Security</a>
+  <a href="https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/AUTO-MODE.md">Auto mode</a> &nbsp;·&nbsp;
+  <a href="https://github.com/Gldywn/gatekeeper/blob/v1.3.1/SECURITY.md">Security</a>
 </p>
 
 Ask your agent how many invoices are overdue. With **Auto mode** on, it can get the count without waiting for you. If it asks for the customers’ email addresses too, Gatekeeper holds the query for your review.
@@ -30,7 +30,7 @@ Auto mode currently supports a subset of PostgreSQL `SELECT` queries. Gatekeeper
 
 <img src="docs/assets/readme-auto-mode.gif" alt="A read passes the local checks and the evaluator, then returns seven rows. A request for email addresses stops at the local checks." width="100%">
 
-Reads that pass both checks run automatically, and the **Audit Trail** records each decision along with the evaluator’s answers. You can [set up Auto mode](docs/AUTO-MODE.md) with TypeSafe or a compatible server.
+Reads that pass both checks run automatically, and the **Audit Trail** records each decision along with the evaluator’s answers. You can [set up Auto mode](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/AUTO-MODE.md) with TypeSafe or a compatible server.
 
 ## What needs your approval
 
@@ -40,7 +40,7 @@ You review every query by default, or just the ones Auto mode leaves for you. Ga
 
 Here, the query would return email addresses and contract values. You can approve it, reject it or ask the agent to return just a count.
 
-**Writes always need your approval.** On Beekeeper Studio 6.2 and later, first clear **Read-Only** for Gatekeeper in **Tools > Manage Plugins**. To void two duplicate invoices, you enable **Write** mode and then approve that specific `UPDATE`. Even a `SELECT` can call a function that changes data, so [limit the database role’s permissions](SECURITY.md#read-mode-is-not-a-zero-side-effect-guarantee).
+**Writes always need your approval.** On Beekeeper Studio 6.2 and later, first clear **Read-Only** for Gatekeeper in **Tools > Manage Plugins**. To void two duplicate invoices, you enable **Write** mode and then approve that specific `UPDATE`. Even a `SELECT` can call a function that changes data, so [limit the database role’s permissions](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/SECURITY.md#read-mode-is-not-a-zero-side-effect-guarantee).
 
 ## Getting started
 
@@ -64,9 +64,9 @@ Version 1.3.0 is the final feature release for the plugin and its MCP server. La
 | Task | Reference |
 | --- | --- |
 | Install, pair or troubleshoot | [Install](docs/INSTALL.md) · [`install-gatekeeper`](skills/install-gatekeeper/SKILL.md) |
-| Propose SQL and collect results | [`gatekeeper`](skills/gatekeeper/SKILL.md) · [MCP tools](docs/MCP-TOOLS.md) |
-| Trace a query through the system | [Architecture](docs/ARCHITECTURE.md) · [Host contract](docs/HOST-CONTRACT.md) |
-| Configure the server and evaluator | [Configuration](docs/CONFIGURATION.md) · [Auto mode](docs/AUTO-MODE.md) |
-| Check permissions and data handling | [Security](SECURITY.md) |
-| Develop and test | [AGENTS.md](AGENTS.md) · [Development](docs/DEVELOPMENT.md) · [Executor](docs/EXECUTOR.md) |
-| Publish a release | [Releasing](docs/RELEASING.md) |
+| Propose SQL and collect results | [`gatekeeper`](skills/gatekeeper/SKILL.md) · [MCP tools](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/MCP-TOOLS.md) |
+| Trace a query through the system | [Architecture](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/ARCHITECTURE.md) · [Host contract](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/HOST-CONTRACT.md) |
+| Configure the server and evaluator | [Configuration](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/CONFIGURATION.md) · [Auto mode](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/AUTO-MODE.md) |
+| Check permissions and data handling | [Security](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/SECURITY.md) |
+| Develop and test | [AGENTS.md](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/AGENTS.md) · [Development](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/DEVELOPMENT.md) · [Executor](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/EXECUTOR.md) |
+| Publish a release | [Releasing](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/RELEASING.md) |

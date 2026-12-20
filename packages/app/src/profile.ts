@@ -1,5 +1,5 @@
-import logo from "../../plugin/src/assets/gatekeeper-logo.svg";
-import { escapeHtml, escapeName } from "../../plugin/src/html";
+import logo from "../../ui/src/assets/gatekeeper-logo.svg";
+import { escapeHtml, escapeName } from "../../ui/src/html";
 import {
   alertTriangleIcon,
   checkIcon,
@@ -8,8 +8,8 @@ import {
   keyIcon,
   trashIcon,
   xCircleIcon,
-} from "../../plugin/src/icons";
-import { switchInput } from "../../plugin/src/render/controls";
+} from "../../ui/src/icons";
+import { switchInput } from "../../ui/src/render/controls";
 import { brand, type Color, palette, selector } from "./appearance";
 import { commandRows, layout, opening, type Reply, startEditor } from "./controls";
 import { revealTogether } from "./readiness";

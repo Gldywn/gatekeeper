@@ -1,12 +1,12 @@
-import { dayKey } from "../../plugin/src/html";
+import { dayKey } from "../../ui/src/html";
 import {
   activityDayBodyHtml,
   activityDaysHtml,
   activityTailError,
   activityTailMore,
-} from "../../plugin/src/render/activity";
-import { emptyListHtml } from "../../plugin/src/render/inbox";
-import type { ActivityEntry } from "../../plugin/src/types";
+} from "../../ui/src/render/activity";
+import { emptyListHtml } from "../../ui/src/render/inbox";
+import type { ActivityEntry } from "../../ui/src/types";
 import type { Profile } from "./profile";
 import { vignette } from "./queue";
 

@@ -6,20 +6,13 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "eval:auto": "pnpm --filter @gldywn/gatekeeper-mcp-server exec tsx evals/auto.ts",
     "typecheck": "pnpm -r --if-present typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
     "ci": "pnpm typecheck && pnpm build && pnpm test",
-    "dev": "pnpm run db:up && pnpm --parallel --filter @gatekeeper/plugin --filter @gldywn/gatekeeper-mcp-server run dev",
-    "dev:server": "node scripts/dev-server.mjs",
     "native-pass": "node scripts/native-pass.mjs",
     "db:up": "docker compose -f test-db/compose.yaml up -d --wait",
-    "db:down": "docker compose -f test-db/compose.yaml down",
-    "dev:link": "node scripts/dev.mjs link",
-    "dev:unlink": "node scripts/dev.mjs unlink",
-    "dev:status": "node scripts/dev.mjs status",
-    "dev:reset": "node scripts/dev.mjs reset"
+    "db:down": "docker compose -f test-db/compose.yaml down"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.4",

@@ -1,4 +1,4 @@
-import { escapeHtml, formatCount } from "../../plugin/src/html";
+import { escapeHtml, formatCount } from "../../ui/src/html";
 import {
   checkIcon,
   chevronLeft,
@@ -6,7 +6,7 @@ import {
   copyIcon,
   xCircleIcon,
   xIcon,
-} from "../../plugin/src/icons";
+} from "../../ui/src/icons";
 import type { Result } from "./results";
 
 export function rowTarget<T>(order: T[], current: T, step: number, size: number) {

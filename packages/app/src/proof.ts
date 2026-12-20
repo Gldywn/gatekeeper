@@ -1,8 +1,8 @@
-import { checkIcon } from "../../plugin/src/icons";
-import { mountResultGrid } from "../../plugin/src/render/grid";
-import { capResult } from "../../plugin/src/result";
-import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
-import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
+import { loadPgParser, readPg } from "../../sql/src/pg/parse";
+import { wasmBytes } from "../../sql/src/pg/wasm";
+import { checkIcon } from "../../ui/src/icons";
+import { mountResultGrid } from "../../ui/src/render/grid";
+import { capResult } from "../../ui/src/result";
 import { revealTogether } from "./readiness";
 
 // The title bar can add one point to the content height, as in capture02.

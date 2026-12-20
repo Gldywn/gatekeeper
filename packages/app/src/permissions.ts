@@ -1,11 +1,3 @@
-import { escapeName } from "../../plugin/src/html";
-import {
-  agentBadge,
-  chevronDown,
-  chevronRight,
-  historyIcon,
-  keyIcon,
-} from "../../plugin/src/icons";
 import {
   type Change,
   type Column,
@@ -16,7 +8,9 @@ import {
   type Recommendation,
   type Rules,
   type Target,
-} from "../../server/app-only/marks";
+} from "../../service/src/marks";
+import { escapeName } from "../../ui/src/html";
+import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
 import { failure, heading } from "./appearance";
 import { askButton, askRow, askWindow, proposalHint } from "./ask";
 import { glyph, rowIcons, tableGrid, tabs } from "./models";

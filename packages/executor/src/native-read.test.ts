@@ -171,8 +171,8 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     });
   });
   it("resolves routine candidates on the execution backend before handing off any SQL", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
-    const { postgresRoutines } = await import("../../server/app-only/postgres-input.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresRoutines } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const auto = (sql: string) => {
       const routineCheck = postgresRoutines(sql);

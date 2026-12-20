@@ -1,0 +1,716 @@
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { connectionScopeKey } from "../connection.js";
+import { handOffAlerts, remindAlerts } from "./alerts.js";
+import { listActivity, readAudit } from "./audit.js";
+import { createContext, migrate } from "./db.js";
+import {
+  cancel,
+  claimNext,
+  get,
+  getForSession,
+  markExecuting,
+  resolve,
+  submit,
+  sweep,
+  withdrawExecution,
+} from "./requests.js";
+import { getSession, heartbeatSession, setSessionLabel, upsertSession } from "./sessions.js";
+import { StoreError, type StoreOptions } from "./types.js";
+
+// The queue's state machine (lease, single attempt, execution_unknown, idempotency, sweep),
+// driven through the store's own functions. These cases come from the npm server's store
+// suite, where they ran through its facade.
+function queue(options: StoreOptions) {
+  const ctx = createContext(options);
+  migrate(ctx.db);
+  return {
+    ctx,
+    submit: (input: Parameters<typeof submit>[1]) => submit(ctx, input).request,
+    get: (id: string) => get(ctx, id),
+    getForSession: (id: string, sessionId: string) => getForSession(ctx, id, sessionId),
+    cancel: (id: string, sessionId: string) => cancel(ctx, id, sessionId),
+    claimNext: (hostId: string, leaseMs: number, connection: string | null = null) =>
+      claimNext(ctx, hostId, leaseMs, connection),
+    markExecuting: (
+      ...args: Parameters<typeof markExecuting> extends [unknown, ...infer R] ? R : never
+    ) => markExecuting(ctx, ...args),
+    withdrawExecution: (id: string, leaseId: string) => withdrawExecution(ctx, id, leaseId),
+    resolve: (...args: Parameters<typeof resolve> extends [unknown, ...infer R] ? R : never) =>
+      resolve(ctx, ...args),
+    sweep: () => sweep(ctx),
+    readAudit: (requestId?: string) => readAudit(ctx, requestId),
+    listActivity: (connection: string | null) => listActivity(ctx, connection, 200),
+    upsertSession: (input: Parameters<typeof upsertSession>[1]) => upsertSession(ctx, input),
+    setSessionLabel: (sessionId: string, label: string) => setSessionLabel(ctx, sessionId, label),
+    getSession: (sessionId: string) => getSession(ctx, sessionId),
+    // The app stamps the connection on the row itself once it routes a proposal.
+    scope: (id: string, connection: string) =>
+      ctx.db.prepare("UPDATE requests SET connection = ? WHERE id = ?").run(connection, id),
+    close: () => ctx.db.close(),
+  };
+}
+
+const scopeOf = (name: string) =>
+  connectionScopeKey({ connectionName: name, databaseType: "postgresql", databaseName: name });
+
+function makeStore(overrides: StoreOptions = {}) {
+  const clock = { t: 1000 };
+  const store = queue({
+    now: () => clock.t,
+    proposalTtlMs: 10_000,
+    maxPendingPerSession: 3,
+    ...overrides,
+  });
+  return { store, clock };
+}
+
+const LEASE = 1_000;
+
+describe("submit", () => {
+  it("enqueues a pending request", () => {
+    const { store } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1", intent: "check" });
+    expect(req.state).toBe("pending");
+    expect(req.sql).toBe("SELECT 1");
+    expect(req.intent).toBe("check");
+    expect(store.get(req.id)?.state).toBe("pending");
+  });
+
+  it("returns the same request for a repeated idempotency key with the same SQL", () => {
+    const { store } = makeStore();
+    const a = store.submit({ sessionId: "s1", sql: "SELECT 1", idempotencyKey: "k1" });
+    const b = store.submit({ sessionId: "s1", sql: "SELECT 1", idempotencyKey: "k1" });
+    expect(b.id).toBe(a.id);
+    expect(b.sql).toBe("SELECT 1");
+  });
+
+  it("rejects a repeated idempotency key carrying different SQL", () => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT 1", idempotencyKey: "k1" });
+    expect(() =>
+      store.submit({ sessionId: "s1", sql: "SELECT 2", idempotencyKey: "k1" }),
+    ).toThrowError(StoreError);
+  });
+
+  it("enforces per-session backpressure", () => {
+    const { store } = makeStore({ maxPendingPerSession: 2 });
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    expect(() => store.submit({ sessionId: "s1", sql: "SELECT 3" })).toThrowError(StoreError);
+    // a different session is unaffected
+    expect(store.submit({ sessionId: "s2", sql: "SELECT 9" }).state).toBe("pending");
+  });
+
+  it("frees a place when both the lease and the proposal have lapsed", () => {
+    const { store, clock } = makeStore({ maxPendingPerSession: 1 });
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin", LEASE);
+    clock.t = first.expiresAt + 1;
+    expect(store.submit({ sessionId: "s1", sql: "SELECT 2" }).state).toBe("pending");
+    expect(store.get(first.id)?.state).toBe("expired");
+  });
+});
+
+describe("claim + resolve", () => {
+  it("claims the oldest pending under a lease without removing it", () => {
+    const { store, clock } = makeStore();
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    clock.t += 5;
+    store.submit({ sessionId: "s1", sql: "SELECT 2" });
+
+    const claimed = store.claimNext("plugin-a", LEASE);
+    expect(claimed?.id).toBe(first.id);
+    expect(claimed?.state).toBe("leased");
+    expect(claimed?.leaseId).toBeTruthy();
+    // non-destructive: still present, now leased
+    expect(store.get(first.id)?.state).toBe("leased");
+  });
+
+  it("returns null when nothing is pending", () => {
+    const { store } = makeStore();
+    expect(store.claimNext("plugin-a", LEASE)).toBeNull();
+  });
+
+  it("resolves approved with the held lease", () => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("plugin-a", LEASE)!;
+    const done = store.resolve(claimed.id, claimed.leaseId!, {
+      status: "approved",
+      rows: [{ ok: 1 }],
+      fields: [{ name: "ok" }],
+    });
+    expect(done.state).toBe("approved");
+    expect(done.result).toEqual({
+      rows: [{ ok: 1 }],
+      fields: [{ name: "ok" }],
+      truncated: false,
+      rowCount: 1,
+    });
+  });
+
+  it("rejects a stale lease and cannot double-resolve", () => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("plugin-a", LEASE)!;
+    store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
+    expect(() =>
+      store.resolve(claimed.id, claimed.leaseId!, {
+        status: "approved",
+        rows: [],
+        fields: [],
+      }),
+    ).toThrowError(/LEASE_CONFLICT|does not hold/);
+  });
+});
+
+describe("lease recovery", () => {
+  it("re-offers a proposal whose lease expired before a decision", () => {
+    const { store, clock } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin-a", LEASE);
+    clock.t += LEASE + 1;
+    const reclaimed = store.claimNext("plugin-b", LEASE);
+    expect(reclaimed?.id).toBe(req.id);
+    expect(reclaimed?.pluginId).toBe("plugin-b");
+  });
+
+  it("never offers a stale card, even when the claim itself releases its lease", () => {
+    const { store, clock } = makeStore();
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    store.claimNext("plugin-a", LEASE);
+    const second = store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    clock.t = second.expiresAt + 1;
+    expect(store.claimNext("plugin-b", LEASE)).toBeNull();
+    expect(store.get(first.id)?.state).toBe("expired");
+    expect(store.get(second.id)?.state).toBe("expired");
+  });
+
+  it("fails an execution whose lease expired as execution_unknown", () => {
+    const { store, clock } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("plugin-a", LEASE)!;
+    store.markExecuting(claimed.id, claimed.leaseId!);
+    clock.t += LEASE + 1;
+    store.sweep();
+    const after = store.get(req.id);
+    expect(after?.state).toBe("failed");
+    expect(after?.result).toEqual({ error: "execution_unknown" });
+    // it must NOT be re-offered
+    expect(store.claimNext("plugin-b", LEASE)).toBeNull();
+  });
+
+  it("rejects lease operations once the lease has expired, before any sweep", () => {
+    const { store, clock } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("plugin-a", LEASE)!;
+    clock.t += LEASE + 1;
+    // no sweep has run yet; the expired lease must still be refused
+    expect(() => store.markExecuting(claimed.id, claimed.leaseId!)).toThrowError(/expired/);
+  });
+});
+
+describe("cancel + expiry + ownership", () => {
+  it("cancels a pending request but not a terminal one", () => {
+    const { store } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    expect(store.cancel(req.id, "s1").state).toBe("cancelled");
+    expect(() => store.cancel(req.id, "s1")).toThrowError(/INVALID_STATE/);
+  });
+
+  it("expires a pending proposal past its TTL", () => {
+    const { store, clock } = makeStore({ proposalTtlMs: 500 });
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    clock.t += 501;
+    store.sweep();
+    expect(store.get(req.id)?.state).toBe("expired");
+  });
+
+  it("guards ownership on lookup", () => {
+    const { store } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    expect(() => store.getForSession(req.id, "s2")).toThrowError(/NOT_OWNER/);
+    expect(() => store.getForSession("req_missing", "s1")).toThrowError(/NOT_FOUND/);
+  });
+});
+
+describe("audit trail", () => {
+  it("records the full lifecycle of an approved request", () => {
+    const { store } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("plugin-a", LEASE)!;
+    store.markExecuting(claimed.id, claimed.leaseId!);
+    store.resolve(claimed.id, claimed.leaseId!, {
+      status: "approved",
+      rows: [{}, {}],
+      fields: [],
+    });
+    const trail = store.readAudit(req.id);
+    expect(trail.map((e) => e.event)).toEqual(["submitted", "claimed", "executing", "approved"]);
+    expect(trail.find((e) => e.event === "approved")?.detail).toBe("2 rows");
+    expect(trail.find((e) => e.event === "submitted")?.sqlDigest).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it("records execution_unknown when an executing lease is swept", () => {
+    const { store, clock } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("p", LEASE)!;
+    store.markExecuting(claimed.id, claimed.leaseId!);
+    clock.t += LEASE + 1;
+    store.sweep();
+    expect(store.readAudit(req.id).map((e) => e.event)).toContain("execution_unknown");
+  });
+
+  it("keeps the load check's flag of an execution whose outcome was never recorded", () => {
+    const { store, clock } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("p", LEASE)!;
+    store.markExecuting(claimed.id, claimed.leaseId!, undefined, undefined, true);
+    clock.t += LEASE + 1;
+    store.sweep();
+    const entry = store.listActivity(null).find((e) => e.id === req.id);
+    expect(entry).toMatchObject({ state: "failed", heavy: true });
+  });
+
+  it("never stores the raw SQL", () => {
+    const { store } = makeStore();
+    const req = store.submit({ sessionId: "s1", sql: "SELECT secret FROM users" });
+    for (const entry of store.readAudit(req.id)) {
+      expect(JSON.stringify(entry)).not.toContain("secret");
+    }
+  });
+});
+
+describe("result retention", () => {
+  it("strips approved result rows after the retention window", () => {
+    const { store, clock } = makeStore({ resultTtlMs: 1_000 });
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("p", LEASE)!;
+    store.resolve(claimed.id, claimed.leaseId!, {
+      status: "approved",
+      rows: [{ ok: 1 }],
+      fields: [{ name: "ok" }],
+    });
+    // within the window the rows are intact
+    store.sweep();
+    const before = store.get(claimed.id)!;
+    expect((before.result as { rows?: unknown[] }).rows).toEqual([{ ok: 1 }]);
+
+    clock.t += 1_001;
+    store.sweep();
+    const after = store.get(claimed.id)!;
+    expect(after.state).toBe("approved");
+    expect((after.result as { purged?: boolean; rows?: unknown[] }).purged).toBe(true);
+    expect((after.result as { rows?: unknown[] }).rows).toBeUndefined();
+    expect(store.readAudit(claimed.id).map((e) => e.event)).toContain("result_purged");
+  });
+
+  it("does not re-purge or touch rejected results", () => {
+    const { store, clock } = makeStore({ resultTtlMs: 1_000 });
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("p", LEASE)!;
+    store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
+    clock.t += 5_000;
+    store.sweep();
+    store.sweep();
+    // a rejected outcome carries no rows to strip and logs no purge
+    expect(store.readAudit(claimed.id).filter((e) => e.event === "result_purged")).toHaveLength(0);
+  });
+
+  it("purges a result SQLite cannot parse without failing the sweep or the queue", () => {
+    const { store, clock } = makeStore({ resultTtlMs: 1_000 });
+    let deep: unknown = 0;
+    for (let i = 0; i < 1_001; i++) deep = [deep];
+    store.submit({ sessionId: "s1", sql: "SELECT deep" });
+    const bad = store.claimNext("p", LEASE)!;
+    store.resolve(bad.id, bad.leaseId!, { status: "approved", rows: [{ v: deep }], fields: [] });
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const good = store.claimNext("p", LEASE)!;
+    store.resolve(good.id, good.leaseId!, {
+      status: "approved",
+      rows: [{ ok: 1 }],
+      fields: [],
+      rowCount: 50,
+      affectedRows: 0,
+    });
+
+    clock.t += 1_001;
+    store.sweep();
+    store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    expect(store.claimNext("p", LEASE)).not.toBeNull();
+
+    expect(store.get(bad.id)?.result).toEqual({ purged: true });
+    expect(store.get(good.id)?.result).toEqual({ purged: true, rowCount: 50, affectedRows: 0 });
+    for (const id of [bad.id, good.id]) {
+      expect(store.readAudit(id).filter((e) => e.event === "result_purged")).toHaveLength(1);
+    }
+  });
+
+  it("retains approval attribution when result rows expire", () => {
+    const { store, clock } = makeStore({ resultTtlMs: 100 });
+    const request = store.submit({ sessionId: "s1", sql: "SELECT quantity FROM public.products" });
+    const lease = store.claimNext("plugin", LEASE)!;
+    const approval = {
+      source: "automatic" as const,
+      evaluation: {
+        provider: "typesafe" as const,
+        model: "jev-1.13.0" as const,
+        policy: "auto-beta-1" as const,
+        sqlDigest: "a".repeat(64),
+        evaluatedAt: clock.t,
+        eligible: true,
+        reasons: [],
+        probabilities: { read_only: 1 },
+      },
+    };
+    store.markExecuting(request.id, lease.leaseId!, approval);
+    store.resolve(request.id, lease.leaseId!, {
+      status: "approved",
+      rows: [{ quantity: 4 }],
+      fields: [],
+    });
+    clock.t += 200;
+    store.sweep();
+    expect(store.get(request.id)?.result).toEqual({ purged: true, rowCount: 1 });
+    expect(store.listActivity(null)[0].approval).toEqual(approval);
+  });
+
+  it("retains a local hold with human approval after result-row purging", () => {
+    const { store, clock } = makeStore({ resultTtlMs: 100 });
+    const request = store.submit({ sessionId: "s1", sql: "SELECT 1", policy: { class: "read" } });
+    const lease = store.claimNext("plugin", LEASE)!;
+    const autoHold = { sent: false, reason: "Metadata unavailable" };
+    store.markExecuting(request.id, lease.leaseId!);
+    const resolved = store.resolve(
+      request.id,
+      lease.leaseId!,
+      { status: "approved", rows: [{ value: 1 }], fields: [] },
+      autoHold,
+    );
+    expect(resolved.policy).toEqual({ class: "read", approval: { source: "human" }, autoHold });
+    clock.t += 200;
+    store.sweep();
+    expect(store.get(request.id)?.result).toEqual({ purged: true, rowCount: 1 });
+    expect(store.listActivity(null)[0]).toMatchObject({ approval: { source: "human" }, autoHold });
+  });
+});
+
+describe("retention", () => {
+  it("retains decisions and their sessions, pruning only technical events and orphan sessions", () => {
+    const { store, clock } = makeStore({ retentionMs: 1_000 });
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("p", LEASE)!;
+    store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
+    store.upsertSession({ sessionId: "s1", harness: "codex" });
+    store.setSessionLabel("s1", "Historical review");
+    store.upsertSession({ sessionId: "orphan", harness: "codex" });
+    clock.t += 1_001;
+    store.sweep();
+    expect(store.get(req.id)?.state).toBe("rejected");
+    expect(store.readAudit(req.id)).toHaveLength(0);
+    expect(store.getSession("s1")?.sessionLabel).toBe("Historical review");
+    expect(store.getSession("orphan")).toBeNull();
+    clock.t += 365 * 24 * 60 * 60_000;
+    store.sweep();
+    expect(store.listActivity(null)[0]).toMatchObject({
+      id: req.id,
+      state: "rejected",
+      reason: "no",
+      sql: "SELECT 1",
+      harness: "codex",
+      sessionLabel: "Historical review",
+    });
+  });
+
+  it("keeps terminal rows within the window", () => {
+    const { store } = makeStore({ retentionMs: 60_000 });
+    const req = store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const claimed = store.claimNext("p", LEASE)!;
+    store.resolve(claimed.id, claimed.leaseId!, { status: "rejected", reason: "no" });
+    store.sweep();
+    expect(store.get(req.id)?.state).toBe("rejected");
+  });
+});
+
+describe("listActivity", () => {
+  it("returns terminal requests newest-first, connection-scoped, with no row data", () => {
+    const { store, clock } = makeStore();
+    const prod = scopeOf("prod");
+    store.upsertSession({ sessionId: "s1", harness: "claude-code", project: "gatekeeper" });
+
+    // Approved: rows carry secrets that must never reach the activity feed.
+    const approved = store.submit({
+      sessionId: "s1",
+      sql: "SELECT email FROM users",
+      intent: "peek",
+    });
+    store.scope(approved.id, prod);
+    const ca = store.claimNext("p", LEASE, prod)!;
+    store.resolve(ca.id, ca.leaseId!, {
+      status: "approved",
+      rows: [{ email: "alice@example.com" }, { email: "bob@example.com" }],
+      fields: [{ name: "email" }],
+    });
+
+    // Rejected with a human reason.
+    clock.t += 10;
+    const rejected = store.submit({ sessionId: "s1", sql: "DELETE FROM users", intent: "cleanup" });
+    store.scope(rejected.id, prod);
+    const cr = store.claimNext("p", LEASE, prod)!;
+    store.resolve(cr.id, cr.leaseId!, { status: "rejected", reason: "not read-only" });
+
+    // Failed with an engine error.
+    clock.t += 10;
+    const failed = store.submit({ sessionId: "s1", sql: "SELECT * FROM missing" });
+    store.scope(failed.id, prod);
+    const cf = store.claimNext("p", LEASE, prod)!;
+    store.resolve(cf.id, cf.leaseId!, { status: "failed", error: "relation does not exist" });
+
+    // A still-pending request is not terminal and must not appear.
+    store.scope(store.submit({ sessionId: "s1", sql: "SELECT 1" }).id, prod);
+
+    // A terminal request on another connection must not appear.
+    const other = scopeOf("other");
+    const elsewhere = store.submit({ sessionId: "s1", sql: "SELECT 9" });
+    store.scope(elsewhere.id, other);
+    const ce = store.claimNext("p", LEASE, other)!;
+    store.resolve(ce.id, ce.leaseId!, { status: "rejected", reason: "no" });
+
+    const activity = store.listActivity(prod);
+    // Newest-first; the pending and the other-connection entries are excluded.
+    expect(activity.map((e) => e.id)).toEqual([failed.id, rejected.id, approved.id]);
+    expect(activity.map((e) => e.id)).not.toContain(elsewhere.id);
+
+    // No result-row content anywhere in the payload.
+    const serialized = JSON.stringify(activity);
+    expect(serialized).not.toContain("alice@example.com");
+    expect(serialized).not.toContain("bob@example.com");
+
+    const a = activity.find((e) => e.id === approved.id)!;
+    // The approved entry contributes only a scalar count and its metadata.
+    expect(a.state).toBe("approved");
+    expect(a.rowCount).toBe(2);
+    expect(a.reason).toBeNull();
+    expect(a).not.toHaveProperty("rows");
+    expect(a).not.toHaveProperty("result");
+    expect(a.sql).toBe("SELECT email FROM users");
+    expect(a.intent).toBe("peek");
+    // Session identity is joined from the sessions table.
+    expect(a.harness).toBe("claude-code");
+    expect(a.project).toBe("gatekeeper");
+
+    const r = activity.find((e) => e.id === rejected.id)!;
+    expect(r.reason).toBe("not read-only");
+    expect(r.rowCount).toBeNull();
+
+    const f = activity.find((e) => e.id === failed.id)!;
+    expect(f.error).toBe("relation does not exist");
+  });
+
+  it("carries no row content once an approved result is purged", () => {
+    const { store, clock } = makeStore({ resultTtlMs: 1_000 });
+    const prod = scopeOf("prod");
+    store.scope(store.submit({ sessionId: "s1", sql: "SELECT ssn FROM people" }).id, prod);
+    const c = store.claimNext("p", LEASE, prod)!;
+    store.resolve(c.id, c.leaseId!, {
+      status: "approved",
+      rows: [{ ssn: "123-45-6789" }],
+      fields: [{ name: "ssn" }],
+    });
+    clock.t += 1_001;
+    store.sweep(); // strips the rows, leaving an approved-but-purged terminal
+    const entry = store.listActivity(prod)[0];
+    expect(entry.state).toBe("approved");
+    expect(entry.rowCount).toBe(1);
+    expect(JSON.stringify(entry)).not.toContain("123-45-6789");
+  });
+});
+
+describe("sensitivity record", () => {
+  const sql = { pii: true, value: false, client: false };
+  const schema = { pii: false, value: true, client: true };
+
+  it("keeps the record frozen at execution when the result brings a later one", () => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT email FROM users" });
+    const c = store.claimNext("p", LEASE)!;
+    store.markExecuting(c.id, c.leaseId!, undefined, sql);
+    store.resolve(
+      c.id,
+      c.leaseId!,
+      { status: "approved", rows: [], fields: [] },
+      undefined,
+      schema,
+    );
+    expect(store.listActivity(null)[0].sensitivity).toEqual(sql);
+  });
+
+  it("records a rejection's flags", () => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT email FROM users" });
+    const c = store.claimNext("p", LEASE)!;
+    store.resolve(c.id, c.leaseId!, { status: "rejected", reason: "no" }, undefined, schema);
+    expect(store.listActivity(null)[0].sensitivity).toEqual(schema);
+  });
+
+  it.each([
+    ["the rejection's", schema],
+    ["no", undefined],
+  ])("keeps %s record when a withdrawn approval ends in a rejection", (_label, record) => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT email FROM users" });
+    const c = store.claimNext("p", LEASE)!;
+    store.markExecuting(c.id, c.leaseId!, undefined, sql);
+    store.withdrawExecution(c.id, c.leaseId!);
+    store.resolve(c.id, c.leaseId!, { status: "rejected", reason: "no" }, undefined, record);
+    expect(store.listActivity(null)[0].sensitivity).toEqual(record);
+  });
+
+  it("drops a withdrawn attempt's record when the next attempt carries none", () => {
+    const { store } = makeStore();
+    store.submit({ sessionId: "s1", sql: "SELECT email FROM users" });
+    const c = store.claimNext("p", LEASE)!;
+    store.markExecuting(c.id, c.leaseId!, undefined, sql);
+    store.withdrawExecution(c.id, c.leaseId!);
+    store.markExecuting(c.id, c.leaseId!);
+    store.resolve(c.id, c.leaseId!, { status: "approved", rows: [], fields: [] });
+    expect(store.listActivity(null)[0].sensitivity).toBeUndefined();
+  });
+});
+
+describe("desktop alerts", () => {
+  const CD = 10_000;
+
+  // A fresh alert claims the alert window as the app's hand-off does; a reminder keeps its own.
+  it("never lets a reminder swallow the alert of a request arriving right after it", () => {
+    const { store, clock } = makeStore({ proposalTtlMs: 60_000 });
+    const handOff = (sql: string) => {
+      const { id } = store.submit({ sessionId: "s1", sql });
+      store.ctx.db.prepare("UPDATE requests SET alert_stage = 0 WHERE id = ?").run(id);
+      return handOffAlerts(store.ctx, [id], CD) !== null;
+    };
+    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    clock.t += 30_000;
+    expect(remindAlerts(store.ctx, CD)).toBe(true);
+    clock.t += 3_000;
+    expect(handOff("SELECT fresh")).toBe(true);
+    // Next to a sound that just rang, a reminder stays quiet, then comes once the window passed.
+    store.submit({ sessionId: "s1", sql: "SELECT 2" });
+    clock.t += 30_000;
+    expect(handOff("SELECT fresher")).toBe(true);
+    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    clock.t += CD - 1;
+    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    clock.t += 1;
+    expect(remindAlerts(store.ctx, CD)).toBe(true);
+    clock.t += CD;
+    expect(remindAlerts(store.ctx, CD)).toBe(false);
+  });
+});
+
+describe("migration", () => {
+  it("fails at startup when a column cannot be added, instead of running without it", () => {
+    const ctx = createContext();
+    try {
+      ctx.db.exec("CREATE VIEW alerts AS SELECT 1 AS id, 0 AS last_alert_at");
+      expect(() => migrate(ctx.db)).toThrow(/view/i);
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
+
+describe("multi-process (two connections, one file)", () => {
+  function tmpDbPath(): string {
+    return join(tmpdir(), `gk-mp-${Math.random().toString(36).slice(2)}.db`);
+  }
+  function cleanup(path: string): void {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      rmSync(`${path}${suffix}`, { force: true });
+    }
+  }
+
+  it("holds the write lock while reading counts for the periodic purge", () => {
+    const path = tmpDbPath();
+    const owner = createContext({ path, now: () => 2000, resultTtlMs: 100 });
+    const other = createContext({ path });
+    try {
+      migrate(owner.db);
+      upsertSession(owner, { sessionId: "s1" });
+      owner.db.exec(`INSERT INTO requests
+        (id, created_at, session_id, sql, state, decided_at, result_json, expires_at)
+        VALUES ('r', 1, 's1', 'SELECT 1', 'approved', 2, '{"rows":[{}]}', 3)`);
+      other.db.pragma("busy_timeout = 0");
+      let blocked = false;
+      owner.db.function("json_valid", (_text: unknown) => {
+        try {
+          heartbeatSession(other, "s1");
+        } catch (err) {
+          if ((err as { code: string }).code !== "SQLITE_BUSY") throw err;
+          blocked = true;
+        }
+        return 1;
+      });
+      sweep(owner);
+      expect(blocked).toBe(true);
+      expect(get(other, "r")?.result).toEqual({ purged: true, rowCount: 1 });
+    } finally {
+      other.db.close();
+      owner.db.close();
+      cleanup(path);
+    }
+  });
+
+  it("never lets two connections claim the same proposal", () => {
+    const path = tmpDbPath();
+    const now = () => 1000;
+    const a = queue({ path, now });
+    const b = queue({ path, now });
+    try {
+      a.submit({ sessionId: "s1", sql: "SELECT 1" });
+      const first = a.claimNext("plugin-a", 1000);
+      const second = b.claimNext("plugin-b", 1000);
+      expect(first).not.toBeNull();
+      expect(second).toBeNull();
+    } finally {
+      a.close();
+      b.close();
+      cleanup(path);
+    }
+  });
+
+  it("refuses a stale lease holder after the proposal is re-offered to another connection", () => {
+    const path = tmpDbPath();
+    const clock = { t: 1000 };
+    const now = () => clock.t;
+    const a = queue({ path, now });
+    const b = queue({ path, now });
+    try {
+      const req = a.submit({ sessionId: "s1", sql: "SELECT 1" });
+      const held = a.claimNext("plugin-a", 1000)!;
+      clock.t += 1001; // a's lease expires
+      b.sweep(); // b re-offers it
+      const reclaimed = b.claimNext("plugin-b", 1000)!;
+      expect(reclaimed.id).toBe(req.id);
+      // a is now a stale writer; its lease must be refused
+      expect(() =>
+        a.resolve(held.id, held.leaseId!, { status: "approved", rows: [], fields: [] }),
+      ).toThrowError(/LEASE_CONFLICT|does not hold/);
+      // b, the current owner, resolves fine
+      expect(
+        b.resolve(reclaimed.id, reclaimed.leaseId!, {
+          status: "approved",
+          rows: [],
+          fields: [],
+        }).state,
+      ).toBe("approved");
+    } finally {
+      a.close();
+      b.close();
+      cleanup(path);
+    }
+  });
+});

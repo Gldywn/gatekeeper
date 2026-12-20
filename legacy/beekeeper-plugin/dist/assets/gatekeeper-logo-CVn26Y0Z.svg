@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1500 1500" style="display:block">
+  <title>Gatekeeper</title>
+  <defs>
+    <pattern id="honeycomb" patternUnits="userSpaceOnUse" width="67.55" height="117" x="750" y="750">
+      <path fill="none" stroke="#d8a83e" stroke-width="4" stroke-linecap="round"
+        d="M0 39 33.775 19.5 67.55 39 M0 78 33.775 97.5 67.55 78
+           M33.775 0V19.5 M33.775 97.5V117 M0 39V78 M67.55 39V78"/>
+    </pattern>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="957.98" y1="621.564" x2="537.347" y2="892.94">
+      <stop offset="0" stop-color="#cf7621"/>
+      <stop offset="1" stop-color="#eda935"/>
+    </linearGradient>
+  </defs>
+
+  <rect y="6" width="1500" height="1488" rx="429" fill="#e6b24a"/>
+  <rect y="6" width="1500" height="1488" rx="429" fill="url(#honeycomb)"/>
+
+  <path fill="#f2ecdf" d="M750 199 1180 367 Q1193 372 1193 386 V936
+    C1193 1012 1164 1072 1100 1108 L750 1304 400 1108
+    C336 1072 307 1012 307 936 V386 Q307 372 320 367 Z"/>
+  <path fill="none" stroke="#c9962f" stroke-width="15" d="M750 268 1126.5 415 V922
+    C1126.5 995 1109 1028 1054 1059 L750 1230 446 1059
+    C391 1028 373.5 995 373.5 922 V415 Z"/>
+
+  <path fill="none" stroke="url(#rim)" stroke-width="15" d="M750 513 963 637 V877 L750 998 537 877 V637 Z"/>
+  <path fill="#c9962f" d="M750 535 937 643 750 747 563 643 Z M757 759 944 655 V866 L757 970 Z"/>
+  <path fill="#e6b24a" d="M743 759 556 655 V866 L743 970 Z"/>
+</svg>
