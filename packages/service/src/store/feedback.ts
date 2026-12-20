@@ -1,7 +1,7 @@
-import { toUSVString } from "node:util";
 import { z } from "zod";
 import { z as schema } from "zod/v4";
 import { descriptionLimit, feedbackKinds, titleLimit } from "../../../shared/src/feedback.js";
+import { HIDDEN } from "../../../sql/src/sanitize.js";
 import { digest, queueTransaction, type StoreContext } from "./db.js";
 
 const proposal = schema.strictObject({
@@ -15,7 +15,11 @@ const proposal = schema.strictObject({
 export const feedbackSchema = schema.looseObject({}).meta(schema.toJSONSchema(proposal));
 
 function exact(value: string) {
-  return !value.includes("\0") && toUSVString(value) === value;
+  return !value.includes("\0") && value.isWellFormed();
+}
+
+function plain(value: string) {
+  return !!value.trim() && value.isWellFormed() && value.search(HIDDEN) < 0;
 }
 
 export function proposeFeedback(
@@ -27,14 +31,7 @@ export function proposeFeedback(
   const parsed = proposal.safeParse(raw);
   if (!parsed.success) return { status: "invalid" };
   const { kind, title, description } = parsed.data;
-  if (
-    !title.trim() ||
-    !description.trim() ||
-    /[\r\n]/.test(title) ||
-    !exact(title) ||
-    !exact(description)
-  )
-    return { status: "invalid" };
+  if (/[\r\n\t]/.test(title) || !plain(title) || !plain(description)) return { status: "invalid" };
   const fingerprint = digest(JSON.stringify([kind, title, description]));
   return queueTransaction(ctx, () => {
     const now = ctx.now();
