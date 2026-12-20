@@ -99,16 +99,20 @@ replacing the identity. Each launch has its own nonce. `Launch::start_child`
 rotates the child generation, invalidating earlier owners.
 
 Updates go through Tauri's updater plugin from Rust only (`src-tauri/src/update.rs`). The
-window has no updater permission and asks the shell command instead. A Developer ID build
-checks the release manifest at launch, then once a day by the wall clock, and on Check for
-Updates…. Install and restart downloads the archive, only from this repository's release
+window has no updater permission and asks the shell command instead. With the public key
+configured, a signature with a team identifier enables Check for Updates… and automatic
+checks at launch and once a day by the wall clock. This includes team-signed development
+builds. Unsigned, ad hoc and proof builds have neither the menu item nor the checks.
+On a read-only volume, such as the disk image or App Translocation, checks stop.
+The menu item stays visible and explains how to move the app.
+
+Install and restart downloads the archive, only from this repository's release
 downloads, and lets the plugin verify its minisign signature and announced version. Rust
 then unpacks the same bytes the way the plugin will and requires the bundle to carry the
 app's own identifier and team. Only then does the
 service drain as for a restart: a running read keeps everything as it is. The plugin swaps
 the bundle, shutdown releases the data directory lock, and Tauri relaunches the app through
-LaunchServices. A copy on a read-only volume, such as the disk image or App Translocation,
-never checks.
+LaunchServices.
 
 ## Shared service transports (standalone app only)
 
