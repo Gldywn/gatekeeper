@@ -688,6 +688,43 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toEqual({ revision: null, marks: [], hasMemory: false });
   });
 
+  it("keeps table settings per destination through withdrawal, regrant and revocation, and drops them on a new revision", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const invoke = (input: object) => app.send({ command: "permissions", input });
+    const get = (at = target) => invoke({ kind: "get", ...at });
+    const empty = { revision: null, marks: [], hasMemory: false };
+    await call(app.client, propose, proposal);
+    expect(await app.answer("allow")).toEqual({});
+    const change = { schema: "public", table: "contacts", property: "always_ask", value: true };
+    const saved = await invoke({ kind: "save", ...target, revision: null, changes: [change] });
+    expect(saved).toEqual({ revision: expect.any(String), marks: [change], hasMemory: false });
+    const applied = { revision: saved.revision, marks: [change] };
+    expect(await app.claim(billing)).toMatchObject(applied);
+    expect(await app.answer("withdraw")).toEqual({});
+    expect(await get()).toEqual(saved);
+    await call(app.client, propose, { ...proposal, idempotency_key: "regrant" });
+    expect(await app.answer("allow")).toEqual({});
+    expect(await get()).toEqual(saved);
+    expect(await app.claim(billing)).toMatchObject(applied);
+    expect(
+      app.ctx.db.prepare("SELECT profile_id, destination_revision FROM permissions").all(),
+    ).toEqual([{ profile_id: "a", destination_revision: "1" }]);
+    expect(await app.send({ command: "revoke", registrationId: app.registrationId })).toEqual({});
+    expect(await get()).toEqual(saved);
+    expect(
+      await app.send({
+        command: "setProfiles",
+        profiles: [{ ...billing, destinationRevision: "2" }],
+      }),
+    ).toEqual({});
+    expect(await get()).toBeNull();
+    expect(await get({ ...target, destinationRevision: "2" })).toEqual(empty);
+    expect(app.ctx.db.prepare("SELECT * FROM permissions").all()).toEqual([]);
+    expect(await app.send({ command: "setProfiles", profiles: [billing] })).toEqual({});
+    expect(await get()).toEqual(empty);
+  });
+
   it("keeps a retried proposal pending only once for a grant", async () => {
     const app = await labeled();
     await call(app.client, propose, proposal);

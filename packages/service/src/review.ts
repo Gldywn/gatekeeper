@@ -5,7 +5,7 @@ import { LEASE_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines } from "./postgres-input.js";
-import { invalidate, profileScope } from "./queue.js";
+import { invalidate } from "./queue.js";
 import type { StoreContext } from "./store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "./store/requests.js";
 
@@ -142,7 +142,6 @@ export function decideReview(
     source,
   } = action;
   const row = requireLease(ctx, id, leaseId);
-  const scope = profileScope(action);
   const fingerprint = (attemptId: string) =>
     createHash("sha256")
       .update(
@@ -190,11 +189,12 @@ export function decideReview(
     const decision = models.automatic(leaseId, row.sql);
     if (
       !ctx.db
-        .prepare("SELECT 1 FROM auto_modes WHERE scope=? AND activation=? AND revision=?")
-        .get(scope, decision.activation, decision.revision)
+        .prepare(`SELECT 1 FROM auto_modes WHERE profile_id=? AND destination_revision=?
+          AND activation=? AND revision=?`)
+        .get(profileId, destinationRevision, decision.activation, decision.revision)
     )
       throw Error();
-    return { ...decision, permissionRevision: rules(ctx, scope).revision };
+    return { ...decision, permissionRevision: rules(ctx, action).revision };
   };
   if (
     action.kind === "approve" ||
@@ -250,7 +250,7 @@ export function decideReview(
     return {
       bound: { ...bound, attemptId, access: "read" },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
-      marks: action.kind === "auto" ? rules(ctx, scope).marks : undefined,
+      marks: action.kind === "auto" ? rules(ctx, action).marks : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }

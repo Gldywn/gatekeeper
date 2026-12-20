@@ -19,7 +19,6 @@ import {
   interruptOpenings,
   listGrants,
   opening,
-  profileScope,
   setProfiles,
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
@@ -246,6 +245,9 @@ export async function serveAdmin(
     }
     if (!host.ready()) return null;
     const { ctx, identity } = host;
+    const hasProfile = ctx.db.prepare(
+      "SELECT 1 FROM profiles WHERE profile_id=? AND destination_revision=?",
+    );
     switch (input.command) {
       case "permissions":
         return host.update(() => editPermissions(ctx, input.input));
@@ -263,14 +265,17 @@ export async function serveAdmin(
         return models.settings(input.input);
       case "autoMode":
         return host.update(() => {
-          const scope = profileScope(input);
-          if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+          const destination = [input.profileId, input.destinationRevision];
+          if (!hasProfile.get(...destination)) return null;
           models.disarm(input.profileId);
           if (input.activation)
             ctx.db
-              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?)")
-              .run(scope, input.activation, input.revision);
-          else ctx.db.prepare("DELETE FROM auto_modes WHERE scope=?").run(scope);
+              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?,?)")
+              .run(...destination, input.activation, input.revision);
+          else
+            ctx.db
+              .prepare("DELETE FROM auto_modes WHERE profile_id=? AND destination_revision=?")
+              .run(...destination);
           return {};
         });
       case "setProfiles":
@@ -286,7 +291,7 @@ export async function serveAdmin(
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
           if (!row) return null;
-          const reply = { ...row, ...rules(ctx, profileScope(input)) };
+          const reply = { ...row, ...rules(ctx, input) };
           // SQL, intent, relations and marks fit the host frame even when
           // escaped. The derived plan can repeat identifiers from the SQL.
           if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
@@ -318,8 +323,7 @@ export async function serveAdmin(
         return readArchive(ctx, input.requestId, input)?.toString("base64") ?? null;
       }
       case "history": {
-        const scope = profileScope(input);
-        if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+        if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
         const entries = listActivity(ctx, input, 21, input.before);
         let remaining = 1024 * 1024 - 256;
         const page = [];

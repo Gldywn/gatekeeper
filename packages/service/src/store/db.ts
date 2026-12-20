@@ -199,7 +199,11 @@ const MIGRATIONS = [
   );
 
   CREATE TABLE permissions (
-    scope TEXT PRIMARY KEY, revision TEXT NOT NULL, marks TEXT NOT NULL
+    profile_id TEXT NOT NULL,
+    destination_revision TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    marks TEXT NOT NULL,
+    PRIMARY KEY (profile_id, destination_revision)
   );
   CREATE TABLE permission_proposals (
     id TEXT PRIMARY KEY,
@@ -209,9 +213,15 @@ const MIGRATIONS = [
     fingerprint TEXT
   );
   CREATE TABLE recommendations (
-    id TEXT PRIMARY KEY, scope TEXT NOT NULL, schema_name TEXT NOT NULL,
-    table_name TEXT NOT NULL, column_name TEXT NOT NULL, property TEXT NOT NULL,
-    tally INTEGER NOT NULL, UNIQUE(scope,schema_name,table_name,column_name,property)
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    destination_revision TEXT NOT NULL,
+    schema_name TEXT NOT NULL,
+    table_name TEXT NOT NULL,
+    column_name TEXT NOT NULL,
+    property TEXT NOT NULL,
+    tally INTEGER NOT NULL,
+    UNIQUE(profile_id, destination_revision, schema_name, table_name, column_name, property)
   );`,
 ];
 
