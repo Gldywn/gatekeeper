@@ -103,6 +103,11 @@ impl Launch {
     pub fn accepts(&self, owner: Owner) -> bool {
         self.current == Some(owner)
     }
+
+    // A relaunch after an update starts before this process has finished exiting.
+    pub fn release(&self) {
+        let _ = self.directory.unlock();
+    }
 }
 
 pub(crate) fn private(file: &File, mode: u32) -> io::Result<()> {
@@ -166,6 +171,16 @@ mod tests {
         assert_ne!(first.launch_nonce, last.launch_nonce);
         assert!(!reopened.accepts(next));
         assert!(reopened.accepts(last));
+    }
+
+    #[test]
+    fn release_lets_the_next_launch_start_before_exit() {
+        let path = root();
+        let app = Launch::acquire(&path).unwrap();
+        let _inherited = app.directory.try_clone().unwrap();
+        app.release();
+        let next = Launch::acquire(&path).unwrap();
+        assert_eq!(next.installation_id, app.installation_id);
     }
 
     #[test]

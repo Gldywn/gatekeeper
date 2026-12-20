@@ -1,4 +1,4 @@
-const delay = 160;
+export const delay = 160;
 const minimum = 360;
 
 type Pending = {
@@ -15,7 +15,7 @@ const pending = new WeakMap<HTMLElement, Pending>();
 // Two regions can be loading at once. SVG fragment references are document-wide.
 let nextSeal = 0;
 
-function seal() {
+export function seal() {
   const id = `seal-${++nextSeal}`;
   const side = `<g fill="none" stroke="#c88739" stroke-width="1.6">
     <use href="#${id}-side"/><use href="#${id}-side" transform="scale(.86)" stroke-opacity=".46"/>

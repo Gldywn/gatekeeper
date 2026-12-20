@@ -16,6 +16,7 @@ static NSString *const reviewId = @"gatekeeper.review";
 @property void (*invoke)(int);
 @property BOOL requesting;
 @property NSUInteger waiting;
+@property BOOL updates;
 @end
 
 static GKDesktop *desktop;
@@ -36,6 +37,7 @@ static GKDesktop *desktop;
     NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
     [app removeAllItems];
     [app addItem:[self item:@"About Gatekeeper" key:@"" tag:1]];
+    if (self.updates) [app addItem:[self item:@"Check for Updates…" key:@"" tag:8]];
     [app addItem:NSMenuItem.separatorItem];
     [app addItem:[self item:@"Settings…" key:@"," tag:2]];
     [app addItem:[self item:@"Connect an Agent…" key:@"" tag:3]];
@@ -107,9 +109,20 @@ static GKDesktop *desktop;
 }
 @end
 
-void start_desktop(void (*invoke)(int)) {
+// Runs during setup on the main thread, before the window exists.
+bool keychain_retry(void) {
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Gatekeeper needs Keychain access.";
+    [alert addButtonWithTitle:@"Try again"];
+    [alert addButtonWithTitle:@"Quit"];
+    return [alert runModal] == NSAlertFirstButtonReturn;
+}
+
+void start_desktop(void (*invoke)(int), bool updates) {
     desktop = [GKDesktop new];
     desktop.invoke = invoke;
+    desktop.updates = updates;
     [desktop install];
 }
 

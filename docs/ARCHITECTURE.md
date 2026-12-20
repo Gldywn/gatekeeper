@@ -111,6 +111,18 @@ replacing the identity. Each launch has its own nonce. `Launch::start_child`
 rotates the child generation, invalidating earlier owners. The service and the
 Beekeeper broker have separate state, credentials and transports.
 
+Updates go through Tauri's updater plugin from Rust only (`src-tauri/src/update.rs`). The
+window has no updater permission and asks the shell command instead. A Developer ID build
+checks the release manifest at launch, then once a day by the wall clock, and on Check for
+Updates…. Install and restart downloads the archive, only from this repository's release
+downloads, and lets the plugin verify its minisign signature and announced version. Rust
+then unpacks the same bytes the way the plugin will and requires the bundle to carry the
+app's own identifier and team. Only then does the
+service drain as for a restart: a running read keeps everything as it is. The plugin swaps
+the bundle, shutdown releases the data directory lock, and Tauri relaunches the app through
+LaunchServices. A copy on a read-only volume, such as the disk image or App Translocation,
+never checks.
+
 ## Shared service transports (standalone app only)
 
 The shared MCP service, its HTTPS listener, native relay and per-client registrations
@@ -126,7 +138,8 @@ local history store. While stopped, history and exports are unavailable.
 Restarting the service restores access to the saved entries.
 On a confirmed restart or disable, the child stops admitting work before it
 checks the queue. An active execution or a read preparing to run defers the
-change. Otherwise the child commits pending refusals, retains existing grants
+change. So do waiting requests when an update has not asked the person yet.
+Otherwise the child commits pending refusals, retains existing grants
 and closes sessions before the host replaces it. Retrying a failed startup
 cannot drain a recovered service. Only a SQLite lock reports a busy queue.
 

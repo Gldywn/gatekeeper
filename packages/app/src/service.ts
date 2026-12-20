@@ -10,6 +10,22 @@ type Service = {
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
+// A running read holds both a service restart and an update.
+export const waitForQuery = (
+  name: string,
+  ask: (
+    heading: string,
+    body: string,
+    action: string,
+    cancel: string,
+  ) => Promise<boolean> = confirmChange,
+) =>
+  ask(
+    `A query is running on ${name}`,
+    "Wait for it to finish before restarting Gatekeeper.",
+    "OK",
+    "",
+  );
 export const serviceStatus = () =>
   window.__TAURI__.core.invoke("shell", { action: "service" }) as Promise<Service>;
 
@@ -89,13 +105,7 @@ export function service(
         operation,
       })) as Service & { running?: string };
       failed = false;
-      if (reply.running)
-        await confirmChange(
-          `A query is running on ${reply.running}`,
-          "Wait for it to finish before restarting Gatekeeper.",
-          "OK",
-          "",
-        );
+      if (reply.running) await waitForQuery(reply.running);
     } catch {
       failed = true;
     } finally {

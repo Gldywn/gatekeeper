@@ -15,3 +15,5 @@ pub mod postgres;
 pub mod profiles;
 #[cfg(target_os = "macos")]
 pub mod service;
+#[cfg(target_os = "macos")]
+pub mod update;

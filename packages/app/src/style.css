@@ -35,15 +35,18 @@ body:has(> template) {
   display: block;
   overflow: visible;
 }
-.loading-cover .shield {
+.loading-cover .shield,
+.updating .shield {
   filter: drop-shadow(0 5px 15px #f4ac3c1a);
 }
-.loading-cover .thread {
+.loading-cover .thread,
+.updating .thread {
   stroke-dasharray: 63 137;
   stroke-dashoffset: -40;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .loading-cover .thread {
+  .loading-cover .thread,
+  .updating .thread {
     animation: trace-shield 3.2s ease-in-out infinite alternate;
   }
 }

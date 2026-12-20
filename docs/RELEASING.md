@@ -129,6 +129,29 @@ Both read `GET /repos/Gldywn/gatekeeper/releases/latest`. Once an app release is
 
 Nothing protects them, on purpose: everyone moves to the app.
 
+## Updates
+
+- **Where installed copies look.** A Developer ID build reads
+  `https://github.com/Gldywn/gatekeeper/releases/latest/download/latest.json` at launch, once
+  a day and on Check for Updates…. Ad hoc and proof builds never do.
+- **`latest.json`.** It names the `version` and one platform, `darwin-aarch64`, with the
+  archive's `url` and the content of its `.sig` file as `signature`. The `url` must start
+  with `https://github.com/Gldywn/gatekeeper/releases/download/`: the app fetches nothing else.
+- **The archive.** `Gatekeeper.app.tar.gz` holds the stapled app as its only top-level entry,
+  with regular files and folders only. Sign it with
+  `tauri signer sign --app-version <version>`: the app refuses a signature that names
+  another version than `latest.json`.
+- **The updater key.** Its public half is `plugins.updater.pubkey` in
+  `packages/app/src-tauri/tauri.conf.json`. An empty key turns updates off. The private key
+  never leaves the owner's Mac. Losing it means installed copies never update again and
+  people reinstall from the disk image.
+- **The Developer ID check.** Before installing, the app requires the new bundle to carry its
+  identifier and a Developer ID signature from the team that signed the running app. Sign
+  every release with a Developer ID identity of that same team.
+- **Rolling back.** The app never installs an older version. To stop a rollout, make
+  `latest.json` announce the previous release again: copies that already downloaded the bad
+  one drop it at their next check. Then publish a higher version with the fix.
+
 ## One-time setup
 
 These need a human with account access. None of them are in the repo.

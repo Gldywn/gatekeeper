@@ -295,7 +295,8 @@
   color: var(--muted);
   background: none;
 }
-.about .licenses:hover {
+.about .licenses:hover,
+.confirm-change .notes:hover {
   color: var(--text);
   background: var(--hi);
 }

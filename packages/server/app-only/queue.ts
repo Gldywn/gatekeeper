@@ -102,7 +102,8 @@ const unavailable = { reason: "Database unavailable." };
 
 type Retirement = "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
 
-export function drain(ctx: StoreContext) {
+// Waiting requests are declined unless `keep` holds the drain for the person to decide.
+export function drain(ctx: StoreContext, keep = false) {
   // Revocation or a profile edit may already have removed the grant while a read finishes.
   const active = ctx.db
     .prepare(`SELECT t.target AS running FROM requests r
@@ -115,6 +116,7 @@ export function drain(ctx: StoreContext) {
   const waiting = ctx.db
     .prepare("SELECT id,state FROM requests WHERE state IN ('pending','leased')")
     .all() as { id: string; state: string }[];
+  if (keep && waiting.length) return { pending: waiting.length };
   for (const row of waiting) reject(ctx, row.id, row.state, "restart");
   ctx.db.exec("DELETE FROM grants WHERE NOT allowed; DELETE FROM metadata");
   notifyDecision(ctx);

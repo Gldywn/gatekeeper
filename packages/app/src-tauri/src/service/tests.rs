@@ -621,6 +621,291 @@ fn shutdown_removes_only_its_own_sockets_even_with_duplicate_descriptors() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn update_waits_for_a_running_read() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let mut host = start(&root);
+    let body = json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":5432,"database":"ledger","user":"analyst","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
+    let saved = host.handle(&body).unwrap().finish(|_| panic!());
+    let profile = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    host.reviews = review::Reviews::with_read(profile);
+    assert_eq!(
+        host.stop_for_update(false).unwrap(),
+        Some(json!({"running":"Billing"}))
+    );
+    assert!(host.service.is_some() && !host.failed);
+    assert_eq!(host.status()["state"], "running");
+    host.reviews = Default::default();
+    // Without consent the service holds waiting requests; with none waiting it drains.
+    assert_eq!(host.stop_for_update(false).unwrap(), None);
+    assert!(host.service.is_none() && host.failed);
+    assert!(!host.resume_after_update());
+    assert_eq!(host.status()["state"], "running");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn quit_waits_for_the_installer_and_shuts_down_once() {
+    use crate::update::{Replaced, replace};
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    // An installer that waits for the test, then succeeds or fails as told.
+    let barrier = |host: Arc<Mutex<Host>>, outcome: Result<(), ()>| {
+        let (entered, inside) = std::sync::mpsc::channel();
+        let (release, finish) = std::sync::mpsc::channel::<()>();
+        let installer = std::thread::spawn(move || {
+            replace(
+                &host,
+                false,
+                || true,
+                || {
+                    entered.send(()).unwrap();
+                    finish.recv().unwrap();
+                    outcome
+                },
+            )
+        });
+        inside.recv().unwrap();
+        (installer, release)
+    };
+    let host = Arc::new(Mutex::new(start(&root)));
+    let sockets = host.lock().unwrap().sockets.clone();
+    let (installer, release) = barrier(host.clone(), Ok(()));
+    {
+        let mut host = host.lock().unwrap();
+        assert_eq!(host.exit_requested(Some(0)), Exit::Wait);
+        assert_eq!(host.exit_requested(None), Exit::Wait);
+        assert!(!host.quit_now());
+        assert!(host.stop_for_update(true).is_err());
+        assert!(host.change_service("restart").is_err());
+        assert!(!host.stopped && sockets.exists());
+    }
+    release.send(()).unwrap();
+    assert_eq!(
+        installer.join().unwrap(),
+        Ok(Replaced::Installed { quit: true })
+    );
+    let mut host = Arc::into_inner(host).unwrap().into_inner().unwrap();
+    assert_eq!(host.exit_requested(Some(0)), Exit::Proceed);
+    assert!(host.stopped && !sockets.exists());
+    drop(host);
+    // A failed install with a quit waiting leaves without starting the service again.
+    let host = Arc::new(Mutex::new(start(&root)));
+    let (installer, release) = barrier(host.clone(), Err(()));
+    assert_eq!(host.lock().unwrap().exit_requested(Some(0)), Exit::Wait);
+    release.send(()).unwrap();
+    assert_eq!(
+        installer.join().unwrap(),
+        Ok(Replaced::Failed { quit: true })
+    );
+    let mut host = Arc::into_inner(host).unwrap().into_inner().unwrap();
+    assert!(host.service.is_none());
+    assert_eq!(host.exit_requested(Some(0)), Exit::Proceed);
+    drop(host);
+    // Without a quit, a failed install brings the service back and quitting goes through.
+    let host = Mutex::new(start(&root));
+    assert_eq!(
+        replace(&host, true, || true, || Err(())),
+        Ok(Replaced::Failed { quit: false })
+    );
+    let mut host = host.into_inner().unwrap();
+    assert_eq!(host.status()["state"], "running");
+    assert_eq!(host.exit_requested(Some(i32::MAX)), Exit::Proceed);
+    assert!(host.stopped);
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_release_withdrawn_before_the_drain_installs_nothing() {
+    use crate::update::tests::{Release, archive, same_identifier};
+    use crate::update::{Replaced, Updates, replace};
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let updates = Updates::new(true, false);
+    let started = updates.started();
+    assert_eq!(
+        crate::update::check(&updates, started, Ok(server.updater(&installed))),
+        Ok(true)
+    );
+    let update = updates.begin().unwrap().unwrap();
+    let staged = server.stage(update, &installed, same_identifier).unwrap();
+    let staged = updates.stage(staged).unwrap();
+    let host = Mutex::new(start(&root));
+    let installed_called = std::sync::atomic::AtomicBool::new(false);
+    let held = host.lock().unwrap();
+    std::thread::scope(|scope| {
+        let installer = scope.spawn(|| {
+            replace(
+                &host,
+                true,
+                || updates.commit(&staged),
+                || {
+                    installed_called.store(true, std::sync::atomic::Ordering::Release);
+                    Ok(())
+                },
+            )
+        });
+        // While the host is busy, the release is pointed back and a check withdraws it.
+        server.publish("1.4.0", &next, &server.sign(&next, "1.4.0"));
+        let started = updates.started();
+        let updater = Ok(server.updater(&installed));
+        assert_eq!(crate::update::check(&updates, started, updater), Ok(false));
+        drop(held);
+        assert_eq!(installer.join().unwrap(), Ok(Replaced::Withdrawn));
+    });
+    assert!(!installed_called.load(std::sync::atomic::Ordering::Acquire));
+    let mut host = host.into_inner().unwrap();
+    assert!(host.service.is_some() && !host.failed);
+    assert_eq!(host.status()["state"], "running");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_check_during_the_drain_decides_the_next_attempt() {
+    use crate::update::tests::{Release, archive, same_identifier};
+    use crate::update::{Replaced, Updates, check, replace};
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    let (signed, back, newer) = (
+        server.sign(&next, "1.4.1"),
+        server.sign(&next, "1.4.0"),
+        server.sign(&next, "1.4.2"),
+    );
+    let updates = Updates::new(true, false);
+    let host = Mutex::new(start(&root));
+    let manifests = || {
+        let requests = server.requests.lock().unwrap();
+        requests.iter().filter(|p| *p == "/latest.json").count()
+    };
+    let stage = || {
+        let updater = Ok(server.updater(&installed));
+        assert_eq!(check(&updates, updates.started(), updater), Ok(true));
+        assert!(updates.take_offer());
+        let update = updates.begin().unwrap().unwrap();
+        let staged = server.stage(update, &installed, same_identifier).unwrap();
+        updates.stage(staged).unwrap()
+    };
+    server.publish("1.4.1", &next, &signed);
+    let staged = stage();
+    // A scheduled check is in flight, held at the endpoint, when the installer commits.
+    server.gate.close();
+    let started = updates.started();
+    std::thread::scope(|scope| {
+        let scheduled = scope.spawn(|| check(&updates, started, Ok(server.updater(&installed))));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while manifests() < 2 {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let outcome = replace(
+            &host,
+            true,
+            || updates.commit(&staged),
+            || {
+                // The release is pointed back during the drain, then the installer fails.
+                server.publish("1.4.0", &next, &back);
+                server.gate.open();
+                assert_eq!(scheduled.join().unwrap(), Ok(false));
+                Err(())
+            },
+        );
+        assert_eq!(outcome, Ok(Replaced::Failed { quit: false }));
+    });
+    updates.end();
+    // Try again or the confirmation cannot install the withdrawn bytes.
+    assert!(!updates.take_offer());
+    assert!(updates.begin().is_err());
+    server.publish("1.4.1", &next, &signed);
+    let staged = stage();
+    let asked = manifests();
+    let outcome = replace(
+        &host,
+        true,
+        || updates.commit(&staged),
+        || {
+            // A check asked for during the drain fetches, and finds a newer release.
+            server.publish("1.4.2", &next, &newer);
+            let updater = Ok(server.updater(&installed));
+            assert_eq!(check(&updates, updates.started(), updater), Ok(true));
+            Err(())
+        },
+    );
+    assert_eq!(outcome, Ok(Replaced::Failed { quit: false }));
+    assert_eq!(manifests(), asked + 1);
+    updates.end();
+    // The retry offers and downloads the newer release, not the bytes staged before it.
+    assert!(updates.take_offer());
+    assert_eq!(updates.begin().unwrap().unwrap().version, "1.4.2");
+    updates.end();
+    let mut host = host.into_inner().unwrap();
+    assert_eq!(host.status()["state"], "running");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_failed_install_can_be_tried_again() {
+    use crate::update::tests::{Release, archive};
+    use crate::update::{Updates, install};
+    use tauri::Manager;
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let app = server.app();
+    app.manage(Updates::new(true, false));
+    let updates = app.state::<Updates>();
+    let updater = Ok(server.updater(&installed));
+    assert_eq!(
+        crate::update::check(&updates, updates.started(), updater),
+        Ok(true)
+    );
+    let host = Mutex::new(start(&root));
+    // The loopback archive is not one of this repository's releases, so each try fails
+    // before the download, and the next try is let through.
+    for _ in 0..2 {
+        assert_eq!(
+            install(app.handle(), &host, false),
+            Ok(json!({"failed": "download"}))
+        );
+    }
+    assert!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| p == "/latest.json")
+    );
+    shutdown(host.into_inner().unwrap());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn service_lifecycle() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

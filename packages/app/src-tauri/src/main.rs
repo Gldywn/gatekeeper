@@ -1,10 +1,13 @@
-use gatekeeper_app::{postgres, profiles};
+use gatekeeper_app::{postgres, profiles, profiles::OpenError};
 mod desktop;
 mod editor;
 #[cfg(feature = "proof")]
 mod proof;
 
-use gatekeeper_app::{launch::Launch, service::Host};
+use gatekeeper_app::{
+    launch::Launch,
+    service::{Exit, Host},
+};
 use std::sync::{Arc, Mutex};
 use tauri::{
     Manager, TitleBarStyle, WebviewWindow, WebviewWindowBuilder,
@@ -64,6 +67,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "autoMode"
                 | "permissions"
                 | "releaseNotes"
+                | "installUpdate"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
@@ -85,9 +89,39 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         }
         return Ok(true.into());
     }
-    if body == &serde_json::json!({"action":"quit","confirmed":true}) {
-        host.lock().map_err(|_| ())?.shutdown();
+    #[cfg(not(feature = "proof"))]
+    {
+        use gatekeeper_app::update;
+        let app = window.app_handle();
+        match body["action"].as_str() {
+            Some("updateState") if body == &serde_json::json!({"action":"updateState"}) => {
+                return Ok(update::state(app));
+            }
+            Some("updateOffer") if body == &serde_json::json!({"action":"updateOffer"}) => {
+                return Ok(update::offer(app));
+            }
+            Some("checkUpdate") if body == &serde_json::json!({"action":"checkUpdate"}) => {
+                return update::check_now(app);
+            }
+            Some("installUpdate") => {
+                let consent = body["confirmed"].as_bool().ok_or(())?;
+                if body != &serde_json::json!({"action":"installUpdate","confirmed":consent}) {
+                    return Err(());
+                }
+                return update::install(app, &host, consent);
+            }
+            _ => (),
+        }
+    }
+    // Through the menu's path, which asks first while a query runs.
+    if body == &serde_json::json!({"action":"quit"}) {
         window.app_handle().exit(0);
+        return Ok(true.into());
+    }
+    if body == &serde_json::json!({"action":"quit","confirmed":true}) {
+        if host.lock().map_err(|_| ())?.quit_now() {
+            window.app_handle().exit(0);
+        }
         return Ok(true.into());
     }
     if matches!(body["action"].as_str(), Some("export" | "copy")) {
@@ -154,6 +188,60 @@ fn setup(app: &tauri::App, _: &mut WindowConfig) -> tauri::Result<std::path::Pat
     Ok(root)
 }
 
+// A refused Keychain prompt is often a misclick: ask again rather than exit with nothing shown.
+// `None` means the person chose Quit.
+fn retry<T>(
+    mut open: impl FnMut() -> Result<T, OpenError>,
+    mut again: impl FnMut() -> bool,
+) -> Option<Result<T, ()>> {
+    loop {
+        match open() {
+            Ok(value) => return Some(Ok(value)),
+            Err(OpenError::Refused) if again() => (),
+            Err(OpenError::Refused) => return None,
+            Err(OpenError::Other) => return Some(Err(())),
+        }
+    }
+}
+
+#[cfg(not(feature = "proof"))]
+fn keychain_refused() -> bool {
+    unsafe extern "C" {
+        fn keychain_retry() -> bool;
+    }
+    unsafe { keychain_retry() }
+}
+
+#[cfg(feature = "proof")]
+fn keychain_refused() -> bool {
+    false
+}
+
+#[test]
+fn a_refused_keychain_asks_again_until_declined() {
+    let mut attempts = 0;
+    let opened = retry(
+        || {
+            attempts += 1;
+            if attempts < 3 {
+                Err(OpenError::Refused)
+            } else {
+                Ok(attempts)
+            }
+        },
+        || true,
+    );
+    assert_eq!(opened, Some(Ok(3)));
+    let mut asked = 0;
+    let mut ask = || {
+        asked += 1;
+        asked < 2
+    };
+    assert_eq!(retry(|| Err::<(), _>(OpenError::Refused), &mut ask), None);
+    let other = retry(|| Err::<(), _>(OpenError::Other), &mut ask);
+    assert_eq!((other, asked), (Some(Err(())), 2));
+}
+
 fn fit_window(config: &mut WindowConfig, work: tauri::LogicalSize<f64>) {
     config.width = config.width.min(work.width);
     if work.height < config.height {
@@ -206,7 +294,10 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-connection")) {
         std::process::exit(if postgres::probe().is_ok() { 0 } else { 1 });
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(feature = "proof"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .invoke_handler(tauri::generate_handler![shell])
         .setup(|app| {
             #[cfg(feature = "proof")]
@@ -221,7 +312,15 @@ fn main() {
             let root = setup(app, &mut config)?;
             match Launch::acquire(&root) {
                 Ok(launch) => {
-                    let profiles = profiles::Profiles::open(&root, launch.installation_id)
+                    let opened = retry(
+                        || profiles::Profiles::open(&root, launch.installation_id),
+                        keychain_refused,
+                    );
+                    // Quit leaves before any window, as a second launch does.
+                    let Some(profiles) = opened else {
+                        std::process::exit(0)
+                    };
+                    let profiles = profiles
                         .map_err(|()| std::io::Error::other("profile storage unavailable"))?;
                     let relay = std::env::current_exe()?.with_file_name("gatekeeper-relay");
                     let entry = relay.with_file_name(if cfg!(feature = "proof") {
@@ -243,6 +342,11 @@ fn main() {
                 }
                 Err(e) => return Err(e.into()),
             };
+            #[cfg(not(feature = "proof"))]
+            app.manage(gatekeeper_app::update::Updates::new(
+                gatekeeper_app::update::enabled(app.handle()),
+                gatekeeper_app::update::misplaced(&std::env::current_exe()?),
+            ));
             WebviewWindowBuilder::from_config(app, &config)?
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)

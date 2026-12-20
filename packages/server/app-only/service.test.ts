@@ -1392,6 +1392,22 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await relaunch.send(status)).toEqual(silent);
   });
 
+  it("holds a drain while requests wait, until the person agrees to decline them", async () => {
+    const app = await labeled();
+    const { ctx, client, send } = app;
+    const { requestId } = await call(client, propose, proposal);
+    await app.answer("allow");
+    expect(await send({ command: "drain", keepPending: true })).toEqual({ pending: 1 });
+    expect(get(ctx, requestId)?.state).toBe("pending");
+    const next = await call(client, propose, { ...proposal, idempotency_key: "next" });
+    expect(next.requestId).not.toBe(requestId);
+    expect(await send({ command: "drain", keepPending: true })).toEqual({ pending: 2 });
+    expect(await send({ command: "drain", keepPending: false })).toBeNull();
+    expect(await send({ command: "drain" })).toEqual({ drained: true });
+    expect(get(ctx, requestId)?.state).toBe("rejected");
+    expect(get(ctx, next.requestId)?.state).toBe("rejected");
+  });
+
   it("keeps admission closed if disconnection fails after commit", async () => {
     const app = await labeled();
     vi.spyOn(app.sessions, "disconnect").mockRejectedValueOnce(Error());
