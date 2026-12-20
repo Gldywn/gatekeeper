@@ -3,6 +3,7 @@ import { z as schema } from "zod/v4";
 import { descriptionLimit, feedbackKinds, titleLimit } from "../../../shared/src/feedback.js";
 import { HIDDEN } from "../../../sql/src/sanitize.js";
 import { digest, queueTransaction, type StoreContext } from "./db.js";
+import type { SessionMeta } from "./types.js";
 
 const proposal = schema.strictObject({
   kind: schema.enum(feedbackKinds),
@@ -25,7 +26,7 @@ function plain(value: string) {
 export function proposeFeedback(
   ctx: StoreContext,
   registration: string,
-  agent: string,
+  session: SessionMeta | null,
   raw: unknown,
 ) {
   const parsed = proposal.safeParse(raw);
@@ -47,8 +48,9 @@ export function proposeFeedback(
       .prepare("INSERT INTO feedback_receipts VALUES (?, ?, ?)")
       .run(registration, fingerprint, now);
     ctx.db
-      .prepare("INSERT INTO feedback_drafts (agent, kind, title, description) VALUES (?, ?, ?, ?)")
-      .run(agent, kind, title, description);
+      .prepare(`INSERT INTO feedback_drafts (agent, harness, kind, title, description)
+        VALUES (?, ?, ?, ?, ?)`)
+      .run(session?.project ?? "", session?.harness ?? null, kind, title, description);
     return { status: "pending_review" };
   });
 }
@@ -84,14 +86,14 @@ export function feedback(ctx: StoreContext, input: z.infer<typeof feedbackComman
     case "list": {
       // The private channel has a 1 MiB frame limit. Fetch descriptions only on selection.
       const rows = ctx.db
-        .prepare(`SELECT id, agent, kind, title FROM feedback_drafts
+        .prepare(`SELECT id, agent, harness, kind, title FROM feedback_drafts
         WHERE id > ? ORDER BY id LIMIT 101`)
         .all(input.after ?? 0);
       return { page: rows.slice(0, 100), more: rows.length > 100 };
     }
     case "get": {
       const draft = ctx.db
-        .prepare(`SELECT id, agent, kind, title, description,
+        .prepare(`SELECT id, agent, harness, kind, title, description,
         include_versions AS includeVersions FROM feedback_drafts WHERE id = ?`)
         .get(input.id) as { includeVersions: number } | undefined;
       return draft ? { ...draft, includeVersions: !!draft.includeVersions } : null;

@@ -123,10 +123,10 @@
   width: 100%;
   height: 100%;
 }
-.mac .draft-agent[data-name^="Codex"] .harness-badge {
+.mac .draft-agent[data-harness="codex-cli"] .harness-badge {
   color: #a7cdfa;
 }
-.mac .draft-agent[data-name^="Claude"] .harness-badge {
+.mac .draft-agent[data-harness="claude-code"] .harness-badge {
   color: #ee9874;
 }
 body:has(.issue-draft[open]) :is(main, header button) {

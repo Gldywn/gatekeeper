@@ -277,7 +277,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { secret } = await first.send({
       command: "register",
       channel: "relay",
-      agent: { harness: "codex-cli", project: "Codex CLI 2" },
+      agent: { harness: "codex-cli", project: "analytics" },
     });
     const name = "propose_feedback";
     const draft = { kind: "Bug report", title: "Audit Trail", description: "The list jumps." };
@@ -291,14 +291,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const next = (await connect(app, secret)).client;
     const other = (await connect(app, secret)).client;
     const review = (input: object) => app.send({ command: "feedback", input });
-    const {
-      page: [{ id }],
-    } = await review({ action: "list" });
+    const { page } = await review({ action: "list" });
+    const author = { agent: "analytics", harness: "codex-cli" };
+    expect(page[0]).toMatchObject(author);
+    const { id } = page[0];
     const get = { action: "get", id };
     expect(await review(get)).toEqual({
       id,
       ...draft,
-      agent: "Codex CLI 2",
+      ...author,
       includeVersions: true,
     });
     const edit = { ...draft, id, description: "Edited\u00a0text", includeVersions: false };
@@ -309,7 +310,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await review(get)).toMatchObject(draft);
     expect(await review({ action: "save", ...edit })).toEqual({});
     expect(await call(next, name, draft)).toEqual(pending);
-    expect(await review(get)).toEqual({ ...edit, agent: "Codex CLI 2" });
+    expect(await review(get)).toEqual({ ...edit, ...author });
     expect(await review({ action: "discard", id })).toEqual({});
     expect(await review(get)).toBeNull();
     expect(await call(other, name, draft)).toEqual(pending);

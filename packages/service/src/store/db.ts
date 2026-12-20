@@ -226,6 +226,7 @@ const MIGRATIONS = [
   `CREATE TABLE feedback_drafts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent TEXT NOT NULL,
+    harness TEXT,
     kind TEXT NOT NULL,
     title TEXT NOT NULL,
     description TEXT NOT NULL,

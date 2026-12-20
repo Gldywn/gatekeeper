@@ -279,10 +279,7 @@ export function registerTools(
         "Draft a bug report, feature idea or feedback about Gatekeeper for the person to review. Use plain text without hidden or formatting characters, including those in some emoji sequences. Never include connection names, SQL, results or anything about the person's databases. Leave out personal data and secrets. Do not report vulnerabilities here. Only the person can publish on GitHub.",
       inputSchema: feedbackSchema,
     },
-    (input) =>
-      call(() =>
-        proposeFeedback(ctx, registrationId, getSession(ctx, sessionId)?.project ?? "", input),
-      ),
+    (input) => call(() => proposeFeedback(ctx, registrationId, getSession(ctx, sessionId), input)),
   );
   server.registerTool(
     "propose_permissions",

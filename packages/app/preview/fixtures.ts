@@ -43,7 +43,8 @@ export function feedbackDrafts(): FeedbackDraft[] {
   const rows: FeedbackDraft[] = [
     {
       id: 1,
-      agent: "Codex",
+      agent: "analytics",
+      harness: "codex-cli",
       kind: "Bug report",
       title: "Audit Trail loses my place when I go back",
       description:
@@ -54,7 +55,8 @@ export function feedbackDrafts(): FeedbackDraft[] {
     },
     {
       id: 2,
-      agent: "Claude Code",
+      agent: "billing-api",
+      harness: "claude-code",
       kind: "Feature idea",
       title: "Filter Audit Trail by agent",
       description:
@@ -63,7 +65,8 @@ export function feedbackDrafts(): FeedbackDraft[] {
     },
     {
       id: 3,
-      agent: "Codex",
+      agent: "",
+      harness: "codex-cli",
       kind: "Feedback",
       title: "The new connection colors help",
       description: "I can tell my connections apart even with the sidebar closed.",

@@ -1,6 +1,7 @@
 import {
   descriptionLimit,
   type FeedbackDraft,
+  type FeedbackFields,
   feedbackKinds,
   titleLimit,
 } from "../../shared/src/feedback";
@@ -19,8 +20,7 @@ import { switchInput } from "../../ui/src/render/controls";
 import { heading } from "./appearance";
 import { issue } from "./issue";
 
-type Summary = Pick<FeedbackDraft, "id" | "title" | "kind" | "agent">;
-type Fields = Omit<FeedbackDraft, "id" | "agent">;
+type Summary = Omit<FeedbackDraft, "description" | "includeVersions">;
 const glyph = (path: string) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 const icons = {
@@ -33,15 +33,15 @@ const icons = {
 const monitor = glyph("M4 3h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 18v4m-4 0h8");
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
 const request = (input: object) => invoke({ action: "feedback", input });
-const agentName = (name: string) =>
-  `<span class="draft-agent" data-name="${escapeHtml(name)}"><span aria-hidden="true">${agentBadge(name)}</span>${escapeHtml(name)}</span>`;
+const agentName = ({ agent, harness }: Summary) =>
+  `<span class="draft-agent" data-harness="${escapeHtml(harness ?? "")}"><span aria-hidden="true">${agentBadge(harness)}</span>${escapeHtml(agent)}</span>`;
 const unavailable = () => console.error("Feedback drafts unavailable");
 
 export function feedback(main: HTMLElement, version: string) {
   const unsaved = new Map<number, FeedbackDraft>();
   let total = 0;
-  let personal: Fields = blank();
-  function blank(): Fields {
+  let personal = blank();
+  function blank(): FeedbackFields {
     return { kind: "Feedback", title: "", description: "", includeVersions: true };
   }
   function count(n: number) {
@@ -82,7 +82,7 @@ export function feedback(main: HTMLElement, version: string) {
           .map(
             (row) => `<button data-draft="${row.id}">
         <span class="model-mark">${icons[row.kind]}</span>
-        <span><b>${escapeHtml(row.title)}</b><small>${row.kind}${agentName(row.agent)}</small></span>${chevronRight}</button>`,
+        <span><b>${escapeHtml(row.title)}</b><small>${row.kind}${agentName(row)}</small></span>${chevronRight}</button>`,
           )
           .join(""),
       );
@@ -126,7 +126,7 @@ export function feedback(main: HTMLElement, version: string) {
     const dialog = document.createElement("dialog");
     dialog.className = "issue-draft sheet flow";
     dialog.setAttribute("aria-labelledby", "heading");
-    const source = draft?.agent ? `<small>Proposed by ${agentName(draft.agent)}</small>` : "";
+    const source = draft ? `<small>Proposed by ${agentName(draft)}</small>` : "";
     const copyLabel = `${copyIcon}Copy text`;
     dialog.innerHTML = `${heading(`Issue draft${source}`)}
       <div class="flowbody">
@@ -157,8 +157,8 @@ export function feedback(main: HTMLElement, version: string) {
     let failed = false;
     let copyFailed = false;
     let busy = false;
-    const fields = (): Fields => ({
-      kind: find<HTMLInputElement>("[name=kind]:checked").value as Fields["kind"],
+    const fields = (): FeedbackFields => ({
+      kind: find<HTMLInputElement>("[name=kind]:checked").value as FeedbackFields["kind"],
       title: title.value,
       description: description.value,
       includeVersions: toggle.checked,
