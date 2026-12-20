@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import type { Executor, ExecutorConfig, RunOutcome } from "./contract.ts";
+import type { Executor, ExecutorConfig, RunOutcome, RunRequest } from "./contract.ts";
 
 const binary = fileURLToPath(
   new URL("../../app/src-tauri/target/debug/examples/conformance", import.meta.url),
@@ -33,10 +33,14 @@ const refused: RunOutcome = {
   dispatched: false,
 };
 
+// The native host's explicit call for a change the service bound to write or destructive.
+// The contract's run never takes one.
+export type ChangeRequest = Omit<RunRequest, "access"> & { access: "write" | "destructive" };
+
 export function native(
   config: ExecutorConfig,
   lease?: number,
-): Executor & { probe(): Promise<boolean> } {
+): Executor & { probe(): Promise<boolean>; change(request: ChangeRequest): Promise<RunOutcome> } {
   const child = spawn(binary, [], {
     env: {
       TMPDIR: process.env.TMPDIR,
@@ -78,24 +82,30 @@ export function native(
     password,
     ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
   };
+  async function call(method: string, request: RunRequest | ChangeRequest) {
+    if (
+      closing ||
+      !request ||
+      typeof request.attemptId !== "string" ||
+      !request.attemptId.isWellFormed() ||
+      typeof request.sql !== "string" ||
+      !request.sql.isWellFormed()
+    )
+      return refused;
+    return send<RunOutcome>(
+      { method, request, lease, connection },
+      { ok: false, kind: "connection", message: "The connection was lost.", dispatched: true },
+    );
+  }
   return {
     probe() {
       return send({ method: "probe", connection }, false);
     },
-    async run(request) {
-      if (
-        closing ||
-        !request ||
-        typeof request.attemptId !== "string" ||
-        !request.attemptId.isWellFormed() ||
-        typeof request.sql !== "string" ||
-        !request.sql.isWellFormed()
-      )
-        return refused;
-      return send<RunOutcome>(
-        { method: "run", request, lease, connection },
-        { ok: false, kind: "connection", message: "The connection was lost.", dispatched: true },
-      );
+    run(request) {
+      return call("run", request);
+    },
+    change(request) {
+      return call("change", request);
     },
     async cancel({ attemptId }) {
       if (closing) return { kind: "notFound" };

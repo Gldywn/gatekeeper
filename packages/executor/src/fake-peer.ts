@@ -37,6 +37,7 @@ export const backend = {
   parseComplete: () => message("1"),
   bindComplete: () => message("2"),
   emptyQuery: () => message("I"),
+  noData: () => message("n"),
   // [name, type OID] per column, text format.
   rowDescription: (columns: [string, number][]) =>
     message(

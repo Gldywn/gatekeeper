@@ -1,0 +1,498 @@
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { RunOutcome } from "./contract.ts";
+import {
+  backend,
+  type FakeOptions,
+  type Reply,
+  rowsReply,
+  type Seen,
+  startFake,
+} from "./fake-peer.ts";
+import { type ChangeRequest, native } from "./native-adapter.ts";
+
+const guard = "DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1";
+const identity = "SELECT session_user, current_user";
+const setup = (timeout = 1000) => [
+  "BEGIN TRANSACTION READ WRITE",
+  `SET LOCAL statement_timeout = ${timeout}`,
+  guard,
+  identity,
+];
+const target = (port: number) => ({
+  host: "127.0.0.1",
+  port,
+  user: "writer",
+  database: "ledger",
+  tls: { mode: "disable" as const },
+  password: randomUUID(),
+  connectTimeoutMs: 5000,
+});
+const change = (changes: Partial<ChangeRequest> = {}): ChangeRequest => ({
+  attemptId: randomUUID(),
+  sql: "UPDATE items SET price = 12 WHERE price = 10",
+  access: "write",
+  timeoutMs: 1000,
+  deadline: Date.now() + 10000,
+  maxRows: 10,
+  maxBytes: 1000,
+  ...changes,
+});
+async function once(port: number, req: ChangeRequest): Promise<RunOutcome> {
+  const executor = native(target(port));
+  try {
+    return await executor.change(req);
+  } finally {
+    await executor.close();
+  }
+}
+const updated = (count: number) => [
+  backend.parseComplete(),
+  backend.bindComplete(),
+  backend.noData(),
+  backend.commandComplete(`UPDATE ${count}`),
+  backend.ready("T"),
+];
+
+// Answers the setup as PostgreSQL would for the saved login, and ends the transaction on
+// COMMIT or ROLLBACK unless onCommit answers instead.
+function peer(
+  options: FakeOptions & { login?: string; onCommit?: (reply: Reply, seen: Seen) => void } = {},
+) {
+  const { login = "writer", onCommit, ...rest } = options;
+  return startFake({
+    onSimple(sql, reply, seen) {
+      if (sql === identity)
+        return reply.send(
+          backend.rowDescription([
+            ["session_user", 19],
+            ["current_user", 19],
+          ]),
+          backend.dataRow([login, login]),
+          backend.commandComplete("SELECT 1"),
+          backend.ready("T"),
+        );
+      if (sql === "COMMIT" && onCommit) return onCommit(reply, seen);
+      const ends = sql === "COMMIT" || sql === "ROLLBACK";
+      reply.send(backend.commandComplete(sql.split(" ")[0]!), backend.ready(ends ? "I" : "T"));
+    },
+    ...rest,
+  });
+}
+
+describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () => {
+  it("commits one unchanged statement in a read-write transaction as the saved login", async () => {
+    const server = await peer({ onStatement: (_sql, reply) => reply.send(...updated(2)) });
+    try {
+      const req = change();
+      expect(await once(server.port, req)).toEqual({
+        ok: true,
+        fields: [],
+        rows: [],
+        truncated: false,
+        rowCount: 0,
+        affectedRows: 2,
+      });
+      const [seen] = server.connections;
+      expect(seen?.startup?.options).toContain("default_transaction_read_only=on");
+      expect(seen?.simple).toEqual([...setup(), "COMMIT"]);
+      expect(seen?.parsed).toEqual([req.sql]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps the contract's run read-only and a change off the read path", async () => {
+    const server = await peer();
+    const exec = native(target(server.port));
+    try {
+      const write = { ...change(), access: "write" } as unknown as Parameters<typeof exec.run>[0];
+      expect(await exec.run(write)).toMatchObject({ kind: "refused", dispatched: false });
+      const read = { ...change(), access: "read" } as unknown as ChangeRequest;
+      expect(await exec.change(read)).toMatchObject({ kind: "refused", dispatched: false });
+      expect(server.connections).toHaveLength(0);
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+
+  it("refuses another identity before dispatch", async () => {
+    const server = await peer({ login: "other" });
+    try {
+      expect(await once(server.port, change())).toMatchObject({
+        ok: false,
+        kind: "connection",
+        dispatched: false,
+      });
+      expect(server.connections[0]?.parsed).toEqual([]);
+      expect(server.connections[0]?.simple).toEqual([...setup(), "ROLLBACK"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("drains rows past the caps, keeps the total and counts only what the statement changed", async () => {
+    const server = await peer({
+      onStatement(_sql, reply) {
+        const [parse, bind, description, ...rest] = rowsReply([["id", 23]], [["1"], ["2"], ["3"]]);
+        rest.splice(-2, 1, backend.commandComplete("UPDATE 3"));
+        reply.send(parse!, bind!, description!, ...rest);
+      },
+    });
+    try {
+      expect(await once(server.port, change({ maxRows: 1 }))).toEqual({
+        ok: true,
+        fields: [{ name: "id", typeOid: 23 }],
+        rows: [["1"]],
+        truncated: true,
+        rowCount: 3,
+        affectedRows: 3,
+      });
+      expect(server.connections[0]?.simple.at(-1)).toBe("COMMIT");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("discards rows and never commits when the statement fails late", async () => {
+    const server = await peer({
+      onStatement(_sql, reply) {
+        reply.send(
+          backend.parseComplete(),
+          backend.bindComplete(),
+          backend.rowDescription([["id", 23]]),
+          backend.dataRow(["1"]),
+          backend.error("22012", "division by zero"),
+          backend.ready("E"),
+        );
+      },
+    });
+    try {
+      const outcome = await once(server.port, change());
+      expect(outcome).toEqual({
+        ok: false,
+        kind: "database",
+        code: "22012",
+        dispatched: true,
+        message: "The statement failed.",
+      });
+      await server.connections[0]?.closed;
+      expect(server.connections[0]?.simple).toEqual([...setup(), "ROLLBACK"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("reports a commit only on PostgreSQL's confirmation, and nothing it cannot confirm", async () => {
+    const answers: ((reply: Reply) => void)[] = [
+      (reply) => reply.destroy(),
+      (reply) => reply.send(backend.error("23505", "deferred"), backend.ready("I")),
+      (reply) => {
+        reply.send(backend.error("57P01", "terminating", "FATAL"));
+        reply.destroy();
+      },
+      (reply) => reply.send(backend.commandComplete("ROLLBACK"), backend.ready("I")),
+      (reply) => reply.send(backend.commandComplete("COMMIT"), backend.ready("T")),
+    ];
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updated(1)),
+      onCommit: (reply, seen) => answers[seen.index]!(reply),
+    });
+    try {
+      const outcomes = [];
+      for (const _ of answers) outcomes.push(await once(server.port, change()));
+      const unknown = { ok: false, kind: "connection", dispatched: true };
+      expect(outcomes).toMatchObject([
+        unknown,
+        { ok: false, kind: "database", code: "23505", dispatched: true, rolledBack: true },
+        unknown,
+        { ok: false, kind: "database", dispatched: true, rolledBack: true },
+        unknown,
+      ]);
+      for (const i of [0, 2, 3, 4]) expect(outcomes[i]).not.toHaveProperty("code");
+      for (const i of [0, 2, 4]) expect(outcomes[i]).not.toHaveProperty("rolledBack");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("never commits after the statement ended or left the transaction", async () => {
+    const replies = [
+      ["COMMIT", "I"],
+      ["ROLLBACK", "I"],
+      ["COMMIT", "T"],
+      ["UPDATE 1", "I"],
+      ["UPDATE 1", "E"],
+    ] as const;
+    const server = await peer({
+      onStatement(_sql, reply, seen) {
+        const [tag, status] = replies[seen.index]!;
+        reply.send(
+          backend.parseComplete(),
+          backend.bindComplete(),
+          backend.noData(),
+          backend.commandComplete(tag),
+          backend.ready(status),
+        );
+      },
+    });
+    try {
+      const outcomes = [];
+      for (const _ of replies) outcomes.push(await once(server.port, change({ sql: "COMMIT" })));
+      // The statement's own COMMIT or ROLLBACK, even AND CHAIN, settled it: no second commit.
+      for (const outcome of outcomes.slice(0, 3)) expect(outcome).toMatchObject({ ok: true });
+      for (const outcome of outcomes.slice(3))
+        expect(outcome).toMatchObject({ ok: false, kind: "connection", dispatched: true });
+      for (const seen of server.connections) expect(seen.simple).not.toContain("COMMIT");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("rolls back on a stop that arrives before the commit, even when the statement completes", async () => {
+    const started = Promise.withResolvers<void>();
+    let answer: () => void = () => {};
+    const server = await peer({
+      finishCancel: true,
+      onStatement(_sql, reply) {
+        answer = () => reply.send(...updated(1));
+        started.resolve();
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const req = change({ timeoutMs: 8000 });
+      const result = exec.change(req);
+      await started.promise;
+      expect(await exec.cancel(req)).toEqual({ kind: "sent" });
+      answer();
+      expect(await result).toMatchObject({
+        ok: false,
+        kind: "cancelled",
+        dispatched: true,
+        rolledBack: true,
+      });
+      expect(server.connections[0]?.simple).toEqual([...setup(8000), "ROLLBACK"]);
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+
+  it("answers that a stop is too late once the commit is permitted", async () => {
+    const committing = Promise.withResolvers<void>();
+    let answer: () => void = () => {};
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updated(1)),
+      onCommit(reply) {
+        answer = () => reply.send(backend.commandComplete("COMMIT"), backend.ready("I"));
+        committing.resolve();
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const req = change({ timeoutMs: 8000 });
+      const result = exec.change(req);
+      await committing.promise;
+      expect(await exec.cancel(req)).toEqual({ kind: "committing" });
+      answer();
+      expect(await result).toMatchObject({ ok: true, affectedRows: 1 });
+      expect(server.connections.filter((s) => s.cancel)).toHaveLength(0);
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+
+  it("reports a commit that never answers as uncertain and reaps the process", async () => {
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updated(1)),
+      onCommit() {},
+    });
+    try {
+      expect(await once(server.port, change({ timeoutMs: 100 }))).toMatchObject({
+        ok: false,
+        kind: "timeout",
+        dispatched: true,
+      });
+      await server.connections[0]?.closed;
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+const disposable = Number(process.env.GATEKEEPER_DISPOSABLE_PG_PORT);
+describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
+  const schema = `write_${randomUUID().replaceAll("-", "")}`;
+  const table = `${schema}.items`;
+  const role = `${schema}_other`;
+  // Its own login, so role settings here and in the read suite never reach each other's sessions.
+  const login = `${schema}_login`;
+  const config = { ...target(disposable), user: login, database: "gatekeeper_test" };
+  let observer: pg.Client;
+  let executor: ReturnType<typeof native>;
+  beforeAll(async () => {
+    expect(
+      Number.isInteger(disposable) &&
+        disposable >= 10240 &&
+        disposable <= 65535 &&
+        disposable !== 54329,
+    ).toBe(true);
+    observer = new pg.Client({
+      connectionString: `postgres://gatekeeper_test@127.0.0.1:${disposable}/gatekeeper_test`,
+      connectionTimeoutMillis: 3000,
+    });
+    await observer.connect();
+    await observer.query(`
+      CREATE ROLE ${login} LOGIN;
+      CREATE SCHEMA ${schema} AUTHORIZATION ${login};
+      CREATE TABLE ${table} (id serial PRIMARY KEY, price int);
+      CREATE TABLE ${schema}.once (v int UNIQUE DEFERRABLE INITIALLY DEFERRED);
+      GRANT ALL ON ALL TABLES IN SCHEMA ${schema} TO ${login};
+      GRANT ALL ON ALL SEQUENCES IN SCHEMA ${schema} TO ${login};
+    `);
+    executor = native(config);
+  });
+  afterAll(async () => {
+    await executor?.close();
+    await observer?.query(`DROP SCHEMA ${schema} CASCADE; DROP ROLE ${login}`);
+    await observer?.end();
+  });
+  const reset = () =>
+    observer.query(
+      `TRUNCATE ${table} RESTART IDENTITY; INSERT INTO ${table} (price) VALUES (10), (10), (20)`,
+    );
+  const prices = async () =>
+    (await observer.query(`SELECT price FROM ${table} ORDER BY id`)).rows.map((r) => r.price);
+  const write = (sql: string, extra: Partial<ChangeRequest> = {}) =>
+    executor.change(change({ sql, timeoutMs: 5000, ...extra }));
+
+  it("commits an update and counts changed and returned rows apart", async () => {
+    await reset();
+    expect(await write(`UPDATE ${table} SET price = 12 WHERE price = 10`)).toEqual({
+      ok: true,
+      fields: [],
+      rows: [],
+      truncated: false,
+      rowCount: 0,
+      affectedRows: 2,
+    });
+    expect(await prices()).toEqual([12, 12, 20]);
+    expect(
+      await write(`UPDATE ${table} SET price = 15 WHERE price = 12 RETURNING id`),
+    ).toMatchObject({ ok: true, rows: [["1"], ["2"]], rowCount: 2, affectedRows: 2 });
+    expect(await write(`UPDATE ${table} SET price = 0 WHERE price < 0`)).toMatchObject({
+      ok: true,
+      affectedRows: 0,
+    });
+    expect(
+      await write(`INSERT INTO ${table} (price) VALUES (30) RETURNING current_user`),
+    ).toMatchObject({
+      ok: true,
+      rows: [[login]],
+      affectedRows: 1,
+    });
+    expect(await prices()).toEqual([15, 15, 20, 30]);
+  });
+
+  it("commits object changes without a count", async () => {
+    for (const sql of [
+      `CREATE TABLE ${schema}.extra (i int)`,
+      `CREATE INDEX extra_i ON ${schema}.extra (i)`,
+    ]) {
+      const outcome = await write(sql);
+      expect(outcome).toMatchObject({ ok: true, rows: [] });
+      expect(outcome).not.toHaveProperty("affectedRows");
+    }
+    expect(
+      (await observer.query(`SELECT to_regclass('${schema}.extra_i') IS NOT NULL AS made`)).rows,
+    ).toEqual([{ made: true }]);
+  });
+
+  it("changes nothing when the statement, its second statement or the commit fails", async () => {
+    await reset();
+    expect(
+      await write(`UPDATE ${table} SET price = price + 1 RETURNING 10 / (id - 2)`),
+    ).toMatchObject({ ok: false, kind: "database", code: "22012", dispatched: true });
+    expect(
+      await write(
+        `INSERT INTO ${table} (price) VALUES (1); INSERT INTO ${table} (price) VALUES (2)`,
+      ),
+    ).toMatchObject({ ok: false, kind: "database", code: "42601", dispatched: true });
+    expect(await write(`CREATE INDEX CONCURRENTLY never ON ${table} (price)`)).toMatchObject({
+      ok: false,
+      kind: "database",
+      code: "25001",
+    });
+    expect(await prices()).toEqual([10, 10, 20]);
+    expect(await write(`INSERT INTO ${schema}.once VALUES (1), (1)`)).toMatchObject({
+      ok: false,
+      kind: "database",
+      code: "23505",
+      dispatched: true,
+      rolledBack: true,
+    });
+    expect((await observer.query(`SELECT count(*)::int AS n FROM ${schema}.once`)).rows).toEqual([
+      { n: 0 },
+    ]);
+    expect(
+      (await observer.query(`SELECT to_regclass('${schema}.never') IS NULL AS absent`)).rows,
+    ).toEqual([{ absent: true }]);
+  });
+
+  it("leaves transaction control to PostgreSQL and never commits twice", async () => {
+    for (const sql of ["COMMIT", "ROLLBACK", "COMMIT AND CHAIN", `SAVEPOINT ${schema}`])
+      expect(await write(sql), sql).toMatchObject({ ok: true });
+    expect(await write(`PREPARE TRANSACTION '${schema}'`)).toMatchObject({
+      ok: false,
+      code: "0A000",
+    });
+    expect(
+      (
+        await observer.query(
+          `SELECT count(*)::int AS n FROM pg_prepared_xacts WHERE gid = '${schema}'`,
+        )
+      ).rows,
+    ).toEqual([{ n: 0 }]);
+  });
+
+  it("times out or stops before the commit without changing anything", async () => {
+    await reset();
+    const slow = `UPDATE ${table} SET price = 99 WHERE pg_sleep(1) IS NOT NULL`;
+    expect(await write(slow, { timeoutMs: 200 })).toMatchObject({
+      ok: false,
+      kind: "timeout",
+      code: "57014",
+      dispatched: true,
+    });
+    const req = change({ sql: slow, timeoutMs: 8000 });
+    const result = executor.change(req);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await executor.cancel(req)).toEqual({ kind: "sent" });
+    expect(await result).toMatchObject({ ok: false, kind: "cancelled", code: "57014" });
+    expect(await prices()).toEqual([10, 10, 20]);
+  });
+
+  it("refuses a change when a role default would run it as another identity", async () => {
+    await reset();
+    // The other role could change the table: only the identity check stops the statement.
+    await observer.query(`CREATE ROLE ${role} NOLOGIN; GRANT ${role} TO ${login};
+      GRANT ALL ON ALL TABLES IN SCHEMA ${schema} TO ${role}; GRANT USAGE ON SCHEMA ${schema} TO ${role};
+      ALTER ROLE ${login} SET role = ${role}`);
+    try {
+      expect(await write(`UPDATE ${table} SET price = 0`)).toMatchObject({
+        ok: false,
+        kind: "connection",
+        dispatched: false,
+      });
+    } finally {
+      await observer.query(
+        `ALTER ROLE ${login} RESET role; DROP OWNED BY ${role}; DROP ROLE ${role}`,
+      );
+    }
+    expect(await prices()).toEqual([10, 10, 20]);
+  });
+});

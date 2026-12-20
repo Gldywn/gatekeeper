@@ -74,18 +74,19 @@ impl ResultSet {
     }
 }
 
+/// `change` comes from the parent's argument, so a read child never opens a writable transaction.
 #[cfg(target_os = "macos")]
-pub fn from_host() -> Result<(), ()> {
+pub fn from_host(change: bool) -> Result<(), ()> {
     unsafe extern "C" {
         fn executor_parent() -> bool;
     }
     if !unsafe { executor_parent() } {
         return Err(());
     }
-    child()
+    child(change)
 }
 
-pub fn child() -> Result<(), ()> {
+pub fn child(change: bool) -> Result<(), ()> {
     use std::io::BufRead;
     let mut line = String::new();
     io::stdin()
@@ -94,12 +95,14 @@ pub fn child() -> Result<(), ()> {
         .read_line(&mut line)
         .map_err(|_| ())?;
     let job: Job = serde_json::from_str(&line).map_err(|_| ())?;
-    crate::executor::Run::parse(
-        &serde_json::to_value(&job.request).map_err(|_| ())?,
-        u64::MAX,
-    )?;
+    let body = serde_json::to_value(&job.request).map_err(|_| ())?;
+    if change {
+        crate::executor::Run::parse_change(&body, u64::MAX)?;
+    } else {
+        crate::executor::Run::parse(&body, u64::MAX)?;
+    }
     let mut cleanup = None;
-    let result = match Client::connect(&job.connection, job.request.timeout_ms) {
+    let result = match Client::connect(&job.connection, job.request.timeout_ms, change) {
         Ok(mut client) => {
             // A prepared transaction survives both rollback and disconnect. PostgreSQL
             // refuses to prepare a transaction with an open WITH HOLD cursor. Its
@@ -107,6 +110,14 @@ pub fn child() -> Result<(), ()> {
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
+            // A pooler mapping or a role default must not turn a change into another identity's.
+            if change && !client.runs_as(&job.connection.fields.user) {
+                serde_json::to_writer(io::stdout().lock(), &failure("connection", false, None))
+                    .map_err(|_| ())?;
+                io::stdout().write_all(b"\n").map_err(|_| ())?;
+                let _ = client.command("ROLLBACK");
+                return Ok(());
+            }
             let mut view = json!(false);
             if let Some(input) = &job.request.permission_check {
                 let (check, named) = structure::permissions(&mut client, input)
@@ -159,13 +170,19 @@ pub fn child() -> Result<(), ()> {
                 io::stdout().write_all(b"D").map_err(|_| ())?;
                 failure("refused", false, None)
             } else {
-                let (result, complete) = client
-                    .execute(&sql, job.request.max_rows, job.request.max_bytes)
-                    .unwrap_or_else(|_| (failure("connection", true, None), false));
-                if complete {
-                    cleanup = Some(client);
+                let (result, complete, tag) = client
+                    .execute(&sql, job.request.max_rows, job.request.max_bytes, change)
+                    .unwrap_or_else(|_| (failure("connection", true, None), false, String::new()));
+                if change && result["ok"] == true {
+                    client
+                        .settle(result, &tag)
+                        .unwrap_or_else(|_| failure("connection", true, None))
+                } else {
+                    if complete {
+                        cleanup = Some(client);
+                    }
+                    result
                 }
-                result
             }
         }
         Err(ConnectError::Mismatch) => failure("connection", false, None),
@@ -180,7 +197,133 @@ pub fn child() -> Result<(), ()> {
     Ok(())
 }
 
+impl Rows {
+    fn tag(&self) -> String {
+        let ptr = unsafe { pq::PQcmdStatus(self.0) };
+        if ptr.is_null() {
+            return String::new();
+        }
+        unsafe { CStr::from_ptr(ptr) }
+            .to_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Rows the top-level statement itself changed. A modifying CTE under an outer SELECT,
+    /// triggers and cascades are not counted, and a count a JSON number cannot hold is left out.
+    fn changed(&self) -> Option<u64> {
+        let tag = self.tag();
+        if !matches!(
+            tag.split(' ').next(),
+            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
+        ) {
+            return None;
+        }
+        let ptr = unsafe { pq::PQcmdTuples(self.0) };
+        if ptr.is_null() {
+            return None;
+        }
+        unsafe { CStr::from_ptr(ptr) }
+            .to_str()
+            .ok()?
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n < 1 << 53)
+    }
+
+    fn confirms(&self, tag: &str) -> bool {
+        (unsafe { pq::PQresultStatus(self.0) }) == PGRES_COMMAND_OK && self.tag() == tag
+    }
+
+    // FATAL or PANIC can arrive after the commit record is durable.
+    fn definitive(&self) -> bool {
+        let ptr =
+            unsafe { pq::PQresultErrorField(self.0, pq::PG_DIAG_SEVERITY_NONLOCALIZED as i32) };
+        let failed = unsafe { pq::PQresultStatus(self.0) } == PGRES_FATAL_ERROR;
+        failed && !ptr.is_null() && unsafe { CStr::from_ptr(ptr) } == c"ERROR"
+    }
+}
+
 impl Client {
+    /// The login the change runs as, checked against the saved User: no proxy mapping, no
+    /// role default switched it.
+    fn runs_as(&mut self, user: &str) -> bool {
+        let Ok(rows) = self.query("SELECT session_user, current_user", PGRES_TUPLES_OK) else {
+            return false;
+        };
+        unsafe {
+            pq::PQntuples(rows.0) == 1
+                && pq::PQnfields(rows.0) == 2
+                && (0..2).all(|i| {
+                    pq::PQgetisnull(rows.0, 0, i) == 0
+                        && CStr::from_ptr(pq::PQgetvalue(rows.0, 0, i)).to_bytes()
+                            == user.as_bytes()
+                })
+        }
+    }
+
+    fn end(&mut self, sql: &CStr) -> Option<Rows> {
+        let rows = unsafe { Rows(pq::PQexec(self.0, sql.as_ptr())) };
+        (!rows.0.is_null()
+            && self.utf8()
+            && unsafe { pq::PQtransactionStatus(self.0) }
+                == pq::PGTransactionStatusType::PQTRANS_IDLE)
+            .then_some(rows)
+    }
+
+    /// The approved statement completed in the open transaction. Commit it only with the
+    /// parent's leave, and call it done only on PostgreSQL's own confirmation.
+    fn settle(&mut self, result: Value, tag: &str) -> Result<Value, ()> {
+        // The statement ended the executor's transaction itself: never a second commit.
+        if matches!(tag.split(' ').next(), Some("COMMIT" | "ROLLBACK")) {
+            return Ok(result);
+        }
+        if unsafe { pq::PQtransactionStatus(self.0) }
+            != pq::PGTransactionStatusType::PQTRANS_INTRANS
+        {
+            return Err(());
+        }
+        let mut out = io::stdout().lock();
+        out.write_all(b"commit\n")
+            .and_then(|_| out.flush())
+            .map_err(|_| ())?;
+        drop(out);
+        // A stop that reached the parent first is already part of its decision.
+        let mut decision = [b'S'];
+        while decision == [b'S'] {
+            io::stdin().read_exact(&mut decision).map_err(|_| ())?;
+        }
+        if decision == [b'A'] {
+            let mut stopped = failure("cancelled", true, None);
+            if self
+                .end(c"ROLLBACK")
+                .is_some_and(|r| r.confirms("ROLLBACK"))
+            {
+                stopped["rolledBack"] = json!(true);
+            }
+            return Ok(stopped);
+        }
+        if decision != [b'C'] {
+            return Err(());
+        }
+        let rows = self.end(c"COMMIT").ok_or(())?;
+        if rows.confirms("COMMIT") {
+            return Ok(result);
+        }
+        // PostgreSQL ended the transaction without committing it.
+        let mut failed = if rows.confirms("ROLLBACK") {
+            failure("database", true, None)
+        } else if rows.definitive()
+            && unsafe { pq::PQstatus(self.0) } == pq::ConnStatusType::CONNECTION_OK
+        {
+            failure("database", true, Some(rows.error_code().ok_or(())?))
+        } else {
+            return Err(());
+        };
+        failed["rolledBack"] = json!(true);
+        Ok(failed)
+    }
+
     fn cancel(&self) -> bool {
         use pq::PostgresPollingStatusType::*;
         use std::time::{Duration, Instant};
@@ -248,12 +391,15 @@ impl Client {
         }
     }
 
+    /// A change drains rows past the caps, since only a completed statement may commit,
+    /// and reports the terminal command tag with its counts.
     fn execute(
         &mut self,
         sql: &CStr,
         limit: usize,
         mut remaining: usize,
-    ) -> Result<(Value, bool), ()> {
+        drain: bool,
+    ) -> Result<(Value, bool, String), ()> {
         // The extended protocol rejects multiple statements. Never retry a handoff.
         unsafe {
             if pq::PQsendQueryParams(
@@ -277,6 +423,9 @@ impl Client {
         let mut finished = false;
         let mut error = None;
         let mut cancelled = None;
+        let mut total = 0_u64;
+        let mut tag = String::new();
+        let mut changed = None;
         loop {
             let rows = self.next(&mut cancelled)?;
             if !self.utf8() {
@@ -297,10 +446,15 @@ impl Client {
                     data.describe(&rows)?;
                     if status == PGRES_TUPLES_OK {
                         finished = true;
-                    } else if !data.keep(&rows, &mut remaining, limit)? {
-                        // Closing the session drops the transaction without draining unbounded rows.
-                        data.truncated = true;
-                        break;
+                    } else {
+                        total += 1;
+                        if !data.truncated && !data.keep(&rows, &mut remaining, limit)? {
+                            data.truncated = true;
+                            // Closing the session drops a read without draining unbounded rows.
+                            if !drain {
+                                break;
+                            }
+                        }
                     }
                 }
                 PGRES_EMPTY_QUERY | PGRES_COMMAND_OK => finished = true,
@@ -321,12 +475,22 @@ impl Client {
                 }
                 _ => return Err(()),
             }
+            if finished && error.is_none() {
+                tag = rows.tag();
+                changed = rows.changed();
+            }
         }
         if let Some(error) = error {
-            return Ok((error, true));
+            return Ok((error, true, String::new()));
         }
         let mut result = serde_json::to_value(data).map_err(|_| ())?;
         result["ok"] = json!(true);
-        Ok((result, finished))
+        if drain {
+            result["rowCount"] = json!(total);
+            if let Some(count) = changed {
+                result["affectedRows"] = json!(count);
+            }
+        }
+        Ok((result, finished, tag))
     }
 }

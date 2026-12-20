@@ -12,7 +12,8 @@ fn respond(id: Value, reply: Value) {
 
 fn main() -> Result<(), ()> {
     match std::env::args().nth(1).as_deref() {
-        Some("--read") => return postgres::read::child(),
+        Some("--read") => return postgres::read::child(false),
+        Some("--write") => return postgres::read::child(true),
         Some("--test-connection") => return postgres::probe(),
         _ => (),
     }
@@ -31,16 +32,18 @@ fn main() -> Result<(), ()> {
                     respond(id, json!(probes.test(connection) == Ok(true)));
                 }));
             }
-            Some("run") => {
+            // The contract's run stays read-only. A change is a separate, explicit call,
+            // as the host makes it only from a binding the service returned.
+            Some(method @ ("run" | "change")) => {
                 let connection =
                     serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;
-                executor.run(
-                    connection,
-                    &body["request"],
-                    body["lease"].as_u64().unwrap_or(u64::MAX),
-                    None,
-                    move |reply| respond(id, reply),
-                );
+                let lease = body["lease"].as_u64().unwrap_or(u64::MAX);
+                let reply = move |reply| respond(id, reply);
+                if method == "run" {
+                    executor.run(connection, &body["request"], lease, None, reply);
+                } else {
+                    executor.run_change(connection, &body["request"], lease, None, reply);
+                }
             }
             Some("cancel") => {
                 let answer = executor.cancel(body["attemptId"].as_str().ok_or(())?);

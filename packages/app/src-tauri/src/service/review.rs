@@ -436,7 +436,9 @@ impl Reviews {
 
 fn capped(mut result: Value) -> Result<Value, ()> {
     if result["ok"] != true {
+        // Only PostgreSQL's confirmed rollback makes a failure without SQLSTATE certain.
         let uncertain = result["dispatched"] == true
+            && result["rolledBack"] != true
             && (result["kind"] == "connection" || result["code"].is_null());
         let error = if uncertain {
             "execution_unknown"
@@ -457,11 +459,17 @@ fn capped(mut result: Value) -> Result<Value, ()> {
     }
     let rows = std::mem::take(&mut result["rows"]);
     let rows = rows.as_array().ok_or(())?;
-    let total = (result["truncated"] != true).then_some(rows.len());
+    // A change drains its rows, so it knows the total even past the cut.
+    let total = result["rowCount"]
+        .as_u64()
+        .or((result["truncated"] != true).then_some(rows.len() as u64));
     let mut outcome = json!({
         "status": "approved", "fields": result["fields"], "rows": [],
         "truncated": result["truncated"], "rowCount": total,
     });
+    if let Some(changed) = result["affectedRows"].as_u64() {
+        outcome["affectedRows"] = json!(changed);
+    }
     let mut size = serde_json::to_vec(&outcome).map_err(|_| ())?.len();
     if size > MAX_BYTES {
         return Err(());
@@ -1378,6 +1386,30 @@ fn distinguishes_unsent_failures_from_lost_results() {
         failed("database", true, Some("42703".into()))["sqlstate"],
         "42703"
     );
+    let mut rolled = crate::executor::failure("cancelled", true, None);
+    assert_eq!(
+        capped(rolled.clone()).unwrap()["error"],
+        "execution_unknown"
+    );
+    rolled["rolledBack"] = json!(true);
+    assert_eq!(
+        capped(rolled).unwrap(),
+        json!({"status":"failed","error":"Stop requested"})
+    );
+}
+
+#[test]
+fn keeps_a_change_receipt_past_the_cut() {
+    let change = json!({"ok":true,"fields":[{"name":"id","typeOid":23}],"rows":[["1"]],
+        "truncated":true,"rowCount":3,"affectedRows":3});
+    assert_eq!(
+        capped(change).unwrap(),
+        json!({"status":"approved","fields":[{"name":"id","typeOid":23}],"rows":[["1"]],
+            "truncated":true,"rowCount":3,"affectedRows":3})
+    );
+    let silent =
+        json!({"ok":true,"fields":[],"rows":[],"truncated":false,"rowCount":0,"affectedRows":2});
+    assert_eq!(capped(silent).unwrap()["affectedRows"], 2);
 }
 
 #[test]
