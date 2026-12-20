@@ -301,7 +301,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       agent: "Codex CLI 2",
       includeVersions: true,
     });
-    const edit = { ...draft, id, description: "Edited", includeVersions: false };
+    const edit = { ...draft, id, description: "Edited\u00a0text", includeVersions: false };
+    for (const field of ["title", "description"]) {
+      for (const blank of ["", " \t "])
+        expect(await review({ action: "save", ...edit, [field]: blank })).toBeNull();
+    }
+    expect(await review(get)).toMatchObject(draft);
     expect(await review({ action: "save", ...edit })).toEqual({});
     expect(await call(next, name, draft)).toEqual(pending);
     expect(await review(get)).toEqual({ ...edit, agent: "Codex CLI 2" });

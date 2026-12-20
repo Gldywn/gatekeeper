@@ -14,8 +14,8 @@ const proposal = schema.strictObject({
 // invalid fields or values in its diagnostics.
 export const feedbackSchema = schema.looseObject({}).meta(schema.toJSONSchema(proposal));
 
-function exact(value: string) {
-  return !value.includes("\0") && value.isWellFormed();
+function editable(value: string) {
+  return !!value.trim() && !value.includes("\0") && value.isWellFormed();
 }
 
 function plain(value: string) {
@@ -69,9 +69,9 @@ export const feedbackCommand = z
           title: z
             .string()
             .max(titleLimit)
-            .refine(exact)
+            .refine(editable)
             .refine((s) => !/[\r\n]/.test(s)),
-          description: z.string().max(descriptionLimit).refine(exact),
+          description: z.string().max(descriptionLimit).refine(editable),
           includeVersions: z.boolean(),
         })
         .strict(),

@@ -86,6 +86,7 @@ function shell(body: Body): unknown {
       if (action === "list") return { page: drafts, more: false };
       const row = drafts.find((d) => d.id === id);
       if (!row) throw Error("unknown draft");
+      if (scenario.feedback === `${action}-error`) throw Error("draft unavailable");
       if (action === "get") return { ...row };
       if (action === "save") Object.assign(row, fields);
       if (action === "discard") drafts = drafts.filter((d) => d !== row);

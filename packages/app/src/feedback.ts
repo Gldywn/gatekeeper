@@ -38,6 +38,7 @@ const agentName = (name: string) =>
 const unavailable = () => console.error("Feedback drafts unavailable");
 
 export function feedback(main: HTMLElement, version: string) {
+  const unsaved = new Map<number, FeedbackDraft>();
   let total = 0;
   let personal: Fields = blank();
   function blank(): Fields {
@@ -93,8 +94,7 @@ export function feedback(main: HTMLElement, version: string) {
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest("button");
       if (button) {
-        dialog.close();
-        void edit(bubble, Number(button.dataset.draft) || undefined).catch(unavailable);
+        void edit(bubble, Number(button.dataset.draft) || undefined, dialog).catch(unavailable);
       } else if (event.target === dialog) {
         const { left, right, top, bottom } = dialog.getBoundingClientRect();
         if (
@@ -111,11 +111,15 @@ export function feedback(main: HTMLElement, version: string) {
     dialog.showModal();
   }
 
-  async function edit(bubble: HTMLButtonElement, id?: number) {
+  async function edit(bubble: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
     const [system, draft] = await Promise.all([
       invoke({ action: "systemVersion" }),
-      id ? (request({ action: "get", id }) as Promise<FeedbackDraft>) : undefined,
+      id
+        ? (unsaved.get(id) ?? (request({ action: "get", id }) as Promise<FeedbackDraft>))
+        : undefined,
     ]);
+    if (menu && !menu.open) return;
+    menu?.close();
     if (!bubble.isConnected || document.querySelector("dialog[open]")) return;
     const versions = `Gatekeeper ${version} on macOS ${system}`;
     const initial = draft ?? personal;
@@ -227,11 +231,14 @@ export function feedback(main: HTMLElement, version: string) {
           await request(action === "save" ? { action, id, ...data } : { action, id });
         }
         if (!id) personal = action === "save" ? data : blank();
-        else if (action !== "save") count(Math.max(0, total - 1));
-        dialog.close();
-        bubble.focus({ preventScroll: true });
+        else {
+          unsaved.delete(id);
+          if (action !== "save") count(Math.max(0, total - 1));
+        }
       } catch {
         unavailable();
+        if (action !== "save" || !draft) return;
+        unsaved.set(draft.id, { ...draft, ...data });
       } finally {
         busy = false;
         dialog.inert = false;
@@ -240,6 +247,8 @@ export function feedback(main: HTMLElement, version: string) {
           if (focused instanceof HTMLElement && dialog.contains(focused)) focused.focus();
         }
       }
+      dialog.close();
+      bubble.focus({ preventScroll: true });
     }
     find(".close").onclick = () => void act("save");
     dialog.oncancel = (event) => {
