@@ -25,6 +25,7 @@ import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 import { listActivity, readArchive } from "./store/audit.js";
 import { digest, queueTransaction, type StoreContext } from "./store/db.js";
+import { feedback, feedbackCommand } from "./store/feedback.js";
 import { settleQueue } from "./store/requests.js";
 
 const registrationId = z.string().uuid().toLowerCase();
@@ -117,6 +118,7 @@ const command = z.discriminatedUnion("command", [
     .strict(),
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("roster") }).strict(),
+  feedbackCommand,
   z.object({ command: z.literal("renew"), registrationId }).strict(),
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
   z.object({ command: z.literal("setIdentity"), cert: z.string(), key: z.string() }).strict(),
@@ -375,6 +377,8 @@ export async function serveAdmin(
       }
       case "list":
         return { accesses: accesses.list() };
+      case "feedback":
+        return host.update(() => feedback(ctx, input.input));
       case "roster": {
         const rows = ctx.db
           .prepare(`SELECT session_id,substr(harness_version,1,80) AS version,substr(session_label,1,200) AS label,
@@ -382,6 +386,7 @@ export async function serveAdmin(
           AND COALESCE(last_active,created_at)>=? ORDER BY created_at`)
           .all(ctx.now() - ctx.rosterIdleTtl) as { session_id: string }[];
         return {
+          drafts: ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get(),
           sessions: rows.flatMap(({ session_id, ...row }) => {
             const registrationId = sessions.registrationFor(session_id);
             if (!registrationId) return [];

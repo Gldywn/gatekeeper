@@ -526,6 +526,17 @@ async function proveRead(mode: unknown) {
     approve.click();
     await wait(resultCell);
     await invoke("captureSample", "verify");
+    await focus();
+    await invoke("captureSample", "feedback");
+    (await wait(".fb[data-drafts]")).click();
+    (await wait(".draft-list [data-draft]")).click();
+    await wait(".issue-draft .switch:checked");
+    if (
+      document.querySelector<HTMLInputElement>(".issue-draft [name=title]")?.value !== "Audit Trail"
+    )
+      throw Error("feedback draft");
+    (await wait(".issue-draft .discard")).click();
+    await wait(".fb:not([data-drafts])");
     await sleep(600);
     await checkAgent(".ix-row.done .ix-who", "Codex CLI");
     await checkAgent("#detail .pd-name", "Codex CLI");

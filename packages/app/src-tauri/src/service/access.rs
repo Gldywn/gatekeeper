@@ -528,7 +528,7 @@ impl Host {
         let mut reviews = self.reviews.snapshot();
         let routes = self.access.snapshot(&mut reviews);
         Ok(
-            json!({"agents":agents,"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
+            json!({"agents":agents,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
         )
     }
 

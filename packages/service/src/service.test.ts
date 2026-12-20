@@ -149,6 +149,7 @@ async function checkTools(client: Client) {
     poll,
     read,
     cancel,
+    "propose_feedback",
     "propose_permissions",
     "get_connection_info",
     "get_schema",
@@ -220,6 +221,135 @@ afterEach(async () => {
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
+  it("only accepts complete feedback drafts and never echoes rejected data", async () => {
+    const app = await start(root());
+    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const name = "propose_feedback";
+    const tool = (await client.listTools()).tools.find((t) => t.name === name);
+    expect(tool?.inputSchema).toMatchObject({
+      required: ["kind", "title", "description"],
+      additionalProperties: false,
+      properties: {
+        kind: { enum: ["Bug report", "Feature idea", "Feedback"] },
+        title: { maxLength: 200 },
+        description: { maxLength: 8000 },
+      },
+    });
+    const valid = { kind: "Feedback", title: "Shortcuts", description: "Make the keys visible." };
+    for (const args of [
+      {},
+      { ...valid, kind: "private" },
+      { ...valid, extra: "private" },
+      { ...valid, title: 42 },
+      { ...valid, title: " " },
+      { ...valid, title: " Shortcuts" },
+      { ...valid, title: "Shortcuts " },
+      { ...valid, title: "Two  spaces" },
+      { ...valid, title: `Crash on start${" ".repeat(170)}More text` },
+      { ...valid, description: "\tIndented" },
+      { ...valid, description: "Trailing line\n" },
+      { ...valid, description: `Looks fine.${"\n".repeat(400)}More text` },
+      { ...valid, description: "First\r\n \r\n\t\r\nLast" },
+      { ...valid, description: "First\r\r\rLast" },
+      { ...valid, title: "first\nsecond" },
+      ...["\r", "\t", "\u0085", "\v", "\u2028", "\u202e"].map((ch) => ({
+        ...valid,
+        title: `first${ch}second`,
+      })),
+      ...[
+        "\u{e0061}",
+        "\u200b",
+        "\u200c",
+        "\u200d",
+        "\u2060",
+        "\u202e",
+        "\ufe0f",
+        "\u{e0100}",
+        "\u001b[2J",
+      ].map((ch) => ({ ...valid, description: valid.description + ch })),
+      { ...valid, description: "\0" },
+      { ...valid, description: "\ud800" },
+      { ...valid, title: "a".repeat(201) },
+      { ...valid, description: "b".repeat(8001) },
+    ]) {
+      expect(await call(client, name, args)).toEqual({ status: "invalid" });
+    }
+    expect((await app.send({ command: "roster" })).drafts).toBe(0);
+    expect(await call(client, name, { ...valid, description: "First\r\n\r\n  Indented" })).toEqual({
+      status: "pending_review",
+    });
+    expect(
+      await call(client, name, { ...valid, title: "a".repeat(200), description: "b".repeat(8000) }),
+    ).toEqual({ status: "pending_review" });
+  });
+
+  it("keeps feedback across restarts and counts original proposals across sessions even after discard", async () => {
+    const dir = root();
+    const first = await start(dir);
+    const { secret } = await first.send({
+      command: "register",
+      channel: "relay",
+      agent: { harness: "codex-cli", project: "analytics" },
+    });
+    const name = "propose_feedback";
+    const draft = { kind: "Bug report", title: "Audit Trail", description: "The list jumps." };
+    const pending = { status: "pending_review" };
+    const { client } = await connect(first, secret);
+    const now = first.ctx.now();
+    first.ctx.now = () => now;
+    expect(await call(client, name, draft)).toEqual(pending);
+    await first.close();
+    const app = await start(dir);
+    app.ctx.now = () => now;
+    const next = (await connect(app, secret)).client;
+    const other = (await connect(app, secret)).client;
+    const review = (input: object) => app.send({ command: "feedback", input });
+    const { page } = await review({ action: "list" });
+    const author = { agent: "analytics", harness: "codex-cli" };
+    expect(page[0]).toMatchObject(author);
+    const { id } = page[0];
+    const get = { action: "get", id };
+    expect(await review(get)).toEqual({
+      id,
+      ...draft,
+      ...author,
+      includeVersions: true,
+    });
+    const edit = { ...draft, id, description: "Edited\u00a0text", includeVersions: false };
+    for (const field of ["title", "description"]) {
+      for (const blank of ["", " \t "])
+        expect(await review({ action: "save", ...edit, [field]: blank })).toBeNull();
+    }
+    expect(await review(get)).toMatchObject(draft);
+    expect(await review({ action: "save", ...edit })).toEqual({});
+    expect(await call(next, name, draft)).toEqual(pending);
+    expect(await review(get)).toEqual({ ...edit, ...author });
+    expect(await review({ action: "discard", id })).toEqual({});
+    expect(await review(get)).toBeNull();
+    expect(await call(other, name, draft)).toEqual(pending);
+    expect(await review({ action: "list" })).toEqual({ page: [], more: false });
+    for (const kind of ["Feature idea", "Feedback"])
+      expect(await call(next, name, { ...draft, kind })).toEqual(pending);
+    expect(await call(other, name, { ...draft, title: "Another" })).toEqual({
+      status: "rate_limited",
+    });
+    const independent = (await connect(app, app.accesses.register("relay").secret)).client;
+    expect(await call(independent, name, draft)).toEqual(pending);
+    const receipts = app.ctx.db.prepare("SELECT count(*) FROM feedback_receipts").pluck();
+    app.ctx.now = () => now + 86_400_000 - 1;
+    await app.send({ command: "attach", profiles: [], operations: supported() });
+    requests.sweep(app.ctx);
+    expect(receipts.get()).toBe(4);
+    expect(await call(other, name, draft)).toEqual(pending);
+    expect((await app.send({ command: "roster" })).drafts).toBe(3);
+    app.ctx.now = () => now + 86_400_000;
+    requests.sweep(app.ctx);
+    expect(receipts.get()).toBe(0);
+    expect(await call(other, name, draft)).toEqual(pending);
+    expect((await app.send({ command: "roster" })).drafts).toBe(4);
+    expect(await app.grants()).toEqual([]);
+  });
+
   it("only scans the catalog for a schema caller and queues late arrivals", async () => {
     const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }]);
     const { client } = await connect(app, app.accesses.register("relay").secret);
@@ -2104,8 +2234,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       );
       expect(fs.readFileSync(path).equals(before)).toBe(true);
     }
+    // Restore the queue as it existed before feedback drafts.
+    const previous = new Database(path);
+    previous.exec("DROP TABLE feedback_drafts; DROP TABLE feedback_receipts");
+    previous.close();
     stamp(1);
     const next = await start(dir, undefined, [billing]);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(2);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,

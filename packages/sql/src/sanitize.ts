@@ -6,6 +6,10 @@
 const HIDDEN =
   /(?![ \t\n\r])[\p{Cc}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\uFFF9-\uFFFC\u{13430}-\u{13442}\u{16FE4}\u{1D159}]/gu;
 
+export function hasHidden(text: string): boolean {
+  return text.search(HIDDEN) >= 0;
+}
+
 // The executed SQL (card.sql) is never touched; only its display and exports are.
 export function visibleControls(sql: string): string {
   return sql.replace(

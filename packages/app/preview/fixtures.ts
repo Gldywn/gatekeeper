@@ -1,3 +1,4 @@
+import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
 import type { Catalog } from "../src/models";
@@ -29,7 +30,51 @@ export const scenario = {
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
   usage: params.get("usage"),
+  drafts: num("drafts", 0),
+  feedback: params.get("feedback"),
 };
+
+export function feedbackDrafts(): FeedbackDraft[] {
+  const paragraph =
+    "When I return to the list in Audit Trail, I lose my place. I have to scroll through the same entries again to compare two decisions.\n\nTo reproduce it, narrow the window until the list and the details appear one at a time. Open Audit Trail and scroll down to an earlier day. Open an entry and choose Back to the list.\n\n";
+  const long =
+    paragraph.repeat(scenario.feedback === "overflow" ? 6 : 1) +
+    "The first entry for today appears at the top. I expected to see the entry I had just closed, with the next one still below it.\n\nIt also happens if I go back with Escape. When I widen the window enough to see both panes, the list stays where I left it.";
+  const rows: FeedbackDraft[] = [
+    {
+      id: 1,
+      agent: "analytics",
+      harness: "codex-cli",
+      kind: "Bug report",
+      title: "Audit Trail loses my place when I go back",
+      description:
+        scenario.feedback === "long" || scenario.feedback === "overflow"
+          ? long
+          : "In a narrow window, I opened an older entry in Audit Trail and chose Back to the list.\n\nThe list jumped to the top. I expected to return to the entry I had just closed.",
+      includeVersions: true,
+    },
+    {
+      id: 2,
+      agent: "billing-api",
+      harness: "claude-code",
+      kind: "Feature idea",
+      title: "Filter Audit Trail by agent",
+      description:
+        "I often compare decisions from one agent. A filter next to the date would let me see just that agent’s requests without changing connections.",
+      includeVersions: true,
+    },
+    {
+      id: 3,
+      agent: "",
+      harness: "codex-cli",
+      kind: "Feedback",
+      title: "The new connection colors help",
+      description: "I can tell my connections apart even with the sidebar closed.",
+      includeVersions: true,
+    },
+  ];
+  return rows.slice(0, scenario.drafts);
+}
 
 export const NOW = Date.now();
 const MIN = 60_000;

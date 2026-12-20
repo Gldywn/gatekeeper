@@ -503,6 +503,7 @@ export function sweep(ctx: StoreContext): void {
   // Human-facing history is indefinite. Only technical events and sessions that
   // cannot supply attribution to any retained request are eligible for cleanup.
   const cutoff = now - ctx.retention;
+  ctx.db.prepare("DELETE FROM feedback_receipts WHERE created_at <= ?").run(now - 86_400_000);
   ctx.db.prepare("DELETE FROM audit WHERE ts < ?").run(cutoff);
   ctx.db
     .prepare(`DELETE FROM sessions WHERE last_seen < ?

@@ -612,6 +612,14 @@ impl Host {
     }
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
+        if body == &json!({"action":"feedback","input":body["input"]}) {
+            let reply = self
+                .service()?
+                .call(json!({"command":"feedback","input":body["input"]}))?;
+            return (!reply.is_null())
+                .then_some(Response::Done(reply))
+                .ok_or(());
+        }
         if body == &json!({"action":"offerUsage"}) {
             return Ok(Response::Done(json!(self.usage.offer())));
         }

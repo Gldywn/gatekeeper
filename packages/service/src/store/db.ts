@@ -223,6 +223,21 @@ const MIGRATIONS = [
     tally INTEGER NOT NULL,
     UNIQUE(profile_id, destination_revision, schema_name, table_name, column_name, property)
   );`,
+  `CREATE TABLE feedback_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent TEXT NOT NULL,
+    harness TEXT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    include_versions INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE feedback_receipts (
+    registration_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX feedback_window ON feedback_receipts(registration_id, created_at);`,
 ];
 
 export class UnsupportedSchema extends Error {

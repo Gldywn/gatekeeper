@@ -9,6 +9,7 @@ import { proposalFields, proposePermissions } from "./permissions.js";
 import { responseSignal } from "./protocol.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
 import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { feedbackSchema, proposeFeedback } from "./store/feedback.js";
 import { cancel, getForSession, settleQueue } from "./store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "./store/sessions.js";
 import { type GatekeeperRequest, StoreError } from "./store/types.js";
@@ -271,6 +272,15 @@ export function registerTools(
     if (id && ctx.db.open) forget(ctx, id);
     return fail("Database unavailable.");
   }
+  server.registerTool(
+    "propose_feedback",
+    {
+      description:
+        "Draft a bug report, feature idea or feedback about Gatekeeper for the person to review. Use plain text without hidden or formatting characters, including those in some emoji sequences. Avoid padding. Use single spaces in the title and at most one blank line between paragraphs. Never include connection names, SQL, results or anything about the person's databases. Leave out personal data and secrets. Do not report vulnerabilities here. Only the person can publish on GitHub.",
+      inputSchema: feedbackSchema,
+    },
+    (input) => call(() => proposeFeedback(ctx, registrationId, getSession(ctx, sessionId), input)),
+  );
   server.registerTool(
     "propose_permissions",
     {

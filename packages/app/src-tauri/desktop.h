@@ -13,6 +13,15 @@ void release_notes(void) {
     });
 }
 
+bool open_issue(const char *link) {
+    __block BOOL opened = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:link]];
+        if (url) opened = [NSWorkspace.sharedWorkspace openURL:url];
+    });
+    return opened;
+}
+
 static NSString *const reminder = @"A query is waiting for your approval";
 static NSString *const reviewId = @"gatekeeper.review";
 

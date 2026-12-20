@@ -223,6 +223,26 @@ and capabilities before resuming. The new session needs a new label. The old ses
 proposals can still be approved. Reusing an idempotency key in a new session creates
 another proposal. Check the Audit Trail before submitting again.
 
+## Feedback drafts
+
+The MCP tool `propose_feedback` stores a suggestion in `feedback_drafts` in
+`app.sqlite`. It uses the agent name supplied by the host. A separate table,
+`feedback_receipts`, keeps the registration, time and original content digest
+for 24 hours to enforce the limit and ignore duplicates. The regular sweep
+clears old receipts. Drafts have no timeout and never enter the SQL queue,
+notifications or Audit Trail.
+Removing an agent leaves its drafts on the Mac until the person discards
+them or continues to GitHub.
+
+The window reads the count with the roster. Opening the feedback bubble
+loads titles through the private `feedback` command, then the selected draft.
+Closing the sheet saves edits to an agent draft. A personal draft lives in
+the window only. Discard or a successful browser handoff clears the draft.
+The native host builds the new issue link from the reviewed title and body.
+If the encoded link exceeds 1,800 bytes or a previous attempt failed, the next
+click copies the full text and opens a blank issue. A failed copy or launch
+keeps the sheet open. Only GitHub knows whether the person published.
+
 ## The loop (non-blocking)
 
 1. The agent calls `submit_query` with a saved database name as `target`. The service enqueues
