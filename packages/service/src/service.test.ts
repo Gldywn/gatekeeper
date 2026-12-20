@@ -27,7 +27,6 @@ import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
-import { stampAuto } from "./store/alerts.js";
 import { createContext, queueTransaction, type StoreContext } from "./store/db.js";
 import * as requests from "./store/requests.js";
 import { claimNext, get, markExecuting, resolve, submit } from "./store/requests.js";
@@ -189,7 +188,7 @@ function seed(ctx: StoreContext, name: string) {
   const lease = claimNext(ctx, name, 30_000)!.leaseId!;
   markExecuting(ctx, request.id, lease);
   resolve(ctx, request.id, lease, { status: "approved", rows: [name], fields: [] });
-  stampAuto(ctx, name);
+  ctx.db.prepare("INSERT OR REPLACE INTO alerts (id, auto_scope) VALUES (1, ?)").run(name);
   return request.id;
 }
 

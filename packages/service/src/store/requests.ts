@@ -1,5 +1,4 @@
 import { connectionScopeKey } from "../connection.js";
-import { autoCovers } from "./alerts.js";
 import { logAudit } from "./audit.js";
 import { getConnection } from "./connection.js";
 import {
@@ -16,12 +15,10 @@ import { knownCount, type RawRow, toRequest } from "./rows.js";
 import { type GatekeeperRequest, type Outcome, type RequestState, StoreError } from "./types.js";
 
 // `created` is false when an idempotency key replayed an existing proposal. The
-// desktop alert keys off it, so a retry never raises a second banner. `deferred` says the
-// alert of a new proposal waits for the plugin, which raises it only if a human is needed.
+// desktop alert keys off it, so a retry never raises a second banner.
 export interface SubmitOutcome {
   request: GatekeeperRequest;
   created: boolean;
-  deferred: boolean;
 }
 
 /** Enqueue a proposal, or return the existing one for a repeated idempotency key. */
@@ -57,7 +54,7 @@ export function submit(
           "This idempotency_key was already used for a different statement.",
         );
       }
-      return { request: toRequest(match), created: false, deferred: false };
+      return { request: toRequest(match), created: false };
     };
     const previous = replay();
     if (previous) return previous;
@@ -77,7 +74,6 @@ export function submit(
     const now = ctx.now();
     const conn = getConnection(ctx);
     const connection = conn ? connectionScopeKey(conn) : null;
-    const deferred = autoCovers(ctx, connection);
     const row: RawRow = {
       id: token("req"),
       created_at: now,
@@ -105,7 +101,7 @@ export function submit(
               (@id, @created_at, @session_id, @sql, @intent, @idempotency_key, @state,
                @lease_id, @lease_expires_at, @plugin_id, @decided_at, @result_json, @policy_json, @expires_at, @connection, @alert_stage)`,
         )
-        .run({ ...row, alert_stage: deferred ? 0 : 1 });
+        .run({ ...row, alert_stage: 1 });
     } catch (err) {
       if (input.idempotencyKey && isUniqueViolation(err)) {
         const winner = replay();
@@ -120,7 +116,7 @@ export function submit(
       sessionId: row.session_id,
       sqlDigest: digest(row.sql),
     });
-    return { request: toRequest(row), created: true, deferred };
+    return { request: toRequest(row), created: true };
   });
 }
 
@@ -175,43 +171,6 @@ export function claimNext(
       plugin_id: pluginId,
     });
   });
-}
-
-/** Extend a held lease; the plugin calls this while a card stays open. */
-export function renewLease(
-  ctx: StoreContext,
-  id: string,
-  leaseId: string,
-  leaseMs: number,
-): GatekeeperRequest {
-  const row = requireLease(ctx, id, leaseId);
-  const now = ctx.now();
-  // Never shortened, whatever the clock did: a host may already hold the later deadline.
-  const renewed = ctx.db
-    .prepare(
-      `UPDATE requests SET lease_expires_at = MAX(lease_expires_at, ?)
-           WHERE id = ? AND lease_id = ? AND state IN ('leased', 'executing') AND lease_expires_at >= ?
-         RETURNING lease_expires_at`,
-    )
-    .get(now + leaseMs, id, leaseId, now) as { lease_expires_at: number } | undefined;
-  if (!renewed) {
-    throw new StoreError("LEASE_CONFLICT", `Lease on request ${id} changed concurrently`);
-  }
-  return { ...row, leaseExpiresAt: renewed.lease_expires_at };
-}
-
-/** Mark execution started (before runQuery) so a crash is recoverable. */
-export function recordEvaluation(
-  ctx: StoreContext,
-  id: string,
-  leaseId: string,
-  evaluation: import("@gatekeeper/shared").AutoEvaluation,
-): void {
-  const row = requireLease(ctx, id, leaseId);
-  if (row.state !== "leased") throw new StoreError("INVALID_STATE", "Not awaiting approval");
-  ctx.db
-    .prepare("UPDATE requests SET policy_json = ? WHERE id = ?")
-    .run(JSON.stringify({ ...((row.policy as object) ?? {}), evaluation }), id);
 }
 
 export function markExecuting(
@@ -436,24 +395,6 @@ export function listSessionRequests(
            ORDER BY created_at ASC`,
     )
     .all({ sessionId, cutoff }) as { id: string; intent: string | null; state: RequestState }[];
-}
-
-// A reopened plugin re-adopts the proposals this pluginId still holds under a
-// live lease, so the fresh tab shows them at once instead of waiting out the lease.
-export function listInflight(
-  ctx: StoreContext,
-  pluginId: string,
-  connection: string | null,
-): GatekeeperRequest[] {
-  const rows = ctx.db
-    .prepare(
-      `SELECT * FROM requests
-           WHERE state = 'leased' AND plugin_id = @pluginId AND lease_expires_at > @now
-             AND (connection IS NULL OR connection = @connection)
-           ORDER BY created_at ASC`,
-    )
-    .all({ pluginId, connection, now: ctx.now() }) as RawRow[];
-  return rows.map(toRequest);
 }
 
 // Expired leases return to pending; a lease that expired mid-execution fails

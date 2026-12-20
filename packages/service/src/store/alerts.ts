@@ -1,13 +1,8 @@
-import { AUTO_LIVE_MS } from "../config.js";
 import { LEGACY_SCOPE, type StoreContext } from "./db.js";
 
 // Nobody decided yet and the proposal is still alive. A leased row can outlive its TTL, since
 // a sweep only expires pending rows, so the deadline is checked here too.
 const WAITING = `state IN ('pending', 'leased') AND expires_at > @now AND ${LEGACY_SCOPE}`;
-// The plugin covers a request while it reports in for the request's connection, or for
-// a request with none, which that plugin can claim too (see claimNext).
-const COVERED = `EXISTS (SELECT 1 FROM alerts WHERE id = 1 AND auto_seen_at > @now - ${AUTO_LIVE_MS}
-  AND (requests.connection IS NULL OR requests.connection = auto_scope))`;
 // Half a proposal's life: a request still waiting rings by then, whatever else holds it.
 const PAST_HALF = "created_at + expires_at <= 2 * @now";
 
@@ -40,10 +35,6 @@ function claimReminder(ctx: StoreContext, cooldownMs: number, now: number): bool
   return info.changes === 1;
 }
 
-export function claimAlert(ctx: StoreContext, cooldownMs: number): boolean {
-  return ctx.db.transaction(() => claimWindow(ctx, cooldownMs, ctx.now())).immediate();
-}
-
 // Moves every matching request to `stage` and rings at most once for all of them: rows that
 // come due together get one sound, and a window already claimed means one just rang. Returns
 // the session of a moved row when this call rings.
@@ -72,48 +63,12 @@ function alerted(ctx: StoreContext, where: string, params: Record<string, unknow
   );
 }
 
-// Blind to the query on purpose: only the plugin knows what Auto mode and its load check will
-// decide, and a submitting process may run an older server than the one serving the plugin.
-/** Whether a request submitted now for this connection waits for the plugin to call a human. */
-export function autoCovers(ctx: StoreContext, connection: string | null): boolean {
-  const row = ctx.db.prepare("SELECT auto_seen_at, auto_scope FROM alerts WHERE id = 1").get() as
-    | { auto_seen_at: number; auto_scope: string | null }
-    | undefined;
-  return (
-    row !== undefined &&
-    row.auto_seen_at > ctx.now() - AUTO_LIVE_MS &&
-    (connection === null || connection === row.auto_scope)
-  );
-}
-
-/** The plugin reporting in for this connection scope, or no plugin to wait for (`null`). */
-export function stampAuto(ctx: StoreContext, scope: string | null): void {
-  ctx.db
-    .prepare(
-      `INSERT INTO alerts (id, auto_seen_at, auto_scope) VALUES (1, @at, @scope)
-         ON CONFLICT (id) DO UPDATE SET auto_seen_at = @at, auto_scope = @scope`,
-    )
-    .run({ at: scope === null ? 0 : ctx.now(), scope });
-}
-
-/** Requests the plugin leaves to a human, once nothing else will decide them. */
+/** Requests left to a human, once nothing else will decide them. */
 export function handOffAlerts(ctx: StoreContext, ids: string[], cooldownMs: number): string | null {
   if (!ids.length) return null;
   const params = Object.fromEntries(ids.map((id, i) => [`id${i}`, id]));
   const list = ids.map((_, i) => `@id${i}`).join(", ");
   return alerted(ctx, `alert_stage = 0 AND id IN (${list}) AND ${WAITING}`, params, cooldownMs);
-}
-
-// Also any still owed at half their life: with every Auto mode run taken by long queries, the
-// plugin may never get to them.
-/** Requests the plugin no longer covers: gone quiet, an older plugin, or another connection. */
-export function releaseAlerts(ctx: StoreContext, cooldownMs: number): string | null {
-  return alerted(
-    ctx,
-    `alert_stage = 0 AND ${WAITING} AND (NOT ${COVERED} OR ${PAST_HALF})`,
-    {},
-    cooldownMs,
-  );
 }
 
 /** The one reminder a request a human was alerted to gets, once half its life has passed. */
