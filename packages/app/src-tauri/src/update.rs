@@ -182,7 +182,6 @@ struct Slot {
     staged: Option<Arc<Staged>>,
     offer: bool,
     installing: bool,
-    committed: bool,
     checks: u64,
 }
 
@@ -235,7 +234,6 @@ impl Updates {
     pub(crate) fn end(&self) {
         if let Ok(mut slot) = self.slot.lock() {
             slot.installing = false;
-            slot.committed = false;
         }
     }
 
@@ -249,14 +247,13 @@ impl Updates {
     }
 
     // The one point where an install binds to its release, with the host held and before the
-    // drain: a release withdrawn meanwhile installs nothing, and no check withdraws it after.
+    // drain: a release withdrawn meanwhile installs nothing. A check after it changes only
+    // what the next attempt installs.
     pub(crate) fn commit(&self, staged: &Arc<Staged>) -> bool {
-        let Ok(mut slot) = self.slot.lock() else {
-            return false;
-        };
-        slot.committed = slot.staged.as_ref().is_some_and(|s| Arc::ptr_eq(s, staged))
-            && slot.found.as_ref().map(|u| &u.version) == Some(&staged.update.version);
-        slot.committed
+        self.slot.lock().is_ok_and(|slot| {
+            slot.staged.as_ref().is_some_and(|s| Arc::ptr_eq(s, staged))
+                && slot.found.as_ref().map(|u| &u.version) == Some(&staged.update.version)
+        })
     }
 }
 
@@ -270,16 +267,13 @@ pub(crate) fn check(
     {
         let slot = updates.slot.lock().map_err(|_| ())?;
         // The check that ended meanwhile already raised its offer, so it shows once.
-        if slot.checks != started || slot.committed {
+        if slot.checks != started {
             return Ok(slot.found.is_some());
         }
     }
     let found = tauri::async_runtime::block_on(updater?.check()).map_err(|e| log("check", e))?;
     let mut slot = updates.slot.lock().map_err(|_| ())?;
     slot.checks += 1;
-    if slot.committed {
-        return Ok(slot.found.is_some());
-    }
     // A release pointed back to an older one withdraws what was downloaded.
     if slot.staged.as_ref().map(|s| &s.update.version) != found.as_ref().map(|u| &u.version) {
         slot.staged = None;

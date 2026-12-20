@@ -776,6 +776,94 @@ fn a_release_withdrawn_before_the_drain_installs_nothing() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn a_check_during_the_drain_decides_the_next_attempt() {
+    use crate::update::tests::{Release, archive, same_identifier};
+    use crate::update::{Replaced, Updates, check, replace};
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let root = path.canonicalize().unwrap();
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    let (signed, back, newer) = (
+        server.sign(&next, "1.4.1"),
+        server.sign(&next, "1.4.0"),
+        server.sign(&next, "1.4.2"),
+    );
+    let updates = Updates::new(true, false);
+    let host = Mutex::new(start(&root));
+    let manifests = || {
+        let requests = server.requests.lock().unwrap();
+        requests.iter().filter(|p| *p == "/latest.json").count()
+    };
+    let stage = || {
+        let updater = Ok(server.updater(&installed));
+        assert_eq!(check(&updates, updates.started(), updater), Ok(true));
+        assert!(updates.take_offer());
+        let update = updates.begin().unwrap().unwrap();
+        let staged = server.stage(update, &installed, same_identifier).unwrap();
+        updates.stage(staged).unwrap()
+    };
+    server.publish("1.4.1", &next, &signed);
+    let staged = stage();
+    // A scheduled check is in flight, held at the endpoint, when the installer commits.
+    server.gate.close();
+    let started = updates.started();
+    std::thread::scope(|scope| {
+        let scheduled = scope.spawn(|| check(&updates, started, Ok(server.updater(&installed))));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while manifests() < 2 {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let outcome = replace(
+            &host,
+            true,
+            || updates.commit(&staged),
+            || {
+                // The release is pointed back during the drain, then the installer fails.
+                server.publish("1.4.0", &next, &back);
+                server.gate.open();
+                assert_eq!(scheduled.join().unwrap(), Ok(false));
+                Err(())
+            },
+        );
+        assert_eq!(outcome, Ok(Replaced::Failed { quit: false }));
+    });
+    updates.end();
+    // Try again or the confirmation cannot install the withdrawn bytes.
+    assert!(!updates.take_offer());
+    assert!(updates.begin().is_err());
+    server.publish("1.4.1", &next, &signed);
+    let staged = stage();
+    let asked = manifests();
+    let outcome = replace(
+        &host,
+        true,
+        || updates.commit(&staged),
+        || {
+            // A check asked for during the drain fetches, and finds a newer release.
+            server.publish("1.4.2", &next, &newer);
+            let updater = Ok(server.updater(&installed));
+            assert_eq!(check(&updates, updates.started(), updater), Ok(true));
+            Err(())
+        },
+    );
+    assert_eq!(outcome, Ok(Replaced::Failed { quit: false }));
+    assert_eq!(manifests(), asked + 1);
+    updates.end();
+    // The retry offers and downloads the newer release, not the bytes staged before it.
+    assert!(updates.take_offer());
+    assert_eq!(updates.begin().unwrap().unwrap().version, "1.4.2");
+    updates.end();
+    let mut host = host.into_inner().unwrap();
+    assert_eq!(host.status()["state"], "running");
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn a_failed_install_can_be_tried_again() {
     use crate::update::tests::{Release, archive};
     use crate::update::{Updates, install};
