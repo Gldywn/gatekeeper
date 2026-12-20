@@ -80,13 +80,23 @@ the local audit trail on the next day you use the service, once that day of
 requests is complete. If you opt in midway through a day, the totals include
 earlier requests that day. Setup and agent events can include steps already
 completed. The local file `usage.json` holds your choice and progress to avoid
-repeats. Turning sharing off discards the pending day. Failed events are not retried.
+repeats. If the file cannot be read or parsed, sharing stays off and the app
+does not ask again.
+
+The first collection waits one minute after startup to separate it from the
+launch ping. Each event gets its own random delay of zero to 60 minutes.
+Only the running app holds these events. Quitting discards unsent events.
+Turning sharing off also discards the pending day and cancels unsent events,
+even if the preference cannot be saved. If saving fails, check the setting
+again after restarting. Failed events are not retried.
 
 ## What stays private
 
 Neither request includes SQL, results, schema, connection details, credentials,
 file paths, free text, error messages or codes, exact counts, dates or times.
 There is no user, device, session or installation ID to join events.
+Spreading sends reduces timing correlations. The host still sees the IP
+address and arrival time of each request.
 The ping includes no macOS version. Neither request includes a language preference.
 The app uses an ephemeral HTTPS session without cookies, cache or stored credentials.
 It rejects redirects.

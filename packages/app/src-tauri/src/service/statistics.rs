@@ -3,6 +3,7 @@ use crate::usage::{Failure, date, post, release, save};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DAY: i64 = 86400;
+const MINUTE: Duration = Duration::from_secs(60);
 
 unsafe extern "C" {
     fn usage_system_version() -> isize;
@@ -23,7 +24,9 @@ struct State {
 pub(super) struct Statistics {
     path: PathBuf,
     state: State,
-    next: SystemTime,
+    start: Instant,
+    next: Instant,
+    pending: Vec<(Instant, Value)>,
     // Dropping the last strong reference cancels pending sends, even after a new opt-in.
     consent: Option<Arc<()>>,
 }
@@ -31,16 +34,28 @@ pub(super) struct Statistics {
 impl Statistics {
     pub(super) fn open(root: &Path) -> Self {
         let path = root.join("usage.json");
-        let state: State = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let state = match fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+                State::default()
+            }
+            result => result
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<State>(&bytes).ok())
+                .filter(|s| s.choice.is_some())
+                .unwrap_or_else(|| State {
+                    choice: Some(false),
+                    ..State::default()
+                }),
+        };
         let consent = (state.choice == Some(true) && release()).then(|| Arc::new(()));
+        let start = Instant::now() + MINUTE;
         Self {
             path,
             state,
             consent,
-            next: UNIX_EPOCH,
+            start,
+            next: start,
+            pending: vec![],
         }
     }
 
@@ -48,45 +63,58 @@ impl Statistics {
         self.state.choice == Some(true)
     }
 
-    pub(super) fn offer(&mut self) -> Result<bool, ()> {
-        if self.state.choice.is_some() {
-            return Ok(false);
+    pub(super) fn offer(&self) -> bool {
+        self.state.choice.is_none()
+    }
+
+    pub(super) fn shown(&mut self) -> Result<(), ()> {
+        if self.offer() {
+            self.choose(false)?;
         }
-        // Showing it consumes the invitation, including when a new proposal interrupts it.
-        self.choose(false)?;
-        Ok(true)
+        Ok(())
     }
 
     pub(super) fn choose(&mut self, enabled: bool) -> Result<(), ()> {
+        if !enabled {
+            // A failed save must not keep this session's permission alive.
+            self.consent = None;
+            self.pending.clear();
+            self.state.choice = Some(false);
+            self.state.day = None;
+            self.state.automatic = false;
+        }
         let mut next = self.state.clone();
         next.choice = Some(enabled);
-        if !enabled {
-            next.day = None;
-            next.automatic = false;
-        }
         self.commit(next, vec![])?;
-        self.consent = (enabled && release()).then(|| Arc::new(()));
-        self.next = UNIX_EPOCH;
+        if enabled && release() && self.consent.is_none() {
+            self.consent = Some(Arc::new(()));
+        }
+        self.next = self.start;
         Ok(())
     }
 
     fn commit(&mut self, next: State, events: Vec<Value>) -> Result<(), ()> {
         save(&self.path, &serde_json::to_vec(&next).map_err(|_| ())?).map_err(|_| ())?;
         self.state = next;
-        if !events.is_empty()
-            && let Some(consent) = &self.consent
-        {
+        let now = Instant::now().max(self.start);
+        for event in events {
+            let delay = unsafe { libc::arc4random_uniform(3_600_001) };
+            self.pending
+                .push((now + Duration::from_millis(delay.into()), event));
+        }
+        Ok(())
+    }
+
+    fn send_due(&mut self, now: Instant) {
+        let Some(consent) = &self.consent else { return };
+        for (_, event) in self.pending.extract_if(.., |(due, _)| *due <= now) {
             let active = Arc::downgrade(consent);
             std::thread::spawn(move || {
-                for event in events {
-                    if active.strong_count() == 0 {
-                        break;
-                    }
+                if active.strong_count() != 0 {
                     post(&event);
                 }
             });
         }
-        Ok(())
     }
 }
 
@@ -106,10 +134,10 @@ fn fraction(count: u64, total: u64) -> &'static str {
 
 impl State {
     fn daily(&mut self, day: i64, installed: i64, counts: &Value, events: &mut Vec<Value>) {
-        if let Some(previous) = self.day {
-            if previous >= day {
-                return;
-            }
+        if self.day == Some(day) {
+            return;
+        }
+        if let Some(previous) = self.day.filter(|&d| d < day) {
             let age = match previous - installed {
                 ..7 => "week-1",
                 7..28 => "weeks-2-4",
@@ -148,7 +176,7 @@ impl State {
         auto: bool,
         events: &mut Vec<Value>,
     ) {
-        if month <= self.month.as_str() {
+        if month == self.month {
             return;
         }
         self.month = month.to_owned();
@@ -177,10 +205,7 @@ impl State {
     }
 
     fn failure(&mut self, day: i64, step: Failure) -> Option<Value> {
-        if day < self.failure_day {
-            return None;
-        }
-        if day > self.failure_day {
+        if day != self.failure_day {
             self.failure_day = day;
             self.failures.clear();
         }
@@ -207,22 +232,26 @@ impl Host {
         if self.usage.consent.is_none() {
             return;
         }
-        let now = SystemTime::now();
-        let day = today(now);
+        let now = Instant::now();
+        if now < self.usage.start {
+            return;
+        }
+        self.usage.send_due(now);
+        let day = today(SystemTime::now());
         let armed = !self.armed.is_empty();
         if now < self.usage.next
             && (!armed || self.usage.state.automatic || self.usage.state.day != Some(day))
         {
             return;
         }
-        self.usage.next = now + Duration::from_secs(60);
+        self.usage.next = now + MINUTE;
         let mut next = self.usage.state.clone();
         let mut events = vec![];
         // Count a finished UTC day on the next use. The audit trail already has the totals.
         if (next.day != Some(day) || !next.once.contains("setup_step/first_decision"))
             && let Some(process) = self.service.as_mut()
             && let Ok(counts) =
-                process.call(json!({"command":"usage","day":next.day.unwrap_or(day)}))
+                process.call(json!({"command":"usage","day":next.day.unwrap_or(day).min(day)}))
         {
             let installed = fs::metadata(self.root.join("installation"))
                 .and_then(|m| m.created())
@@ -268,22 +297,91 @@ impl Host {
 mod tests {
     use super::*;
     #[test]
-    fn consent_is_durable_and_an_interrupted_offer_never_returns() {
+    fn only_a_visible_offer_consumes_the_invitation() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
         fs::create_dir(&root).unwrap();
-        let mut usage = Statistics::open(&root);
+        let usage = Statistics::open(&root);
         assert!(!usage.enabled());
-        assert_eq!(usage.offer(), Ok(true));
+        assert!(usage.offer());
         let mut usage = Statistics::open(&root);
+        assert!(usage.offer());
+        usage.shown().unwrap();
         assert!(!usage.enabled());
-        assert_eq!(usage.offer(), Ok(false));
+        assert!(!Statistics::open(&root).offer());
         usage.choose(true).unwrap();
+        usage.shown().unwrap();
         let mut usage = Statistics::open(&root);
         assert!(usage.enabled());
         assert!(usage.consent.is_none());
         usage.choose(false).unwrap();
-        assert_eq!(Statistics::open(&root).offer(), Ok(false));
+        assert!(!Statistics::open(&root).offer());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unreadable_or_invalid_state_never_invites_or_shares() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let path = root.join("usage.json");
+        let check = || {
+            let usage = Statistics::open(&root);
+            assert!(!usage.offer() && !usage.enabled() && usage.consent.is_none());
+        };
+        fs::write(&path, b"{").unwrap();
+        check();
+        fs::write(&path, serde_json::to_vec(&State::default()).unwrap()).unwrap();
+        check();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(path).unwrap();
+        check();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pending_events_are_delayed_and_cancelled_even_if_saving_fails() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let launch = Instant::now();
+        let mut usage = Statistics::open(&root);
+        usage.choose(true).unwrap();
+        usage.consent = Some(Arc::new(()));
+        let active = Arc::downgrade(usage.consent.as_ref().unwrap());
+        usage
+            .commit(usage.state.clone(), vec![json!(1), json!(2)])
+            .unwrap();
+        assert!(usage.start >= launch + MINUTE);
+        assert_eq!(usage.pending.len(), 2);
+        for (due, _) in &usage.pending {
+            assert!((usage.start..=usage.start + MINUTE * 60).contains(due));
+        }
+        usage.send_due(launch);
+        assert_eq!(usage.pending.len(), 2);
+        assert!(Statistics::open(&root).pending.is_empty());
+        fs::create_dir(root.join("usage.new")).unwrap();
+        assert!(usage.choose(false).is_err());
+        assert!(active.upgrade().is_none());
+        assert!(!usage.enabled() && usage.pending.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_clock_correction_restores_each_period_without_reporting_a_future_day() {
+        let mut state = State {
+            day: Some(20),
+            month: "2027-01".into(),
+            failure_day: 20,
+            failures: vec![Failure::ServiceStart],
+            ..State::default()
+        };
+        let mut events = vec![];
+        state.daily(10, 1, &json!({"requests":1}), &mut events);
+        assert_eq!(state.day, Some(10));
+        assert!(events.is_empty());
+        state.monthly("2026-01", None, false, &mut events);
+        assert_eq!(state.month, "2026-01");
+        assert!(state.failure(10, Failure::ServiceStart).is_some());
+        assert_eq!(state.failure_day, 10);
+        assert!(state.failure(10, Failure::ServiceStart).is_none());
     }
     #[test]
     fn events_are_bounded_by_step_day_and_month() {

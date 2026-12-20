@@ -613,7 +613,11 @@ impl Host {
 
     pub fn handle(&mut self, body: &Value) -> Result<Response, ()> {
         if body == &json!({"action":"offerUsage"}) {
-            return self.usage.offer().map(|offer| Response::Done(json!(offer)));
+            return Ok(Response::Done(json!(self.usage.offer())));
+        }
+        if body == &json!({"action":"usageShown"}) {
+            self.usage.shown()?;
+            return Ok(Response::Done(json!(true)));
         }
         if let Some(enabled) = body["enabled"].as_bool()
             && body == &json!({"action":"setUsage","enabled":enabled})

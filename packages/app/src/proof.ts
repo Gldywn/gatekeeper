@@ -531,11 +531,13 @@ async function proveRead(mode: unknown) {
     await checkAgent("#detail .pd-name", "Codex CLI");
     await invoke("capture11");
     check = "history";
+    if (!(await invoke("offerUsage"))) throw Error("premature invitation");
     (await wait(innerWidth === 440 ? ".pane-back" : ".pane-close")).click();
     await wait(".invitation");
     await tick();
     await invoke("captureUsage");
     await focus();
+    if (await invoke("offerUsage")) throw Error("unrecorded invitation");
     (await wait(".invitation .choices button")).click();
     await wait("#inbox:not(:has(.invitation))");
     (await wait('[aria-controls="listAudit"]')).click();

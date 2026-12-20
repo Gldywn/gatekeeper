@@ -149,7 +149,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   }
   let prompt: HTMLElement | undefined;
   let resize: ResizeObserver | undefined;
+  let visible: IntersectionObserver | undefined;
   function dismiss() {
+    visible?.disconnect();
     resize?.disconnect();
     prompt?.remove();
     prompt = undefined;
@@ -196,6 +198,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           resize = new ResizeObserver(place);
           resize.observe(frame);
           place();
+          visible = new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.target === prompt && entry.isIntersecting)) return;
+            observer.disconnect();
+            void invoke("usageShown", {}).catch(() => {});
+          });
+          visible.observe(prompt);
         })
         .catch(() => {});
     }

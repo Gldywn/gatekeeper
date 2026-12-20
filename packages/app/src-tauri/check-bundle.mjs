@@ -24,6 +24,8 @@ const plist = (key) =>
   execFileSync("plutil", ["-extract", key, "raw", join(contents, "Info.plist")], {
     encoding: "utf8",
   }).trim();
+// The documented DailyPing command writes the main app's standard defaults domain.
+assert.equal(plist("CFBundleIdentifier"), "dev.trygatekeeper.desktop");
 const minimum = plist("LSMinimumSystemVersion");
 const paths = [resolve(base, "../../.."), homedir(), dirname(process.execPath)];
 if (process.env.GATEKEEPER_BUILD_NODE) paths.push(dirname(process.env.GATEKEEPER_BUILD_NODE));

@@ -81,8 +81,9 @@ function shell(body: Body): unknown {
     case "service":
       return { state: scenario.service, usage: !!usage };
     case "offerUsage":
-      if (usage !== undefined) return false;
-      usage = false;
+      return usage === undefined;
+    case "usageShown":
+      usage ??= false;
       return true;
     case "setUsage":
       if (scenario.usage === "error") throw Error();
