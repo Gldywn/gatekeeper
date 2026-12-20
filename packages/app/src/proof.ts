@@ -1,8 +1,8 @@
-import { checkIcon } from "../../plugin/src/icons";
-import { mountResultGrid } from "../../plugin/src/render/grid";
-import { capResult } from "../../plugin/src/result";
-import { loadPgParser, readPg } from "../../plugin/src/sql/pg/parse";
-import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
+import { loadPgParser, readPg } from "../../sql/src/pg/parse";
+import { wasmBytes } from "../../sql/src/pg/wasm";
+import { checkIcon } from "../../ui/src/icons";
+import { mountResultGrid } from "../../ui/src/render/grid";
+import { capResult } from "../../ui/src/result";
 import { revealTogether } from "./readiness";
 
 // The title bar can add one point to the content height, as in capture02.
@@ -10,9 +10,10 @@ function defaultHeight() {
   return innerHeight === 800 || innerHeight === 801;
 }
 
+const tick = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+
 export async function captureLoader(region = document.body) {
   if (innerWidth !== 1200 || !defaultHeight()) return;
-  const tick = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
   while (!region.querySelector(".loading-cover")) await tick();
   const cover = region.querySelector<HTMLElement>(".loading-cover")!;
   const launch = region === document.body;
@@ -61,6 +62,7 @@ async function proveRead(mode: unknown) {
     }
     if (!document.hasFocus()) throw Error();
   };
+  const resultCell = "[data-result-grid] .tabulator-cell:not(.tabulator-row-header)";
   const wait = async (selector: string) => {
     const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
@@ -371,8 +373,7 @@ async function proveRead(mode: unknown) {
         await click(".cell:nth-child(2) .select");
         await wait(".cell:nth-child(2) [aria-current]");
         await approve(stock);
-        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
-          throw Error();
+        if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
         await click(".cell:first-child .select");
         await wait(".cell:first-child [aria-current]");
         await approve(two);
@@ -418,10 +419,9 @@ async function proveRead(mode: unknown) {
           throw Error();
         await back();
         await click(`#listAudit ${row(three)}`);
-        await snap("Restored", "[data-result-grid] .tabulator-cell");
+        await snap("Restored", resultCell);
         await checkAgent("#detail .pd-name", "Claude Code");
-        if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
-          throw Error();
+        if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
         for (const format of ["csv", "csv", "json"]) {
           const option = await wait(`[data-flyout-fmt="${format}"]`);
           option
@@ -524,7 +524,7 @@ async function proveRead(mode: unknown) {
     await invoke("capture10");
     await focus();
     approve.click();
-    await wait("[data-result-grid] .tabulator-cell");
+    await wait(resultCell);
     await invoke("captureSample", "verify");
     await sleep(600);
     await checkAgent(".ix-row.done .ix-who", "Codex CLI");
@@ -539,7 +539,7 @@ async function proveRead(mode: unknown) {
     await focus();
     await invoke("captureHistory");
     entry.click();
-    await wait("[data-result-grid] .tabulator-cell");
+    await wait(resultCell);
     check = "export";
     await focus();
     for (const format of ["md", "csv", "csv", "json"]) {
@@ -564,7 +564,21 @@ async function proveRead(mode: unknown) {
     }
     await invoke("captureSample", "exports");
     (await wait("[data-result-zoom]")).click();
-    await wait("dialog[open] [data-result-grid]");
+    (await wait("dialog[open] [data-result-grid] .open-row")).click();
+    (await wait('.tabulator-col[tabulator-field="c0"]')).click();
+    // Let Tabulator render the sorted split view before Escape resizes it again.
+    await tick();
+    await tick();
+    const values = await wait(".row-values:focus");
+    if (
+      values.querySelector("dd")?.textContent !== "1" ||
+      document.querySelectorAll(".row-step button:disabled").length !== 2
+    )
+      throw Error("result row");
+    values.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await wait("dialog[open] .open-row:focus");
     (await wait("[data-results-close]")).click();
     check = "next";
     if (innerWidth === 440) (await wait(".pane-back")).click();
@@ -679,18 +693,15 @@ async function proveRead(mode: unknown) {
       (await wait(".ix-row.pend")).click();
       await focus();
       (await wait("[data-approve]:enabled")).click();
-      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
-        throw Error();
+      if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
       check = "sentinels";
       await sleep(4500);
-      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "warehouse-only")
-        throw Error();
+      if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
       await invoke("captureSample", "sentinels");
       (await wait(".cell:first-child .select")).click();
       await wait(".cell:first-child [aria-current]");
       (await wait(".ix-row.done")).click();
-      if ((await wait("[data-result-grid] .tabulator-cell")).textContent !== "billing-only")
-        throw Error();
+      if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
     }
     await invoke("captureSample", "finish");
   } catch {
@@ -821,22 +832,17 @@ export async function prove() {
   ca.dispatchEvent(new Event("change"));
   if (get(".saved") || !get('[name="password"]')) return fail("snapshot");
   set("password", canary);
-  for (const [id, role, readOnly] of [
-    ["05", true, true],
-    ["05a", false, true],
-    ["05b", true, false],
-    ["05c", false, false],
+  for (const [id, readOnly] of [
+    ["05", true],
+    ["05a", false],
   ] as const) {
-    set("role", role ? "report_reader" : "");
     if (get<HTMLInputElement>(".switch").checked !== readOnly) get(".switch").click();
     await click(".test", ".testresult");
-    if (!!get(".testresult dd") !== role) return fail("snapshot");
     await snapshot(`capture${id}`);
   }
   set("name", "accounts");
   get(".tone-selector").click();
   get('#palette [data-color="Sky"]').click();
-  set("role", "report_reader");
   get(".switch").click();
   // The first connection opens the default permissions step once.
   await click(".btn", ".first-step .keep");

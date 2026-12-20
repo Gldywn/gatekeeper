@@ -1,5 +1,5 @@
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
-import "../../plugin/src/style.css";
+import "../../ui/src/style.css";
 import "./style.css";
 import "./profile.css";
 import "./agents.css";
@@ -8,9 +8,11 @@ import "./permissions.css";
 import "./identity.css";
 import "./remember.css";
 import "./ask.css";
-import { botIcon } from "../../plugin/src/icons";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse";
-import { wasmBytes } from "../../plugin/src/sql/pg/wasm";
+import { registerEngines } from "../../sql/src/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
+import { wasmBytes } from "../../sql/src/pg/wasm";
+import { botIcon } from "../../ui/src/icons";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { firstConnection, firstStep } from "./ask";
@@ -26,6 +28,7 @@ import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
+import { allowSetup, screen, updater } from "./update";
 
 declare global {
   interface Window {
@@ -41,6 +44,7 @@ declare global {
 function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
+  const updates = updater(screen(main, version));
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   let roster: Roster = { agents: [], lost: [] };
@@ -134,6 +138,7 @@ function mount(version: string, profiles: Profile[]) {
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
+      if (!(await allowSetup())) return;
       const { state } = await serviceStatus();
       if (opener.isConnected)
         showSettings(
@@ -243,8 +248,11 @@ function mount(version: string, profiles: Profile[]) {
         await window.__TAURI__.core.invoke("shell", { action: "quit", confirmed: true });
       return;
     }
+    if (payload === "update") return void updates.present().catch(() => {});
     if (document.querySelector("dialog[open], [inert]")) return;
     if (payload === "about") return about(version);
+    if (payload === "checkUpdate") return void updates.check();
+    if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
     if (main.querySelector(".profile, [data-deny-input]")) return;
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
@@ -281,6 +289,8 @@ function mount(version: string, profiles: Profile[]) {
   void serviceStatus().then(({ state }) => {
     if (state === "busy" || state === "unavailable" || state === "permission") showSettings();
   });
+  if (import.meta.env.MODE !== "proof")
+    void updates.present().catch(() => console.error("Could not read the update state"));
   document.addEventListener("keydown", (event) => {
     if (event.metaKey && event.key === ",") {
       event.preventDefault();
@@ -305,6 +315,7 @@ function mount(version: string, profiles: Profile[]) {
 }
 
 async function start() {
+  registerEngines({ postgresql: pgEngine });
   await revealTogether(document.body, async () => {
     const [version, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }),

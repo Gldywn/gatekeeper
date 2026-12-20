@@ -1,0 +1,569 @@
+import { createHash, randomUUID } from "node:crypto";
+import { analyzePg } from "../../sql/src/pg/inspect.js";
+import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
+import type { ModelReviews } from "./models.js";
+import { postgresPermissions } from "./postgres-input.js";
+import { handOffAlerts, remindAlerts } from "./store/alerts.js";
+import { logAudit } from "./store/audit.js";
+import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { claimNext, submit } from "./store/requests.js";
+import { type GatekeeperRequest, StoreError } from "./store/types.js";
+
+type Destination = { profileId: string; destinationRevision: string };
+export type Profile = Destination & { name: string; schemaAccess?: boolean };
+
+export function migrateTargets({ db }: StoreContext) {
+  // Attribution must survive both session EOF and deletion of the registration.
+  db.exec(`CREATE TABLE IF NOT EXISTS request_targets (
+    request_id TEXT PRIMARY KEY REFERENCES requests(id),
+    registration_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    profile_id TEXT,
+    destination_revision TEXT,
+    CHECK ((profile_id IS NULL) = (destination_revision IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS idx_open_session ON requests(session_id, id)
+    WHERE state IN ${OPEN_STATES};
+  CREATE INDEX IF NOT EXISTS idx_session_decisions ON requests(session_id, decided_at)
+    WHERE decided_at IS NOT NULL`);
+
+  // Earlier fixtures have attribution but no installation or grant. Never adopt them.
+  for (const column of ["installation_id", "generation"]) {
+    if (
+      !db.prepare("SELECT 1 FROM pragma_table_info('request_targets') WHERE name = ?").get(column)
+    )
+      db.exec(`ALTER TABLE request_targets ADD COLUMN ${column} TEXT`);
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS grants (
+    installation_id TEXT NOT NULL, registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL,
+    generation TEXT PRIMARY KEY, allowed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(installation_id, registration_id, profile_id, destination_revision)
+  );
+  CREATE INDEX IF NOT EXISTS idx_target_generation ON request_targets(generation);
+  CREATE TABLE IF NOT EXISTS permissions (
+    scope TEXT PRIMARY KEY, revision TEXT NOT NULL, marks TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS permission_proposals (
+    id TEXT PRIMARY KEY, generation TEXT NOT NULL REFERENCES grants(generation) ON DELETE CASCADE,
+    reason TEXT NOT NULL, changes TEXT NOT NULL, fingerprint TEXT
+  );
+  CREATE TABLE IF NOT EXISTS recommendations (
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL, schema_name TEXT NOT NULL,
+    table_name TEXT NOT NULL, column_name TEXT NOT NULL, property TEXT NOT NULL,
+    tally INTEGER NOT NULL, UNIQUE(scope,schema_name,table_name,column_name,property)
+  );
+  CREATE TEMP TABLE dismissed AS SELECT * FROM recommendations WHERE 0;
+  CREATE TEMP TRIGGER invalidate_dismissal AFTER INSERT ON recommendations BEGIN
+    DELETE FROM dismissed WHERE scope=NEW.scope AND schema_name=NEW.schema_name
+      AND table_name=NEW.table_name AND column_name=NEW.column_name AND property=NEW.property;
+  END;
+  CREATE TEMP TABLE profiles (
+    installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
+    name TEXT NOT NULL, scope TEXT NOT NULL, schema_access INTEGER NOT NULL
+  );
+  CREATE TEMP TABLE auto_modes (scope TEXT PRIMARY KEY, activation TEXT NOT NULL, revision TEXT NOT NULL);
+  CREATE TEMP TABLE session_targets (
+    session_id TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(session_id,generation)
+  );
+  CREATE TEMP TABLE metadata (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, generation TEXT NOT NULL,
+    target TEXT NOT NULL, filter TEXT, expires INTEGER NOT NULL,
+    batch TEXT, answer TEXT
+  );
+  CREATE INDEX temp.metadata_grant ON metadata(generation);
+  CREATE TEMP TABLE metadata_timeouts (generation TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+  CREATE TEMP VIEW current_grants AS
+    SELECT g.*, p.scope,p.name,p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
+    JOIN profiles p USING (installation_id, profile_id, destination_revision);
+  CREATE TEMP VIEW current_metadata AS
+    SELECT m.*,g.allowed,g.profile_id,g.destination_revision,g.schema_access,g.registration_id
+    FROM metadata m JOIN current_grants g USING (generation) WHERE m.target=g.name;
+  CREATE TEMP VIEW current_targets AS
+    SELECT t.request_id, g.* FROM request_targets t
+    JOIN current_grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
+    JOIN requests r ON r.id = t.request_id
+    WHERE (g.allowed AND r.connection = g.scope)
+       OR (NOT g.allowed AND r.state = 'pending' AND r.connection = 'waiting:' || g.scope);`);
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('permission_proposals') WHERE name='fingerprint'")
+      .get()
+  )
+    db.exec("ALTER TABLE permission_proposals ADD COLUMN fingerprint TEXT");
+}
+
+const unavailable = { reason: "Database unavailable." };
+
+type Retirement = "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
+
+// Waiting requests are declined unless `keep` holds the drain for the person to decide.
+export function drain(ctx: StoreContext, keep = false) {
+  // Revocation or a profile edit may already have removed the grant while a read finishes.
+  const active = ctx.db
+    .prepare(`SELECT t.target AS running FROM requests r
+    LEFT JOIN request_targets t ON t.request_id=r.id WHERE r.state='executing' LIMIT 1`)
+    .get() as { running: string | null } | undefined;
+  if (active) {
+    if (!active.running) throw Error();
+    return active;
+  }
+  const waiting = ctx.db
+    .prepare("SELECT id,state FROM requests WHERE state IN ('pending','leased')")
+    .all() as { id: string; state: string }[];
+  if (keep && waiting.length) return { pending: waiting.length };
+  for (const row of waiting) reject(ctx, row.id, row.state, "restart");
+  ctx.db.exec("DELETE FROM grants WHERE NOT allowed; DELETE FROM metadata");
+  notifyDecision(ctx);
+  return { drained: true };
+}
+
+function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirement | "unmatched") {
+  const change = ctx.db
+    .prepare(`UPDATE requests SET state = 'rejected', decided_at = ?,
+    result_json = ?, lease_id = NULL, lease_expires_at = NULL,
+    policy_json = json_set(coalesce(policy_json,'{}'), '$.targetRejection', ?)
+    WHERE id = ? AND state IN ('pending','leased')`)
+    .run(ctx.now(), JSON.stringify(unavailable), cause, id);
+  if (!change.changes) throw new Error();
+  logAudit(ctx, { requestId: id, event: "rejected", fromState, toState: "rejected" });
+  notifyDecision(ctx);
+}
+
+// Always in the transaction removing authority. Executing work may still settle for history.
+export function invalidate(ctx: StoreContext, cause: Retirement) {
+  ctx.db.exec("DELETE FROM db_schema");
+  ctx.db.exec(
+    "DELETE FROM metadata_timeouts WHERE generation NOT IN (SELECT generation FROM current_grants)",
+  );
+  const stale = ctx.db
+    .prepare(`SELECT id, state FROM requests r WHERE state IN ('pending','leased')
+    AND NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id)`)
+    .all() as { id: string; state: string }[];
+  for (const row of stale) reject(ctx, row.id, row.state, cause);
+  notifyDecision(ctx);
+}
+
+export function setProfiles(ctx: StoreContext, installationId: string, profiles: Profile[]) {
+  // Preserve elapsed waits under the previous name before replacing the directory.
+  expireMetadata(ctx);
+  ctx.db.exec("DELETE FROM profiles");
+  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?)");
+  for (const p of profiles)
+    add.run(
+      installationId,
+      p.profileId,
+      p.destinationRevision,
+      p.name,
+      profileScope(p),
+      Number(!!p.schemaAccess),
+    );
+  ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
+  ctx.db.exec("DELETE FROM auto_modes WHERE scope NOT IN (SELECT scope FROM profiles)");
+  for (const table of ["permissions", "recommendations", "dismissed"])
+    ctx.db.exec(`DELETE FROM ${table} WHERE scope NOT IN (SELECT scope FROM profiles)`);
+  ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
+    (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
+  invalidate(ctx, "reconcile");
+}
+
+// An owner may poll after the deadline even when the caller left before it.
+// Only the service can witness the actual timeout. Keep one per live grant.
+export function expireMetadata(ctx: StoreContext) {
+  const now = ctx.now();
+  ctx.db
+    .prepare(`INSERT OR REPLACE INTO metadata_timeouts
+      SELECT generation,max(expires) FROM current_metadata WHERE expires<=?
+      AND allowed AND answer IS NULL AND (filter IS NULL OR schema_access) GROUP BY generation`)
+    .run(now);
+  ctx.db.prepare("DELETE FROM metadata WHERE expires <= ?").run(now);
+}
+
+// Do not let a future submission revive a prompt after its last ticket goes away.
+function discardEmptyPrompts(ctx: StoreContext) {
+  expireMetadata(ctx);
+  ctx.db
+    .prepare(`DELETE FROM grants WHERE NOT allowed AND generation NOT IN
+    (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
+    WHERE state = 'pending' AND expires_at > ? UNION SELECT generation FROM current_metadata)`)
+    .run(ctx.now());
+}
+
+export function listGrants(ctx: StoreContext, after = "") {
+  discardEmptyPrompts(ctx);
+  if (!after)
+    ctx.db.exec(
+      "DELETE FROM session_targets WHERE generation NOT IN (SELECT generation FROM current_grants)",
+    );
+  // Two fully escaped 200-unit strings per row still fit the 1 MiB control frame.
+  const limit = 256;
+  const grants = ctx.db
+    .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
+    destination_revision AS destinationRevision, generation, allowed,
+    generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
+    WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending,
+    generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
+    WHERE state IN ('pending','leased') UNION SELECT generation FROM current_metadata WHERE answer IS NULL) AS unsent,
+    (SELECT min(expires) FROM current_metadata m WHERE m.generation=current_grants.generation
+      AND m.allowed AND m.answer IS NULL AND (m.filter IS NULL OR m.schema_access)) AS metadataUntil,
+    (SELECT expires FROM metadata_timeouts WHERE generation=current_grants.generation) AS metadataExpired
+    FROM current_grants
+    WHERE generation > ? ORDER BY generation LIMIT ?`)
+    .all(after, limit + 1) as { generation: string }[];
+  return {
+    grants: grants.slice(0, limit),
+    next: grants.length > limit ? grants[limit - 1].generation : undefined,
+  };
+}
+
+export function decide(
+  ctx: StoreContext,
+  generation: string,
+  decision: "allow" | "decline" | "withdraw",
+) {
+  discardEmptyPrompts(ctx);
+  if (decision !== "allow") {
+    const deleted = ctx.db
+      .prepare("DELETE FROM grants WHERE generation = ? AND allowed = ?")
+      .run(generation, Number(decision === "withdraw"));
+    if (!deleted.changes) return null;
+    invalidate(ctx, decision);
+    return {};
+  }
+  const released = ctx.db
+    .prepare(`UPDATE requests SET alert_stage = 0, connection =
+    (SELECT scope FROM current_grants WHERE generation = ?)
+    WHERE state = 'pending' AND expires_at > ? AND id IN
+      (SELECT request_id FROM current_targets WHERE generation = ? AND NOT allowed)`)
+    .run(generation, ctx.now(), generation);
+  if (
+    !released.changes &&
+    !ctx.db
+      .prepare("SELECT 1 FROM current_metadata WHERE generation=? AND NOT allowed")
+      .get(generation)
+  )
+    return null;
+  if (
+    !ctx.db
+      .prepare("UPDATE grants SET allowed = 1 WHERE generation = ? AND NOT allowed")
+      .run(generation).changes
+  )
+    throw new Error();
+  return {};
+}
+
+type Unsent = { id: string; state: "pending" | "leased" };
+
+function finishUnsent(ctx: StoreContext, rows: Unsent[], end: "failed" | "cancelled") {
+  const result =
+    end === "failed"
+      ? JSON.stringify({ error: "The connection failed. The request was not sent." })
+      : null;
+  const settle =
+    ctx.db.prepare(`UPDATE requests SET state=?,decided_at=?,result_json=?,lease_id=NULL,lease_expires_at=NULL
+    WHERE id=? AND state=?`);
+  for (const { id, state } of rows) {
+    if (!settle.run(end, ctx.now(), result, id, state).changes) throw Error();
+    logAudit(ctx, { requestId: id, event: end, fromState: state, toState: end });
+  }
+}
+
+// An opening can have external effects even before a query has a review
+// lease. A new owner cannot resume it or know which rows already ran.
+export function interruptOpenings(ctx: StoreContext) {
+  const rows = ctx.db
+    .prepare(`SELECT id,state FROM requests
+    WHERE state='pending' AND json_extract(policy_json,'$.opening')=1`)
+    .all() as Unsent[];
+  finishUnsent(ctx, rows, "failed");
+  if (rows.length) notifyDecision(ctx);
+}
+
+function markOpening(ctx: StoreContext, rows: { id: string }[]) {
+  const mark = ctx.db.prepare(`UPDATE requests
+    SET policy_json=json_set(coalesce(policy_json,'{}'),'$.opening',1)
+    WHERE id=? AND state IN ('pending','leased') AND json_extract(policy_json,'$.opening') IS NULL`);
+  for (const { id } of rows) mark.run(id);
+}
+
+// A waiting preview has no SQL, lease or review authority. The host can only
+// settle unsent work for the same revision, after expiry and grant checks.
+export function opening(
+  ctx: StoreContext,
+  target: Destination & { after?: string },
+  end?: "failed" | "cancelled",
+) {
+  const scope = profileScope(target);
+  const now = ctx.now();
+  const pending = ctx.db
+    .prepare(`SELECT r.id,r.state,r.intent,r.created_at AS createdAt,r.expires_at AS expiresAt,
+    t.registration_id AS registrationId, r.session_id AS sessionId,s.session_label AS sessionLabel
+    FROM requests r JOIN current_targets t ON t.request_id=r.id
+    LEFT JOIN sessions s ON s.session_id=r.session_id
+    WHERE t.scope=? AND t.allowed AND r.state IN ('pending','leased') AND r.expires_at>?
+    AND r.id>? ORDER BY r.id LIMIT ?`)
+    .all(scope, now, end ? "" : (target.after ?? ""), end ? -1 : 33) as Unsent[];
+  const metadata =
+    ctx.db.prepare(`SELECT id FROM current_metadata WHERE profile_id=? AND destination_revision=?
+    AND allowed AND expires>? AND answer IS NULL AND (filter IS NULL OR schema_access)`);
+  const args = [target.profileId, target.destinationRevision, now];
+  if (!end) {
+    const page = pending.slice(0, 32);
+    markOpening(ctx, page);
+    return {
+      pending: page,
+      metadata: !!metadata.get(...args),
+      next: pending.length > 32 ? pending[31].id : undefined,
+    };
+  }
+  finishUnsent(ctx, pending, end);
+  const finish = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
+  for (const { id } of metadata.all(...args) as { id: string }[])
+    finish.run(JSON.stringify({ end }), id);
+  notifyDecision(ctx);
+  return {};
+}
+
+export function claim(
+  ctx: StoreContext,
+  child: string,
+  target: Destination & { opened?: boolean; model?: unknown },
+  models?: ModelReviews,
+) {
+  const scope = profileScope(target);
+  const request = claimNext(ctx, child, LEASE_MS, scope);
+  if (!request) return null;
+  const binding = ctx.db
+    .prepare(`SELECT generation, registration_id AS registrationId FROM current_targets
+    WHERE request_id = ? AND scope = ? AND allowed`)
+    .get(request.id, scope) as { generation: string; registrationId: string } | undefined;
+  if (!binding || request.expiresAt <= ctx.now()) throw new Error();
+  // Only the first lease can use the delegation in effect at submission.
+  // A reclaimed proposal must not trigger another evaluation or approval.
+  const saved = request.policy as { activation?: string; modelChecked?: number } | null;
+  const activation = saved?.activation;
+  const automatic = activation
+    ? (ctx.db
+        .prepare("SELECT activation,revision FROM auto_modes WHERE scope=? AND activation=?")
+        .get(scope, activation) as { activation: string; revision: string } | undefined)
+    : undefined;
+  // An existing route can claim a later request without a waiting preview.
+  if (target.opened) markOpening(ctx, [request]);
+  if (request.leaseExpiresAt! > request.expiresAt) {
+    ctx.db
+      .prepare("UPDATE requests SET lease_expires_at = expires_at WHERE id = ?")
+      .run(request.id);
+    request.leaseExpiresAt = request.expiresAt;
+  }
+  let relations: { name: string; schema: string | null }[] | undefined;
+  try {
+    const tables = analyzePg(request.sql)?.tables;
+    if (
+      tables &&
+      tables.length <= 16 &&
+      tables.every((t) => t.name.length <= 512 && (t.schema?.length ?? 0) <= 512)
+    )
+      relations = tables;
+  } catch {
+    // Missing annotations do not prevent review.
+  }
+  const row = {
+    requestId: request.id,
+    permissionPlan: postgresPermissions(request.sql),
+    automatic,
+    relations,
+    leaseId: request.leaseId,
+    leaseExpiresAt: request.leaseExpiresAt,
+    ...binding,
+    profileId: target.profileId,
+    destinationRevision: target.destinationRevision,
+    sql: request.sql,
+    intent: request.intent,
+    sessionId: request.sessionId,
+    sessionLabel: ctx.db
+      .prepare("SELECT session_label FROM sessions WHERE session_id = ?")
+      .pluck()
+      .get(request.sessionId),
+    createdAt: request.createdAt,
+    expiresAt: request.expiresAt,
+  };
+  // A stale selection consumes no paid check. Never transfer an activation
+  // to a later lease, even if the current selection cannot be used.
+  const planned = saved?.modelChecked ? undefined : models?.plan(row, target.model);
+  if (activation || planned)
+    ctx.db
+      .prepare(
+        "UPDATE requests SET policy_json=json_patch(COALESCE(policy_json,'{}'),?) WHERE id=?",
+      )
+      .run(JSON.stringify({ activation: null, modelChecked: planned ? 1 : undefined }), request.id);
+  return { ...row, planned };
+}
+
+export function visible(ctx: StoreContext, request: GatekeeperRequest, registrationId: string) {
+  if (
+    request.state === "expired" ||
+    request.state === "cancelled" ||
+    ctx.db
+      .prepare("SELECT 1 FROM current_targets WHERE request_id = ? AND registration_id = ?")
+      .get(request.id, registrationId)
+  )
+    return request;
+  return { ...request, state: "rejected" as const, result: unavailable };
+}
+
+export function pollSession(ctx: StoreContext, sessionId: string) {
+  // Only open tickets count toward backpressure. Bound recent decisions separately
+  // so even 2,000 fully escaped characters per intent fit the relay's 32 MiB frame.
+  const limit = 200;
+  const list = `SELECT id AS requestId, intent, CASE WHEN state IN ('expired','cancelled')
+    OR EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id) THEN state ELSE 'rejected' END AS state
+    FROM requests r WHERE session_id = ?`;
+  const open = ctx.db
+    .prepare<[string], { state: string }>(`${list} AND state IN ${OPEN_STATES} ORDER BY created_at`)
+    .all(sessionId);
+  const recent = ctx.db
+    .prepare<[string, number, number], { state: string }>(`${list} AND decided_at > ?
+    ORDER BY decided_at DESC, rowid DESC LIMIT ?`)
+    .all(sessionId, ctx.now() - ctx.resultTtl, limit + 1);
+  return {
+    results: open.concat(recent.slice(0, limit)),
+    pending: open.filter((row) => row.state !== "rejected").length,
+    ...(recent.length > limit && { truncated: true }),
+  };
+}
+
+export function profileScope({ profileId, destinationRevision }: Destination) {
+  return createHash("sha256")
+    .update(JSON.stringify([profileId, destinationRevision]))
+    .digest("hex");
+}
+
+function waiting(scope: string | null) {
+  return `waiting:${scope ?? ""}`;
+}
+
+function checkReplay(
+  ctx: StoreContext,
+  request: GatekeeperRequest,
+  registrationId: string,
+  target: string,
+) {
+  // Verify the original binding without consulting today's directory.
+  const binding = ctx.db
+    .prepare(`SELECT profile_id AS profileId, destination_revision AS destinationRevision
+    FROM request_targets WHERE request_id = ? AND registration_id = ? AND target = ?`)
+    .get(request.id, registrationId, target) as Destination | undefined;
+  const scope = binding?.profileId ? profileScope(binding) : null;
+  if (
+    !binding ||
+    (request.connection !== waiting(scope) && !(scope && request.connection === scope))
+  )
+    throw new StoreError("IDEMPOTENCY_MISMATCH", "Target mismatch.");
+}
+
+export function bindTarget(
+  ctx: StoreContext,
+  registrationId: string,
+  sessionId: string,
+  target: string,
+) {
+  const matches = ctx.db.prepare("SELECT * FROM profiles WHERE name = ? LIMIT 2").all(target) as {
+    installation_id: string;
+    profile_id: string;
+    destination_revision: string;
+    scope: string;
+  }[];
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  discardEmptyPrompts(ctx);
+  const key = [match.installation_id, registrationId, match.profile_id, match.destination_revision];
+  ctx.db
+    .prepare(`INSERT INTO grants (installation_id,registration_id,profile_id,destination_revision,generation)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    .run(...key, randomUUID());
+  const grant = ctx.db
+    .prepare(`SELECT generation,allowed FROM current_grants
+      WHERE installation_id=? AND registration_id=? AND profile_id=? AND destination_revision=?`)
+    .get(...key) as { generation: string; allowed: number };
+  ctx.db
+    .prepare("INSERT OR IGNORE INTO session_targets VALUES (?,?)")
+    .run(sessionId, grant.generation);
+  return { ...match, ...grant };
+}
+
+export function submitTargeted(
+  ctx: StoreContext,
+  registrationId: string,
+  ready: () => boolean,
+  input: Parameters<typeof submit>[1] & { target: string },
+) {
+  return queueTransaction(ctx, () => {
+    const { request, created } = submit(ctx, input);
+    if (!created) {
+      checkReplay(ctx, request, registrationId, input.target);
+      return { request, created };
+    }
+    const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
+    const generation = match?.generation ?? null;
+    const scope = match?.allowed ? match.scope : waiting(match?.scope ?? null);
+    const stamped = ctx.db
+      .prepare("UPDATE requests SET connection = ?, alert_stage = ? WHERE id = ?")
+      .run(scope, match?.allowed ? 0 : 2, request.id);
+    const bound = ctx.db
+      .prepare(`INSERT INTO request_targets
+      (request_id, registration_id, target, profile_id, destination_revision, installation_id, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(
+        request.id,
+        registrationId,
+        input.target,
+        match?.profile_id ?? null,
+        match?.destination_revision ?? null,
+        match?.installation_id ?? null,
+        generation,
+      );
+    if (!stamped.changes || !bound.changes || !ready()) throw new Error();
+    if (match)
+      ctx.db
+        .prepare(`UPDATE requests SET policy_json=json_set(COALESCE(policy_json,'{}'),'$.activation',activation)
+      FROM auto_modes WHERE auto_modes.scope=? AND requests.id=?`)
+        .run(match.scope, request.id);
+    if (!match) reject(ctx, request.id, "pending", "unmatched");
+    // Every new submission returns the reservation, even when already declined.
+    return { request: { ...request, connection: scope }, created };
+  });
+}
+
+// Only a ready connection can defer attention while waiting for a lease
+// or a live automatic review, at most until half the proposal's lifetime.
+export function attention(ctx: StoreContext, models: ModelReviews, ready: Set<string>) {
+  const rows = ctx.db
+    .prepare(`SELECT r.id, r.alert_stage, r.lease_id, m.activation,
+      r.created_at + r.expires_at <= 2 * @now AS halfway
+    FROM requests r JOIN current_targets t ON t.request_id=r.id
+    LEFT JOIN auto_modes m ON m.scope=t.scope AND m.activation=json_extract(r.policy_json, '$.activation')
+    WHERE t.allowed AND r.state IN ('pending','leased') AND r.expires_at>@now`)
+    .iterate({ now: ctx.now() }) as Iterable<{
+    id: string;
+    alert_stage: number;
+    lease_id: string | null;
+    activation: string | null;
+    halfway: number;
+  }>;
+  const due: string[] = [];
+  let count = 0;
+  for (const row of rows) {
+    if (
+      !row.halfway &&
+      ((row.activation && ready.has(row.activation)) ||
+        (row.lease_id && models.covers(row.lease_id, ready)))
+    )
+      continue;
+    count++;
+    if (!row.alert_stage && due.length < 256) due.push(row.id);
+  }
+  const alert =
+    !!count &&
+    (handOffAlerts(ctx, due, NOTIFY_COOLDOWN_MS) !== null || remindAlerts(ctx, NOTIFY_COOLDOWN_MS));
+  return { count, alert };
+}

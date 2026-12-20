@@ -653,6 +653,96 @@ dialog.confirm-change form[method] button.danger {
   background: #e96259;
   color: #180706;
 }
+.confirm-change.updating {
+  padding: 18px 24px 34px;
+}
+.confirm-change.updating svg {
+  display: block;
+  height: 116px;
+  margin: 0 auto 3px;
+  overflow: visible;
+}
+.confirm-change a.notes {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  color: var(--honey);
+  font: 500 12.5px var(--font-ui);
+  text-decoration: none;
+}
+.confirm-change a.notes svg {
+  width: 14px;
+  height: 14px;
+}
+.confirm-change .notes + form {
+  margin-top: 17px;
+}
+.confirm-change h2.failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.confirm-change h2.failed svg {
+  width: 19px;
+  height: 19px;
+  color: #ff938c;
+}
+.confirm-change:is(.current, .location) {
+  isolation: isolate;
+  overflow: hidden;
+  padding-top: 28px;
+}
+.confirm-change:is(.current, .location) .relief {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: auto;
+  mask-image:
+    radial-gradient(ellipse 54% 70% at 50% 30%, #000 25%, #000d 50%, transparent 100%),
+    linear-gradient(90deg, #000 29%, transparent 40%, transparent 60%, #000 71%);
+  mask-composite: intersect;
+}
+.confirm-change.current img {
+  display: block;
+  width: 86px;
+  height: 86px;
+  margin-bottom: 18px;
+}
+.confirm-change.current h2 {
+  max-width: 275px;
+  margin-inline: auto;
+}
+.confirm-change.location .relief {
+  opacity: 0.65;
+}
+.confirm-change.location p {
+  text-wrap: balance;
+}
+.confirm-change.location .move {
+  display: grid;
+  grid-template-columns: 68px 42px 68px;
+  align-items: center;
+  justify-content: center;
+  justify-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.confirm-change.location .move img {
+  width: 62px;
+  height: 62px;
+  margin: 0;
+}
+.confirm-change.location .folder {
+  width: 68px;
+  filter: drop-shadow(0 3px 4px #0004);
+}
+.confirm-change.location .arrow {
+  width: 36px;
+  color: var(--honey);
+}
 #queue .cs-auto {
   display: flex;
   align-items: center;
@@ -2474,7 +2564,6 @@ dialog.confirm-change form[method] button.danger {
 #palette::backdrop {
   background: transparent;
 }
-.profile .field:is(:has([name="database"]), :has([name="user"]), :has([name="role"])) input,
-.profile .testresult dd {
+.profile .field:is(:has([name="database"]), :has([name="user"])) input {
   font-family: var(--font-mono);
 }

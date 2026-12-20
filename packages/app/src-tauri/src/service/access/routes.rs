@@ -77,7 +77,7 @@ fn routes_require_admission_and_close_before_reaping() {
     let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();
     let plain = profiles.revision(profile).unwrap();
     let commands = setup(&[("FIXTURE_KIND=route fixture", true)]);
-    let attempt = Attempt::start(root, commands, conn, |_| Ok("analyst".into()));
+    let attempt = Attempt::start(root, commands, conn, |_| Ok(()));
     let key = (profile, Uuid::new_v4());
     let id = attempt.id;
     let mut access = Access::default();

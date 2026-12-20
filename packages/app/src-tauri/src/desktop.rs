@@ -29,6 +29,7 @@ pub(super) extern "C" fn select(command: i32) {
         4 => "agents",
         5 => "restart",
         7 => "queue",
+        8 => "checkUpdate",
         _ => return,
     };
     let _ = app.emit_to("main", "desktop", name);
@@ -61,11 +62,13 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
                 return;
             }
             #[cfg(not(feature = "proof"))]
-            unsafe {
+            {
+                use gatekeeper_app::update::{Updates, schedule};
                 unsafe extern "C" {
-                    fn start_desktop(invoke: extern "C" fn(i32));
+                    fn start_desktop(invoke: extern "C" fn(i32), updates: bool);
                 }
-                start_desktop(select);
+                unsafe { start_desktop(select, app.state::<Updates>().listed()) };
+                schedule(app.clone());
             }
             Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver);
         }
@@ -83,13 +86,15 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
         RunEvent::ExitRequested { api, code, .. } => {
             let host = app.state::<Arc<Mutex<Host>>>();
             let Ok(mut host) = host.lock() else { return };
-            if host.executing() && code.unwrap_or_default() == 0 {
-                api.prevent_exit();
-                drop(host);
-                reveal(app);
-                let _ = app.emit_to("main", "desktop", "quit");
-            } else {
-                host.shutdown();
+            match host.exit_requested(code) {
+                Exit::Proceed => (),
+                Exit::Wait => api.prevent_exit(),
+                Exit::Confirm => {
+                    api.prevent_exit();
+                    drop(host);
+                    reveal(app);
+                    let _ = app.emit_to("main", "desktop", "quit");
+                }
             }
         }
         RunEvent::Exit => {

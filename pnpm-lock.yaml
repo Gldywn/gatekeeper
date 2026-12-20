@@ -29,6 +29,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: 5.3.0
         version: 5.3.0
+      '@thesvg/icons':
+        specifier: 3.2.8
+        version: 3.2.8
       '@vercel/analytics':
         specifier: 2.0.1
         version: 2.0.1
@@ -44,10 +47,16 @@ importers:
       botid:
         specifier: 1.5.14
         version: 1.5.14
+      tabulator-tables:
+        specifier: 6.5.2
+        version: 6.5.2
     devDependencies:
       '@gatekeeper/shared':
         specifier: workspace:*
         version: link:../packages/shared
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
 
   packages/app:
     devDependencies:
@@ -92,47 +101,7 @@ importers:
         specifier: 4.1.10
         version: 4.1.10(@types/node@22.20.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))
 
-  packages/plugin:
-    dependencies:
-      '@beekeeperstudio/plugin':
-        specifier: 1.7.1
-        version: 1.7.1
-      '@thesvg/icons':
-        specifier: 3.2.8
-        version: 3.2.8
-      libpg-query:
-        specifier: 18.2.2
-        version: 18.2.2
-      motion:
-        specifier: 12.42.2
-        version: 12.42.2
-      node-sql-parser:
-        specifier: 5.4.0
-        version: 5.4.0
-      pgsql-deparser:
-        specifier: 18.3.8
-        version: 18.3.8
-      tabulator-tables:
-        specifier: 6.5.2
-        version: 6.5.2
-    devDependencies:
-      '@beekeeperstudio/vite-plugin':
-        specifier: 1.1.0
-        version: 1.1.0(@beekeeperstudio/plugin@1.7.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))
-      '@gatekeeper/shared':
-        specifier: workspace:*
-        version: link:../shared
-      typescript:
-        specifier: 5.8.3
-        version: 5.8.3
-      vite:
-        specifier: 7.3.6
-        version: 7.3.6(@types/node@22.20.1)(tsx@4.23.1)
-      vitest:
-        specifier: 4.1.10
-        version: 4.1.10(@types/node@22.20.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))
-
-  packages/server:
+  packages/service:
     dependencies:
       '@modelcontextprotocol/sdk':
         specifier: 1.29.0
@@ -164,6 +133,47 @@ importers:
         version: 4.1.10(@types/node@22.20.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))
 
   packages/shared: {}
+
+  packages/sql:
+    dependencies:
+      libpg-query:
+        specifier: 18.2.2
+        version: 18.2.2
+    devDependencies:
+      '@gatekeeper/shared':
+        specifier: workspace:*
+        version: link:../shared
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vite:
+        specifier: 7.3.6
+        version: 7.3.6(@types/node@22.20.1)(tsx@4.23.1)
+      vitest:
+        specifier: 4.1.10
+        version: 4.1.10(@types/node@22.20.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))
+
+  packages/ui:
+    dependencies:
+      '@thesvg/icons':
+        specifier: 3.2.8
+        version: 3.2.8
+      tabulator-tables:
+        specifier: 6.5.2
+        version: 6.5.2
+    devDependencies:
+      '@gatekeeper/shared':
+        specifier: workspace:*
+        version: link:../shared
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vite:
+        specifier: 7.3.6
+        version: 7.3.6(@types/node@22.20.1)(tsx@4.23.1)
+      vitest:
+        specifier: 4.1.10
+        version: 4.1.10(@types/node@22.20.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))
 
 packages:
 
@@ -200,16 +210,6 @@ packages:
   '@babel/types@7.29.8':
     resolution: {integrity: sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg==}
     engines: {node: '>=6.9.0'}
-
-  '@beekeeperstudio/plugin@1.7.1':
-    resolution: {integrity: sha512-+kQYmvi2gWnVvSvxtxqdNGKE0bupgBzAzpBoBxXlS3vIagD/dmo5vL4WTDPkMsyngzmZTQ6PkcC0Lc381YtJVA==}
-
-  '@beekeeperstudio/vite-plugin@1.1.0':
-    resolution: {integrity: sha512-01VNiNQ0w/HjxtRRlxCbDEbGz1ePV3BZOp+H7OeTXN2Lu5a+KFybDViPKwmh0bkajnHEL1k5Zhg/wc7xTiejbQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    peerDependencies:
-      '@beekeeperstudio/plugin': ^1.3.1
-      vite: ^5.0.0 || ^6.0.0 || ^7.0.0
 
   '@biomejs/biome@2.5.4':
     resolution: {integrity: sha512-xy5FNE5kQJKyK5MR1gJy6ztXYx4WBAbYGlK04lMEgmyPRWKybY9NFwiG9yo0XdzOU8Xvhj41u034J1ywfoWfMw==}
@@ -924,9 +924,6 @@ packages:
   '@oslojs/encoding@1.1.0':
     resolution: {integrity: sha512-70wQhgYmndg4GCPxPPxPGevRKqTIJ2Nh4OkiMWmDAVYsTQ+Ta7Sq+rPevXyXGdzr30/qZBnyOalCszoMxlyldQ==}
 
-  '@pgsql/quotes@18.2.4':
-    resolution: {integrity: sha512-muCDdPu/bM/f9d7IquBNfkMgiRPehv6vvjdhSMxXeVKwJKPX9xIscDu11ju15s7UeEXoWntE8zrSaR9wQ9wgCg==}
-
   '@pgsql/types@18.0.0':
     resolution: {integrity: sha512-jtAY4JU7jdVYZ/Vv3zlZqVP+FRWZokyCLKPPCnAApiaJAElpyyiMC3HRiquBu29kSrVs+rkqZD50SUIb/zyEGw==}
 
@@ -1211,9 +1208,6 @@ packages:
   '@types/node@22.20.1':
     resolution: {integrity: sha512-EANqOCF9QFyra+4pfxUcX9STKJpCLjMbObVzljIJomAWSnuSIEAvyzEU53GaajbXJEgdh0iEcPL+DGvpUd4k1Q==}
 
-  '@types/pegjs@0.10.6':
-    resolution: {integrity: sha512-eLYXDbZWXh2uxf+w8sXS8d6KSoXTswfps6fvCUuVAGN8eRpfe7h9eSRydxiSJvo9Bf+GzifsDOr9TMQlmJdmkw==}
-
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
 
@@ -1403,10 +1397,6 @@ packages:
   better-sqlite3@12.11.1:
     resolution: {integrity: sha512-dq9AtApgg5PGFtBzPFSBl3HZQjHok5gaQCM6zh2Yk0aSmDCs1CbnVI8/HgASQkNKsWFpseIO9beg5xxpYhbIfA==}
     engines: {node: 20.x || 22.x || 23.x || 24.x || 25.x || 26.x}
-
-  big-integer@1.6.52:
-    resolution: {integrity: sha512-QxD8cf2eVqJOOz63z6JIN9BzvVs/dlySa5HGSBH5xtR8dPteIRQnBxxKqkNTiT6jbDTF6jAfrd4oMcND9RGbQg==}
-    engines: {node: '>=0.6'}
 
   bindings@1.5.0:
     resolution: {integrity: sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==}
@@ -1799,20 +1789,6 @@ packages:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
     engines: {node: '>= 0.6'}
 
-  framer-motion@12.42.2:
-    resolution: {integrity: sha512-5XY9luDiu0oHfHBjpDthFMh0ES+122w6p/papSJBweMkO8Sn+PW2QaEgRblQBpWFnuvZS5qvarpt/hO2pjGmnw==}
-    peerDependencies:
-      '@emotion/is-prop-valid': '*'
-      react: ^18.0.0 || ^19.0.0
-      react-dom: ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      '@emotion/is-prop-valid':
-        optional: true
-      react:
-        optional: true
-      react-dom:
-        optional: true
-
   fresh@2.0.0:
     resolution: {integrity: sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==}
     engines: {node: '>= 0.8'}
@@ -2194,26 +2170,6 @@ packages:
   mkdirp-classic@0.5.3:
     resolution: {integrity: sha512-gKLcREMhtuZRwRAfqP3RFW+TK4JqApVBtOIftVgjuABpAtpxhPGaDcfvbhNvD0B8iD1oUr/txX35NjcaY6Ns/A==}
 
-  motion-dom@12.42.2:
-    resolution: {integrity: sha512-5gIMWLp/PycBtJRJWRgjxke5n8dlvkSn2DrYW+tr3XcqAZY1xZh6BJyooJXCM8wdfM7wfMjkBJNLge1CKPUIRA==}
-
-  motion-utils@12.39.0:
-    resolution: {integrity: sha512-8nadJAJjTtqRkmRF36FoJTrywK9nnFmnPwnSMyxaOCU7GDjN9RTMJIxx9De8ErM+vpPhMccr/6fo5WciyQLnMQ==}
-
-  motion@12.42.2:
-    resolution: {integrity: sha512-Atvv11yUKIid41cVrRBDVX5m8tF8kNpExRSlbpt6APClhDjtwQssgFHhQzejxw7/7YYbjHSPKBVbHo05BuJT5Q==}
-    peerDependencies:
-      '@emotion/is-prop-valid': '*'
-      react: ^18.0.0 || ^19.0.0
-      react-dom: ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      '@emotion/is-prop-valid':
-        optional: true
-      react:
-        optional: true
-      react-dom:
-        optional: true
-
   mrmime@2.0.1:
     resolution: {integrity: sha512-Y3wQdFg2Va6etvQ5I82yUhGdsKrcYox6p7FfL1LbK2J4V01F9TGlepTIhnK24t7koZibmg82KGglhA1XK5IsLQ==}
     engines: {node: '>=10'}
@@ -2254,10 +2210,6 @@ packages:
 
   node-mock-http@1.0.5:
     resolution: {integrity: sha512-KQyt/wLjG3TAc7DOUhpqWzgd4ERxR80JOlTK5VE5R1S12IaPVN5qkj4klBce9HPG1Njuup4Sb5bljaT34lIyjw==}
-
-  node-sql-parser@5.4.0:
-    resolution: {integrity: sha512-jVe6Z61gPcPjCElPZ6j8llB3wnqGcuQzefim1ERsqIakxnEy5JlzV7XKdO1KmacRG5TKwPc4vJTgSRQ0LfkbFw==}
-    engines: {node: '>=8'}
 
   nopt@10.0.1:
     resolution: {integrity: sha512-df3sBr/6ax9hSGuC3CspvLlbnX8cP5L5nZwXF8cGN8l0zSWR6BvzmQ6jPUKjvo6+/xdpkNvEcucBNUdBeeV13g==}
@@ -2382,9 +2334,6 @@ packages:
 
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
-
-  pgsql-deparser@18.3.8:
-    resolution: {integrity: sha512-/q26n9UumKXxN7UuBEpxS8+kSUfZcHBk3u1LQ2hVm1IoGMFN9bk2GmRBugIWrDbPrs8+uskEgPOcezxcA6t0ww==}
 
   piccolore@0.1.3:
     resolution: {integrity: sha512-o8bTeDWjE086iwKrROaDf31K0qC/BENdm15/uH9usSC/uZjJOKb2YGiVHfLY4GhwsERiPI1jmwI2XrA7ACOxVw==}
@@ -3171,13 +3120,6 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@beekeeperstudio/plugin@1.7.1': {}
-
-  '@beekeeperstudio/vite-plugin@1.1.0(@beekeeperstudio/plugin@1.7.1)(vite@7.3.6(@types/node@22.20.1)(tsx@4.23.1))':
-    dependencies:
-      '@beekeeperstudio/plugin': 1.7.1
-      vite: 7.3.6(@types/node@22.20.1)(tsx@4.23.1)
-
   '@biomejs/biome@2.5.4':
     optionalDependencies:
       '@biomejs/cli-darwin-arm64': 2.5.4
@@ -3587,8 +3529,6 @@ snapshots:
 
   '@oslojs/encoding@1.1.0': {}
 
-  '@pgsql/quotes@18.2.4': {}
-
   '@pgsql/types@18.0.0': {}
 
   '@rollup/pluginutils@5.4.0(rollup@4.62.2)':
@@ -3792,8 +3732,6 @@ snapshots:
   '@types/node@22.20.1':
     dependencies:
       undici-types: 6.21.0
-
-  '@types/pegjs@0.10.6': {}
 
   '@types/pg@8.23.1':
     dependencies:
@@ -4035,8 +3973,6 @@ snapshots:
     dependencies:
       bindings: 1.5.0
       prebuild-install: 7.1.3
-
-  big-integer@1.6.52: {}
 
   bindings@1.5.0:
     dependencies:
@@ -4477,12 +4413,6 @@ snapshots:
       tiny-inflate: 1.0.3
 
   forwarded@0.2.0: {}
-
-  framer-motion@12.42.2:
-    dependencies:
-      motion-dom: 12.42.2
-      motion-utils: 12.39.0
-      tslib: 2.8.1
 
   fresh@2.0.0: {}
 
@@ -5061,17 +4991,6 @@ snapshots:
 
   mkdirp-classic@0.5.3: {}
 
-  motion-dom@12.42.2:
-    dependencies:
-      motion-utils: 12.39.0
-
-  motion-utils@12.39.0: {}
-
-  motion@12.42.2:
-    dependencies:
-      framer-motion: 12.42.2
-      tslib: 2.8.1
-
   mrmime@2.0.1: {}
 
   ms@2.1.3: {}
@@ -5108,11 +5027,6 @@ snapshots:
       which: 7.0.0
 
   node-mock-http@1.0.5: {}
-
-  node-sql-parser@5.4.0:
-    dependencies:
-      '@types/pegjs': 0.10.6
-      big-integer: 1.6.52
 
   nopt@10.0.1:
     dependencies:
@@ -5232,11 +5146,6 @@ snapshots:
   pgpass@1.0.5:
     dependencies:
       split2: 4.2.0
-
-  pgsql-deparser@18.3.8:
-    dependencies:
-      '@pgsql/quotes': 18.2.4
-      '@pgsql/types': 18.0.0
 
   piccolore@0.1.3: {}
 

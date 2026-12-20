@@ -1,6 +1,6 @@
-import { escapeName } from "../../plugin/src/html";
-import { dbCylinderIcon, pencilIcon } from "../../plugin/src/icons";
-import { autoIcon } from "../../plugin/src/render/auto";
+import { escapeName } from "../../ui/src/html";
+import { dbCylinderIcon, pencilIcon } from "../../ui/src/icons";
+import { autoIcon } from "../../ui/src/render/auto";
 
 import type { Color } from "./appearance";
 export type Connection = {

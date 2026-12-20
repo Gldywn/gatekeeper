@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { type Proposal, permissions } from "../../server/app-only/marks";
+import { type Proposal, permissions } from "../../service/src/marks";
 import { currentReceipts, undoValue } from "./corrections";
 import { tabs } from "./models";
 import { batch, countTables, permissionFinding } from "./permissions";

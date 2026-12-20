@@ -1,13 +1,8 @@
-import { capitalize, clock, escapeHtml } from "../../plugin/src/html";
-import {
-  agentBadge,
-  checkIcon,
-  historyIcon,
-  terminalIcon,
-  xCircleIcon,
-} from "../../plugin/src/icons";
-import { overflowCue, SCROLL_NOTE } from "../../plugin/src/overflow-cue";
-import { detailHtml } from "../../plugin/src/render/detail";
+import { recordedSensitivity } from "../../sql/src/schema";
+import { capitalize, clock, escapeHtml } from "../../ui/src/html";
+import { agentBadge, checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
+import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
+import { detailHtml } from "../../ui/src/render/detail";
 import {
   auditItem,
   emptyListHtml,
@@ -15,10 +10,9 @@ import {
   paneEmptyHtml,
   queueRowHtml,
   recentRowHtml,
-} from "../../plugin/src/render/inbox";
-import { denyField, renderCard } from "../../plugin/src/render/queue";
-import { recordedSensitivity } from "../../plugin/src/sql/schema";
-import type { Card, HistItem } from "../../plugin/src/types";
+} from "../../ui/src/render/inbox";
+import { denyField, renderCard } from "../../ui/src/render/queue";
+import type { Card, HistItem } from "../../ui/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";

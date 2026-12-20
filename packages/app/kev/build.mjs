@@ -8,7 +8,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  lstatSync,
   lutimesSync,
   mkdirSync,
   openSync,
@@ -21,7 +20,8 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { BUILD, INPUTS, inputs, KEV, matches, ROOT } from "./inputs.mjs";
+import { checkPin, crates, licenceFiles, licenceIds, provenance } from "./crates.mjs";
+import { BUILD, bundleFiles, INPUTS, inputs, KEV, matches, ROOT, walk } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
 import { entries } from "./tar.mjs";
 
@@ -47,10 +47,12 @@ const EPOCH = 1796947200;
 // which records the original build machine's paths.
 const STDLIB_DROP = ["site-packages", "ensurepip", "idlelib", "tkinter", "turtledemo", "turtle.py"];
 const STDLIB_DROP_PATTERN = /^(config-3\.13-darwin|lib-dynload\/_tkinter\..*)$/;
+// Torch's protobuf compiler is a general tool that would ship notarized under the app's team.
+const TORCH_TOOLS = ["torch/bin/protoc", "torch/bin/protoc-3.13.0.0"];
 // Console scripts written by the installer. Torch's shared-memory manager stays: torch checks
 // that it exists at import, and the app installs it like every file but the launcher, not
 // executable, so nothing can start it.
-const SITE_DROP = ["bin"];
+const SITE_DROP = ["bin", ...TORCH_TOOLS];
 
 const run = (file, args, options = {}) =>
   execFileSync(file, args, {
@@ -60,15 +62,6 @@ const run = (file, args, options = {}) =>
     env: { PATH: "/usr/bin:/bin", HOME: join(WORK, "home"), TMPDIR: join(WORK, "tmp") },
     ...options,
   });
-
-function walk(dir, visit, base = dir) {
-  for (const name of readdirSync(dir).sort()) {
-    const path = join(dir, name);
-    const stat = lstatSync(path);
-    visit(path, relative(base, path), stat);
-    if (stat.isDirectory()) walk(path, visit, base);
-  }
-}
 
 function machO(path) {
   const fd = openSync(path, "r");
@@ -85,23 +78,28 @@ function machO(path) {
 const staticArchive = (path) =>
   readFileSync(path).subarray(0, 8).toString("latin1") === "!<arch>\n";
 
-function verifyInputs() {
-  const list = inputs(manifest);
-  const listed = new Set(list.map((i) => i.file));
+async function verifyInputs() {
+  const stage = (list) =>
+    Promise.all(
+      list.map(async (i) => {
+        const copy = join(STAGE, i.file);
+        mkdirSync(dirname(copy), { recursive: true });
+        if (existsSync(join(INPUTS, i.file))) copyFileSync(join(INPUTS, i.file), copy);
+        if (!(await matches(copy, i)))
+          throw Error(`${i.file} is missing or does not match its digest; run kev:prepare`);
+        return i;
+      }),
+    );
+  const list = await stage(inputs(manifest));
+  // The verified wheels' SBOMs name the crate archives and pin their digests.
+  const wheels = list.filter((i) => i.file.startsWith("wheels/")).map((i) => join(STAGE, i.file));
+  const archives = await stage(crates(wheels));
+  const listed = new Set([...list, ...archives].map((i) => i.file));
   walk(INPUTS, (_path, rel, stat) => {
     if (!stat.isDirectory() && !listed.has(rel.split(sep).join("/")))
       throw Error(`unlisted file in the inputs: ${rel}`);
   });
-  return Promise.all(
-    list.map(async (i) => {
-      const copy = join(STAGE, i.file);
-      mkdirSync(dirname(copy), { recursive: true });
-      if (existsSync(join(INPUTS, i.file))) copyFileSync(join(INPUTS, i.file), copy);
-      if (!(await matches(copy, i)))
-        throw Error(`${i.file} is missing or does not match its digest; run kev:prepare`);
-      return i;
-    }),
-  );
+  return { list, archives };
 }
 
 function install(list) {
@@ -313,7 +311,102 @@ function cpythonNotices(python) {
   return components;
 }
 
-function licenses(python) {
+// CPython's notices for the software it incorporates, from its sources at the release commit.
+function sourceNotices() {
+  const write = (name, text) => {
+    const dest = join(RESOURCES, "licenses/cpython", name);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, text);
+    return relative(RESOURCES, dest);
+  };
+  const read = (path) => readFileSync(join(STAGE, "cpython", path), "utf8");
+  const rst = read("Doc/license.rst");
+  // libpython links mimalloc in; this list carries its licence.
+  if (!/^mimalloc\n-+\n\nMIT License::\n\n {3}Copyright /m.test(rst))
+    throw Error("Doc/license.rst has no mimalloc licence");
+  const list = write("license.rst", rst);
+  // The hash modules link HACL*, which that list omits; its sources carry the notice.
+  const hacl = /^\/\* (MIT License\n[\s\S]*?)\n \*\//.exec(read("Modules/_hacl/Hacl_Hash_SHA2.h"));
+  const text = hacl?.[1].replace(/^ \* ?/gm, "");
+  if (!text?.includes("\nCopyright (c) ") || !text.includes("Permission is hereby granted"))
+    throw Error("the HACL* sources carry no MIT notice");
+  const version = manifest.python.version;
+  return [
+    { name: "CPython incorporated software", version, files: [list] },
+    { name: "mimalloc", version: `CPython ${version}`, license: "MIT", files: [list] },
+    {
+      name: "HACL*",
+      version: `CPython ${version}`,
+      license: "MIT",
+      files: [write("HACL.txt", `${text}\n`)],
+    },
+  ];
+}
+
+// Each Rust crate's own licence files, never generated from its metadata. A crate whose archive
+// ships none gets the files pinned in the manifest from the commit its archive records.
+function crateNotices(archives) {
+  const missing = [];
+  const components = archives.map((c) => {
+    const found = [...entries(join(STAGE, c.file))].filter((e) => e.type === "file");
+    const picked = new Set(
+      licenceFiles(
+        found.map((e) => e.name),
+        c,
+      ),
+    );
+    const pins = manifest.crateLicenses.filter(
+      (l) => l.crate === c.name && l.version === c.version,
+    );
+    if (picked.size && pins.length)
+      throw Error(`${c.name} ${c.version} ships its own licence; unpin it`);
+    const write = (name, data) => {
+      const dest = join(RESOURCES, "licenses/crates", `${c.name}-${c.version}`, name);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, data);
+      return relative(RESOURCES, dest);
+    };
+    const files = found
+      .filter((e) => picked.has(e.name))
+      .map((e) => write(e.name.slice(`${c.name}-${c.version}/`.length), e.data));
+    if (pins.length) {
+      const origin = provenance(found, c);
+      for (const pin of pins) {
+        const name = checkPin(pin, origin, c);
+        files.push(
+          write(name, readFileSync(join(STAGE, "licenses/crates", `${c.name}-${c.version}`, name))),
+        );
+        // Upstream may only name its licence: ship the pinned SPDX text of each one it names.
+        for (const id of pin.texts ?? []) {
+          if (!licenceIds(c.license).has(id))
+            throw Error(`${c.name} ${c.version} is not licensed under ${id}`);
+          const text = manifest.spdx.files.find((f) => f.id === id);
+          if (!text) throw Error(`no pinned SPDX text for ${id}`);
+          const dest = join(RESOURCES, "licenses/spdx", `${id}.txt`);
+          mkdirSync(dirname(dest), { recursive: true });
+          copyFileSync(join(STAGE, "spdx", text.path), dest);
+          files.push(relative(RESOURCES, dest));
+        }
+      }
+    }
+    if (!files.length) missing.push(`${c.name} ${c.version}`);
+    // A reviewer's note on what upstream leaves out, such as a copyright line it never published.
+    const gap = pins.find((p) => p.gap)?.gap;
+    const listedBy = c.wheels;
+    return {
+      name: c.name,
+      version: c.version,
+      license: c.license,
+      files,
+      ...(gap && { gap }),
+      listedBy,
+    };
+  });
+  if (missing.length) throw Error(`crates with no licence file:\n${missing.join("\n")}`);
+  return components;
+}
+
+function licenses(python, archives) {
   const components = [
     {
       name: "CPython",
@@ -321,6 +414,8 @@ function licenses(python) {
       files: ["python/lib/python3.13/LICENSE.txt"],
     },
     ...cpythonNotices(python),
+    ...sourceNotices(),
+    ...crateNotices(archives),
     {
       name: "kev",
       version: manifest.kev.revision,
@@ -457,6 +552,10 @@ function check() {
       slices: slices.map((s) => ({ arch: s.arch, type: s.type, minos: s.minos?.join(".") })),
     });
   }
+  // sign.sh signs exactly the reviewed list, so a wheel that brings new code stops here first.
+  const listed = report.map((r) => r.path.slice("Contents/".length)).sort();
+  if (JSON.stringify(listed) !== JSON.stringify(manifest.code))
+    errors.push(`Mach-O files differ from helper.json's code list:\n${listed.join("\n")}`);
   if (errors.length) throw Error(`bundle check failed:\n${errors.join("\n")}`);
   return report;
 }
@@ -471,19 +570,10 @@ function normalize() {
   lutimesSync(APP, EPOCH, EPOCH);
 }
 
-// The file list in the order and shape the app's installer pins: path from the bundle's
-// parent, size and digest. Only the executable is installed executable.
+// The inventory the app's installer pins, with the toolchain that makes it reproducible.
+// Only the executable is installed executable.
 function inventory(code) {
-  const files = [];
-  walk(APP, (path, rel, stat) => {
-    if (!stat.isFile()) return;
-    const bytes = readFileSync(path);
-    files.push({
-      path: `GatekeeperKev.app/${rel.split(sep).join("/")}`,
-      size: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    });
-  });
+  const files = bundleFiles(APP);
   const bytes = files.reduce((n, e) => n + e.size, 0);
   const text = `${JSON.stringify(
     {
@@ -512,7 +602,7 @@ rmSync(WORK, { recursive: true, force: true });
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(WORK, { recursive: true });
 mkdirSync(OUT, { recursive: true });
-const list = await verifyInputs();
+const { list, archives } = await verifyInputs();
 // The wheels must be exactly what Kev's pinned lock gives as of the recorded review date.
 const lock = parseToml(readFileSync(join(STAGE, "kev/uv.lock"), "utf8"));
 const { wheels } = derive(lock, Date.parse(manifest.kev.wheelsDerivedAt));
@@ -520,7 +610,7 @@ if (JSON.stringify(wheels) !== JSON.stringify(manifest.wheels))
   throw Error("helper.json's wheels differ from what Kev's uv.lock gives; run lock.mjs");
 const python = install(list);
 assemble(python);
-licenses(python);
+licenses(python, archives);
 normalize();
 const code = check();
 const { text, files, bytes } = inventory(code);

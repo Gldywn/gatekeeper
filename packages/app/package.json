@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
+    "preview:fixtures": "vite --config vite.preview.config.ts",
     "bundle": "bash scripts/bundle.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "kev:prepare": "node kev/prepare.mjs",
     "kev:build": "node kev/build.mjs",
+    "kev:archive": "node kev/archive.mjs",
     "kev:check": "node kev/check.mjs"
   },
   "devDependencies": {

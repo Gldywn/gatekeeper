@@ -1,5 +1,6 @@
 import jev from "../../../landing/src/assets/typesafe-mark.svg?raw";
-import { escapeName } from "../../plugin/src/html";
+import type { Adapter, Concern, Scores } from "../../service/src/decision";
+import { escapeName } from "../../ui/src/html";
 import {
   botIcon,
   checkIcon,
@@ -9,8 +10,7 @@ import {
   openaiIcon,
   pencilIcon,
   shieldCheckIcon,
-} from "../../plugin/src/icons";
-import type { Adapter, Concern, Scores } from "../../server/app-only/decision";
+} from "../../ui/src/icons";
 import { heading, refreshIcon } from "./appearance";
 import { confirmChange } from "./profile";
 

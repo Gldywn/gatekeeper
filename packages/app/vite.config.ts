@@ -1,3 +1,5 @@
 import { defineConfig } from "vite";
 
-export default defineConfig({ assetsInclude: ["**/*.wasm"] });
+export default defineConfig({
+  assetsInclude: ["**/*.wasm"],
+});

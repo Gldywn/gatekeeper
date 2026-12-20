@@ -28,7 +28,7 @@ fn main() -> Result<(), ()> {
                     serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;
                 let probes = probes.clone();
                 calls.push(std::thread::spawn(move || {
-                    respond(id, json!(matches!(probes.test(connection), Ok(Some(_)))));
+                    respond(id, json!(probes.test(connection) == Ok(true)));
                 }));
             }
             Some("run") => {

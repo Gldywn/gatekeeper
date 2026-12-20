@@ -1,0 +1,19 @@
+{
+  "name": "@gatekeeper/ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@thesvg/icons": "3.2.8",
+    "tabulator-tables": "6.5.2"
+  },
+  "devDependencies": {
+    "@gatekeeper/shared": "workspace:*",
+    "typescript": "5.8.3",
+    "vite": "7.3.6",
+    "vitest": "4.1.10"
+  }
+}

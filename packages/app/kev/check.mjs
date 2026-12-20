@@ -1,8 +1,7 @@
-// Proves the built helper is relocatable and isolated: it installs the bundle's files the way
-// the app's installer does (only the listed regular files, owner-only modes, one executable)
-// into a folder whose path contains spaces, sets the original aside, and runs the copy with an
-// empty environment, with arguments, and next to hostile Python files and settings.
-import { spawnSync } from "node:child_process";
+// Proves the built helper is relocatable and isolated: installed the way the app's installer
+// does into a path with spaces, with the original set aside, it runs with an empty environment,
+// refuses arguments and ignores hostile Python files and settings.
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -16,19 +15,47 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { BUILD } from "./inputs.mjs";
+import { BUILD, KEV, matches } from "./inputs.mjs";
 
+const mode = process.argv.slice(2).join(" ");
+if (mode !== "" && mode !== "--signed") throw Error("usage: kev:check [--signed]");
+// Signed: install from the ZIP and start the helper from a host signed as the app, to prove
+// the sandbox, the model group, the private socket and the launch constraint.
+const signed = mode === "--signed";
 const OUT = join(BUILD, "out");
 const APP = join(OUT, "GatekeeperKev.app");
 const AWAY = `${APP}.away`;
 if (!existsSync(APP)) throw Error("no helper to check; run kev:build");
 const inventory = JSON.parse(readFileSync(join(OUT, "inventory.json"), "utf8"));
+const team = inventory.signature?.team;
+// A sandboxed run creates the helper's container for the signature it carries, so only the
+// release identity may create it.
+if (signed && !(team && process.env.GATEKEEPER_SIGNING_IDENTITY))
+  throw Error(
+    "--signed needs a Developer ID helper from sign.sh and kev:archive, and its identity",
+  );
 
 const root = mkdtempSync(join(tmpdir(), "kev check "));
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
+let source = OUT;
+if (signed) {
+  const zip = join(OUT, "GatekeeperKev.zip");
+  // The installer verifies the archive itself before reading a single entry.
+  const pin = inventory.archive;
+  if (!Number.isSafeInteger(pin?.size) || !(await matches(zip, pin)))
+    throw Error("the ZIP does not match the inventory's archive pin; run kev:archive");
+  const listed = execFileSync("/usr/bin/unzip", ["-Z1", zip], {
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+  });
+  if (listed !== inventory.files.map((f) => `${f.path}\n`).join(""))
+    throw Error("the ZIP does not list the inventory's files in order");
+  source = join(root, "zip");
+  execFileSync("/usr/bin/unzip", ["-q", zip, "-d", source]);
+}
 const target = join(root, "moved helper");
 for (const f of inventory.files) {
-  const bytes = readFileSync(join(OUT, f.path));
+  const bytes = readFileSync(join(source, f.path));
   if (bytes.length !== f.size || createHash("sha256").update(bytes).digest("hex") !== f.sha256)
     throw Error(`${f.path} does not match the inventory`);
   const dest = join(target, f.path);
@@ -60,8 +87,68 @@ writeFileSync(join(userSite, "hostile.pth"), `import usercustomize\n${hostile}\n
 const home = join(root, "empty home");
 mkdirSync(home);
 
-const helper = (args, env, cwd = root) =>
-  spawnSync(executable, args, { env, cwd, encoding: "utf8", timeout: 300_000 });
+const parent = inventory.identifier.replace(/\.kev$/, "");
+const group = `${team}.${parent}.models`;
+const hostFile = join(root, "host file");
+const hosts = {};
+if (signed) {
+  writeFileSync(hostFile, "host data\n");
+  // The installer's own check: the bundle as extracted, its nested code, the app's team.
+  const requirement =
+    `identifier "${inventory.identifier}" and anchor apple generic` +
+    " and certificate 1[field.1.2.840.113635.100.6.2.6]" +
+    ` and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${team}"`;
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", "--deep", `-R=${requirement}`, moved]);
+  const entitlements = join(root, "host.entitlements");
+  writeFileSync(
+    entitlements,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>com.apple.security.application-groups</key><array><string>${group}</string></array>
+</dict></plist>
+`,
+  );
+  const tools = { env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() } };
+  for (const [name, identifier] of [
+    ["app", parent],
+    ["other", `${parent}.other`],
+  ]) {
+    hosts[name] = join(root, `host ${name}`);
+    const clang = ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-fobjc-arc"];
+    const files = ["-framework", "Foundation", join(KEV, "host.m"), "-o", hosts[name]];
+    execFileSync("/usr/bin/xcrun", [...clang, ...files], tools);
+    execFileSync("/usr/bin/codesign", [
+      "--force",
+      "--sign",
+      process.env.GATEKEEPER_SIGNING_IDENTITY,
+      "--timestamp=none",
+      "--options",
+      "runtime",
+      "--identifier",
+      identifier,
+      "--entitlements",
+      entitlements,
+      hosts[name],
+    ]);
+    const signature = spawnSync("/usr/bin/codesign", ["-dv", hosts[name]], { encoding: "utf8" });
+    if (!signature.stderr.includes(`\nTeamIdentifier=${team}\n`))
+      throw Error("the identity's team differs from the helper's");
+  }
+}
+
+// Signed, the host prints its own report after the helper's output.
+const helper = (args, env, cwd = root, host = hosts.app) => {
+  const options = { env, cwd, encoding: "utf8", timeout: 300_000 };
+  if (!signed) return spawnSync(executable, args, options);
+  const r = spawnSync(host, [executable, group, hostFile, ...args], options);
+  const lines = r.stdout.split("\n").filter(Boolean);
+  let outcome = null;
+  try {
+    outcome = JSON.parse(lines.pop());
+  } catch {}
+  const stdout = lines.length ? `${lines.join("\n")}\n` : "";
+  return { status: outcome?.exit, signal: outcome?.signal, stdout, stderr: r.stderr, outcome };
+};
 const results = [];
 const expect = (name, ok, detail) => {
   results.push({ name, ok });
@@ -80,6 +167,34 @@ try {
   if (report) console.log(JSON.stringify({ ...report, path: report.path.length }));
   expect("writes nothing in HOME", readdirSync(home).length === 0, readdirSync(home).join("\n"));
 
+  if (signed) {
+    const s = report?.sandbox ?? {};
+    const detail = JSON.stringify(s);
+    const denied = (v) => v === "EPERM" || v === "EACCES";
+    const trim = (p) => p?.replace(/\/+$/, "");
+    let echoed = null;
+    try {
+      echoed = JSON.parse(clean.outcome.reply).nonce;
+    } catch {}
+    expect("the host reaches the model group and loopback", clean.outcome?.loopback === true, "");
+    expect("the helper answers on its private socket", echoed === clean.outcome?.nonce, "");
+    expect("the helper runs in the app sandbox", s.sandboxed === true, detail);
+    expect("the helper reads the model group", s.group === true, detail);
+    expect("the helper cannot read the host's files", denied(s.host_file), detail);
+    expect(
+      "the helper cannot connect, send or listen",
+      denied(s.connect) && denied(s.send) && denied(s.listen),
+      detail,
+    );
+    expect(
+      "temporary files go to the container's folder",
+      typeof s.temporary === "string" && trim(s.temporary) === trim(s.tmpdir) && s.tmpdir !== "/",
+      detail,
+    );
+    expect("no OpenMP shared memory warning", !clean.stderr.includes("Can't set size"), "");
+    if (clean.stderr) console.log(`helper stderr:\n${clean.stderr}`);
+  }
+
   for (const args of [["-c", "print(1)"], ["--version"], [join(hostile, "os.py")]]) {
     const r = helper(args, { PATH: "/usr/bin:/bin", HOME: home });
     expect(`refuses arguments ${args[0]}`, r.status === 64 && r.stdout === "", r.stderr);
@@ -97,6 +212,9 @@ try {
       PYTHONSAFEPATH: "0",
       PYTHONINSPECT: "1",
       PYTHONEXECUTABLE: join(hostile, "python"),
+      // dyld refuses to start a process whose inserted library is missing, unless the
+      // hardened runtime makes it ignore the variable. The host hands it to the helper.
+      ...(signed && { KEV_CHILD_DYLD_INSERT_LIBRARIES: join(hostile, "missing.dylib") }),
     },
     hostile,
   );
@@ -106,6 +224,23 @@ try {
     attacked.status === 0 && JSON.parse(attacked.stdout).ok === true && hit.length === 0,
     `exit ${attacked.status}, markers: ${hit.join(", ")}\n${attacked.stderr}`,
   );
+
+  if (signed) {
+    // A launch constraint violation kills the process at exec; a timeout or any other error
+    // proves nothing.
+    const direct = spawnSync(executable, [], { env: {}, cwd: root, timeout: 60_000 });
+    expect(
+      "the system refuses to start it from another parent",
+      direct.signal === "SIGKILL" && !direct.error && direct.stdout.length === 0,
+      `exit ${direct.status}, signal ${direct.signal}, error ${direct.error}`,
+    );
+    const other = helper([], { PATH: "/usr/bin:/bin", HOME: home }, root, hosts.other);
+    expect(
+      "the system refuses a parent signed with another identifier",
+      other.signal === 9 && other.stdout === "",
+      `exit ${other.status}, signal ${other.signal}, spawn ${other.outcome?.spawn}\n${other.stderr}`,
+    );
+  }
 } finally {
   renameSync(AWAY, APP);
 }

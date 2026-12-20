@@ -206,7 +206,6 @@
   }
 }
 .testresult {
-  justify-content: space-between;
   border: var(--line);
   background: color-mix(in oklch, var(--ok) 8%, var(--sunken));
   border-radius: 8px;
@@ -216,21 +215,6 @@
   color: var(--ok);
   font-size: 13px;
   font-weight: 600;
-}
-.testresult dl {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-}
-.testresult dt {
-  font: 11.5px var(--font-ui);
-  color: var(--muted);
-}
-.testresult dd {
-  margin: 0;
-  font: 12px var(--font-mono);
-  overflow-wrap: anywhere;
 }
 .formbody:has(.testresult, .warning) {
   gap: 9px;
@@ -311,7 +295,8 @@
   color: var(--muted);
   background: none;
 }
-.about .licenses:hover {
+.about .licenses:hover,
+.confirm-change .notes:hover {
   color: var(--text);
   background: var(--hi);
 }

@@ -9,9 +9,10 @@ import { build } from "vite";
 const node = readFileSync("service-node-version", "utf8").trim();
 if (process.versions.node !== node || process.arch !== "arm64")
   throw Error(`Node ${node} arm64 required`);
-const server = resolve("../../server");
-const plugin = createRequire(resolve("../../plugin/package.json"));
-const require = createRequire(resolve(server, "package.json"));
+const sql = createRequire(resolve("../../sql/package.json"));
+const ui = createRequire(resolve("../../ui/package.json"));
+const service = resolve("../../service");
+const require = createRequire(resolve(service, "package.json"));
 const version = process.env.CARGO_PKG_VERSION;
 if (!version) throw Error("Missing Cargo version");
 const native = "target/native";
@@ -19,7 +20,7 @@ const out = process.env.OUT_DIR;
 mkdirSync(`${native}/MacOS`, { recursive: true });
 mkdirSync(`${native}/Frameworks`, { recursive: true });
 
-// Keep the workspace's Node 24 binding intact for server tests.
+// Keep the workspace's Node 24 binding intact for service tests.
 const sqlite = dirname(require.resolve("better-sqlite3/package.json"));
 // Tauri watches the generated sidecars, so even a second cargo test reruns this build.
 const debug = process.env.PROFILE === "debug";
@@ -56,9 +57,9 @@ async function bundle(proof) {
     },
     resolve: {
       alias: {
-        "libpg-query": plugin.resolve("libpg-query/wasm/index.js"),
+        "libpg-query": sql.resolve("libpg-query/wasm/index.js"),
         "./libpg-query.js": resolve("pg-module.mjs"),
-        "pg-factory": plugin.resolve("libpg-query/wasm/libpg-query.js"),
+        "pg-factory": sql.resolve("libpg-query/wasm/libpg-query.js"),
         bindings: resolve("sqlite.cjs"),
       },
     },
@@ -67,13 +68,13 @@ async function bundle(proof) {
       {
         name: "app-service-build",
         load(id) {
-          if (id === resolve(server, "src/version.ts"))
+          if (id === resolve(service, "src/version.ts"))
             return `export const SERVER_IDENTITY = ${JSON.stringify({ version })};`;
         },
       },
     ],
     build: {
-      ssr: proof ? resolve("proof-service.mjs") : resolve(server, "app-only/child.ts"),
+      ssr: proof ? resolve("proof-service.mjs") : resolve(service, "src/child.ts"),
       target: "node26",
       commonjsOptions: { include: [/node_modules/, /sqlite\.cjs$/] },
       outDir: out,
@@ -96,7 +97,7 @@ async function bundle(proof) {
       main: relative(".", resolve(out, `${name}.mjs`)),
       mainFormat: "module",
       useCodeCache: true,
-      assets: { "libpg-query.wasm": plugin.resolve("libpg-query/wasm/libpg-query.wasm") },
+      assets: { "libpg-query.wasm": sql.resolve("libpg-query/wasm/libpg-query.wasm") },
       execArgv: ["--disable-sigusr1"],
       execArgvExtension: "none",
       disableExperimentalSEAWarning: true,
@@ -110,7 +111,7 @@ async function bundle(proof) {
 await bundle(false);
 if (debug) await bundle(true);
 for (const name of ["codex", "claude-code", "opencode"]) {
-  const module = await import(pathToFileURL(plugin.resolve(`@thesvg/icons/${name}`)).href);
+  const module = await import(pathToFileURL(ui.resolve(`@thesvg/icons/${name}`)).href);
   writeFileSync(
     `target/native/${name}.svg`,
     module.svg.replace(/ style="[^"]*"/g, "").replace("<svg ", '<svg width="64" height="64" '),

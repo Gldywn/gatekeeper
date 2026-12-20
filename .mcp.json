@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "gatekeeper": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["${CLAUDE_PROJECT_DIR:-.}/scripts/mcp-server.mjs"]
-    }
-  }
-}

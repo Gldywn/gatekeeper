@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
@@ -23,8 +24,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
   conformance({ name: "libpq", create: native, target, prepareCode: "0A000" });
   it("holds protected references before dispatch and honors independent column exceptions", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
-    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const executor = native(target);
     const table = { schema: "public", table: "users", property: "always_ask", value: true };
@@ -110,7 +111,15 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           permissions: { columns: [], hits: [{ column: "phone" }] },
         });
       const schema = "permission_fixtures";
-      const limited = native(target, undefined, "permission_view_reader");
+      // A login that can read the view but not the table behind it.
+      const reader = `view_reader_${crypto.randomUUID().replaceAll("-", "")}`;
+      const password = crypto.randomUUID();
+      const admin = new pg.Client(target);
+      await admin.connect();
+      await admin.query(
+        `CREATE ROLE ${reader} LOGIN PASSWORD '${password}' IN ROLE permission_view_reader`,
+      );
+      const limited = native({ ...target, user: reader, password });
       try {
         expect
           .soft(
@@ -129,6 +138,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           });
       } finally {
         await limited.close();
+        await admin.query(`DROP ROLE ${reader}`);
+        await admin.end();
       }
       for (const [view, column] of [
         ["visible", "id"],
@@ -177,8 +188,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     // on a hosted runner, and past the 5 s default on a slower one.
   }, 20_000);
   it("attributes a USING key to its join operands while checking every protected target", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
-    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const plan = postgresPermissions(
       "SELECT u.id FROM users u JOIN products p USING (id) CROSS JOIN permission_fixtures.parent",
@@ -212,8 +223,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     });
   });
   it("resolves a USING key on both operands, including nested joins", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
-    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const resolve = (from: string) =>
       nativeStructure(target, {
@@ -237,8 +248,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     }
   });
   it("does not attribute a sort by output alias to a namesake input column", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
-    const { postgresPermissions } = await import("../../server/app-only/postgres-input.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const plan = postgresPermissions("SELECT id AS phone FROM users ORDER BY phone");
     const mark = {
@@ -253,7 +264,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     expect(permissions.hits).toMatchObject([{ column: "phone", property: "personal_data" }]);
     expect(permissions.columns).toEqual([{ schema: "public", table: "users", column: "id" }]);
   });
-  it("counts, streams and validates the permission catalog under the read role", () => {
+  it("counts, streams and validates the permission catalog", () => {
     const schema = "permission_fixtures";
     const table = { schema, table: "parent", column: "id" };
     const read = (catalog: object) => nativeStructure(target, { catalog });
@@ -265,14 +276,14 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { schema, table: "parent", columns: ["id"] },
     ]);
   });
-  it("finds review columns in the original search path under the read role", () => {
+  it("finds review columns in the original search path", () => {
     expect(nativeFacts(target, "products")).toMatchObject([
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
     ]);
   });
   it("holds built-ins that run SQL text or read a named relation before dispatch", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
-    const { postgresRoutines } = await import("../../server/app-only/postgres-input.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresRoutines } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
     const executor = native(target);
     const auto = (sql: string) => {
@@ -332,9 +343,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     }
   });
   it("holds a read through a view, but not one of a materialized view", async () => {
-    const { loadPgParser } = await import("../../plugin/src/sql/pg/parse.ts");
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions, postgresRoutines } = await import(
-      "../../server/app-only/postgres-input.ts"
+      "../../service/src/postgres-input.ts"
     );
     expect(await loadPgParser()).toBe(true);
     const executor = native(target);

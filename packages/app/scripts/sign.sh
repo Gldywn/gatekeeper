@@ -1,7 +1,7 @@
 #!/bin/bash
-# Sign Gatekeeper.app inside out, one identifier and entitlement set per binary, then
-# verify it. GATEKEEPER_SIGNING_IDENTITY names a Developer ID Application identity;
-# unset, the app is signed ad hoc, for tests only. --verify only checks.
+# Sign Gatekeeper.app or the Kev helper inside out, one identifier and entitlement set per
+# binary, then verify it. GATEKEEPER_SIGNING_IDENTITY names a Developer ID Application
+# identity; unset, the bundle is signed ad hoc, for tests only. --verify only checks.
 set -euo pipefail
 export LC_ALL=C
 # Bash 3.2, the macOS default, ignores a failed [[ ]] under set -e.
@@ -14,14 +14,33 @@ app=${1:?Missing app bundle}
 contents="$app/Contents"
 main=$(plutil -extract CFBundleExecutable raw "$contents/Info.plist")
 id=$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")
-service=gatekeeper-service
-[[ -e $contents/MacOS/$service ]] || service=test-service
-code=(Frameworks/better_sqlite3.node "MacOS/$service" MacOS/gatekeeper-relay "MacOS/$main")
+kev=$(dirname "$0")/../kev
+if [[ $id == *.kev ]]; then
+  # The helper's code is reviewed with its inputs.
+  code=()
+  while IFS= read -r path; do code+=("$path"); done < <(jq -r '.code[]' "$kev/helper.json")
+  # The only app allowed to start the helper, and the prefix of the model group they share.
+  parent=${id%.kev}
+else
+  service=gatekeeper-service
+  [[ -e $contents/MacOS/$service ]] || service=test-service
+  code=(Frameworks/better_sqlite3.node "MacOS/$service" MacOS/gatekeeper-relay "MacOS/$main")
+fi
 # Nested code this script does not know would keep whatever signature the linker left.
 found=$(cd "$contents" && find . -type f -print0 | xargs -0 file --mime-type |
   sed -n 's|^\./\(.*\): *application/x-mach-binary$|\1|p' | sort)
-[[ $found == "$(printf '%s\n' "${code[@]}" | sort)" ]] ||
-  fail "Unexpected code in the bundle:" $found
+expected=$(printf '%s\n' "${code[@]}" | sort)
+[[ $found == "$expected" ]] ||
+  fail "Unexpected or missing code in the bundle:" $(comm -3 <(echo "$found") <(echo "$expected"))
+
+executable() {
+  [[ $(file -b "$contents/$1") == *executable* ]]
+}
+# Each piece of the helper's nested code gets an explicit identifier, derived from its path.
+leaf() {
+  local rel=${1#Resources/python/lib/python3.13/}
+  echo "$id.$(tr -c 'A-Za-z0-9.\n' - <<<"${rel//\//.}")"
+}
 
 if [[ ${2:-} != --verify ]]; then
   [[ -z ${2:-} ]] || fail "Usage: sign.sh <app> [--verify]"
@@ -44,11 +63,49 @@ if [[ ${2:-} != --verify ]]; then
   sign_service() {
     sign "$1" "$id.service" "$2" --entitlements "$(dirname "$0")/../src-tauri/service.entitlements"
   }
-  sign "$contents/Frameworks/better_sqlite3.node" "$id.sqlite" ""
-  sign_service "$contents/MacOS/$service" "$service_runtime"
-  sign "$contents/MacOS/gatekeeper-relay" "$id.relay" runtime
-  # Signing the bundle signs its main executable.
-  sign "$app" "$id" runtime
+  if [[ $id == *.kev ]]; then
+    # Libraries first: the team they are signed with decides what the executables carry.
+    for path in "${code[@]}"; do
+      executable "$path" && continue
+      sign "$contents/$path" "$(leaf "$path")" ""
+      library=$contents/$path
+    done
+    team=$(codesign -dv "$library" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+    constraint=
+    entitlements=
+    # Only a Developer ID build is sandboxed: an ad hoc run would create the helper's
+    # container for a signature no release carries.
+    if [[ $team != "not set" ]]; then
+      [[ $team =~ ^[A-Z0-9]{10}$ ]] || fail "Not ad hoc or Developer ID"
+      work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-sign.XXXXXX")
+      trap 'rm -rf "$work"' EXIT
+      # A copied executable must not run under this signature from another parent.
+      constraint=$work/parent.plist
+      plutil -create xml1 "$constraint"
+      plutil -insert signing-identifier -string "$parent" "$constraint"
+      plutil -insert team-identifier -string "$team" "$constraint"
+      plutil -insert validation-category -integer 6 "$constraint"
+      entitlements=$work/helper.entitlements
+      cp "$kev/helper.entitlements" "$entitlements"
+      /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
+        -c "Add :com.apple.security.application-groups:0 string $team.$parent.models" \
+        "$entitlements" >/dev/null
+    fi
+    limits() {
+      sign "$@" ${constraint:+--enforce-constraint-validity --launch-constraint-parent "$constraint"}
+    }
+    for path in "${code[@]}"; do
+      [[ $path != "MacOS/$main" ]] && executable "$path" || continue
+      limits "$contents/$path" "$(leaf "$path")" "$service_runtime"
+    done
+    limits "$app" "$id" "$service_runtime" ${entitlements:+--entitlements "$entitlements"}
+  else
+    sign "$contents/Frameworks/better_sqlite3.node" "$id.sqlite" ""
+    sign_service "$contents/MacOS/$service" "$service_runtime"
+    sign "$contents/MacOS/gatekeeper-relay" "$id.relay" runtime
+    # Signing the bundle signs its main executable.
+    sign "$app" "$id" runtime
+  fi
 fi
 
 developer_id() {
@@ -61,7 +118,7 @@ team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 [[ $team == "not set" || $team =~ ^[A-Z0-9]{10}$ ]] || fail "Not ad hoc or Developer ID"
 check() {
   local path=$1 identifier=$2 hardened=$3 entitlements=$4 file="$contents/$1"
-  local info runtime=no xml
+  local info runtime=no xml constrained=no
   info=$(codesign -dvv "$file" 2>&1)
   grep -Fqx "Identifier=$identifier" <<<"$info" || fail "$path: identifier"
   if [[ $team == "not set" ]]; then
@@ -76,15 +133,38 @@ check() {
   xml=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
   [[ -z $xml ]] || xml=$(plutil -convert json -o - - <<<"$xml")
   [[ $(jq -cS . <<<"${xml:-"{}"}") == "$entitlements" ]] || fail "$path: entitlements"
+  if [[ -n ${5:-} ]]; then
+    info=$(codesign -dvvv "$file" 2>&1)
+    if grep -qx $'\tHas Parent Launch Constraints' <<<"$info"; then constrained=yes; fi
+    [[ $constrained == "$5" ]] || fail "$path: parent launch constraint $constrained"
+  fi
   echo "$path: $identifier, hardened runtime $runtime, entitlements $entitlements"
 }
 hardened=yes
 [[ $team != "not set" ]] || hardened=no
-jit='{"com.apple.security.cs.allow-jit":true}'
-check Frameworks/better_sqlite3.node "$id.sqlite" no '{}'
-check "MacOS/$service" "$id.service" "$hardened" "$jit"
-check MacOS/gatekeeper-relay "$id.relay" yes '{}'
-check "MacOS/$main" "$id" yes '{}'
+if [[ $id == *.kev ]]; then
+  limited=yes
+  sandbox="{\"com.apple.security.app-sandbox\":true,\"com.apple.security.application-groups\":[\"$team.$parent.models\"]}"
+  if [[ $team == "not set" ]]; then
+    limited=no
+    sandbox='{}'
+  fi
+  for path in "${code[@]}"; do
+    if [[ $path == "MacOS/$main" ]]; then
+      check "$path" "$id" "$hardened" "$sandbox" "$limited"
+    elif executable "$path"; then
+      check "$path" "$(leaf "$path")" "$hardened" '{}' "$limited"
+    else
+      check "$path" "$(leaf "$path")" no '{}' no
+    fi
+  done
+else
+  jit='{"com.apple.security.cs.allow-jit":true}'
+  check Frameworks/better_sqlite3.node "$id.sqlite" no '{}'
+  check "MacOS/$service" "$id.service" "$hardened" "$jit"
+  check MacOS/gatekeeper-relay "$id.relay" yes '{}'
+  check "MacOS/$main" "$id" yes '{}'
+fi
 if [[ $team == "not set" ]]; then
   # Keep the Developer ID requirement checked in ad hoc builds: exit 3 means it parsed
   # and failed, while a syntax error returns 1.
@@ -93,7 +173,7 @@ if [[ $team == "not set" ]]; then
     "$contents/MacOS/$main" 2>/dev/null || status=$?
   [[ $status == 3 ]] || fail "Developer ID requirement: exit $status"
 fi
-if [[ $team == "not set" && ${2:-} != --verify ]]; then
+if [[ $id != *.kev && $team == "not set" && ${2:-} != --verify ]]; then
   # The ad hoc service runs unhardened, so sign a copy the way a Developer ID build does.
   copy=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-sign.XXXXXX")
   trap 'rm -rf "$copy"' EXIT

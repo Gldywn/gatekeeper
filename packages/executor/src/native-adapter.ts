@@ -17,7 +17,7 @@ export function nativeStructure(config: ExecutorConfig, structure: object) {
     encoding: "utf8",
     timeout: 10000,
     input: JSON.stringify({
-      fields: { name: "test", host, port, user, database, tls: tls.mode, role: "pg_read_all_data" },
+      fields: { name: "test", host, port, user, database, tls: tls.mode },
       password,
       ca: null,
       structure,
@@ -36,7 +36,6 @@ const refused: RunOutcome = {
 export function native(
   config: ExecutorConfig,
   lease?: number,
-  role = "",
 ): Executor & { probe(): Promise<boolean> } {
   const child = spawn(binary, [], {
     env: {
@@ -75,7 +74,7 @@ export function native(
   }
   const { host, port, user, database, tls, password } = config;
   const connection = {
-    fields: { name: "", host, port, user, database, tls: tls.mode, role },
+    fields: { name: "", host, port, user, database, tls: tls.mode },
     password,
     ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
   };

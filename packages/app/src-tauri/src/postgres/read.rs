@@ -100,9 +100,10 @@ pub fn child() -> Result<(), ()> {
     )?;
     let mut cleanup = None;
     let result = match Client::connect(&job.connection, job.request.timeout_ms) {
-        Ok((mut client, _)) => {
+        Ok(mut client) => {
             // A prepared transaction survives both rollback and disconnect. PostgreSQL
-            // refuses to prepare a transaction with an open WITH HOLD cursor.
+            // refuses to prepare a transaction with an open WITH HOLD cursor. Its
+            // snapshot, taken before the statement, also blocks a switch to read-write.
             client
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
@@ -168,9 +169,7 @@ pub fn child() -> Result<(), ()> {
             }
         }
         Err(ConnectError::Mismatch) => failure("connection", false, None),
-        Err(ConnectError::Failure(code) | ConnectError::Role(code)) => {
-            failure("connection", false, code)
-        }
+        Err(ConnectError::Failure(code)) => failure("connection", false, code),
     };
     // The parent can reap a stalled rollback without losing the settled outcome.
     serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())?;

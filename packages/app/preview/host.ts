@@ -1,0 +1,164 @@
+import { version } from "../../../package.json";
+import type { Entry } from "../src/history";
+import type { Profile } from "../src/profile";
+import { agents, catalog, history, profiles, result, reviews, scenario, TABLES } from "./fixtures";
+
+// The window reaches its host only through the shell command and the desktop and controls
+// events (src/main.ts). This stands in for the native host and its service with fixtures, so
+// nothing here starts a service, opens a socket or reads the Keychain.
+
+type Body = { action: string; [key: string]: unknown };
+type Handler = (event: { payload: string }) => void;
+
+let directory: Profile[] = profiles();
+const roster = agents(directory);
+let pending = reviews(directory);
+const decided = new Map<string, Entry[]>(
+  directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
+);
+const listeners = new Map<string, Handler[]>();
+const PAGE = 20;
+
+function page(id: string, before?: { decidedAt: number; id: string }) {
+  const all = decided.get(id) ?? [];
+  const start = before ? all.findIndex((e) => e.id === before.id) + 1 : 0;
+  return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
+}
+
+function settle(reference: string, decision: string, reason?: string) {
+  const row = pending.find((r) => r.reference === reference);
+  if (!row) throw Error("unknown review");
+  const record = (state: Entry["state"]) => {
+    pending = pending.filter((r) => r !== row);
+    const rows = state === "approved" ? result(row.sql) : null;
+    decided.get(row.profileId)?.unshift({
+      id: row.id,
+      createdAt: row.createdAt,
+      decidedAt: Date.now(),
+      sessionId: row.sessionId,
+      harness: row.session?.harness ?? null,
+      project: row.session?.project ?? null,
+      sessionLabel: row.session?.sessionLabel ?? null,
+      sql: row.sql,
+      intent: row.intent ?? null,
+      state,
+      reason: reason ?? null,
+      error: null,
+      rowCount: rows?.rowCount ?? null,
+      affectedRows: null,
+      kept: !!rows,
+      declinedBy: state === "rejected" ? "human" : undefined,
+      reasonTyped: reason ? true : undefined,
+      sentCount: rows?.rows.length ?? null,
+      truncated: false,
+    });
+  };
+  if (decision === "reject") return record("rejected");
+  if (decision === "stop") return record("cancelled");
+  row.startedAt = Date.now();
+  setTimeout(() => {
+    if (pending.includes(row)) record("approved");
+  }, scenario.delay);
+}
+
+function shell(body: Body): unknown {
+  switch (body.action) {
+    case "version":
+      return version;
+    case "profiles":
+      return directory;
+    case "accesses":
+      return {
+        agents: roster,
+        lost: [],
+        routes: [],
+        reviews: pending,
+        ready: directory.map((p) => p.profileId),
+        automatic: scenario.auto && directory[0] ? [directory[0].profileId] : [],
+      };
+    case "service":
+      return { state: scenario.service };
+    case "history":
+      return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
+    case "rows": {
+      const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
+      if (!entry?.kept) throw Error("no rows");
+      return result(entry.sql);
+    }
+    case "review":
+      settle(String(body.reference), String(body.decision), body.reason as string | undefined);
+      return true;
+    case "settings": {
+      const profile = directory.find((p) => p.editId === body.editId);
+      if (!profile) throw Error("stale edit");
+      directory = directory.map((p) =>
+        p === profile
+          ? { ...p, settings: body.settings as Profile["settings"], editId: `${p.editId}+` }
+          : p,
+      );
+      return { profiles: directory, profileId: profile.profileId };
+    }
+    case "setup":
+      return {
+        relay: "/Applications/Gatekeeper.app/Contents/MacOS/gatekeeper-relay",
+        reference: `ref-${String(body.client)}`,
+      };
+    case "models":
+      return catalog();
+    case "permissions": {
+      const input = body.input as { kind: string };
+      if (input.kind === "get")
+        return { revision: null, marks: [], hasMemory: false, tables: TABLES };
+      if (input.kind === "count") return TABLES.length;
+      if (input.kind === "pending") return [];
+      throw Error(`no fixture for permissions ${input.kind}`);
+    }
+    case "updateOffer":
+      return false;
+    case "updateState":
+      return { misplaced: false };
+    case "checkUpdate":
+      return "current";
+    case "editor":
+    case "layout":
+    case "cancelOpening":
+    case "copy":
+    case "releaseNotes":
+    case "quit":
+      return true;
+    default:
+      throw Error(`no fixture for ${body.action}`);
+  }
+}
+
+window.__TAURI__ = {
+  core: {
+    async invoke(command: string, args: object) {
+      const body = args as Body;
+      try {
+        if (command !== "shell") throw Error(`no command ${command}`);
+        return shell(body);
+      } catch (error) {
+        // An unhandled action is a gap in the fixtures, not an app failure: say which one.
+        console.warn(`[preview] ${body.action}: ${(error as Error).message}`);
+        throw error;
+      }
+    },
+  },
+  event: {
+    async listen(name: string, handler: Handler) {
+      listeners.set(name, [...(listeners.get(name) ?? []), handler]);
+      return () => {};
+    },
+  },
+};
+
+if (scenario.open) {
+  const payload = scenario.open;
+  // Like a menu command, sent once the window has drawn its first screen.
+  const send = () => {
+    if (!document.querySelector("main")?.childElementCount) return setTimeout(send, 100);
+    for (const handler of listeners.get("desktop") ?? []) handler({ payload });
+  };
+  setTimeout(send, 100);
+}

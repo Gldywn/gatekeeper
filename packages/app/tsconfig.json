@@ -5,7 +5,8 @@
     "moduleResolution": "bundler",
     "types": ["vite/client"],
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true
   },
-  "include": ["src", "../plugin/src/tabulator-tables.d.ts"]
+  "include": ["src", "preview", "../ui/src/tabulator-tables.d.ts"]
 }

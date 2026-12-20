@@ -86,16 +86,21 @@ pub struct Probes {
 }
 
 impl Probes {
-    pub fn test(&self, connection: Connection) -> Result<Option<String>, ()> {
+    /// Ok(false) is a rejected login, which needs a profile change rather than a retry.
+    pub fn test(&self, connection: Connection) -> Result<bool, ()> {
         #[cfg(feature = "proof")]
         if !isolated_database(&connection) {
             return if connection.fields.user == "analyst" {
-                Ok(Some("report_reader".into()))
+                Ok(true)
             } else {
                 Err(())
             };
         }
-        serde_json::from_value(self.probe(connection, Value::Null)?).map_err(|_| ())
+        match self.probe(connection, Value::Null)? {
+            Value::Bool(true) => Ok(true),
+            Value::Null => Ok(false),
+            _ => Err(()),
+        }
     }
 
     pub(crate) fn probe(&self, connection: Connection, structure: Value) -> Result<Value, ()> {

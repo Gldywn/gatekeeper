@@ -1,5 +1,5 @@
-import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../plugin/src/icons";
-import { switchInput } from "../../plugin/src/render/controls";
+import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../ui/src/icons";
+import { switchInput } from "../../ui/src/render/controls";
 import { brand, type Color, failure } from "./appearance";
 import { disclosure, getModels, type Model, recipient } from "./models";
 import { confirmChange, type Directory, type Profile } from "./profile";

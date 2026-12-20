@@ -27,4 +27,12 @@ objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false,
 objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
 objc2-web-kit = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 security-framework = { version = "=3.7.0", default-features = false }
+# The update check unpacks the archive exactly as the updater will, so both crates
+# stay on the versions the updater resolves.
+flate2 = "=1.1.11"
+tar = "=0.4.46"
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
 tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tauri = { version = "=2.13.0", default-features = false, features = ["test"] }

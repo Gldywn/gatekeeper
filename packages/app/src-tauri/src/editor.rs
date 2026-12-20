@@ -86,7 +86,7 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
     }
     let data = serde_json::to_vec(&native).map_err(|_| ())?;
     let font =
-        include_bytes!("../../../plugin/src/assets/fonts/geist-mono-latin-wght-normal.woff2");
+        include_bytes!("../../../ui/src/assets/fonts/geist-mono-latin-wght-normal.woff2");
     window
         .with_webview(move |web| unsafe {
             layout_controls(
@@ -170,7 +170,7 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
                 host.probes.clone(),
             )
         };
-        let reply = reply.finish(|conn| probes.test(conn)?.ok_or(()));
+        let reply = reply.finish(|conn| probes.test(conn));
         if reply["weak"] != true && reply["warning"].is_null() {
             return Ok(reply);
         }

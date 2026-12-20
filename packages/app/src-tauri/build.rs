@@ -54,9 +54,8 @@ fn main() {
             "proof-service.mjs",
             "../../../pnpm-lock.yaml",
             "installer-fixture.c",
-            "../../server/app-only",
-            "../../server/src",
-            "../../plugin/src/sql",
+            "../../service/src",
+            "../../sql/src",
             "../../shared/src",
             "peer.m",
             "desktop.h",
@@ -88,7 +87,7 @@ fn main() {
                     "-O",
                     "-D",
                     "BUNDLED",
-                    "../../server/app-only/relay.swift",
+                    "../../service/src/relay.swift",
                     "-o",
                     &relay
                 ])

@@ -38,8 +38,7 @@ pub(super) fn reused(host: &Mutex<Host>, port: u16) -> Result<bool, ()> {
                 && p["database"] == db
                 && p["host"] == "127.0.0.1"
                 && p["port"] == port
-                && p["user"] == "gatekeeper_test"
-                && p["role"] == "pg_read_all_data",
+                && p["user"] == "gatekeeper_test",
         )?;
     }
     let prior = request(

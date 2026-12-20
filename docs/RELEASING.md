@@ -6,8 +6,11 @@ published in this repository's GitHub Releases, where installed copies find thei
 The Beekeeper Studio plugin and the npm MCP server are deprecated
 ([AGENTS.md](../AGENTS.md#what-this-is)). Neither ships another release, not even a fix. Their
 last version, 1.3.1, stays where it is: on npm, on the MCP Registry and on the `v1.3.1` GitHub
-release. The workflows that built and published them (`release-plugin.yml`,
-`publish-server.yml`, `publish-registry.yml`) are disabled until the plugin route cleanup.
+release. The repository keeps that plugin build, patched once and numbered 1.3.2, in
+`legacy/beekeeper-plugin`, and `scripts/plugin-zip.sh <output directory>` zips it as
+`gatekeeper-1.3.2.zip`, with the file set of the release's `gatekeeper-1.3.1.zip`. The
+workflows that built and published them (`release-plugin.yml`, `publish-server.yml`,
+`publish-registry.yml`) are gone from `main`, with the plugin and server sources.
 
 ## The app's version
 
@@ -15,14 +18,14 @@ release. The workflows that built and published them (`release-plugin.yml`,
 bumps three files from one source of truth: the root `package.json`, and the app's
 `Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`. The app bundle, About and
 the embedded service all use the Cargo version. The service checks that the
-host sends that version at startup. Its build does not read the npm server's version.
+host sends that version at startup.
 
-The plugin manifest, `packages/server`, `packages/shared`, `server.json` and the skills stay at
-1.3.1. Nothing bumps them any more.
+`packages/shared`, `server.json` and the skills stay at 1.3.1. Nothing bumps them any more.
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
-counts toward the next app release, including commits to code the app shares with the plugin
-and the server, because the app bundles it. Commits that only touch `landing/` do not.
+counts toward the next app release, including commits to the shared packages
+(`packages/sql`, `packages/ui`, `packages/shared`), because the app bundles them. Commits that
+only touch `landing/` or `legacy/` do not.
 
 ## App signing
 
@@ -105,6 +108,44 @@ Node, compare the certificates added and removed before changing that digest.
 Run the [native TLS test](DEVELOPMENT.md#mac-app) after rebuilding. A custom CA
 replaces the embedded roots for that connection.
 
+### Kev helper
+
+The same script signs the Kev helper, `GatekeeperKev.app`, built separately (see
+[DEVELOPMENT.md](DEVELOPMENT.md#kev-helper)). It signs exactly the Mach-O files that
+`packages/app/kev/helper.json` lists under `code`, libraries first, each with an identifier
+derived from its path, then the bundle, which signs the launcher. A Developer ID build hardens
+every executable and adds three things nothing else in the bundle gets:
+
+- The App Sandbox on the launcher, from `packages/app/kev/helper.entitlements`, with no network,
+  JIT, unsigned memory or library validation exception.
+- One application group for model files, named after the app that starts the helper and
+  prefixed with the team of the signing identity, so no Team ID is stored in the repository.
+- A parent launch constraint on every executable: macOS starts it only from code signed as
+  that app, with a Developer ID of the same team, so no other program can start a copied launcher
+  with another script under this signature (a child of the app itself still can, see SECURITY.md).
+
+The app is the helper's bundle identifier without `.kev`. The release copy,
+`dev.trygatekeeper.desktop.kev`, trusts only `dev.trygatekeeper.desktop` and uses the group
+`<team>.dev.trygatekeeper.desktop.models`. A proof copy for the signed proof app is meant to be
+the same unsigned build with `dev.trygatekeeper.proof.kev` in its `Info.plist`, so that it
+trusts only `dev.trygatekeeper.proof` and has its own group and container, its unsigned
+files differing from the release copy's in `Info.plist` alone. The build does not produce
+that copy yet.
+
+An ad hoc helper gets none of these: a sandboxed ad hoc run would create the helper's container
+for a signature no release carries, and library validation stops hardened ad hoc code.
+
+After signing, `kev:archive` runs `sign.sh --verify`, then rewrites the inventory for the
+signed bundle and writes the ZIP in that order. `kev:check --signed` proves the boundary on
+this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
+publishing its ZIP: it verifies that bundle the same way before pinning it.
+
+The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
+packages that load them. `syspolicy_check notary-submission` warns once for each of them that
+Resources contains Mach-O files, and exits with a failure status, with no error-level item. The
+first notarization of the helper decides: if the notary service refuses the bundle, the whole
+Python tree moves into a framework bundle under `Contents/Frameworks`.
+
 ## The pipeline
 
 ```
@@ -132,17 +173,46 @@ replaces the embedded roots for that connection.
 
 Leave the Release PR open until the updater and its release assets are ready.
 
-## What an app release does to installed plugins
+## The Beekeeper Studio plugin in app releases
 
-Both read `GET /repos/Gldywn/gatekeeper/releases/latest`. Once an app release is the latest:
+Beekeeper Studio's plugin manager installs Gatekeeper from this repository's latest release
+(`GET /repos/Gldywn/gatekeeper/releases/latest`): it takes the `manifest.json` asset, then
+`gatekeeper-<version>.zip` with the version that manifest names. So every app release also
+carries the frozen plugin 1.3.2: `legacy/beekeeper-plugin/manifest.json` and
+`gatekeeper-1.3.2.zip`, built by `scripts/plugin-zip.sh`. The Install button and the entry in
+Beekeeper's community registry then keep installing the plugin, and Beekeeper's automatic
+update, on by default for a plugin installed from its plugin manager, moves installed 1.3.1
+copies to 1.3.2.
 
-- Beekeeper Studio's plugin manager finds no `manifest.json` asset on it. Its automatic update
-  check fails, Beekeeper logs the error and keeps the installed plugin as it is. Installing
-  Gatekeeper from the plugin manager fails.
-- The plugin's version indicator reads that release's tag and shows the app's version as a
-  newer release, which the plugin manager cannot install.
+The release script does not attach them yet. Wire that step before the first app release is
+published.
 
-Nothing protects them, on purpose: everyone moves to the app.
+The frozen build never looks up the latest release, so it does not offer app versions as
+plugin updates. Until a copy installed from the `v1.3.1` release moves to 1.3.2, its version
+indicator shows the app's version as a newer release.
+
+## Updates
+
+- **Where installed copies look.** A Developer ID build reads
+  `https://github.com/Gldywn/gatekeeper/releases/latest/download/latest.json` at launch, once
+  a day and on Check for Updates…. Ad hoc and proof builds never do.
+- **`latest.json`.** It names the `version` and one platform, `darwin-aarch64`, with the
+  archive's `url` and the content of its `.sig` file as `signature`. The `url` must start
+  with `https://github.com/Gldywn/gatekeeper/releases/download/`: the app fetches nothing else.
+- **The archive.** `Gatekeeper.app.tar.gz` holds the stapled app as its only top-level entry,
+  with regular files and folders only. Sign it with
+  `tauri signer sign --app-version <version>`: the app refuses a signature that names
+  another version than `latest.json`.
+- **The updater key.** Its public half is `plugins.updater.pubkey` in
+  `packages/app/src-tauri/tauri.conf.json`. An empty key turns updates off. The private key
+  never leaves the owner's Mac. Losing it means installed copies never update again and
+  people reinstall from the disk image.
+- **The Developer ID check.** Before installing, the app requires the new bundle to carry its
+  identifier and a Developer ID signature from the team that signed the running app. Sign
+  every release with a Developer ID identity of that same team.
+- **Rolling back.** The app never installs an older version. To stop a rollout, make
+  `latest.json` announce the previous release again: copies that already downloaded the bad
+  one drop it at their next check. Then publish a higher version with the fix.
 
 ## One-time setup
 
@@ -154,7 +224,7 @@ These need a human with account access. None of them are in the repo.
       `notarytool` keychain profile, and the updater signing key. The release script reads the
       identity and profile names from the environment. It never stores them.
 - [ ] **Disable `release-plugin`, `publish-server` and `publish-registry`** in the Actions tab
-      (each workflow's menu -> Disable workflow). Their files on `main` can no longer publish,
+      (each workflow's menu -> Disable workflow). Their files are gone from `main`,
       but a manual run can still pick an older tag, such as `v1.3.1`, whose copy of the
       workflow still can.
 - [ ] **npm.** Remove trusted publishing for this repository and `NPM_TOKEN`: nothing uses
@@ -181,7 +251,7 @@ release-please only bumps on `feat:` and `fix:`. A `docs:`, `ci:` or `chore:` co
 `main` and opens nothing, which is usually what you want.
 
 To force a release anyway, end a commit message with `Release-As: x.y.z` as its **last
-paragraph**, in a pull request that changes at least one file outside `landing/`:
+paragraph**, in a pull request that changes at least one file outside `landing/` and `legacy/`:
 
 ```bash
 git commit -m "chore: release 1.4.1" -m "Release-As: 1.4.1"
@@ -202,10 +272,10 @@ The release owner completes these steps when Gatekeeper for Mac launches, not be
 then there is nothing to move to.
 
 1. Deprecate `@gldywn/gatekeeper-mcp-server` on npm with a message that points to the app.
-2. Update or remove the Gatekeeper entry in Beekeeper Studio's community registry,
+2. Keep the Gatekeeper entry in Beekeeper Studio's community registry,
    `community-plugins.json` in
    [`beekeeper-studio/beekeeper-studio-plugins`](https://github.com/beekeeper-studio/beekeeper-studio-plugins),
-   through a pull request to that repository.
+   which installs the frozen plugin. Change it only through a pull request to that repository.
 3. Point the README, `docs/INSTALL.md` and the landing to the app.
 4. Retire the landing survey (below).
 

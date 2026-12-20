@@ -1,8 +1,12 @@
 import { expect, it } from "vitest";
-import { loadPgParser } from "../../plugin/src/sql/pg/parse";
+import { registerEngines } from "../../sql/src/engine";
+import { pgEngine } from "../../sql/src/pg/engine";
+import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
 import { formatted, positional } from "./results";
 import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";
+
+registerEngines({ postgresql: pgEngine });
 
 const row = (id: string, changes: Partial<Review> = {}): Review => ({
   id,

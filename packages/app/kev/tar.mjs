@@ -1,6 +1,6 @@
-// Minimal reader for a verified .tar.zst input. macOS tar has no zstd, Node does.
+// Minimal reader for a verified .tar.zst or .tar.gz input. macOS tar has no zstd, Node does.
 import { readFileSync } from "node:fs";
-import { zstdDecompressSync } from "node:zlib";
+import { gunzipSync, zstdDecompressSync } from "node:zlib";
 
 const text = (b, from, to) => b.toString("latin1", from, to).replace(/\0.*$/s, "");
 const octal = (b, from, to) => Number.parseInt(text(b, from, to).trim() || "0", 8);
@@ -8,7 +8,9 @@ const octal = (b, from, to) => Number.parseInt(text(b, from, to).trim() || "0", 
 // Yields { name, type, data } for every entry. type is "file", "dir", "link" or "other".
 // A pax or GNU long name applies to the next entry; global pax headers are skipped.
 export function* entries(path) {
-  const tar = zstdDecompressSync(readFileSync(path));
+  const packed = readFileSync(path);
+  const tar =
+    packed[0] === 0x1f && packed[1] === 0x8b ? gunzipSync(packed) : zstdDecompressSync(packed);
   let long = null;
   for (let at = 0; at + 512 <= tar.length; ) {
     const head = tar.subarray(at, at + 512);

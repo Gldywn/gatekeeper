@@ -5,7 +5,7 @@ impl Profiles {
     fn handle(
         &mut self,
         body: &Value,
-        test: impl FnOnce(Connection) -> Result<String, ()>,
+        test: impl FnOnce(Connection) -> Result<bool, ()>,
     ) -> Result<Value, ()> {
         self.prepare(body).map(|response| response.finish(test))
     }
@@ -58,11 +58,11 @@ fn history_key_survives_reopen_without_silently_replacing_a_lost_key() {
 
 fn draft() -> Value {
     json!({"action":"save","fields":{"name":"Billing","host":"db.example.com","port":5432,
-        "database":"ledger","user":"analyst","role":"","tls":"verify-full"},
+        "database":"ledger","user":"analyst","tls":"verify-full"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":false})
 }
 
-fn no_test(_: Connection) -> Result<String, ()> {
+fn no_test(_: Connection) -> Result<bool, ()> {
     panic!("unexpected connection")
 }
 
@@ -234,19 +234,17 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     let reply = store
         .handle(&request, |conn| {
             assert!(conn.password == secret);
-            Ok("analyst".into())
+            Ok(true)
         })
         .unwrap();
-    assert_eq!(reply, json!({"connected":true,"role":null}));
+    assert_eq!(reply, json!({"connected":true}));
+    assert_eq!(
+        store.handle(&request, |_| Err(())).unwrap(),
+        json!({"connected":false})
+    );
     request["fields"]["role"] = json!("reader");
-    assert_eq!(
-        store.handle(&request, |_| Ok("analyst".into())).unwrap()["connected"],
-        false
-    );
-    assert_eq!(
-        store.handle(&request, |_| Ok("reader".into())).unwrap()["role"],
-        "reader"
-    );
+    assert!(store.handle(&request, no_test).is_err());
+    request["fields"].as_object_mut().unwrap().remove("role");
     store
         .handle(
             &json!({"action":"discard","token":result["token"]}),
@@ -255,6 +253,29 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
         .unwrap();
     assert!(store.handle(&request, no_test).is_err());
     assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
+fn a_saved_read_role_is_dropped_on_open() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let id = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, id).unwrap();
+    store.handle(&draft(), no_test).unwrap();
+    let mut legacy: Value = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+    for profile in legacy["profiles"].as_object_mut().unwrap().values_mut() {
+        profile["connection"]["fields"]["role"] = json!("reader");
+    }
+    store
+        .vault
+        .write(&serde_json::to_vec(&legacy).unwrap())
+        .unwrap();
+    let reopened = Profiles::open(&dir, id).unwrap();
+    assert_eq!(
+        reopened.directory.summaries().unwrap()[0]["name"],
+        "Billing"
+    );
+    assert!(!json!(reopened.directory).to_string().contains("reader"));
 }
 
 #[test]

@@ -21,7 +21,6 @@ pub struct Fields {
     pub port: u16,
     pub user: String,
     pub database: String,
-    pub role: String,
     pub tls: Tls,
 }
 
@@ -74,7 +73,7 @@ impl Fields {
             && !self.database.trim().is_empty()
             && !self.user.trim().is_empty()
             && self.name.encode_utf16().count() <= 200
-            && [&self.name, &self.user, &self.database, &self.role]
+            && [&self.name, &self.user, &self.database]
                 .iter()
                 .all(|s| s.len() <= 1024 && !s.contains(char::is_control))
     }

@@ -1,4 +1,4 @@
-import { checkIcon, xIcon } from "../../plugin/src/icons";
+import { checkIcon, xIcon } from "../../ui/src/icons";
 import { brand } from "./appearance";
 import mysql from "./assets/mysql.svg";
 import postgresql from "./assets/postgresql.svg";
