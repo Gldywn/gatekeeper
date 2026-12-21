@@ -21,6 +21,10 @@ impl Host {
         }
     }
 
+    pub fn protected_edit(&self, edit: Uuid) -> Result<bool, ()> {
+        Ok(self.profiles.read_only(self.profiles.lookup(edit)?))
+    }
+
     pub fn editor_steps(&mut self, session: Option<Uuid>, edit: Option<Uuid>) -> Result<Value, ()> {
         let id = edit.map(|e| self.profiles.lookup(e)).transpose()?;
         let editor = session.map(|key| (key, id));

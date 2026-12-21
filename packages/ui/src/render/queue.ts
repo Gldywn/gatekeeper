@@ -63,7 +63,14 @@ export function cardGate(
   mode: RiskMode,
   connReadOnly: boolean,
 ): CardGate {
-  const v = classifyQuery(sql, databaseType);
+  return verdictGate(classifyQuery(sql, databaseType), mode, connReadOnly);
+}
+
+export function verdictGate(
+  v: { class: RiskClass; blocked: boolean },
+  mode: RiskMode,
+  connReadOnly: boolean,
+): CardGate {
   const cls = v.class;
   // An unknown statement's Approve opens the confirmation that permits it once, in every mode.
   const approvable = permits(v, mode, true);
@@ -353,11 +360,11 @@ export function renderCard(
   return `
       <div class="card ${cardClassFor(gate)}${run ? runClass(run) : ""}" data-card="${card.id}">
         <div class="top">
-          ${riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
+          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
         </div>
         ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
-        ${unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
+        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
         ${sqlBlock}
         <div class="cs-auto">${autoNote(card)}</div>${executionNote(card)}<div class="dbar">${bar}</div>
       </div>`;
@@ -616,8 +623,9 @@ export function runClass(run: RunState, now = Date.now()): string {
 export function runningActions(id: string, run: RunState, now = Date.now()): string {
   const elapsed = now - run.startedAt;
   const stop = run.stop;
+  const committing = stop?.state === "committing";
   const stopping = stop?.state === "pending" || stop?.state === "sent";
-  const button = `<button class="btn stop" type="button" data-stop="${id}"${run.unavailable || stopping ? " disabled" : ""}><span class="sq" aria-hidden="true"></span>${stopping ? "Stopping&hellip;" : "Stop"}</button>`;
+  const button = `<button class="btn stop" type="button" data-stop="${id}"${run.unavailable || stopping || committing ? " disabled" : ""}><span class="sq" aria-hidden="true"></span>${stopping ? "Stopping&hellip;" : "Stop"}</button>`;
   const control = run.unavailable
     ? `<span class="approve-slot">${button}<span class="approve-pop warn" role="tooltip">${ALERT_ICON}${escapeHtml(run.unavailable)}</span></span>`
     : button;
@@ -628,5 +636,5 @@ export function runningActions(id: string, run: RunState, now = Date.now()): str
   const error = stop?.error
     ? `<div class="cs-unparsed stop-error" role="status">${xCircleIcon}<span class="stop-msg"><span>${stop.by === "limit" ? "Auto-stop could not be confirmed." : "Stop could not be confirmed."}</span><span class="stop-raw">${escapeHtml(stop.error)}</span></span></div>`
     : "";
-  return `<div class="actions">${control}<span class="run"><span class="spin"></span>Running<span class="clock run-clock">${clock(elapsed)}</span></span>${limit}</div>${error}`;
+  return `<div class="actions">${control}<span class="run"><span class="spin"></span>${committing ? "Saving changes…" : "Running"}<span class="clock run-clock">${clock(elapsed)}</span></span>${limit}</div>${error}`;
 }

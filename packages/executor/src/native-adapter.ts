@@ -10,7 +10,7 @@ const binary = fileURLToPath(
 export function nativeFacts(config: ExecutorConfig, name: string) {
   return nativeStructure(config, [{ schema: null, name }]);
 }
-export function nativeStructure(config: ExecutorConfig, structure: object) {
+export function nativeStructure(config: ExecutorConfig, structure: object | "health") {
   const { host, port, user, database, tls, password } = config;
   const result = spawnSync(binary, ["--test-connection"], {
     env: { TMPDIR: process.env.TMPDIR },

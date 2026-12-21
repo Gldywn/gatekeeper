@@ -77,6 +77,7 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
+    #[serde(default = "protected")]
     read_only: bool,
     #[serde(default)]
     settings: Settings,
@@ -290,6 +291,10 @@ impl Connection {
     }
 }
 
+fn protected() -> bool {
+    true
+}
+
 impl Directory {
     fn summaries(&self) -> Result<Vec<Value>, ()> {
         if self.profiles.len() != self.preferences.len() {
@@ -474,6 +479,14 @@ impl Profiles {
             .map(|p| p.settings.color)
     }
 
+    pub(crate) fn read_only(&self, id: Uuid) -> bool {
+        self.directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)
+            .is_none_or(|p| p.read_only)
+    }
+
     pub(crate) fn shares_schema(&self, id: Uuid) -> bool {
         self.directory
             .preferences
@@ -483,7 +496,7 @@ impl Profiles {
 
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
-            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id)
+            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id),"readOnly":self.read_only(*id)
         })).collect())
     }
 

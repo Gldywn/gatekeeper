@@ -8,6 +8,7 @@ import "./permissions.css";
 import "./identity.css";
 import "./remember.css";
 import "./ask.css";
+import "./modes.css";
 import "./feedback.css";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
@@ -52,18 +53,21 @@ function mount(version: string, profiles: Profile[]) {
   let selected = profiles[0]?.profileId;
   let roster: Roster = { agents: [], lost: [] };
   let active: ReturnType<typeof inbox> | undefined;
+  let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
     active?.destroy();
     panel.classList.remove("show-preferences");
     active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
     if (profile)
-      preferences(
+      updateSettings = preferences(
         panel,
         profile,
         () => active?.preferences(),
         () => showSettings("models"),
         () => showSettings("tables"),
+        () => edit(profile),
+        () => void refresh().catch(() => {}),
       );
     void refresh().catch(() => {});
   }
@@ -81,16 +85,21 @@ function mount(version: string, profiles: Profile[]) {
       })) as Roster & Snapshot & { drafts?: number };
       drafts.count(state.drafts ?? 0);
       roster = state;
+      updateSettings?.(state);
       renderPresence();
       const list = main.querySelector<HTMLElement>(".cells");
       if (list) {
         const links = cells(
-          profiles.map((p) => ({
-            ...p,
-            connected: state.ready.includes(p.profileId),
-            auto: state.automatic?.includes(p.profileId),
-            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
-          })),
+          profiles.map((p) => {
+            const current = state.modes?.find((m) => m.profileId === p.profileId);
+            return {
+              ...p,
+              connected: state.ready.includes(p.profileId) && !current?.rejected,
+              mode: current?.mode,
+              auto: state.automatic?.includes(p.profileId),
+              pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
+            };
+          }),
           selected,
         );
         if (list.dataset.links !== links) {

@@ -63,15 +63,16 @@ it("keeps the selection on the original identity after rename and name reuse", (
   expect(html).not.toContain("disabled");
 });
 
-it("shows only the active indicators", () => {
+it("shows each Auto mode setting and only active connection indicators", () => {
   const armed = cells([
-    { profileId: "a", name: "Sandbox", pending: 2, connected: true, write: true, auto: true },
+    { profileId: "a", name: "Sandbox", pending: 2, connected: true, mode: "write", auto: true },
   ]);
   expect(armed).toContain('class="count">2');
   expect(armed).toContain('aria-label="Connected"');
   expect(armed).toContain("Write");
   expect(armed).toContain("Auto mode");
+  expect(cells([{ profileId: "b", name: "Local" }])).toContain("Off");
   expect(cells([{ profileId: "b", name: "Local", pending: 0 }])).not.toMatch(
-    /count|Connected|Write|Auto mode/,
+    /count|Connected|Write/,
   );
 });

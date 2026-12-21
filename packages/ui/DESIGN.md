@@ -8,6 +8,32 @@ terse, every element there for a reason. Values live in `packages/shared/tokens.
 `packages/ui/src/style.css`; reuse them and the existing treatments before adding one. How to
 render and check a change is in `AGENTS.md`.
 
+## Mac app execution controls
+
+The Mac app uses the following controls in place of the plugin's access menu
+and feature hints below.
+
+- Put the connection check on the hexagon. The name opens the result, its
+  age, the next check and the connection action. Keep the check visible
+  during periodic checks. Use amber for one or two failures, red for three.
+  Count down retries on the badge. Show dots while connecting and an
+  unplugged plug after Disconnect. Recovery goes straight to Connected.
+- Start new connections with Read-only connection off. Keep older profiles
+  protected when the setting is missing.
+- Show the current execution mode in a menu beside the connection and all
+  three options in Settings. A locked Read opens the reason. Confirm raises
+  and require the database name for Destructive. Lower immediately.
+- Put the Auto mode switch to the right, with its bolt and help button.
+  At 440 px put the label above the switch. Toggle in one click in both
+  places. Show the dismissible Schema access suggestion under Agents.
+- Keep the scroll check for every approval. Label changes Approve write or
+  Approve destructive. Use the red alert for unreadable SQL and repeat the
+  SQL, destination and armed mode in its confirmation. Keep account details
+  off the card. Disable Stop while saving.
+- Use the same receipt in Recently resolved and Audit Trail. Distinguish
+  affected and returned rows, zero and absent counts, and a cut result.
+  An unknown outcome asks the person to check the database without a retry.
+
 ## Core rules
 
 - One fact, one place, one definition. Never show the same count twice with two meanings.

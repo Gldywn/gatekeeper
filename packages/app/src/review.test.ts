@@ -1,10 +1,18 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
+import { type ConnectionMode, connectionMark, nextCheck } from "./modes";
 import { formatted, positional } from "./results";
-import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";
+import {
+  afterDecision,
+  holdApproval,
+  localReviews,
+  nextWaiting,
+  type Review,
+  reviewCard,
+} from "./review";
 
 registerEngines({ postgresql: pgEngine });
 
@@ -32,6 +40,38 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, a, c.id)).toBeUndefined();
   expect(nextWaiting(rows, a, "")).toBeUndefined();
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
+});
+
+it("holds an advanced change or unknown until 800 ms after paint and cancels on redraw", () => {
+  vi.useFakeTimers();
+  let paint!: FrameRequestCallback;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    paint = fn;
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  try {
+    const resume = vi.fn();
+    expect(holdApproval(row("a", { verdict: "read" }), "a", resume)).toBeUndefined();
+    expect(holdApproval(row("a", { verdict: "write" }), "b", resume)).toBeUndefined();
+    for (const verdict of ["write", "destructive", "unknown"] as const) {
+      const current = row("a", { verdict });
+      const cancel = holdApproval(current, "a", resume)!;
+      paint(0);
+      cancel();
+      holdApproval(current, "a", resume);
+      vi.advanceTimersByTime(900);
+      paint(0);
+      vi.advanceTimersByTime(799);
+      expect(resume).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(resume).toHaveBeenCalledTimes(1);
+      resume.mockClear();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it("follows a later arrival on success or decline, never on a failed or background run", () => {
@@ -82,21 +122,70 @@ it("keeps the active profile and revision separate", () => {
   ).toEqual([a]);
 });
 
-it("keeps the scroll check and leaves the read-only restriction to PostgreSQL", async () => {
+it("keeps the scroll check for every approvable class", async () => {
   expect(await loadPgParser()).toBe(true);
   for (const sql of ["SELECT 1", "SELECT (", "DELETE FROM sample", "UPDATE t SET i=0"]) {
-    const html = reviewCard({
-      ...row("a", { sql }),
-      state: "ready",
-      leaseId: "a",
-      leaseExpiresAt: 1,
-    });
+    const html = reviewCard(
+      {
+        ...row("a", { sql }),
+        state: "ready",
+        leaseId: "a",
+        leaseExpiresAt: 1,
+      },
+      { mode: "destructive" },
+    );
     expect(html).toContain("sql-frame");
     expect(html).toContain("data-approve");
     expect(html).not.toContain("mode is required");
   }
 });
 
+it("requires a fresh approval within the armed mode, including the second click for unknown SQL", () => {
+  const card = { ...row("a"), leaseId: "a", leaseExpiresAt: 1, state: "ready" as const };
+  for (const mode of ["read", "write", "destructive"] as const) {
+    for (const verdict of ["read", "write", "destructive", "unknown"] as const) {
+      const html = reviewCard(card, { mode, verdict });
+      const allowed =
+        verdict === "unknown" || verdict === "read" || mode === "destructive" || mode === verdict;
+      expect(html.includes("sql-frame")).toBe(allowed);
+      if (verdict === "unknown") {
+        expect(html).toContain("unread-alert");
+        expect(html).not.toContain("Connection or approval authority changed");
+      }
+      if (verdict === "write" || verdict === "destructive") {
+        expect(html).toContain(`Approve ${verdict}`);
+        expect(reviewCard(card, { mode, verdict }, true)).not.toContain("sql-frame");
+      }
+    }
+  }
+});
+it("counts failures and keeps a periodic check distinct from a reconnect", () => {
+  const current: ConnectionMode = {
+    mode: "read",
+    profileId: "p",
+    destinationRevision: "d",
+    generation: "g",
+    offer: 0,
+    age: 4,
+  };
+  expect(connectionMark(current, false)).toBe("off");
+  expect(connectionMark({ ...current, age: undefined }, true)).toBe("off");
+  expect(connectionMark({ ...current, checking: true, opening: "attempt" }, false)).toBe("start");
+  expect(connectionMark({ ...current, age: undefined, rejected: true }, true)).toBe("lost");
+  expect(nextCheck(4)).toBe("Checking again in 11s.");
+  expect(nextCheck(15)).toBe("Checking again shortly.");
+  expect(nextCheck(16)).toBe("Checking again shortly.");
+  expect(
+    [0, 1, 2, 3].map((failures) => connectionMark({ ...current, failures, checking: true }, true)),
+  ).toEqual(["ok", "one", "two", "three"]);
+  for (const retry of [3, 2, 1]) expect(connectionMark({ ...current, retry }, false)).toBe("lost");
+  expect(connectionMark({ ...current, retry: 0, checking: true }, false)).toBe("start");
+});
+it("preserves affected and returned counts independently in exports", () => {
+  const data = { fields: [], rows: [], truncated: false, rowCount: null, affectedRows: 0 };
+  expect(positional(data)).toMatchObject(data);
+  expect(JSON.parse(formatted("json", data))).toEqual(data);
+});
 it("uses separate grid keys even if both columns have the same title", () => {
   const title = { name: "tag", typeOid: 25 };
   const data = {

@@ -698,7 +698,9 @@ impl Host {
                 .retain(|id, mode| self.profiles.revision(*id) == Some(mode.destination));
             let stale = self.reviews.clear_stale(&self.profiles);
             self.clear_evaluations(Some(stale));
-            if body["action"] != "settings" {
+            if body["action"] == "settings" {
+                self.access.keep_current(&self.profiles);
+            } else {
                 self.access.edited(&self.profiles);
             }
             let targets = self.profiles.targets();

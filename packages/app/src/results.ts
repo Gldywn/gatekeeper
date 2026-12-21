@@ -15,6 +15,7 @@ export type Result = {
   rows: (string | null)[][];
   truncated: boolean;
   rowCount: number | null;
+  affectedRows?: number;
 };
 
 export function positional(data: Result) {
@@ -23,6 +24,7 @@ export function positional(data: Result) {
     rows: data.rows.map((cells) => Object.fromEntries(cells.map((cell, i) => [`c${i}`, cell]))),
     truncated: data.truncated,
     rowCount: data.rowCount,
+    ...(data.affectedRows != null && { affectedRows: data.affectedRows }),
   };
 }
 
@@ -30,8 +32,8 @@ export function formatted(format: string, data: Result, table = positional(data)
   const labels = data.fields.map((f) => f.name);
   if (format === "csv") return resultCsv(table, labels);
   if (format === "md") return resultMarkdown(table, labels);
-  const { fields, rows, truncated, rowCount } = data;
-  return `${JSON.stringify({ fields, rows, truncated, rowCount })}\n`;
+  const { fields, rows, truncated, rowCount, affectedRows } = data;
+  return `${JSON.stringify({ fields, rows, truncated, rowCount, affectedRows })}\n`;
 }
 
 export function showGrid(

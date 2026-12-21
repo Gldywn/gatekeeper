@@ -1,3 +1,4 @@
+mod health;
 mod routes;
 
 use super::*;
@@ -34,7 +35,6 @@ struct Collection {
     lease: Uuid,
     route: Option<Uuid>,
     key: (Uuid, Uuid),
-    delay: u64,
     input: Value,
     worker: std::thread::JoinHandle<Result<Value, ()>>,
 }
@@ -43,28 +43,25 @@ enum Opening {
     // probe rejected this edit and the worker cannot make it ready again.
     Checking(Probe, Option<u64>),
     Ready,
-    Lost(Instant, u64),
+    Lost(Instant),
     Rejected,
 }
 
 impl Opening {
-    fn metadata(now: Instant, delay: u64, data: Result<Value, ()>) -> (Self, Value) {
+    fn metadata(now: Instant, data: Result<Value, ()>) -> (Self, Value) {
         match data {
             Ok(value @ Value::Object(_)) => (Self::Ready, value),
             Ok(Value::Bool(false)) => (Self::Ready, Value::Null),
             Ok(Value::Null) => (Self::Rejected, Value::Null),
-            _ => (Self::after_probe(now, delay, Err(())), Value::Null),
+            _ => (Self::after_probe(now, Err(())), Value::Null),
         }
     }
 
-    fn after_probe(now: Instant, delay: u64, result: Result<bool, ()>) -> Self {
+    fn after_probe(now: Instant, result: Result<bool, ()>) -> Self {
         match result {
             Ok(true) => Self::Ready,
             Ok(false) => Self::Rejected,
-            Err(()) => {
-                let delay = (delay * 2).clamp(3, 60);
-                Self::Lost(now + Duration::from_secs(delay), delay)
-            }
+            Err(()) => Self::Lost(now + health::RETRY),
         }
     }
 }
@@ -72,6 +69,8 @@ impl Opening {
 #[derive(Default)]
 pub(super) struct Access {
     prompt: Option<Prompt>,
+    watches: BTreeMap<Uuid, health::Watch>,
+    manual: BTreeSet<(Uuid, Uuid)>,
     next: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
@@ -105,6 +104,10 @@ impl Access {
     }
 
     pub(super) fn ready(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.connected()
+            .filter(|id| !self.watches.get(id).is_some_and(health::Watch::lost))
+    }
+    fn connected(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.openings
             .iter()
             .filter_map(|(&(id, _), state)| matches!(state, Opening::Ready).then_some(id))
@@ -115,6 +118,8 @@ impl Access {
             )
     }
     pub fn reset(&mut self) {
+        self.watches.clear();
+        self.manual.clear();
         for route in self.routes.values_mut() {
             route.close();
             route.attempt.cancel();
@@ -128,6 +133,7 @@ impl Access {
                 route.close();
             }
         }
+        self.keep_current(profiles);
         self.invalidate();
     }
 
@@ -136,8 +142,9 @@ impl Access {
             prompt.stale = true;
         }
         self.pending.clear();
-        self.openings
-            .retain(|_, state| !matches!(state, Opening::Ready));
+        self.openings.retain(|(id, _), state| {
+            !matches!(state, Opening::Ready) || self.watches.contains_key(id)
+        });
         self.next = None;
     }
 
@@ -166,7 +173,7 @@ impl Access {
                 };
                 let result = worker.join().unwrap_or(Err(()));
                 *state = match delay {
-                    Some(delay) => Opening::after_probe(now, delay, result),
+                    Some(_) => Opening::after_probe(now, result),
                     None => Opening::Rejected,
                 };
             }
@@ -178,7 +185,7 @@ impl Access {
             return None;
         }
         match self.openings.get(&key) {
-            Some(Opening::Lost(at, delay)) if now >= *at => Some(*delay),
+            Some(Opening::Lost(at)) if now >= *at => Some(health::RETRY.as_secs()),
             None | Some(Opening::Ready) => Some(0),
             _ => None,
         }
@@ -334,11 +341,10 @@ impl Host {
                 lease: owner,
                 route,
                 key,
-                delay,
                 mut input,
                 worker,
             } = self.access.collections.swap_remove(i);
-            let (state, data) = Opening::metadata(now, delay, worker.join().unwrap_or(Err(())));
+            let (state, data) = Opening::metadata(now, worker.join().unwrap_or(Err(())));
             let current = !self.access.rejected(key)
                 && self.profiles.edit_id(key.0) == Some(key.1)
                 && self
@@ -393,7 +399,7 @@ impl Host {
             return Ok(());
         };
         let key = (profile, self.profiles.edit_id(profile).ok_or(())?);
-        let Some(delay) = self.access.probe_delay(key, now) else {
+        if self.access.probe_delay(key, now).is_none() {
             self.service()?.call(input)?;
             return Ok(());
         };
@@ -411,7 +417,6 @@ impl Host {
             route: self.access.route_id(profile, revision),
             lease,
             key,
-            delay,
             input,
             worker: std::thread::spawn(move || probes.probe(conn, json!(structure))),
         });
@@ -451,6 +456,18 @@ impl Host {
         }
         self.refresh_routes(&grants)?;
         self.collect_metadata(now)?;
+        for (id, revision) in self.access.manual.clone() {
+            if let (Some(edit), Some(conn)) = (
+                self.profiles.edit_id(id),
+                self.profiles.current(id, revision),
+            ) {
+                let probes = self.probes.clone();
+                self.access.open((id, edit), now, || {
+                    let conn = conn.clone();
+                    std::thread::spawn(move || probes.test(conn))
+                });
+            }
+        }
         for grant in grants {
             if grant.pending != 1 {
                 continue;
@@ -482,10 +499,9 @@ impl Host {
         }
         self.access.openings.retain(|key, state| match state {
             Opening::Checking(..) => true,
-            Opening::Ready => self.access.pending.contains(key),
             _ => self.profiles.edit_id(key.0) == Some(key.1),
         });
-        Ok(())
+        self.check_connections(now)
     }
 
     fn snapshot(&mut self) -> Result<Value, ()> {
@@ -518,7 +534,7 @@ impl Host {
             .filter(|(key, _)| self.access.pending.contains(key))
             .filter_map(|((id, _), state)| {
                 let seconds = match state {
-                    Opening::Lost(at, _) => at
+                    Opening::Lost(at) => at
                         .saturating_duration_since(Instant::now())
                         .as_secs_f64()
                         .ceil() as u64,
@@ -531,10 +547,11 @@ impl Host {
                 Some(json!({"id":id,"seconds":seconds}))
             })
             .collect();
+        let modes = self.connection_modes(&roster)?;
         let mut reviews = self.reviews.snapshot();
         let routes = self.access.snapshot(&mut reviews);
         Ok(
-            json!({"agents":agents,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
+            json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
         )
     }
 
@@ -543,6 +560,9 @@ impl Host {
             return Some(self.snapshot());
         }
         let action = body["action"].as_str()?;
+        if matches!(action, "mode" | "connect" | "disconnect" | "dismissSchema") {
+            return Some(self.connection_command(body));
+        }
         if !matches!(action, "withdraw" | "revoke") {
             return None;
         }
@@ -633,16 +653,16 @@ fn a_catalog_rejection_survives_a_concurrent_readiness_result() {
 }
 
 #[test]
-fn metadata_and_readiness_share_rejections_and_backoff_per_edit() {
+fn metadata_and_readiness_share_rejections_and_three_second_retries_per_edit() {
     let mut access = Access::default();
     let now = Instant::now();
     let key = (Uuid::new_v4(), Uuid::new_v4());
-    let (state, data) = Opening::metadata(now, 0, Ok(Value::Bool(false)));
+    let (state, data) = Opening::metadata(now, Ok(Value::Bool(false)));
     assert!(matches!(state, Opening::Ready));
     assert_eq!(data, Value::Null);
     access
         .openings
-        .insert(key, Opening::metadata(now, 0, Err(())).0);
+        .insert(key, Opening::metadata(now, Err(())).0);
     assert_eq!(access.probe_delay(key, now), None);
     assert_eq!(
         access.probe_delay(key, now + Duration::from_secs(3)),
@@ -650,7 +670,7 @@ fn metadata_and_readiness_share_rejections_and_backoff_per_edit() {
     );
     access
         .openings
-        .insert(key, Opening::metadata(now, 3, Ok(Value::Null)).0);
+        .insert(key, Opening::metadata(now, Ok(Value::Null)).0);
     access.reset();
     access.open(key, now + Duration::from_secs(600), || {
         panic!("retried rejected login")

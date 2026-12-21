@@ -17,10 +17,11 @@ import { toTicket } from "./ticket.js";
 
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
-  "A request can stay pending while Gatekeeper opens its connection. Keep waiting. When the connection fails, the request was not sent. Tell the person and do not propose it again until they ask. " +
+  "A request can stay pending while Gatekeeper opens its connection. Keep waiting. If opening fails before dispatch, tell the user and do not propose it again until they ask. " +
   "Use submit_query with the exact saved database name as target. If the name is missing or the database is unavailable, ask the user. Never guess. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
-  "If a reply is lost, ask the user to check the Audit Trail before proposing the query again.";
+  "For a failed poll entry or a lost reply, look up the original request_id with get_query_result while authorized. " +
+  "Never repeat a change after uncertainty or reconnect. On execution_unknown, stop and ask the user to check the Audit Trail and the database.";
 
 // SQLite text must round-trip exactly, including on an idempotent retry.
 function exact(value: string) {
@@ -173,7 +174,7 @@ export function registerTools(
     "submit_query",
     {
       description:
-        "Propose one read on the target database. Auto mode may run eligible reads immediately. Pass the returned requestId as request_id to get_query_result or cancel_query.",
+        "Propose one SQL statement on the target database. Auto mode may run eligible reads immediately. Every change needs individual approval. The user must confirm unparsed SQL. Only the user can arm a mode. Pass the returned requestId as request_id to get_query_result or cancel_query.",
       inputSchema: z
         .object({
           target,
@@ -234,7 +235,7 @@ export function registerTools(
     "get_query_result",
     {
       description:
-        "Read a submitted query by request_id. Approved rows are available for 10 minutes.",
+        "Read a submitted query by request_id. affectedRows counts changes and rowCount counts returned rows. Approved rows are available for 10 minutes.",
       inputSchema: { request_id, wait_ms },
     },
     ({ request_id, wait_ms }, { signal }) =>

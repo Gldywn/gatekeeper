@@ -110,21 +110,25 @@ function unconfirmed(item: HistItem): boolean {
   return item.note === EXECUTION_UNKNOWN || item.outcome === NOT_DELIVERED_NOTE;
 }
 
-// The one fact a decided row states, from a closed vocabulary: the outcome before any count,
-// the affected count before the returned one. The note stays whole for the detail.
+export function recordedClass(item: HistItem, databaseType: string): RiskClass {
+  if (item.verdict === undefined) return classifyQuery(item.sql, databaseType).class;
+  return !item.verdict || item.verdict === "blocked" ? "unknown" : item.verdict;
+}
+
+// A change reports the affected count first. The detail keeps the full receipt.
 export function rowFact(item: HistItem, databaseType: string): string {
   if (item.status === "rejected") return item.declinedBy === "gate" ? "Not run" : "Declined";
   if (item.status === "failed") return unconfirmed(item) ? "Unconfirmed" : "Failed";
   if (item.status === "expired") return item.note === CANCELLED_NOTE ? "Cancelled" : "Expired";
   const r = item.result;
-  if (r?.affectedRows != null && countsRows(item.sql, databaseType)) {
+  if (
+    r?.affectedRows != null &&
+    (item.verdict !== undefined || countsRows(item.sql, databaseType))
+  ) {
     return `${formatCount(r.affectedRows)} affected`;
   }
   // A write's empty result set says nothing about what it did.
-  if (
-    r?.rowCount != null &&
-    (classifyQuery(item.sql, databaseType).class === "read" || r.rowCount > 0)
-  ) {
+  if (r?.rowCount != null && (recordedClass(item, databaseType) === "read" || r.rowCount > 0)) {
     return `${formatCount(r.rowCount)} ${r.rowCount === 1 ? "row" : "rows"}`;
   }
   return "Completed";
@@ -203,7 +207,7 @@ export function doneRowHtml(
   grouped = false,
 ): string {
   const title = requestTitle(item, databaseType);
-  const cls = classifyQuery(item.sql, databaseType).class;
+  const cls = recordedClass(item, databaseType);
   // The class, load and sensitivity marks only where the query ran (or may have): a declined,
   // expired, cancelled, blocked or failed one touched nothing worth marking. The detail keeps all.
   const ran = item.status === "approved" || unconfirmed(item);
@@ -264,6 +268,7 @@ export function auditItem(e: ActivityEntry, connection: HistItem["connection"]):
   const counted = e.state === "approved" && (e.rowCount != null || e.affectedRows != null);
   return {
     id: e.id,
+    verdict: e.verdict,
     status,
     note,
     sql: e.sql,

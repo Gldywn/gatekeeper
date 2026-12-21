@@ -242,6 +242,7 @@ const MIGRATIONS = [
   `ALTER TABLE requests ADD COLUMN verdict TEXT;
   ALTER TABLE requests ADD COLUMN access TEXT;
   ALTER TABLE requests ADD COLUMN armed_mode TEXT;`,
+  `CREATE TABLE schema_hint_closed (profile_id TEXT PRIMARY KEY);`,
 ];
 
 export class UnsupportedSchema extends Error {

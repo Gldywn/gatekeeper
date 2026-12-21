@@ -73,8 +73,11 @@ the window hands it the bundled bytes.
 
 Run `pnpm run native-pass` without arguments from the workspace root on macOS.
 Have the dependencies, Cargo cache and `postgres:16-alpine` image available locally
-and Docker running. The command builds the ad hoc debug app offline, runs the read
-proof at width 1000 against disposable PostgreSQL on loopback and checks shutdown.
+and Docker running. The command builds the ad hoc debug app offline, checks reads
+and changes at width 1000 against disposable PostgreSQL on loopback and checks
+shutdown. It removes protection in the editor, creates a test table through
+Destructive and checks a single UPDATE receipt through the relay. The next
+UPDATE still waits. DELETE needs Destructive and Disconnect restores Read.
 The app opens a window and takes keyboard focus for about a minute.
 Keep the window active and the pointer outside the sidebar.
 
@@ -112,7 +115,8 @@ the app exits. The capture feature refuses release builds.
 For the read proof, run a disposable loopback PostgreSQL instance with a
 synthetic `gatekeeper_test` login and database. Set `GATEKEEPER_TEST_PG_PORT`
 only for the proof process. It saves a test profile in isolated storage,
-approves one proposal and checks the relay result.
+approves a read and checks the relay result. The single-profile flow also
+creates and updates a synthetic table. Always use a fresh disposable database.
 
 To check the [read guarantees](APP-READS.md), build the `conformance` example
 first. Run `pnpm --filter @gatekeeper/executor test src/native-read.test.ts`

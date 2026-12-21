@@ -13,6 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as grammar from "../../sql/src/pg/parse.js";
 import { operations as supported } from "./admin.js";
 import { BROKER_HOST } from "./config.js";
 import { concerns, policy } from "./decision.js";
@@ -1882,6 +1883,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await arm("write", warehouse)).toBeNull();
     expect(await arm("read", warehouse)).toEqual({ mode: "read", generation: expect.any(String) });
     expect(await arm("write", { ...open, destinationRevision: "2" })).toBeNull();
+    const stale = await arm("read");
+    const fresh = await arm("read");
+    const raise = { command: "mode", ...scopeOf(open), mode: "write" };
+    expect(await send({ ...raise, expected: stale.generation })).toBeNull();
+    expect(await send({ ...raise, expected: fresh.generation })).toMatchObject({ mode: "write" });
     let allowed = false;
     const card = async (sql: string) => {
       await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
@@ -1962,6 +1968,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
         expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
         // A withdrawn attempt ran nothing, so history keeps no binding for it.
+        expect(get(ctx, approve.requestId)?.policy).not.toHaveProperty("approval.confirmed");
         expect(facts(approve.requestId)).toEqual({ verdict, access: null, armed_mode: null });
         expect(await act({ ...approve, kind: "reject" })).toEqual({});
       }
@@ -2055,6 +2062,43 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await send({ command: "attach", profiles, operations: supported() })).not.toBeNull();
     expect(currentMode(ctx, open)).toEqual({ mode: "read", generation: expect.any(String) });
     expect(currentMode(ctx, open)?.generation).not.toBe(armed);
+  });
+
+  it("requires confirmation for every statement when the grammar cannot load", async () => {
+    vi.spyOn(grammar, "loadPgParser").mockResolvedValue(false);
+    vi.spyOn(grammar, "readPg").mockReturnValue(null);
+    const plan = vi.spyOn(ModelReviews.prototype, "plan");
+    const open = { ...billing, readOnly: false };
+    const app = await labeled(root(), [open]);
+    const target = scopeOf(open);
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), policy, revision, thresholds: null };
+    const act = (action: object) => app.send({ command: "review", action });
+    expect(
+      await app.send({ command: "autoMode", ...target, activation: randomUUID(), revision }),
+    ).toEqual({});
+    for (const [mode, sql] of [
+      ["read", "SELECT 1"],
+      ["write", "UPDATE invoices SET paid=true"],
+    ]) {
+      await app.send({ command: "mode", ...target, mode });
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      if (mode === "read") await app.answer("allow");
+      const row = await app.send({ command: "claim", ...target, model });
+      expect(row).toMatchObject({ parser: false, verdict: "unknown", mode });
+      expect(row.automatic).toBeUndefined();
+      expect(plan).not.toHaveBeenCalled();
+      const { requestId, leaseId, generation, registrationId, modeGeneration } = row;
+      const action = { requestId, leaseId, generation, registrationId, ...target, sql };
+      expect(await act({ ...action, kind: "auto", source: "automatic" })).toBeNull();
+      expect(await act({ ...action, kind: "evaluate", source: "human" })).toBeNull();
+      const approval = { ...action, kind: "approve", source: "human", modeGeneration };
+      expect(await act(approval)).toBeNull();
+      const { bound } = await act({ ...approval, confirmed: true });
+      expect(bound).toMatchObject({ verdict: "unknown", access: mode, modeGeneration });
+      expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+      expect(await act({ ...action, kind: "reject", source: "human" })).toEqual({});
+    }
   });
 
   it("binds every unknown statement to the generation it was confirmed under", async () => {
@@ -2657,6 +2701,26 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await grants()).toEqual([]);
   });
 
+  it("remembers closing or enabling Schema access per profile across restart", async () => {
+    const dir = root();
+    const other = { ...billing, profileId: "other", name: "Other", schemaAccess: true };
+    const app = await start(dir, undefined, [{ ...billing, schemaAccess: false }, other]);
+    const offers = async (server: typeof app) =>
+      (await server.send({ command: "roster" })).modes.filter((m: { offer: number }) => m.offer);
+    expect(await offers(app)).toMatchObject([{ profileId: billing.profileId }]);
+    expect(
+      await app.send({
+        command: "dismissSchema",
+        profileId: billing.profileId,
+        destinationRevision: billing.destinationRevision,
+      }),
+    ).toEqual({});
+    expect(await offers(app)).toEqual([]);
+    await app.close();
+    const next = await start(dir, undefined, [billing, { ...other, schemaAccess: false }]);
+    expect(await offers(next)).toEqual([]);
+  });
+
   it("refuses an app.sqlite its migrations did not write and leaves the file as it was", async () => {
     const dir = root();
     const app = await start(dir, undefined, [billing]);
@@ -2685,13 +2749,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
+    previous.exec(`DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
       ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
       ALTER TABLE requests DROP COLUMN armed_mode`);
     previous.close();
     stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(3);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(4);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,

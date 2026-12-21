@@ -276,6 +276,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { schema, table: "parent", columns: ["id"] },
     ]);
   });
+  it("reports a writable primary through the health probe", () => {
+    expect(nativeStructure(target, "health")).toEqual({ readOnly: false });
+  });
   it("finds review columns in the original search path", () => {
     expect(nativeFacts(target, "products")).toMatchObject([
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },

@@ -1,4 +1,4 @@
-import { classifyQuery, type RiskClass } from "../../../sql/src/classify";
+import type { RiskClass } from "../../../sql/src/classify";
 import { countsRows, statementReceipt } from "../../../sql/src/inspect";
 import { parseStopNote } from "../../../sql/src/stop";
 import { canEncrypt } from "../archive-availability";
@@ -22,6 +22,7 @@ import type { HistItem } from "../types";
 import { approvalHtml } from "./auto";
 import { mention } from "./connection";
 import { flyoutMenu } from "./controls";
+import { recordedClass } from "./inbox";
 import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from "./queue";
 
 // An agent cancellation is stored as an expiry; this note is what tells the two apart.
@@ -48,7 +49,7 @@ export function detailHtml(
   loadingRows = false,
   messages?: { unknown: string; missing: string; sentCount?: number | null; parts?: Parts },
 ): string {
-  const cls = classifyQuery(item.sql, databaseType).class;
+  const cls = recordedClass(item, databaseType);
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
         ${statusHtml(item, source, messages?.unknown, messages?.parts)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing, messages?.sentCount)}
@@ -204,7 +205,7 @@ const rowsHtml = (n: number) => `<b>${formatCount(n)}</b> ${n === 1 ? "row" : "r
 
 // The result block alone, for rows that arrive after the detail is on screen.
 export function detailResultHtml(item: HistItem, databaseType: string): string {
-  return resultHtml(item, databaseType, classifyQuery(item.sql, databaseType).class, false);
+  return resultHtml(item, databaseType, recordedClass(item, databaseType), false);
 }
 
 // One receipt for reads and writes alike. DDL reports a conventional zero that measures
@@ -222,14 +223,20 @@ function resultHtml(
   }
   const receipt = statementReceipt(item.sql, databaseType);
   const head = receipt?.op
-    ? `<code class="kw">${receipt.op}</code> on ${receipt.tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ")} completed`
+    ? `<code class="kw">${receipt.op}</code>${receipt.tables.length ? " on " : ""}${receipt.tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ")} completed`
     : "Query completed";
   const r = item.result;
   const parts: string[] = [];
-  if (r?.affectedRows != null && countsRows(item.sql, databaseType)) {
+  if (
+    r?.affectedRows != null &&
+    (item.verdict !== undefined || countsRows(item.sql, databaseType))
+  ) {
     parts.push(`<b>affecting</b> ${rowsHtml(r.affectedRows)}`);
   }
-  if (r?.rowCount != null && !(cls !== "read" && r.rowCount === 0)) {
+  if (
+    r?.rowCount != null &&
+    (cls === "read" || r.rowCount > 0 || (item.verdict !== undefined && r.affectedRows != null))
+  ) {
     parts.push(`<b>returning</b> ${rowsHtml(r.rowCount)}`);
   }
   const line = `<p class="dt-fact">${head}${parts.length ? `, ${parts.join(" and ")}` : ""}.</p>`;
@@ -259,9 +266,9 @@ function resultHtml(
     : r?.truncated && sentCount === 0
       ? '<p class="dt-fact dt-quiet">No rows were sent to the agent.</p>'
       : sent && r?.truncated
-        ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent to avoid context pollution.</p>`
+        ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent${sentCount === undefined ? " to avoid context pollution" : ""}.</p>`
         : "";
-  return `<div class="dt-result">${line}${body}${cap}</div>`;
+  return `<div class="dt-result">${line}${cap}${body}</div>`;
 }
 
 // The rows: Copy, Export and Enlarge left, Tabulator's pager mounted right (views/detail.ts), the

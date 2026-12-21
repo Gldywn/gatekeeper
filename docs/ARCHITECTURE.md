@@ -14,7 +14,7 @@ Gatekeeper for Mac is one app with three parts, and the agent never holds a data
 The agent talks MCP to the relay the app installs for it, which forwards to the service over a
 private Unix socket (or, for tests, an HTTPS listener). The service keeps the queue and the
 audit trail; it never connects to a database. The native host holds the connection profiles,
-shows each proposal in the window, claims the work under a lease and runs an approved read in a
+shows each proposal in the window, claims the work under a lease and runs an approved statement in a
 separate driver process.
 
 ## Mac app (unpublished)
@@ -52,13 +52,27 @@ unsent work. Retry opens the connection without repeating any request.
 
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
-The focused local view sends a review reference and a decision. The service
+The focused local view sends a review reference and a decision. A separate
+WebKit content world reports the click. Rust consumes it once for the exact
+action. For unparsed SQL, Approve issues a single-use review token and Run
+statement consumes it. A mode change invalidates pending change and unknown
+references. The mode stays armed after an approval. The service
 classifies the original SQL again and reserves it only on a live grant. Until
 a connection is armed in Write or Destructive it reserves only reads and
 confirmed unknown statements, and PostgreSQL enforces the read-only restriction. Auto mode also requires a complete model decision
 and a catalog check of calls in the execution session. Rust checks the returned statement and attempt against
 the claim. It authorizes dispatch under the same lock as profile changes,
-withdrawal and Stop. A child process runs one statement on a fresh connection.
+withdrawal, mode changes and Stop. A child process runs one statement on a fresh connection.
+A read rolls back. A writable attempt prepares its receipt before the parent
+allows COMMIT. The decision uses the executor's attempt state without waiting
+for the host mutex. Losing the commit reply leaves the outcome unknown.
+
+A fixed read probe checks connected profiles every 15 seconds. The PostgreSQL
+adapter checks recovery. The first three failures warn the user. A further
+failure returns the connection to Read and starts retries every three seconds.
+Disconnect also resets the mode. Neither reset clears the Auto mode setting.
+The service stores dismissal of the Schema access suggestion by profile ID.
+Enabling sharing also dismisses it permanently.
 See [PostgreSQL reads in the Mac app](APP-READS.md) for what the database enforces
 and which effects can survive rollback.
 Ordered fields and array rows preserve duplicate column names. Rust caps the
@@ -138,7 +152,7 @@ persists across launches and removes that registration. The child owns the
 local history store. While stopped, history and exports are unavailable.
 Restarting the service restores access to the saved entries.
 On a confirmed restart or disable, the child stops admitting work before it
-checks the queue. An active execution or a read preparing to run defers the
+checks the queue. An active execution or a statement preparing to run defers the
 change. So do waiting requests when an update has not asked the person yet.
 Otherwise the child commits pending refusals, retains existing grants
 and closes sessions before the host replaces it. Retrying a failed startup

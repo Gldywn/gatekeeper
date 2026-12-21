@@ -92,7 +92,7 @@ export interface StopState {
   atMs: number;
   // pending: keep trying (not found yet); sent: the database accepted the cancel;
   // idle: nothing in progress, Stop is clickable again.
-  state: "pending" | "sent" | "idle";
+  state: "pending" | "sent" | "idle" | "committing";
   inFlight: boolean;
   attempts: number;
   sentAt?: number;
@@ -102,6 +102,7 @@ export interface StopState {
 export type ConnectionName = { name: string; settings?: { color?: string }; label?: string };
 
 export interface HistItem {
+  verdict?: ActivityEntry["verdict"];
   id: string;
   status: "approved" | "rejected" | "failed" | "expired";
   note: string;

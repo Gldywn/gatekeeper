@@ -105,6 +105,10 @@ pub(crate) fn receipt(mut result: Value, limit: usize) -> Option<Value> {
     if let Some(changed) = result["affectedRows"].as_u64() {
         outcome["affectedRows"] = json!(changed);
     }
+    // A cut encodes one byte shorter. Reserve the extra byte only if the last row fits.
+    if !rows.is_empty() {
+        outcome["truncated"] = json!(true);
+    }
     let mut size = serde_json::to_vec(&outcome).ok()?.len();
     if size > limit {
         return None;
@@ -112,13 +116,14 @@ pub(crate) fn receipt(mut result: Value, limit: usize) -> Option<Value> {
     let mut keep = 0;
     for row in rows.iter().take(MAX_ROWS) {
         size += serde_json::to_vec(row).ok()?.len() + usize::from(keep > 0);
-        if size > limit {
+        let complete = keep + 1 == rows.len() && result["truncated"] != true;
+        if size > limit || (complete && size == limit) {
             break;
         }
         keep += 1;
     }
-    if keep < rows.len() {
-        outcome["truncated"] = json!(true);
+    if keep == rows.len() {
+        outcome["truncated"] = result["truncated"].clone();
     }
     outcome["rows"] = Value::Array(rows[..keep].to_vec());
     Some(outcome)
@@ -281,6 +286,17 @@ impl Executor {
             }
             reply(value);
         }));
+    }
+
+    pub(crate) fn committing(&self, id: &str) -> bool {
+        self.used
+            .get(id)
+            .and_then(|s| s.try_lock().ok())
+            .is_some_and(|s| {
+                s.outcome
+                    .as_ref()
+                    .is_some_and(|v| v["kind"] == "committing")
+            })
     }
 
     pub fn cancel(&self, id: &str) -> mpsc::Receiver<Value> {
@@ -640,6 +656,13 @@ fn receipt_cuts_where_the_encoding_stops_fitting() {
         (cut["truncated"].clone(), cut["rowCount"].clone()),
         (json!(true), json!(10))
     );
+    let empty = receipt(result(json!([["a"]]), 1), 115).unwrap();
+    assert_eq!(empty["rows"], json!([]));
+    assert_eq!(empty["truncated"], true);
+    assert!(receipt(result(json!([["a"]]), 1), 114).is_none());
+    let prefix = receipt(result(json!([["a"], ["b"]]), 2), limit - 1).unwrap();
+    assert_eq!(prefix["rows"], json!([["a"]]));
+    assert_eq!(prefix["truncated"], true);
     // Without room for the fields and counts there is no receipt at all.
     assert!(receipt(result(json!([]), 1), 20).is_none());
     // The host caps the child's finalized receipt to the same rows.

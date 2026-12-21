@@ -150,6 +150,8 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
       // A host that does not say keeps the connection protected.
       Number(p.readOnly !== false),
     );
+  ctx.db.exec(`DELETE FROM schema_hint_closed WHERE profile_id NOT IN (SELECT profile_id FROM profiles);
+    INSERT OR IGNORE INTO schema_hint_closed SELECT profile_id FROM profiles WHERE schema_access;`);
   ctx.db.exec(`DELETE FROM modes WHERE NOT EXISTS (SELECT 1 FROM profiles p
     WHERE p.profile_id = modes.profile_id AND p.destination_revision = modes.destination_revision)`);
   // A new destination, or protection turned on or off, starts in Read under a new generation.

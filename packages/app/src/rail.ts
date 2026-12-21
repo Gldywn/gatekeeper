@@ -1,5 +1,5 @@
 import { escapeName } from "../../ui/src/html";
-import { pencilIcon } from "../../ui/src/icons";
+import { pencilIcon, trashIcon } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
 import { connectionName } from "../../ui/src/render/connection";
 
@@ -10,7 +10,7 @@ export type Connection = {
   name: string;
   connected?: boolean;
   pending?: number;
-  write?: boolean;
+  mode?: import("@gatekeeper/shared").AccessMode;
   auto?: boolean;
 };
 
@@ -54,17 +54,20 @@ export function labeled<T extends Connection>(rows: T[]) {
 
 export function cells(rows: Connection[], selected?: string) {
   return labeled(rows)
-    .map(({ profileId, name, connected, pending, write, auto, settings, label }, i) => {
-      const mode = write
-        ? `<span class="write">${pencilIcon}<span>Write</span></span>`
-        : "<span>Read-only</span>";
+    .map(({ profileId, name, connected, pending, mode: active, auto, settings, label }, i) => {
+      const mode =
+        active === "destructive"
+          ? `<span class="write severe">${trashIcon}<span>Destructive</span></span>`
+          : active === "write"
+            ? `<span class="write">${pencilIcon}<span>Write</span></span>`
+            : "<span>Read</span>";
       return `<div class="cell" data-color="${settings?.color ?? "Graphite"}" data-profile="${escapeName(profileId)}">
       <button class="select" type="button"${selected === profileId ? ' aria-current="true"' : ""}>
       <span class="mark" aria-hidden="true">${escapeName(label)}</span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
       <b id="name-${i}">${escapeName(name)}</b>
-      <span class="modes">${mode}${auto ? `<span class="auto">${autoIcon}<span>Auto mode</span></span>` : ""}</span>
+      <span class="modes">${mode}</span><span class="read-status${auto ? " on" : ""}">${autoIcon}<span>Auto mode</span><em>${auto ? "On" : "Off"}</em></span>
       </button>
       <button class="plain" type="button" aria-label="Edit connection" aria-describedby="name-${i}">${pencilIcon}</button>
     </div>`;

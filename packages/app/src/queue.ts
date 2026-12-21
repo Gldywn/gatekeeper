@@ -5,14 +5,15 @@ import {
   gearIcon,
   harnessIcon,
   historyIcon,
-  schemaIcon,
   terminalIcon,
   xIcon,
 } from "../../ui/src/icons";
+import { autoIcon } from "../../ui/src/render/auto";
 import { mention } from "../../ui/src/render/connection";
 import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
 import { versionDockHtml } from "../../ui/src/render/version";
 import { relief } from "./appearance";
+import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
 export const tray =
@@ -82,10 +83,8 @@ export function queue(version: string, profile?: { name: string; database: strin
   return `
     <div class="app-top">
       <div class="bar"><span class="hive-wrap" aria-hidden="true">${relief}</span>
-        ${profile ? `<span class="conn-chip">${identity(profile)}</span>` : ""}
+        ${profile ? `<span class="conn-chip"><button type="button" class="inspect" aria-expanded="false">${identity(profile)}<svg class="disclosure" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.4 3.5-3.4"/></svg></button></span><div class="quick"></div><div class="auto-tools"><label class="auto-name" for="instant">Auto mode</label>${helpAuto}<button id="instant" class="auto-action rocker" role="switch" aria-label="Auto mode" aria-checked="false" disabled><span class="auto-value">Off</span><span class="slider"><span class="spark">${autoIcon}</span></span></button></div>` : ""}
         <span class="bar-right">
-          <span class="sa-hint-wrap"><button type="button" class="sa-hint" aria-label="Schema access" ${profile ? "" : "disabled"}>${schemaIcon}<span class="sa-dot"></span><span class="sa-check">${checkIcon}</span></button></span>
-          <span class="dsep"></span>
           <button type="button" class="gear" aria-label="Settings" ${profile ? "" : "disabled"}>${gearIcon}</button>
         </span>
       </div>
