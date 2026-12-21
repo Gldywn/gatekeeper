@@ -232,7 +232,7 @@ Complete these steps once the first desktop release is available.
    [`beekeeper-studio/beekeeper-studio-plugins`](https://github.com/beekeeper-studio/beekeeper-studio-plugins),
    which installs the frozen plugin. Change it only through a pull request to that repository.
 3. Set `macReleased` to `true` in [Install.astro](../landing/src/components/Install.astro)
-   to replace the Mac waitlist with the download button.
+   to enable the Mac download link.
 4. Update the [plugin guide](PLUGIN.md) to name build 1.3.2 and `gatekeeper-1.3.2.zip` for installation and updates.
    Set the example plugin version in the [platform report](../.github/ISSUE_TEMPLATE/platform_report.yml) to 1.3.2.
    The plugin’s Settings still show 1.3.1. Keep the npm server and both skills at 1.3.1.

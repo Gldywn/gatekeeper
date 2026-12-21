@@ -1,7 +1,7 @@
 ---
 import { agents } from "./agents";
 import Filaments from "./Filaments.astro";
-import Waitlist from "./Waitlist.astro";
+import WindowsWaitlist from "./WindowsWaitlist.astro";
 
 const macReleased = false;
 const traces = [
@@ -10,13 +10,16 @@ const traces = [
   "M56 116H102Q115 116 128 103L150 81Q163 68 180 68H207",
 ];
 const repo = "https://github.com/Gldywn/gatekeeper";
+const Download = macReleased ? "a" : "button";
+const downloadProps = macReleased
+  ? { href: `${repo}/releases/latest`, target: "_blank", rel: "noopener" }
+  : { type: "button", "aria-disabled": "true", "aria-describedby": "mac-soon" };
 ---
 <section class="w section" id="install" aria-labelledby="install-title">
   <div class="panel" id="mac">
     <span id="survey" aria-hidden="true"></span>
     <div class="pitch">
       <Filaments id="install-gold" />
-      {!macReleased && <span class="soon">Coming soon</span>}
       <h2 class="headline" id="install-title">Install Gatekeeper <em>in a minute.</em></h2>
       <p class="lede">Manage connections, agents, and approvals in one native app.</p>
       <div class="circuit" aria-hidden="true">
@@ -42,9 +45,10 @@ const repo = "https://github.com/Gldywn/gatekeeper";
         </span>)}
         <img src="/gatekeeper-icon.svg" alt="" width="80" height="80" />
       </div>
-      {macReleased ? (
-        <a class="btn amber" href={`${repo}/releases/latest`} target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download for Mac</a>
-      ) : <Waitlist platform="mac" />}
+      <div class="download">
+        <Download class="btn amber" {...downloadProps}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download for Mac</Download>
+        {!macReleased && <span id="mac-soon" role="tooltip">Coming soon</span>}
+      </div>
       <p class="req"><span>Apple Silicon</span> <span>macOS 13.5 or later</span></p>
     </div>
   </div>
@@ -54,10 +58,31 @@ const repo = "https://github.com/Gldywn/gatekeeper";
       <span class="soon">Coming soon</span>
       <h3 id="windows-title">Gatekeeper for Windows</h3>
     </div>
-    <Waitlist platform="windows" />
+    <WindowsWaitlist />
   </section>
   <p class="community">Free and open source under the <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener">MIT license</a>.<br />Issues and pull requests are welcome.</p>
 </section>
+
+<script>
+  const mac = document.querySelector<HTMLButtonElement>("#mac button[aria-disabled]");
+  if (mac) {
+    const dismiss = () => { mac.dataset.hint = "off"; };
+    const reset = () => { delete mac.dataset.hint; };
+    mac.addEventListener("focus", reset);
+    mac.addEventListener("pointerenter", reset);
+    mac.addEventListener("pointerleave", (event) => {
+      if (event.pointerType !== "touch") dismiss();
+    });
+    mac.addEventListener("blur", dismiss);
+    mac.addEventListener("click", () => { mac.dataset.hint = "on"; });
+    document.addEventListener("pointerdown", (event) => {
+      if (!event.composedPath().includes(mac)) dismiss();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") dismiss();
+    });
+  }
+</script>
 
 <style>
   #install { padding-top: clamp(44px, 6vw, 80px); scroll-margin-top: 60px; }
@@ -117,8 +142,20 @@ const repo = "https://github.com/Gldywn/gatekeeper";
   .agent:nth-of-type(3), .db:nth-of-type(6) { top: 85%; }
   .db:nth-of-type(6) { color: #cdb3ff; }
   .lede { margin-block: 12px 24px; text-wrap: balance; }
-  .soon { border: 1px solid; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 500; }
-  .pitch .soon { margin-bottom: 14px; color: var(--g-gold); background: #ffce7412; border-color: #ffce743b; }
+  .download { position: relative; display: flex; }
+  .download :global(button.btn) { transform: none; }
+  #mac-soon {
+    position: absolute; bottom: calc(100% + 9px); left: 50%; translate: -50% 0;
+    visibility: hidden; pointer-events: none; white-space: nowrap;
+    padding: 5px 11px; border: 1px solid #ffce7459; border-radius: 9px;
+    color: var(--g-gold); background: #241e15; box-shadow: inset 0 1px #fff1, 0 4px 12px #0007;
+    font: 520 13px/1.3 var(--g-sans);
+  }
+  #mac-soon::after {
+    content: ""; position: absolute; top: 100%; left: 50%; translate: -50% -50%; rotate: 45deg;
+    width: 7px; height: 7px; background: inherit; border-right: inherit; border-bottom: inherit;
+  }
+  .download :global(button:is(:hover, :focus-visible, [data-hint="on"]):not([data-hint="off"])) + #mac-soon { visibility: visible; }
   .req, .community { color: var(--faint); font-size: 13.5px; margin-top: 16px; text-wrap: balance; }
   .req { display: flex; justify-content: center; align-items: center; line-height: 1.1; }
   .req span + span { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--edge-strong); }
@@ -132,7 +169,7 @@ const repo = "https://github.com/Gldywn/gatekeeper";
   #windows::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg, #b2d8ff18 1px, transparent 1px),linear-gradient(#b2d8ff18 1px, transparent 1px); background-size:32px 32px; mask-image:linear-gradient(90deg,black,transparent 36%,transparent 64%,#0007); transform:skewX(-18deg) scale(1.1); }
   .windows-copy { flex: 1; text-align: left; }
   #windows h3 { margin: 9px 0 0; font-size: clamp(20px, 2.15vw, 28px); font-weight: 560; letter-spacing: -.038em; }
-  #windows .soon { color: #b7dcff; background: #87c6ff12; border-color: #97caff3b; }
+  #windows .soon { color: #b7dcff; background: #87c6ff12; border: 1px solid #97caff3b; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 500; }
   .panes { width: 38px; aspect-ratio: 1; display: grid; grid-template-columns: repeat(2,1fr); gap: 2px; filter: drop-shadow(0 4px 14px #5cabff55); }
   .panes i { background: linear-gradient(140deg, #b8e3ff, #589bf1); box-shadow: inset 0 1px #ffffff90; }
   .panes i:nth-child(2), .panes i:nth-child(3) { opacity: .8; }
