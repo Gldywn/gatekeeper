@@ -122,6 +122,10 @@ import WorksWith from "./WorksWith.astro";
     }
   </script>
   <script>
+    import { observeMotion } from "./motion";
+    observeMotion();
+  </script>
+  <script>
     import { observeActions, observeSections } from "./analytics";
     observeActions();
     observeSections();

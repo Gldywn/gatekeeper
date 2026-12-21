@@ -10,7 +10,7 @@
       </ul>
     </div>
     <div class="shot g-frame">
-      <div class="replay">
+      <div class="replay" data-loop>
         <img src="/review/audit.webp" width="560" height="568" loading="lazy" alt="The Audit Trail groups past queries by day and agent session." />
         <div class="result">
           <img src="/review/result.webp" width="560" height="568" loading="lazy" alt="The first query returned 39 rows. Its Export menu offers CSV and JSON." />
@@ -37,7 +37,6 @@
     .replay::before { content: ""; position: absolute; inset: 25% 1.5% 65%; border-radius: 8px; background: #ffce7417; box-shadow: inset 0 0 0 1px #ffce7433; animation: press 9s linear infinite; }
     .result { animation: dlg 9s var(--ease-out) infinite, card 9s var(--ease-out) infinite; }
     .result img + img { animation: menu 9s var(--ease-out) infinite; }
-    .result, .result img + img, .replay::before { animation-play-state: var(--gk-play, running); }
   }
   @keyframes press { 0%, 9%, 15%, 100% { opacity: 0; scale: 1; } 11%, 13% { opacity: 1; scale: .98; } }
   @keyframes dlg { 0%, 14%, 76%, 100% { opacity: 0; } 17%, 72% { opacity: 1; } }
