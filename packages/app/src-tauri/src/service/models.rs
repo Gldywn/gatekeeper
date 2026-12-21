@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    installation::Status,
-    local::{self, Manifest},
+    installation::{Installation, Status},
+    local::{self, KEV, MEMORY_GB, enough_memory},
 };
 
 pub(super) struct Download {
@@ -15,10 +15,10 @@ impl Download {
         !self.worker.is_finished()
     }
 
-    fn start(root: PathBuf, item: Value, manifest: &'static Manifest) -> Self {
+    fn start(kev: Arc<Installation>, item: Value) -> Self {
         let task = Arc::new(local::Download::new());
         let download = task.clone();
-        let worker = std::thread::spawn(move || download.fetch(&root, manifest).map(drop));
+        let worker = std::thread::spawn(move || download.fetch(&kev.store, &KEV).map(drop));
         Self { item, task, worker }
     }
 
@@ -138,10 +138,14 @@ fn credential(
 impl Registry {
     fn check_file_revision(&self, model: &str, revision: Option<Uuid>) -> Result<(), ()> {
         let current = self.models().find(|s| s.model == model);
-        if !local::catalog().any(|m| m.id == model) || revision != current.map(|s| s.revision) {
+        if model != KEV.id || revision != current.map(|s| s.revision) {
             return Err(());
         }
         Ok(())
+    }
+
+    pub(super) fn uses(&self, model: &str) -> bool {
+        self.selection.as_ref().is_some_and(|s| s.model == model)
     }
 
     fn models(&self) -> impl Iterator<Item = &Selection> {
@@ -212,7 +216,7 @@ fn a_key_saved_by_an_older_release_supersedes_its_inactive_copy() {
 
 #[test]
 fn download_does_not_accept_an_arbitrary_source() {
-    let mut request = json!({"action":"downloadModel","model":local::FIXTURE.id});
+    let mut request = json!({"action":"downloadModel","model":KEV.id});
     assert!(Command::deserialize(&request).is_ok());
     request["source"] = json!("http://127.0.0.1");
     assert!(Command::deserialize(&request).is_err());
@@ -233,18 +237,15 @@ pub(super) fn check_offline_download(host: &mut Host) {
         Err(std::io::ErrorKind::Interrupted.into())
     });
     host.download = Some(Download {
-        item: json!({"id":local::FIXTURE.id,"state":"download","downloadBytes":local::FIXTURE.bytes()}),
+        item: json!({"id":KEV.id,"state":"download","downloadBytes":KEV.bytes()}),
         task: task.clone(),
         worker,
     });
     assert_eq!(host.status()["downloading"], true);
     let catalog = host.model_command(&json!({"action":"models"})).unwrap();
-    assert_eq!(catalog["available"][0]["id"], local::FIXTURE.id);
+    assert_eq!(catalog["available"][0]["id"], KEV.id);
     assert_eq!(catalog["available"][0]["received"], 31);
-    for (model, revision) in [
-        ("other", Value::Null),
-        (local::FIXTURE.id, json!(Uuid::new_v4())),
-    ] {
+    for (model, revision) in [("other", Value::Null), (KEV.id, json!(Uuid::new_v4()))] {
         assert!(
             host.model_command(
                 &json!({"action":"cancelDownload","model":model,"revision":revision})
@@ -254,13 +255,13 @@ pub(super) fn check_offline_download(host: &mut Host) {
         assert_eq!(*task.progress.lock().unwrap(), Some(31));
     }
     let stopped = host
-        .model_command(&json!({"action":"cancelDownload","model":local::FIXTURE.id}))
+        .model_command(&json!({"action":"cancelDownload","model":KEV.id}))
         .unwrap();
     assert_eq!(stopped["available"], json!([]));
     assert!(host.download.is_none());
     assert_eq!(host.status()["downloading"], false);
     assert!(task.progress.lock().unwrap().is_none());
-    assert!(!host.root.join(local::FIXTURE.id).exists());
+    assert!(!KEV.installed(&host.kev.store).unwrap());
 }
 
 #[test]
@@ -325,16 +326,12 @@ impl Host {
     }
 
     fn local_ready(&self, selected: &Selection) -> bool {
-        let Some(m) = local::catalog().find(|m| m.id == selected.model) else {
-            return false;
-        };
-        let install = &self.local[m.id];
-        m.supported()
-            && !m.fixture()
-            && install.intact()
-            && m.current(&self.root).is_ok_and(|s| {
+        selected.model == KEV.id
+            && KEV.supported()
+            && self.kev.intact()
+            && KEV.current(&self.kev.store).is_ok_and(|s| {
                 Some(s.generation.id) == selected.generation
-                    && !matches!(install.status(&s), Some(Status::Rejected))
+                    && !matches!(self.kev.status(&s), Some(Status::Rejected))
             })
     }
 
@@ -368,14 +365,12 @@ impl Host {
             if item["location"] != "local" || item["state"] != "available" {
                 continue;
             }
-            let Some(m) = local::catalog().find(|m| item["id"] == m.id) else {
+            if item["id"] != KEV.id || !KEV.supported() {
                 item["state"] = json!("unavailable");
                 continue;
-            };
-            item["downloadBytes"] = json!(m.bytes());
-            if let Some(job) = &self.download
-                && job.item["id"] == m.id
-            {
+            }
+            item["downloadBytes"] = json!(KEV.bytes());
+            if let Some(job) = &self.download {
                 if job.running() {
                     *item = job.status()?;
                     continue;
@@ -386,18 +381,13 @@ impl Host {
                     item["failed"] = json!(true);
                 }
             }
-            if !m.supported() {
-                item["state"] = json!("unavailable");
-                continue;
-            }
-            match m.current(&self.root) {
+            match KEV.current(&self.kev.store) {
                 Ok(snapshot) => {
-                    let installation = &self.local[m.id];
                     // Remove must not restart an expired retry and block itself.
                     let status = if inspect {
-                        installation.inspect(&self.root, m, snapshot)
+                        self.kev.inspect(snapshot)
                     } else {
-                        installation.status(&snapshot).unwrap_or(Status::Checking)
+                        self.kev.status(&snapshot).unwrap_or(Status::Checking)
                     };
                     match status {
                         Status::Ready => (),
@@ -414,14 +404,14 @@ impl Host {
                 }
                 Err(e)
                     if e.kind() == std::io::ErrorKind::NotFound
-                        && !self
-                            .root
-                            .join(m.id)
-                            .join("active")
-                            .try_exists()
-                            .map_err(|_| ())? =>
+                        && !KEV.installed(&self.kev.store).map_err(|_| ())? =>
                 {
-                    item["state"] = json!("download");
+                    if enough_memory() {
+                        item["state"] = json!("download");
+                    } else {
+                        item["state"] = json!("unavailable");
+                        item["memory"] = json!(MEMORY_GB);
+                    }
                 }
                 Err(_) => {
                     self.failure(crate::usage::Failure::ModelCheck);
@@ -489,7 +479,6 @@ impl Host {
                 revision,
             } => {
                 registry.check_file_revision(model, revision)?;
-                let manifest = local::catalog().find(|m| m.id == model).ok_or(())?;
                 let item = available
                     .iter()
                     .find(|m| m["id"] == *model && m["location"] == "local")
@@ -497,19 +486,17 @@ impl Host {
                 let state = &item["state"];
                 match command {
                     Command::DownloadModel { .. }
-                        if (!cfg!(test) || manifest.fixture())
-                            && state == "download"
-                            && self.download.is_none() =>
+                        if state == "download" && self.download.is_none() =>
                     {
-                        self.download =
-                            Some(Download::start(self.root.clone(), item.clone(), manifest));
+                        self.download = Some(Download::start(self.kev.clone(), item.clone()));
                     }
                     Command::RemoveModel { .. }
                         if state == "available"
                             || (state == "unavailable" && item["failed"] == true) =>
                     {
                         self.deactivate_local(model)?;
-                        manifest.remove(&self.root).map_err(|_| ())?;
+                        self.kev.stop_now();
+                        KEV.remove(&self.kev.store).map_err(|_| ())?;
                     }
                     _ => return Err(()),
                 }
@@ -539,11 +526,9 @@ impl Host {
                 let adapter = available.iter().find(|m| m["id"] == model).ok_or(())?;
                 let no_credential = adapter["credential"].is_null();
                 let generation = if no_credential {
-                    let m = local::catalog()
-                        .find(|m| m.id == model && !m.fixture())
-                        .ok_or(())?;
-                    let snapshot = m.current(&self.root).map_err(|_| ())?;
-                    if !matches!(self.local[m.id].status(&snapshot), Some(Status::Ready)) {
+                    let snapshot = KEV.current(&self.kev.store).map_err(|_| ())?;
+                    if model != KEV.id || !matches!(self.kev.status(&snapshot), Some(Status::Ready))
+                    {
                         return Err(());
                     }
                     Some(snapshot.generation.id)
@@ -564,11 +549,10 @@ impl Host {
                 }
                 let mut registry = registry.clone();
                 let local = activate && no_credential;
-                let id = selection.model.clone();
                 registry.save_model(selection, activate);
                 self.change_model(registry)?;
                 if local {
-                    self.local[id.as_str()].activate();
+                    self.kev.activate();
                 }
                 Ok(settings(catalog, self.profiles.registry()))
             }
@@ -578,6 +562,10 @@ impl Host {
     fn change_model(&mut self, registry: Registry) -> Result<(), ()> {
         let active = |registry: &Registry| registry.selection.as_ref().map(|s| s.revision);
         let changed = active(&registry) != active(self.profiles.registry());
+        // The memory goes back as soon as another model, or none, checks the reads.
+        if !registry.uses(KEV.id) {
+            self.kev.stop();
+        }
         self.profiles.save_registry(registry)?;
         if !changed {
             self.disarm_all();
@@ -602,7 +590,13 @@ impl Host {
 
     pub(super) fn model_for(&self) -> Option<&Selection> {
         let model = self.profiles.registry().selection.as_ref()?;
-        (!cfg!(test) && model.configured() && (!model.no_credential || self.local_ready(model)))
-            .then_some(model)
+        // Tests never reach a provider. The local fixture stays on this machine.
+        (model.configured()
+            && if model.no_credential {
+                self.local_ready(model)
+            } else {
+                !cfg!(test)
+            })
+        .then_some(model)
     }
 }

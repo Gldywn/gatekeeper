@@ -63,6 +63,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut busy,
+            self.kev.clone(),
         )
         .is_ok()
             || !busy
@@ -143,6 +144,7 @@ impl Host {
             return Err(());
         }
         self.pending = None;
+        self.kev.stop();
         self.reviews.reset();
         self.access.reset();
         self.service.take();

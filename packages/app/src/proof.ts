@@ -65,9 +65,9 @@ async function proveRead(mode: unknown) {
   const resultCell = "[data-result-grid] .tabulator-cell:not(.tabulator-row-header)";
   let lastSelector = "";
   let clickedRow = "";
-  const wait = async (selector: string) => {
+  const wait = async (selector: string, limit = 12000) => {
     lastSelector = selector;
-    const deadline = Date.now() + 12000;
+    const deadline = Date.now() + limit;
     while (Date.now() < deadline) {
       const node = document.querySelector<HTMLElement>(selector);
       if (node) return node;
@@ -212,13 +212,8 @@ async function proveRead(mode: unknown) {
       return await invoke("captureSample", "finish");
     }
     const model = mode === "model";
-    if (
-      mode === "installer" ||
-      mode === "life" ||
-      mode === "desktop" ||
-      mode === "accept" ||
-      model
-    ) {
+    const kev = mode === "kev" || mode === "kev-offline";
+    if (kev || mode === "life" || mode === "desktop" || mode === "accept" || model) {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -234,19 +229,43 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
-      if (mode === "installer") {
+      if (kev) {
         check = "settings";
+        const entry = '[data-open="kev-4b-139fdd94-1001bb4d-mlx-bf16-r1"]';
+        const step = (step: string) =>
+          window.__TAURI__.core.invoke("shell", { action: "captureKev", step });
+        // A digest of 9 GB and the first load take a while. The page shows each state itself.
+        const load = 10 * 60_000;
+        const select = async () => {
+          await click(".model .use:enabled");
+          await wait(".model .using");
+        };
         settings();
         await click(".tabs .models:enabled");
-        await click('[data-open="kev-4b-fixture-r1"]');
+        await click(entry);
+        if (mode === "kev-offline") {
+          await wait(".model .using", load);
+          await snap("Restored", ".model .using");
+          await step("scored");
+          await step("restored");
+          return await invoke("captureSample", "finish");
+        }
         await snap("02", ".model .download");
+        await step("untouched");
         await click(".model .download");
-        await snap("03", ".model .file-weight");
-        await wait(".model .use:disabled");
-        if (document.querySelector(".model .cutoffs, .model .using")) throw Error();
-        await click(".model .remove");
+        await snap("03", ".model .track, .model .remove");
+        await wait(".model .use:enabled", load);
+        await snap("04", ".model .file-weight");
+        await select();
+        await snap("Model", ".model .using");
+        await step("scored");
+        await click(".model .remove:enabled");
         await click(agree);
-        await snap("04", ".model .download");
+        await snap("Removed", ".model .download");
+        await step("removed");
+        await click(".model .download");
+        await wait(".model .use:enabled", load);
+        await select();
         return await invoke("captureSample", "finish");
       }
       if (mode === "accept" || model) {

@@ -19,6 +19,8 @@ export type Model = Omit<Adapter, "connect" | "defaults"> & {
   received?: number;
   failed?: boolean;
   checking?: boolean;
+  // The GB of memory this model needs, on a Mac that has less.
+  memory?: number;
 };
 export type Catalog = {
   available: Model[];
@@ -170,7 +172,7 @@ export function library(catalog: Catalog) {
       .map((model) => {
         const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
-          return `<div class="lined soon">${label}<small>Unavailable</small></div>`;
+          return `<div class="lined soon">${label}<small>${model.memory ? `Needs ${model.memory} GB of memory` : "Unavailable"}</small></div>`;
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? inUseLabel : ""}${chevronRight}</button>`;
       })
       .join("");
@@ -187,19 +189,21 @@ const percent = (value: number) => Number((value * 100).toFixed(10));
 type Edit = "key" | "cutoffs" | undefined;
 
 function fileSize(total: number, received?: number) {
-  const gb = total >= 1_000_000_000 || total < 1_000_000;
-  const size = gb ? `${total / 1_000_000_000} GB` : `${Math.round(total / 1_000_000)} MB`;
-  if (received === undefined) return size;
-  const progress = gb ? Math.floor(received / 10_000_000) / 100 : Math.round(received / 1_000_000);
-  return `${progress} of ${size}`;
+  const gb = total >= 1_000_000_000;
+  const amount = (bytes: number) =>
+    gb ? (bytes / 1_000_000_000).toFixed(2) : String(Math.round(bytes / 1_000_000));
+  const size = `${amount(total)} ${gb ? "GB" : "MB"}`;
+  return received === undefined ? size : `${amount(received)} of ${size}`;
 }
 function fileControl(model: Model) {
   const progress = model.received;
   const size = fileSize(model.downloadBytes!, progress);
-  const text =
-    model.state === "available" && !model.failed
-      ? `Ready<span class="file-weight">${size}</span>`
-      : size;
+  const status = model.checking
+    ? "Checking…"
+    : model.state === "available" && !model.failed
+      ? "Ready"
+      : "";
+  const text = status ? `${status}<span class="file-weight">${size}</span>` : size;
   const button =
     model.state !== "download"
       ? '<button class="link destructive remove">Remove file</button>'

@@ -1,6 +1,8 @@
 use super::*;
-use std::io::BufRead;
-use std::os::unix::fs::symlink;
+use std::{
+    io::{BufRead, Write},
+    os::unix::fs::symlink,
+};
 
 fn temp() -> PathBuf {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
@@ -8,144 +10,144 @@ fn temp() -> PathBuf {
     path
 }
 
+fn count(dir: &Path) -> usize {
+    fs::read_dir(dir).unwrap().count()
+}
+
 #[test]
-fn signed_archive_and_both_repositories_commit_together() {
+fn models_and_signed_helper_commit_together() {
     let root = temp();
-    let m = &*FIXTURE;
-    let dirs = m.dirs(&root);
-    let old = Download::new().fetch(&root, m).unwrap();
-    let model = m.path(&root, &old);
-    let runtime = dirs[1].join(old.generation.id.to_string());
-    let helper = m.helper.as_ref().unwrap();
-    assert_eq!(m.bytes(), helper.archive.1 + 6);
-    assert_eq!(m.current(&root).unwrap(), old);
-    assert!(helper.validate(&runtime, false).is_err());
-    // An ad hoc test host has no team. Exercise the full Developer ID rule too.
-    unsafe extern "C" {
-        fn check_helper(path: *const c_char, id: *const c_char, team: *const c_char) -> i32;
+    let store = Store::new(&root);
+    let dirs = KEV.dirs(&store);
+    for failure in ["archive", "code", "model", "size", "helper"] {
+        let mut bad = KEV.clone();
+        let runtime = bad.runtime.as_mut().unwrap();
+        match failure {
+            "archive" => runtime.sha256 = "0".repeat(64),
+            "code" => runtime.cdhash = "0".repeat(40),
+            "model" => bad.files[0].sha256 = "0".repeat(64),
+            "size" => bad.files[0].size += 1,
+            _ => bad.runtime = None,
+        }
+        assert!(
+            Download::new().fetch(&store, &bad).is_err(),
+            "accepted a wrong {failure}"
+        );
+        assert!(!KEV.installed(&store).unwrap());
+        if failure == "helper" {
+            assert!(!bad.supported());
+        } else {
+            assert_eq!((count(&dirs[0]), count(&dirs[1])), (0, 0));
+        }
     }
-    let path = CString::new(runtime.join(helper.bundle).as_os_str().as_encoded_bytes()).unwrap();
-    let id = CString::new(helper.identity).unwrap();
-    const ERR_SEC_CS_REQ_FAILED: i32 = -67050;
+    assert!(Download::default().fetch(&store, &KEV).is_err());
+    let first = Download::new().fetch(&store, &KEV).unwrap();
+    let id = first.generation.id;
+    assert_eq!(KEV.current(&store).unwrap(), first);
     assert_eq!(
-        unsafe { check_helper(path.as_ptr(), id.as_ptr(), c"ABCDE12345".as_ptr()) },
-        ERR_SEC_CS_REQ_FAILED
+        KEV.bytes(),
+        KEV.runtime.as_ref().unwrap().size + KEV.files.len() as u64 * 3
     );
+    // Only a removal makes room for another download.
+    assert!(Download::new().fetch(&store, &KEV).is_err());
+    assert_eq!(KEV.current(&store).unwrap(), first);
+
     // Simulate process loss after the first rename, then restart without fetching.
     let orphan = dirs[0].join(Uuid::new_v4().to_string());
     make_dir(&orphan).unwrap();
     make_dir(&dirs[1].join("partial")).unwrap();
-    fs::write(dirs[0].join("active.new"), b"broken").unwrap();
+    fs::write(dirs[1].join("active.new"), b"broken").unwrap();
     assert!(
-        m.collect(&root, |_| Err(io::ErrorKind::StorageFull.into()))
+        KEV.collect(&store, |_| Err(io::ErrorKind::StorageFull.into()))
             .is_err()
     );
-    assert!(orphan.exists() && model.exists() && runtime.exists());
-    m.cleanup(&root).unwrap();
-    assert!(!orphan.exists() && !dirs[1].join("partial").exists());
-    assert_eq!(m.current(&root).unwrap(), old);
-    for failure in ["hash", "identity", "layout", "extra", "body"] {
-        let mut bad = m.clone();
-        let h = bad.helper.as_mut().unwrap();
-        match failure {
-            "hash" => h.archive.2 = "wrong",
-            "identity" => h.identity = "dev.trygatekeeper.other",
-            "layout" => h.files[0].0 = "../escape",
-            "extra" => {
-                h.files.pop();
-            }
-            _ => h.files[0].2 = "wrong",
-        }
-        assert!(Download::new().fetch(&root, &bad).is_err());
-        assert_eq!(m.current(&root).unwrap(), old);
-        assert_eq!(fs::read_dir(&dirs[0]).unwrap().count(), 2);
-        assert_eq!(fs::read_dir(&dirs[1]).unwrap().count(), 1);
-    }
-    assert!(Download::default().fetch(&root, m).is_err());
-    assert_eq!(m.current(&root).unwrap(), old);
-    let next = Download::new().fetch(&root, m).unwrap();
-    assert_ne!(next, old);
-    assert!(!model.exists() && !runtime.exists());
-    assert_eq!(m.current(&root).unwrap(), next);
-    let mut invalid = next.generation;
-    invalid.helper = Some(0);
-    fs::write(
-        dirs[0].join("active"),
-        serde_json::to_vec(&invalid).unwrap(),
-    )
-    .unwrap();
-    assert!(m.current(&root).is_err());
-    m.remove(&root).unwrap();
+    assert!(orphan.exists() && KEV.folders(&store, id).iter().all(|d| d.exists()));
+    KEV.cleanup(&store).unwrap();
+    assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2));
+    assert_eq!(KEV.current(&store).unwrap(), first);
+
+    let mut moved = first.generation;
+    moved.helper = 0;
+    fs::write(dirs[1].join("active"), serde_json::to_vec(&moved).unwrap()).unwrap();
+    assert!(KEV.current(&store).is_err());
+    KEV.remove(&store).unwrap();
     fs::remove_dir(root).unwrap();
 }
 
 #[test]
-fn initialization_failure_retains_the_first_download_and_refuses_replacement() {
-    use crate::installation::{Installation, Status};
-    use std::{
-        sync::Arc,
-        thread,
-        time::{Duration, Instant},
-    };
-
+fn the_helper_must_be_the_pinned_code_and_nothing_else() {
+    unsafe extern "C" {
+        fn check_helper(path: *const c_char, id: *const c_char, team: *const c_char) -> i32;
+    }
+    const ERR_SEC_CS_REQ_FAILED: i32 = -67050;
     let root = temp();
-    let failure = root.join("fail-init");
-    fs::write(&failure, []).unwrap();
-    let m = &*FIXTURE;
-    let first = Download::new().fetch(&root, m).unwrap();
-    let installation = Arc::new(Installation::default());
-    let inspect = || {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let status = installation.inspect(&root, m, first.clone());
-            if !matches!(status, Status::Checking) {
-                return status;
-            }
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
-    assert!(matches!(inspect(), Status::Retry(_)));
-    assert!(Download::new().fetch(&root, m).is_err());
-    assert_eq!(m.current(&root).unwrap(), first);
-    let dirs = m.dirs(&root);
-    assert_eq!(fs::read_dir(&dirs[0]).unwrap().count(), 2);
-    assert_eq!(fs::read_dir(&dirs[1]).unwrap().count(), 1);
-    fs::remove_file(failure).unwrap();
-    installation.set(first.clone(), Status::Retry(Instant::now()));
-    assert!(matches!(inspect(), Status::Ready));
-    assert_eq!(m.current(&root).unwrap(), first);
-    m.remove(&root).unwrap();
+    let store = Store::new(&root);
+    let id = Download::new().fetch(&store, &KEV).unwrap().generation.id;
+    let bundle = KEV.bundle(&store, id);
+    KEV.verify_helper(&store, id).unwrap();
+    // An ad hoc test host has no team. Exercise the full Developer ID rule too.
+    let path = c_path(&bundle).unwrap();
+    assert_eq!(
+        unsafe {
+            check_helper(
+                path.as_ptr(),
+                c"dev.trygatekeeper.fixture".as_ptr(),
+                c"ABCDE12345".as_ptr(),
+            )
+        },
+        ERR_SEC_CS_REQ_FAILED
+    );
+    for hash in ["", "\" or true", &"0".repeat(40)] {
+        let mut other = KEV.clone();
+        other.runtime.as_mut().unwrap().cdhash = hash.to_string();
+        assert!(other.verify_helper(&store, id).is_err());
+    }
+    assert!(KEV.verify_process(std::process::id() as i32).is_err());
+
+    let extra = bundle.join("Contents/Resources");
+    fs::create_dir(&extra).unwrap();
+    fs::write(extra.join("added.py"), b"x").unwrap();
+    assert!(KEV.verify_helper(&store, id).is_err());
+    fs::remove_dir_all(extra).unwrap();
+    KEV.verify_helper(&store, id).unwrap();
+    let plist = bundle.join("Contents/Info.plist");
+    let mut text = fs::read(&plist).unwrap();
+    text.push(b'\n');
+    fs::write(&plist, text).unwrap();
+    assert!(KEV.verify_helper(&store, id).is_err());
+    let beside = bundle.with_file_name("Other.app");
+    fs::create_dir(&beside).unwrap();
+    assert!(KEV.current(&store).is_err());
+    KEV.remove(&store).unwrap();
     fs::remove_dir(root).unwrap();
 }
 
 #[test]
 fn exact_inventory_and_hashes_are_required_again_on_load() {
     let root = temp();
-    let m = &*FIXTURE;
-    let snapshot = Download::new().fetch(&root, m).unwrap();
-    let dir = m.path(&root, &snapshot);
-    let helper = m.dirs(&root)[1].join(snapshot.generation.id.to_string());
-    for path in [&dir, &helper] {
-        let extra = path.join(".hidden");
-        fs::write(&extra, b"x").unwrap();
-        assert!(m.current(&root).is_err());
-        fs::remove_file(extra).unwrap();
-    }
-    let file = dir.join("adapter/head");
+    let store = Store::new(&root);
+    let snapshot = Download::new().fetch(&store, &KEV).unwrap();
+    let [dir, _] = KEV.folders(&store, snapshot.generation.id);
+    let extra = dir.join(".hidden");
+    fs::write(&extra, b"x").unwrap();
+    assert!(KEV.current(&store).is_err());
+    fs::remove_file(extra).unwrap();
+    let file = dir.join(&KEV.files[1].path);
     fs::write(&file, b"xyz").unwrap();
-    assert!(m.verify(&root, &m.current(&root).unwrap(), None).is_err());
+    let changed = KEV.current(&store).unwrap();
+    assert_ne!(changed, snapshot);
+    assert!(KEV.verify_models(&store, &changed, None).is_err());
     fs::remove_file(&file).unwrap();
-    let other = dir.join("base/config.json");
-    let pin = m.repositories[0].files[0];
-    verify(&other, pin, None).unwrap();
-    assert!(verify(&other, pin, Some(&Download::default())).is_err());
+    let pin = &KEV.files[0];
+    let other = dir.join(&pin.path);
+    verify(&other, &pin.sha256, None).unwrap();
+    assert!(verify(&other, &pin.sha256, Some(&Download::default())).is_err());
     symlink(&other, &file).unwrap();
-    assert!(m.current(&root).is_err());
+    assert!(KEV.current(&store).is_err());
     fs::remove_file(&file).unwrap();
     fs::hard_link(&other, &file).unwrap();
-    assert!(m.current(&root).is_err());
-    m.remove(&root).unwrap();
+    assert!(KEV.current(&store).is_err());
+    KEV.remove(&store).unwrap();
     fs::remove_dir(root).unwrap();
 }
 
@@ -157,10 +159,19 @@ fn space_sizes_and_cancellation_cross_four_gib() {
         io::ErrorKind::StorageFull
     );
     let size = (1_u64 << 32) + 31;
-    let file = root.join("weights");
-    create(&file, false).unwrap().set_len(size).unwrap();
-    let pin = ("weights", size, "bad");
-    inspect(&root, &[pin], &mut vec![]).unwrap();
+    let store = Store::new(&root);
+    let id = Download::new().fetch(&store, &KEV).unwrap().generation.id;
+    let mut large = KEV.clone();
+    large.files[0].size = size;
+    let file = KEV.folders(&store, id)[0].join(&large.files[0].path);
+    File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(size)
+        .unwrap();
+    assert!(KEV.current(&store).is_err());
+    large.current(&store).unwrap();
     let download = Download::new();
     let progress = Progress {
         download: &download,
@@ -169,7 +180,7 @@ fn space_sizes_and_cancellation_cross_four_gib() {
     assert!(received(std::ptr::from_ref(&progress).cast(), 31));
     assert_eq!(*download.progress.lock().unwrap(), Some(size));
     *download.progress.lock().unwrap() = None;
-    assert!(verify(&file, pin, Some(&download)).is_err());
+    assert!(verify(&file, &large.files[0].sha256, Some(&download)).is_err());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -209,20 +220,20 @@ fn accepts_only_a_complete_verified_download() {
     };
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir(&root).unwrap();
-    let files = &[(
-        "bundle/file",
-        3,
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-    )];
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let source = format!("http://{}", listener.local_addr().unwrap());
+    let pin = Pin {
+        path: "bundle-file".into(),
+        url: format!("http://{}/bundle-file", listener.local_addr().unwrap()),
+        size: 3,
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+    };
     let fetch = |download: &Download| {
         Progress {
             download,
             offset: 0,
         }
-        .transfer(&source, &root.join("file"), files[0], false, false)
-        .and_then(|_| verify(&root.join("file"), files[0], Some(download)))
+        .transfer(&pin, &root.join("file"), false)
+        .and_then(|_| verify(&root.join("file"), &pin.sha256, Some(download)))
     };
     // Both destinations stay on loopback even if the delegate regresses.
     for scheme in ["http", "https"] {
@@ -298,4 +309,13 @@ fn accepts_only_a_complete_verified_download() {
         });
     }
     fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn a_mac_with_too_little_memory_is_not_offered_the_download() {
+    assert!(!fits(16 << 30));
+    assert!(fits(24 << 30));
+    assert!(sysctl::<u64>(c"hw.memsize").unwrap() > 1 << 30);
+    assert!(sysctl::<u64>(c"hw.missing").is_none());
+    assert!(sysctl::<i32>(c"hw.memsize").is_none());
 }

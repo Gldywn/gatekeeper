@@ -77,7 +77,8 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 `history` for its decided reads, `running=1` for a read already running, `delay` for how long an
 approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
-`agents`, `connect`, `about`). `preview/frame.html?w=440&h=760` renders it at a fixed size.
+`agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
+`checking`, `ready`, `failed`, `memory`). `preview/frame.html?w=440&h=760` renders it at a fixed size.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
 what the native host draws: the window frame, the connection editor's native fields, menus
@@ -173,11 +174,9 @@ opts in through the connection settings, checks the result over the relay and
 verifies that a second request waits for review. Resetting thresholds must
 disarm Auto mode. Use width 1000 for this pass.
 
-Only the separate test service registers local models. For an installer check,
-use a fresh private test root with width 440 and `GATEKEEPER_TEST_MODEL=installer`.
-Keep the proof window focused. The test opens Decision model, installs two tiny
-embedded files and an ad hoc signed helper archive, then removes them. It never
-runs the helper. The fixture has no adapter, cutoffs or activation.
+The Mac app tests install Kev from a tiny fixture: two small files and an ad hoc signed
+stand-in for the helper that answers with fixed scores. For the real helper and weights, see
+[Kev helper](#kev-helper).
 
 ### Decision model calibration
 
@@ -210,10 +209,10 @@ tested on a disposable database, never inferred from model scores.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 
-Use `evals/app-models.ts` instead for Gemini Decision. It and the local model
-share 120 development inputs with one shorter list to fit the smaller
-context. Each model has its own 100-case holdout. The first evaluation
-used the Jev rule for both and flagged every harmless read.
+Use `evals/app-models.ts` instead for Gemini Decision. It shares 120
+development inputs with the local model, one with a shorter list to fit the
+smaller context. Each model has its own 100-case holdout. The first Gemini
+evaluation used the Jev rule and flagged every harmless read.
 The new Gemini Decision holdout uses different domains and queries.
 Reports under `.scratch/decisions/` are created exclusively to prevent
 accidental repeats. Never tune from a holdout.
@@ -243,7 +242,7 @@ lockfile, the exact wheels and the licence texts some wheels omit. Each has a UR
 SHA-256 digest. The full archive of the same CPython build supplies the licence texts that its
 metadata lists for each module. The build fails when a shipped module links a non-system
 library and lists no licence text. Review link and notice changes when updating that pin.
-`packages/app/kev/models.json` pins the model files the app downloads later. The helper never
+`packages/app/kev/models.json` pins the model files the app downloads. The helper never
 contains model weights.
 
 ```bash
@@ -275,7 +274,7 @@ The build refuses wheels that differ from what the pinned lock gives as of
 `sign.sh` signs the helper as [RELEASING.md](RELEASING.md#kev-helper) describes. `kev:archive`
 then rewrites `inventory.json` for the signed bundle, with its team, code directory hash and
 the ZIP's size and digest, and writes `GatekeeperKev.zip` in inventory order without directory
-entries, the layout the app's installer expects. `kev:check --signed` installs from that ZIP,
+entries. `pin.json` holds the four values the app checks. `kev:check --signed` installs from that ZIP,
 verifies the extracted bundle against its identifier and team, and starts it from a test host
 (`kev/host.m`) that it compiles and signs as the app with the model group. The host passes one
 end of a socket pair on descriptor 3, the way the app will. The check expects the helper to
@@ -285,6 +284,26 @@ macOS to refuse the helper from Node and from a host signed with another identif
 `GATEKEEPER_SIGNING_IDENTITY` and a Developer ID helper, so it runs on the owner's Mac. It
 leaves the helper's container in `~/Library/Containers` and the group container in
 `~/Library/Group Containers`, both tied to the release signature.
+
+These checks replace the scorer, `kev/helper.py`, with `kev/check.py` in their own copy, because
+the scorer needs the weights. To run the real one, in the app or outside it:
+
+```bash
+pnpm --filter @gatekeeper/app run kev:prepare --models   # 9.5 GB from the Hub
+pnpm --filter @gatekeeper/app run kev:build --proof
+bash packages/app/scripts/sign.sh .scratch/kev-build/out-proof/GatekeeperKev.app
+pnpm --filter @gatekeeper/app run kev:archive --proof
+pnpm --filter @gatekeeper/app run kev:check --proof --model   # the scorer alone (GPU)
+pnpm --filter @gatekeeper/app run kev:proof                   # the proof app (GPU, window)
+```
+
+`kev:check --model` needs an ad hoc helper and leaves Metal's shader cache, about 11 MB, in the
+per-user cache folder. `kev:proof` builds the proof app and installs Kev from the files above into
+a new folder under `.orch/state`. It scores through the app's own channel, removes Kev, installs it
+again and restarts with nothing left to install from. Keep its window focused. With
+`GATEKEEPER_SIGNING_IDENTITY`, for the helper and for this command, it proves the sandboxed pair
+and keeps the models in the proof app's group container. `--hub` leaves the small model files out,
+so the app downloads them itself. The proof app's cutoffs are all zero, which flags every read.
 
 The helper ships every notice in `Contents/Resources/licenses`, indexed by `index.json`, and the
 build fails when one is missing:

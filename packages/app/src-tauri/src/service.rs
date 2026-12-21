@@ -4,11 +4,13 @@ mod editor;
 mod lifecycle;
 mod models;
 mod permissions;
-mod process;
+pub(crate) mod process;
 mod review;
 mod statistics;
 
+use crate::installation::{IDLE, Installation};
 use crate::launch::{Launch, Owner, private};
+use crate::local::KEV;
 use crate::{
     executor::Probes,
     profiles::{Profiles, Response},
@@ -116,7 +118,9 @@ pub struct Host {
     access: access::Access,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
-    local: BTreeMap<&'static str, Arc<crate::installation::Installation>>,
+    kev: Arc<Installation>,
+    // The latest agent activity that Auto mode covers, already answered with a load.
+    covered: u64,
     download: Option<models::Download>,
 }
 
@@ -207,12 +211,8 @@ impl Host {
         private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
         let reopen = HostListener::bind(sockets.join("show.sock"))?;
         // The launch lock excludes concurrent downloads in this data folder.
-        let local = crate::local::catalog()
-            .map(|m| {
-                let _ = m.cleanup(&root);
-                (m.id, Arc::default())
-            })
-            .collect();
+        let kev = Arc::new(Installation::new(&root));
+        let _ = KEV.cleanup(&kev.store);
         let mut host = Self {
             usage: statistics::Statistics::open(&root),
             probes: Arc::default(),
@@ -236,7 +236,8 @@ impl Host {
             access: access::Access::default(),
             reviews: Default::default(),
             armed: Default::default(),
-            local,
+            kev,
+            covered: 0,
             download: None,
         };
         #[cfg(any(test, feature = "proof"))]
@@ -277,6 +278,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut self.busy,
+            self.kev.clone(),
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
@@ -390,16 +392,14 @@ impl Host {
                     continue;
                 }
                 next = Instant::now() + Duration::from_millis(500);
+                state.kev.expire(IDLE);
                 state.collect_usage();
                 let ready: Vec<_> = state
                     .access
                     .ready()
                     .filter_map(|id| state.armed.get(&id).map(|mode| mode.token))
                     .collect();
-                let attention = state
-                    .service()
-                    .and_then(|p| p.call(json!({"command":"attention","ready":ready})))
-                    .unwrap_or_default();
+                let attention = state.attention(ready);
                 let count = attention["count"].as_u64().unwrap_or_default();
                 let alert = attention["alert"] == true;
                 drop(state);
@@ -409,6 +409,22 @@ impl Host {
                 }
             }
         });
+    }
+
+    fn attention(&mut self, ready: Vec<Uuid>) -> Value {
+        let reply = self
+            .service()
+            .and_then(|p| p.call(json!({"command":"attention","ready":ready})))
+            .unwrap_or_default();
+        // An agent that starts to work will soon read. Loading takes longer than that.
+        let active = reply["active"].as_u64().unwrap_or_default();
+        if active > self.covered {
+            self.covered = active;
+            if self.profiles.registry().uses(KEV.id) {
+                self.kev.warm();
+            }
+        }
+        reply
     }
 
     fn tick(&mut self) -> Result<(), ()> {
@@ -443,6 +459,7 @@ impl Host {
         self.listener.take();
         self.reopen.take();
         self.probes.close();
+        self.kev.stop_now();
         self.service.take();
         self.access.shutdown();
         // The worker can report lost files after the last supervision tick.
@@ -581,6 +598,16 @@ impl Host {
         let mut bytes = registry.public.ok_or(())?.to_vec();
         bytes.extend_from_slice(access.secret.as_bytes());
         stream.write_all(&bytes).map_err(|_| ())
+    }
+
+    // Whether Kev is installed, whether a transfer runs, and its process.
+    #[cfg(feature = "proof")]
+    pub fn kev(&self) -> (bool, bool, Option<i32>) {
+        (
+            KEV.installed(&self.kev.store).unwrap_or(true),
+            self.download.is_some(),
+            self.kev.pid(),
+        )
     }
 
     #[cfg(feature = "proof")]

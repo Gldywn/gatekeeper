@@ -137,22 +137,26 @@ including limited retention for abuse monitoring. The paid data terms also
 apply to unpaid use in the EEA, Switzerland and the UK. Clients offered to
 users in those regions require paid services.
 
-The app does not register local models. Only an explicit download can
-contact a model repository. The native catalog pins each repository revision,
-file name, size and SHA-256 digest. Hugging Face redirects must use HTTPS on
-`huggingface.co` or a subdomain of `hf.co`. A separate helper ZIP can only come
-from this project's GitHub releases and redirect to `release-assets.githubusercontent.com`
-over HTTPS. The installer verifies the archive before unpacking. Only the
-listed regular files are written. It verifies all files and the bundle signature
-before publishing a generation and again before loading. A helper must have
-the pinned identifier and a Developer ID signature from the app's team.
-Only the embedded test fixture accepts ad hoc signing. It is never executed.
+Kev-4B is the app's one local model. A build that pins no published helper cannot download or
+run it. Without calibrated cutoffs nobody can select it, and it judges no read. Only an
+explicit download can contact a model repository. The app pins the URL, size and SHA-256
+digest of each model file. Hugging Face redirects must use HTTPS on `huggingface.co` or a
+subdomain of `hf.co`. The helper ZIP can only come from this project's GitHub releases and
+redirect to `release-assets.githubusercontent.com` over HTTPS. The app unpacks it only if its
+digest matches. Before publishing an installation and before every start, the app checks the
+helper's whole bundle against a pinned code hash, its identifier and a Developer ID signature
+from the app's team. Debug builds accept an ad hoc helper with the pinned hash. Release builds
+do not contain that code, the local test sources or the test cutoffs, and `check-bundle.mjs`
+fails if they appear.
 
-The Kev helper, which the app does not start yet, is signed to run in the App Sandbox with no
+The Kev helper is signed to run in the App Sandbox with no
 network entitlement. It shares one application group with the app, prefixed with the signing
-team. The group holds model files, but the helper can write there, so the app must treat
-everything in it as untrusted: check each file's digest before loading, follow no link and
-reject unexpected entries. macOS starts the helper's executables only from code signed as the
+team. The group holds the model files, but the helper can write there, so the app treats
+everything in it as untrusted. It digests every file before the first load of each launch and
+again whenever a file's identity or change time differs, follows no link and
+rejects unexpected entries. The record of what is installed and the helper itself stay in the
+app's own folder. The app checks the running process against the pinned hash before sending it
+anything. macOS starts the helper's executables only from code signed as the
 app its bundle identifier names (`dev.trygatekeeper.desktop` for the released helper) with a
 Developer ID of the same team, so no other program can run a copied launcher with
 other Python code under this signature. A child of the app itself, such as a Before connecting
@@ -164,7 +168,15 @@ refuses to start it from another parent. The App Sandbox still lets a process as
 to open a URL in another app, which the check does not cover.
 
 One atomic record names both directories. Missing or invalid files never
-trigger a transfer. Activation requires a separate choice after initialization.
+trigger a transfer. Activation requires a separate choice after initialization, and
+changed files need that choice again.
+
+Scoring needs no network request. The service sends the five questions and the masked SQL
+through the app, which owns the helper process. The app counts the tokens first. A read longer
+than 2,048 tokens with its question goes to a person, because a longer one could outlast its
+review. The input is never truncated. A lost, slow or invalid answer also leaves the read to a
+person. The process ends after five idle minutes, under critical memory pressure, and when the
+model is deselected or removed.
 
 Updates come only through this repository's GitHub Releases. A Developer ID build reads
 `latest.json` from the latest release at launch, once a day and on Check for Updates….

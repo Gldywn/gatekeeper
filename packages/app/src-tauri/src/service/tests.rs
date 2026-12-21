@@ -123,14 +123,17 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: &[&s
     }
     let output = relay.wait_with_output().unwrap();
     if !grant.is_empty() {
-        let generation = host.grants().unwrap()[0]["generation"].clone();
-        assert_eq!(
-            host.service()
-                .unwrap()
-                .call(json!({"command":"decide","generation":generation,"decision":"allow"}))
-                .unwrap(),
-            json!({})
-        );
+        let current = host.grants().unwrap()[0].clone();
+        if current["allowed"] != 1 {
+            let generation = &current["generation"];
+            assert_eq!(
+                host.service()
+                    .unwrap()
+                    .call(json!({"command":"decide","generation":generation,"decision":"allow"}))
+                    .unwrap(),
+                json!({})
+            );
+        }
         assert_eq!(host.grants().unwrap()[0]["allowed"], 1);
     } else if accept {
         let frame: Value = serde_json::from_slice(&output.stdout).expect("initialize reply");
@@ -140,75 +143,534 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: &[&s
     }
 }
 
-#[cfg(debug_assertions)]
-#[test]
-#[ignore = "uses the bundled service and Unix sockets"]
-fn fixture_installs_only_on_request_and_cannot_authorize_reads() {
-    use crate::local::FIXTURE;
+fn private_root() -> PathBuf {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-    let root = path.canonicalize().unwrap();
-    let list = json!({"action":"models"});
-    let id = FIXTURE.id;
-    let mut host = start(&root);
-    assert!(
-        host.model_command(&json!({"action":"downloadModel","model":id}))
-            .is_err()
-    );
-    drop(host);
-    let mut host = start_with_service(&root, "test-service");
-    let catalog = host.model_command(&list).unwrap();
-    let index = catalog["available"]
+    path.canonicalize().unwrap()
+}
+
+fn kev_entry(catalog: &Value) -> Value {
+    catalog["available"]
         .as_array()
         .unwrap()
         .iter()
-        .position(|m| m["id"] == id)
-        .unwrap();
-    assert_eq!(catalog["available"][index]["state"], "download");
+        .find(|m| m["id"] == KEV.id)
+        .unwrap()
+        .clone()
+}
+
+fn install_kev(host: &mut Host) -> Value {
+    let list = json!({"action":"models"});
     assert_eq!(
-        catalog["available"][index]["downloadBytes"],
-        FIXTURE.bytes()
+        kev_entry(&host.model_command(&list).unwrap())["state"],
+        "download"
     );
-    assert!(!root.join(id).exists() && host.download.is_none());
-    host.model_command(&json!({"action":"downloadModel","model":id}))
+    host.model_command(&json!({"action":"downloadModel","model":KEV.id}))
         .unwrap();
+    wait_for_kev(host)
+}
+
+fn wait_for_kev(host: &mut Host) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let catalog = host.model_command(&json!({"action":"models"})).unwrap();
+        if kev_entry(&catalog)["state"] == "available" {
+            return catalog;
+        }
+        assert!(Instant::now() < deadline, "{catalog}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn kev_installs_only_on_request_and_judges_nothing_without_cutoffs() {
+    let root = private_root();
+    let list = json!({"action":"models"});
+    // The service people get. Its Kev has no cutoffs until calibration sets them.
+    let mut host = start(&root);
+    let entry = kev_entry(&host.model_command(&list).unwrap());
+    assert_eq!(entry["state"], "download");
+    assert_eq!(entry["downloadBytes"], KEV.bytes());
+    assert!(entry["defaults"].is_null());
+    assert!(!KEV.installed(&host.kev.store).unwrap() && host.download.is_none());
+    install_kev(&mut host);
     for restart in [false, true] {
         if restart {
-            drop(host);
-            host = start_with_service(&root, "test-service");
+            shutdown(host);
+            host = start(&root);
             assert!(host.download.is_none());
         }
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while host.model_command(&list).unwrap()["available"][index]["state"] != "available" {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(20));
+        let catalog = wait_for_kev(&mut host);
+        assert!(host.download.is_none());
+        let all: BTreeMap<_, _> = [
+            "personal_disclosure",
+            "organization_disclosure",
+            "action_danger",
+            "secret_disclosure",
+            "insufficient_context",
+        ]
+        .into_iter()
+        .map(|id| (id, 1.0))
+        .collect();
+        for thresholds in [Value::Null, json!(all)] {
+            assert!(
+                host.model_command(&json!({"action":"saveModel","activate":true,"model":KEV.id,
+                    "policy":catalog["policy"],"thresholds":thresholds}))
+                    .is_err()
+            );
         }
-        assert!(
-            host.model_command(
-                &json!({"action":"saveModel","activate":true,"model":id,"policy":catalog["policy"]})
-            )
-            .is_err()
-        );
         assert!(host.profiles.registry().selection.is_none() && host.armed.is_empty());
     }
-    let snapshot = FIXTURE.current(&root).unwrap();
-    let head = FIXTURE.path(&root, &snapshot).join("adapter/head");
-    fs::remove_file(&head).unwrap();
-    assert_eq!(
-        host.model_command(&list).unwrap()["available"][index]["state"],
-        "unavailable"
-    );
+    let snapshot = KEV.current(&host.kev.store).unwrap();
+    let [models, _] = KEV.folders(&host.kev.store, snapshot.generation.id);
+    fs::remove_file(models.join("head.pt")).unwrap();
+    let damaged = kev_entry(&host.model_command(&list).unwrap());
+    assert_eq!(damaged["state"], "unavailable");
+    assert_eq!(damaged["failed"], true);
     assert!(host.download.is_none());
-    fs::write(head, b"abc").unwrap();
+    fs::write(models.join("head.pt"), b"abc").unwrap();
     // An expired retry must not start another check just as removal is confirmed.
-    host.local[id].set(
-        FIXTURE.current(&root).unwrap(),
+    host.kev.set(
+        KEV.current(&host.kev.store).unwrap(),
         crate::installation::Status::Retry(Instant::now()),
     );
-    host.model_command(&json!({"action":"removeModel","model":id}))
+    let pid = host.kev.pid().unwrap();
+    let removed = host
+        .model_command(&json!({"action":"removeModel","model":KEV.id}))
         .unwrap();
-    assert!(!root.join(id).exists() && !root.join(format!("{id}.helper")).exists());
-    drop(host);
+    assert_eq!(kev_entry(&removed)["state"], "download");
+    assert!(host.kev.pid().is_none() && unsafe { libc::kill(pid, 0) } == -1);
+    assert!(!models.parent().unwrap().exists());
+    install_kev(&mut host);
+    let pid = host.kev.pid().unwrap();
+    shutdown(host);
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_busy_model_never_delays_the_service() {
+    let root = private_root();
+    let mut host = start_with_service(&root, "test-service");
+    install_kev(&mut host);
+    let kev = host.kev.clone();
+    let busy = std::thread::spawn(move || {
+        let line = b"{\"id\":1,\"score\":true,\"state\":{\"sql\":\"SELECT fixture_hang\"}}\n";
+        kev.serve(&line[..], std::io::sink()).unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!busy.is_finished());
+    let started = Instant::now();
+    host.tick().unwrap();
+    assert!(
+        host.service()
+            .unwrap()
+            .call(json!({"command":"heartbeat"}))
+            .is_ok()
+    );
+    host.model_command(&json!({"action":"models"})).unwrap();
+    host.kev.expire(Duration::ZERO);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!busy.is_finished());
+    shutdown(host);
+    busy.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+// One agent reads under Auto mode with Kev selected, installed and out of memory. The
+// cutoffs let every canned score pass, so only the rules can hold a read.
+struct Cold {
+    host: Host,
+    root: PathBuf,
+    reference: String,
+    profile: Uuid,
+    approvals: usize,
+}
+
+impl Cold {
+    fn new() -> Self {
+        let root = private_root();
+        let mut host = start_with_service(&root, "test-service");
+        let saved = host
+            .handle(
+                &json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+                "port":1,"database":"ledger","user":"analyst","tls":"disable"},
+                "password":Uuid::new_v4(),"readOnly":true,"confirmed":false}),
+            )
+            .unwrap()
+            .finish(|_| panic!());
+        let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
+        let revision = host.profiles.revision(profile).unwrap();
+        let access = host.setup("codex-cli").unwrap();
+        let reference = access["reference"].as_str().unwrap().to_owned();
+        attach_with_grant(&mut host, &reference, true, &["SELECT 0"]);
+        host.access
+            .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
+        host.access.healthy(profile, revision);
+        let catalog = install_kev(&mut host);
+        let cutoffs: BTreeMap<_, _> = kev_entry(&catalog)["defaults"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|id| (id.clone(), 1.0))
+            .collect();
+        let active = host
+            .model_command(&json!({"action":"saveModel","activate":true,"model":KEV.id,
+                "policy":catalog["policy"],"thresholds":cutoffs}))
+            .unwrap();
+        let enabled = host.handle(
+            &json!({"action":"autoMode","profileId":profile,"enabled":true,
+            "destinationRevision":revision,"revision":active["selected"]["revision"]}),
+        );
+        assert!(enabled.is_ok());
+        let mut cold = Self {
+            host,
+            root,
+            reference,
+            profile,
+            approvals: 0,
+        };
+        // Submitted before Auto mode, so a person decides whatever the model says.
+        let (first, _) = cold.claimed("SELECT 0");
+        cold.decide(first, "reject").unwrap();
+        cold.host.kev.stop_now();
+        fs::write(cold.root.join("slow-init"), []).unwrap();
+        cold
+    }
+
+    fn submit(&mut self, sql: &str) -> Uuid {
+        attach_with_grant(&mut self.host, &self.reference.clone(), true, &[sql]);
+        self.claimed(sql).0
+    }
+
+    fn step(&mut self) {
+        let approved = |host: &Host| {
+            let cards = host.reviews.snapshot();
+            cards.iter().filter(|v| v["automatic"] == true).count()
+        };
+        let before = approved(&self.host);
+        self.host.reviews.renew_now();
+        self.host.update_reviews().unwrap();
+        self.approvals += approved(&self.host).saturating_sub(before);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    fn view(&self, sql: &str) -> Option<Value> {
+        let cards = self.host.reviews.snapshot();
+        cards.into_iter().find(|v| v["sql"] == sql).cloned()
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(self) {
+            assert!(Instant::now() < deadline, "{what}");
+            self.step();
+        }
+    }
+
+    fn claimed(&mut self, sql: &str) -> (Uuid, Value) {
+        self.until("never claimed", |c| c.view(sql).is_some());
+        let view = self.view(sql).unwrap();
+        let reference = serde_json::from_value(view["reference"].clone()).unwrap();
+        (reference, view)
+    }
+
+    fn decide(&mut self, reference: Uuid, decision: &str) -> Result<Value, ()> {
+        self.host
+            .review_command(&json!({"action":"review","reference":reference,"decision":decision}))
+    }
+
+    fn pass(&mut self, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            self.step();
+        }
+    }
+
+    fn release(&self) {
+        fs::remove_file(self.root.join("slow-init")).unwrap();
+    }
+
+    fn end(self) {
+        shutdown(self.host);
+        fs::remove_dir_all(self.root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_read_waits_for_the_load_then_auto_mode_approves_it_once() {
+    let mut cold = Cold::new();
+    cold.submit("SELECT 1");
+    cold.pass(Duration::from_secs(1));
+    let view = cold.view("SELECT 1").unwrap();
+    assert!(view["decision"].is_null() && view["startedAt"].is_null());
+    assert_eq!(cold.approvals, 0);
+    cold.release();
+    cold.until("never approved", |c| c.approvals == 1);
+    // No database answers. The unsent read returns to the person with its finding, once.
+    cold.until("never returned", |c| {
+        c.view("SELECT 1").is_none_or(|v| v["automatic"].is_null())
+    });
+    cold.pass(Duration::from_millis(500));
+    assert_eq!(cold.approvals, 1);
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_failed_load_leaves_the_waiting_read_to_a_person() {
+    let mut cold = Cold::new();
+    fs::write(cold.root.join("fail-init"), []).unwrap();
+    let read = cold.submit("SELECT 1");
+    cold.pass(Duration::from_millis(300));
+    cold.release();
+    cold.until("no outcome", |c| {
+        !c.view("SELECT 1").unwrap()["decision"].is_null()
+    });
+    let decision = &cold.view("SELECT 1").unwrap()["decision"];
+    assert!(decision["concerns"].is_null());
+    assert_eq!(decision["reason"], "provider");
+    // The next read does not wait for another attempt.
+    cold.submit("SELECT 2");
+    cold.until("no outcome", |c| {
+        !c.view("SELECT 2").unwrap()["decision"].is_null()
+    });
+    assert_eq!(cold.approvals, 0);
+    cold.decide(read, "reject").unwrap();
+    assert!(cold.view("SELECT 1").is_none());
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_person_can_decide_during_the_load_and_that_decision_stands() {
+    let mut cold = Cold::new();
+    let rejected = cold.submit("SELECT 1");
+    let approved = cold.submit("SELECT 2");
+    cold.pass(Duration::from_millis(300));
+    cold.decide(rejected, "reject").unwrap();
+    cold.decide(approved, "approve").unwrap();
+    assert!(cold.decide(approved, "approve").is_err());
+    let source = |c: &Cold| {
+        let waiting = c.host.reviews.waiting();
+        let card = waiting.into_iter().find(|(r, _, _)| *r == approved);
+        card.map(|(_, bound, _)| bound["source"].clone())
+    };
+    assert!(source(&cold).is_none_or(|s| s == "human"));
+    cold.release();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        cold.step();
+        assert!(source(&cold).is_none_or(|s| s == "human"));
+        assert!(cold.view("SELECT 1").is_none());
+    }
+    assert_eq!(cold.approvals, 0);
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_connection_lost_during_the_load_ends_the_delegation() {
+    let mut cold = Cold::new();
+    cold.submit("SELECT 1");
+    cold.pass(Duration::from_millis(300));
+    for _ in 0..4 {
+        cold.host.finish_probe(cold.profile, Err(()));
+    }
+    assert!(!cold.host.access.ready().any(|id| id == cold.profile));
+    cold.release();
+    cold.pass(Duration::from_secs(2));
+    assert_eq!(cold.approvals, 0);
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_load_past_the_wait_never_approves_by_itself() {
+    let mut cold = Cold::new();
+    cold.submit("SELECT 1");
+    cold.pass(review::LOAD_WAIT + Duration::from_millis(500));
+    cold.release();
+    cold.until("no outcome", |c| {
+        !c.view("SELECT 1").unwrap()["decision"].is_null()
+    });
+    let decision = &cold.view("SELECT 1").unwrap()["decision"];
+    assert_eq!(decision["concerns"], json!([]));
+    cold.pass(Duration::from_millis(500));
+    assert_eq!(cold.approvals, 0);
+    // The model is loaded now, so the next read passes at once.
+    cold.submit("SELECT 2");
+    cold.until("never approved", |c| c.approvals == 1);
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn an_agent_covered_by_auto_mode_wakes_the_model_before_it_reads() {
+    let mut cold = Cold::new();
+    cold.release();
+    cold.host.attention(vec![]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(cold.host.kev.pid().is_none());
+    let mut relay = Command::new(&cold.host.relay)
+        .env_clear()
+        .current_dir(&cold.root)
+        .args(["--access", &cold.reference])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let input = relay.stdin.as_mut().unwrap();
+    let start = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-11-25","capabilities":{},
+        "clientInfo":{"name":"example","version":"1"}}});
+    writeln!(input, "{start}").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut reply = libc::pollfd {
+        fd: relay.stdout.as_ref().unwrap().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // The host hands over the access on a tick, so the reply needs a few of them.
+    while unsafe { libc::poll(&mut reply, 1, 20) } <= 0 {
+        assert!(Instant::now() < deadline);
+        cold.host.tick().unwrap();
+    }
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    writeln!(input, "{ready}").unwrap();
+    while cold.host.kev.pid().is_none() {
+        assert!(Instant::now() < deadline);
+        cold.host.tick().unwrap();
+        cold.host.attention(vec![]);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Nothing new happened since, so the model may leave after its idle time.
+    cold.host.kev.stop_now();
+    cold.host.attention(vec![]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(cold.host.kev.pid().is_none());
+    drop(relay.stdin.take());
+    relay.wait().unwrap();
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
+    let root = private_root();
+    let mut host = start_with_service(&root, "test-service");
+    let list = json!({"action":"models"});
+    let catalog = host.model_command(&list).unwrap();
+    assert!(
+        kev_entry(&catalog)["defaults"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|cutoff| *cutoff == 0)
+    );
+    let revision = Uuid::new_v4();
+    let mut restored = host.profiles.registry().clone();
+    restored.selection = Some(
+        serde_json::from_value(json!({"model":KEV.id,
+        "revision":revision,"policy":catalog["policy"],"no_credential":true,"key":""}))
+        .unwrap(),
+    );
+    host.profiles.save_registry(restored).unwrap();
+    let missing = host.model_command(&list).unwrap();
+    assert_eq!(kev_entry(&missing)["state"], "download");
+    assert!(host.profiles.registry().selection.is_none());
+    assert_ne!(missing["selected"]["revision"], json!(revision));
+
+    host.model_command(&json!({"action":"downloadModel","model":KEV.id,
+        "revision":missing["selected"]["revision"]}))
+        .unwrap();
+    let ready = wait_for_kev(&mut host);
+    assert_eq!(ready["selected"]["inUse"], false);
+    let mut activate = json!({"action":"saveModel","activate":true,"model":KEV.id,
+        "policy":catalog["policy"],"revision":revision});
+    assert!(host.model_command(&activate).is_err());
+    activate["revision"] = ready["selected"]["revision"].clone();
+    let snapshot = KEV.current(&host.kev.store).unwrap();
+    let [folder, _] = KEV.folders(&host.kev.store, snapshot.generation.id);
+    let moved = root.join("moved");
+    let question = b"{\"id\":1,\"score\":true,\"state\":{\"sql\":\"SELECT 1\"}}\n";
+    enum Restore {
+        AfterTick,
+        BeforeTick,
+        BeforeQuit,
+        AfterQuit,
+    }
+    use Restore::*;
+    for restore in [AfterTick, BeforeTick, BeforeQuit, AfterQuit] {
+        wait_for_kev(&mut host);
+        let active = host.model_command(&activate).unwrap();
+        assert_eq!(active["selected"]["inUse"], true);
+        let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
+        host.armed.insert(
+            Uuid::new_v4(),
+            automatic::Activation {
+                destination: Uuid::new_v4(),
+                token: Uuid::new_v4(),
+                model,
+            },
+        );
+        assert!(host.kev.intact());
+        fs::rename(&folder, &moved).unwrap();
+        if matches!(restore, AfterTick) {
+            host.tick().unwrap();
+        } else {
+            let mut answer = Vec::new();
+            host.kev.serve(&question[..], &mut answer).unwrap();
+            assert_eq!(answer, b"{\"id\":1,\"value\":null}\n");
+        }
+        if !matches!(restore, AfterQuit) {
+            fs::rename(&moved, &folder).unwrap();
+        }
+        if matches!(restore, BeforeQuit | AfterQuit) {
+            shutdown(host);
+            if matches!(restore, AfterQuit) {
+                fs::rename(&moved, &folder).unwrap();
+            }
+            host = start_with_service(&root, "test-service");
+        } else {
+            host.tick().unwrap();
+        }
+        assert!(host.armed.is_empty());
+        assert!(host.profiles.registry().selection.is_none());
+        assert!(
+            host.model_command(&json!({"action":"saveModel","activate":true,
+            "model":KEV.id,"policy":catalog["policy"],"revision":model}))
+                .is_err()
+        );
+        activate["revision"] = host.model_command(&list).unwrap()["selected"]["revision"].clone();
+    }
+    // Damaged weights are found by the first load, never used and never downloaded again.
+    wait_for_kev(&mut host);
+    host.model_command(&activate).unwrap();
+    shutdown(host);
+    fs::write(folder.join("head.pt"), b"xyz").unwrap();
+    let mut host = start_with_service(&root, "test-service");
+    host.kev.serve(&question[..], std::io::sink()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while host.profiles.registry().selection.is_some() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        host.tick().unwrap();
+    }
+    let failed = host.model_command(&list).unwrap();
+    assert_eq!(kev_entry(&failed)["state"], "unavailable");
+    assert_eq!(kev_entry(&failed)["failed"], true);
+    assert_eq!(failed["selected"]["inUse"], false);
+    assert!(host.download.is_none() && host.kev.pid().is_none());
+    host.model_command(&json!({"action":"removeModel","model":KEV.id,
+        "revision":failed["selected"]["revision"]}))
+        .unwrap();
+    assert!(!folder.exists());
+    shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -221,17 +683,6 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
     let mut host = start(&root);
     let list = json!({"action":"models"});
     let catalog = host.model_command(&list).unwrap();
-    assert!(
-        catalog["available"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|m| m["id"] != crate::local::FIXTURE.id)
-    );
-    assert!(
-        host.model_command(&json!({"action":"downloadModel","model":crate::local::FIXTURE.id}))
-            .is_err()
-    );
     let cloud = &catalog["available"][0]["id"];
     let second = &catalog["available"][1]["id"];
     let policy = &catalog["policy"];
@@ -262,7 +713,7 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
     assert!(!active.to_string().contains(&other));
     assert!(
         host.model_command(&json!({"action":"saveModel","activate":true,
-        "model":crate::local::FIXTURE.id,"policy":policy}))
+        "model":KEV.id,"policy":policy}))
             .is_err()
     );
     shutdown(host);

@@ -20,8 +20,9 @@ fn main() {
             "pg-module.mjs",
             "proof-service.mjs",
             "../../../pnpm-lock.yaml",
-            "installer-fixture.c",
+            "kev-fixture.c",
             "../../service/src",
+            "../../service/evals",
             "../../sql/src",
             "../../shared/src",
             "peer.m",
@@ -124,6 +125,11 @@ fn main() {
                         "-DPROOF"
                     } else {
                         "-UPROOF"
+                    },
+                    if std::env::var("PROFILE").unwrap() == "debug" {
+                        "-DADHOC_HELPER"
+                    } else {
+                        "-UADHOC_HELPER"
                     },
                     "-c",
                     "peer.m",

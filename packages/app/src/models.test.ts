@@ -163,18 +163,18 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   expect(list).not.toContain("data-open");
 });
 
-it("includes the archive in the exact GB total and keeps unqualified downloads inactive", () => {
+it("rounds large sizes, shows a check in progress and keeps unqualified downloads inactive", () => {
   const file: Model = { ...local, name: "Kev-4B", defaults: null, downloadBytes: 9467906416 };
   const progress = fields(catalog, { ...file, state: "download", received: 5329398712 });
-  expect(progress).toContain("5.32 of 9.467906416 GB");
+  expect(progress).toContain("5.33 of 9.47 GB");
   expect(progress).toContain('max="9467906416" value="5329398712"');
   const ready = fields(catalog, file);
   expect(ready).toContain("Ready");
   expect(ready).toContain("disabled>Use Kev-4B");
   expect(ready).not.toContain("Cutoffs");
-  expect(fields(catalog, { ...local, checking: true, state: "unavailable" })).toContain(
-    "disabled>Use Lab Offline",
-  );
+  const checking = fields(catalog, { ...local, checking: true, state: "unavailable" });
+  expect(checking).toContain("disabled>Use Lab Offline");
+  expect(checking).toContain("Checking…");
 });
 
 it("refreshes the selected model after verification until the view closes", async () => {
@@ -205,4 +205,11 @@ it("refreshes the selected model after verification until the view closes", asyn
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+it("says why a Mac with too little memory cannot open a local model", () => {
+  const small: Model = { ...local, name: "Kev-4B", state: "unavailable", memory: 24 };
+  const list = library({ ...catalog, available: [cloud, small] });
+  expect(list).toContain("<b>Kev-4B</b><small>Needs 24 GB of memory</small>");
+  expect(list.match(/data-open/g)).toHaveLength(1);
 });

@@ -1,7 +1,7 @@
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
-import type { Catalog } from "../src/models";
+import type { Catalog, Model } from "../src/models";
 import type { Profile } from "../src/profile";
 import type { Result } from "../src/results";
 import type { Review } from "../src/review";
@@ -42,6 +42,7 @@ export const scenario = {
   usage: params.get("usage"),
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
+  kev: params.get("kev") ?? "unavailable",
 };
 
 export function feedbackDrafts(): FeedbackDraft[] {
@@ -529,7 +530,7 @@ export function result(sql: string): Result {
   );
 }
 
-// Descriptors as the service lists them (packages/service/src/{jev,gemini}.ts).
+// Descriptors as the service lists them (packages/service/src/{jev,gemini,kev}.ts).
 const cloud = {
   location: "cloud",
   disclosure: "sql",
@@ -537,6 +538,17 @@ const cloud = {
   downloadBytes: null,
   state: "available",
 } as const;
+
+// What the host reports about the local files. A build without a published helper says unavailable.
+const kevStates: Record<string, Partial<Model>> = {
+  unavailable: { state: "unavailable" },
+  memory: { state: "unavailable", memory: 24 },
+  download: { state: "download" },
+  progress: { state: "download", received: 5_329_398_712 },
+  checking: { state: "unavailable", checking: true },
+  failed: { state: "unavailable", failed: true },
+  ready: { state: "available" },
+};
 
 export function catalog(): Catalog {
   return {
@@ -575,6 +587,18 @@ export function catalog(): Catalog {
           secret_disclosure: 0.107092,
           insufficient_context: 0.327763,
         },
+      },
+      {
+        id: "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1",
+        name: "Kev-4B",
+        provider: "Kev",
+        location: "local",
+        disclosure: "none",
+        credential: null,
+        downloadBytes: 9_641_294_288,
+        state: "available",
+        defaults: null,
+        ...kevStates[scenario.kev],
       },
     ],
     automatic: scenario.auto ? ["profile-1"] : [],
