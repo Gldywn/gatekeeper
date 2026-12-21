@@ -1,8 +1,9 @@
 ---
 import { agents } from "./agents";
 import Filaments from "./Filaments.astro";
-import WindowsWaitlist from "./WindowsWaitlist.astro";
+import Waitlist from "./Waitlist.astro";
 
+const macReleased = false;
 const traces = [
   "M56 20H102Q115 20 128 33L150 55Q163 68 180 68H207",
   "M20 68H207",
@@ -15,6 +16,7 @@ const repo = "https://github.com/Gldywn/gatekeeper";
     <span id="survey" aria-hidden="true"></span>
     <div class="pitch">
       <Filaments id="install-gold" />
+      {!macReleased && <span class="soon">Coming soon</span>}
       <h2 class="headline" id="install-title">Install Gatekeeper <em>in a minute.</em></h2>
       <p class="lede">Manage connections, agents, and approvals in one native app.</p>
       <div class="circuit" aria-hidden="true">
@@ -40,19 +42,19 @@ const repo = "https://github.com/Gldywn/gatekeeper";
         </span>)}
         <img src="/gatekeeper-icon.svg" alt="" width="80" height="80" />
       </div>
-      <div class="links">
+      {macReleased ? (
         <a class="btn amber" href={`${repo}/releases/latest`} target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download for Mac</a>
-      </div>
+      ) : <Waitlist platform="mac" />}
       <p class="req"><span>Apple Silicon</span> <span>macOS 13.5 or later</span></p>
     </div>
   </div>
   <section id="windows" aria-labelledby="windows-title">
     <div class="panes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div class="windows-copy">
-      <span>Coming soon</span>
+      <span class="soon">Coming soon</span>
       <h3 id="windows-title">Gatekeeper for Windows</h3>
     </div>
-    <WindowsWaitlist />
+    <Waitlist platform="windows" />
   </section>
   <p class="community">Free and open source under the <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener">MIT license</a>.<br />Issues and pull requests are welcome.</p>
 </section>
@@ -115,7 +117,8 @@ const repo = "https://github.com/Gldywn/gatekeeper";
   .agent:nth-of-type(3), .db:nth-of-type(6) { top: 85%; }
   .db:nth-of-type(6) { color: #cdb3ff; }
   .lede { margin-block: 12px 24px; text-wrap: balance; }
-  .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .soon { border: 1px solid; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 500; }
+  .pitch .soon { margin-bottom: 14px; color: var(--g-gold); background: #ffce7412; border-color: #ffce743b; }
   .req, .community { color: var(--faint); font-size: 13.5px; margin-top: 16px; text-wrap: balance; }
   .req { display: flex; justify-content: center; align-items: center; line-height: 1.1; }
   .req span + span { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--edge-strong); }
@@ -129,7 +132,7 @@ const repo = "https://github.com/Gldywn/gatekeeper";
   #windows::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg, #b2d8ff18 1px, transparent 1px),linear-gradient(#b2d8ff18 1px, transparent 1px); background-size:32px 32px; mask-image:linear-gradient(90deg,black,transparent 36%,transparent 64%,#0007); transform:skewX(-18deg) scale(1.1); }
   .windows-copy { flex: 1; text-align: left; }
   #windows h3 { margin: 9px 0 0; font-size: clamp(20px, 2.15vw, 28px); font-weight: 560; letter-spacing: -.038em; }
-  #windows span { color: #b7dcff; background: #87c6ff12; border: 1px solid #97caff3b; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 500; }
+  #windows .soon { color: #b7dcff; background: #87c6ff12; border-color: #97caff3b; }
   .panes { width: 38px; aspect-ratio: 1; display: grid; grid-template-columns: repeat(2,1fr); gap: 2px; filter: drop-shadow(0 4px 14px #5cabff55); }
   .panes i { background: linear-gradient(140deg, #b8e3ff, #589bf1); box-shadow: inset 0 1px #ffffff90; }
   .panes i:nth-child(2), .panes i:nth-child(3) { opacity: .8; }

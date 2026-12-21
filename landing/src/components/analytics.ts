@@ -12,7 +12,6 @@ const blocks = [
 const repo = "https://github.com/Gldywn/gatekeeper";
 const destinations = new Map<string, string>([
   [repo, "github"],
-  [`${repo}#getting-started`, "getting-started"],
   [`${repo}/blob/main/LICENSE`, "license"],
   [`${repo}/blob/main/SECURITY.md`, "security"],
   ["https://docs.typesafe.ai/models", "typesafe"],
@@ -36,8 +35,8 @@ function linkClicked(event: MouseEvent) {
   if (!link || !href) return;
   const hero = link.closest("#top");
   const nav = link.closest("[data-navbar]");
-  if (href === "/install" && (hero || nav)) {
-    send("cta_click", { target: "install", source: hero ? "hero" : "nav" });
+  if (href === "/install") {
+    send("cta_click", { target: "install", source: hero ? "hero" : nav ? "nav" : "footer" });
   } else if (href === "#windows" && link.matches(".launch")) {
     send("cta_click", { target: "windows", source: "announcement" });
   } else if (href === "#auto-mode" && hero) {
