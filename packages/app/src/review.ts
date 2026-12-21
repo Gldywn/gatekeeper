@@ -23,7 +23,7 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
-import type { Result } from "./results";
+import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
 
 const engine = "postgresql";
@@ -594,10 +594,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           )) as Result | null)
         : null;
     // Keep Tabulator out of the initial window until there are rows to display.
-    const grid = data?.rows.length ? await import("./results").catch(() => null) : null;
+    const grid = data?.rows.length
+      ? await import("./results").catch((error) => {
+          console.error("Could not load the result grid", error);
+          return null;
+        })
+      : null;
     if (!live || opening !== generation || !detail.isConnected) return;
-    const table = data && grid?.positional(data);
-    if (table) item.result = { ...item.result, ...table };
+    const table = data && positional(data);
+    if (table) item.result = { ...item.result, ...table, rows: grid ? table.rows : [] };
     else if (entry.truncated && entry.sentCount !== null)
       item.result = {
         ...item.result,
@@ -610,7 +615,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       item,
       audit.hidden ? "hist" : "audit",
       engine,
-      !table?.rows.length,
+      !grid || !table?.rows.length,
       false,
       {
         unknown: "Check the database before trying again.",

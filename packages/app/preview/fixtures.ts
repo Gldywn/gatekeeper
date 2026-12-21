@@ -3,7 +3,7 @@ import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
 import type { Catalog } from "../src/models";
 import type { Profile } from "../src/profile";
-import type { Result } from "../src/results";
+import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 
 // The homepage runs story=invoices, so changes to its fixtures affect the public demo.

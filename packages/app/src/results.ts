@@ -8,25 +8,7 @@ import { mountResultGrid } from "../../ui/src/render/grid";
 import { resultCsv, resultMarkdown } from "../../ui/src/render/resultexport";
 import type { HistItem } from "../../ui/src/types";
 import { relief } from "./appearance";
-import { rowFields, rowReader, rowTarget } from "./result-row";
-
-export type Result = {
-  fields: { name: string; typeOid: number }[];
-  rows: (string | null)[][];
-  truncated: boolean;
-  rowCount: number | null;
-  affectedRows?: number;
-};
-
-export function positional(data: Result) {
-  return {
-    fields: data.fields.map((_, i) => ({ name: `c${i}` })),
-    rows: data.rows.map((cells) => Object.fromEntries(cells.map((cell, i) => [`c${i}`, cell]))),
-    truncated: data.truncated,
-    rowCount: data.rowCount,
-    ...(data.affectedRows != null && { affectedRows: data.affectedRows }),
-  };
-}
+import { positional, type Result, rowFields, rowReader, rowTarget } from "./result-row";
 
 export function formatted(format: string, data: Result, table = positional(data)) {
   const labels = data.fields.map((f) => f.name);
