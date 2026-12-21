@@ -119,7 +119,6 @@ export const glyph = (d: string) =>
   '"/></svg>';
 const cube = glyph("M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5");
 const cloud = glyph("M6 19a5 5 0 0 1-1-9.9A7 7 0 0 1 18.6 10 4.6 4.6 0 0 1 18 19Z");
-const wave = glyph("M3 11v3m4.5-8v13M12 3v18m4.5-14v10M21 10v4");
 export const rowIcons = [
   "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.5 21v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2",
   "M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3m-3 4h3m-3 4h3",
@@ -142,8 +141,6 @@ function artwork(id: string) {
       return { icon: jev, kind: "typesafe" };
     case "gemini-decision-2":
       return { icon: gem, kind: "gem" };
-    case "laya-multilingual-573da8e67f7c":
-      return { icon: wave, kind: "laya" };
     default:
       return { icon: cube, kind: "" };
   }
@@ -181,7 +178,7 @@ export function library(catalog: Catalog) {
  <div class="flowbody">${tabs("models", !!catalog.policy)}
  <div class="assurance">${shieldCheckIcon}<p><span>The decision model checks every read for personal and client data.</span><br>When Auto mode is on, it also decides which reads can run without your approval.</p></div>
  <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
- <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || soon(wave, "laya", "Laya")}</div></section>
+ <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || "Unavailable"}</div></section>
  </div></section>`;
 }
 

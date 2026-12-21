@@ -116,7 +116,7 @@ pub struct Host {
     access: access::Access,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
-    local: BTreeMap<&'static str, Arc<crate::laya::Installation>>,
+    local: BTreeMap<&'static str, Arc<crate::installation::Installation>>,
     download: Option<models::Download>,
 }
 
@@ -277,7 +277,6 @@ impl Host {
             owner,
             &self.profiles,
             &mut self.busy,
-            self.local[crate::laya::ID].clone(),
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {

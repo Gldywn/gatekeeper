@@ -69,9 +69,9 @@ const catalog: Catalog = {
   },
 };
 
-it("keeps Laya and OpenAI Decisions out of the keyboard path until registered", () => {
+it("keeps OpenAI Decisions out of the keyboard path and an empty local list readable", () => {
   const list = library({ ...catalog, available: [cloud] });
-  expect(list).toContain("<b>Laya</b><small>Coming soon</small>");
+  expect(list).toContain('<div class="bunch">Unavailable</div>');
   expect(list).toContain("<b>OpenAI Decisions</b><small>Coming soon</small>");
   expect(list.match(/data-open/g)).toHaveLength(1);
 });
@@ -123,17 +123,17 @@ it("shows only the opened model's saved key and cutoffs", () => {
 });
 
 it("keeps local setup separate from activation and uses the pinned byte count", () => {
-  const file: Model = { ...local, name: "Laya", state: "download", downloadBytes: 683041327 };
+  const file: Model = { ...local, name: "Kev-4B", state: "download", downloadBytes: 683041327 };
   const missing = fields(catalog, file);
   expect(missing).toContain("683 MB");
   expect(missing).toContain("Download");
-  expect(missing).toContain("disabled>Use Laya");
+  expect(missing).toContain("disabled>Use Kev-4B");
   const broken: Model = { ...file, state: "unavailable", failed: true };
   expect(library({ ...catalog, available: [broken] })).toContain("data-open=");
   const repair = fields(catalog, broken);
   expect(repair).toContain("Unavailable");
   expect(repair).toContain("Remove file");
-  expect(repair).toContain("disabled>Use Laya");
+  expect(repair).toContain("disabled>Use Kev-4B");
   expect(missing).not.toContain("API key");
   const progress = fields(catalog, { ...file, received: 246000000 });
   expect(progress).toContain("246 of 683 MB");
@@ -149,15 +149,15 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   const retrying = fields(catalog, { ...ready, failed: true });
   expect(retrying).toContain("Unavailable");
   expect(retrying).not.toContain("Ready");
-  expect(retrying).toContain("disabled>Use Laya");
+  expect(retrying).toContain("disabled>Use Kev-4B");
   expect(fields(catalog, ready)).toContain("Remove file");
-  expect(fields(catalog, ready)).not.toContain("disabled>Use Laya");
+  expect(fields(catalog, ready)).not.toContain("disabled>Use Kev-4B");
   const current = {
     ...catalog,
     selected: { ...catalog.selected!, model: ready.id, hasKey: false },
   };
   expect(fields(current, ready)).toContain("In use");
-  expect(fields(current, ready)).not.toContain("Use Laya");
+  expect(fields(current, ready)).not.toContain("Use Kev-4B");
   const list = library({ ...current, available: [{ ...file, state: "unavailable" }] });
   expect(list).not.toContain("In use");
   expect(list).not.toContain("data-open");

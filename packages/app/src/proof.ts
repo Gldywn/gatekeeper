@@ -211,8 +211,7 @@ async function proveRead(mode: unknown) {
       if ((await press("launches")) !== "6") throw Error();
       return await invoke("captureSample", "finish");
     }
-    const local = mode === "laya";
-    const model = local || mode === "model";
+    const model = mode === "model";
     if (
       mode === "installer" ||
       mode === "life" ||
@@ -272,39 +271,29 @@ async function proveRead(mode: unknown) {
         };
         if (model) {
           check = "settings";
-          if (local) await snap("02", ".cell");
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          const entry = local
-            ? '[data-open="laya-multilingual-573da8e67f7c"]'
-            : ".library [data-open]";
+          const entry = ".library [data-open]";
           await click(entry);
-          if (local) {
-            await wait(".model .use:enabled");
-            if (document.querySelector('.model input[type="password"]')) throw Error();
-          } else {
-            const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
-            secret.value = crypto.randomUUID();
-            secret.dispatchEvent(new Event("input"));
-            await click(".flow .test:enabled");
-            await wait('.model [role="status"]:not(:empty)');
-            await checkAgent('.model [role="status"]', "Connected");
-            await click(".model .test:enabled");
-          }
+          const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
+          secret.value = crypto.randomUUID();
+          secret.dispatchEvent(new Event("input"));
+          await click(".flow .test:enabled");
+          await wait('.model [role="status"]:not(:empty)');
+          await checkAgent('.model [role="status"]', "Connected");
+          await click(".model .test:enabled");
           await click(".model .use:enabled");
           await wait(".model .using");
           const disclosure = (await wait(".model .privacy")).textContent;
-          if (!local) {
-            await click(".model .edit");
-            const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
-            for (const input of inputs) {
-              input.value = "50";
-              input.dispatchEvent(new Event("input"));
-            }
-            await click(".cutoffs .save:enabled");
-            await click(agree);
-            await wait(".model .edit");
+          await click(".model .edit");
+          const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
+          for (const input of inputs) {
+            input.value = "50";
+            input.dispatchEvent(new Event("input"));
           }
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
           await click(".model .close");
           await click(".gear:not([data-control])");
           await snap("25", '[data-setting="automatic"]:enabled');
@@ -331,35 +320,22 @@ async function proveRead(mode: unknown) {
           check = "acceptance";
           const reads = await run("auto");
           const read = reads[0];
-          if (local) {
-            await click(`#listQueue .pend${row(read)}`);
-            const card = `[data-card="${CSS.escape(read)}"]`;
-            await snap("Check", `${card} .cs-auto:not(.fn) .finding`);
-            await checkAgent(`${card} .cs-auto:not(.fn) .source`, "Laya");
-            await click(`${card} [data-approve]:enabled`);
-          }
           await wait(`#listQueue .done${row(read)}`);
-          const held = (local ? await run("second") : reads)[1];
+          const held = reads[1];
           await click(`#listQueue .pend${row(held)}`);
           await snap("24", ".cs-auto:not(.fn) .finding");
           await run("delivered");
           await click(".gear:not([data-control])");
           await click("[data-model]");
           await click(entry);
-          await snap("Model", local ? ".model .remove" : ".model .replace");
+          await snap("Model", ".model .replace");
           if (document.querySelector<HTMLElement>('.flow [role="alert"]')?.offsetHeight)
             throw Error();
-          if (local) {
-            await click(".model .remove");
-            await click(agree);
-            await wait(".model .download");
-          } else {
-            await click(".model .edit");
-            await click(".model .reset");
-            await click(".cutoffs .save:enabled");
-            await click(agree);
-            await wait(".model .edit");
-          }
+          await click(".model .edit");
+          await click(".model .reset");
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
           await click(".model .close");
           await wait(".cell");
           if (((await invoke("accesses")) as { automatic: string[] }).automatic.length)

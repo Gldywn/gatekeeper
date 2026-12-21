@@ -67,10 +67,6 @@ risks triggered the action question. The set uses synthetic SQL. Future
 reads can still be misclassified. Raising a cutoff can let a risky read through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
-Laya is listed as Coming soon. In development, a cutoff that caught
-every risky action also held at least 47 of 48 harmless reads. The
-app offers no download or activation for this model.
-
 For a passing evaluation, the PostgreSQL driver checks direct calls in the
 same read-only session immediately before dispatch. It binds names from the
 raw parse tree to a fixed catalog query. It never submits the statement for

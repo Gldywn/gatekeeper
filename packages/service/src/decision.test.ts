@@ -31,7 +31,6 @@ import {
 } from "./decision.js";
 import { gemini, geminiId } from "./gemini.js";
 import { jev, jevAdapter, jevId } from "./jev.js";
-import { layaId } from "./laya.js";
 import { ModelReviews } from "./models.js";
 import { postgresInput, postgresRoutines } from "./postgres-input.js";
 
@@ -128,8 +127,6 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   });
   const settings = { kind: "test", model: jevId, key } as const;
   expect(checks.settings({ ...settings, model: "unknown" })).toBeNull();
-  expect(checks.settings({ ...settings, model: layaId })).toBeNull();
-  expect(checks.settings({ ...settings, model: layaId, key: "" })).toBeNull();
   expect(requests).toHaveLength(0);
   metadata = JSON.stringify({ models: [{ name: "other" }] });
   const first = checks.settings(settings) as { token: string };

@@ -165,11 +165,6 @@ to open a URL in another app, which the check does not cover.
 
 One atomic record names both directories. Missing or invalid files never
 trigger a transfer. Activation requires a separate choice after initialization.
-The test service and calibration example exercise Laya's Core ML adapter. The private service
-uses an inherited socket for the five local questions. No network request
-is involved in scoring. A question and its SQL must fit in 1,024 tokens
-including the option markers and special tokens. The app checks all five
-lengths before predicting and never truncates the input.
 
 Updates come only through this repository's GitHub Releases. A Developer ID build reads
 `latest.json` from the latest release at launch, once a day and on Check for Updates….

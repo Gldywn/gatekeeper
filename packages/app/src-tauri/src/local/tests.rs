@@ -81,7 +81,7 @@ fn signed_archive_and_both_repositories_commit_together() {
 
 #[test]
 fn initialization_failure_retains_the_first_download_and_refuses_replacement() {
-    use crate::laya::{Installation, Status};
+    use crate::installation::{Installation, Status};
     use std::{
         sync::Arc,
         thread,

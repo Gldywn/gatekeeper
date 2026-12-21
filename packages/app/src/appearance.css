@@ -254,13 +254,6 @@ body:has(.flow) {
   width: 21px;
   height: 21px;
 }
-.model-mark.laya {
-  color: #87d8c6;
-  background: linear-gradient(145deg, #2c4c48, #1d3232);
-}
-.model-mark.laya svg {
-  stroke-width: 2.6;
-}
 .flow .panel-head .model-mark {
   width: 42px;
   height: 42px;

@@ -140,7 +140,6 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
         if body == &serde_json::json!({"action":"captureRead"}) {
             return Ok(match env::var("GATEKEEPER_TEST_MODEL").as_deref() {
-                Ok("laya") => "laya",
                 Ok(_) => "model",
                 Err(_) => "accept",
             }

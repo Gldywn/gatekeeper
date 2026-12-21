@@ -34,12 +34,6 @@ pub(crate) struct Manifest {
     helper: Option<Helper>,
 }
 
-pub(crate) static LAYA: Manifest = Manifest {
-    id: crate::laya::ID,
-    repositories: &[crate::laya::REPOSITORY],
-    helper: None,
-};
-
 #[cfg(all(debug_assertions, any(test, feature = "proof")))]
 pub(crate) static FIXTURE: std::sync::LazyLock<Manifest> = std::sync::LazyLock::new(|| {
     let (archive, files) =
@@ -70,11 +64,10 @@ pub(crate) static FIXTURE: std::sync::LazyLock<Manifest> = std::sync::LazyLock::
 });
 
 pub(crate) fn catalog() -> impl Iterator<Item = &'static Manifest> {
-    [
-        &LAYA,
+    Vec::<&'static Manifest>::from([
         #[cfg(all(debug_assertions, any(test, feature = "proof")))]
         &*FIXTURE,
-    ]
+    ])
     .into_iter()
 }
 
@@ -530,10 +523,6 @@ impl Download {
         Ok(())
     }
 
-    pub fn install(&self, root: &Path) -> io::Result<()> {
-        self.fetch(root, &LAYA).map(drop)
-    }
-
     pub(crate) fn fetch(&self, root: &Path, manifest: &Manifest) -> io::Result<Snapshot> {
         self.check()?;
         let dirs = manifest.prepare(root)?;
@@ -607,27 +596,6 @@ impl Download {
         let _ = manifest.cleanup(root);
         result
     }
-}
-
-#[cfg(test)]
-pub(crate) fn invalid_bundle(root: &Path) -> PathBuf {
-    let dir = &LAYA.prepare(root).unwrap()[0];
-    let id = Uuid::new_v4();
-    let folder = dir.join(id.to_string());
-    make_dir(&folder).unwrap();
-    for &(name, bytes, _) in crate::laya::REPOSITORY.files {
-        create(&folder.join(name), false)
-            .unwrap()
-            .set_len(bytes)
-            .unwrap();
-    }
-    let snapshot = LAYA.snapshot(root, id).unwrap();
-    serde_json::to_writer(
-        create(&dir.join("active"), false).unwrap(),
-        &snapshot.generation,
-    )
-    .unwrap();
-    folder
 }
 
 #[cfg(all(test, debug_assertions))]

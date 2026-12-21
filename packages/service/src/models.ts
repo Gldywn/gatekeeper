@@ -11,7 +11,6 @@ import {
 } from "./decision.js";
 import { geminiAdapter } from "./gemini.js";
 import { jevAdapter } from "./jev.js";
-import { layaAdapter, releaseLocalModel } from "./laya.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -45,9 +44,8 @@ export const modelCommand = z
   .strict();
 
 const adapters = [jevAdapter, geminiAdapter];
-// Only the separate native test bundle can exercise an unqualified model.
+// Only the separate native test bundle lists the installer fixture.
 declare const __MODEL_PROOF__: boolean;
-if (typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__) adapters.push(layaAdapter);
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
@@ -76,7 +74,6 @@ export class ModelReviews {
 
   clear(profileId?: string) {
     if (!profileId) {
-      releaseLocalModel();
       this.probe?.controller.abort();
       this.probe = undefined;
     }

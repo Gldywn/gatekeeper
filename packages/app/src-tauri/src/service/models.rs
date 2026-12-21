@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
-    laya::{self, Status},
+    installation::Status,
     local::{self, Manifest},
 };
 
 pub(super) struct Download {
     item: Value,
-    task: Arc<laya::Download>,
+    task: Arc<local::Download>,
     worker: std::thread::JoinHandle<std::io::Result<()>>,
 }
 
@@ -16,7 +16,7 @@ impl Download {
     }
 
     fn start(root: PathBuf, item: Value, manifest: &'static Manifest) -> Self {
-        let task = Arc::new(laya::Download::new());
+        let task = Arc::new(local::Download::new());
         let download = task.clone();
         let worker = std::thread::spawn(move || download.fetch(&root, manifest).map(drop));
         Self { item, task, worker }
@@ -212,7 +212,7 @@ fn a_key_saved_by_an_older_release_supersedes_its_inactive_copy() {
 
 #[test]
 fn download_does_not_accept_an_arbitrary_source() {
-    let mut request = json!({"action":"downloadModel","model":laya::ID});
+    let mut request = json!({"action":"downloadModel","model":local::FIXTURE.id});
     assert!(Command::deserialize(&request).is_ok());
     request["source"] = json!("http://127.0.0.1");
     assert!(Command::deserialize(&request).is_err());
@@ -221,7 +221,7 @@ fn download_does_not_accept_an_arbitrary_source() {
 #[cfg(test)]
 pub(super) fn check_offline_download(host: &mut Host) {
     assert!(host.service.is_none());
-    let task = Arc::new(laya::Download {
+    let task = Arc::new(local::Download {
         progress: Mutex::new(Some(31)),
     });
     let pending = task.clone();
@@ -233,15 +233,18 @@ pub(super) fn check_offline_download(host: &mut Host) {
         Err(std::io::ErrorKind::Interrupted.into())
     });
     host.download = Some(Download {
-        item: json!({"id":laya::ID,"state":"download","downloadBytes":local::LAYA.bytes()}),
+        item: json!({"id":local::FIXTURE.id,"state":"download","downloadBytes":local::FIXTURE.bytes()}),
         task: task.clone(),
         worker,
     });
     assert_eq!(host.status()["downloading"], true);
     let catalog = host.model_command(&json!({"action":"models"})).unwrap();
-    assert_eq!(catalog["available"][0]["id"], laya::ID);
+    assert_eq!(catalog["available"][0]["id"], local::FIXTURE.id);
     assert_eq!(catalog["available"][0]["received"], 31);
-    for (model, revision) in [("other", Value::Null), (laya::ID, json!(Uuid::new_v4()))] {
+    for (model, revision) in [
+        ("other", Value::Null),
+        (local::FIXTURE.id, json!(Uuid::new_v4())),
+    ] {
         assert!(
             host.model_command(
                 &json!({"action":"cancelDownload","model":model,"revision":revision})
@@ -251,13 +254,13 @@ pub(super) fn check_offline_download(host: &mut Host) {
         assert_eq!(*task.progress.lock().unwrap(), Some(31));
     }
     let stopped = host
-        .model_command(&json!({"action":"cancelDownload","model":laya::ID}))
+        .model_command(&json!({"action":"cancelDownload","model":local::FIXTURE.id}))
         .unwrap();
     assert_eq!(stopped["available"], json!([]));
     assert!(host.download.is_none());
     assert_eq!(host.status()["downloading"], false);
     assert!(task.progress.lock().unwrap().is_none());
-    assert!(!host.root.join(laya::ID).exists());
+    assert!(!host.root.join(local::FIXTURE.id).exists());
 }
 
 #[test]

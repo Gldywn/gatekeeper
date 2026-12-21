@@ -203,7 +203,7 @@ fn fixture_installs_only_on_request_and_cannot_authorize_reads() {
     // An expired retry must not start another check just as removal is confirmed.
     host.local[id].set(
         FIXTURE.current(&root).unwrap(),
-        crate::laya::Status::Retry(Instant::now()),
+        crate::installation::Status::Retry(Instant::now()),
     );
     host.model_command(&json!({"action":"removeModel","model":id}))
         .unwrap();
@@ -226,10 +226,10 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|m| m["id"] != crate::laya::ID)
+            .all(|m| m["id"] != crate::local::FIXTURE.id)
     );
     assert!(
-        host.model_command(&json!({"action":"downloadModel","model":crate::laya::ID}))
+        host.model_command(&json!({"action":"downloadModel","model":crate::local::FIXTURE.id}))
             .is_err()
     );
     let cloud = &catalog["available"][0]["id"];
@@ -262,159 +262,12 @@ fn switching_models_keeps_keys_private_and_never_activates_a_missing_file() {
     assert!(!active.to_string().contains(&other));
     assert!(
         host.model_command(&json!({"action":"saveModel","activate":true,
-        "model":crate::laya::ID,"policy":policy}))
+        "model":crate::local::FIXTURE.id,"policy":policy}))
             .is_err()
     );
     shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.model_command(&list).unwrap(), active);
-    shutdown(host);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-#[ignore = "uses the bundled service and Unix sockets"]
-fn replacing_a_missing_or_rejected_installation_requires_new_consent() {
-    use crate::{
-        laya::{self, ID},
-        local::{LAYA, invalid_bundle},
-    };
-    if !laya::supported() {
-        return;
-    }
-    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-    let root = path.canonicalize().unwrap();
-    let partial = root.join(ID).join("partial");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(root.join(ID))
-        .unwrap();
-    fs::create_dir(&partial).unwrap();
-    let mut host = start_with_service(&root, "test-service");
-    assert!(!partial.exists());
-    let list = json!({"action":"models"});
-    let catalog = host.model_command(&list).unwrap();
-    let index = catalog["available"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|m| m["id"] == ID)
-        .unwrap();
-    let revision = Uuid::new_v4();
-    let mut restored = host.profiles.registry().clone();
-    restored.selection = Some(
-        serde_json::from_value(json!({"model":ID,
-        "revision":revision,"policy":catalog["policy"],"no_credential":true,"key":""}))
-        .unwrap(),
-    );
-    host.profiles.save_registry(restored).unwrap();
-    let missing = host.model_command(&list).unwrap();
-    assert_eq!(missing["available"][index]["state"], "download");
-    assert!(host.profiles.registry().selection.is_none());
-    assert_ne!(missing["selected"]["revision"], json!(revision));
-
-    let folder = invalid_bundle(&root);
-    let partial = root.join("moved");
-    let replaced = host.model_command(&list).unwrap();
-    assert_eq!(replaced["available"][index]["state"], "unavailable");
-    assert_eq!(replaced["selected"]["inUse"], false);
-    let mut activate = json!({"action":"saveModel","activate":true,"model":ID,
-        "policy":catalog["policy"],"revision":revision});
-    assert!(host.model_command(&activate).is_err());
-    activate["revision"] = replaced["selected"]["revision"].clone();
-    assert!(host.model_command(&activate).is_err());
-    // Simulate a previous successful load to exercise consent loss without real weights.
-    let initialized =
-        |host: &Host| host.local[ID].set(LAYA.current(&root).unwrap(), laya::Status::Ready);
-    let question = b"{\"id\":1,\"instructions\":\"\",\"state\":\"\",\"score\":false}\n";
-    enum Restore {
-        AfterTick,
-        BeforeTick,
-        BeforeQuit,
-        AfterQuit,
-    }
-    use Restore::*;
-    for restore in [AfterTick, BeforeTick, BeforeQuit, AfterQuit] {
-        initialized(&host);
-        let active = host.model_command(&activate).unwrap();
-        host.local[ID].set(LAYA.current(&root).unwrap(), laya::Status::Checking);
-        let checking = host.model_command(&list).unwrap();
-        assert_eq!(checking["hasSelection"], true);
-        assert_eq!(checking["selected"]["inUse"], false);
-        assert_eq!(checking["available"][index]["checking"], true);
-        initialized(&host);
-        assert_eq!(
-            host.model_command(&list).unwrap()["selected"]["inUse"],
-            true
-        );
-        let model = serde_json::from_value(active["selected"]["revision"].clone()).unwrap();
-        host.armed.insert(
-            Uuid::new_v4(),
-            automatic::Activation {
-                destination: Uuid::new_v4(),
-                token: Uuid::new_v4(),
-                model,
-            },
-        );
-        assert!(host.local[ID].intact());
-        fs::rename(&folder, &partial).unwrap();
-        if matches!(restore, AfterTick) {
-            host.tick().unwrap();
-        } else {
-            host.local[ID]
-                .serve(&root, &question[..], std::io::sink())
-                .unwrap();
-        }
-        if !matches!(restore, AfterQuit) {
-            fs::rename(&partial, &folder).unwrap();
-        }
-        if matches!(restore, BeforeQuit | AfterQuit) {
-            shutdown(host);
-            if matches!(restore, AfterQuit) {
-                fs::rename(&partial, &folder).unwrap();
-            }
-            host = start_with_service(&root, "test-service");
-        } else {
-            host.tick().unwrap();
-        }
-        assert!(host.armed.is_empty());
-        assert!(host.profiles.registry().selection.is_none());
-        assert!(
-            host.model_command(&json!({"action":"saveModel","activate":true,
-            "model":ID,"policy":catalog["policy"],"revision":model}))
-                .is_err()
-        );
-        activate["revision"] = host.model_command(&list).unwrap()["selected"]["revision"].clone();
-    }
-    initialized(&host);
-    host.model_command(&activate).unwrap();
-    let mut output = Vec::new();
-    host.local[ID]
-        .serve(&root, &question[..], &mut output)
-        .unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output).unwrap(),
-        json!({"id":1,"value":null})
-    );
-    host.restart().unwrap();
-    assert!(host.profiles.registry().selection.is_none());
-    let failed = host.model_command(&list).unwrap();
-    assert_eq!(failed["available"][index]["state"], "unavailable");
-    assert_eq!(failed["selected"]["inUse"], false);
-    assert!(host.profiles.registry().selection.is_none());
-    let remove =
-        json!({"action":"removeModel","model":ID,"revision":failed["selected"]["revision"]});
-    host.model_command(&remove).unwrap();
-    assert!(!folder.exists());
-    let folder = invalid_bundle(&root);
-    let repaired = host.model_command(&list).unwrap();
-    assert_eq!(repaired["available"][index]["state"], "unavailable");
-    assert_eq!(repaired["selected"]["inUse"], false);
-    fs::remove_file(folder.join("tokenizer.json")).unwrap();
-    let incomplete = host.model_command(&list).unwrap();
-    assert_eq!(incomplete["available"][index]["state"], "unavailable");
-    assert_eq!(incomplete["available"][index]["failed"], true);
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }

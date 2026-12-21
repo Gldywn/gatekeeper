@@ -529,7 +529,7 @@ export function result(sql: string): Result {
   );
 }
 
-// Descriptors as the service lists them (packages/service/src/{jev,gemini,laya}.ts).
+// Descriptors as the service lists them (packages/service/src/{jev,gemini}.ts).
 const cloud = {
   location: "cloud",
   disclosure: "sql",
