@@ -1883,6 +1883,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await arm("write", warehouse)).toBeNull();
     expect(await arm("read", warehouse)).toEqual({ mode: "read", generation: expect.any(String) });
     expect(await arm("write", { ...open, destinationRevision: "2" })).toBeNull();
+    const stale = await arm("read");
+    const fresh = await arm("read");
+    const raise = { command: "mode", ...scopeOf(open), mode: "write" };
+    expect(await send({ ...raise, expected: stale.generation })).toBeNull();
+    expect(await send({ ...raise, expected: fresh.generation })).toMatchObject({ mode: "write" });
     let allowed = false;
     const card = async (sql: string) => {
       await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });

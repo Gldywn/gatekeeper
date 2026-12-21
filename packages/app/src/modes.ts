@@ -116,7 +116,7 @@ function modal(title: string, body: string, action: string, danger: boolean, req
   button.dataset.gesture = JSON.stringify(request);
   return { dialog, button, answer };
 }
-function arm(p: Profile, m: AccessMode, auto: boolean, request: object) {
+function arm(p: Profile, m: AccessMode, auto: boolean, modeRequest: object) {
   const danger = m === "destructive";
   const title = `Enable ${modeNames[m]} Mode`;
   const explanation = danger
@@ -131,16 +131,19 @@ function arm(p: Profile, m: AccessMode, auto: boolean, request: object) {
     ? `<label class="typed">Type the database name to confirm.<input type="text" spellcheck="false" autocomplete="off" placeholder="${escapeName(p.database)}"></label>`
     : "";
   const body = `<div class="arm-context">${identity(p)}</div><p>${explanation}</p>${notice ? `<p class="privacy">${notice}</p>` : ""}${challenge}`;
+  const request = { ...modeRequest, challenge: danger ? "" : undefined };
   const { dialog, button, answer } = modal(title, body, title, danger, request);
   if (danger) {
     const field = dialog.querySelector("input")!;
     button.disabled = true;
     field.oninput = () => {
+      request.challenge = field.value;
+      button.dataset.gesture = JSON.stringify(request);
       button.disabled = !field.value.trim() || field.value !== p.database;
     };
     field.focus();
   }
-  return { dialog, answer };
+  return { dialog, answer, request };
 }
 
 export function confirmRun(p: Profile, mode: AccessMode, sql: string, request: object) {
@@ -241,8 +244,7 @@ export function connectionControls(
           action: "mode",
           ...context,
           mode: next,
-          expected: current?.generation,
-          challenge: next === "destructive" ? profile.database : undefined,
+          expected: next === "read" ? undefined : current?.generation,
         };
         const raise = rank(next) > rank(mode);
         if (!raise && next !== mode) option.dataset.gesture = JSON.stringify(request);
@@ -255,6 +257,7 @@ export function connectionControls(
             dialog = confirmation.dialog;
             if (!(await confirmation.answer) || !group.isConnected || group.dataset.key !== key)
               return;
+            return send(confirmation.request);
           }
           await send(request);
         };

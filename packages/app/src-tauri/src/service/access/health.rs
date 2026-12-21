@@ -223,9 +223,12 @@ impl Host {
         match body["action"].as_str() {
             Some("mode") => {
                 let mode = body["mode"].as_str().ok_or(())?;
+                if mode == "read" {
+                    return self.set_mode(id, revision, mode, None);
+                }
                 let expected = serde_json::from_value(body["expected"].clone()).map_err(|_| ())?;
-                if !matches!(mode, "read" | "write" | "destructive")
-                    || (mode != "read" && !self.can_write(id, revision))
+                if !matches!(mode, "write" | "destructive")
+                    || !self.can_write(id, revision)
                     || (mode == "destructive" && body["challenge"] != conn.fields.database)
                 {
                     return Err(());

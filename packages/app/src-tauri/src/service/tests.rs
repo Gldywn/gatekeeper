@@ -1271,7 +1271,11 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
         assert_eq!(bound["access"], "write");
         assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "write");
     }
-    arm(&mut host, "read").unwrap();
+    host.handle(
+        &json!({"action":"mode","profileId":id,"destinationRevision":revision,"mode":"read"}),
+    )
+    .unwrap();
+    assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "read");
     arm(&mut host, "write").unwrap();
     for (r, bound, _) in host.reviews.waiting() {
         assert!(host.dispatch(r, &bound).is_err());
