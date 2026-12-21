@@ -226,23 +226,32 @@ export function markExecuting(
 }
 
 // Only the executing plugin calls this when its final checks stopped SQL before runQuery.
-export function withdrawExecution(ctx: StoreContext, id: string, leaseId: string): void {
+// A return to review drops the settlement window the approval added: the lease ends by the
+// proposal's expiry, and an overdue proposal expires. Settling a failure keeps the window.
+export function withdrawExecution(
+  ctx: StoreContext,
+  id: string,
+  leaseId: string,
+  review = false,
+): void {
   const row = requireLease(ctx, id, leaseId);
   if (row.state !== "executing") throw new StoreError("INVALID_STATE", "Not executing");
   // Nothing ran under this binding, so history must not record it.
   ctx.db
     .prepare(
       `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL,
+       lease_expires_at = CASE WHEN ? THEN min(lease_expires_at, expires_at) ELSE lease_expires_at END,
        policy_json = json_remove(policy_json, '$.approval.confirmed', '$.reservation')
        WHERE id = ? AND lease_id = ? AND state = 'executing'`,
     )
-    .run(id, leaseId);
+    .run(Number(review), id, leaseId);
   logAudit(ctx, {
     requestId: id,
     event: "execution_withdrawn",
     fromState: "executing",
     toState: "leased",
   });
+  if (review) settleQueue(ctx);
 }
 
 /** Resolve a leased/executing request to its terminal state. */

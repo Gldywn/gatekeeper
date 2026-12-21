@@ -343,7 +343,8 @@ export function decideReview(
   }
   if (action.kind === "withdraw") {
     if (handedOff) throw Error();
-    withdrawExecution(ctx, id, leaseId);
+    // Without authority the request is refused below, as its agent already reads it.
+    withdrawExecution(ctx, id, leaseId, !!live);
     if (source === "automatic" && action.permissionHold)
       ctx.db
         .prepare(

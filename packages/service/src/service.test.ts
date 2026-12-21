@@ -997,6 +997,66 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(get(ctx, live.requestId)?.state).toBe("rejected");
   });
 
+  it("ends a review lease by the proposal's expiry after a withdrawal, not a failure", async () => {
+    const app = await labeled();
+    const { ctx, client, send } = app;
+    const now = ctx.now();
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(now);
+    const act = (action: object) => send({ command: "review", action });
+    let allowed = false;
+    // An approved read whose proposal expires one second from now, with the approval's window.
+    const approved = async (key: string) => {
+      clock.mockReturnValue(now);
+      const { requestId } = await call(client, propose, { ...proposal, idempotency_key: key });
+      ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(now + 1000, requestId);
+      if (!allowed) await app.answer("allow");
+      allowed = true;
+      const card = await app.claim(billing);
+      expect(card).toMatchObject({ requestId, leaseExpiresAt: now + 1000 });
+      const { leaseId, generation, registrationId, sql, profileId, destinationRevision } = card;
+      const { bound } = await act({
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        profileId,
+        destinationRevision,
+        source: "human",
+        kind: "approve",
+      });
+      expect(get(ctx, requestId)?.leaseExpiresAt).toBe(now + 30_000);
+      return { requestId, bound };
+    };
+    const early = await approved("early");
+    expect(await act({ ...early.bound, kind: "withdraw" })).toEqual({});
+    expect(get(ctx, early.requestId)).toMatchObject({
+      state: "leased",
+      leaseExpiresAt: now + 1000,
+    });
+    clock.mockReturnValue(now + 1001);
+    expect(await call(client, read, { request_id: early.requestId })).toMatchObject({
+      state: "expired",
+    });
+    const late = await approved("late");
+    clock.mockReturnValue(now + 2000);
+    expect(await act({ ...late.bound, kind: "withdraw" })).toEqual({});
+    expect(get(ctx, late.requestId)?.state).toBe("expired");
+    const failed = await approved("failed");
+    clock.mockReturnValue(now + 2000);
+    const outcome = { status: "failed", error: "Stop requested" };
+    expect(await act({ ...failed.bound, kind: "resolve", outcome })).toEqual({});
+    expect(get(ctx, failed.requestId)?.state).toBe("failed");
+    // Once access is gone, the agent reads a refusal, and a withdrawn attempt stays refused.
+    const unheld = await approved("unheld");
+    clock.mockReturnValue(now + 2000);
+    await app.answer("withdraw");
+    const refused = { state: "rejected" };
+    expect(await call(client, read, { request_id: unheld.requestId })).toMatchObject(refused);
+    expect(await act({ ...unheld.bound, kind: "withdraw" })).toEqual({});
+    expect(get(ctx, unheld.requestId)?.state).toBe("rejected");
+  });
+
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
     const app = await labeled();
     const revision = randomUUID(),

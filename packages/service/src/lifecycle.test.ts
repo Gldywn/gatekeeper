@@ -1155,7 +1155,17 @@ class Run {
       if (!current || attempt.dispatched) return this.refuse(reply, undo, "withdraw");
       same("model", "withdraw", reply, {});
       const live = this.liveAllowed(q);
-      Object.assign(q, { state: "leased", attempt: undefined, access: null, armed: null });
+      Object.assign(q, {
+        state: "leased",
+        lease: {
+          ...q.lease!,
+          until: live ? Math.min(q.lease!.until, q.expiresAt) : q.lease!.until,
+        },
+        attempt: undefined,
+        access: null,
+        armed: null,
+      });
+      if (live) this.settle();
       this.dropCheck(bound.leaseId, "decided");
       if (!live) this.invalidate();
       return true;
@@ -1521,6 +1531,8 @@ class Run {
                 row.access !== null
               : row.lease_id === null && row.attempt_id === null && row.decided_at !== null;
       if (!shaped) broken("never-lost", "row shape", index, row);
+      if (row.state === "leased" && row.lease_expires_at! > row.expires_at)
+        broken("review-lease", "a review lease outlives its proposal", index, row);
       let effective = row.state;
       if (effective === "leased" && row.lease_expires_at! < now) effective = "pending";
       if (effective === "pending" && lapsed(row.expires_at, now)) effective = "expired";
