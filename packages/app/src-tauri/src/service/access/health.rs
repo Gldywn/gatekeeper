@@ -56,7 +56,7 @@ impl Access {
         self.watches.insert(id, watch);
     }
 
-    pub(super) fn keep_current(&mut self, profiles: &Profiles) {
+    pub(in crate::service) fn keep_current(&mut self, profiles: &Profiles) {
         self.manual
             .retain(|(id, rev)| profiles.revision(*id) == Some(*rev));
         self.watches
