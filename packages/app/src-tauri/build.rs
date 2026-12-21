@@ -21,6 +21,7 @@ fn main() {
             "proof-service.mjs",
             "../../../pnpm-lock.yaml",
             "kev-fixture.c",
+            "../kev/confine.h",
             "../../service/src",
             "../../service/evals",
             "../../sql/src",

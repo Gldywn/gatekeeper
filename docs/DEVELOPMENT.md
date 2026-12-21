@@ -78,7 +78,8 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
 `agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
-`checking`, `ready`, `failed`, `memory`). `preview/frame.html?w=440&h=760` renders it at a fixed size.
+`checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).
+`preview/frame.html?w=440&h=760` renders it at a fixed size.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
 what the native host draws: the window frame, the connection editor's native fields, menus
@@ -264,7 +265,8 @@ changed input and never resolves dependencies or builds from source. It writes
 its regular files with sizes and digests. Two builds from the same inputs, Xcode and macOS
 print the same inventory digest, and `inventory.json` records that toolchain. `kev:check`
 installs those files the way the app's installer does, runs the copy with an empty
-environment, checks a Metal operation, and runs it again next to hostile
+environment, checks a Metal operation, expects it to fail to start a process and to leave with a
+parent that is killed while Python is stuck, and runs it again next to hostile
 Python files and settings. To change the wheels, take Kev's `uv.lock` at the new revision, run
 `node packages/app/kev/lock.mjs <uv.lock>` and review the output before replacing `wheels`.
 The build refuses wheels that differ from what the pinned lock gives as of
@@ -278,9 +280,11 @@ entries. `pin.json` holds the four values the app checks. `kev:check --signed` i
 verifies the extracted bundle against its identifier and team, and starts it from a test host
 (`kev/host.m`) that it compiles and signs as the app with the model group. The host passes one
 end of a socket pair on descriptor 3, the way the app will. The check expects the helper to
-answer over it, run sandboxed, read a file the host put in the model group, fail to read a host
-file, connect, send or listen, and keep temporary files in its container. It also expects
-macOS to refuse the helper from Node and from a host signed with another identifier. It needs
+answer over it, run sandboxed, read a file the host put in the model group, fail to read or
+write a host file, start a process, connect, send or listen, and keep temporary files in its
+container. The host also makes a Unix socket and a Keychain item named
+`dev.trygatekeeper.kev-check`, which the helper must fail to reach, and removes both. It also
+expects macOS to refuse the helper from Node and from a host signed with another identifier. It needs
 `GATEKEEPER_SIGNING_IDENTITY` and a Developer ID helper, so it runs on the owner's Mac. It
 leaves the helper's container in `~/Library/Containers` and the group container in
 `~/Library/Group Containers`, both tied to the release signature.

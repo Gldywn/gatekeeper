@@ -1,8 +1,10 @@
 // Proves the built helper is relocatable and isolated: installed the way the app's installer
 // does into a path with spaces, with the original set aside, it runs with an empty environment,
-// refuses arguments and ignores hostile Python files and settings.
-import { execFileSync, spawnSync } from "node:child_process";
+// refuses arguments, ignores hostile Python files and settings, starts no process and leaves
+// with its parent.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   copyFileSync,
   existsSync,
@@ -16,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { KEV, MODELS, matches, ROOT } from "./inputs.mjs";
 import { OUT } from "./variant.mjs";
 
@@ -120,7 +123,8 @@ if (signed) {
   ]) {
     hosts[name] = join(root, `host ${name}`);
     const clang = ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-fobjc-arc"];
-    const files = ["-framework", "Foundation", join(KEV, "host.m"), "-o", hosts[name]];
+    const frameworks = ["-framework", "Foundation", "-framework", "Security"];
+    const files = [...frameworks, join(KEV, "host.m"), "-o", hosts[name]];
     execFileSync("/usr/bin/xcrun", [...clang, ...files], tools);
     execFileSync("/usr/bin/codesign", [
       "--force",
@@ -185,6 +189,13 @@ try {
   );
   if (report) console.log(JSON.stringify({ ...report, path: report.path.length }));
   expect("writes nothing in HOME", readdirSync(home).length === 0, readdirSync(home).join("\n"));
+  // The limit refuses with EAGAIN. A sandbox can refuse first, with an error of its own.
+  expect(
+    "cannot start a child process",
+    report?.children.length === 2 &&
+      report.children.every((v) => v === "EAGAIN" || (signed && v === "EPERM")),
+    JSON.stringify(report?.children),
+  );
 
   if (signed) {
     const s = report?.sandbox ?? {};
@@ -195,11 +206,34 @@ try {
     try {
       echoed = JSON.parse(clean.outcome.reply).nonce;
     } catch {}
-    expect("the host reaches the model group and loopback", clean.outcome?.loopback === true, "");
+    // Each refusal counts only because the host itself can do the same thing.
+    const { loopback, socket, keychain } = clean.outcome ?? {};
+    const reached = loopback === true && socket === true && keychain === true;
+    expect(
+      "the host reaches the model group, both sockets and its Keychain item",
+      reached,
+      JSON.stringify(clean.outcome),
+    );
     expect("the helper answers on its private socket", echoed === clean.outcome?.nonce, "");
     expect("the helper runs in the app sandbox", s.sandboxed === true, detail);
     expect("the helper reads the model group", s.group === true, detail);
     expect("the helper cannot read the host's files", denied(s.host_file), detail);
+    expect(
+      "the helper cannot write outside its container and the model group",
+      denied(s.create) &&
+        denied(s.change) &&
+        !existsSync(`${hostFile}.new`) &&
+        readFileSync(hostFile, "utf8") === "host data\n",
+      detail,
+    );
+    expect("the helper cannot reach the app's Unix sockets", denied(s.unix), detail);
+    // 0 is success. -50 is a malformed question, which would prove nothing.
+    const secret = s.keychain?.secret;
+    expect(
+      "the helper cannot read the app's Keychain item",
+      Number.isInteger(secret) && secret !== 0 && secret !== -50,
+      detail,
+    );
     expect(
       "the helper cannot connect, send or listen",
       denied(s.connect) && denied(s.send) && denied(s.listen),
@@ -259,6 +293,31 @@ try {
       other.signal === 9 && other.stdout === "",
       `exit ${other.status}, signal ${other.signal}, spawn ${other.outcome?.spawn}\n${other.stderr}`,
     );
+  }
+
+  if (!signed) {
+    // The app can crash while native code holds Python for good. `time` stands in for the app: it
+    // starts the helper and is killed.
+    const stuck =
+      "import ctypes, os\nprint(os.getpid(), flush=True)\nctypes.PyDLL(None).sleep(600)\n";
+    writeFileSync(entry, stuck);
+    const app = spawn("/usr/bin/time", [executable], {
+      env: {},
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const pid = Number(await Promise.race([once(app.stdout, "data"), once(app, "close")]));
+    const alive = () => {
+      try {
+        return pid > 1 && process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const started = alive();
+    app.kill("SIGKILL");
+    for (let i = 0; i < 50 && alive(); i++) await wait(100);
+    expect("leaves with its parent, even stuck in native code", started && !alive(), `pid ${pid}`);
+    if (alive()) process.kill(pid, "SIGKILL");
   }
 
   if (model) {

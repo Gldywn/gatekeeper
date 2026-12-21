@@ -1,28 +1,46 @@
-// Stands in for the Kev helper in tests: the same channel and framing with canned answers.
-// A test holds or fails its load through a file beside the installation, or names a failure in
-// the statement.
+// Stands in for the Kev helper in tests: the same limits, channel and framing with canned
+// answers. A test holds or fails a phase through a file beside the installation, or names a
+// failure in the statement. Each start adds its process id to `starts` there.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
-static char line[1 << 22];
+#include "../kev/confine.h"
+
+static char line[1 << 22], root[4096], path[4200];
+
+static const char *beside(const char *name) {
+    snprintf(path, sizeof path, "%s/../%s", root, name);
+    return path;
+}
+
+static void note(const char *name) {
+    FILE *file = fopen(beside(name), "a");
+    if (!file) exit(1);
+    fprintf(file, "%d\n", getpid());
+    fclose(file);
+}
+
+static void hold(const char *name) {
+    while (!access(beside(name), F_OK)) usleep(10000);
+}
 
 int main(void) {
     FILE *in = fdopen(3, "r"), *out = fdopen(dup(3), "w");
-    char note[4096], slow[4096];
-    if (!in || !out || !fgets(line, sizeof line, in) ||
-        sscanf(line, "{\"model\":\"%4000[^\"]", note) != 1)
+    if (confine() || !in || !out || !fgets(line, sizeof line, in) ||
+        sscanf(line, "{\"model\":\"%4000[^\"]", root) != 1)
         return 1;
-    strcat(strcpy(slow, note), "/../../slow-init");
-    while (!access(slow, F_OK)) usleep(10000);
-    strcat(note, "/../../fail-init");
-    if (!access(note, F_OK)) return 1;
+    note("starts");
+    hold("slow-init");
+    if (!access(beside("fail-init"), F_OK)) return 1;
     fputs("{\"protocol\":1,\"limit\":8192}\n", out);
     fflush(out);
     while (fgets(line, sizeof line, in)) {
         if (strstr(line, "fixture_crash")) return 9;
-        while (strstr(line, "fixture_hang")) pause();
+        if (strstr(line, "fixture_hang")) {
+            note("hangs");
+            while (1) pause();
+        }
         char *id = strstr(line, "\"id\":");
         if (!id) return 1;
         fprintf(out, "{\"id\":%ld,\"value\":%s}\n", strtol(id + 5, NULL, 10),
@@ -32,5 +50,6 @@ int main(void) {
                     : "100");
         fflush(out);
     }
+    hold("slow-exit");
     return 0;
 }

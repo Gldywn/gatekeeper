@@ -2,17 +2,39 @@
 // app will: directly, with its own end of a private socket on fd 3 and every other descriptor
 // closed. Signed as the app with the model group, it also proves its own side of the boundary.
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 static int fail(const char *what) {
     fprintf(stderr, "kev host: %s\n", what);
     return 70;
+}
+
+// Made and read the way the app keeps its own vault, under a name the app never uses.
+static NSString *const service = @"dev.trygatekeeper.kev-check", *const account = @"stand-in";
+static NSMutableDictionary *stand_in(void) {
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+              (__bridge id)kSecAttrService: service,
+              (__bridge id)kSecAttrAccount: account} mutableCopy];
+}
+
+static bool keep(NSData *secret) {
+    // A run that was killed can have left one.
+    SecItemDelete((__bridge CFDictionaryRef)stand_in());
+    NSMutableDictionary *item = stand_in(), *query = stand_in();
+    item[(__bridge id)kSecValueData] = secret;
+    query[(__bridge id)kSecReturnData] = @YES;
+    CFTypeRef found = NULL;
+    return SecItemAdd((__bridge CFDictionaryRef)item, NULL) == errSecSuccess &&
+           SecItemCopyMatching((__bridge CFDictionaryRef)query, &found) == errSecSuccess &&
+           [CFBridgingRelease(found) isEqual:secret];
 }
 
 int main(int argc, char **argv) {
@@ -35,6 +57,16 @@ int main(int argc, char **argv) {
             return fail("cannot listen on loopback");
         // The same connection the helper attempts, from outside its sandbox.
         bool reachable = !connect(client, (struct sockaddr *)&loopback, length);
+
+        // The same place, folder mode and kind as the app's own sockets.
+        char folder[] = "/private/tmp/gk-kev-check-XXXXXX";
+        struct sockaddr_un local = {.sun_family = AF_UNIX};
+        int server = socket(AF_UNIX, SOCK_STREAM, 0), peer = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (server < 0 || peer < 0 || !mkdtemp(folder)) return fail("cannot make the socket folder");
+        snprintf(local.sun_path, sizeof local.sun_path, "%s/show.sock", folder);
+        bool open = !bind(server, (struct sockaddr *)&local, sizeof local) && !listen(server, 4) &&
+                    !connect(peer, (struct sockaddr *)&local, sizeof local);
+        bool kept = keep([nonce dataUsingEncoding:NSUTF8StringEncoding]);
 
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return fail("socketpair");
@@ -67,7 +99,8 @@ int main(int argc, char **argv) {
         int status = 0;
         if (!refused) {
             NSDictionary *request = @{@"nonce": nonce, @"group": file.path, @"private": @(argv[3]),
-                                      @"port": @(ntohs(loopback.sin_port))};
+                                      @"port": @(ntohs(loopback.sin_port)),
+                                      @"socket": @(local.sun_path), @"keychain": @[service, account]};
             NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] mutableCopy];
             [line appendBytes:"\n" length:1];
             // A helper that exits early leaves the request unread; that is its own failure.
@@ -80,6 +113,9 @@ int main(int argc, char **argv) {
             }
         }
         [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+        unlink(local.sun_path);
+        rmdir(folder);
+        bool removed = SecItemDelete((__bridge CFDictionaryRef)stand_in()) == errSecSuccess;
 
         NSDictionary *result = @{
             @"spawn": refused ? @(strerror(refused)) : NSNull.null,
@@ -88,6 +124,8 @@ int main(int argc, char **argv) {
             @"reply": [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding] ?: @"",
             @"nonce": nonce,
             @"loopback": @(reachable),
+            @"socket": @(open),
+            @"keychain": @(kept && removed),
         };
         NSData *json = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingSortedKeys error:nil];
         printf("%.*s\n", (int)json.length, (const char *)json.bytes);

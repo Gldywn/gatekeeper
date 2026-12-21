@@ -6,10 +6,12 @@ reports what the app sandbox allows when the app passes its private socket, and 
 line.
 """
 
+import contextlib
 import ctypes
 import errno
 import json
 import os
+import resource
 import socket
 import sys
 import tempfile
@@ -48,6 +50,25 @@ def outcome(action):
         return errno.errorcode.get(error.errno, type(error).__name__)
 
 
+def children():
+    """Try both ways to start a process, after an attempt to lift the launcher's limit."""
+    with contextlib.suppress(ValueError):
+        resource.setrlimit(resource.RLIMIT_NPROC, (10, 10))
+
+    def fork():
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0)
+        os.waitpid(pid, 0)
+        return "allowed"
+
+    def spawn():
+        os.waitpid(os.posix_spawn("/usr/bin/true", ["true"], {}), 0)
+        return "allowed"
+
+    return [outcome(fork), outcome(spawn)]
+
+
 def private_channel():
     """The socket the app passes on fd 3, claimed before any library can open a file there."""
     try:
@@ -58,7 +79,8 @@ def private_channel():
 
 def sandbox_probe(channel):
     """Report what the app sandbox lets this process do. The host names a file in the model
-    group, a file of its own and a loopback port it listens on, and gets its nonce back."""
+    group, a file of its own, a loopback port and a Unix socket it listens on, and a Keychain item it
+    made. It gets its nonce back."""
     if channel is None:
         return None
     with channel, channel.makefile("rwb") as stream:
@@ -83,6 +105,31 @@ def sandbox_probe(channel):
                 s.listen()
                 return "allowed"
 
+        def write(path, mode):
+            with open(path, mode):
+                return "allowed"
+
+        def unix():
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(request["socket"])
+                return "allowed"
+
+        def keychain(secret):
+            """The status of a lookup without a prompt: of the item, or of what it protects."""
+            security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+            security.SecKeychainSetUserInteractionAllowed(False)
+            service, account = (name.encode() for name in request["keychain"])
+            size, found = ctypes.c_uint32(), ctypes.c_void_p()
+            wanted = (ctypes.byref(size), ctypes.byref(found), None)
+            return security.SecKeychainFindGenericPassword(
+                None,
+                len(service),
+                service,
+                len(account),
+                account,
+                *(wanted if secret else (None, None, ctypes.byref(found))),
+            )
+
         def temporary():
             with tempfile.NamedTemporaryFile() as f:
                 return os.path.dirname(f.name)
@@ -94,6 +141,10 @@ def sandbox_probe(channel):
             "connect": outcome(connect),
             "send": outcome(send),
             "listen": outcome(listen),
+            "create": outcome(lambda: write(request["private"] + ".new", "xb")),
+            "change": outcome(lambda: write(request["private"], "r+b")),
+            "unix": outcome(unix),
+            "keychain": {"item": keychain(False), "secret": keychain(True)},
             "tmpdir": os.environ["TMPDIR"],
             "temporary": outcome(temporary),
         }
@@ -188,6 +239,7 @@ def main(channel):
         "foreign_paths": foreign_paths,
         "modules": len(sys.modules),
         "images": len(images),
+        "children": children(),
         "sandbox": sandbox_probe(channel),
     }
     print(json.dumps(report, sort_keys=True))

@@ -149,12 +149,21 @@ from the app's team. Debug builds accept an ad hoc helper with the pinned hash. 
 do not contain that code, the local test sources or the test cutoffs, and `check-bundle.mjs`
 fails if they appear.
 
-The Kev helper is signed to run in the App Sandbox with no
-network entitlement. It shares one application group with the app, prefixed with the signing
-team. The group holds the model files, but the helper can write there, so the app treats
-everything in it as untrusted. It digests every file before the first load of each launch and
-again whenever a file's identity or change time differs, follows no link and
-rejects unexpected entries. The record of what is installed and the helper itself stay in the
+The Kev helper is signed to run in the App Sandbox with no network entitlement. Its launcher
+refuses child processes before Python starts, with a limit the process cannot raise again, so
+nothing is left of a helper the app has stopped. The launcher also ends the process when the app
+is gone, even if Python is stuck.
+
+It shares one application group with the app, prefixed with the signing team. The group holds
+the model files, but the helper can write there, so the app treats everything in it as
+untrusted. A download is written, unpacked and checked in the app's own folder. One rename then
+moves the finished models into the group. It works on a single volume only, and fails otherwise.
+A removal renames them back before it deletes anything. A rename follows no link, so the app
+never writes or deletes through a name the helper controls. It takes back only what its own
+folder says it installed, and leaves anything else in the group alone. When it reads the group,
+it refuses links and pipes in place of files and any unexpected entry, and digests every file
+before the first load of each launch and again whenever a file's identity or change time
+differs. The record of what is installed and the helper itself stay in the
 app's own folder. The app checks the running process against the pinned hash before sending it
 anything. macOS starts the helper's executables only from code signed as the
 app its bundle identifier names (`dev.trygatekeeper.desktop` for the released helper) with a
@@ -163,13 +172,18 @@ other Python code under this signature. A child of the app itself, such as a Bef
 command, still satisfies that rule. Only someone who can already set those commands can use
 it. The app passes the helper one end of a private socket on descriptor 3.
 `kev:check --signed` proves on a signed build that the helper answers over that socket and
-reads the group, that it cannot read the host's files, connect, send or listen, and that macOS
-refuses to start it from another parent. The App Sandbox still lets a process ask the system
-to open a URL in another app, which the check does not cover.
+reads the group, and that macOS refuses to start it from another parent. It also proves that the
+helper cannot read the host's files, write outside its container and the group, start a process,
+connect, send or listen, reach a Unix socket like the app's, or read a Keychain item like the
+app's without a prompt. The host makes that socket and that item for the check and removes them.
+The App Sandbox still lets a process ask the system to open a URL in another app, which the check
+does not cover.
 
 One atomic record names both directories. Missing or invalid files never
 trigger a transfer. Activation requires a separate choice after initialization, and
-changed files need that choice again.
+changed files need that choice again. Listing the models starts nothing. Only a download, a press on
+Use, a read to check or an agent that Auto mode covers does. A request made before the model is
+deselected or removed cannot start it afterwards.
 
 Scoring needs no network request. The service sends the five questions and the masked SQL
 through the app, which owns the helper process. The app counts the tokens first. A read longer
