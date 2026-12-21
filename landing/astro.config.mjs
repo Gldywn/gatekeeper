@@ -31,9 +31,11 @@ export default defineConfig({
         async resolveId(id, importer, options) {
           if (!importer || id.startsWith("\0")) return;
           const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
-          if (resolved?.id === parser || resolved?.id === parserModule)
+          // Vite adds a version query to dependency URLs in development.
+          const file = resolved?.id.split(/[?#]/, 1)[0];
+          if (file === parser || file === parserModule)
             return options.ssr ? { id: parser, external: true } : demoParser;
-          if (!options.ssr && resolved?.id === wasm) return demoParser;
+          if (!options.ssr && file === wasm) return demoParser;
           return resolved;
         },
       },
