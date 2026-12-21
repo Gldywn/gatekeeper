@@ -1,3 +1,18 @@
+---
+import {
+  history,
+  invoiceDemo,
+  profiles,
+  reviews,
+  voidDuplicates,
+} from "../../../packages/app/preview/fixtures";
+import { demoSql } from "../demo-sql";
+
+const directory = profiles();
+const queue = reviews(directory);
+const story = [...queue, voidDuplicates(queue[0]), ...history(directory)];
+const sample = await demoSql(story.map(({ sql }) => sql));
+---
 <!doctype html>
 <html lang="en">
   <head>
@@ -20,7 +35,8 @@
       }, true);
     </script>
   </head>
-  <body class="mac" data-fixtures="story=invoices&view=pending&profiles=2">
+  <body class="mac" data-fixtures={invoiceDemo}>
+    <script type="application/json" id="demo-sql" is:inline set:html={sample}></script>
     <template>
       <header data-tauri-drag-region><strong data-tauri-drag-region>Gatekeeper</strong></header>
       <main></main>

@@ -7,6 +7,7 @@ import { defineConfig, passthroughImageService } from "astro/config";
 // outside landing/; allow Vite's dev server to read the repo root so the symlink resolves.
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const sql = createRequire(new URL("../packages/sql/package.json", import.meta.url));
+const demoParser = fileURLToPath(new URL("./src/pg-module.ts", import.meta.url));
 
 export default defineConfig({
   // Canonical origin for absolute URLs (sitemap, SEO). Served at the domain root
@@ -18,16 +19,19 @@ export default defineConfig({
   // Off so the dev server shows what ships.
   devToolbar: { enabled: false },
   vite: {
-    // The app embeds its PostgreSQL grammar in the window bundle.
-    assetsInclude: ["**/*.wasm"],
-    // Keep the factory import visible to the alias in development as well as production.
-    optimizeDeps: { exclude: ["libpg-query"], include: ["pg-factory"] },
-    resolve: {
-      alias: {
-        "./libpg-query.js": fileURLToPath(new URL("./src/pg-module.js", import.meta.url)),
-        "pg-factory": sql.resolve("libpg-query/wasm/libpg-query.js"),
+    // Only the site builder needs the grammar. The demo replays its output for the fixed SQL.
+    optimizeDeps: { exclude: ["libpg-query"] },
+    plugins: [
+      {
+        name: "demo-sql",
+        enforce: "pre",
+        resolveId(id, _importer, { ssr }) {
+          if (id === "libpg-query")
+            return ssr ? { id: sql.resolve(id), external: true } : demoParser;
+          if (!ssr && id === "../../sql/src/pg/wasm") return demoParser;
+        },
       },
-    },
+    ],
     server: { fs: { allow: [repoRoot] } },
   },
 });

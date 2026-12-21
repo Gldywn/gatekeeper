@@ -23,7 +23,7 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
-import { positional, type Result, showGrid } from "./results";
+import type { Result } from "./results";
 import { invitation } from "./usage";
 
 const engine = "postgresql";
@@ -593,8 +593,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
             () => null,
           )) as Result | null)
         : null;
+    // Keep Tabulator out of the initial window until there are rows to display.
+    const grid = data?.rows.length ? await import("./results").catch(() => null) : null;
     if (!live || opening !== generation || !detail.isConnected) return;
-    const table = data && positional(data);
+    const table = data && grid?.positional(data);
     if (table) item.result = { ...item.result, ...table };
     else if (entry.truncated && entry.sentCount !== null)
       item.result = {
@@ -631,8 +633,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       toggle.setAttribute("aria-expanded", String(!block.hidden));
       find(".rq-label").textContent = block.hidden ? "Show request" : "Hide request";
     };
-    if (!data || !table?.rows.length) return;
-    release = showGrid(pane, item, data, table, () => tab(false));
+    if (!grid || !data || !table?.rows.length) return;
+    release = grid.showGrid(pane, item, data, table, () => tab(false));
   }
   pane.onclick = async (event) => {
     if (!(event.target instanceof Element)) return;

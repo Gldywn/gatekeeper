@@ -9,7 +9,12 @@ import type { Review } from "../src/review";
 // Synthetic data for the preview only: invented projects, tables and addresses on
 // example.com, so nothing here can be mistaken for a real database or a real person.
 
-const params = new URLSearchParams(document.body.dataset.fixtures ?? location.search);
+export const invoiceDemo = "story=invoices&view=pending&profiles=2";
+const params = new URLSearchParams(
+  typeof document === "undefined"
+    ? invoiceDemo
+    : (document.body.dataset.fixtures ?? location.search),
+);
 const invoices = params.get("story") === "invoices";
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
