@@ -281,10 +281,13 @@ export async function models(
   let catalog: Catalog = await getModels().catch(() => ({ available: [], policy: "" }));
   if (main.firstElementChild !== initial) return;
   let model: Model;
-  // Set while "Use" waits for a local model to prove that it starts.
-  let starting = false;
+  // "Use" on a local model waits until it has proved that it starts. This is what the person
+  // chose, and against which selection.
+  let chosen: string | undefined;
+  const choice = () =>
+    JSON.stringify([model.id, savedFor(catalog, model)?.revision, catalog.selected?.revision]);
   function overview() {
-    starting = false;
+    chosen = undefined;
     main.innerHTML = library(catalog);
     find(".service").onclick = service;
     find(".agents").onclick = agents;
@@ -298,7 +301,7 @@ export async function models(
       };
     (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus();
   }
-  function detail(edit?: Edit) {
+  function detail(edit?: Edit): Promise<void> | undefined {
     main.innerHTML = fields(catalog, model, edit);
     find(".close").onclick = close;
     find(".back").onclick = overview;
@@ -321,8 +324,10 @@ export async function models(
           activate,
           thresholds,
         })) as Catalog;
-        detail();
+        // A menu command can have replaced the page by now.
+        if (error.isConnected) detail();
       } catch {
+        if (!error.isConnected) return;
         (edit === "cutoffs" ? find(".cutoffs") : find(".setup-group")).after(error);
         error.hidden = false;
       } finally {
@@ -330,6 +335,7 @@ export async function models(
       }
     }
     let use = () => save(undefined, true);
+    let finish = (): Promise<void> | undefined => undefined;
     if (!inUse)
       find(".use").onclick = async () => {
         if (
@@ -387,14 +393,14 @@ export async function models(
             find<HTMLProgressElement>("progress").value = model.received;
             find(".resource small").textContent = fileSize(model.downloadBytes!, model.received);
             poll();
-          } else detail();
+          } else await detail();
         } catch {
           if (!resource.isConnected) return;
           if (action === "models") {
             poll(1500);
             return;
           }
-          starting = false;
+          chosen = undefined;
           resource.after(error);
           error.hidden = false;
         } finally {
@@ -406,13 +412,23 @@ export async function models(
           if (resource.isConnected) void refresh("models");
         }, delay);
       use = () => {
-        starting = true;
+        chosen = choice();
         return refresh("checkModel");
       };
-      if (starting && !model.checking) {
-        starting = false;
-        if (model.state === "available" && !model.failed) void save(undefined, true);
-      }
+      finish = () => {
+        if (!chosen || model.checking) return;
+        const current = model.state === "available" && !model.failed && choice() === chosen;
+        if (current && !document.hasFocus()) {
+          // The host refuses a choice from a window in the background.
+          const back = () => {
+            if (chosen && resource.isConnected) void refresh("models");
+          };
+          window.addEventListener("focus", back, { once: true });
+          return;
+        }
+        chosen = undefined;
+        if (current) return save(undefined, true);
+      };
       if (model.checking) {
         find(".remove").disabled = true;
         poll();
@@ -545,6 +561,7 @@ export async function models(
     } else if (find(".edit")) find(".edit").onclick = () => detail("cutoffs");
     update();
     (secret ?? inputs[0] ?? find(".back")).focus();
+    return finish();
   }
   overview();
 }
