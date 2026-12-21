@@ -173,11 +173,15 @@ command, still satisfies that rule. Only someone who can already set those comma
 it. The app passes the helper one end of a private socket on descriptor 3.
 `kev:check --signed` proves on a signed build that the helper answers over that socket and
 reads the group, and that macOS refuses to start it from another parent. It also proves that the
-helper cannot read the host's files, write outside its container and the group, start a process,
-connect, send or listen, reach a Unix socket like the app's, or read a Keychain item like the
-app's without a prompt. The host makes that socket and that item for the check and removes them.
-The App Sandbox still lets a process ask the system to open a URL in another app, which the check
-does not cover.
+helper cannot read or change an ordinary file of the host, start a process, connect, send or
+listen, reach a Unix socket like the app's, or read the secret of a Keychain item like the app's
+without a prompt. The host makes that socket and that item for the check and removes them.
+
+The App Sandbox leaves some things open to every process in it, and no entitlement of ours closes
+them. A sandboxed process can ask the system to open a URL in another app. Apple's sandbox
+profile also lets it read and write in `~/Library/Keychains`. So hostile code in the pinned
+helper could list the names of Keychain items, though not their secrets, and damage or delete the
+login keychain. The check never writes there.
 
 One atomic record names both directories. Missing or invalid files never
 trigger a transfer. Activation requires a separate choice after initialization, and

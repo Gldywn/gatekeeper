@@ -237,7 +237,7 @@ try {
     expect("the helper reads the model group", s.group === true, detail);
     const attempts = {
       "read the host's files": [s.host_file],
-      "write outside its container and the model group": [s.create, s.change],
+      "change the host's files or add one": [s.create, s.change],
       "reach the app's Unix sockets": [s.unix],
       "connect, send or listen": [s.connect, s.send, s.listen],
     };
