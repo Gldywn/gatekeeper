@@ -434,12 +434,13 @@ export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
   }
 }
 
-// A released lease can put an already expired proposal back in the queue.
+// A released lease can put an already expired proposal back in the queue. A proposal is dead
+// from expires_at for claims, grants and reviews, so it expires at that instant too.
 export function settleQueue(ctx: StoreContext, now = ctx.now()): void {
   sweepLeases(ctx, now);
   const expired = ctx.db
     .prepare(
-      "UPDATE requests SET state = 'expired', decided_at = ? WHERE state = 'pending' AND expires_at < ? RETURNING id",
+      "UPDATE requests SET state = 'expired', decided_at = ? WHERE state = 'pending' AND expires_at <= ? RETURNING id",
     )
     .all(now, now) as { id: string }[];
   if (expired.length) notifyDecision(ctx);

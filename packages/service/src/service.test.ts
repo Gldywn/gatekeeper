@@ -949,6 +949,20 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect((await app.client.callTool({ name, arguments: args("e", value) })).isError).toBe(true);
   });
 
+  it("expires a waiting proposal at its deadline, never showing it refused first", async () => {
+    const app = await labeled();
+    const { ctx, client } = app;
+    const { requestId } = await call(client, propose, proposal);
+    const deadline = ctx.now();
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(deadline);
+    ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(deadline, requestId);
+    // Listing the prompts drops each one that no live proposal waits on.
+    expect(await app.grants()).toEqual([]);
+    expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
+    clock.mockReturnValue(deadline + 1);
+    expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
+  });
+
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
     const app = await labeled();
     const revision = randomUUID(),
