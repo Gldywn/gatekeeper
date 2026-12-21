@@ -1,16 +1,20 @@
 import { version } from "../../../package.json";
 import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
+import type { Review } from "../src/review";
 import {
   agents,
   catalog,
   feedbackDrafts,
   history,
+  MIN,
   profiles,
   result,
   reviews,
+  SQL,
   scenario,
   TABLES,
+  voidDuplicates,
 } from "./fixtures";
 
 // The window reaches its host only through the shell command and the desktop and controls
@@ -23,6 +27,7 @@ type Handler = (event: { payload: string }) => void;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
+let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
 const opening = scenario.health === "opening";
 const rejected = scenario.health === "rejected";
@@ -56,12 +61,16 @@ function page(id: string, before?: { decidedAt: number; id: string }) {
   return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
 }
 
-function settle(reference: string, decision: string, reason?: string) {
+function settle(body: Body) {
+  const { reference, decision } = body;
+  const reason = body.reason as string | undefined;
+  const flags = body.flags as Pick<Entry, "sensitivity"> | undefined;
   const row = pending.find((r) => r.reference === reference);
   if (!row) throw Error("unknown review");
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
     const rows = state === "approved" ? result(row.sql) : null;
+    if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
       id: row.id,
       createdAt: row.createdAt,
@@ -79,6 +88,7 @@ function settle(reference: string, decision: string, reason?: string) {
       rowCount: rows?.rowCount ?? null,
       affectedRows: rows?.affectedRows ?? null,
       verdict: row.verdict,
+      sensitivity: flags?.sensitivity,
       kept: !!rows,
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
@@ -120,8 +130,17 @@ function shell(body: Body): unknown {
       return true;
     case "profiles":
       return directory;
-    case "accesses":
-      return {
+    case "accesses": {
+      if (scenario.invoices) {
+        const now = Date.now();
+        for (const row of pending) {
+          if (row.startedAt || row.expiresAt - now >= MIN) continue;
+          row.expiresAt = now + 5 * MIN;
+          // A new reference makes the open card use the renewed deadline too.
+          row.reference += "+";
+        }
+      }
+      const snapshot = {
         drafts: drafts.length,
         agents: roster,
         lost: [],
@@ -134,10 +153,17 @@ function shell(body: Body): unknown {
         ready: modes.filter((m) => m.connected).map((m) => m.profileId),
         automatic: [...automatic],
       };
+      // Let the window show the read's rows before the agent asks for the write.
+      if (followUp) {
+        pending.push(followUp);
+        followUp = undefined;
+      }
+      return snapshot;
+    }
     case "service":
       return { state: scenario.service, usage: !!usage };
     case "offerUsage":
-      return usage === undefined;
+      return !scenario.invoices && usage === undefined;
     case "usageShown":
       usage ??= false;
       return true;
@@ -189,7 +215,7 @@ function shell(body: Body): unknown {
     case "review":
       if (body.decision === "confirm") return "confirmation";
       if (body.decision === "dismiss") return;
-      settle(String(body.reference), String(body.decision), body.reason as string | undefined);
+      settle(body);
       return true;
     case "settings": {
       const profile = directory.find((p) => p.editId === body.editId);

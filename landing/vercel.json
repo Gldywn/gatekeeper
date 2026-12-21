@@ -1,11 +1,10 @@
 {
   "functions": {
-    "api/waitlist.ts": { "maxDuration": 12 },
-    "api/survey.ts": { "maxDuration": 12 }
+    "api/waitlist.ts": { "maxDuration": 12 }
   },
   "headers": [
     {
-      "source": "/plugin-demo(/|/index\\.html)?",
+      "source": "/app-demo(/|/index\\.html)?",
       "headers": [{ "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" }]
     }
   ]

@@ -2,7 +2,7 @@
 
 ## Build from source
 
-Prerequisites: Node >= 22 and pnpm. The Mac app has its own prerequisites, below.
+Prerequisites: Node >= 22 and pnpm. The Mac build has its own prerequisites below.
 
 ```bash
 pnpm install
@@ -35,7 +35,7 @@ database and no Unix socket.
 
 ## Mac app
 
-The workspace build produces only web assets for the unpublished Mac app.
+The workspace build produces only the app’s web assets.
 Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
 and Rust 1.92 or newer. Keep Node 24 on `PATH` for pnpm and workspace tests.
 The service needs a separate official Node 26 distribution with headers.
@@ -67,6 +67,8 @@ from the workspace root to check the native connection probe against a temporary
 loopback peer with generated certificates.
 
 ### Fixture preview
+
+The homepage runs `story=invoices`, so changes to its fixtures affect the public demo.
 
 `pnpm --filter @gatekeeper/app preview:fixtures` serves the app window at
 `http://127.0.0.1:5199/preview/index.html` in any browser, over a fixture host
@@ -346,18 +348,18 @@ too. `GATEKEEPER_TEST_PG_PORT=54329 pnpm --filter @gatekeeper/executor test` run
 conformance suite against it; without the variable it reports as skipped
 ([The reference executor](EXECUTOR.md)).
 
-## Editing the agent skill
+## Editing the agent skills
 
-The skill is a single model-agnostic `SKILL.md` under
-[`skills/gatekeeper/`](../skills/gatekeeper/SKILL.md), distributed through the
-[skills.sh](https://skills.sh) CLI. To change it: edit `skills/gatekeeper/SKILL.md`, commit,
-and re-sync installed copies with `npx skills update`.
+Edit [`skills/gatekeeper/SKILL.md`](../skills/gatekeeper/SKILL.md) for database tasks and
+[`skills/install-gatekeeper/SKILL.md`](../skills/install-gatekeeper/SKILL.md) for setup.
+Refresh the app’s installed skills with `npx skills update gatekeeper install-gatekeeper`.
+Keep the Beekeeper Studio plugin’s skills at the `v1.3.1` tag.
 
 ## Repo layout
 
 ```
 packages/
-  app/               unpublished Mac app
+  app/               desktop app
     src/             local interface and test snapshots
     src-tauri/       Mac host, window policy and installation identity
     preview/         the window in a browser over a fixture host
@@ -384,7 +386,7 @@ packages/
 legacy/
   beekeeper-plugin/  the frozen Beekeeper Studio plugin, 1.3.2
 landing/             marketing site (not part of the shipped product)
-skills/gatekeeper/   the agent skill, installed with `npx skills add`
+skills/              app skills for database tasks and setup
 docs/                architecture, app reads, executor, release runbook
 .github/workflows/   CI and release-please
 .mcp.json.example    MCP client stub of the 1.3.1 npm server
@@ -394,7 +396,7 @@ SECURITY.md          trust boundaries, data handling and supply-chain policy
 
 ## Tech stack
 
-The Mac app uses Rust, Tauri 2 and WKWebView with a static TypeScript and Vite frontend. Its
+The Mac build uses Rust, Tauri 2 and WKWebView with a static TypeScript and Vite frontend. Its
 service is TypeScript on Node 26 with `@modelcontextprotocol/sdk` and `better-sqlite3`, built
 into a single executable. SQL is read with PostgreSQL's own grammar, `libpg-query` compiled to
 WebAssembly. Tooling: Biome (lint + format), Vitest, pnpm workspaces with an exact-pin,

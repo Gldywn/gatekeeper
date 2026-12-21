@@ -1,30 +1,44 @@
----
-// The plugin replaying a scripted session on a test database; visitors can use it and the script
-// waits while they do. It is the compiled replay, kept as it rendered: public/plugin-demo/ with
-// its files in public/_astro/, where they keep the names the page and its scripts load. A direct
-// visit goes to /#demo, and only this origin may frame it (vercel.json). The dev server serves no
-// directory index from public/, so it gets the file itself.
-const demo = import.meta.env.DEV ? "/plugin-demo/index.html" : "/plugin-demo/";
----
-<section class="w showcase" id="demo" aria-label="The Gatekeeper plugin">
-  <p class="desc">A working demo of the Gatekeeper plugin in Beekeeper Studio, on a test database, with Auto mode on. A write waits for Write mode and a read that returns customer emails waits for review. New reads arrive and Auto mode evaluates and approves each one.</p>
+<section class="w showcase" id="demo" aria-labelledby="demo-title">
+  <div class="caption">
+    <p id="demo-title">Try it with sample data</p>
+    <button type="button" disabled>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 11a9 9 0 1 1 2.3 7M3 4v7h7"/>
+      </svg>
+      Restart demo
+    </button>
+  </div>
   <div class="frame g-frame">
-    <iframe src={demo} title="Gatekeeper plugin demo" loading="lazy"></iframe>
+    <iframe title="Gatekeeper" loading="lazy"></iframe>
   </div>
 </section>
+
+<script>
+  const frame = document.querySelector<HTMLIFrameElement>("#demo iframe")!;
+  const restart = document.querySelector<HTMLButtonElement>("#demo button")!;
+  // Native lazy loading can fetch an iframe several screens ahead of the viewport.
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    frame.src = "/app-demo/";
+    restart.disabled = false;
+  });
+  observer.observe(frame);
+  restart.addEventListener("click", () => frame.contentWindow?.location.reload());
+</script>
 
 <style>
   /* A direct visit to the demo lands here (/#demo): clear of the 72px sticky nav. */
   .showcase { scroll-margin-top: 96px; }
-  /* Says what the demo shows before a screen reader enters it; shown instead of the frame
-     without JavaScript, which the demo needs. */
-  .desc { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  :global(html:not([data-js])) .desc { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; max-width: 62ch; margin: 0 auto; text-align: center; color: var(--muted); }
-  :global(html:not([data-js])) .frame { display: none; }
+  :global(html:not([data-js])) .showcase { display: none; }
+  .caption, button { display: flex; align-items: center; }
+  .caption { justify-content: space-between; padding: 0 8px 10px; font-size: 14px; color: var(--muted); }
+  button { gap: 7px; color: var(--g-gold); font: 520 13px var(--g-sans); padding: 8px 0 8px 8px; border: 0; background: none; cursor: pointer; }
+  button:hover { color: var(--text); }
   .frame { position: relative; --g-rim: linear-gradient(180deg, #ffdb92b3, #ffffff26 25%, #ffffff12); }
-  iframe { display: block; width: 100%; height: 700px; border: 0; border-radius: 11px; background: var(--ground); box-shadow: 0 0 0 1px #0009; }
+  iframe { display: block; width: 100%; height: 700px; border: 0; border-radius: 11px; background: var(--g-ground); box-shadow: 0 0 0 1px #0009; }
   @media (max-width: 700px) {
-    .showcase { padding-inline: 8px; }
-    iframe { height: 620px; border-radius: 14px; }
+    .showcase { padding-inline: 8px; scroll-margin-top: 80px; }
+    iframe { height: clamp(620px, 100svh - 160px, 700px); border-radius: 14px; }
   }
 </style>

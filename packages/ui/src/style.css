@@ -55,8 +55,7 @@ body:has(.gk, .gk-gallery) > .tabulator-tooltip {
   font-family: var(--font-ui);
   letter-spacing: -0.008em;
 }
-/* PluginView renders individual plugin fragments in a shadow root. Its fonts
-   are registered on the landing document, outside that root. */
+/* QueueView uses the landing page’s fonts, registered outside its shadow root. */
 :host(.pv) > * {
   --font-ui: var(--g-sans);
   --font-mono: var(--g-mono);

@@ -35,24 +35,35 @@ test("both Vercel hooks keep only known local paths and honor the opt-out", asyn
   }
 });
 
-test("copy and form health carry no data and respect a change of preference", () => {
+test("form failures carry no data and respect a change of preference", () => {
   const events = [];
   globalThis.window = { va: (_, { name, data }) => events.push([name, data]) };
   globalThis.document = Object.assign(new EventTarget(), { querySelector: () => null });
   observeActions();
 
-  document.dispatchEvent(new Event("install-copied"));
-  document.dispatchEvent(new Event("install-copied"));
   storage.set("analytics-off", "1");
   document.dispatchEvent(new Event("waitlist-failed"));
   storage.clear();
   document.dispatchEvent(new Event("waitlist-failed"));
-  assert.deepEqual(events, [
-    ["install_copy", undefined],
-    ["waitlist_failed", undefined],
-  ]);
+  assert.deepEqual(events, [["waitlist_failed", undefined]]);
   window.va = () => {
     throw new Error("Blocked");
   };
   document.dispatchEvent(new Event("waitlist-failed"));
+});
+
+test("restarting the demo does not count a second use on the same page", () => {
+  const events = [];
+  globalThis.window = { va: (_, { name, data }) => events.push([name, data]) };
+  const frame = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), {
+    querySelector: (selector) => (selector === "#demo iframe" ? frame : null),
+  });
+  observeActions();
+  frame.dispatchEvent(new Event("load"));
+  assert.deepEqual(events, []);
+  frame.dispatchEvent(new Event("demo-used"));
+  frame.dispatchEvent(new Event("load"));
+  frame.dispatchEvent(new Event("demo-used"));
+  assert.deepEqual(events, [["demo_used", undefined]]);
 });

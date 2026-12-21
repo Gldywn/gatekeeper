@@ -107,7 +107,7 @@ It writes the entry to `~/.codex/config.toml`.
   }
   ```
 
-Register it unpinned, as above, without asking about a version. A human who wants to pin one follows <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#2-the-mcp-server>. With pnpm 10.14 or later, `pnpm dlx --allow-build=better-sqlite3 @gldywn/gatekeeper-mcp-server` works in place of the full `npx` command. Keep `--allow-build=better-sqlite3` before the package name so pnpm can build the SQLite driver.
+Register it unpinned, as above, without asking about a version. A human who wants to pin one follows <https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md#2-the-mcp-server>. With pnpm 10.14 or later, `pnpm dlx --allow-build=better-sqlite3 @gldywn/gatekeeper-mcp-server` works in place of the full `npx` command. Keep `--allow-build=better-sqlite3` before the package name so pnpm can build the SQLite driver.
 
 Do not expect the tools to work yet: a server registered mid-session is not connected in that session.
 
@@ -135,7 +135,7 @@ The plugin installs from Beekeeper's own plugin manager. If **Tools > Gatekeeper
 
 On 6.2 and later, Beekeeper also keeps a **Read-Only** box per plugin in Tools > Manage Plugins, ticked by default, and refuses every write the plugin runs while it is ticked. Mention it now if the human plans to use Write or Destructive mode: they untick it for Gatekeeper.
 
-**Check:** the human opens **Tools > Gatekeeper** and the plugin tab appears. If it does not, they restart Beekeeper once. If it still does not, <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#if-the-plugin-never-shows-up> covers every case.
+**Check:** the human opens **Tools > Gatekeeper** and the plugin tab appears. If it does not, they restart Beekeeper once. If it still does not, <https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md#if-the-plugin-never-shows-up> covers every case.
 
 ## Step 5: restart the agent, then pair
 
@@ -185,5 +185,5 @@ Anything you were blocked on goes under the last heading with the exact command,
 
 These are the human's steps. Do not run them yourself: give the human the guide's section and answer their questions about it.
 
-- **Update**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#updating>. The plugin updates in Beekeeper's plugin manager, the MCP server through its MCP entry, and the skills through the skills CLI. For a skill pinned in step 3, repeat that step with the new revision. Every agent session that uses Gatekeeper restarts afterwards. The pairing survives an update.
-- **Remove**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#removing>. Its first step, exporting the Audit Trail, needs an agent session that still runs Gatekeeper, so the human does it before anything else.
+- **Update**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md#updating>. The plugin updates in Beekeeper's plugin manager, the MCP server through its MCP entry, and the skills through the skills CLI. For a skill pinned in step 3, repeat that step with the new revision. Every agent session that uses Gatekeeper restarts afterwards. The pairing survives an update.
+- **Remove**: <https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md#removing>. Its first step, exporting the Audit Trail, needs an agent session that still runs Gatekeeper, so the human does it before anything else.

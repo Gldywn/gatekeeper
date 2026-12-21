@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import { prettyJson, rowFields, rowTarget } from "./result-row";
-import { positional } from "./results";
+import { positional, prettyJson, rowFields, rowTarget } from "./result-row";
 
 it("follows sorted rows and reordered columns even with duplicate labels", () => {
   const fields = [
