@@ -1,31 +1,20 @@
-export function subscribe(data: FormData) {
-  return post("/api/waitlist", {
-    email: data.get("email"),
-    website: data.get("website"),
-    platform: data.get("platform") ?? undefined,
-  });
-}
-
-export function sendAnswers(data: FormData) {
-  return post("/api/survey", {
-    os: data.get("os") ?? undefined,
-    databases: data.getAll("databases"),
-  });
-}
-
-async function post(path: string, fields: object) {
+export async function subscribe(data: FormData) {
   try {
     const signal = AbortSignal.timeout(15000);
     // BotID waits for its challenge before native fetch can observe the signal.
     const timeout = new Promise<never>((_, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
-    const request = fetch(path, {
+    const request = fetch("/api/waitlist", {
       method: "POST",
       credentials: "omit",
       referrerPolicy: "no-referrer",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(fields),
+      body: JSON.stringify({
+        email: data.get("email"),
+        website: data.get("website"),
+        platform: data.get("platform") ?? undefined,
+      }),
       signal,
     });
     const response = await Promise.race([request, timeout]);

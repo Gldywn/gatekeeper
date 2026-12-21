@@ -55,8 +55,7 @@ function linkClicked(event: MouseEvent) {
 }
 
 export function observeActions() {
-  // Keep the form and clipboard scripts usable if a blocker rejects this module.
-  document.addEventListener("install-copied", () => send("install_copy"), { once: true });
+  // Keep the forms usable if a blocker rejects this module.
   document.addEventListener("waitlist-failed", () => send("waitlist_failed"));
   document.addEventListener("click", linkClicked, true);
   document.addEventListener("auxclick", linkClicked, true);

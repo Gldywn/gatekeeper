@@ -13,11 +13,10 @@ const { platform } = Astro.props;
       <rect x="2" y="4" width="20" height="16" rx="4" />
       <path d="m3 7 8 5a2 2 0 0 0 2 0l8-5" />
     </svg>
-    <input type="email" name="email" required autocomplete="email" pattern=".+@.+[.].+" placeholder="Email address" aria-label="Email address" aria-describedby={`${platform}-notice ${platform}-status`} />
+    <input type="email" name="email" required autocomplete="email" pattern=".+@.+[.].+" placeholder="Email address" aria-label="Email address" aria-describedby={`${platform}-status`} />
     <button type="submit" disabled class:list={["btn", { amber: platform === "mac" }]} aria-live="polite">Get notified first</button>
   </div>
   <p id={`${platform}-status`} role="status"></p>
-  <p class="notice" id={`${platform}-notice`}>No marketing emails.</p>
 </form>
 
 <script>
@@ -74,7 +73,6 @@ const { platform } = Astro.props;
         form.reset();
         form.classList.add("joined");
         status.textContent = "You're on the list.";
-        document.dispatchEvent(new Event("waitlist-joined"));
         return;
       }
       email.readOnly = false;
@@ -141,7 +139,6 @@ const { platform } = Astro.props;
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { rotate: 1turn; } }
-  .notice { margin-top: 10px; color: var(--faint); font-size: 13px; }
   [role=status] { color: var(--danger); font-size: 14px; }
   [role=status]:not(:empty) { margin-top: 8px; }
   .joined .signup { display: none; }

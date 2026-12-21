@@ -1,7 +1,6 @@
 {
   "functions": {
-    "api/waitlist.ts": { "maxDuration": 12 },
-    "api/survey.ts": { "maxDuration": 12 }
+    "api/waitlist.ts": { "maxDuration": 12 }
   },
   "headers": [
     {
