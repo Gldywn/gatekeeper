@@ -8,6 +8,9 @@ import { defineConfig, passthroughImageService } from "astro/config";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const sql = createRequire(new URL("../packages/sql/package.json", import.meta.url));
 const demoParser = fileURLToPath(new URL("./src/pg-module.ts", import.meta.url));
+const wasm = fileURLToPath(new URL("../packages/sql/src/pg/wasm.ts", import.meta.url));
+const parser = sql.resolve("libpg-query");
+const parserModule = sql.resolve("libpg-query/wasm/index.js");
 
 export default defineConfig({
   // Canonical origin for absolute URLs (sitemap, SEO). Served at the domain root
@@ -25,10 +28,13 @@ export default defineConfig({
       {
         name: "demo-sql",
         enforce: "pre",
-        resolveId(id, _importer, { ssr }) {
-          if (id === "libpg-query")
-            return ssr ? { id: sql.resolve(id), external: true } : demoParser;
-          if (!ssr && id === "../../sql/src/pg/wasm") return demoParser;
+        async resolveId(id, importer, options) {
+          if (!importer || id.startsWith("\0")) return;
+          const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
+          if (resolved?.id === parser || resolved?.id === parserModule)
+            return options.ssr ? { id: parser, external: true } : demoParser;
+          if (!options.ssr && resolved?.id === wasm) return demoParser;
+          return resolved;
         },
       },
     ],
