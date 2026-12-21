@@ -371,7 +371,7 @@ function connectionStatus(
         ", " +
         (live ? "Connected, " : "") +
         titles[state] +
-        (lost ? ` ${retry}` : ""),
+        (lost && retry ? ` ${retry}` : ""),
     );
     const face = badge(state, seconds);
     if (lastFace !== face) {

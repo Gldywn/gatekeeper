@@ -90,13 +90,16 @@ function mount(version: string, profiles: Profile[]) {
       const list = main.querySelector<HTMLElement>(".cells");
       if (list) {
         const links = cells(
-          profiles.map((p) => ({
-            ...p,
-            connected: state.ready.includes(p.profileId),
-            mode: state.modes?.find((m) => m.profileId === p.profileId)?.mode,
-            auto: state.automatic?.includes(p.profileId),
-            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
-          })),
+          profiles.map((p) => {
+            const current = state.modes?.find((m) => m.profileId === p.profileId);
+            return {
+              ...p,
+              connected: state.ready.includes(p.profileId) && !current?.rejected,
+              mode: current?.mode,
+              auto: state.automatic?.includes(p.profileId),
+              pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
+            };
+          }),
           selected,
         );
         if (list.dataset.links !== links) {
