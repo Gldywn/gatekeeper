@@ -146,6 +146,14 @@ if (signed) {
 const entry = join(moved, "Contents/Resources/gatekeeper_kev.py");
 const scorer = readFileSync(entry);
 copyFileSync(join(KEV, "check.py"), entry);
+if (signed) {
+  // The copy keeps the sandbox, runtime and launch constraint it was verified with above.
+  const kept = "--preserve-metadata=identifier,entitlements,flags,runtime,launch-constraints";
+  const identity = process.env.GATEKEEPER_SIGNING_IDENTITY;
+  const sign = ["--force", "--sign", identity, "--timestamp=none", kept, moved];
+  execFileSync("/usr/bin/codesign", sign);
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", "--deep", moved]);
+}
 
 // Signed, the host prints its own report after the helper's output.
 const helper = (args, env, cwd = root, host = hosts.app) => {
