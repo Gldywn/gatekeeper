@@ -476,6 +476,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const message = await answer;
       expect(message.isError).toBe(true);
       expect(JSON.stringify(message)).not.toContain("canary");
+      if (cause === "off")
+        expect(JSON.stringify(message)).toMatch(/Schema access is off.*Settings/);
+      else expect(JSON.stringify(message)).toContain("Database unavailable.");
     },
   );
 
@@ -634,6 +637,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(row.planned).toBeUndefined();
     expect(drop).toHaveBeenCalledWith(row.leaseId);
     expect(await app.send({ command: "heartbeat" })).not.toBeNull();
+  });
+
+  it("adds SQL hints only to declines with a Heavy warning", async () => {
+    const app = await labeled(root(), [billing]);
+    const sql = "DELETE FROM contacts";
+    for (const heavy of [false, true]) {
+      const { requestId } = await call(app.client, propose, {
+        ...proposal,
+        sql,
+        idempotency_key: randomUUID(),
+      });
+      if (!heavy) await app.answer("allow");
+      const { leaseId, generation, registrationId } = await app.claim(billing);
+      const action = {
+        kind: "reject",
+        source: "human",
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        profileId: billing.profileId,
+        destinationRevision: billing.destinationRevision,
+        sql,
+        heavy,
+        reason: "Narrow it",
+      };
+      expect(await app.send({ command: "review", action })).toEqual({});
+      expect((await call(app.client, read, { request_id: requestId })).terminal.reason).toBe(
+        heavy ? "Narrow it. The DELETE has no WHERE clause." : "Narrow it",
+      );
+    }
   });
 
   it("remembers distinct uncorrected rejections per destination and resets dismissed proposals", async () => {

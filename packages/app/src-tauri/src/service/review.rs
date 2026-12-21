@@ -639,7 +639,7 @@ impl Host {
             }
             expected["token"] = json!(token);
         }
-        if matches!(decision, "approve" | "run")
+        if matches!(decision, "approve" | "run" | "reject")
             && let Some(flags) = body.get("flags")
         {
             let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
@@ -688,6 +688,9 @@ impl Host {
             self.check(&card)?;
             let mut action = card.bound.clone();
             card.observe(&mut action, false);
+            if body["flags"]["heavy"] == true {
+                action["heavy"] = json!(true);
+            }
             if let Some(reason) = body.get("reason") {
                 action["reason"] = reason.clone();
             }

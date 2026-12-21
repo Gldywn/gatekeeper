@@ -480,12 +480,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       for (const b of controls) b.disabled = true;
       try {
         const flags =
-          decision === "approve"
-            ? {
-                sensitivity: sensitivity(card, row.permissions),
-                heavy: card.loadResult?.heavy === true,
-              }
-            : undefined;
+          decision === "reject"
+            ? { heavy: card.loadResult?.heavy === true }
+            : decision === "approve"
+              ? {
+                  sensitivity: sensitivity(card, row.permissions),
+                  heavy: card.loadResult?.heavy === true,
+                }
+              : undefined;
         let token: unknown;
         if (decision === "approve" && unread) {
           token = await invoke("review", { decision: "confirm", reference });

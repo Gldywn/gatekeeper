@@ -16,6 +16,9 @@ export interface SchemaFilter {
   tables?: string[];
 }
 
+export const schemaOff =
+  "Schema access is off for this connection. Ask the human to turn on Schema access in the connection’s Settings in Gatekeeper.";
+
 // Serve the last-posted structure only when the human has schema access on, only for the
 // connection it was captured against, and only while it is still fresh (see the TTL above).
 export function schemaPayload(
@@ -36,8 +39,7 @@ export function schemaPayload(
   if (!snap?.access) {
     return {
       available: false,
-      reason:
-        "Schema access is off for this connection (or not reported yet). Ask the human to turn on Schema access in the Gatekeeper plugin settings; until then, read table and column names with an introspection query against the engine's own catalog.",
+      reason: schemaOff,
     };
   }
   // Serve only while the snapshot's scope still matches the live connection. A switch (even
