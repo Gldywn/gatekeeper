@@ -34,7 +34,7 @@ The app writes the setup for each agent itself, with an access reference that be
 ### Install
 
 1. **Install the app.** Gatekeeper runs on macOS 13.5 or later. If it is not installed, the person downloads it from <https://github.com/Gldywn/gatekeeper/releases/latest>. In Gatekeeper, they add their database with **Add connection**.
-2. **Open the setup screen.** The person opens **Connect an agent** in Gatekeeper, from the connection or from **Settings > Agents**, and selects this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They copy **Ask your agent** and paste it to you. The first three tabs also list manual steps the person can run instead. The access reference in the prompt expires after 15 minutes, and opening the screen or another tab again replaces it, so the person pastes the newest prompt soon after copying it.
+2. **Open the setup screen.** The person opens **Connect an agent** in Gatekeeper, from the connection or from **Settings > Agents**, and selects this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They copy **Ask your agent** and paste it to you. The first three tabs also list manual steps the person can run instead. Only the newest prompt's access reference works, and the new server must first connect within 15 minutes of the screen showing it. Once it has connected, the reference keeps working until it is revoked, and a new prompt does not affect it.
 3. **Follow the pasted prompt as written.** It adds the MCP server and asks for `SELECT 1` on the connection. Check that each command succeeded. If the client already has a `gatekeeper` entry, ask the person before replacing it. If the prompt did not install the `gatekeeper` skill and you don't have it, the person installs it with `npx skills add Gldywn/gatekeeper`.
 4. **Restart.** A server added during a session connects only in a new session. The person restarts the agent session.
 5. **Prove it works.** In the new session, load the `gatekeeper` skill, set a session label and propose `SELECT 1` with the connection's exact name as `target`. The person allows the agent in Gatekeeper. The query then waits for their approval, unless Auto mode approves it. Report success only once the result holds one row with 1.
@@ -49,7 +49,13 @@ Gatekeeper updates itself. The person updates the skills with `npx skills update
 
 ### Remove
 
-In Gatekeeper, the person opens the agent in **Settings > Agents**. **Revoke access…** removes the agent's access entirely. **Revoke** next to a connection removes only that connection. Revoking leaves the agent's own settings in place: the person also removes the `gatekeeper` entry from the client's MCP settings, and the skills with `npx skills remove gatekeeper install-gatekeeper`.
+To remove one connection only, the person opens the agent in **Settings > Agents** and uses **Revoke** next to that connection. Nothing else changes.
+
+To remove Gatekeeper from this agent, the person:
+
+1. Opens the agent in **Settings > Agents** and uses **Revoke access…**. This removes its access to every connection but leaves the agent's own settings in place.
+2. Removes the `gatekeeper` entry from the client's MCP settings.
+3. Removes the skills from the scope where they were installed, for this agent only. For project copies, `npx skills remove gatekeeper install-gatekeeper --agent <agent-id>`. For global copies, `npx skills remove --global gatekeeper install-gatekeeper --agent <agent-id>`. The agent id is `claude-code`, `codex` or `opencode`, for example. Without `--agent`, the command removes the skills for every agent in that scope.
 
 ## The Beekeeper Studio plugin
 
