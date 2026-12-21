@@ -74,7 +74,7 @@ impl Run {
             || run.sql.len() > 1_048_576
             || run.sql.contains('\0')
             || run.deadline <= now()
-            || !(1..=i32::MAX as u32).contains(&run.timeout_ms)
+            || run.timeout_ms > i32::MAX as u32
             || !(1..=if change { MAX_ROWS } else { 100_000 }).contains(&run.max_rows)
             || !(1..=8_388_608).contains(&run.max_bytes)
         {
@@ -316,6 +316,12 @@ impl Executor {
         rx
     }
 
+    pub(crate) fn interrupt(&self, id: &str) {
+        if let Some(stop) = self.used.get(id) {
+            stop.lock().unwrap_or_else(PoisonError::into_inner).closing = true;
+        }
+    }
+
     pub fn close(&mut self) {
         self.closed = true;
         for stop in self.used.values() {
@@ -436,7 +442,15 @@ fn supervise(
     let result = (|| {
         let mut child = cmd.spawn()?;
         drop(cmd);
-        let mut until = Instant::now() + Duration::from_secs(12);
+        let mut until = Some(Instant::now() + Duration::from_secs(12));
+        let running_deadline = |run: &Run| {
+            (run.timeout_ms > 0)
+                .then(|| Instant::now() + Duration::from_millis(u64::from(run.timeout_ms) + 1000))
+        };
+        let stop_deadline = |until: Option<Instant>| {
+            let grace = Instant::now() + Duration::from_secs(3);
+            Some(until.map_or(grace, |end| end.min(grace)))
+        };
         let value = (|| {
             payload.push(b'\n');
             pipe.write_all(&payload)?;
@@ -451,7 +465,7 @@ fn supervise(
             let mut asked = false;
             let mut decided = false;
             loop {
-                if Instant::now() >= until
+                if until.is_some_and(|end| Instant::now() >= end)
                     || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
                 {
                     return Err(io::ErrorKind::TimedOut.into());
@@ -491,7 +505,7 @@ fn supervise(
                 if stopping && (out.starts_with(b"sent\n") || out.starts_with(b"error\n")) {
                     let result = if out[0] == b's' {
                         out.drain(..5);
-                        until = until.min(Instant::now() + Duration::from_secs(3));
+                        until = stop_deadline(until);
                         json!({"kind":"sent"})
                     } else {
                         out.drain(..6);
@@ -517,8 +531,7 @@ fn supervise(
                             return Err(io::ErrorKind::TimedOut.into());
                         }
                         *dispatched = true;
-                        until = Instant::now()
-                            + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                        until = running_deadline(run);
                         pipe.write_all(b"R")?;
                         pipe.set_read_timeout(Some(Duration::from_secs(1)))?;
                         let mut ack = [0];
@@ -543,15 +556,17 @@ fn supervise(
                     if state.closing {
                         return Err(io::ErrorKind::Interrupted.into());
                     }
-                    let commit = !asked && state.waiting.is_empty();
+                    // A change can finish draining after the server stopped timing it.
+                    let expired =
+                        until.is_some_and(|end| Instant::now() + Duration::from_secs(1) >= end);
+                    let commit = !expired && !asked && state.waiting.is_empty();
                     if commit {
                         // From here a stop can no longer undo the change.
                         state.outcome = Some(json!({"kind":"committing"}));
-                        until = Instant::now()
-                            + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                        until = running_deadline(run);
                     } else {
                         state.answer(json!({"kind":"sent"}));
-                        until = until.min(Instant::now() + Duration::from_secs(3));
+                        until = stop_deadline(until);
                     }
                     pipe.write_all(if commit { b"C" } else { b"A" })?;
                     decided = true;
@@ -597,7 +612,7 @@ fn rejects_malformed_runs_and_expired_leases() {
         ("access", json!("write")),
         ("attemptId", json!("")),
         ("deadline", json!(-1)),
-        ("timeoutMs", json!(0)),
+        ("timeoutMs", json!(-1)),
         ("maxRows", json!(1.1)),
         ("maxBytes", json!(0)),
     ] {

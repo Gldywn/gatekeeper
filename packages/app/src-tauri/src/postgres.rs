@@ -190,7 +190,7 @@ impl Client {
             )
         };
         // Empty libpq parameters can consult per-user files even with an empty environment.
-        let params: [(&CStr, &str); 19] = [
+        let params: &[(&CStr, &str)] = &[
             (c"host", &host),
             (c"hostaddr", &address),
             (c"port", &port),
@@ -208,6 +208,10 @@ impl Client {
             (c"gssencmode", "disable"),
             (c"application_name", "gatekeeper"),
             (c"connect_timeout", "5"),
+            // Detect a lost route even when a long statement produces no rows.
+            (c"keepalives_idle", "15"),
+            (c"keepalives_interval", "5"),
+            (c"keepalives_count", "3"),
             (c"replication", "false"),
             (
                 c"options",

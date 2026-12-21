@@ -20,7 +20,11 @@ const Client: typeof PgClient = createRequire(import.meta.url)("pg/lib/client.js
 const Query = (Client as unknown as { Query: typeof PgQuery }).Query;
 
 // Present at runtime in the pinned pg, missing from @types/pg.
-type Session = PgClient & { processID: number | null; secretKey: number | null };
+type Session = PgClient & {
+  processID: number | null;
+  secretKey: number | null;
+  connectionParameters: { query_timeout: number };
+};
 type SessionConfig = ClientConfig & { replication: string };
 type StatementConfig = QueryConfig & { queryMode: "extended"; rowMode: "array" };
 type Row = (string | null)[];
@@ -63,6 +67,7 @@ interface Run {
   stopping?: Promise<void>;
   // The one cancel in flight for this attempt; a second call joins it.
   cancelling?: Promise<CancelOutcome>;
+  cancelGuard?: NodeJS.Timeout;
   forced?: "cap" | "guard" | "close";
   socket: net.Socket;
   session: Session;
@@ -117,7 +122,7 @@ function readRequest(input: unknown): RunRequest | undefined {
     typeof deadline === "number" &&
     Number.isFinite(deadline) &&
     // statement_timeout takes milliseconds up to INT_MAX.
-    isInteger(timeoutMs, 1, MAX_TIMER_MS) &&
+    isInteger(timeoutMs, 0, MAX_TIMER_MS) &&
     isInteger(maxRows, 1, Number.MAX_SAFE_INTEGER) &&
     isInteger(maxBytes, 1, Number.MAX_SAFE_INTEGER);
   return valid ? { attemptId, sql, access, deadline, timeoutMs, maxRows, maxBytes } : undefined;
@@ -200,7 +205,10 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
 
   async function execute(request: RunRequest): Promise<RunOutcome> {
     const socket = new net.Socket();
+    socket.setKeepAlive(true, 15_000);
     const session = new Client(sessionConfig(socket)) as Session;
+    // The pinned driver replaces a zero config option with pg.defaults.query_timeout.
+    session.connectionParameters.query_timeout = 0;
     const run: Run = { phase: "setup", stopped: false, socket, session, peer: null };
     runs.set(request.attemptId, run);
     let connected = false;
@@ -225,7 +233,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         run.peer = { address: socket.remoteAddress, port: socket.remotePort };
       }
     });
-    const guard = setTimeout(
+    let guard = setTimeout(
       () => force(run, "guard"),
       Math.min(settings.connectTimeoutMs + request.timeoutMs + GUARD_MARGIN_MS, MAX_TIMER_MS),
     );
@@ -313,8 +321,6 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           else serverError ??= error;
         };
         query.on("error", failed);
-        // pg hands a server error to the query's callback instead of `error` when it set one
-        // (it does for pg.defaults.query_timeout), so the run listens for it on the connection.
         session.connection.on("errorMessage", failed);
         session.connection.on("readyForQuery", () => {
           if (serverError !== undefined) resolve(afterDispatch(serverError));
@@ -329,6 +335,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
             resolve(afterDispatch(serverError));
           }
         });
+        if (!request.timeoutMs) clearTimeout(guard);
         run.phase = "running";
         session.query(query);
       });
@@ -353,6 +360,10 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
 
     const outcome = await settle();
     run.phase = "cleanup";
+    clearTimeout(run.cancelGuard);
+    if (!request.timeoutMs) {
+      guard = setTimeout(() => force(run), settings.connectTimeoutMs);
+    }
     // Nothing from here on changes the outcome; a failure only forces the socket closed.
     if (connected && !socket.destroyed) {
       try {
@@ -423,7 +434,12 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         settle = (ok) => {
           if (settled) return;
           settled = true;
-          if (ok) run.stopped = true;
+          if (ok) {
+            run.stopped = true;
+            if (run.phase === "running") {
+              run.cancelGuard ??= setTimeout(() => force(run, "guard"), 3000);
+            }
+          }
           resolve(ok);
         };
       });

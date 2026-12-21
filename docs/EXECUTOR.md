@@ -168,9 +168,8 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
   directly, so `NODE_PG_FORCE_NATIVE` cannot swap in the native driver. Some variables are
   still read, into values the session never uses.
 - **`pg.defaults` is process-wide.** Code in the same process that changes it (its `binary`
-  flag, for one) changes this executor's sessions. The host's process is trusted with that. A
-  run still settles whatever the driver does with a query's callback, so a `query_timeout` set
-  there cannot keep a run or `close()` waiting.
+  flag, for one) changes this executor's sessions. The host's process is trusted with that.
+  The executor clears the driver's inherited `query_timeout` on its own client.
 - **TLS** has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
   bundled roots, never the operating system's store and never what `NODE_EXTRA_CA_CERTS`
   adds; `rejectUnauthorized` always on; a DNS name is sent as SNI and checked, an IP address
@@ -211,7 +210,7 @@ host, not to this package.
 
 ## Stop and timeouts
 
-- **Server side:** `statement_timeout` from the run's `timeoutMs`.
+- **Server side:** `statement_timeout` from the run's `timeoutMs`. Zero disables it.
 - **Idle in the transaction:** every session starts with `idle_in_transaction_session_timeout`
   at 5 seconds. It bounds the time between two commands of a run: a link lost between them no
   longer leaves the transaction, its snapshot and its locks open on the server, and a host
@@ -220,10 +219,11 @@ host, not to this package.
   server's TCP settings (`tcp_user_timeout`) bound that. It is set at startup, not in the
   transaction, because a value set with `SET LOCAL` is undone when the transaction aborts, as
   it does after an interruption. A pooler that drops startup options drops this limit too.
-- **Client side:** one guard per run, from the call to the end of cleanup, of
+- **Client side:** for a positive timeout the reference executor uses one guard per run, from the call to the end of cleanup, of
   `connectTimeoutMs + timeoutMs` plus a fixed margin, clamped to the largest delay a Node timer
   accepts. It covers a server that never answers. The connect itself is bounded by
-  `connectTimeoutMs`.
+  `connectTimeoutMs`. With zero both executors remove the running deadline at dispatch.
+  Setup, cancellation and cleanup stay bounded and TCP keepalives check for a lost peer.
 - **Cancel** sends PostgreSQL's cancel request on a new connection to the address and port the
   run's session actually reached, never resolving the name again. Under `verify-full` it
   negotiates TLS first, with the same trusted roots and the same identity check as the run,

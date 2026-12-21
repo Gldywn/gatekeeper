@@ -124,6 +124,16 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     expect(await state()).toEqual(before);
     expect(result).toMatchObject({ ok: false, kind: "database", dispatched: true, code });
   });
+  it("returns a long read with Never after the dispatch deadline", async () => {
+    const outcome = await executor.run(
+      request({
+        sql: "SELECT current_setting('statement_timeout'), pg_sleep(125), 42",
+        timeoutMs: 0,
+      }),
+    );
+    expect(outcome).toMatchObject({ ok: true, rows: [["0", "", "42"]] });
+  }, 145_000);
+
   it("applies both timeouts in a read-only transaction", async () => {
     expect(
       await read(`SELECT current_setting('transaction_read_only'),
@@ -402,7 +412,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
     });
     const exec = native(target(server.port));
     try {
-      const req = request({ timeoutMs: 10000 });
+      const req = request({ timeoutMs: 0 });
       const result = exec.run(req);
       await started.promise;
       expect(await exec.run(req)).toMatchObject({ kind: "refused", dispatched: false });

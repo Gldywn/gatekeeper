@@ -310,9 +310,16 @@ fn settings_follow_renames_but_never_a_new_destination() {
     assert_eq!(preference["schemaAccess"], false);
     preference["schemaAccess"] = json!(true);
     preference["recentlyResolved"] = json!(50);
+    assert_eq!(preference["autoStopMinutes"], 0);
+    preference["autoStopMinutes"] = json!(15);
     let change =
         json!({"action":"settings","editId":first["profiles"][0]["editId"],"settings":preference});
+    let mut invalid = change.clone();
+    invalid["settings"]["autoStopMinutes"] = json!(7);
+    assert!(store.handle(&invalid, no_test).is_err());
     let saved = store.handle(&change, no_test).unwrap();
+    let id = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();
+    assert_eq!(store.auto_stop_ms(id), Some(900_000));
     assert!(store.handle(&change, no_test).is_err());
     request["editId"] = saved["profiles"][0]["editId"].clone();
     request["fields"]["name"] = json!("Invoices");

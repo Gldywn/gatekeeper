@@ -21,6 +21,12 @@ it("keeps the color picker in the connection forms and the saved color on the ra
   };
   const [selected] = labeled([profile, { ...profile, name: "Broker" }]);
   expect(settingsHtml(selected)).toContain(`data-color="Sky"`);
+  expect(settingsHtml(selected)).toContain('<option value="0" selected>Never</option>');
+  for (const n of [1, 5, 15, 30]) {
+    expect(
+      settingsHtml({ ...selected, settings: { ...selected.settings, autoStopMinutes: n } }),
+    ).toContain(`<option value="${n}" selected>${n} min</option>`);
+  }
   expect(sheet(undefined)).not.toMatch(/data-setting="readOnly"[^>]+checked/);
   expect(sheet(selected)).toMatch(/data-setting="readOnly"[^>]+checked/);
   expect(sheet({ ...selected, readOnly: false })).not.toMatch(

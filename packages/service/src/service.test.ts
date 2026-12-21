@@ -1855,6 +1855,46 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await call(client, read, { request_id: requestId })).state).toBe("rejected");
   });
 
+  it("renews running work beyond the proposal expiry and returns it after repeated waits", async () => {
+    const app = await labeled();
+    const { ctx, client, send } = app;
+    const { requestId } = await call(client, propose, proposal);
+    await app.answer("allow");
+    const { leaseId, generation, registrationId, sql } = await app.claim(billing);
+    const act = (action: object) => send({ command: "review", action });
+    const { bound } = await act({
+      ...scopeOf(billing),
+      kind: "approve",
+      source: "human",
+      requestId,
+      leaseId,
+      generation,
+      registrationId,
+      sql,
+    });
+    expect(await act({ ...bound, kind: "dispatch" })).toBeTruthy();
+    let now = ctx.now();
+    ctx.now = () => now;
+    const leases = [{ requestId, leaseId, attemptId: bound.attemptId }];
+    for (let i = 0; i < 50; i++) {
+      now += 20_000;
+      expect(await send({ command: "heartbeat" })).toBeTruthy();
+      expect((await send({ command: "maintain", leases }))[0]).toBeGreaterThan(now);
+    }
+    expect(await call(client, read, { request_id: requestId, wait_ms: 1 })).toMatchObject({
+      state: "executing",
+    });
+    const outcome = {
+      status: "approved",
+      fields: [{ name: "n", typeOid: 23 }],
+      rows: [["42"]],
+      rowCount: 1,
+      truncated: false,
+    };
+    expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+    expect((await call(client, read, { request_id: requestId })).terminal).toMatchObject(outcome);
+  });
+
   it.each(["expiry", "withdrawal", "database"])(
     "settles a known failure after %s",
     async (cause) => {

@@ -29,8 +29,9 @@ export const scenario = {
   agents: num("agents", 2),
   queue: num("queue", invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
-  // 1 shows the oldest pending read already running.
+  // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
+  autoStopMinutes: num("autoStopMinutes", 0),
   // How long an approved read runs before its result comes back.
   delay: num("delay", 800),
   auto: num("auto", 0),
@@ -112,7 +113,12 @@ export function profiles(): Profile[] {
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
-    settings: { color: c.color, schemaAccess: i === 0 && !!scenario.sharing, recentlyResolved: 20 },
+    settings: {
+      color: c.color,
+      schemaAccess: i === 0 && !!scenario.sharing,
+      recentlyResolved: 20,
+      autoStopMinutes: scenario.autoStopMinutes,
+    },
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
@@ -352,7 +358,11 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
-  if (scenario.running && rows[0]) rows[0].startedAt = NOW - 4_000;
+  if (scenario.running && rows[0]) {
+    rows[0].startedAt = NOW - (scenario.running > 1 ? scenario.running * 1000 : 4_000);
+    rows[0].createdAt = Math.min(rows[0].createdAt, rows[0].startedAt - 1000);
+    rows[0].limitMs = scenario.autoStopMinutes * MIN;
+  }
   if (second && scenario.queue)
     rows.push({
       ...rows[0],

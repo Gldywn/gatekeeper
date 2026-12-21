@@ -241,8 +241,13 @@ permanent sequences. The same write restrictions apply inside a CTE, function,
 procedure or `DO` block. The explicit transaction also rules out `VACUUM` and
 `ALTER SYSTEM`.
 
-The app sets a 30-second statement timeout and a five-second idle transaction
-timeout. After the statement it sends only `ROLLBACK` and closes the session.
+Auto-stop long queries in the connection's Settings applies to approved reads,
+changes and Auto mode. Never, the default, sets `statement_timeout` to zero and
+leaves the running statement without a client deadline. Choose 1, 5, 15 or
+30 minutes to limit new runs. Stop remains available until commit.
+Approval and lease checks still apply before dispatch. The host renews the lease
+while the statement runs. A five-second idle transaction timeout applies between
+commands. After a read the app sends only `ROLLBACK` and closes the session.
 If a result exceeds the cap or the connection fails, the app closes without
 draining the result. The backend can take time to exit. Session advisory locks,
 prepared statements, cursors, listeners and settings do not carry over to the

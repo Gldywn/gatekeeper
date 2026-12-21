@@ -119,6 +119,8 @@ struct Settings {
     pii_flagging: bool,
     client_flagging: bool,
     recently_resolved: u8,
+    #[serde(default)]
+    auto_stop_minutes: u8,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
@@ -131,6 +133,7 @@ impl Default for Settings {
             pii_flagging: true,
             client_flagging: true,
             recently_resolved: 20,
+            auto_stop_minutes: 0,
             extra: BTreeMap::new(),
         }
     }
@@ -487,6 +490,14 @@ impl Profiles {
             .is_none_or(|p| p.read_only)
     }
 
+    pub(crate) fn auto_stop_ms(&self, id: Uuid) -> Option<u32> {
+        self.directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| u32::from(p.settings.auto_stop_minutes) * 60_000)
+    }
+
     pub(crate) fn shares_schema(&self, id: Uuid) -> bool {
         self.directory
             .preferences
@@ -557,7 +568,9 @@ impl Profiles {
                 edit_id,
                 mut settings,
             } => {
-                if !settings.extra.is_empty() || !matches!(settings.recently_resolved, 10 | 20 | 50)
+                if !settings.extra.is_empty()
+                    || !matches!(settings.recently_resolved, 10 | 20 | 50)
+                    || !matches!(settings.auto_stop_minutes, 0 | 1 | 5 | 15 | 30)
                 {
                     return Err(());
                 }

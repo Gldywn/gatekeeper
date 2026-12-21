@@ -276,6 +276,8 @@ impl Card {
         binding.remove("verdict");
         let view = self.view.as_object_mut().ok_or(())?;
         view.remove("startedAt");
+        view.remove("limitMs");
+        view.remove("stopAtMs");
         view.remove("automatic");
         view.remove("stop");
         self.result = None;
@@ -481,20 +483,68 @@ impl Reviews {
     }
 }
 
-fn resolution(mut value: Value) -> Result<(Value, Option<Value>), ()> {
+fn stop_request(view: &Value, elapsed: u64) -> Option<String> {
+    let limit = view["limitMs"].as_u64().unwrap_or_default();
+    let clicked = view["stopAtMs"].as_u64();
+    if limit > 0 && clicked.unwrap_or(elapsed) >= limit && view["stop"] != "committing" {
+        return Some(format!(
+            "auto-stop at the {} min limit set on this connection",
+            limit / 60_000
+        ));
+    }
+    let seconds = (clicked? + 500) / 1000;
+    let duration = if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    };
+    Some(format!("the operator after {duration}"))
+}
+
+#[test]
+fn first_stop_owns_the_note_even_when_the_server_answers_later() {
+    let mut view = json!({"limitMs":60_000});
+    assert_eq!(stop_request(&view, 59_999), None);
+    assert_eq!(
+        stop_request(&view, 60_000).unwrap(),
+        "auto-stop at the 1 min limit set on this connection"
+    );
+    view["stopAtMs"] = json!(5500);
+    assert_eq!(
+        stop_request(&view, 61_000).unwrap(),
+        "the operator after 6s"
+    );
+    assert_eq!(stop_request(&json!({"limitMs":0}), 3_600_000), None);
+}
+
+fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<Value>), ()> {
     let message = value["databaseMessage"].take();
     let outcome = capped(value)?;
-    let private = outcome["sqlstate"].as_str().map(|code| {
-        let text = message.as_str().unwrap_or("The query failed at execution.");
-        json!({"note":format!("{code}  {text}")})
-    });
+    let private = match (outcome["error"].as_str(), outcome["sqlstate"].as_str()) {
+        (None | Some("execution_unknown"), _) => None,
+        (Some(error), code) if code.is_some() || stop.is_some() => {
+            let note = match code {
+                Some(code) => format!("{code}  {}", message.as_str().unwrap_or(error)),
+                None => error.to_owned(),
+            };
+            let note = match stop {
+                Some(who) => format!("Stop requested by {who}. The query then ended with: {note}"),
+                None => note,
+            };
+            Some(json!({"note":note}))
+        }
+        _ => None,
+    };
     Ok((outcome, private))
 }
 
 #[test]
 fn server_text_is_only_in_the_private_receipt() {
-    let (outcome, private) = resolution(json!({"ok":false,"dispatched":true,"kind":"database",
-        "code":"23505","databaseMessage":"duplicate key\nKey (id)=(42) already exists."}))
+    let (outcome, private) = resolution(
+        json!({"ok":false,"dispatched":true,"kind":"database",
+        "code":"23505","databaseMessage":"duplicate key\nKey (id)=(42) already exists."}),
+        None,
+    )
     .unwrap();
     assert_eq!(
         outcome,
@@ -696,6 +746,10 @@ impl Host {
                         .executor
                         .cancel(card.bound["attemptId"].as_str().ok_or(())?),
                 );
+                if card.view["stopAtMs"].is_null() {
+                    card.view["stopAtMs"] =
+                        json!(now().saturating_sub(card.view["startedAt"].as_u64().ok_or(())?));
+                }
                 card.view["stop"] = json!("pending");
             }
             return Ok(Value::Null);
@@ -748,6 +802,7 @@ impl Host {
         if !crate::executor::isolated_database(&conn) {
             return Err(());
         }
+        let limit = self.profiles.auto_stop_ms(card.profile).ok_or(())?;
         let mut approval = card.bound.clone();
         let access = match card.view["verdict"].as_str() {
             Some("read") => "read",
@@ -801,7 +856,7 @@ impl Host {
             .check(&card)
             .unwrap_or_default()
             .min(reply["deadline"].as_u64().ok_or(())?);
-        let mut job = json!({"attemptId":attempt,"access":access,"sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let mut job = json!({"attemptId":attempt,"access":access,"sql":card.bound["sql"],"timeoutMs":limit,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
         if automatic {
             // A missing plan must never turn an automatic job into a manual one.
             job["routineCheck"] = reply
@@ -822,6 +877,10 @@ impl Host {
             loop {
                 if let Ok(mut state) = host.try_lock() {
                     state.dispatch(reference, &bound).map_err(|_| refused)?;
+                    if let Some(card) = state.reviews.cards.get_mut(&reference) {
+                        card.view["startedAt"] = json!(now());
+                        card.view["limitMs"] = json!(limit);
+                    }
                     let result = send();
                     #[cfg(feature = "proof")]
                     if let Some(card) = state.reviews.cards.get_mut(&reference) {
@@ -910,7 +969,11 @@ impl Host {
                     continue;
                 }
             }
-            let (outcome, private) = resolution(value)?;
+            let elapsed = now().saturating_sub(card.view["startedAt"].as_u64().ok_or(())?);
+            // A delayed receipt alone is no evidence that the limit fired.
+            let timed = matches!(value["kind"].as_str(), Some("timeout" | "cancelled"));
+            let stop = stop_request(&card.view, if timed { elapsed } else { 0 });
+            let (outcome, private) = resolution(value, stop)?;
             let mut action = card.bound;
             if (outcome["status"] == "approved" || private.is_some())
                 && let Some(key) = self.profiles.archive_key(true)
@@ -964,7 +1027,11 @@ impl Host {
                     card.view["decision"] = json!({"model":update["model"],"name":update["name"],
                         "concerns":update["concerns"],"reason":update["reason"]});
                 }
-                card.deadline > now()
+                let live = card.deadline > now();
+                if !live && let Some(id) = card.bound["attemptId"].as_str() {
+                    self.reviews.executor.interrupt(id);
+                }
+                live
             });
         }
         let ready: Vec<_> = self.access.ready().collect();

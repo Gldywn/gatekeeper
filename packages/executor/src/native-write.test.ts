@@ -389,7 +389,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
     });
     const exec = native(target(server.port));
     try {
-      const req = change({ timeoutMs: 8000 });
+      const req = change({ timeoutMs: 0 });
       const result = exec.change(req);
       await started.promise;
       expect(await exec.cancel(req)).toEqual({ kind: "sent" });
@@ -400,7 +400,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
         dispatched: true,
         rolledBack: true,
       });
-      expect(server.connections[0]?.simple).toEqual([...setup(8000), "ROLLBACK"]);
+      expect(server.connections[0]?.simple).toEqual([...setup(0), "ROLLBACK"]);
     } finally {
       await exec.close();
       await server.close();
@@ -594,7 +594,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
       code: "57014",
       dispatched: true,
     });
-    const req = change({ sql: slow, timeoutMs: 8000 });
+    const req = change({ sql: slow, timeoutMs: 0 });
     const result = executor.change(req);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(await executor.cancel(req)).toEqual({ kind: "sent" });

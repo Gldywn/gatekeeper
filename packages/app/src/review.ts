@@ -41,6 +41,7 @@ export type Review = Pick<
   profileId: string;
   destinationRevision: string;
   startedAt?: number;
+  limitMs?: number;
   waiting?: boolean;
   facts?: TableFacts[] | null;
   decision?: Finding | null;
@@ -125,7 +126,7 @@ function proposal(row: Review): Card {
           attemptId: row.reference,
           startedAt,
           ended: false,
-          limitMs: 0,
+          limitMs: row.limitMs ?? 0,
           stop: stop
             ? {
                 by: "operator",
@@ -317,6 +318,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.reference,
           protection,
           row.startedAt,
+          row.limitMs,
           row.stop,
           row.facts !== undefined,
           row.decision,
@@ -384,8 +386,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (row === r) {
         const time = queue.querySelector<HTMLElement>(".lease,.run-clock");
         if (time) time.textContent = value;
+        const countdown = queue.querySelector(".autostop-clock");
+        if (countdown && r.limitMs) countdown.textContent = clock(r.limitMs - duration);
         if (r.startedAt) time?.closest(".card")?.classList.toggle("long", duration >= LONG_RUN_MS);
-        if (left <= 0) {
+        if (!r.startedAt && left <= 0) {
           queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
           document.querySelector<HTMLDialogElement>("dialog[open]:has(.run-sql)")?.close();
         }

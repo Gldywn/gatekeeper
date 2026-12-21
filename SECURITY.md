@@ -190,8 +190,8 @@ the installer. A stolen release key alone cannot ship code. Checks require a tea
 in the running app's signature, even in development. Proof builds and copies on read-only
 volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It sets
-a statement timeout and sends one statement through the extended query
+The driver checks its signed parent and uses a fresh connection. It applies the connection’s
+auto-stop setting and sends one statement through the extended query
 protocol. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost

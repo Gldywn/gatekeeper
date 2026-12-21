@@ -24,6 +24,7 @@ export interface RunRequest {
   access: "read";
   // Epoch milliseconds. Nothing is dispatched at or after it.
   deadline: number;
+  // Zero disables the statement timeout. Setup, cancellation and cleanup stay bounded.
   timeoutMs: number;
   maxRows: number;
   // UTF-8 bytes of the cells kept. A NULL counts nothing.

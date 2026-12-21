@@ -235,6 +235,12 @@ export function conformance({ name, create, target, prepareCode = "55000" }: Con
     });
 
     describe("stop and timeout", () => {
+      it("disables the statement timeout for Never", async () => {
+        expect(
+          await run("select current_setting('statement_timeout')", { timeoutMs: 0 }),
+        ).toMatchObject({ ok: true, rows: [["0"]] });
+      });
+
       it("times a statement out on the server", async () => {
         expectFailure(await run("select pg_sleep(10)", { timeoutMs: 200 }), {
           kind: "timeout",
@@ -254,7 +260,7 @@ export function conformance({ name, create, target, prepareCode = "55000" }: Con
         // the cancel goes out, and can only finish once the target's session has ended.
         const key = 600_000 + (Date.now() % 1_000_000);
         const target = request(`select pg_advisory_lock(${key}), pg_sleep(30)`, {
-          timeoutMs: 60_000,
+          timeoutMs: 0,
         });
         const bystander = request(`select pg_advisory_lock(${key}), 'bystander'`, {
           timeoutMs: 60_000,
@@ -308,7 +314,7 @@ export function conformance({ name, create, target, prepareCode = "55000" }: Con
       it.each([
         { sql: "select 1\u0000" },
         { access: "write" },
-        { timeoutMs: 0 },
+        { timeoutMs: -1 },
         { maxRows: -1 },
       ] as Partial<Record<keyof RunRequest, unknown>>[])(
         "refuses %o without using the attempt",
