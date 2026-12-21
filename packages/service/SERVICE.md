@@ -78,10 +78,19 @@ and generation for a match. The request keeps the same profile ID and revision,
 and whether a grant released it. Only a released request can be claimed, and
 only for its own destination. A retry in the same session must match the SQL,
 name and stored binding. It never looks up the name again.
-Never resubmit automatically after losing a reply.
+Only the user can arm a mode. The agent cannot supply an execution class.
+If a reply is lost or `poll_results` reports failure, look up the original
+ticket with `get_query_result` while authorized. On `execution_unknown`,
+stop and ask the user to check the Audit Trail and the database. A lost
+grant can hide a result without undoing a commit. An `idempotency_key` is
+scoped to one session. Never resubmit after uncertainty or a reconnect.
 
 The host runs the proposed SQL. A grant releases proposals for review. On a
 connection with Auto mode enabled, eligible reads can run immediately.
+Every change needs its own approval. Only INSERT and UPDATE classified as
+writes fit Write mode. Other changes, including CREATE, require Destructive.
+The user confirms an unparsed statement separately in the current mode.
+When the grammar is unavailable the service refuses approval.
 The 32 open requests per session and 15-minute lifetime include permission waits.
 `poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
 already waiting in the session, further calls return immediately. Disconnecting
@@ -167,14 +176,15 @@ again. No command, output or driver credential crosses the service channel.
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
-| `mode` | Destination and `mode` (`read`, `write` or `destructive`) | `mode` and a new `generation`, or `null` on an unknown profile or a raise on a protected one |
+| `mode` | Destination, `mode` (`read`, `write` or `destructive`) and optional `expected` generation | `mode` and a new `generation`, or `null` on a stale generation, an unknown profile or a raise on a protected one |
+| `dismissSchema` | Destination | `{}` after dismissal, `null` for a stale destination |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
-| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps, plus the separate `drafts` count |
+| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps, plus `drafts` and per-profile `modes` with `generation` and schema suggestion `offer` |
 | `feedback` | `input.action` of `list` (optional `after`), `get`, `save` or `discard` by draft ID | `page` of summaries and `more`, one draft, or `{}` after a change |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `parser` availability, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
@@ -255,7 +265,7 @@ and that generation, and dispatch is refused once that generation is no longer c
 An approved resolution may include `affectedRows`, never for `read` access.
 The request keeps its verdict, bound access and armed mode for history, and the
 approval of an unknown statement records its confirmation. A withdrawal clears
-the bound access and armed mode. Keep the returned binding intact through
+the confirmation, bound access and armed mode. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
 The optional approval flags record the sensitivity and load indicators shown
 at the time of approval. They do not determine the verdict or authorize SQL.

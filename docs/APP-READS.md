@@ -1,9 +1,39 @@
 # PostgreSQL reads in the Mac app
 
 PostgreSQL refuses ordinary writes to persistent local tables inside the app's
-transaction. Manual approval and Auto mode use this same restriction. For example, a
+read transaction. Manual approval and Auto mode use this same restriction. For example, a
 function called by an approved `SELECT` cannot delete a row in that transaction.
 This protection works without a separate role.
+
+## When the app can change data
+
+Every connection starts in Read. Read-only connection blocks higher modes.
+It starts off on a new profile and defaults to on for a profile missing the
+setting. Enabling or disabling protection resets the mode. The PostgreSQL
+adapter also blocks a raise on a server in recovery.
+
+Write allows individually approved INSERT and UPDATE statements. Destructive
+also allows other changes, including DELETE and CREATE. Raising the mode
+requires confirmation. Destructive also requires typing the database name.
+The mode stays armed across approvals. Disconnect, loss of the connection or
+a new destination returns it to Read. Disconnect preserves Auto mode.
+
+A recognized read always uses the read transaction described below.
+An unparsed statement needs Approve and then Run statement. It uses the
+current mode. In Write or Destructive it can change or delete data. A change
+and an unparsed statement never go to the model. If the grammar itself
+cannot load, approval is unavailable.
+
+A writable attempt runs once under the saved User in a fresh READ WRITE
+transaction. The driver prepares the capped result before asking the parent
+to commit. Stop can race with completion and becomes unavailable at commit.
+Success requires a confirmed COMMIT. If the outcome is unknown, check the
+database before trying again. An archive failure cannot undo a commit.
+
+For example, an UPDATE matching two rows can affect two rows and return
+none. With RETURNING it can also return two. The receipt distinguishes
+these counts even when the displayed rows are truncated. A missing count
+on CREATE INDEX says nothing about how many rows the index covers.
 
 ## Auto mode
 
@@ -191,7 +221,7 @@ tunnel open across requests. The app never reuses the database session. Use a
 direct connection or a proxy that preserves this isolation and the startup
 options. Transaction pooling alone cannot guarantee either.
 
-The app starts a [read-only transaction](https://www.postgresql.org/docs/current/sql-set-transaction.html).
+For a read the app starts a [read-only transaction](https://www.postgresql.org/docs/current/sql-set-transaction.html).
 Before dispatch it opens a `WITH HOLD` cursor on a constant. That query takes a
 snapshot, so PostgreSQL will refuse a switch to read-write. The cursor also makes
 PostgreSQL refuse
