@@ -125,6 +125,9 @@ off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
+control or invisible characters, the app sends nothing to the model.
+The read requires human approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header

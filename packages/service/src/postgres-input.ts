@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AccessMode } from "@gatekeeper/shared";
+import { validIdentifier } from "../../sql/src/pg/catalog.js";
 import { classifyPg } from "../../sql/src/pg/classify.js";
 import { readPg, scanPg } from "../../sql/src/pg/parse.js";
+import { hasHidden } from "../../sql/src/sanitize.js";
 import type { ModelSql } from "./decision-input.js";
 
 export type Verdict = AccessMode | "unknown" | "blocked";
@@ -295,6 +297,14 @@ export function postgresInput(sql: string): ModelSql | null {
       const parameter = parameters.get(offset);
       offset += Buffer.byteLength(v);
       if (t === "ws" || t === "comment") continue;
+      // Both parses decode Unicode escapes and truncate long names identically.
+      // Comparing their trees cannot detect either change to the written name.
+      if (k === 259) return null; // UIDENT
+      if (k === 258) {
+        const name = t === "name" ? v.slice(1, -1).replaceAll('""', '"') : v;
+        if (!validIdentifier(name) || hasHidden(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name))
+          return null;
+      }
       // PostgreSQL folds a leading minus into a numeric constant. Its
       // location points at the sign, but the scanner emits two tokens.
       const numeric = k === 260 || k === 266; // FCONST, ICONST
