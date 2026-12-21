@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <!-- Only the development server needs a connection for live reload. -->
+    <meta http-equiv="Content-Security-Policy" content={import.meta.env.DEV ? "connect-src ws://127.0.0.1:*" : "connect-src 'none'"} />
+    <title>Gatekeeper for Mac</title>
+    <script is:inline>if (window.top === window) location.replace("/#demo");</script>
+    <script>
+      import "../../../packages/app/preview/main";
+
+      // Selecting the initial request from the fixture is not a visitor action.
+      document.addEventListener("click", (event) => {
+        if (!event.isTrusted || !(event.target instanceof Element)) return;
+        if (event.target.closest('button:enabled, a[href], [role=tab]:not([aria-disabled=true])')) {
+          window.frameElement?.dispatchEvent(new Event("demo-used"));
+        }
+      }, true);
+    </script>
+  </head>
+  <body class="mac" data-fixtures="story=invoices&view=pending&profiles=2">
+    <template>
+      <header data-tauri-drag-region><strong data-tauri-drag-region>Gatekeeper</strong></header>
+      <main></main>
+    </template>
+  </body>
+</html>
+
+<style is:global>
+  /* The fixture host has no native editor, clipboard, file picker or feedback handoff. */
+  body.mac :is(.setup-link, .add, .cell .plain, .status-bar, [data-copy-sql], .flyout-wrap, [data-permissions], [data-model]) {
+    display: none;
+  }
+  /* The rail would leave less than a phone's width for the request. Keep its
+     actual connection buttons in the title bar on small screens. */
+  @media (max-width: 460px) {
+    body.mac { grid-template-rows: 56px minmax(0, 1fr); }
+    body.mac main .gk { margin-left: 0; }
+    body.mac main aside, body.mac main aside:is(:hover, :focus-within) {
+      position: fixed;
+      inset: 0 auto auto 4px;
+      padding: 0;
+      width: auto;
+      border: none;
+      background: none;
+      box-shadow: none;
+      zoom: .75;
+    }
+    body.mac .cells { display: flex; }
+    body.mac .cell .select { padding: 0; width: 76px; }
+    body.mac .cell :is(b, .modes, .read-status) { position: absolute; clip-path: inset(50%); }
+    body.mac header:has(button) { padding: 0; justify-content: center; }
+  }
+  @media (max-width: 380px) {
+    body.mac .bar .bar-right { display: none; }
+  }
+  @media (max-width: 335px) {
+    body.mac header:has(button) { justify-content: flex-end; padding-right: 16px; }
+    body.mac .agent-group { overflow-x: auto; }
+  }
+  @media (max-width: 315px) {
+    body.mac .app-top .bar { flex-wrap: wrap; }
+    body.mac .app-top .bar .conn-chip { flex-basis: 110px; }
+  }
+</style>

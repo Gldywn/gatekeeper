@@ -56,3 +56,19 @@ test("copy and form health carry no data and respect a change of preference", ()
   };
   document.dispatchEvent(new Event("waitlist-failed"));
 });
+
+test("restarting the demo does not count a second use on the same page", () => {
+  const events = [];
+  globalThis.window = { va: (_, { name, data }) => events.push([name, data]) };
+  const frame = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), {
+    querySelector: (selector) => (selector === "#demo iframe" ? frame : null),
+  });
+  observeActions();
+  frame.dispatchEvent(new Event("load"));
+  assert.deepEqual(events, []);
+  frame.dispatchEvent(new Event("demo-used"));
+  frame.dispatchEvent(new Event("load"));
+  frame.dispatchEvent(new Event("demo-used"));
+  assert.deepEqual(events, [["demo_used", undefined]]);
+});
