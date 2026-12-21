@@ -36,3 +36,5 @@ Usage statistics are off by default. A separate [daily ping](USAGE-DATA.md#daily
 ### Windows
 
 Coming soon
+
+Already using the Beekeeper Studio plugin? See the [plugin guide](PLUGIN.md).

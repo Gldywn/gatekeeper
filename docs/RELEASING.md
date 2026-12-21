@@ -231,8 +231,11 @@ Complete these steps once the first desktop release is available.
    `community-plugins.json` in
    [`beekeeper-studio/beekeeper-studio-plugins`](https://github.com/beekeeper-studio/beekeeper-studio-plugins),
    which installs the frozen plugin. Change it only through a pull request to that repository.
-3. Point the README, `docs/INSTALL.md` and the landing to the app.
-4. Retire the landing survey (below).
+3. Set `macReleased` to `true` in [Install.astro](../landing/src/components/Install.astro)
+   to replace the Mac waitlist with the download button.
+4. Update the [plugin guide](PLUGIN.md) to name build 1.3.2 and `gatekeeper-1.3.2.zip` for installation and updates.
+   The plugin’s Settings still show 1.3.1. Keep the npm server and both skills at 1.3.1.
+5. Retire the landing survey (below).
 
 ## Landing survey
 

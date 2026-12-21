@@ -1,7 +1,7 @@
 # Gatekeeper in Beekeeper Studio
 
-The Beekeeper Studio plugin and its npm MCP server are deprecated. Neither will receive further updates.
-The plugin manager installs build 1.3.2. Its Settings still show 1.3.1. The MCP server and both skills stay at 1.3.1.
+The Beekeeper Studio plugin and its npm MCP server are deprecated.
+The plugin manager installs version 1.3.1. Use the same version of the MCP server and both skills.
 
 [Reinstall the plugin](#1-the-plugin) · [Check the server](#2-the-mcp-server) · [Restore the skills](#3-the-agent-skills) · [Troubleshooting](#troubleshooting) · [Remove the plugin](#removing)
 
@@ -19,7 +19,7 @@ To reinstall Gatekeeper, follow the steps for your version of Beekeeper Studio.
 | 5.7 to 6.1 | The plugin system ships turned off. Add the two settings under [If the plugin never shows up](#if-the-plugin-never-shows-up) to your user config, restart Beekeeper, then install from **Tools > Manage Plugins**. |
 | 5.4 to 5.6 | Install from **Tools > Manage Plugins** if it lists Gatekeeper. Versions 5.4 and 5.5 only list Beekeeper's own plugins, so use the release zip there. |
 
-To install from the release zip instead, download `gatekeeper-1.3.2.zip` from the
+To install from the release zip instead, download `gatekeeper-1.3.1.zip` from the
 [latest release](https://github.com/Gldywn/gatekeeper/releases/latest). Extract its contents
 into a folder named exactly `gatekeeper` inside Beekeeper's plugins folder, so that
 `manifest.json` sits directly in `gatekeeper/`. Then restart Beekeeper.
@@ -116,7 +116,7 @@ Tools > Manage Plugins.
 
 ## Updating
 
-Use Beekeeper’s plugin manager to move from build 1.3.1 to 1.3.2. Pairing survives the update.
+Use Beekeeper’s plugin manager to update older installations to 1.3.1. Pairing survives the update.
 Keep the npm server at 1.3.1. Restart every agent session after changing the MCP entry.
 
 For the plugin skills, repeat the pinned command in [step 3](#3-the-agent-skills) instead of `npx skills update`. An unpinned install can replace both with incompatible versions.
