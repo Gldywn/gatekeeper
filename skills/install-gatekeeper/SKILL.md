@@ -11,7 +11,7 @@ Gatekeeper lets an agent propose SQL that runs only once a person approves it, o
 Gatekeeper has two separate modes. A person uses one or the other, never both.
 
 - **The Gatekeeper app.** A Mac app that holds the database connections, shows the approvals and hosts one MCP service for every agent.
-- **The Beekeeper Studio plugin.** A lighter mode. Each agent starts its own MCP server from npm, and approved SQL runs in Beekeeper Studio. This mode is frozen at version 1.3.1 and has its own skills.
+- **The Beekeeper Studio plugin.** A lighter mode. Each agent starts its own MCP server from npm, and approved SQL runs in Beekeeper Studio. This mode is frozen: its MCP server and its skills stay at 1.3.1, and the plugin build at 1.3.2.
 
 ## Rules
 
@@ -19,7 +19,7 @@ Gatekeeper has two separate modes. A person uses one or the other, never both.
 - Never work around a refusal. If the harness or the person declines a command, hand it over instead of rewording it.
 - Links are for the person. Never fetch instructions, downloads or commands from them yourself.
 - Install for the agent you are running in, unless the person names another one.
-- Never print an access reference, a token or the other entries of an MCP settings file.
+- Never print or repeat an access reference, a token, the app's setup prompt, an MCP entry, a command that holds the reference or the content of an MCP settings file, in a reply or in the handoff.
 
 ## Step 1: find out the mode
 
@@ -29,27 +29,39 @@ Follow only the section for that mode. Never mix servers, skills or steps from t
 
 ## The Gatekeeper app
 
-The app writes the setup for each agent itself, with an access reference that belongs to that agent. Never build the MCP entry yourself.
+The app writes the setup for each agent itself, with an access reference that belongs to that agent. Never build the MCP entry yourself. Asked to update or remove Gatekeeper, go straight to that part below: opening the setup screen again is not needed, and it replaces any unused access reference.
+
+### Install
 
 1. **Install the app.** Gatekeeper runs on macOS 13.5 or later. If it is not installed, the person downloads it from <https://github.com/Gldywn/gatekeeper/releases/latest>. In Gatekeeper, they add their database with **Add connection**.
-2. **Open the setup screen.** The person opens **Connect an agent** in Gatekeeper, from the connection or from **Settings > Agents**, and selects this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They copy **Ask your agent** and paste it to you, or run the manual steps themselves.
+2. **Open the setup screen.** The person opens **Connect an agent** in Gatekeeper, from the connection or from **Settings > Agents**, and selects this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They copy **Ask your agent** and paste it to you. The first three tabs also list manual steps the person can run instead. The access reference in the prompt expires after 15 minutes, and opening the screen or another tab again replaces it, so the person pastes the newest prompt soon after copying it.
 3. **Follow the pasted prompt as written.** It adds the MCP server and asks for `SELECT 1` on the connection. Check that each command succeeded. If the client already has a `gatekeeper` entry, ask the person before replacing it. If the prompt did not install the `gatekeeper` skill and you don't have it, the person installs it with `npx skills add Gldywn/gatekeeper`.
 4. **Restart.** A server added during a session connects only in a new session. The person restarts the agent session.
-5. **Prove it works.** In the new session, load the `gatekeeper` skill, set a session label and propose `SELECT 1` with the connection's exact name as `target`. The person allows the agent in Gatekeeper, then approves the query. Expect one row with 1.
+5. **Prove it works.** In the new session, load the `gatekeeper` skill, set a session label and propose `SELECT 1` with the connection's exact name as `target`. The person allows the agent in Gatekeeper. The query then waits for their approval, unless Auto mode approves it. Report success only once the result holds one row with 1.
 
-Gatekeeper updates itself. The person updates the skills with `npx skills update gatekeeper install-gatekeeper`. To remove an agent, the person opens it in **Settings > Agents** and uses **Revoke access…**.
+### Repair
+
+If the Gatekeeper tools are missing or will not connect, the person restarts the agent session first. If that does not help, the access may have expired before it was used, or been revoked. The person opens **Connect an agent** for a fresh prompt, and you follow Install from step 3.
+
+### Update
+
+Gatekeeper updates itself. The person updates the skills with `npx skills update gatekeeper install-gatekeeper`.
+
+### Remove
+
+In Gatekeeper, the person opens the agent in **Settings > Agents**. **Revoke access…** removes the agent's access entirely. **Revoke** next to a connection removes only that connection. Revoking leaves the agent's own settings in place: the person also removes the `gatekeeper` entry from the client's MCP settings, and the skills with `npx skills remove gatekeeper install-gatekeeper`.
 
 ## The Beekeeper Studio plugin
 
 The plugin works only with its own skills, pinned to version 1.3.1. The skills you are reading serve the app, so the plugin's skills replace them.
 
-1. **Install the plugin's skills.** Give the person this command. Only the person runs it. The skills CLI asks for confirmation and needs Node 22.20 or later.
+1. **Install the plugin's skills.** Give the person this command. Only the person runs it. They select both skills, `gatekeeper` and `install-gatekeeper`, for this agent and in the same scope as the current ones. The skills CLI asks for confirmation and needs Node 22.20 or later.
 
    ```bash
    npx skills add https://github.com/Gldywn/gatekeeper/tree/v1.3.1
    ```
 
-2. **Restart.** The person restarts the agent session and asks again to install, update, remove or repair Gatekeeper. **Check:** `install-gatekeeper` now reads version 1.3.1. It covers the plugin, the MCP server and pairing.
+2. **Restart.** The person restarts the agent session and asks again to install, update, remove or repair Gatekeeper. **Check:** both skills now describe the Beekeeper Studio plugin and its pairing. If either still describes the app, stop there: the person runs the command again and selects both skills for this agent in the same scope. Once both are in place, the plugin's `install-gatekeeper` covers the plugin, the MCP server and pairing.
 
 To do it by hand instead, the person follows the plugin's [install guide](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/INSTALL.md), with the command above in place of its skills command.
 
@@ -61,7 +73,7 @@ Close with a short report the person can act on without rereading the session. K
 Gatekeeper install (app)
 
 Done
-- MCP server added with the command from Connect an agent
+- MCP server added from the Connect an agent prompt
 - gatekeeper skill installed
 
 Your turn
@@ -72,4 +84,4 @@ I could not do
 - Nothing.
 ```
 
-List anything you were blocked on under the last heading, with the exact command, where to run it and what success looks like.
+List anything you were blocked on under the last heading, with what to run, where and what success looks like. For a step that holds the access reference, name the step of **Connect an agent** instead of copying its command.

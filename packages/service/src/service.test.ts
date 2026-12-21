@@ -139,6 +139,10 @@ it("publishes a skill for the app only", () => {
   expect(skill).toContain("Never switch tools, servers or targets");
   expect(skill).toContain("never resubmit");
   expect(skill).not.toMatch(/Beekeeper|plugin|pairing|run_query|gatekeeperVersion|_targeted_/i);
+  // A withdrawn grant hides even an approved change behind this rejection reason.
+  const unavailable = skill.match(/^ *- `Database unavailable\.` .*$/m)?.[0];
+  expect(unavailable).toContain("Audit Trail");
+  expect(unavailable).toContain("Never propose it again, guess another target or ask for access");
 });
 async function checkTools(client: Client) {
   const { tools } = await client.listTools();
