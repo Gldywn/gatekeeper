@@ -24,19 +24,21 @@ let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
+const opening = scenario.health === "opening";
+const rejected = scenario.health === "rejected";
 const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) => ({
   profileId,
   destinationRevision,
-  mode: i || readOnly || scenario.lock ? "read" : scenario.mode,
+  mode: i || readOnly || scenario.lock || rejected || opening ? "read" : scenario.mode,
   generation: "g",
   offer: 1,
-  checking: scenario.health === "start" || scenario.health === "opening",
-  opening: scenario.health === "opening" ? `opening-${profileId}` : undefined,
-  rejected: scenario.health === "rejected",
+  checking: scenario.health === "start" || opening,
+  opening: opening ? `opening-${profileId}` : undefined,
+  rejected,
   connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
   failures: Number(scenario.health) || 0,
-  age: scenario.health === "rejected" ? undefined : scenario.health === "due" ? 15 : 4,
-  databaseReadOnly: scenario.lock === "database",
+  age: rejected ? undefined : scenario.health === "due" ? 15 : 4,
+  databaseReadOnly: rejected ? undefined : scenario.lock === "database",
   retry: scenario.health === "lost" ? 3 : undefined,
 }));
 let drafts = feedbackDrafts();
