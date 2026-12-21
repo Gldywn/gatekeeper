@@ -1247,6 +1247,30 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
         }
     }
     arm(&mut host, "write").unwrap();
+    let before_loss = reference(&host, statements[0]);
+    for failures in 1..=3 {
+        host.finish_probe(id, Err(()));
+        assert!(host.can_write(id, revision));
+        assert_eq!(reference(&host, statements[0]), before_loss);
+        let mode = &snapshot(&mut host)["modes"][0];
+        assert_eq!(mode["failures"], failures);
+        assert_eq!(mode["mode"], "write");
+    }
+    host.finish_probe(id, Err(()));
+    assert!(!host.can_write(id, revision));
+    assert_ne!(reference(&host, statements[0]), before_loss);
+    assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "read");
+    host.finish_probe(id, Ok(json!({"readOnly":false})));
+    assert!(host.can_write(id, revision));
+    assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "read");
+    arm(&mut host, "write").unwrap();
+    let before_recovery = reference(&host, statements[0]);
+    host.finish_probe(id, Ok(json!({"readOnly":true})));
+    assert!(!host.can_write(id, revision));
+    assert_ne!(reference(&host, statements[0]), before_recovery);
+    assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "read");
+    host.finish_probe(id, Ok(json!({"readOnly":false})));
+    arm(&mut host, "write").unwrap();
     assert!(
         host.review_command(
             &json!({"action":"review","reference":unknown,"decision":"run","token":token})

@@ -120,6 +120,15 @@ impl Host {
         Err(())
     }
 
+    #[cfg(test)]
+    pub(in crate::service) fn finish_probe(&mut self, id: Uuid, result: Result<Value, ()>) {
+        let watch = self.access.watches.get_mut(&id).unwrap();
+        let probe = std::thread::spawn(move || result);
+        crate::opening::tests::wait(|| probe.is_finished());
+        assert!(watch.probe.replace(probe).is_none());
+        self.check_connections(Instant::now()).unwrap();
+    }
+
     pub(super) fn check_connections(&mut self, now: Instant) -> Result<(), ()> {
         let connected: BTreeSet<_> = self.access.connected().collect();
         let ended: Vec<_> = self
