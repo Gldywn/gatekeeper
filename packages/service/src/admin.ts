@@ -398,8 +398,6 @@ export async function serveAdmin(
         return input.reviews ? { deadlines, reviews } : deadlines;
       }
       case "review": {
-        if (!host.parser && (input.action.kind === "approve" || input.action.kind === "auto"))
-          return null;
         const reply = host.update(() => decideReview(ctx, host.reviewer(), input.action, models));
         if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
           models.drop(input.action.leaseId);

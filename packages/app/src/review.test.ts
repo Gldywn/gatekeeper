@@ -105,16 +105,18 @@ it("requires a fresh approval within the armed mode, including the second click 
   const card = { ...row("a"), leaseId: "a", leaseExpiresAt: 1, state: "ready" as const };
   for (const mode of ["read", "write", "destructive"] as const) {
     for (const verdict of ["read", "write", "destructive", "unknown"] as const) {
-      const html = reviewCard(card, { mode, verdict, parser: true });
+      const html = reviewCard(card, { mode, verdict });
       const allowed =
         verdict === "unknown" || verdict === "read" || mode === "destructive" || mode === verdict;
       expect(html.includes("sql-frame")).toBe(allowed);
-      if (verdict === "unknown") expect(html).toContain("unread-alert");
+      if (verdict === "unknown") {
+        expect(html).toContain("unread-alert");
+        expect(html).not.toContain("Connection or approval authority changed");
+      }
       if (verdict === "write" || verdict === "destructive") {
         expect(html).toContain(`Approve ${verdict}`);
         expect(reviewCard(card, { mode, verdict }, true)).not.toContain("sql-frame");
       }
-      expect(reviewCard(card, { mode, verdict, parser: false })).not.toContain("sql-frame");
     }
   }
 });

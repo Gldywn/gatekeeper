@@ -44,7 +44,6 @@ export type Review = Pick<
   stop?: "pending" | "sent" | "error" | "committing";
   mode?: AccessMode;
   verdict?: RiskClass;
-  parser?: boolean;
 };
 type Snapshot = {
   modes?: ConnectionMode[];
@@ -69,7 +68,7 @@ function parts(items: string[], kind: "meta" | "dt-sub" = "meta") {
 }
 export function reviewCard(
   card: Card,
-  row?: Pick<Review, "verdict" | "parser" | "mode">,
+  row?: Pick<Review, "verdict" | "mode">,
   protectedConnection: boolean | string = false,
 ) {
   const mode = row?.mode ?? "read";
@@ -78,10 +77,7 @@ export function reviewCard(
     : cardGate(card.sql, engine, mode, !!protectedConnection);
   if (!gate.approveEnabled && typeof protectedConnection === "string")
     gate.note = protectedConnection;
-  if (row?.parser === false) {
-    gate.approveEnabled = false;
-    gate.note = "Connection or approval authority changed";
-  } else if (gate.approveEnabled) {
+  if (gate.approveEnabled) {
     gate.approveEnabled = false;
     gate.note = SCROLL_NOTE;
   }

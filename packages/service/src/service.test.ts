@@ -13,6 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as grammar from "../../sql/src/pg/parse.js";
 import { operations as supported } from "./admin.js";
 import { BROKER_HOST } from "./config.js";
 import { concerns, policy } from "./decision.js";
@@ -2056,6 +2057,43 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await send({ command: "attach", profiles, operations: supported() })).not.toBeNull();
     expect(currentMode(ctx, open)).toEqual({ mode: "read", generation: expect.any(String) });
     expect(currentMode(ctx, open)?.generation).not.toBe(armed);
+  });
+
+  it("requires confirmation for every statement when the grammar cannot load", async () => {
+    vi.spyOn(grammar, "loadPgParser").mockResolvedValue(false);
+    vi.spyOn(grammar, "readPg").mockReturnValue(null);
+    const plan = vi.spyOn(ModelReviews.prototype, "plan");
+    const open = { ...billing, readOnly: false };
+    const app = await labeled(root(), [open]);
+    const target = scopeOf(open);
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), policy, revision, thresholds: null };
+    const act = (action: object) => app.send({ command: "review", action });
+    expect(
+      await app.send({ command: "autoMode", ...target, activation: randomUUID(), revision }),
+    ).toEqual({});
+    for (const [mode, sql] of [
+      ["read", "SELECT 1"],
+      ["write", "UPDATE invoices SET paid=true"],
+    ]) {
+      await app.send({ command: "mode", ...target, mode });
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      if (mode === "read") await app.answer("allow");
+      const row = await app.send({ command: "claim", ...target, model });
+      expect(row).toMatchObject({ parser: false, verdict: "unknown", mode });
+      expect(row.automatic).toBeUndefined();
+      expect(plan).not.toHaveBeenCalled();
+      const { requestId, leaseId, generation, registrationId, modeGeneration } = row;
+      const action = { requestId, leaseId, generation, registrationId, ...target, sql };
+      expect(await act({ ...action, kind: "auto", source: "automatic" })).toBeNull();
+      expect(await act({ ...action, kind: "evaluate", source: "human" })).toBeNull();
+      const approval = { ...action, kind: "approve", source: "human", modeGeneration };
+      expect(await act(approval)).toBeNull();
+      const { bound } = await act({ ...approval, confirmed: true });
+      expect(bound).toMatchObject({ verdict: "unknown", access: mode, modeGeneration });
+      expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+      expect(await act({ ...action, kind: "reject", source: "human" })).toEqual({});
+    }
   });
 
   it("binds every unknown statement to the generation it was confirmed under", async () => {

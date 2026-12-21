@@ -90,7 +90,8 @@ connection with Auto mode enabled, eligible reads can run immediately.
 Every change needs its own approval. Only INSERT and UPDATE classified as
 writes fit Write mode. Other changes, including CREATE, require Destructive.
 The user confirms an unparsed statement separately in the current mode.
-When the grammar is unavailable the service refuses approval.
+When the grammar is unavailable, every statement is unknown. Each needs
+both clicks. Auto mode approves nothing and the model receives no SQL.
 The 32 open requests per session and 15-minute lifetime include permission waits.
 `poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
 already waiting in the session, further calls return immediately. Disconnecting

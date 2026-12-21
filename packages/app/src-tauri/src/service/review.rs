@@ -675,11 +675,7 @@ impl Host {
             }
             return Ok(Value::Null);
         }
-        if decision == "confirm"
-            && card.result.is_none()
-            && card.view["verdict"] == "unknown"
-            && card.view["parser"] == true
-        {
+        if decision == "confirm" && card.result.is_none() && card.view["verdict"] == "unknown" {
             let token = Uuid::new_v4();
             self.reviews.confirmation = Some((reference, token));
             return Ok(json!(token));
@@ -743,9 +739,7 @@ impl Host {
             _ => return Err(()),
         }
         .to_owned();
-        if card.view["parser"] != true
-            || (access != "read" && !self.can_write(card.profile, card.revision))
-        {
+        if access != "read" && !self.can_write(card.profile, card.revision) {
             return Err(());
         }
         if card.view["verdict"] != "read" {
@@ -1016,7 +1010,7 @@ impl Host {
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
             let view = json!({
-                "mode":reply["mode"],"modeGeneration":reply["modeGeneration"],"parser":reply["parser"],
+                "mode":reply["mode"],"modeGeneration":reply["modeGeneration"],
                 "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
                 "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],

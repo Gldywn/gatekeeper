@@ -295,7 +295,6 @@ export function reviews(list: Profile[]): Review[] {
       reference: `ref-${i + 1}`,
       profileId: first.profileId,
       destinationRevision: first.destinationRevision,
-      parser: true,
       ...(scenario.changes
         ? changes[
             (i + (scenario.changes === "unknown" ? 2 : scenario.changes === "delete" ? 1 : 0)) %

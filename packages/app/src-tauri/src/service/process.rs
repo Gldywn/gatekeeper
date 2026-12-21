@@ -241,6 +241,9 @@ impl Process {
         {
             return Err(());
         }
+        if ready["parser"] == false {
+            eprintln!("SQL grammar unavailable. Every statement needs manual confirmation.");
+        }
         service.attach(profiles)?;
         #[cfg(feature = "proof")]
         println!(

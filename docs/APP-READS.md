@@ -21,8 +21,8 @@ a new destination returns it to Read. Disconnect preserves Auto mode.
 A recognized read always uses the read transaction described below.
 An unparsed statement needs Approve and then Run statement. It uses the
 current mode. In Write or Destructive it can change or delete data. A change
-and an unparsed statement never go to the model. If the grammar itself
-cannot load, approval is unavailable.
+and an unparsed statement never go to the model. If the grammar cannot load,
+every statement needs both clicks, even a read. Auto mode approves nothing.
 
 A writable attempt runs once under the saved User in a fresh READ WRITE
 transaction. The driver prepares the capped result before asking the parent
