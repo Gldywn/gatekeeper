@@ -1,15 +1,11 @@
 export function observeMotion() {
   if (!("IntersectionObserver" in window)) return;
 
-  const loops = new IntersectionObserver(
-    (entries) => {
-      for (const { target, isIntersecting, intersectionRatio } of entries) {
-        if (!isIntersecting) target.removeAttribute("data-playing");
-        else if (intersectionRatio >= 1 / 3) target.setAttribute("data-playing", "");
-      }
-    },
-    { threshold: [0, 1 / 3] },
-  );
+  const loops = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      target.toggleAttribute("data-playing", isIntersecting);
+    }
+  });
   for (const el of document.querySelectorAll("[data-loop]")) loops.observe(el);
 
   const arrivals = new IntersectionObserver(

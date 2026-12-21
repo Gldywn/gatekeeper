@@ -22,6 +22,7 @@ test("entrances play once, even if the first frame moves a block out of view", (
       style: { setProperty: (key, value) => attrs.set(key, value) },
       hasAttribute: (key) => attrs.has(key),
       setAttribute: (key, value) => attrs.set(key, value),
+      toggleAttribute: (key, on) => (on ? attrs.set(key, "") : attrs.delete(key)),
       removeAttribute: (key) => attrs.delete(key),
       attrs,
     };
@@ -60,5 +61,5 @@ test("entrances play once, even if the first frame moves a block out of view", (
     loops.notify([{ target: loop, isIntersecting: ratio > 0, intersectionRatio: ratio }]);
     return loop.hasAttribute("data-playing");
   };
-  assert.deepEqual([0.1, 0.4, 0.1, 0, 0.5].map(play), [false, true, true, false, true]);
+  assert.deepEqual([0.01, 0, 0.01].map(play), [true, false, true]);
 });
