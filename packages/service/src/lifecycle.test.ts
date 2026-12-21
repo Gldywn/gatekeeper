@@ -75,6 +75,8 @@ function same(property: string, label: string, actual: unknown, expected: unknow
 }
 const byJson = (x: unknown, y: unknown) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+// The shrinking budget runs on the real clock, captured before any sequence fakes it.
+const realNow = performance.now.bind(performance);
 
 function random(seed: number) {
   let state = seed >>> 0;
@@ -169,10 +171,15 @@ interface Grant {
   allowed: boolean;
   generation?: string;
 }
+// The binding fields of a claim reply, as the host reads them from the card it shows.
 interface Card {
+  requestId: string;
   leaseId: string;
-  generation: string;
+  sql: string;
+  profileId: string;
+  destinationRevision: string;
   registrationId: string;
+  generation: string;
 }
 type Bound = Facts & {
   leaseId: string;
@@ -231,6 +238,7 @@ interface Request {
 }
 interface StoreRow {
   id: string;
+  sql: string;
   state: State;
   lease_id: string | null;
   lease_expires_at: number | null;
@@ -833,6 +841,29 @@ class Run {
         : undefined;
     const planned = q.kind === "read" && !q.checked ? true : undefined;
     const until = Math.min(now + LEASE_MS, q.expiresAt);
+    const card: Card = {
+      requestId: reply.requestId,
+      leaseId: reply.leaseId,
+      sql: reply.sql,
+      profileId: reply.profileId,
+      destinationRevision: reply.destinationRevision,
+      registrationId: reply.registrationId,
+      generation: reply.generation,
+    };
+    same(
+      "card",
+      "the card shows what the agent submitted",
+      { ...card, leaseId: undefined, modeGeneration: reply.modeGeneration },
+      {
+        requestId: q.id,
+        sql: SQL[q.kind],
+        profileId: d,
+        destinationRevision: dest.revision,
+        registrationId: this.regs[q.reg].id,
+        generation: q.grant?.generation,
+        modeGeneration: dest.generation,
+      },
+    );
     same(
       "model",
       "claim",
@@ -858,11 +889,7 @@ class Run {
         plannedAt: now,
         begun: false,
       });
-    q.cards.push({
-      leaseId: reply.leaseId,
-      generation: reply.generation,
-      registrationId: reply.registrationId,
-    });
+    q.cards.push(card);
     return true;
   }
 
@@ -935,13 +962,11 @@ class Run {
     const dest = this.dests[q.dest!];
     const action: Facts = {
       kind: cmd.op,
-      requestId: q.id,
-      leaseId: cmd.alter === "lease" ? "stale" : card.leaseId,
-      generation: cmd.alter === "generation" ? randomUUID() : card.generation,
-      registrationId: cmd.alter === "registration" ? randomUUID() : card.registrationId,
-      sql: cmd.alter === "sql" ? `${SQL[q.kind]} ` : SQL[q.kind],
-      profileId: q.dest,
-      destinationRevision: q.revision,
+      ...card,
+      ...(cmd.alter === "lease" && { leaseId: "stale" }),
+      ...(cmd.alter === "generation" && { generation: randomUUID() }),
+      ...(cmd.alter === "registration" && { registrationId: randomUUID() }),
+      ...(cmd.alter === "sql" && { sql: `${card.sql} ` }),
       source: cmd.op === "auto" ? "automatic" : "human",
     };
     if (cmd.gen === "current") action.modeGeneration = dest.generation;
@@ -996,22 +1021,16 @@ class Run {
     if (!access) return this.refuse(reply, undo, cmd.op, property);
     if (!reply?.bound) broken("model", `${cmd.op} refused`, reply);
     const bound = reply.bound as Bound;
-    same(
-      property,
-      `${cmd.op} binding`,
-      {
-        verdict: bound.verdict,
-        access: bound.access,
-        source: bound.source,
-        modeGeneration: bound.modeGeneration,
-      },
-      {
-        verdict: q.kind,
-        access,
-        source: action.source,
-        modeGeneration: q.kind === "read" ? undefined : dest.generation,
-      },
-    );
+    const { kind: _, confirmed: __, modeGeneration: ___, ...binding } = action;
+    if (typeof bound.attemptId !== "string" || !bound.attemptId)
+      broken(property, `${cmd.op} gave no attempt`, bound);
+    same(property, `${cmd.op} binding`, bound, {
+      ...binding,
+      attemptId: bound.attemptId,
+      verdict: q.kind,
+      access,
+      ...(q.kind !== "read" && { modeGeneration: dest.generation }),
+    });
     Object.assign(q, {
       state: "executing",
       lease: { ...q.lease!, until: Math.max(q.lease!.until, now + LEASE_MS) },
@@ -1371,6 +1390,8 @@ class Run {
   private async time(cmd: Command) {
     if (cmd.op === "sweep") {
       // Runs the service's own 5-second sweep once, which moves the clock to that tick.
+      if (vi.getTimerCount() !== 1)
+        broken("crash", "the sweep timer is not the only pending timer");
       vi.advanceTimersToNextTimer();
       this.settle();
     } else if (cmd.op === "boundary") {
@@ -1453,7 +1474,7 @@ class Run {
   private checkStore() {
     const now = this.now;
     const rows = this.service.ctx.db
-      .prepare(`SELECT id, state, lease_id, lease_expires_at, lease_holder, attempt_id, access,
+      .prepare(`SELECT id, sql, state, lease_id, lease_expires_at, lease_holder, attempt_id, access,
         armed_mode, released, decided_at, expires_at, verdict, affected_rows,
         json_extract(policy_json, '$.handedOff') AS handed,
         json_extract(policy_json, '$.reservation') AS reservation,
@@ -1474,7 +1495,10 @@ class Run {
       );
     for (const [index, q] of this.reqs.entries()) {
       const row = byId.get(q.id);
-      if (!row) broken("never-lost", "a request row disappeared", index);
+      // Each ticket owns exactly one row: with the count check above, this matches them one to one.
+      if (!row || !byId.delete(q.id)) broken("never-lost", "a ticket has no row of its own", index);
+      if (row.sql !== SQL[q.kind] || row.expires_at !== q.expiresAt)
+        broken("never-lost", "a row differs from what the agent submitted", index, row);
       const ended = this.ended.get(q.id);
       if (ended && (ended.state !== row.state || ended.decidedAt !== row.decided_at))
         broken("never-lost", "a terminal state changed", index, ended, row);
@@ -1529,7 +1553,7 @@ class Run {
           state: row.state,
           lease: row.lease_id,
           until: row.lease_expires_at,
-          attempt: row.attempt_id !== null,
+          attempt: row.attempt_id,
           access: row.access,
           armed: row.armed_mode,
           released: row.released === 1,
@@ -1540,7 +1564,7 @@ class Run {
           state: q.state,
           lease: q.lease?.id ?? null,
           until: q.lease?.until ?? null,
-          attempt: q.state === "executing",
+          attempt: q.state === "executing" ? q.attempt!.bound.attemptId : null,
           access: q.access,
           armed: q.armed,
           released: q.released,
@@ -1816,7 +1840,12 @@ function generate(run: Run, rand: () => number): Command {
 }
 
 async function play(seed: number, commands?: Command[]) {
-  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: T0 });
+  // Every clock the service reads is fake, so a sequence never depends on machine speed.
+  // setImmediate stays real: the test yields with it while a model check completes.
+  vi.useFakeTimers({
+    toFake: ["Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    now: T0,
+  });
   const run = new Run();
   // The model check answers from here, with no network and no key.
   vi.stubGlobal(
@@ -1865,8 +1894,8 @@ async function shrink(log: Command[], property: string) {
   let best = log;
   let size = Math.max(1, Math.floor(best.length / 2));
   let tries = 0;
-  const deadline = performance.now() + 60_000;
-  const spent = () => tries >= 300 || performance.now() > deadline;
+  const deadline = realNow() + 60_000;
+  const spent = () => tries >= 300 || realNow() > deadline;
   while (size >= 1 && !spent()) {
     let removed = false;
     for (let start = 0; start < best.length && !spent(); ) {
