@@ -40,7 +40,7 @@ fn load(kev: &Arc<Installation>) {
 }
 
 fn idle(kev: &Installation) {
-    wait_for("work never ended", || kev.busy.load(Ordering::Acquire) == 0);
+    wait_for("work never ended", || kev.idle());
 }
 
 // Our child disappears from the process table only once it is reaped.
@@ -49,7 +49,7 @@ fn gone(pid: i32) -> bool {
 }
 
 fn inspected(kev: &Arc<Installation>, snapshot: &Snapshot) -> Option<Status> {
-    kev.inspect(snapshot.clone());
+    kev.inspect(snapshot.clone(), kev.asked());
     idle(kev);
     kev.status(snapshot)
 }
@@ -171,7 +171,7 @@ fn work_asked_for_before_a_stop_starts_nothing_after_it() {
     let (root, kev, snapshot) = installed();
     // The check waits for the lock, so the stop always comes first.
     let slot = kev.helper.lock().unwrap();
-    kev.inspect(snapshot.clone());
+    kev.inspect(snapshot.clone(), kev.asked());
     assert!(matches!(kev.status(&snapshot), Some(Status::Checking)));
     kev.stop();
     drop(slot);
@@ -219,6 +219,12 @@ fn a_read_that_arrives_while_the_model_leaves_waits_for_its_next_load() {
     // From here until the process is killed, its ending holds the lock.
     wait_for("never leaving", || kev.helper.try_lock().is_err());
     assert!(!kev.settled() && !gone(old));
+    // The ending can also finish just after `warm` was turned away. The read still waits.
+    let settled = kev.settled_after(|kev| {
+        kev.warm();
+        idle(kev);
+    });
+    assert!(!settled);
     load(&kev);
     assert!(gone(old));
     assert!(!ask(&kev, 1, "SELECT 1").is_null());

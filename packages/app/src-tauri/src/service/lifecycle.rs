@@ -112,6 +112,8 @@ impl Host {
     // waiting requests when `keep` asks the service to hold rather than decline them.
     fn drain(&mut self, keep: bool) -> Result<Option<Value>, ()> {
         if self.service.is_none() {
+            // A download goes on without the service, and must not start the model after it.
+            self.kev.stop();
             return Ok(None);
         }
         let mut command = json!({"command":"drain"});

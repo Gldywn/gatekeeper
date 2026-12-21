@@ -195,9 +195,13 @@ impl Installation {
         Ok(helper)
     }
 
+    // When a request is made. Whatever it starts later is given up if a stop came in between.
+    pub fn asked(&self) -> u64 {
+        self.stops.load(Ordering::Acquire)
+    }
+
     // Starts the model for an explicit request. Reading `status` never does.
-    pub fn inspect(self: &Arc<Self>, snapshot: Snapshot) {
-        let stops = self.stops.load(Ordering::Acquire);
+    pub fn inspect(self: &Arc<Self>, snapshot: Snapshot, asked: u64) {
         if self.status(&snapshot).is_some() {
             return;
         }
@@ -208,7 +212,7 @@ impl Installation {
             if !matches!(install.status(&snapshot), Some(Status::Checking)) {
                 return;
             }
-            let status = install.load(&mut slot, &snapshot, stops);
+            let status = install.load(&mut slot, &snapshot, asked);
             let mut checked = install.checked.lock().unwrap();
             if checked.as_ref().is_some_and(|(s, _)| *s == snapshot) {
                 *checked = status.map(|status| (snapshot, status));
@@ -291,7 +295,21 @@ impl Installation {
     // False only while a load is worth waiting for, which this call starts if needed. A
     // failure settles too: the read then gets its unavailable answer and goes to a person.
     pub fn settled(self: &Arc<Self>) -> bool {
-        self.warm();
+        self.settled_after(Self::warm)
+    }
+
+    // An ending counts until its process is gone. Looking for it first matters: `warm` can miss
+    // the lock it holds, and it can then finish before a later look.
+    fn settled_after(self: &Arc<Self>, warm: impl FnOnce(&Arc<Self>)) -> bool {
+        if !self.idle() {
+            return false;
+        }
+        warm(self);
+        self.idle()
+    }
+
+    // Whether no load and no ending is in progress.
+    pub fn idle(&self) -> bool {
         self.busy.load(Ordering::Acquire) == 0
     }
 

@@ -277,6 +277,40 @@ fn kev_installs_only_on_request_and_judges_nothing_without_cutoffs() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn a_download_that_outlasts_the_service_installs_without_starting_the_model() {
+    for running in [true, false] {
+        let root = private_root();
+        let mut host = start(&root);
+        host.model_command(&json!({"action":"models"})).unwrap();
+        host.model_command(&json!({"action":"downloadModel","model":KEV.id}))
+            .unwrap();
+        // The transfer cannot pass its next check while the test holds this.
+        let task = models::transfer(&host);
+        let held = task.progress.lock().unwrap();
+        if !running {
+            host.service.take();
+        }
+        host.change_service("disable").unwrap();
+        assert!(!KEV.installed(&host.kev.store).unwrap());
+        drop(held);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while host.status()["downloading"] == true || !host.kev.idle() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(KEV.installed(&host.kev.store).unwrap());
+        assert!(host.kev.pid().is_none() && starts(&root) == 0);
+        // The files are good, so the next request starts the model.
+        host.change_service("restart").unwrap();
+        check_kev(&mut host);
+        assert!(host.kev.pid().is_some() && starts(&root) == 1);
+        shutdown(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn a_busy_model_never_delays_the_service() {
     let root = private_root();
     let mut host = start_with_service(&root, "test-service");

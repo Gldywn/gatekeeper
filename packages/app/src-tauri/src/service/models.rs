@@ -18,10 +18,12 @@ impl Download {
     fn start(kev: Arc<Installation>, item: Value) -> Self {
         let task = Arc::new(local::Download::new());
         let download = task.clone();
+        let asked = kev.asked();
         let worker = std::thread::spawn(move || {
             let snapshot = download.fetch(&kev.store, &KEV)?;
-            // The person asked for this model, so the download also proves that it starts.
-            kev.inspect(snapshot);
+            // The download also proves that the model starts, unless the service was stopped or
+            // another model chosen since the person asked for it.
+            kev.inspect(snapshot, asked);
             Ok(())
         });
         Self { item, task, worker }
@@ -271,6 +273,11 @@ pub(super) fn check_offline_download(host: &mut Host) {
     assert_eq!(host.status()["downloading"], false);
     assert!(task.progress.lock().unwrap().is_none());
     assert!(!KEV.installed(&host.kev.store).unwrap());
+}
+
+#[cfg(test)]
+pub(super) fn transfer(host: &Host) -> Arc<local::Download> {
+    host.download.as_ref().unwrap().task.clone()
 }
 
 // Leaves its second attempt running.
@@ -529,7 +536,7 @@ impl Host {
                     }
                     Command::CheckModel { .. } if state == "available" => {
                         let snapshot = KEV.current(&self.kev.store).map_err(|_| ())?;
-                        self.kev.inspect(snapshot);
+                        self.kev.inspect(snapshot, self.kev.asked());
                     }
                     Command::RemoveModel { .. }
                         if state == "available"
