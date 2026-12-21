@@ -311,7 +311,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
-    const item = entry && auditItem(entry, profile);
+    // The current database name may be wrong for a decision from before an edit.
+    const item = entry && auditItem(entry, entry.previousDestination ? null : profile);
     const next = row
       ? JSON.stringify([
           row.reference,

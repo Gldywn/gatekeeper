@@ -2816,6 +2816,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await replace([billing])).toEqual({});
     expect(get(ctx, second.requestId)?.state).toBe("rejected");
     expect(await grants()).toEqual([]);
+    // Only the second request had a grant. Its decision survives the edit for the person.
+    const history = { command: "history", ...scopeOf(billing) };
+    expect((await send(history)).page).toMatchObject([
+      { id: second.requestId, previousDestination: true },
+    ]);
+    expect(await send({ ...history, ...scopeOf(revision) })).toBeNull();
+    expect(await replace([])).toEqual({});
+    expect(await send(history)).toBeNull();
   });
 
   it("remembers closing or enabling Schema access per profile across restart", async () => {
@@ -2872,7 +2880,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(4);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(5);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,

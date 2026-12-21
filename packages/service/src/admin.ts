@@ -363,7 +363,7 @@ export async function serveAdmin(
         if (
           !ctx.db
             .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
-          AND r.destination_revision=p.destination_revision JOIN results k ON k.request_id=r.id
+          JOIN results k ON k.request_id=r.id
           WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
             .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
         )
@@ -378,13 +378,18 @@ export async function serveAdmin(
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated FROM requests
-            WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?`)
-            .get(entry.id, input.profileId, input.destinationRevision) as
-            | { sentCount: number | null; truncated: number | null }
+            json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
+            FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+            .get(input.destinationRevision, entry.id, input.profileId) as
+            | { sentCount: number | null; truncated: number | null; previous: number }
             | undefined;
           if (!meta) throw Error();
-          const item = { ...entry, sentCount: meta.sentCount, truncated: meta.truncated === 1 };
+          const item = {
+            ...entry,
+            sentCount: meta.sentCount,
+            truncated: meta.truncated === 1,
+            ...(meta.previous && { previousDestination: true }),
+          };
           remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
           page.push(item);

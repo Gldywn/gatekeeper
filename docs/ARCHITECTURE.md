@@ -318,8 +318,10 @@ A file from an unknown version, newer or from before versions, is refused at sta
 comes from the file header, read before SQLite opens the file, so the file stays unchanged
 apart from SQLite's own recovery after a crash.
 Each request records its destination (profile ID and revision) in typed columns and
-whether a grant released it. A claim, the history and an archive read only released requests of
-their own destination.
+whether a grant released it. Claims require that exact destination. The person's Audit Trail
+and saved results include released decisions across all revisions of the saved profile.
+The host and service check the current revision before opening either. Removing the profile
+closes access to its history.
 
 ## Compatibility
 

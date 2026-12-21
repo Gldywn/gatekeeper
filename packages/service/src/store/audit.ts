@@ -63,7 +63,7 @@ export interface ActivityCursor {
   id: string;
 }
 
-/** A destination's released, decided requests, newest first, with scalar outcome facts and never
+/** A saved profile's released, decided requests, newest first, with scalar outcome facts and never
  *  the rows: Recently resolved reads this every few seconds, so counts come from their columns. */
 export function listActivity(
   ctx: StoreContext,
@@ -79,7 +79,7 @@ export function listActivity(
       `WITH recent AS (
          SELECT id, decided_at FROM requests
          WHERE decided_at IS NOT NULL AND released = 1 AND profile_id = @profileId
-           AND destination_revision = @destinationRevision ${older}
+           ${older}
          ORDER BY decided_at DESC, id DESC LIMIT @limit
        )
        SELECT r.id, r.created_at, r.decided_at, r.session_id, r.sql, r.intent, r.state, r.policy_json,
@@ -98,7 +98,6 @@ export function listActivity(
     )
     .all({
       profileId: destination.profileId,
-      destinationRevision: destination.destinationRevision,
       limit,
       ...(before ? { beforeAt: before.decidedAt, beforeId: before.id } : {}),
     }) as {
@@ -172,7 +171,7 @@ export function listActivity(
 }
 
 /** The sealed rows of an approved request, under the same scope as the activity view.
- *  Null when none were kept or the request belongs to another destination. */
+ *  Null when none were kept or the request belongs to another profile. */
 export function readArchive(
   ctx: StoreContext,
   requestId: string,
@@ -182,10 +181,8 @@ export function readArchive(
     .prepare(
       `SELECT k.payload FROM results k JOIN requests r ON r.id = k.request_id
          WHERE k.request_id = ? AND r.state = 'approved' AND r.released = 1
-           AND r.profile_id = ? AND r.destination_revision = ?`,
+           AND r.profile_id = ?`,
     )
-    .get(requestId, destination.profileId, destination.destinationRevision) as
-    | { payload: Buffer }
-    | undefined;
+    .get(requestId, destination.profileId) as { payload: Buffer } | undefined;
   return row?.payload ?? null;
 }
