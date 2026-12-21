@@ -7,16 +7,35 @@ import { AUTO_POLICY } from "../../../sql/src/auto";
 import { textSchema } from "../../../sql/src/output";
 import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
-import {
-  activityCsv,
-  activityDaysHtml,
-  activityEntryHtml,
-  activityFlagLabels,
-  activityGroupHtml,
-  activityJson,
-  activityMarkdownDays,
-  entryFlags,
-} from "./activity";
+import { activityDaysHtml, activityEntryHtml, activityGroupHtml } from "./activity";
+import { activityFile, activityFlagLabels, entryFlags } from "./activity-export";
+
+function render(
+  format: "md" | "csv" | "json",
+  entries: ActivityEntry[],
+  connection: string,
+  flags?: Map<string, string[]>,
+) {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  return [
+    ...activityFile(
+      format,
+      entries,
+      connection,
+      (id) => byId.get(id)!,
+      (e) => flags?.get(e.id) ?? [],
+    ),
+  ].join("");
+}
+const activityMarkdownDays = (
+  entries: ActivityEntry[],
+  connection: string,
+  flags?: Map<string, string[]>,
+) => render("md", entries, connection, flags);
+const activityCsv = (entries: ActivityEntry[], flags?: Map<string, string[]>) =>
+  render("csv", entries, "", flags);
+const activityJson = (entries: ActivityEntry[], flags?: Map<string, string[]>) =>
+  render("json", entries, "", flags);
 
 const T = new Date("2026-01-01T09:30:00Z").getTime();
 
@@ -305,6 +324,7 @@ describe("render/activity", () => {
     const csv = activityCsv([tricky]);
     // Formula-guarded intent, and the SQL with its line breaks, RFC-4180 quoted (doubled quote).
     expect(csv).toContain(",'=SUM(A1:A2),");
+    expect(activityCsv([{ ...tricky, id: "-5", rowCount: -5 }])).toContain(",'-5,-5,");
     expect(csv).toContain('"SELECT a,\n  b FROM t WHERE c = \'x""y\'"');
   });
 

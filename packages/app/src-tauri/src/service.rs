@@ -1,4 +1,5 @@
 mod access;
+mod audit;
 mod automatic;
 mod editor;
 mod lifecycle;

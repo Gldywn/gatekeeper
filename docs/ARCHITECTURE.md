@@ -323,6 +323,13 @@ and saved results include released decisions across all revisions of the saved p
 The host and service check the current revision before opening either. Removing the profile
 closes access to its history.
 
+The Audit Trail export uses the same visibility rule as the list. The service
+counts decisions and distinct sessions over the selected local days. It keeps
+ordering and grouping information for the file and reads each statement as it
+writes the next chunk. The host releases its lock between chunks and replaces
+the chosen file only after the service has finished. The window receives counts,
+never file contents or a filesystem path.
+
 ## Compatibility
 
 **Standalone app only.** Bundle the native relay and the shared service together.

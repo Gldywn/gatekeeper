@@ -1,4 +1,5 @@
 import { version } from "../../../package.json";
+import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
 import type { Review } from "../src/review";
@@ -181,6 +182,30 @@ function shell(body: Body): unknown {
     }
     case "history":
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
+    case "auditDays": {
+      if (scenario.audit === "unavailable") throw Error("unavailable");
+      const groups = new Map<string, Entry[]>();
+      for (const entry of decided.get(String(body.profileId)) ?? []) {
+        const key = dayKey(entry.decidedAt!);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(entry);
+      }
+      return [...groups.values()].map((group) => ({
+        ts: group[0].decidedAt,
+        queries: group.length,
+        sessions: new Set(group.map((e) => e.sessionId)).size,
+      }));
+    }
+    case "auditCount": {
+      const ranges = body.ranges as [number, number][];
+      const rows = (decided.get(String(body.profileId)) ?? []).filter((e) =>
+        ranges.some(([a, b]) => e.decidedAt! >= a && e.decidedAt! < b),
+      );
+      return { queries: rows.length, sessions: new Set(rows.map((e) => e.sessionId)).size };
+    }
+    case "exportAudit":
+      if (scenario.audit === "error") throw Error("save failed");
+      return scenario.audit !== "cancel";
     case "rows": {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");

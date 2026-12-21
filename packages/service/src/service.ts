@@ -5,6 +5,8 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
+import { registerEngines } from "../../sql/src/engine.js";
+import { pgEngine } from "../../sql/src/pg/engine.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
@@ -220,6 +222,7 @@ export async function startAppService(options: {
     store.db.pragma("journal_mode = WAL");
 
     const parser = await loadPgParser();
+    registerEngines({ postgresql: pgEngine });
     const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
     app = appSessions(store, version, host);
     const { sessions, resume } = app;

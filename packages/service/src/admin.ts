@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
+import { auditExport, auditInput } from "./audit-export.js";
 import { BROKER_HOST, LEASE_MS } from "./config.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
@@ -116,6 +117,7 @@ const command = z.discriminatedUnion("command", [
   collected,
   maintain,
   review,
+  z.object({ command: z.literal("audit"), ...destination, input: auditInput }).strict(),
   z
     .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
     .strict(),
@@ -261,6 +263,7 @@ export async function serveAdmin(
 ) {
   let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
   const models = new ModelReviews();
+  const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
     if (input.command === "attach") {
       models.clear();
@@ -359,6 +362,8 @@ export async function serveAdmin(
         return host.update(() => collect(ctx, input.checking));
       case "collected":
         return host.update(() => complete(ctx, input));
+      case "audit":
+        return audit(input, input.input);
       case "archive": {
         if (
           !ctx.db

@@ -195,7 +195,18 @@ again. No command, output or driver credential crosses the service channel.
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
+| `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
 | `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
+
+These three commands require the current destination and include released
+decisions from earlier revisions of the saved profile. History marks those
+entries with `previousDestination`. For `audit`, `days` returns the latest
+decision time and query and session counts per local day. Both `count`
+and `file` take sorted, disjoint `ranges` of decision times in milliseconds
+with exclusive ends. The host supplies the expected `queries`, `format`
+(`md`, `csv` or `json`) and a fresh `token` on `file`. Concatenate each
+`data` reply, requesting `next` with that token until `done` is true.
+Stop an interrupted export with `stop` and the token. Discard partial files.
 
 Resolution carries at most 8 MiB of ordered fields and array rows, plus an
 optional 9 MiB sealed copy encoded as base64. Only the archive reply allows

@@ -80,6 +80,10 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
 `agents`, `connect`, `about`). `preview/frame.html?w=440&h=760` renders it at a fixed size.
+Append `#f` to magnify the frame for alignment checks. Use `view=audit` for the
+Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
+Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
+a failed read, a cancelled save or a failed save.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
 what the native host draws: the window frame, the connection editor's native fields, menus
