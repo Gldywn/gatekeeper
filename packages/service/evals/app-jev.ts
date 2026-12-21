@@ -353,8 +353,12 @@ export async function calibrate(
   model: DecisionModel,
   examples: Example[],
   signal: AbortSignal,
-  pace?: (signal: AbortSignal) => Promise<void>,
-  checkpoint?: { previous: Row[]; save: (rows: Row[]) => Promise<void> },
+  pace?: (signal: AbortSignal, sql: string) => Promise<void>,
+  checkpoint?: {
+    previous: Row[];
+    save: (rows: Row[]) => Promise<void>;
+    retry?: (signal: AbortSignal) => Promise<boolean>;
+  },
 ) {
   const rows: Row[] = [];
   for (const example of examples) {
@@ -365,9 +369,21 @@ export async function calibrate(
     if (!input && checkpoint) throw Error(example.id);
     if (!input) continue;
     for (let pass = row.runs.length; pass < 2; pass++) {
-      await pace?.(signal);
-      const start = performance.now();
-      const result = await evaluate(model, input, Date.now() + 12_000, signal);
+      let start: number;
+      let result: Evaluation;
+      // Provider backoff must not consume the next evaluation's deadline.
+      for (let retries = 0; ; retries++) {
+        await pace?.(signal, input);
+        start = performance.now();
+        result = await evaluate(model, input, Date.now() + 12_000, signal);
+        if (
+          result.status === "complete" ||
+          result.reason !== "provider" ||
+          retries === 3 ||
+          !(await checkpoint?.retry?.(signal))
+        )
+          break;
+      }
       row.runs.push(result);
       if (result.status === "unavailable" && result.reason === "size") row.overflow = true;
       row.ms.push(Math.round(performance.now() - start));

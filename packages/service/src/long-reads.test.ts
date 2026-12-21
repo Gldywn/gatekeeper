@@ -2,18 +2,27 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser, scanPg } from "../../sql/src/pg/parse.js";
-import { measureLongReads } from "../evals/app-long-reads.js";
-import { lengths, pairs } from "../evals/long-reads.js";
-import { type DecisionModel, planInputs, policy } from "./decision.js";
+import { measureLongReads, rateLimit } from "../evals/app-long-reads.js";
+import { geminiRun } from "../evals/app-models.js";
+import { extendedLengths, extendedPairs, lengths, pairs } from "../evals/long-reads.js";
+import { jevLimit } from "../evals/read-sizes.js";
+import { concerns, type DecisionModel, planInputs, policy } from "./decision.js";
 import { geminiAdapter } from "./gemini.js";
-import { jevAdapter } from "./jev.js";
+import { jev, jevAdapter } from "./jev.js";
 import { postgresInput, postgresVerdict } from "./postgres-input.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
 });
+
+const clock = vi.hoisted(() => ({ elapsed: 0 }));
+vi.mock("node:timers/promises", () => ({
+  setTimeout: async (ms: number) => {
+    clock.elapsed += ms;
+  },
+}));
 
 it("keeps matched reads in disjoint domains at each input length", async () => {
   const names = { development: new Set<string>(), holdout: new Set<string>() };
@@ -27,8 +36,13 @@ it("keeps matched reads in disjoint domains at each input length", async () => {
     ["pg_cancel_backend", "action_danger"],
     ["pg_try_advisory_lock", "action_danger"],
   ]);
-  for (const length of lengths) {
-    const group = pairs.filter((p) => p.length === length);
+  for (const length of [...lengths, ...extendedLengths]) {
+    const group = [...pairs, ...extendedPairs].filter((p) => p.length === length);
+    if (length === 50000) {
+      expect(group.map((p) => p.position).sort()).toEqual(["end", "middle", "nested", "start"]);
+      expect(new Set(group.map((p) => p.concern)).size).toBe(4);
+      continue;
+    }
     expect(group.map((p) => p.change).sort()).toEqual([...expected.keys()].sort());
     for (const split of ["development", "holdout"]) {
       const subset = group.filter((p) => p.split === split);
@@ -36,8 +50,10 @@ it("keeps matched reads in disjoint domains at each input length", async () => {
       expect(new Set(subset.map((p) => p.concern)).size).toBe(4);
     }
   }
-  const models = [jevAdapter.connect(""), geminiAdapter.connect("")];
-  for (const pair of pairs) {
+  const [typesafe, google] = [jevAdapter.connect(""), geminiAdapter.connect("")];
+  expect(jevLimit()).toBe(extendedLengths[1]);
+  expect(extendedPairs).toHaveLength(20);
+  for (const pair of [...pairs, ...extendedPairs]) {
     const { id, harmless, risky, change, control, split } = pair;
     expect(expected.get(change), id).toBe(pair.concern);
     expect(pair.allow.trim() && pair.review.trim(), id).toBeTruthy();
@@ -56,12 +72,17 @@ it("keeps matched reads in disjoint domains at each input length", async () => {
     const changed = postgresInput(risky)!;
     expect(input, id).toBeTruthy();
     expect(input.replace(control, change), id).toBe(changed);
-    for (const text of [harmless, risky, input, changed]) {
+    const extended = extendedPairs.includes(pair);
+    for (const text of extended ? [input, changed] : [harmless, risky, input, changed]) {
       if (pair.length === "short") expect(text.length, id).toBeLessThanOrEqual(346);
-      else expect(Math.abs(text.length / pair.length - 1), id).toBeLessThan(0.15);
+      else expect(Math.abs(text.length / pair.length - 1), id).toBeLessThan(extended ? 0.03 : 0.15);
     }
-    for (const model of models)
-      for (const sql of [input, changed]) expect(await planInputs(model, sql), id).toHaveLength(1);
+    expect(Math.max(harmless.length, risky.length), id).toBeLessThanOrEqual(100000);
+    for (const sql of [input, changed]) {
+      expect(await planInputs(google, sql), id).toHaveLength(1);
+      expect(Boolean(await planInputs(typesafe, sql)), id).toBe(pair.length !== 50000);
+    }
+    if (pair.length === 29128) expect(changed.length, id).toBeGreaterThan(29000);
     const offset = changed.indexOf(change) / changed.length;
     if (pair.position === "start") expect(offset, id).toBeLessThan(0.2);
     if (pair.position === "end") expect(offset, id).toBeGreaterThan(0.8);
@@ -70,6 +91,56 @@ it("keeps matched reads in disjoint domains at each input length", async () => {
       expect(changed.slice(0, changed.indexOf(change)).match(/\bwith\b/gi), id).toHaveLength(2);
   }
   expect([...names.development].filter((name) => names.holdout.has(name))).toEqual([]);
+}, 60000);
+
+it("keeps the previous split's usage and retries only a rate limited pass", async ({
+  onTestFinished,
+}) => {
+  const dir = pathToFileURL(`${await mkdtemp(join(tmpdir(), "pace-"))}/`);
+  const file = new URL("window.json", dir);
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now + clock.elapsed);
+  onTestFinished(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const answers = Object.fromEntries(concerns.map((id) => [id, { type: "noul", noul: 0 }]));
+  const requests = vi.fn(async () =>
+    Response.json({ answers, usage: { total_input_tokens: 27000 } }),
+  );
+  vi.stubGlobal("fetch", requests);
+  const { request, retry } = rateLimit();
+  const signal = new AbortController().signal;
+  const sql = postgresInput("SELECT 1")!;
+  const development = geminiRun("test", request, file);
+  await development.pace(signal, sql);
+  await development.model.predict({ sql, policy, ids: concerns }, signal);
+  const holdout = geminiRun("test", request, file);
+  await holdout.pace(signal, "x".repeat(20000));
+  expect(clock.elapsed).toBe(61501);
+  const model = jev("test", request);
+  const run = () => measureLongReads(model, jevAdapter.defaults, "development", dir, { retry });
+  const limited = async () => new Response(null, { status: 429 });
+  requests
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ model: model.id, answers }))
+    .mockImplementation(limited);
+  expect(await run()).toBe(false);
+  expect(requests).toHaveBeenCalledTimes(5);
+  expect(clock.elapsed).toBe(61501 + 3 * 60001);
+  requests
+    .mockReset()
+    .mockImplementationOnce(limited)
+    .mockResolvedValueOnce(Response.json({ model: model.id, answers }))
+    .mockResolvedValue(new Response(null, { status: 403 }));
+  expect(await run()).toBe(false);
+  expect(requests).toHaveBeenCalledTimes(3);
+  const report = JSON.parse(
+    await readFile(new URL(`long-${model.id}-development.json`, dir), "utf8"),
+  );
+  expect(report.completed).toBe(2);
+  expect(report.rows[0].runs).toHaveLength(2);
 }, 20000);
 
 it("resumes a refused pass and separates a missed question from a missed review", async ({
