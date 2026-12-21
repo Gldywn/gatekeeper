@@ -68,7 +68,7 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
 ---
 <PluginView class="audit-view">
   <section class="pane pane-list">
-    <div class="pane-head"><div class="pane-tabs" role="tablist" aria-label="Lists"><button class="pane-tab" role="tab" type="button" aria-selected="false">Queue<span class="n">0</span></button><button class="pane-tab" role="tab" type="button" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#hist"/></svg>Audit Trail</button></div><span class="pane-actions"><button class="detail-close ex-trigger" type="button" aria-label="Export the Audit Trail"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#dl"/></svg></button></span></div>
+    <div class="pane-head"><div class="pane-tabs" role="tablist" aria-label="Lists"><button class="pane-tab" role="tab" type="button" aria-selected="false">Queue<span class="n">0</span></button><button class="pane-tab" role="tab" type="button" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#hist"/></svg>Audit Trail</button></div></div>
     <div class="pane-body"><div class="act-body">
       <section class="act-day">
         <button class="act-day-head" type="button" aria-expanded="true"><span class="act-day-tile">28</span><span class="act-day-text"><span class="act-day-label">Today<span class="act-day-sub">Wed, Oct</span></span><span class="act-day-count">{count} queries, {groups.length} sessions</span></span><span class="act-day-chev"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chev"/></svg></span></button>
@@ -88,5 +88,4 @@ const count = groups.reduce((n, g) => n + g.rows.length, 0);
       <section class="act-day collapsed"><button class="act-day-head" type="button" aria-expanded="false"><span class="act-day-tile">27</span><span class="act-day-text"><span class="act-day-label">Yesterday<span class="act-day-sub">Tue, Oct</span></span><span class="act-day-count">3 queries, 3 sessions</span></span><span class="act-day-chev"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chev"/></svg></span></button><div class="act-day-body"></div></section>
     </div></div>
   </section>
-  <slot />
 </PluginView>

@@ -21,7 +21,7 @@ const sample = await demoSql(story.map(({ sql }) => sql));
     <meta name="robots" content="noindex" />
     <!-- Only the development server needs a connection for live reload. -->
     <meta http-equiv="Content-Security-Policy" content={import.meta.env.DEV ? "connect-src ws://127.0.0.1:*" : "connect-src 'none'"} />
-    <title>Gatekeeper for Mac</title>
+    <title>Gatekeeper</title>
     <script is:inline>if (window.top === window) location.replace("/#demo");</script>
     <script>
       import "../../../packages/app/preview/main";

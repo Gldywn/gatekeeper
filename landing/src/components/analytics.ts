@@ -1,6 +1,14 @@
 import { track } from "@vercel/analytics";
 
-const blocks = ["top", "demo", "mac", "why-gatekeeper", "how-it-works", "where-it-fits", "install"];
+const blocks = [
+  "top",
+  "demo",
+  "windows",
+  "why-gatekeeper",
+  "how-it-works",
+  "where-it-fits",
+  "install",
+];
 const repo = "https://github.com/Gldywn/gatekeeper";
 const destinations = new Map<string, string>([
   [repo, "github"],
@@ -31,17 +39,19 @@ function linkClicked(event: MouseEvent) {
   const nav = link.closest("[data-navbar]");
   if (href === "/install" && (hero || nav)) {
     send("cta_click", { target: "install", source: hero ? "hero" : "nav" });
-  } else if ((href === "#mac" || href === "/mac") && (nav || link.matches(".launch"))) {
-    send("cta_click", { target: "mac", source: nav ? "nav" : "announcement" });
+  } else if (href === "#windows" && link.matches(".launch")) {
+    send("cta_click", { target: "windows", source: "announcement" });
   } else if (href === "#auto-mode" && hero) {
     send("cta_click", { target: "auto-mode", source: "hero" });
   } else {
     const destination = destinations.get(href);
     const source = hero
       ? "hero"
-      : link.closest("footer")
-        ? "footer"
-        : ["install", "how-it-works"].find((id) => link.closest(`#${id}`));
+      : nav
+        ? "nav"
+        : link.closest("footer")
+          ? "footer"
+          : ["install", "how-it-works"].find((id) => link.closest(`#${id}`));
     if (source && destination) send("outbound_click", { destination, source });
   }
 }
@@ -59,7 +69,7 @@ export function observeActions() {
 export function observeSections() {
   const bar = document.querySelector("[data-navbar]");
   const pending = new Map<Element, string>();
-  for (const target of document.querySelectorAll("main > section, main > .works")) {
+  for (const target of document.querySelectorAll("main > section, main > .works, #windows")) {
     const section = target.classList.contains("works")
       ? "works"
       : blocks.find((id) => id === target.id);

@@ -1,0 +1,18 @@
+---
+import appearance from "../../../../packages/app/src/appearance.css?url";
+import ui from "../../../../packages/ui/src/style.css?url";
+---
+<div class="pv" inert>
+  <template shadowrootmode="open">
+    <link rel="stylesheet" href={ui} />
+    <link rel="stylesheet" href={appearance} />
+    <style is:inline>
+      :host { display:block; font:13.5px/1.5 var(--g-sans); text-align:left; letter-spacing:normal; }
+      /* The app's :root selectors do not cross a shadow boundary. */
+      .mac { display:contents; --font-ui:var(--g-sans); --font-mono:var(--g-mono); --honey:#ffd17d; --ink:#f4f3f1; --sub:#aeafb9; --hair:#ffffff12; }
+      .pane { border-radius:var(--r); padding-block:6px; }
+      *,*::before,*::after { animation-play-state:var(--gk-play,running)!important; }
+    </style>
+    <div class="mac"><slot /></div>
+  </template>
+</div>

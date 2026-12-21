@@ -1,30 +1,17 @@
-<section id="mac" class="section w" aria-labelledby="mac-title">
-  <div class="section-head c">
-    <span class="coming">Coming soon</span>
-    <h2 class="headline" id="mac-title">Gatekeeper <em>for Mac</em></h2>
-    <p class="lede">Manage connections, agents, and approvals in one native app.</p>
-    <p class="caption">Same safeguards, more power. No Beekeeper Studio required.</p>
-    <form id="mac-waitlist" method="post">
-      <input hidden type="text" name="website" autocomplete="off" tabindex="-1" />
-      <div class="signup">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
-          <rect x="2" y="4" width="20" height="16" rx="4" />
-          <path d="m3 7 8 5a2 2 0 0 0 2 0l8-5" />
-        </svg>
-        <input type="email" name="email" required autocomplete="email" pattern=".+@.+[.].+" placeholder="Email address" aria-label="Email address" aria-describedby="mac-notice mac-status" />
-        <button type="submit" disabled class="btn amber" aria-live="polite">Get notified first</button>
-      </div>
-      <p id="mac-status" role="status"></p>
-      <p id="mac-notice">One email at launch. Unsubscribe anytime.</p>
-    </form>
+<form id="windows-waitlist" method="post">
+  <input type="hidden" name="platform" value="windows" />
+  <input hidden type="text" name="website" autocomplete="off" tabindex="-1" />
+  <div class="signup">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+      <rect x="2" y="4" width="20" height="16" rx="4" />
+      <path d="m3 7 8 5a2 2 0 0 0 2 0l8-5" />
+    </svg>
+    <input type="email" name="email" required autocomplete="email" pattern=".+@.+[.].+" placeholder="Email address" aria-label="Email address" aria-describedby="windows-notice windows-status" />
+    <button type="submit" disabled class="btn" aria-live="polite">Get notified first</button>
   </div>
-  <div class="stage g-frame">
-    <picture>
-      <source media="(max-width: 700px)" srcset="/mac-compact.png" width="880" height="1520" />
-      <img src="/mac-wide.png" width="2400" height="1600" alt="An agent’s request to count invoices by status in Gatekeeper for Mac." loading="lazy" />
-    </picture>
-  </div>
-</section>
+  <p id="windows-status" role="status"></p>
+  <p id="windows-notice">No marketing emails.</p>
+</form>
 
 <script>
   import { initBotId } from "botid/client/core";
@@ -33,15 +20,14 @@
   initBotId({
     protect: [
       { path: "/api/waitlist", method: "POST", advancedOptions: { checkLevel: "basic" } },
-      { path: "/api/survey", method: "POST", advancedOptions: { checkLevel: "basic" } },
     ],
   });
 
-  const form = document.querySelector<HTMLFormElement>("#mac-waitlist")!;
+  const form = document.querySelector<HTMLFormElement>("#windows-waitlist")!;
   const email = form.querySelector<HTMLInputElement>("input[type=email]")!;
   const button = form.querySelector("button")!;
   const label = button.textContent;
-  const status = form.querySelector<HTMLElement>("#mac-status")!;
+  const status = form.querySelector<HTMLElement>("#windows-status")!;
 
   async function signup() {
     // Never submit a local preview to the live list.
@@ -97,27 +83,8 @@
 </script>
 
 <style>
-  #mac { isolation: isolate; }
-  .coming {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    font: 550 12px / 1 var(--g-mono);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--g-gold);
-  }
-  .coming::before, .coming::after {
-    content: "";
-    height: 1px;
-    width: 68px;
-    background: linear-gradient(90deg, transparent, currentColor);
-    opacity: 0.45;
-  }
-  .coming::after { scale: -1; }
-  .caption { margin-top: -10px; font-size: 14.5px; color: var(--faint); text-wrap: balance; }
-  form { width: min(100%, 464px); min-width: 0; margin-top: 10px; }
-  .signup, .joined #mac-status {
+  form { width: min(100%, 464px); min-width: 0; text-align: center; }
+  .signup, .joined #windows-status {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -129,7 +96,7 @@
     color: var(--muted);
     transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
   }
-  .signup:focus-within { border-color: var(--g-gold); box-shadow: 0 0 0 3px #ffce741a; }
+  .signup:focus-within { border-color: #96ceff; box-shadow: 0 0 0 3px #86c5ff20; }
   .signup:has([aria-invalid]) { border-color: var(--danger); box-shadow: 0 0 0 3px #ff776619; }
   input[type=email] {
     flex: 1;
@@ -139,11 +106,19 @@
     outline: none;
     background: none;
     color: var(--text);
-    caret-color: var(--g-gold);
+    caret-color: #96ceff;
     font: 400 16px / 45px var(--g-sans);
   }
   input::placeholder { color: var(--muted); opacity: 1; }
-  button { min-width: 154px; }
+  .signup .btn {
+    color: #0a213c;
+    background: linear-gradient(170deg, #cceaff, #7abdff);
+    box-shadow: inset 0 1px #fff9, 0 3px 14px #4699ff24;
+    min-width: 154px;
+    padding: 14px 18px;
+    font-size: 15px;
+  }
+  .signup .btn:hover { filter: brightness(1.07); }
   input:read-only + button.btn { cursor: progress; transform: none; }
   input:read-only + button::before {
     content: "";
@@ -155,11 +130,11 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { rotate: 1turn; } }
-  #mac-notice { margin-top: 10px; color: var(--faint); font-size: 13px; }
-  #mac-status { color: var(--danger); font-size: 14px; }
-  #mac-status:not(:empty) { margin-top: 8px; }
+  #windows-notice { margin-top: 10px; color: var(--faint); font-size: 13px; }
+  #windows-status { color: var(--danger); font-size: 14px; }
+  #windows-status:not(:empty) { margin-top: 8px; }
   .joined .signup { display: none; }
-  .joined #mac-status:not(:empty) {
+  .joined #windows-status:not(:empty) {
     justify-content: center;
     min-height: 57px;
     padding: 5px;
@@ -169,7 +144,7 @@
     font-size: 16px;
     font-weight: 500;
   }
-  .joined #mac-status::before {
+  .joined #windows-status::before {
     content: "";
     width: 12px;
     height: 6px;
@@ -181,24 +156,6 @@
   @media (max-width: 480px) {
     .signup { gap: 6px; padding-left: 15px; }
     .signup svg { display: none; }
-    .btn { min-width: 136px; padding-inline: 12px; font-size: 14px; }
-  }
-  /* The 1200 px window and its frame can extend past the text column. */
-  .stage { position: relative; width: min(1222px, 100vw - 48px); left: 50%; translate: -50% 0; }
-  .stage::before, .stage::after {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: -12% -26% 0;
-    pointer-events: none;
-    background: radial-gradient(ellipse 48% 48%, #ffb13b52, transparent);
-  }
-  .stage::after {
-    background: var(--g-dots);
-    mask-image: radial-gradient(ellipse 50% 50%, #0009 60%, transparent);
-  }
-  img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px #0009; }
-  @media (max-width: 700px) {
-    .stage { width: min(452px, 100vw - 16px); }
+    .signup .btn { min-width: 0; padding-inline: 10px; font-size: 13px; }
   }
 </style>

@@ -1,21 +1,81 @@
 ---
-// One Queue row in the plugin's own markup. Use inside a PluginView.
+import { history, profiles, reviews, session } from "../../../../packages/app/preview/fixtures";
+import { auditItem, doneRowHtml, queueRowHtml } from "../../../../packages/ui/src/render/inbox";
+import { AUTO_EVALUATING } from "../../../../packages/ui/src/render/queue";
+
 interface Props {
   state: "pend" | "eval" | "auto" | "approved" | "rejected";
   title: string;
   who: string;
   badge: "cc" | "cx" | "oc";
   fact?: string;
-  time?: string;
+  time: string;
   pii?: boolean;
-  write?: boolean;
-  class?: string;
+  client?: boolean;
+  verdict?: "read" | "write" | "destructive";
+  selected?: boolean;
 }
-const { state, title, who, badge, fact, time = "now", pii, write, class: cls } = Astro.props;
-const icon = { auto: "#bolt", approved: "#check", rejected: "#xc" };
+
+const {
+  state,
+  title,
+  who,
+  badge,
+  fact,
+  time,
+  pii,
+  client,
+  verdict = "read",
+  selected = false,
+} = Astro.props;
+const directory = profiles();
+const agent = { ...session({ cc: 0, cx: 1, oc: 2 }[badge]), project: who };
+const write = verdict !== "read";
+function row() {
+  if (state === "pend" || state === "eval") {
+    const [minutes, seconds] = time.split(":").map(Number);
+    const [request] = reviews(directory);
+    const expiresAt = (minutes * 60 + seconds) * 1000;
+    return queueRowHtml(
+      {
+        ...request,
+        session: agent,
+        sessionId: agent.sessionId,
+        intent: title,
+        state: "ready",
+        leaseId: request.reference,
+        leaseExpiresAt: expiresAt,
+        expiresAt,
+        autoStatus: state === "eval" ? AUTO_EVALUATING : undefined,
+      },
+      verdict,
+      selected,
+      0,
+    );
+  }
+  const count = Number.parseInt(fact ?? "", 10);
+  const item = auditItem(
+    {
+      ...history(directory)[0],
+      ...agent,
+      intent: title,
+      verdict,
+      state: state === "rejected" ? state : "approved",
+      approval: { source: state === "auto" ? "automatic" : "human" },
+      rowCount: write || !Number.isFinite(count) ? null : count,
+      affectedRows: write ? count : null,
+    },
+    directory[0],
+  );
+  const flags = pii || client ? { pii: !!pii, client: !!client, value: false } : null;
+  return doneRowHtml(
+    item,
+    selected,
+    "hist",
+    `<span class="hage">${time}</span>`,
+    "postgresql",
+    flags,
+  );
+}
 ---
-{state === "pend" || state === "eval" ? (
-  <div class:list={["ix-row", "pend", cls]}><span class="ix-mark"><span class:list={["ix-dot", { eval: state === "eval" }]}></span></span><span class="ix-main"><span class="ix-title">{title}</span><span class="ix-meta"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href={`#${badge}`}/></svg></span><span class="ix-who">{who}</span></span></span><span class="ix-end">{write && <span class="ix-risk write"><svg viewBox="0 0 24 24"><use href="#pen"/></svg></span>}{pii && <span class="act-flags"><span class="act-flag pii">PII</span></span>}<span class="ix-side">{time}</span></span></div>
-) : (
-  <div class:list={["ix-row", "done", cls]}><span class="ix-mark"><span class:list={["hstate", state]}><svg viewBox="0 0 24 24"><use href={icon[state]}/></svg></span></span><span class="ix-title">{title}</span><span class="ix-top">{write && <span class="ix-risk write"><svg viewBox="0 0 24 24"><use href="#pen"/></svg></span>}{pii && <span class="act-flags"><span class="act-flag pii">PII</span></span>}<span class="hage">{time}</span></span><span class="ix-meta"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href={`#${badge}`}/></svg></span><span class="ix-who">{who}</span></span><span class="ix-fact">{fact}</span></div>
-)}
+<Fragment set:html={row()} />

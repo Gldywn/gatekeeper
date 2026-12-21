@@ -34,6 +34,9 @@ export async function signup(
   const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
   if (!validEmail(email)) return new Response(null, { status: 400 });
 
+  const platform = data.platform === undefined ? "mac" : data.platform;
+  if (platform !== "mac" && platform !== "windows") return new Response(null, { status: 400 });
+
   const verification = verify({
     advancedOptions: { checkLevel: "basic" },
     developmentOptions: { isDevelopment: process.env.NODE_ENV === "development" },
@@ -45,7 +48,8 @@ export async function signup(
   }
   if (verdict.isBot) return new Response(null, { status: 403 });
 
-  const path = `waitlist/${email}`;
+  // Existing Mac signups have no platform in their path. Deduplicate per platform.
+  const path = platform === "windows" ? `waitlist/windows/${email}` : `waitlist/${email}`;
   try {
     await store.put(path, new Date().toISOString(), {
       abortSignal,

@@ -15,7 +15,7 @@ const parserModule = sql.resolve("libpg-query/wasm/index.js");
 export default defineConfig({
   // Canonical origin for absolute URLs (sitemap, SEO). Served at the domain root
   // on Vercel, so no `base` subpath is needed.
-  site: "https://trygatekeeper.dev",
+  site: "https://www.trygatekeeper.dev",
   // No build-time image optimization: assets are hand-tuned, so skip the native
   // sharp pipeline (which the workspace's allowBuilds gate would block anyway).
   image: { service: passthroughImageService() },

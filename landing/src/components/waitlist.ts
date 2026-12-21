@@ -1,5 +1,9 @@
 export function subscribe(data: FormData) {
-  return post("/api/waitlist", { email: data.get("email"), website: data.get("website") });
+  return post("/api/waitlist", {
+    email: data.get("email"),
+    website: data.get("website"),
+    platform: data.get("platform") ?? undefined,
+  });
 }
 
 export function sendAnswers(data: FormData) {
