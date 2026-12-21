@@ -150,7 +150,7 @@ async function proveRead(mode: unknown) {
       await press("pass");
       await snap("Connect", state("connecting"));
       await press("ready");
-      await wait(".bar-right [data-control=disconnect]");
+      await wait('.bar .inspect [data-mark="ok"]');
       if (document.querySelectorAll(".pend").length !== 2) throw Error();
       await snap("Header", ".pend:enabled + .pend:enabled");
       if (document.querySelectorAll(".agent-chip").length !== 1) throw Error();
@@ -160,15 +160,17 @@ async function proveRead(mode: unknown) {
       await click("[data-approve]:enabled");
       await wait(`.ix-row:not(.pend)[data-row="${second.dataset.row}"]`);
       await invoke("captureSample", "verify");
-      await press("disconnect-0");
+      await click(".bar .inspect");
+      await click("#details .link-command");
       await press("closed");
       await sleep(900);
-      if (document.querySelector(".pend,.opening,[data-control=disconnect]")) throw Error();
+      if (document.querySelector('.pend,.opening,.bar .inspect [data-mark="ok"]')) throw Error();
       await press("delayed");
       await invoke("captureSample", "metadata");
-      await wait(".bar-right [data-control=disconnect]");
+      await wait('.bar .inspect [data-mark="ok"]');
       if ((await press("launches")) !== "4" || document.querySelector(".pend")) throw Error();
-      await press("disconnect-0");
+      await click(".bar .inspect");
+      await click("#details .link-command");
       await sleep(900);
       await press("closed");
       await press("ready");
@@ -312,17 +314,16 @@ async function proveRead(mode: unknown) {
           )
             throw Error();
           await click('[data-setting="automatic"]');
-          await snap("26", agree);
-          const message = (await wait(".confirm-change")).textContent;
+          await wait(".cell .read-status.on");
+          if (!disclosure || document.querySelector("dialog[open]")) throw Error();
+          await click(".preferences .help-auto");
+          await snap("26", ".preferences .mode-help:not([hidden])");
           if (
-            !message?.includes("return their results to your agents.") ||
-            !message.includes("Write and Destructive always need your approval.") ||
-            !disclosure ||
-            !message.includes(disclosure)
+            !(await wait(".preferences .mode-help")).textContent?.includes(
+              "Write and Destructive always need your approval.",
+            )
           )
             throw Error();
-          await click(agree);
-          await wait(".cell .auto");
           await click(".preferences [data-close]");
           check = "acceptance";
           const reads = await run("auto");
@@ -396,7 +397,9 @@ async function proveRead(mode: unknown) {
         await run("withdraw");
         await edit("Warehouse", "missing_warehouse");
         await run("changed");
-        await snap("38", ".context");
+        await wait('.bar .inspect [data-mark="lost"]');
+        await click(".bar .inspect");
+        await snap("38", "#details:not([hidden])");
         await edit("Warehouse", "gatekeeper_warehouse");
         const interrupted = (await run("restore"))[5];
         await click(".cell:first-child .select");
@@ -669,6 +672,55 @@ async function proveRead(mode: unknown) {
     (await wait("[data-deny]")).click();
     await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
     await invoke("captureSample", "decisions");
+    if (!multi) {
+      const click = async (s: string) => (await wait(s)).click();
+      check = "arm";
+      await focus();
+      await invoke("captureSample", "create");
+      await click(".ix-row.pend");
+      await wait(".approve.destructive:disabled");
+      if (document.querySelector(".bar [data-choose]")) throw Error();
+      await click(".cell .plain");
+      await click('[data-setting="readOnly"]:checked');
+      await click(".profile .btn:enabled");
+      const choose = async (mode: string) => {
+        await click(".bar [data-mode-trigger]:enabled");
+        await click(`.bar [data-choose="${mode}"]:enabled`);
+      };
+      await choose("destructive");
+      const field = (await wait(".typed input")) as HTMLInputElement;
+      field.value = "gatekeeper_test";
+      field.dispatchEvent(new Event("input"));
+      await click("dialog [value=yes]:enabled");
+      await wait('.bar [data-chosen="destructive"]');
+      await click(".ix-row.pend");
+      await click(".approve.destructive:enabled");
+      await wait("#inbox:not(:has(.ix-row.pend))");
+      check = "change";
+      await choose("read");
+      await wait('.bar [data-chosen="read"]');
+      await invoke("captureSample", "update");
+      await click(".ix-row.pend");
+      await wait(".approve.write:disabled");
+      await choose("write");
+      await click("dialog [value=yes]:enabled");
+      await click(".approve.write:enabled");
+      check = "receipt";
+      await wait(resultCell);
+      await invoke("captureSample", "receipt");
+      await invoke("captureSample", "again");
+      await wait(".ix-row.pend + .ix-row.pend");
+      await click(".ix-row.pend");
+      await wait(".approve.write:enabled");
+      await click(".ix-row.pend + .ix-row.pend");
+      await wait(".approve.destructive:disabled");
+      check = "disconnect";
+      await wait('.bar [data-chosen="write"]');
+      await click(".bar .inspect");
+      await click("#details .link-command");
+      await wait('.bar [data-chosen="read"]');
+      await wait('.bar [data-mark="off"]');
+    }
     if (multi) {
       check = "settings";
       (await wait(".pane-close:not([hidden])")).click();

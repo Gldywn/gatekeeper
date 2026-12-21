@@ -189,7 +189,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
         | "draft" | "retry draft" | "start" | "move" | "reject" | "history" | "export"
         | "settings" | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"
-        | "hide" | "about" | "quit" | "acceptance"),
+        | "hide" | "about" | "quit" | "acceptance" | "arm" | "change" | "receipt"
+        | "disconnect"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -200,9 +201,10 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
-        | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish"
-        | "feedback" | "targets" | "sentinels" | "permission" | "busy" | "about" | "quit"
-        | "hide" | "reopen" | "settings" | "login" | "restart"),
+        | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish" | "create"
+        | "update" | "receipt" | "again" | "feedback" | "targets" | "sentinels"
+        | "permission" | "busy" | "about" | "quit" | "hide" | "reopen" | "settings"
+        | "login" | "restart"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -448,7 +450,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     }
     if matches!(
         client,
-        "metadata" | "verify" | "queue" | "decisions" | "targets" | "sentinels" | "feedback"
+        "metadata"
+            | "verify"
+            | "queue"
+            | "decisions"
+            | "targets"
+            | "sentinels"
+            | "feedback"
+            | "create"
+            | "update"
+            | "receipt"
+            | "again"
     ) {
         let child = samples.last_mut().ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
@@ -486,6 +498,41 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             )
             .map_err(|_| ())
         };
+        if matches!(client, "create" | "update" | "again" | "receipt") {
+            let mut ids = run.tickets.lock().map_err(|_| ())?;
+            if client == "receipt" {
+                let ticket = call(
+                    87,
+                    json!({"name":"get_query_result","arguments":{"request_id":ids.last().ok_or(())?}}),
+                )?;
+                let result = &ticket["terminal"];
+                if result["affectedRows"] != 1
+                    || result["rowCount"] != 1
+                    || result["rows"][0][0] != "2"
+                {
+                    return Err(());
+                }
+                println!("verified committed update through relay");
+                return Ok(());
+            }
+            // Set up the disposable table through the very same approval boundary.
+            let update = "UPDATE public.proof_items SET id = id + 1 RETURNING id";
+            let statements = match client {
+                "create" => vec!["CREATE TABLE public.proof_items AS SELECT 1 AS id"],
+                "update" => vec![update],
+                _ => vec![update, "DELETE FROM public.proof_items"],
+            };
+            for sql in statements {
+                let ticket = call(
+                    81 + ids.len() as i32,
+                    json!({"name":"submit_query","arguments":{
+                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                )?;
+                ids.push(ticket["requestId"].as_str().ok_or(())?.to_owned());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            return Ok(());
+        }
         if client == "feedback" {
             let result = call(
                 80,

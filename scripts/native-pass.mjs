@@ -171,6 +171,7 @@ async function pass() {
   if (
     !output.includes("verified one approved read through relay") ||
     !output.includes("verified saved user, next selection and change request") ||
+    !output.includes("verified committed update through relay") ||
     !/^sample pid=\d+ closed=exit status: 0$/m.test(output) ||
     !sockets ||
     existsSync(sockets)
