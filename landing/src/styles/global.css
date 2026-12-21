@@ -218,7 +218,7 @@ h1 em,
   [data-intro] :is(.new, .sub) {
     --delay: calc(var(--order, 0) * var(--beat));
   }
-  [data-in]:not(.row, .notes li, #windows),
+  [data-in]:where(:not(.row, .notes li, #windows)),
   [data-intro] :is(.new, .sub),
   [data-in] .windows-copy {
     animation: arrive var(--dur-long) var(--ease-out) var(--delay) backwards;

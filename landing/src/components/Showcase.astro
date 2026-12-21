@@ -16,12 +16,18 @@
 <script>
   const frame = document.querySelector<HTMLIFrameElement>("#demo iframe")!;
   const restart = document.querySelector<HTMLButtonElement>("#demo button")!;
+  // An offscreen iframe can stop receiving observer callbacks. Pause it from the parent.
+  let visible = false;
+  const sync = () => frame.contentDocument?.documentElement?.toggleAttribute("data-playing", visible);
+  frame.addEventListener("load", sync);
   // Native lazy loading can fetch an iframe several screens ahead of the viewport.
   const observer = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return;
-    observer.disconnect();
-    frame.src = "/app-demo/";
-    restart.disabled = false;
+    visible = entry.isIntersecting;
+    if (visible && !frame.hasAttribute("src")) {
+      frame.src = "/app-demo/";
+      restart.disabled = false;
+    }
+    sync();
   });
   observer.observe(frame);
   restart.addEventListener("click", () => frame.contentWindow?.location.reload());
