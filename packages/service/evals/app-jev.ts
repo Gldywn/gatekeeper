@@ -354,20 +354,24 @@ export async function calibrate(
   examples: Example[],
   signal: AbortSignal,
   pace?: (signal: AbortSignal) => Promise<void>,
+  checkpoint?: { previous: Row[]; save: (rows: Row[]) => Promise<void> },
 ) {
   const rows: Row[] = [];
   for (const example of examples) {
     const { input, ...data } = await prepare(example, model);
-    const row: Row = { ...data, runs: [], ms: [] };
+    const previous = checkpoint?.previous[rows.length];
+    const row: Row = { ...data, runs: previous?.runs ?? [], ms: previous?.ms ?? [] };
     rows.push(row);
+    if (!input && checkpoint) throw Error(example.id);
     if (!input) continue;
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = row.runs.length; pass < 2; pass++) {
       await pace?.(signal);
       const start = performance.now();
       const result = await evaluate(model, input, Date.now() + 12_000, signal);
       row.runs.push(result);
       if (result.status === "unavailable" && result.reason === "size") row.overflow = true;
       row.ms.push(Math.round(performance.now() - start));
+      await checkpoint?.save(rows);
       if (result.status !== "complete") return rows;
     }
   }

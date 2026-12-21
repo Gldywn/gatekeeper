@@ -90,6 +90,11 @@ async function run(args: string[]) {
   )
     throw Error();
   const dir = new URL("../../../.scratch/decisions/", import.meta.url);
+  const { model, pace } = await liveGemini();
+  return measure(model, dir, args[0] === "--holdout" ? geminiDefaults : undefined, pace);
+}
+
+export async function liveGemini() {
   if (process.env.CI || !process.env.GEMINI_API_KEY_FILE) throw Error();
   const handle = await open(process.env.GEMINI_API_KEY_FILE, "r");
   let key: string;
@@ -120,7 +125,7 @@ async function run(args: string[]) {
     }
     return response;
   });
-  return measure(model, dir, args[0] === "--holdout" ? geminiDefaults : undefined, pace);
+  return { model, pace };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
