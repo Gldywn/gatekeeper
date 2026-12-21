@@ -7,6 +7,7 @@ import {
   catalog,
   feedbackDrafts,
   history,
+  MIN,
   profiles,
   result,
   reviews,
@@ -130,6 +131,15 @@ function shell(body: Body): unknown {
     case "profiles":
       return directory;
     case "accesses": {
+      if (scenario.invoices) {
+        const now = Date.now();
+        for (const row of pending) {
+          if (row.startedAt || row.expiresAt - now >= MIN) continue;
+          row.expiresAt = now + 5 * MIN;
+          // A new reference makes the open card use the renewed deadline too.
+          row.reference += "+";
+        }
+      }
       const snapshot = {
         drafts: drafts.length,
         agents: roster,

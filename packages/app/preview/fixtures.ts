@@ -6,8 +6,8 @@ import type { Profile } from "../src/profile";
 import type { Result } from "../src/results";
 import type { Review } from "../src/review";
 
-// Synthetic data for the preview only: invented projects, tables and addresses on
-// example.com, so nothing here can be mistaken for a real database or a real person.
+// The homepage runs story=invoices, so changes to its fixtures affect the public demo.
+// Use invented projects, tables and addresses on example.com.
 
 export const invoiceDemo = "story=invoices&view=pending&profiles=2";
 const params = new URLSearchParams(
@@ -95,7 +95,7 @@ export function feedbackDrafts(): FeedbackDraft[] {
 }
 
 export const NOW = Date.now();
-const MIN = 60_000;
+export const MIN = 60_000;
 const DAY = 86_400_000;
 
 const CONNECTIONS = [

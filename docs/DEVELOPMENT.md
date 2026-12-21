@@ -53,6 +53,8 @@ loopback peer with generated certificates.
 
 ### Fixture preview
 
+The homepage runs `story=invoices`, so changes to its fixtures affect the public demo.
+
 `pnpm --filter @gatekeeper/app preview:fixtures` serves the app window at
 `http://127.0.0.1:5199/preview/index.html` in any browser, over a fixture host
 (`packages/app/preview/`) that answers the window's `shell` calls from synthetic data. It
