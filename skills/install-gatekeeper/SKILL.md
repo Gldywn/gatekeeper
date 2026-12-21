@@ -49,13 +49,19 @@ Gatekeeper updates itself. The person updates the skills with `npx skills update
 
 ### Remove
 
-To remove one connection only, the person opens the agent in **Settings > Agents** and uses **Revoke** next to that connection. Nothing else changes.
+To remove one connection only, the person opens the agent in **Settings > Agents** and uses **Revoke** next to that connection. Leave the other connections, MCP entry and skills in place.
 
-To remove Gatekeeper from this agent, the person:
+To remove Gatekeeper from this client, the person:
 
-1. Opens the agent in **Settings > Agents** and uses **Revoke access…**. This removes its access to every connection but leaves the agent's own settings in place.
+1. Opens the agent in **Settings > Agents** and uses **Revoke access…**. This removes its access to every connection.
 2. Removes the `gatekeeper` entry from the client's MCP settings.
-3. Removes the skills from the scope where they were installed, for this agent only. For project copies, `npx skills remove gatekeeper install-gatekeeper --agent <agent-id>`. For global copies, `npx skills remove --global gatekeeper install-gatekeeper --agent <agent-id>`. The agent id is `claude-code`, `codex` or `opencode`, for example. Without `--agent`, the command removes the skills for every agent in that scope.
+
+Leave the skills in place. Several clients can read the same copy: Codex and OpenCode share one skills directory, and removing the skills for one of them removes them for the other. Remove the skills only if the person wants them gone for every client that shares them, or knows this client has its own copy:
+
+- For every client sharing them, `npx skills remove --project gatekeeper install-gatekeeper`, with `--global` in place of `--project` if they were installed globally.
+- For a copy only this client uses, the same command ending with `--agent <agent-id>`, for example `claude-code`.
+
+If you cannot tell whether other clients share the skills, or in which scope they were installed, stop before removing them and ask the person.
 
 ## The Beekeeper Studio plugin
 
