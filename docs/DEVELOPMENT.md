@@ -253,6 +253,7 @@ pnpm --filter @gatekeeper/app run kev:check     # run it from a moved copy (Appl
 bash packages/app/scripts/sign.sh .scratch/kev-build/out/GatekeeperKev.app
 pnpm --filter @gatekeeper/app run kev:archive   # signed inventory and ZIP
 pnpm --filter @gatekeeper/app run kev:check --signed   # the sandbox boundary (Developer ID)
+pnpm --filter @gatekeeper/app run kev:check --probes   # the same probes, unsigned (control)
 ```
 
 The build and its tests read zstd archives with `node:zlib`, which needs Node 22.15 or later.
@@ -283,11 +284,17 @@ end of a socket pair on descriptor 3, the way the app will. The check expects th
 answer over it, run sandboxed, read a file the host put in the model group, fail to read or
 write a host file, start a process, connect, send or listen, and keep temporary files in its
 container. The host also makes a Unix socket and a Keychain item named
-`dev.trygatekeeper.kev-check`, which the helper must fail to reach, and removes both. It also
+`dev.trygatekeeper.kev-check`, which the helper must fail to reach. The host looks the item up
+first, the same way, and no prompt may appear on either side. A lookup that finds nothing fails
+the check. The host removes all it made, also after Ctrl-C or a timeout. The check also
 expects macOS to refuse the helper from Node and from a host signed with another identifier. It needs
 `GATEKEEPER_SIGNING_IDENTITY` and a Developer ID helper, so it runs on the owner's Mac. It
 leaves the helper's container in `~/Library/Containers` and the group container in
 `~/Library/Group Containers`, both tied to the release signature.
+
+`kev:check --probes` runs the same host and probes with an ad hoc helper, which nothing confines.
+Each probe must then succeed, except the Keychain one. It needs no identity. Run it after a change
+to `host.m`, `check.py` or `check.mjs`, before the signed check.
 
 These checks replace the scorer, `kev/helper.py`, with `kev/check.py` in their own copy, because
 the scorer needs the weights. To run the real one, in the app or outside it:

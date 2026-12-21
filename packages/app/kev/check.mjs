@@ -26,11 +26,15 @@ const modes = process.argv.slice(2).filter((arg) => arg !== "--proof");
 // Signed: install from the ZIP and start the helper from a host signed as the app, to prove
 // the sandbox, the model group, the private socket and the launch constraint.
 const signed = modes[0] === "--signed";
+// Probes: the same host and probes with nothing signed, so nothing confines the helper. They must
+// then succeed, or a refusal in the signed run would prove nothing. Only the Keychain refuses both.
+const probes = modes[0] === "--probes";
+const hosted = signed || probes;
 // Model: also run the real scorer on the files kev:prepare --models fetched. Only an ad hoc or
 // unsigned helper can start here, since a signed one accepts no parent but the app.
 const model = modes[0] === "--model";
-if (modes.length > Number(signed || model))
-  throw Error("usage: kev:check [--proof] [--signed | --model]");
+if (modes.length > Number(hosted || model))
+  throw Error("usage: kev:check [--proof] [--signed | --probes | --model]");
 const APP = join(OUT, "GatekeeperKev.app");
 const AWAY = `${APP}.away`;
 if (!existsSync(APP)) throw Error("no helper to check; run kev:build");
@@ -42,6 +46,9 @@ if (signed && !(team && process.env.GATEKEEPER_SIGNING_IDENTITY))
   throw Error(
     "--signed needs a Developer ID helper from sign.sh and kev:archive, and its identity",
   );
+
+if (probes && team)
+  throw Error("--probes needs an ad hoc helper: a signed one starts only from the app");
 
 const root = mkdtempSync(join(tmpdir(), "kev check "));
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
@@ -96,11 +103,24 @@ const home = join(root, "empty home");
 mkdirSync(home);
 
 const parent = inventory.identifier.replace(/\.kev$/, "");
-const group = `${team}.${parent}.models`;
+const group = signed ? `${team}.${parent}.models` : join(root, "plain group");
 const hostFile = join(root, "host file");
 const hosts = {};
+const compile = (name) => {
+  hosts[name] = join(root, `host ${name}`);
+  const clang = ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-fobjc-arc"];
+  const frameworks = ["-framework", "Foundation", "-framework", "Security"];
+  const files = [...frameworks, join(KEV, "host.m"), "-o", hosts[name]];
+  execFileSync("/usr/bin/xcrun", [...clang, ...files], {
+    env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() },
+  });
+};
+if (hosted) writeFileSync(hostFile, "host data\n");
+if (probes) {
+  mkdirSync(group, { mode: 0o700 });
+  compile("app");
+}
 if (signed) {
-  writeFileSync(hostFile, "host data\n");
   // The installer's own check: the bundle as extracted, its nested code, the app's team.
   const requirement =
     `identifier "${inventory.identifier}" and anchor apple generic` +
@@ -116,16 +136,11 @@ if (signed) {
 </dict></plist>
 `,
   );
-  const tools = { env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() } };
   for (const [name, identifier] of [
     ["app", parent],
     ["other", `${parent}.other`],
   ]) {
-    hosts[name] = join(root, `host ${name}`);
-    const clang = ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-fobjc-arc"];
-    const frameworks = ["-framework", "Foundation", "-framework", "Security"];
-    const files = [...frameworks, join(KEV, "host.m"), "-o", hosts[name]];
-    execFileSync("/usr/bin/xcrun", [...clang, ...files], tools);
+    compile(name);
     execFileSync("/usr/bin/codesign", [
       "--force",
       "--sign",
@@ -159,17 +174,23 @@ if (signed) {
   execFileSync("/usr/bin/codesign", ["--verify", "--strict", "--deep", moved]);
 }
 
-// Signed, the host prints its own report after the helper's output.
-const helper = (args, env, cwd = root, host = hosts.app) => {
-  const options = { env, cwd, encoding: "utf8", timeout: 300_000 };
-  if (!signed) return spawnSync(executable, args, options);
-  const r = spawnSync(host, [executable, group, hostFile, ...args], options);
-  const lines = r.stdout.split("\n").filter(Boolean);
+// The host starts without HOME, through which macOS finds the person's keychain. A prefix marks
+// what only the helper gets.
+const start = ({ HOME, ...env }) => ({ ...env, KEV_CHILD_HOME: HOME });
+// The host prints its own report after the helper's output.
+const split = (output) => {
+  const lines = output.split("\n").filter(Boolean);
   let outcome = null;
   try {
     outcome = JSON.parse(lines.pop());
   } catch {}
-  const stdout = lines.length ? `${lines.join("\n")}\n` : "";
+  return { outcome, stdout: lines.length ? `${lines.join("\n")}\n` : "" };
+};
+const helper = (args, env, cwd = root, host = hosts.app) => {
+  const options = { env: hosted ? start(env) : env, cwd, encoding: "utf8", timeout: 300_000 };
+  if (!hosted) return spawnSync(executable, args, options);
+  const r = spawnSync(host, [executable, group, hostFile, ...args], options);
+  const { outcome, stdout } = split(r.stdout);
   return { status: outcome?.exit, signal: outcome?.signal, stdout, stderr: r.stderr, outcome };
 };
 const results = [];
@@ -197,55 +218,88 @@ try {
     JSON.stringify(report?.children),
   );
 
-  if (signed) {
+  if (hosted) {
     const s = report?.sandbox ?? {};
-    const detail = JSON.stringify(s);
+    const detail = JSON.stringify({ helper: s, host: clean.outcome });
     const denied = (v) => v === "EPERM" || v === "EACCES";
-    const trim = (p) => p?.replace(/\/+$/, "");
     let echoed = null;
     try {
       echoed = JSON.parse(clean.outcome.reply).nonce;
     } catch {}
     // Each refusal counts only because the host itself can do the same thing.
     const { loopback, socket, keychain } = clean.outcome ?? {};
-    const reached = loopback === true && socket === true && keychain === true;
     expect(
       "the host reaches the model group, both sockets and its Keychain item",
-      reached,
-      JSON.stringify(clean.outcome),
-    );
-    expect("the helper answers on its private socket", echoed === clean.outcome?.nonce, "");
-    expect("the helper runs in the app sandbox", s.sandboxed === true, detail);
-    expect("the helper reads the model group", s.group === true, detail);
-    expect("the helper cannot read the host's files", denied(s.host_file), detail);
-    expect(
-      "the helper cannot write outside its container and the model group",
-      denied(s.create) &&
-        denied(s.change) &&
-        !existsSync(`${hostFile}.new`) &&
-        readFileSync(hostFile, "utf8") === "host data\n",
+      loopback === true && socket === true && keychain === 0,
       detail,
     );
-    expect("the helper cannot reach the app's Unix sockets", denied(s.unix), detail);
-    // 0 is success. -50 is a malformed question, which would prove nothing.
-    const secret = s.keychain?.secret;
+    expect("the helper answers on its private socket", echoed === clean.outcome?.nonce, detail);
+    expect("the helper reads the model group", s.group === true, detail);
+    const attempts = {
+      "read the host's files": [s.host_file],
+      "write outside its container and the model group": [s.create, s.change],
+      "reach the app's Unix sockets": [s.unix],
+      "connect, send or listen": [s.connect, s.send, s.listen],
+    };
+    for (const [what, got] of Object.entries(attempts))
+      if (signed) expect(`the helper cannot ${what}`, got.every(denied), detail);
+      else
+        expect(
+          `a free helper can ${what}`,
+          got.every((v) => v === "allowed"),
+          detail,
+        );
+    // Either the item is found and its secret refused, with prompts off (-25308 or -25293), or the
+    // keychain file is out of reach and nothing is found (-25300). Any other number is a failure.
+    const k = s.keychain ?? {};
+    const refused = k.item === 0 && [-25308, -25293].includes(k.secret);
+    const hidden = denied(k.file) && k.item === -25300 && k.secret === -25300;
     expect(
       "the helper cannot read the app's Keychain item",
-      Number.isInteger(secret) && secret !== 0 && secret !== -50,
+      keychain === 0 && k.prompts === false && (refused || hidden),
       detail,
     );
-    expect(
-      "the helper cannot connect, send or listen",
-      denied(s.connect) && denied(s.send) && denied(s.listen),
-      detail,
-    );
-    expect(
-      "temporary files go to the container's folder",
-      typeof s.temporary === "string" && trim(s.temporary) === trim(s.tmpdir) && s.tmpdir !== "/",
-      detail,
-    );
-    expect("no OpenMP shared memory warning", !clean.stderr.includes("Can't set size"), "");
+    if (signed) {
+      const trim = (p) => p?.replace(/\/+$/, "");
+      expect("the helper runs in the app sandbox", s.sandboxed === true, detail);
+      expect(
+        "the host's files are as they were",
+        !existsSync(`${hostFile}.new`) && readFileSync(hostFile, "utf8") === "host data\n",
+        detail,
+      );
+      expect(
+        "temporary files go to the container's folder",
+        typeof s.temporary === "string" && trim(s.temporary) === trim(s.tmpdir) && s.tmpdir !== "/",
+        detail,
+      );
+      expect("no OpenMP shared memory warning", !clean.stderr.includes("Can't set size"), "");
+    }
     if (clean.stderr) console.log(`helper stderr:\n${clean.stderr}`);
+
+    // Ctrl-C, while the helper still imports its libraries, which takes it several seconds.
+    const interrupted = spawn(hosts.app, [executable, group, hostFile], {
+      env: start({ PATH: "/usr/bin:/bin", HOME: home }),
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    });
+    let output = "";
+    interrupted.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    const ended = once(interrupted, "close");
+    await wait(1500);
+    interrupted.kill("SIGINT");
+    await ended;
+    const { outcome } = split(output);
+    expect(
+      "the host removes its item, socket and file, even when interrupted",
+      clean.outcome?.clean === true &&
+        outcome?.signal === 9 &&
+        outcome.keychain === 0 &&
+        outcome.clean === true,
+      JSON.stringify([clean.outcome, outcome]),
+    );
   }
 
   for (const args of [["-c", "print(1)"], ["--version"], [join(hostile, "os.py")]]) {

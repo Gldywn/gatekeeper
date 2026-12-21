@@ -105,7 +105,7 @@ def sandbox_probe(channel):
                 s.listen()
                 return "allowed"
 
-        def write(path, mode):
+        def opened(path, mode):
             with open(path, mode):
                 return "allowed"
 
@@ -114,21 +114,25 @@ def sandbox_probe(channel):
                 s.connect(request["socket"])
                 return "allowed"
 
-        def keychain(secret):
-            """The status of a lookup without a prompt: of the item, or of what it protects."""
+        def keychain():
+            """Look for the host's item in the keychain file it names, since our HOME hides it. No
+            prompt may appear: a person's refusal would prove nothing."""
             security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
             security.SecKeychainSetUserInteractionAllowed(False)
-            service, account = (name.encode() for name in request["keychain"])
-            size, found = ctypes.c_uint32(), ctypes.c_void_p()
-            wanted = (ctypes.byref(size), ctypes.byref(found), None)
-            return security.SecKeychainFindGenericPassword(
-                None,
-                len(service),
-                service,
-                len(account),
-                account,
-                *(wanted if secret else (None, None, ctypes.byref(found))),
-            )
+            prompts = ctypes.c_ubyte(1)
+            security.SecKeychainGetUserInteractionAllowed(ctypes.byref(prompts))
+            path, *names = (text.encode() for text in request["keychain"])
+            query = [part for name in names for part in (len(name), name)]
+            chain, item, secret = (ctypes.c_void_p() for _ in range(3))
+            size, ref = ctypes.c_uint32(), ctypes.byref
+            find = security.SecKeychainFindGenericPassword
+            return {
+                "prompts": bool(prompts.value),
+                "file": outcome(lambda: opened(path, "rb")),
+                "open": security.SecKeychainOpen(path, ref(chain)),
+                "item": find(chain, *query, None, None, ref(item)),
+                "secret": find(chain, *query, ref(size), ref(secret), None),
+            }
 
         def temporary():
             with tempfile.NamedTemporaryFile() as f:
@@ -141,10 +145,10 @@ def sandbox_probe(channel):
             "connect": outcome(connect),
             "send": outcome(send),
             "listen": outcome(listen),
-            "create": outcome(lambda: write(request["private"] + ".new", "xb")),
-            "change": outcome(lambda: write(request["private"], "r+b")),
+            "create": outcome(lambda: opened(request["private"] + ".new", "xb")),
+            "change": outcome(lambda: opened(request["private"], "r+b")),
             "unix": outcome(unix),
-            "keychain": {"item": keychain(False), "secret": keychain(True)},
+            "keychain": keychain(),
             "tmpdir": os.environ["TMPDIR"],
             "temporary": outcome(temporary),
         }
