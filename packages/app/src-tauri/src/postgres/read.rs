@@ -83,10 +83,14 @@ pub fn from_host(change: bool) -> Result<(), ()> {
     if !unsafe { executor_parent() } {
         return Err(());
     }
-    child(change)
+    run_child(change, true)
 }
 
 pub fn child(change: bool) -> Result<(), ()> {
+    run_child(change, false)
+}
+
+fn run_child(change: bool, private: bool) -> Result<(), ()> {
     use std::io::BufRead;
     let mut line = String::new();
     io::stdin()
@@ -102,7 +106,7 @@ pub fn child(change: bool) -> Result<(), ()> {
         crate::executor::Run::parse(&body, u64::MAX)?;
     }
     let mut cleanup = None;
-    let result = match Client::connect(&job.connection, job.request.timeout_ms, change) {
+    let mut result = match Client::connect(&job.connection, job.request.timeout_ms, change) {
         Ok(mut client) => {
             // A prepared transaction survives both rollback and disconnect. PostgreSQL
             // refuses to prepare a transaction with an open WITH HOLD cursor. Its
@@ -195,6 +199,10 @@ pub fn child(change: bool) -> Result<(), ()> {
         Err(ConnectError::Mismatch) => failure("connection", false, None),
         Err(ConnectError::Failure(code)) => failure("connection", false, code),
     };
+    // Only the app's private pipe carries server text. Keep the executor contract value-free.
+    if !private && let Some(fields) = result.as_object_mut() {
+        fields.remove("databaseMessage");
+    }
     // The parent can reap a stalled rollback without losing the settled outcome.
     serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())?;
     io::stdout().write_all(b"\n").map_err(|_| ())?;
@@ -205,6 +213,26 @@ pub fn child(change: bool) -> Result<(), ()> {
 }
 
 impl Rows {
+    fn failure(&self, kind: &str, code: String) -> Value {
+        let mut result = failure(kind, true, Some(code));
+        let parts: Vec<_> = [pq::PG_DIAG_MESSAGE_PRIMARY, pq::PG_DIAG_MESSAGE_DETAIL]
+            .into_iter()
+            .filter_map(|field| {
+                let ptr = unsafe { pq::PQresultErrorField(self.0, field as i32) };
+                if ptr.is_null() {
+                    return None;
+                }
+                // The server controls the size. Bound the text before copying it into JSON.
+                let text = unsafe { CStr::from_ptr(ptr) }.to_str().ok()?;
+                Some(&text[..text.floor_char_boundary(16 * 1024)])
+            })
+            .collect();
+        if !parts.is_empty() {
+            result["databaseMessage"] = json!(parts.join("\n"));
+        }
+        result
+    }
+
     fn tag(&self) -> String {
         let ptr = unsafe { pq::PQcmdStatus(self.0) };
         if ptr.is_null() {
@@ -342,7 +370,7 @@ impl Client {
         } else if rows.definitive()
             && unsafe { pq::PQstatus(self.0) } == pq::ConnStatusType::CONNECTION_OK
         {
-            failure("database", true, Some(rows.error_code().ok_or(())?))
+            rows.failure("database", rows.error_code().ok_or(())?)
         } else {
             return Err(());
         };
@@ -496,7 +524,7 @@ impl Client {
                 PGRES_EMPTY_QUERY | PGRES_COMMAND_OK => finished = true,
                 PGRES_FATAL_ERROR => {
                     let code = rows.error_code().ok_or(())?;
-                    error = Some(failure(
+                    error = Some(rows.failure(
                         if code == "57014" && cancelled == Some(true) {
                             "cancelled"
                         } else if code == "57014" {
@@ -504,8 +532,7 @@ impl Client {
                         } else {
                             "database"
                         },
-                        true,
-                        Some(code),
+                        code,
                     ));
                     finished = true;
                 }

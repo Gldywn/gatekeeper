@@ -156,7 +156,7 @@ export function listActivity(
       autoHold: autoHoldRecord.safeParse(policy?.autoHold).data,
       // A malformed stored record reads as not recorded, never as an all-clear.
       sensitivity: sensitivityRecord.safeParse(policy?.sensitivity).data,
-      kept: row.state === "approved" && row.kept === 1,
+      kept: (row.state === "approved" || row.state === "failed") && row.kept === 1,
       declinedBy:
         row.state === "rejected" ? declinedBy.safeParse(policy?.declinedBy).data : undefined,
       ...(row.state === "rejected" && policy?.declinedBy === "human" && policy?.reasonTyped === true
@@ -171,7 +171,7 @@ export function listActivity(
   });
 }
 
-/** The sealed rows of an approved request, under the same scope as the activity view.
+/** The sealed result or database message, under the same scope as the activity view.
  *  Null when none were kept or the request belongs to another destination. */
 export function readArchive(
   ctx: StoreContext,
@@ -181,7 +181,7 @@ export function readArchive(
   const row = ctx.db
     .prepare(
       `SELECT k.payload FROM results k JOIN requests r ON r.id = k.request_id
-         WHERE k.request_id = ? AND r.state = 'approved' AND r.released = 1
+         WHERE k.request_id = ? AND r.state IN ('approved','failed') AND r.released = 1
            AND r.profile_id = ? AND r.destination_revision = ?`,
     )
     .get(requestId, destination.profileId, destination.destinationRevision) as

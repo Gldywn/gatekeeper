@@ -184,6 +184,10 @@ function shell(body: Body): unknown {
     case "rows": {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
+      if (entry.state === "failed")
+        return {
+          note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
+        };
       return result(entry.sql);
     }
     case "autoMode":

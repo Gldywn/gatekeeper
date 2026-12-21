@@ -348,3 +348,8 @@ Every approved result is kept twice, for two readers.
 - **The kept copy**, in the `results` table, is the same capped result sealed by the native
   host, which the window opens from the history. What this protects, and what it does not, is
   in [`SECURITY.md`](../SECURITY.md#desktop-app).
+
+For a failed statement the host seals the database message and detail in the same
+`results` table. Only the window can open this copy. The agent gets the fixed failure
+text and SQLSTATE when known. Neither the database message nor the detail enters
+`requests`, technical events or model inputs.

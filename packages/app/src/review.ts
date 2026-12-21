@@ -598,12 +598,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   }
   async function showResult(item: HistItem, entry: Entry) {
     const opening = generation;
-    const data =
-      item.status === "approved" && entry.kept
-        ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(
-            () => null,
-          )) as Result | null)
-        : null;
+    const kept = entry.kept
+      ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
+          | Result
+          | { note: string }
+          | null)
+      : null;
+    if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
+    const data = item.status === "approved" && kept && "rows" in kept ? kept : null;
     // Keep Tabulator out of the initial window until there are rows to display.
     const grid = data?.rows.length
       ? await import("./results").catch((error) => {

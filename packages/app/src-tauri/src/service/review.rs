@@ -481,6 +481,31 @@ impl Reviews {
     }
 }
 
+fn resolution(mut value: Value) -> Result<(Value, Option<Value>), ()> {
+    let message = value["databaseMessage"].take();
+    let outcome = capped(value)?;
+    let private = outcome["sqlstate"].as_str().map(|code| {
+        let text = message.as_str().unwrap_or("The query failed at execution.");
+        json!({"note":format!("{code}  {text}")})
+    });
+    Ok((outcome, private))
+}
+
+#[test]
+fn server_text_is_only_in_the_private_receipt() {
+    let (outcome, private) = resolution(json!({"ok":false,"dispatched":true,"kind":"database",
+        "code":"23505","databaseMessage":"duplicate key\nKey (id)=(42) already exists."}))
+    .unwrap();
+    assert_eq!(
+        outcome,
+        json!({"status":"failed","error":"The query failed at execution.","sqlstate":"23505"})
+    );
+    assert_eq!(
+        private.unwrap()["note"],
+        "23505  duplicate key\nKey (id)=(42) already exists."
+    );
+}
+
 fn capped(result: Value) -> Result<Value, ()> {
     if result["ok"] != true {
         // Only PostgreSQL's confirmed rollback makes a failure without SQLSTATE certain.
@@ -885,15 +910,15 @@ impl Host {
                     continue;
                 }
             }
-            let outcome = capped(value)?;
+            let (outcome, private) = resolution(value)?;
             let mut action = card.bound;
-            if outcome["status"] == "approved"
+            if (outcome["status"] == "approved" || private.is_some())
                 && let Some(key) = self.profiles.archive_key(true)
                 && let Some(payload) = archive(
                     true,
                     &key,
                     action["requestId"].as_str().ok_or(())?,
-                    &serde_json::to_vec(&outcome).map_err(|_| ())?,
+                    &serde_json::to_vec(private.as_ref().unwrap_or(&outcome)).map_err(|_| ())?,
                 )
             {
                 action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);

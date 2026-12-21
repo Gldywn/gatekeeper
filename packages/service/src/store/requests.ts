@@ -326,7 +326,7 @@ export function resolve(
       throw new StoreError("LEASE_CONFLICT", `Request ${id} changed concurrently`);
     }
     // In the decision's own transaction, so a decided request never loses rows it was sent with.
-    if (outcome.status === "approved" && outcome.archive) {
+    if (outcome.status !== "rejected" && outcome.archive) {
       ctx.db
         .prepare("INSERT INTO results (request_id, payload, created_at) VALUES (?, ?, ?)")
         .run(id, outcome.archive, now);

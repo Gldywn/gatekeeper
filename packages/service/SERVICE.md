@@ -195,7 +195,7 @@ again. No command, output or driver credential crosses the service channel.
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
-| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
+| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or database message, or `null` |
 
 Resolution carries at most 8 MiB of ordered fields and array rows, plus an
 optional 9 MiB sealed copy encoded as base64. Only the archive reply allows

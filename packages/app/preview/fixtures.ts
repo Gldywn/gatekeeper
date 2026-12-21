@@ -407,7 +407,10 @@ export function history(list: Profile[]): Entry[] {
       invoices && i === 0
         ? paid
         : scenario.changes &&
-          receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
+          receipts[
+            (i + (scenario.changes === "uncertain" ? 7 : scenario.changes === "error" ? 5 : 0)) %
+              receipts.length
+          ];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -441,7 +444,8 @@ export function history(list: Profile[]): Entry[] {
             reason: null,
             affectedRows: receipt[1],
             rowCount: receipt[2],
-            kept: !!receipt[2] && receipt[2] !== 3,
+            kept:
+              receipt[3] === "The query failed at execution." || (!!receipt[2] && receipt[2] !== 3),
             truncated: receipt[2] === 12500,
             sentCount: Math.min(10000, receipt[2] ?? 0),
           }

@@ -1889,7 +1889,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         error: "The query failed at execution.",
         sqlstate: "42703",
       };
-      expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+      const archive = cause === "database" ? randomBytes(96).toString("base64") : undefined;
+      expect(await act({ ...bound, kind: "resolve", outcome, archive })).toEqual({});
+      if (archive) {
+        const scope = { profileId, destinationRevision };
+        expect(await send({ command: "archive", ...scope, requestId })).toBe(archive);
+        expect((await send({ command: "history", ...scope })).page[0].kept).toBe(true);
+        expect(JSON.stringify(await call(client, read, { request_id: requestId }))).not.toContain(
+          archive,
+        );
+        expect(JSON.stringify(await call(client, poll))).not.toContain(archive);
+        expect(JSON.stringify(get(ctx, requestId))).not.toContain(archive);
+      }
       expect(get(ctx, requestId)?.state).toBe("failed");
       expect(await app.claim(billing)).toBeNull();
       const ticket = await call(client, read, { request_id: requestId });

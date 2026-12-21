@@ -15,7 +15,9 @@ starts a process with a private socket pair for each run. After a read-only
 transaction opens, the child waits for permission to hand the
 unchanged statement to libpq. Single-row mode counts text bytes before copying
 each cell. The first excess row closes the session without draining it.
-The native adapter keeps SQLSTATE but suppresses server text. A read-only
+The conformance adapter keeps SQLSTATE but suppresses server text. The app alone
+receives the primary message and detail on its private pipe, capped at 16 KiB each.
+It seals them for the person's history alongside the code. A read-only
 transaction cannot prevent external effects of functions. Use least privilege.
 
 The parent consumes valid attempt IDs once. It checks both deadlines before
@@ -29,7 +31,6 @@ for this session only. A sent cancel does not confirm that the statement stopped
 The native executor also runs a change the app's service bound to `write` or `destructive`.
 The contract's `run` never accepts one: the host calls a separate entry point, and the
 child starts with its own argument, so a read child cannot open a writable transaction.
-Nothing in the app calls it yet.
 
 The session keeps the read-only startup default and opens `BEGIN TRANSACTION READ WRITE`
 with the same timeouts and `WITH HOLD` cursor. Before dispatch, `session_user` and

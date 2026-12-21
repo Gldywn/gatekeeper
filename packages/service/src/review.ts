@@ -370,6 +370,15 @@ export function decideReview(
     return {};
   }
   const { outcome } = action;
+  const archive = action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
+  if (
+    archive &&
+    (!handedOff ||
+      archive.length < 28 ||
+      archive.length > 9 * 1024 * 1024 ||
+      archive.toString("base64") !== action.archive)
+  )
+    throw Error();
   if (outcome.status === "approved") {
     if (
       !handedOff ||
@@ -382,15 +391,6 @@ export function decideReview(
         : outcome.rowCount !== outcome.rows.length)
     )
       throw Error();
-    const archive =
-      action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
-    if (
-      archive &&
-      (archive.length < 28 ||
-        archive.length > 9 * 1024 * 1024 ||
-        archive.toString("base64") !== action.archive)
-    )
-      throw Error();
     resolve(ctx, id, leaseId, { ...outcome, archive });
     // The short-lived result is swept independently of history and may have
     // been cut before the very first row. Keep this fact even if sealing failed.
@@ -400,7 +400,7 @@ export function decideReview(
       .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
   } else {
     if (!handedOff) withdrawExecution(ctx, id, leaseId);
-    resolve(ctx, id, leaseId, outcome);
+    resolve(ctx, id, leaseId, { ...outcome, archive });
     if (outcome.sqlstate && handedOff && outcome.error !== "execution_unknown")
       ctx.db
         .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.sqlstate',?) WHERE id=?")
