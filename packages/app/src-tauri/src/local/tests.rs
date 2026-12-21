@@ -1,7 +1,7 @@
 use super::*;
 use std::{
     io::{BufRead, Write},
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
 };
 
 fn temp() -> PathBuf {
@@ -10,16 +10,29 @@ fn temp() -> PathBuf {
     path
 }
 
+// The app's own folder and the one it shares with the helper, apart as in a signed build.
+fn split() -> (PathBuf, Store) {
+    let dir = temp();
+    let [root, models] = ["own", "shared"].map(|name| dir.join(name));
+    make_dir(&root).unwrap();
+    make_dir(&models).unwrap();
+    (dir, Store { root, models })
+}
+
 fn count(dir: &Path) -> usize {
     fs::read_dir(dir).unwrap().count()
 }
 
 #[test]
 fn models_and_signed_helper_commit_together() {
-    let root = temp();
-    let store = Store::new(&root);
-    let dirs = KEV.dirs(&store);
-    for failure in ["archive", "code", "model", "size", "helper"] {
+    let (root, store) = split();
+    let dir = KEV.dir(&store);
+    let shared = |mode| {
+        fs::set_permissions(&store.models, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // A shared folder that refuses every change shows that all the checks come first.
+    shared(0o500);
+    for failure in ["archive", "code", "model", "size", "helper", "none"] {
         let mut bad = KEV.clone();
         let runtime = bad.runtime.as_mut().unwrap();
         match failure {
@@ -27,23 +40,26 @@ fn models_and_signed_helper_commit_together() {
             "code" => runtime.cdhash = "0".repeat(40),
             "model" => bad.files[0].sha256 = "0".repeat(64),
             "size" => bad.files[0].size += 1,
-            _ => bad.runtime = None,
+            "helper" => bad.runtime = None,
+            _ => (),
         }
-        assert!(
-            Download::new().fetch(&store, &bad).is_err(),
-            "accepted a wrong {failure}"
-        );
+        let error = Download::new().fetch(&store, &bad).unwrap_err().kind();
+        let expected = match failure {
+            "helper" => io::ErrorKind::Unsupported,
+            "none" => io::ErrorKind::PermissionDenied,
+            _ => InvalidData,
+        };
+        assert_eq!(error, expected, "{failure}");
         assert!(!KEV.installed(&store).unwrap());
-        if failure == "helper" {
-            assert!(!bad.supported());
-        } else {
-            assert_eq!((count(&dirs[0]), count(&dirs[1])), (0, 0));
-        }
+        assert_eq!(bad.supported(), failure != "helper");
+        assert_eq!((count(&store.models), count(&dir)), (0, 0));
     }
+    shared(0o700);
     assert!(Download::default().fetch(&store, &KEV).is_err());
     let first = Download::new().fetch(&store, &KEV).unwrap();
     let id = first.generation.id;
     assert_eq!(KEV.current(&store).unwrap(), first);
+    assert_eq!((count(&store.models), count(&dir)), (1, 2));
     assert_eq!(
         KEV.bytes(),
         KEV.runtime.as_ref().unwrap().size + KEV.files.len() as u64 * 3
@@ -52,26 +68,86 @@ fn models_and_signed_helper_commit_together() {
     assert!(Download::new().fetch(&store, &KEV).is_err());
     assert_eq!(KEV.current(&store).unwrap(), first);
 
-    // Simulate process loss after the first rename, then restart without fetching.
-    let orphan = dirs[0].join(Uuid::new_v4().to_string());
-    make_dir(&orphan).unwrap();
-    make_dir(&dirs[1].join("partial")).unwrap();
-    fs::write(dirs[1].join("active.new"), b"broken").unwrap();
+    // Simulate process loss after both moves, then restart without fetching.
+    let lost = KEV.folders(&store, Uuid::new_v4());
+    for folder in &lost {
+        make_dir(folder).unwrap();
+    }
+    make_dir(&dir.join("partial")).unwrap();
+    fs::write(dir.join("active.new"), b"broken").unwrap();
     assert!(
         KEV.collect(&store, |_| Err(io::ErrorKind::StorageFull.into()))
             .is_err()
     );
-    assert!(orphan.exists() && KEV.folders(&store, id).iter().all(|d| d.exists()));
+    assert!(lost.iter().all(|d| d.exists()));
+    assert!(KEV.folders(&store, id).iter().all(|d| d.exists()));
+    // The app never made this one, whatever its name says.
+    let [foreign, _] = KEV.folders(&store, Uuid::new_v4());
+    make_dir(&foreign).unwrap();
     KEV.cleanup(&store).unwrap();
-    assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2));
+    assert!(!lost.iter().any(|d| d.exists()) && foreign.exists());
+    assert_eq!((count(&store.models), count(&dir)), (2, 2));
     assert_eq!(KEV.current(&store).unwrap(), first);
 
     let mut moved = first.generation;
     moved.helper = 0;
-    fs::write(dirs[1].join("active"), serde_json::to_vec(&moved).unwrap()).unwrap();
+    fs::write(dir.join("active"), serde_json::to_vec(&moved).unwrap()).unwrap();
     assert!(KEV.current(&store).is_err());
     KEV.remove(&store).unwrap();
-    fs::remove_dir(root).unwrap();
+    assert!(!dir.exists() && foreign.exists());
+    assert_eq!(count(&store.models), 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_link_or_a_pipe_in_the_shared_folder_neither_leads_out_nor_waits() {
+    let (root, store) = split();
+    let (sent, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let outside = root.join("outside");
+        let pipe = |path: &Path| {
+            let path = c_path(path).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        };
+        for trap in ["linked folder", "linked file", "pipe folder", "pipe file"] {
+            let snapshot = Download::new().fetch(&store, &KEV).unwrap();
+            let [folder, _] = KEV.folders(&store, snapshot.generation.id);
+            let path = match trap {
+                "linked folder" | "pipe folder" => folder,
+                _ => folder.join(&KEV.files[0].path),
+            };
+            fs::rename(&path, &outside).unwrap();
+            if trap.starts_with("linked") {
+                symlink(&outside, &path).unwrap();
+            } else {
+                pipe(&path);
+            }
+            assert!(KEV.current(&store).is_err(), "accepted a {trap}");
+            assert!(KEV.verify_models(&store, &snapshot).is_err());
+            KEV.remove(&store).unwrap();
+            assert_eq!(count(&store.models), 0);
+            if outside.is_dir() {
+                assert_eq!(count(&outside), KEV.files.len());
+                fs::remove_dir_all(&outside).unwrap();
+            } else {
+                fs::remove_file(&outside).unwrap();
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+        sent.send(()).unwrap();
+    });
+    done.recv_timeout(Duration::from_secs(30))
+        .expect("failed, or waited on a pipe");
+}
+
+#[test]
+fn models_never_cross_volumes() {
+    let (root, mut store) = split();
+    store.models = "/dev".into();
+    let error = Download::new().fetch(&store, &KEV).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::CrossesDevices);
+    assert_eq!(count(&KEV.dir(&store)), 0);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -136,7 +212,7 @@ fn exact_inventory_and_hashes_are_required_again_on_load() {
     fs::write(&file, b"xyz").unwrap();
     let changed = KEV.current(&store).unwrap();
     assert_ne!(changed, snapshot);
-    assert!(KEV.verify_models(&store, &changed, None).is_err());
+    assert!(KEV.verify_models(&store, &changed).is_err());
     fs::remove_file(&file).unwrap();
     let pin = &KEV.files[0];
     let other = dir.join(&pin.path);

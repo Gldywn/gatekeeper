@@ -241,7 +241,7 @@ fn kev_installs_only_on_request_and_judges_nothing_without_cutoffs() {
         .unwrap();
     assert_eq!(kev_entry(&removed)["state"], "download");
     assert!(host.kev.pid().is_none() && unsafe { libc::kill(pid, 0) } == -1);
-    assert!(!models.parent().unwrap().exists());
+    assert!(!models.exists());
     install_kev(&mut host);
     let pid = host.kev.pid().unwrap();
     shutdown(host);

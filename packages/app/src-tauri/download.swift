@@ -50,13 +50,14 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 }
 
+// The caller opened the file, so no path is followed a second time.
 @_cdecl("gatekeeper_download")
-public func download(_ source: UnsafePointer<CChar>, _ path: UnsafePointer<CChar>, _ size: UInt64,
+public func download(_ source: UnsafePointer<CChar>, _ output: Int32, _ size: UInt64,
                      _ release: Bool,
                      _ context: UnsafeRawPointer, _ progress: @convention(c) (UnsafeRawPointer, UInt64) -> Bool) -> Bool {
     autoreleasepool {
-        guard let url = URL(string: String(cString: source)),
-              let file = FileHandle(forWritingAtPath: String(cString: path)) else { return false }
+        guard let url = URL(string: String(cString: source)) else { return false }
+        let file = FileHandle(fileDescriptor: output, closeOnDealloc: false)
         let delegate = Transfer(file, size: size, release: release)
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -71,17 +72,15 @@ public func download(_ source: UnsafePointer<CChar>, _ path: UnsafePointer<CChar
         while delegate.done.wait(timeout: .now() + 0.1) == .timedOut {
             if !progress(context, UInt64(clamping: task.countOfBytesReceived)) { task.cancel() }
         }
-        do { try file.close() } catch { return false }
         return delegate.success
     }
 }
 
 @_cdecl("gatekeeper_verify")
-public func verify(_ path: UnsafePointer<CChar>, _ expected: UnsafePointer<CChar>,
+public func verify(_ input: Int32, _ expected: UnsafePointer<CChar>,
                    _ context: UnsafeRawPointer?, _ active: @convention(c) (UnsafeRawPointer?) -> Bool) -> Bool {
     autoreleasepool {
-        guard let file = FileHandle(forReadingAtPath: String(cString: path)) else { return false }
-        defer { try? file.close() }
+        let file = FileHandle(fileDescriptor: input, closeOnDealloc: false)
         var hash = SHA256()
         do {
             while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {

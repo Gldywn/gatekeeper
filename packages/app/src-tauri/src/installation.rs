@@ -151,7 +151,7 @@ impl Installation {
         // The same inodes and change times mean the same bytes, so the 9 GB are only
         // digested once per launch. The helper is checked before every start.
         let known = self.verified.lock().unwrap().as_ref() == Some(snapshot);
-        if (!known && KEV.verify_models(&self.store, snapshot, None).is_err())
+        if (!known && KEV.verify_models(&self.store, snapshot).is_err())
             || KEV
                 .verify_helper(&self.store, snapshot.generation.id)
                 .is_err()

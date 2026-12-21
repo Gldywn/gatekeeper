@@ -1,9 +1,10 @@
 use crate::launch::private;
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::{CStr, CString, OsStr, c_char, c_void},
+    ffi::{CStr, CString, OsStr, c_char, c_int, c_void},
     fs::{self, File},
     io::{self, ErrorKind::InvalidData},
+    os::fd::AsRawFd,
     os::unix::{
         ffi::OsStrExt,
         fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -91,8 +92,8 @@ mod source {
     }
 }
 
-// The sandboxed helper can also write to the group that holds the models. The record
-// and the helper itself therefore stay in the app's own folder.
+// The sandboxed helper can also write to the folder that holds the models. Everything else stays
+// in the app's own folder, and models enter or leave the shared one with a single rename.
 pub(crate) struct Store {
     root: PathBuf,
     models: PathBuf,
@@ -118,14 +119,14 @@ fn container() -> Option<PathBuf> {
 unsafe extern "C" {
     fn gatekeeper_download(
         source: *const c_char,
-        path: *const c_char,
+        file: c_int,
         size: u64,
         release: bool,
         context: *const c_void,
         progress: extern "C" fn(*const c_void, u64) -> bool,
     ) -> bool;
     fn gatekeeper_verify(
-        path: *const c_char,
+        file: c_int,
         hash: *const c_char,
         context: *const c_void,
         active: extern "C" fn(*const c_void) -> bool,
@@ -192,14 +193,34 @@ fn c_path(path: &Path) -> io::Result<CString> {
     Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
 }
 
+// The helper can put a link or a pipe under any name in the shared folder. Neither may lead
+// this open elsewhere or make it wait.
+fn open(path: &Path) -> io::Result<File> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
 fn verify(path: &Path, sha256: &str, download: Option<&Download>) -> io::Result<()> {
-    let file = c_path(path)?;
+    let file = open(path)?;
     let expected = CString::new(sha256)?;
     let context = download.map_or(std::ptr::null(), std::ptr::from_ref);
-    if !unsafe { gatekeeper_verify(file.as_ptr(), expected.as_ptr(), context.cast(), active) } {
+    let same = file.metadata()?.is_file()
+        && unsafe {
+            gatekeeper_verify(file.as_raw_fd(), expected.as_ptr(), context.cast(), active)
+        };
+    if !same {
         return Err(InvalidData.into());
     }
     Ok(())
+}
+
+fn absent(result: io::Result<()>) -> io::Result<()> {
+    result.or_else(|e| match e.kind() {
+        io::ErrorKind::NotFound => Ok(()),
+        _ => Err(e),
+    })
 }
 
 fn make_dir(path: &Path) -> io::Result<()> {
@@ -229,15 +250,16 @@ impl Progress<'_> {
         let copied = source::copy(&pin.path, dest)?;
         #[cfg(not(any(test, feature = "proof")))]
         let copied = false;
-        if !copied {
-            create(dest)?;
+        let file = if copied {
+            File::open(dest)?
+        } else {
+            let file = create(dest)?;
             let url = CString::new(pin.url.as_str())?;
-            let path = c_path(dest)?;
             let ptr = std::ptr::from_ref(self).cast();
             if !unsafe {
                 gatekeeper_download(
                     url.as_ptr(),
-                    path.as_ptr(),
+                    file.as_raw_fd(),
                     pin.size,
                     release,
                     ptr,
@@ -246,8 +268,8 @@ impl Progress<'_> {
             } {
                 return Err(InvalidData.into());
             }
-        }
-        let file = File::open(dest)?;
+            file
+        };
         if file.metadata()?.len() != pin.size {
             return Err(InvalidData.into());
         }
@@ -323,25 +345,20 @@ impl Manifest {
         self.files.iter().map(|p| p.size).sum::<u64>() + self.runtime.as_ref().map_or(0, |r| r.size)
     }
 
-    // The models, then the helper beside the record that makes both current.
-    fn dirs(&self, store: &Store) -> [PathBuf; 2] {
-        [
-            store.models.join(self.id),
-            store.root.join(format!("{}.helper", self.id)),
-        ]
+    // The app's own folder. It holds the helper, the record that makes an installation current
+    // and, during a download, every unfinished file.
+    fn dir(&self, store: &Store) -> PathBuf {
+        store.root.join(format!("{}.helper", self.id))
     }
 
     pub fn installed(&self, store: &Store) -> io::Result<bool> {
-        self.dirs(store)[1].join("active").try_exists()
+        self.dir(store).join("active").try_exists()
     }
 
     fn record(&self, store: &Store) -> io::Result<Generation> {
-        let dir = &self.dirs(store)[1];
-        check_dir(dir)?;
-        let file = File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(dir.join("active"))?;
+        let dir = self.dir(store);
+        check_dir(&dir)?;
+        let file = open(&dir.join("active"))?;
         private(&file, 0o600)?;
         if file.metadata()?.len() > 512 {
             return Err(InvalidData.into());
@@ -349,14 +366,16 @@ impl Manifest {
         Ok(serde_json::from_reader(file)?)
     }
 
+    // The models in the shared folder, then the helper in the app's own.
     pub fn folders(&self, store: &Store, id: Uuid) -> [PathBuf; 2] {
-        self.dirs(store).map(|dir| dir.join(id.to_string()))
+        [
+            store.models.join(format!("{}.{id}", self.id)),
+            self.dir(store).join(id.to_string()),
+        ]
     }
 
     fn snapshot(&self, store: &Store, id: Uuid) -> io::Result<Snapshot> {
-        for dir in &self.dirs(store) {
-            check_dir(dir)?;
-        }
+        check_dir(&self.dir(store))?;
         let [models, helper] = self.folders(store, id);
         check_dir(&models)?;
         check_dir(&helper)?;
@@ -426,17 +445,16 @@ impl Manifest {
         Ok(())
     }
 
-    pub fn verify_models(
-        &self,
-        store: &Store,
-        snapshot: &Snapshot,
-        task: Option<&Download>,
-    ) -> io::Result<()> {
-        let id = snapshot.generation.id;
-        let [models, _] = self.folders(store, id);
+    fn verify_files(&self, dir: &Path, task: Option<&Download>) -> io::Result<()> {
         for pin in &self.files {
-            verify(&models.join(&pin.path), &pin.sha256, task)?;
+            verify(&dir.join(&pin.path), &pin.sha256, task)?;
         }
+        Ok(())
+    }
+
+    pub fn verify_models(&self, store: &Store, snapshot: &Snapshot) -> io::Result<()> {
+        let id = snapshot.generation.id;
+        self.verify_files(&self.folders(store, id)[0], None)?;
         if &self.snapshot(store, id)? != snapshot {
             return Err(InvalidData.into());
         }
@@ -450,56 +468,52 @@ impl Manifest {
     }
 
     fn collect(&self, store: &Store, sync: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
-        let dirs = self.dirs(store);
+        let dir = self.dir(store);
         let keep = match self.record(store) {
             Ok(record) => {
                 // Both generations must survive until the active rename is durable.
-                sync(&dirs[1])?;
-                record.id.to_string()
+                sync(&dir)?;
+                Some(record.id)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        for dir in dirs {
-            if !dir.try_exists()? {
+        if !dir.try_exists()? {
+            return Ok(());
+        }
+        check_dir(&dir)?;
+        absent(fs::remove_file(dir.join("active.new")))?;
+        let partial = dir.join("partial");
+        absent(fs::remove_dir_all(&partial))?;
+        make_dir(&partial)?;
+        // The names in the app's own folder tell what it made. The shared one is never listed.
+        for entry in fs::read_dir(&dir)?.collect::<io::Result<Vec<_>>>()? {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| Uuid::try_parse(n).ok()) else {
+                continue;
+            };
+            if name != *id.to_string() || keep == Some(id) {
                 continue;
             }
-            check_dir(&dir)?;
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else { continue };
-                if name == "active.new" || name == ARCHIVE {
-                    fs::remove_file(entry.path())?;
-                } else if name == "partial"
-                    || (name != keep
-                        && Uuid::try_parse(name).is_ok_and(|id| id.to_string() == name))
-                {
-                    fs::remove_dir_all(entry.path())?;
-                }
-            }
+            // A rename follows no link. It takes the models out of the helper's reach before
+            // anything is deleted, and before the name that says the app made them.
+            let [models, helper] = self.folders(store, id);
+            absent(fs::rename(models, partial.join(format!("{id}.models"))))?;
+            fs::rename(helper, partial.join(name))?;
         }
-        Ok(())
+        fs::remove_dir_all(partial)
     }
 
     pub fn remove(&self, store: &Store) -> io::Result<()> {
-        let dirs = self.dirs(store);
-        check_dir(&dirs[1])?;
-        match fs::remove_file(dirs[1].join("active")) {
-            Ok(()) => File::open(&dirs[1])?.sync_all()?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
-        }
+        let dir = self.dir(store);
+        check_dir(&dir)?;
+        absent(fs::remove_file(dir.join("active")))?;
+        File::open(&dir)?.sync_all()?;
         self.cleanup(store)?;
-        for dir in dirs {
-            if dir.try_exists()? {
-                fs::remove_dir(dir)?;
-            }
-        }
-        Ok(())
+        fs::remove_dir(dir)
     }
 
-    fn prepare(&self, store: &Store) -> io::Result<(&Runtime, [PathBuf; 2])> {
+    fn prepare(&self, store: &Store) -> io::Result<(&Runtime, PathBuf)> {
         let runtime = self.runtime.as_ref().ok_or(io::ErrorKind::Unsupported)?;
         if !enough_memory() {
             return Err(io::ErrorKind::Unsupported.into());
@@ -509,19 +523,19 @@ impl Manifest {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         self.cleanup(store)?;
-        let dirs = self.dirs(store);
-        for dir in &dirs {
-            if !dir.try_exists()? {
-                make_dir(dir)?;
-            }
-            check_dir(dir)?;
+        let dir = self.dir(store);
+        if !dir.try_exists()? {
+            make_dir(&dir)?;
+        }
+        check_dir(&dir)?;
+        // One rename moves the finished models. Copying them instead would write in the shared
+        // folder.
+        if dir.metadata()?.dev() != store.models.metadata()?.dev() {
+            return Err(io::ErrorKind::CrossesDevices.into());
         }
         let models = self.files.iter().map(|p| p.size).sum::<u64>();
-        let helper = runtime.size + runtime.bytes;
-        let shared = dirs[0].metadata()?.dev() == dirs[1].metadata()?.dev();
-        space(&dirs[0], models + if shared { helper } else { 0 })?;
-        space(&dirs[1], helper)?;
-        Ok((runtime, dirs))
+        space(&dir, models + runtime.size + runtime.bytes)?;
+        Ok((runtime, dir))
     }
 }
 
@@ -554,34 +568,35 @@ impl Download {
 
     pub(crate) fn fetch(&self, store: &Store, manifest: &Manifest) -> io::Result<Snapshot> {
         self.check()?;
-        let (runtime, dirs) = manifest.prepare(store)?;
+        let (runtime, dir) = manifest.prepare(store)?;
         let result = (|| {
             let mut state = Progress {
                 download: self,
                 offset: 0,
             };
-            let staging = dirs.each_ref().map(|dir| dir.join("partial"));
-            for dir in &staging {
+            let partial = dir.join("partial");
+            let [models, helper] = ["models", "helper"].map(|name| partial.join(name));
+            for dir in [&partial, &models, &helper] {
                 make_dir(dir)?;
             }
             for pin in &manifest.files {
-                state.transfer(pin, &staging[0].join(&pin.path), false)?;
+                state.transfer(pin, &models.join(&pin.path), false)?;
             }
-            let archive = dirs[1].join(ARCHIVE);
+            let archive = partial.join(ARCHIVE);
             state.transfer(&runtime.archive(), &archive, true)?;
-            runtime.unpack(&archive, &staging[1], self)?;
-            fs::remove_file(archive)?;
+            runtime.unpack(&archive, &helper, self)?;
+            manifest.verify_files(&models, Some(self))?;
             let id = Uuid::new_v4();
-            for dir in &dirs {
-                self.check()?;
-                fs::rename(dir.join("partial"), dir.join(id.to_string()))?;
-                File::open(dir)?.sync_all()?;
-            }
-            let snapshot = manifest.snapshot(store, id)?;
-            manifest.verify_models(store, &snapshot, Some(self))?;
+            let [shared, own] = manifest.folders(store, id);
+            // The app's own folder comes first: its name lets a later launch collect the other.
+            fs::rename(helper, own)?;
+            File::open(&dir)?.sync_all()?;
             manifest.verify_helper(store, id)?;
             self.check()?;
-            let draft = dirs[1].join("active.new");
+            fs::rename(models, shared)?;
+            File::open(&store.models)?.sync_all()?;
+            let snapshot = manifest.snapshot(store, id)?;
+            let draft = dir.join("active.new");
             let mut record = create(&draft)?;
             serde_json::to_writer(&mut record, &snapshot.generation)?;
             record.sync_all()?;
@@ -590,7 +605,7 @@ impl Download {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             // Only this rename makes both directories visible to readers.
-            fs::rename(draft, dirs[1].join("active"))?;
+            fs::rename(draft, dir.join("active"))?;
             *progress = None;
             Ok(snapshot)
         })();
