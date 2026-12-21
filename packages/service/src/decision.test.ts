@@ -754,7 +754,8 @@ it("fails closed on oversized, stale, filtered, partial or late Gemini responses
   expect(requests.some((r) => r.url === "/redirect")).toBe(false);
   status = 200;
   const count = requests.length;
-  const wide = postgresInput(`SELECT "${"a".repeat(model.maxInput)}"`)!;
+  const columns = Array(Math.ceil(model.maxInput / 63)).fill("a".repeat(63));
+  const wide = postgresInput(`SELECT ${columns.join(",")}`)!;
   expect(wide).toBeTruthy();
   expect(await evaluate(model, wide, deadline(), signal())).toEqual({
     status: "unavailable",

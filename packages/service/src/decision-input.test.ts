@@ -1,7 +1,12 @@
 import { beforeAll, expect, it } from "vitest";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { fits } from "./decision-input.js";
-import { postgresInput, postgresPermissions, postgresRoutines } from "./postgres-input.js";
+import {
+  postgresInput,
+  postgresPermissions,
+  postgresRoutines,
+  postgresVerdict,
+} from "./postgres-input.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
@@ -59,6 +64,30 @@ it.each([
   "invalid",
 ])("keeps ambiguous or incomplete input local (%s)", (sql) => {
   expect(postgresInput(sql)).toBeNull();
+});
+
+it.each([
+  'SELECT U&"\\0065\\006d\\0061\\0069\\006c" FROM people',
+  `SELECT id FROM U&"p!0065ople" UESCAPE '!'`,
+  `SELECT id AS "${"a".repeat(64)}" FROM people`,
+  `SELECT ${"a".repeat(64)} FROM people`,
+  `SELECT "${"é".repeat(32)}" FROM people`,
+  'SELECT "first\nname" FROM people',
+  'SELECT id AS "first\tname" FROM people',
+  'SELECT "first\u202ename" FROM people',
+  'SELECT id FROM "peo\u2800ple"',
+  "SELECT first\u200bname FROM people",
+])("keeps encoded, truncated and hidden names local (%j)", (sql) => {
+  expect(postgresVerdict(sql)).toBe("read");
+  expect(postgresInput(sql)).toBeNull();
+});
+
+it.each([
+  'SELECT MiXeD AS "Contact Name" FROM "Pe""ople"',
+  `SELECT ${"a".repeat(63)} FROM people`,
+  `SELECT "${"é".repeat(31)}""" FROM people`,
+])("keeps ordinary names exactly as written through 63 bytes (%s)", (sql) => {
+  expect(postgresInput(sql)).toBe(sql);
 });
 
 it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
