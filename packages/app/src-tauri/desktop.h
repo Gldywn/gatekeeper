@@ -7,9 +7,9 @@ void usage_command(void) {
     });
 }
 
-void release_notes(void) {
+void open_repository(bool releases) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Gldywn/gatekeeper/releases"]];
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:releases ? @"https://github.com/Gldywn/gatekeeper/releases" : @"https://github.com/Gldywn/gatekeeper"]];
     });
 }
 

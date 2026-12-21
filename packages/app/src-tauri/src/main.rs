@@ -125,6 +125,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "autoMode"
                 | "permissions"
                 | "releaseNotes"
+                | "repository"
                 | "installUpdate"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
@@ -147,13 +148,14 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         }
         return Ok(true.into());
     }
-    if body == &serde_json::json!({"action":"releaseNotes"}) {
+    let repository = body == &serde_json::json!({"action":"repository"});
+    if repository || body == &serde_json::json!({"action":"releaseNotes"}) {
         #[cfg(not(feature = "proof"))]
         unsafe {
             unsafe extern "C" {
-                fn release_notes();
+                fn open_repository(releases: bool);
             }
-            release_notes();
+            open_repository(!repository);
         }
         return Ok(true.into());
     }

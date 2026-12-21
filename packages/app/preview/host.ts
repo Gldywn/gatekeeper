@@ -261,6 +261,7 @@ function shell(body: Body): unknown {
     }
     case "editor":
     case "layout":
+    case "repository":
     case "releaseNotes":
     case "quit":
       return true;

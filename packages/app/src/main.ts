@@ -56,6 +56,11 @@ function mount(version: string, profiles: Profile[]) {
   let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
+    panel.querySelector<HTMLButtonElement>(".cta-fab.star")!.onclick = () => {
+      void window.__TAURI__.core
+        .invoke("shell", { action: "repository" })
+        .catch(() => console.warn("Could not open GitHub."));
+    };
     active?.destroy();
     panel.classList.remove("show-preferences");
     active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
