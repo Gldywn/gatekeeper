@@ -1235,8 +1235,11 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
     draft["password"] = Value::Null;
     for locked in [false, true, false] {
         draft["readOnly"] = json!(locked);
-        draft["editId"] = json!(host.profiles.edit_id(id));
+        let edit = host.profiles.edit_id(id).unwrap();
+        assert_eq!(host.protected_edit(edit), Ok(!locked));
+        draft["editId"] = json!(edit);
         host.handle(&draft).unwrap();
+        assert!(host.protected_edit(edit).is_err());
         assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "read");
         assert_ne!(reference(&host, statements[1]), unknown);
         if locked {

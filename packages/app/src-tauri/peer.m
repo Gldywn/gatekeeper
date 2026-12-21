@@ -281,7 +281,8 @@ bool relay_peer(int fd, const char *path) {
     if (!message.frameInfo.mainFrame || ![web.URL.absoluteString isEqual:@"tauri://localhost/"] ||
         !web.window.keyWindow || !web.window.visible || ![message.body isKindOfClass:NSString.class]) return;
     NSData *data = [message.body dataUsingEncoding:NSUTF8StringEncoding];
-    if (data.length <= 2048) self.accept(data.bytes, data.length);
+    if (!data.length || data.length > 2048) return;
+    self.accept(data.bytes, data.length);
 }
 @end
 

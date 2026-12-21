@@ -104,6 +104,7 @@ export function confirmChange(
   body: Message | DocumentFragment,
   action: string,
   cancel = "Cancel",
+  gesture?: string,
 ) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
@@ -111,6 +112,7 @@ export function confirmChange(
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${messageHtml(heading)}</h2>
     ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
   if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
+  if (gesture) dialog.querySelector<HTMLButtonElement>("[value=yes]")!.dataset.gesture = gesture;
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {
     dialog.onclose = () => {
@@ -186,6 +188,13 @@ export function editProfile(
     password.classList.remove("failed");
     test.disabled = !valid || !complete || !!testing;
     save.disabled = test.disabled || !field("name").value.trim();
+    if (profile && profile.readOnly !== false && !find<HTMLInputElement>(".switch").checked) {
+      save.dataset.gesture = JSON.stringify({
+        action: "save",
+        editId: profile.editId,
+        readOnly: false,
+      });
+    } else delete save.dataset.gesture;
     if (native) void layout();
   }
 
@@ -311,6 +320,7 @@ export function editProfile(
               `Someone who guesses it could connect as ${request.fields.user} and access the same data.`,
               "Use anyway",
               "Go back",
+              action === "save" ? save.dataset.gesture : undefined,
             )
           )
             submit(action, true);

@@ -36,6 +36,9 @@ use std::time::{Duration, Instant};
 static GESTURE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
 extern "C" fn record_gesture(data: *const u8, len: usize) {
+    if data.is_null() || len == 0 {
+        return;
+    }
     if let Ok(mut pending) = GESTURE.lock() {
         let bytes = unsafe { std::slice::from_raw_parts(data, len) };
         *pending = serde_json::from_slice(bytes)
@@ -44,9 +47,26 @@ extern "C" fn record_gesture(data: *const u8, len: usize) {
     }
 }
 
+fn needs_gesture(body: &Value, protected: bool) -> bool {
+    match body["action"].as_str() {
+        Some("mode" | "autoMode" | "connect") => true,
+        Some("review") => matches!(
+            body["decision"].as_str(),
+            Some("approve" | "confirm" | "run")
+        ),
+        Some("save") => protected && body["readOnly"] == false,
+        _ => false,
+    }
+}
+
 fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Result<(), ()> {
     let (at, action) = pending.take().ok_or(())?;
-    let mut expected = body.clone();
+    // Never pass credentials or the rest of the draft through the gesture channel.
+    let mut expected = if body["action"] == "save" {
+        serde_json::json!({"action":"save","editId":body["editId"],"readOnly":body["readOnly"]})
+    } else {
+        body.clone()
+    };
     if expected["action"] == "review" {
         expected.as_object_mut().ok_or(())?.remove("flags");
     }
@@ -92,6 +112,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "feedback"
                 | "openIssue"
                 | "settings"
+                | "save"
                 | "setUsage"
                 | "usageCommand"
                 | "serviceAction"
@@ -109,17 +130,6 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
     {
         return Err(());
-    }
-    if matches!(
-        body["action"].as_str(),
-        Some("mode" | "autoMode" | "connect")
-    ) || (body["action"] == "review"
-        && matches!(
-            body["decision"].as_str(),
-            Some("approve" | "confirm" | "run")
-        ))
-    {
-        consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
     }
     if matches!(
         body["action"].as_str(),
@@ -223,9 +233,55 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
         let mut host = Host::for_form(&host, body["action"] == "test")?;
+        let protected = body["action"] == "save"
+            && !body["editId"].is_null()
+            && host
+                .protected_edit(serde_json::from_value(body["editId"].clone()).map_err(|_| ())?)?;
+        if needs_gesture(body, protected) {
+            consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        }
         (host.handle(body)?, host.probes.clone())
     };
     Ok(response.finish(|connection| probes.test(connection)))
+}
+
+#[test]
+fn gestures_cover_mode_changes_and_each_approval_step() {
+    use serde_json::json;
+    for action in ["mode", "autoMode", "connect"] {
+        assert!(needs_gesture(&json!({"action":action}), false));
+    }
+    for decision in ["approve", "confirm", "run"] {
+        assert!(needs_gesture(
+            &json!({"action":"review","decision":decision}),
+            false
+        ));
+    }
+    for decision in ["reject", "dismiss", "stop"] {
+        assert!(!needs_gesture(
+            &json!({"action":"review","decision":decision}),
+            true
+        ));
+    }
+    assert!(!needs_gesture(&json!({"action":"disconnect"}), true));
+}
+
+#[test]
+fn removing_protection_needs_a_click_for_this_edit() {
+    use serde_json::json;
+    let save = json!({"action":"save","editId":"one","readOnly":false,"fields":{}});
+    assert!(needs_gesture(&save, true));
+    assert!(!needs_gesture(&save, false));
+    assert!(!needs_gesture(
+        &json!({"action":"save","readOnly":true}),
+        true
+    ));
+    assert!(consume_gesture(&save, &mut None).is_err());
+    for edit in ["two", "one"] {
+        let click = json!({"action":"save","editId":edit,"readOnly":false});
+        let mut pending = Some((Instant::now(), click));
+        assert_eq!(consume_gesture(&save, &mut pending).is_ok(), edit == "one");
+    }
 }
 
 #[test]
