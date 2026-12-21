@@ -95,6 +95,18 @@ export function afterDecision(rows: Review[], current: Review | undefined, state
   const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
   return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
 }
+// Auto-advance can put another Approve under the pointer after a first click.
+export function holdApproval(row: Review, advanced: string, resume: () => void) {
+  if (row.id !== advanced || row.verdict === "read") return;
+  let timer: ReturnType<typeof setTimeout>;
+  const frame = requestAnimationFrame(() => {
+    timer = setTimeout(resume, 800);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+}
 function proposal(row: Review): Card {
   const { startedAt, stop } = row;
   return {
@@ -137,6 +149,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
+    advanced = "",
     shown = "",
     previous = "";
   let rows: Review[] = [],
@@ -390,6 +403,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       focus === document.body ||
       pane.contains(focus) ||
       (focus as HTMLElement | null)?.dataset.row === selected;
+    advanced = next.id;
     selected = next.id;
     paint();
     if (follow && !document.querySelector("dialog[open]")) {
@@ -447,7 +461,11 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         frame.inert
       )
         return;
-      if (decision === "approve" && (!card.endSeen || Date.now() >= row.expiresAt)) return;
+      if (
+        decision === "approve" &&
+        (approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
+      )
+        return;
       busy = true;
       const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
       for (const b of controls) b.disabled = true;
@@ -503,6 +521,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (stop) stop.onclick = () => void decide("stop");
     if (!approve) return;
     approve.disabled = true;
+    const updateApproval = () => {
+      approve.disabled = !!hold || !card.endSeen || busy || Date.now() >= card.expiresAt;
+    };
+    let hold = holdApproval(row, advanced, () => {
+      hold = undefined;
+      advanced = "";
+      updateApproval();
+    });
     const bar = find(".dbar");
     const cue = bar.querySelector<HTMLElement>(".nb-msg");
     const indicator = queue.querySelector<HTMLElement>(".sql-frame");
@@ -513,13 +539,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         find(".card .sql"),
         () => {
           card.endSeen = true;
-          approve.disabled = busy || Date.now() >= card.expiresAt;
+          updateApproval();
           approve.removeAttribute("aria-describedby");
           if (cue) cue.style.visibility = "hidden";
         },
         { pane, bar, note: cue, request: card },
       );
     release = () => {
+      hold?.();
       correcting?.release();
       confirmation?.close();
       releaseCue?.();

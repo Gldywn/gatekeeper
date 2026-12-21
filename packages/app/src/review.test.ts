@@ -1,11 +1,18 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
 import { type ConnectionMode, connectionMark } from "./modes";
 import { formatted, positional } from "./results";
-import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";
+import {
+  afterDecision,
+  holdApproval,
+  localReviews,
+  nextWaiting,
+  type Review,
+  reviewCard,
+} from "./review";
 
 registerEngines({ postgresql: pgEngine });
 
@@ -33,6 +40,38 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, a, c.id)).toBeUndefined();
   expect(nextWaiting(rows, a, "")).toBeUndefined();
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
+});
+
+it("holds an advanced change or unknown until 800 ms after paint and cancels on redraw", () => {
+  vi.useFakeTimers();
+  let paint!: FrameRequestCallback;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    paint = fn;
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  try {
+    const resume = vi.fn();
+    expect(holdApproval(row("a", { verdict: "read" }), "a", resume)).toBeUndefined();
+    expect(holdApproval(row("a", { verdict: "write" }), "b", resume)).toBeUndefined();
+    for (const verdict of ["write", "destructive", "unknown"] as const) {
+      const current = row("a", { verdict });
+      const cancel = holdApproval(current, "a", resume)!;
+      paint(0);
+      cancel();
+      holdApproval(current, "a", resume);
+      vi.advanceTimersByTime(900);
+      paint(0);
+      vi.advanceTimersByTime(799);
+      expect(resume).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(resume).toHaveBeenCalledTimes(1);
+      resume.mockClear();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it("follows a later arrival on success or decline, never on a failed or background run", () => {
