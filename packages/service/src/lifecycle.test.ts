@@ -392,6 +392,7 @@ class Run {
   }
 
   private invalidate() {
+    this.settle();
     for (const q of this.reqs)
       if ((q.state === "pending" || q.state === "leased") && !this.live(q))
         this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });

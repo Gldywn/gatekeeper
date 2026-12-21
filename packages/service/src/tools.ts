@@ -333,6 +333,9 @@ export function registerTools(
           return fail("The request was cancelled before it was sent.");
         return answer && authorized() ? encode(answer) : fail("Database unavailable.");
       }
+      if (!meta.poll && typeof meta.ticket !== "string") return result;
+      // The reply reads the queue at handoff, when a proposal past its deadline has expired.
+      queueTransaction(ctx, () => settleQueue(ctx));
       if (meta.poll) return encode(pollSession(ctx, sessionId));
       if (typeof meta.ticket !== "string") return result;
       const request = getForSession(ctx, meta.ticket, sessionId);

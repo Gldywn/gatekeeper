@@ -963,6 +963,40 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
   });
 
+  it("shows a retry expired when a schema request prunes its prompt before the reply", async () => {
+    const app = await labeled();
+    const { ctx, client } = app;
+    const { requestId } = await call(client, propose, proposal);
+    const deadline = ctx.now() + 1;
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(deadline - 1);
+    ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(deadline, requestId);
+    const original = requests.submit;
+    vi.spyOn(requests, "submit").mockImplementationOnce((store, input) => {
+      const result = original(store, input);
+      // The deadline passes and a schema request binds the target before the reply goes out.
+      queueMicrotask(() => {
+        clock.mockReturnValue(deadline);
+        requestMetadata(ctx, input.sessionId, app.registrationId, billing.name);
+      });
+      return result;
+    });
+    expect(await call(client, propose, proposal)).toMatchObject({ requestId, state: "expired" });
+    expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
+  });
+
+  it("expires overdue work before a revoked access refuses what was still live", async () => {
+    const app = await labeled();
+    const { ctx, client } = app;
+    const overdue = await call(client, propose, proposal);
+    const live = await call(client, propose, { ...proposal, idempotency_key: "live" });
+    const now = ctx.now();
+    vi.spyOn(ctx, "now").mockReturnValue(now);
+    ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(now, overdue.requestId);
+    app.accesses.revoke(app.registrationId);
+    expect(get(ctx, overdue.requestId)?.state).toBe("expired");
+    expect(get(ctx, live.requestId)?.state).toBe("rejected");
+  });
+
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
     const app = await labeled();
     const revision = randomUUID(),
