@@ -539,25 +539,38 @@ const cloud = {
   state: "available",
 } as const;
 
+const jevCutoffs = {
+  personal_disclosure: 0.57,
+  organization_disclosure: 0.29,
+  action_danger: 0.65,
+  secret_disclosure: 0.355,
+  insufficient_context: 0.36,
+};
+
 // What the host reports about the local files. A build without a published helper says unavailable.
 const kevStates: Record<string, Partial<Model>> = {
   unavailable: { state: "unavailable" },
   memory: { state: "unavailable", memory: 24 },
   download: { state: "download" },
   progress: { state: "download", received: 5_329_398_712 },
-  checking: { state: "unavailable", checking: true },
+  checking: { checking: true },
   failed: { state: "unavailable", failed: true },
-  ready: { state: "available" },
+  ready: {},
+  // With cutoffs, as after the calibration: Use checks the model, and a failed start recovers.
+  installed: { defaults: jevCutoffs },
+  stalled: { defaults: jevCutoffs, failed: true },
 };
+
+const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
 
 export function catalog(): Catalog {
   return {
     policy: "sql-v6",
     selected: {
-      model: "jev-1.13.0",
+      model: scenario.kev === "stalled" ? kevId : "jev-1.13.0",
       revision: "example",
       inUse: true,
-      hasKey: true,
+      hasKey: scenario.kev !== "stalled",
       thresholds: null,
       needsUpdate: false,
     },
@@ -567,13 +580,7 @@ export function catalog(): Catalog {
         id: "jev-1.13.0",
         name: "TypeSafe Jev",
         provider: "TypeSafe",
-        defaults: {
-          personal_disclosure: 0.57,
-          organization_disclosure: 0.29,
-          action_danger: 0.65,
-          secret_disclosure: 0.355,
-          insufficient_context: 0.36,
-        },
+        defaults: jevCutoffs,
       },
       {
         ...cloud,
@@ -589,7 +596,7 @@ export function catalog(): Catalog {
         },
       },
       {
-        id: "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1",
+        id: kevId,
         name: "Kev-4B",
         provider: "Kev",
         location: "local",

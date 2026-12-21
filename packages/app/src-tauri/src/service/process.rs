@@ -150,6 +150,8 @@ pub(super) struct Process {
     child: Child,
     control: BufReader<UnixStream>,
     owner: Owner,
+    #[cfg(test)]
+    pub(super) calls: Vec<String>,
     lease: Option<Uuid>,
     pub key: [u8; 32],
     heartbeat: Instant,
@@ -207,6 +209,8 @@ impl Process {
             child,
             control: BufReader::new(control),
             owner,
+            #[cfg(test)]
+            calls: Vec::new(),
             lease: None,
             key: [0; 32],
             heartbeat: Instant::now(),
@@ -297,6 +301,13 @@ impl Process {
     }
 
     pub fn call(&mut self, input: Value) -> Result<Value, ()> {
+        #[cfg(test)]
+        if let Some(name) = input["action"]["kind"]
+            .as_str()
+            .or(input["command"].as_str())
+        {
+            self.calls.push(name.into());
+        }
         let mut packet = json!({"owner":self.owner,"input":input});
         if let Some(lease) = self.lease {
             packet["ownerLease"] = json!(lease);

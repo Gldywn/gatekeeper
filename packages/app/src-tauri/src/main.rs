@@ -120,6 +120,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "saveModel"
                 | "testModel"
                 | "downloadModel"
+                | "checkModel"
                 | "cancelDownload"
                 | "removeModel"
                 | "autoMode"

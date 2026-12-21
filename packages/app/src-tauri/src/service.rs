@@ -122,6 +122,8 @@ pub struct Host {
     // The latest agent activity that Auto mode covers, already answered with a load.
     covered: u64,
     download: Option<models::Download>,
+    // Until the next attempt, however often the models are listed.
+    download_failed: bool,
 }
 
 struct HostListener {
@@ -239,6 +241,7 @@ impl Host {
             kev,
             covered: 0,
             download: None,
+            download_failed: false,
         };
         #[cfg(any(test, feature = "proof"))]
         if host.profiles.registry().login_requested {
@@ -600,6 +603,12 @@ impl Host {
         stream.write_all(&bytes).map_err(|_| ())
     }
 
+    // Loads the model as a claimed read does, and tells whether that is over.
+    #[cfg(feature = "proof")]
+    pub fn wake_kev(&self) -> bool {
+        self.kev.settled()
+    }
+
     // Whether Kev is installed, whether a transfer runs, and its process.
     #[cfg(feature = "proof")]
     pub fn kev(&self) -> (bool, bool, Option<i32>) {
@@ -670,6 +679,7 @@ impl Host {
                     | "testModel"
                     | "modelStatus"
                     | "downloadModel"
+                    | "checkModel"
                     | "cancelDownload"
                     | "removeModel"
             )

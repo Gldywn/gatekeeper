@@ -93,18 +93,7 @@ export function tabs(
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
-const checkingSelection = (catalog: Catalog) =>
-  catalog.available.some((item) => item.checking && item.id === catalog.selected?.model);
-
-export async function getModels(view?: Pick<Element, "isConnected">): Promise<Catalog> {
-  const read = () => invoke({ action: "models" }) as Promise<Catalog>;
-  let catalog = await read();
-  while (view?.isConnected && checkingSelection(catalog)) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    if (view.isConnected) catalog = await read();
-  }
-  return catalog;
-}
+export const getModels = () => invoke({ action: "models" }) as Promise<Catalog>;
 const savedFor = (catalog: Catalog, model: Model) =>
   catalog.selected?.model === model.id
     ? catalog.selected
@@ -195,6 +184,8 @@ function fileSize(total: number, received?: number) {
   const size = `${amount(total)} ${gb ? "GB" : "MB"}`;
   return received === undefined ? size : `${amount(received)} of ${size}`;
 }
+// A failed start. The files stay good, and the host allows another one after a while.
+const stalled = (model: Model) => model.state === "available" && !!model.failed;
 function fileControl(model: Model) {
   const progress = model.received;
   const size = fileSize(model.downloadBytes!, progress);
@@ -290,7 +281,10 @@ export async function models(
   let catalog: Catalog = await getModels().catch(() => ({ available: [], policy: "" }));
   if (main.firstElementChild !== initial) return;
   let model: Model;
+  // Set while "Use" waits for a local model to prove that it starts.
+  let starting = false;
   function overview() {
+    starting = false;
     main.innerHTML = library(catalog);
     find(".service").onclick = service;
     find(".agents").onclick = agents;
@@ -303,21 +297,6 @@ export async function models(
         detail();
       };
     (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus();
-    if (checkingSelection(catalog)) {
-      const view = find(".library");
-      void getModels(view)
-        .then((next) => {
-          if (!view.isConnected) return;
-          if (!next.available.length) return;
-          catalog = next;
-          if (next.selected?.inUse)
-            buttons
-              .find((button) => button.dataset.open === next.selected?.model)
-              ?.querySelector("b")
-              ?.insertAdjacentHTML("afterend", inUseLabel);
-        })
-        .catch(() => {});
-    }
   }
   function detail(edit?: Edit) {
     main.innerHTML = fields(catalog, model, edit);
@@ -350,6 +329,7 @@ export async function models(
         main.inert = false;
       }
     }
+    let use = () => save(undefined, true);
     if (!inUse)
       find(".use").onclick = async () => {
         if (
@@ -362,7 +342,7 @@ export async function models(
           ))
         )
           return;
-        await save(undefined, true);
+        await use();
       };
     const secret = find<HTMLInputElement>('input[type="password"]');
     if (model.location === "local") {
@@ -391,6 +371,12 @@ export async function models(
             return;
           }
           if (!item) throw Error();
+          // Nothing redraws under an open question, or while a failed start stays failed.
+          if (
+            action === "models" &&
+            (document.querySelector("dialog[open]") || (stalled(model) && stalled(item)))
+          )
+            return void poll(1500);
           catalog = next;
           model = item;
           if (action === "models" && model.checking && find(".remove")) {
@@ -408,6 +394,7 @@ export async function models(
             poll(1500);
             return;
           }
+          starting = false;
           resource.after(error);
           error.hidden = false;
         } finally {
@@ -418,6 +405,14 @@ export async function models(
         setTimeout(() => {
           if (resource.isConnected) void refresh("models");
         }, delay);
+      use = () => {
+        starting = true;
+        return refresh("checkModel");
+      };
+      if (starting && !model.checking) {
+        starting = false;
+        if (model.state === "available" && !model.failed) void save(undefined, true);
+      }
       if (model.checking) {
         find(".remove").disabled = true;
         poll();
@@ -426,7 +421,7 @@ export async function models(
         poll();
       } else if (model.state === "download")
         find(".download").onclick = () => refresh("downloadModel");
-      else
+      else {
         find(".remove").onclick = async () => {
           if (
             await confirmChange(
@@ -437,6 +432,8 @@ export async function models(
           )
             await refresh("removeModel");
         };
+        if (stalled(model)) poll(1500);
+      }
     } else {
       const test = find(".test");
       const status = find("[role=status]");

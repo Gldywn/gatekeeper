@@ -71,7 +71,8 @@ Kev-4B runs on the Mac and sends nothing. It is listed as Unavailable until its 
 published, and cannot be selected until its own cutoffs are calibrated. It needs macOS 14 and
 24 GB of memory.
 
-The model leaves memory after five idle minutes. It loads again as soon as an agent that
+Use Kev-4B first checks that the model starts. Listing the models or opening its page loads
+nothing. The model leaves memory after five idle minutes. It loads again as soon as an agent that
 Auto mode covers connects or calls a tool, and when a read arrives. A read waits for the load
 up to 60 seconds, and its review starts when the model is ready. The person can approve or
 reject it during the wait. If the load fails or takes longer, the read stays with the person.

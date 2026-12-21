@@ -867,7 +867,7 @@ impl Host {
         if waiting.is_empty() {
             return;
         }
-        let settled = !self.profiles.registry().uses(KEV.id) || self.kev.settled();
+        let settled = self.kev.settled();
         for (reference, since) in waiting {
             if !settled && since.elapsed() < LOAD_WAIT {
                 continue;
@@ -1053,6 +1053,7 @@ impl Host {
                 }
             });
             let model = model.filter(|_| reply["planned"] == true && reply["verdict"] == "read");
+            let local = self.profiles.registry().uses(KEV.id);
             self.reviews.cards.insert(
                 reference,
                 Card {
@@ -1067,7 +1068,7 @@ impl Host {
                     route: self.access.route_id(profile, revision),
                     owner,
                     model,
-                    waiting: model.map(|_| Instant::now()),
+                    waiting: model.filter(|_| local).map(|_| Instant::now()),
                     activation: model.and_then(|_| {
                         serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
                     }),
@@ -1079,6 +1080,10 @@ impl Host {
                     stop: None,
                 },
             );
+            // Only a local model has to load first.
+            if !local {
+                self.evaluate_card(reference);
+            }
         }
         self.evaluate_waiting();
         // Keep waiting work on its card. Removal or approval cancels a queued

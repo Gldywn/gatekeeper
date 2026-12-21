@@ -1,10 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   type Catalog,
   concernText,
   disclosure,
   fields,
-  getModels,
   library,
   type Model,
   routineFinding,
@@ -158,6 +157,11 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   };
   expect(fields(current, ready)).toContain("In use");
   expect(fields(current, ready)).not.toContain("Use Kev-4B");
+  // A failed start says so next to the file. The choice and its cutoffs stay in view.
+  const down = fields(current, { ...ready, failed: true });
+  expect(down).toContain("In use");
+  expect(down).toContain("Unavailable");
+  expect(down).toContain("Cutoffs");
   const list = library({ ...current, available: [{ ...file, state: "unavailable" }] });
   expect(list).not.toContain("In use");
   expect(list).not.toContain("data-open");
@@ -172,39 +176,9 @@ it("rounds large sizes, shows a check in progress and keeps unqualified download
   expect(ready).toContain("Ready");
   expect(ready).toContain("disabled>Use Kev-4B");
   expect(ready).not.toContain("Cutoffs");
-  const checking = fields(catalog, { ...local, checking: true, state: "unavailable" });
+  const checking = fields(catalog, { ...local, checking: true });
   expect(checking).toContain("disabled>Use Lab Offline");
   expect(checking).toContain("Checking…");
-});
-
-it("refreshes the selected model after verification until the view closes", async () => {
-  const selected = { ...catalog.selected!, model: local.id, hasKey: false };
-  const checking = {
-    ...catalog,
-    available: [{ ...local, state: "unavailable", checking: true }],
-    hasSelection: true,
-    selected: { ...selected, inUse: false },
-  };
-  const ready = { ...catalog, selected, hasSelection: true };
-  const invoke = vi.fn().mockResolvedValueOnce(checking).mockResolvedValueOnce(ready);
-  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
-  vi.useFakeTimers();
-  try {
-    const view = { isConnected: true };
-    const pending = getModels(view);
-    await vi.advanceTimersByTimeAsync(250);
-    expect(await pending).toBe(ready);
-    invoke.mockResolvedValueOnce(checking);
-    const closed = getModels(view);
-    await vi.advanceTimersByTimeAsync(1);
-    view.isConnected = false;
-    await vi.advanceTimersByTimeAsync(250);
-    await closed;
-    expect(invoke).toHaveBeenCalledTimes(3);
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
 });
 
 it("says why a Mac with too little memory cannot open a local model", () => {

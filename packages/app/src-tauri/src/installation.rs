@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -25,6 +25,22 @@ const REPLY: Duration = Duration::from_secs(60);
 const BACKOFF: Duration = Duration::from_secs(30);
 pub(crate) const IDLE: Duration = Duration::from_secs(300);
 
+// Counts one process from before its start until it is reaped.
+struct Live(Arc<AtomicUsize>);
+
+impl Live {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 // One owned process with the model in memory. Dropping it ends the process.
 struct Helper {
     child: Child,
@@ -32,6 +48,7 @@ struct Helper {
     snapshot: Snapshot,
     used: Instant,
     stops: u64,
+    _live: Live,
 }
 
 impl Drop for Helper {
@@ -42,19 +59,25 @@ impl Drop for Helper {
 }
 
 impl Helper {
-    fn start(
-        store: &Store,
-        snapshot: &Snapshot,
-        stop: &Mutex<Option<UnixStream>>,
-        stops: u64,
-    ) -> io::Result<Self> {
+    fn start(install: &Installation, snapshot: &Snapshot, stops: u64) -> io::Result<Self> {
         let id = snapshot.generation.id;
-        let [models, folder] = KEV.folders(store, id);
-        let executable = KEV.bundle(store, id).join("Contents/MacOS/gatekeeper-kev");
+        let [models, folder] = KEV.folders(&install.store, id);
+        let executable = KEV
+            .bundle(&install.store, id)
+            .join("Contents/MacOS/gatekeeper-kev");
         let (channel, side) = UnixStream::pair()?;
         channel.set_read_timeout(Some(READY))?;
         channel.set_write_timeout(Some(REPLY))?;
-        *stop.lock().unwrap() = Some(channel.try_clone()?);
+        let live = {
+            // A stop counts itself, then takes this handle. It either finds the handle here or
+            // its count, so no process starts behind its back.
+            let mut stop = install.stop.lock().unwrap();
+            if install.stops.load(Ordering::Acquire) != stops {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            *stop = Some(channel.try_clone()?);
+            Live::new(&install.live)
+        };
         let child = Child::spawn(&folder, &[executable.as_os_str()], None, &side)
             .map_err(|()| io::Error::from(InvalidData))?;
         drop(side);
@@ -64,6 +87,7 @@ impl Helper {
             snapshot: snapshot.clone(),
             used: Instant::now(),
             stops,
+            _live: live,
         };
         // Nothing crosses the channel before the running code proves to be the pinned code.
         KEV.verify_process(helper.child.pid)?;
@@ -92,7 +116,7 @@ impl Helper {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Status {
     Checking,
     Ready,
@@ -108,9 +132,11 @@ pub(crate) struct Installation {
     helper: Mutex<Option<Helper>>,
     stop: Mutex<Option<UnixStream>>,
     missing: AtomicBool,
-    // Counts the stops. A helper from an earlier count is on its way out.
+    // Counts the stops. Work and processes from an earlier count are on their way out.
     stops: AtomicU64,
-    loading: AtomicUsize,
+    // The loads and the endings in progress.
+    busy: AtomicUsize,
+    live: Arc<AtomicUsize>,
 }
 
 impl Installation {
@@ -123,7 +149,8 @@ impl Installation {
             stop: Mutex::default(),
             missing: AtomicBool::default(),
             stops: AtomicU64::default(),
-            loading: AtomicUsize::default(),
+            busy: AtomicUsize::default(),
+            live: Arc::default(),
         }
     }
 
@@ -131,6 +158,7 @@ impl Installation {
         *self.checked.lock().unwrap() = Some((snapshot, status));
     }
 
+    // What the last check or load found. A failure that can be retried by now is no finding.
     pub fn status(&self, snapshot: &Snapshot) -> Option<Status> {
         self.checked
             .lock()
@@ -138,15 +166,10 @@ impl Installation {
             .as_ref()
             .filter(|(s, _)| s == snapshot)
             .map(|(_, status)| *status)
+            .filter(|status| !matches!(status, Status::Retry(until) if Instant::now() >= *until))
     }
 
-    fn open(&self, snapshot: &Snapshot) -> Result<Helper, Status> {
-        let stops = self.stops.load(Ordering::Acquire);
-        // A stop is no failure, so the next load need not wait.
-        let failed = || {
-            let stopped = self.stops.load(Ordering::Acquire) != stops;
-            Status::Retry(Instant::now() + if stopped { Duration::ZERO } else { BACKOFF })
-        };
+    fn open(&self, snapshot: &Snapshot, stops: u64) -> Result<Helper, Status> {
         let current = || KEV.current(&self.store).as_ref().ok() == Some(snapshot);
         // The same inodes and change times mean the same bytes, so the 9 GB are only
         // digested once per launch. The helper is checked before every start.
@@ -160,48 +183,45 @@ impl Installation {
             return Err(Status::Rejected);
         }
         *self.verified.lock().unwrap() = Some(snapshot.clone());
+        let failed = || Status::Retry(Instant::now() + BACKOFF);
         // The files can come from a backup of a larger Mac.
-        if !enough_memory() || self.stops.load(Ordering::Acquire) != stops {
+        if !enough_memory() {
             return Err(failed());
         }
-        let helper =
-            Helper::start(&self.store, snapshot, &self.stop, stops).map_err(|_| failed())?;
+        let helper = Helper::start(self, snapshot, stops).map_err(|_| failed())?;
         if !current() {
             return Err(Status::Rejected);
         }
         Ok(helper)
     }
 
-    pub fn inspect(self: &Arc<Self>, snapshot: Snapshot) -> Status {
-        match self.status(&snapshot) {
-            None => (),
-            Some(Status::Retry(until)) if Instant::now() >= until => (),
-            Some(status) => return status,
+    // Starts the model for an explicit request. Reading `status` never does.
+    pub fn inspect(self: &Arc<Self>, snapshot: Snapshot) {
+        let stops = self.stops.load(Ordering::Acquire);
+        if self.status(&snapshot).is_some() {
+            return;
         }
         self.set(snapshot.clone(), Status::Checking);
         self.in_background(move |install| {
-            // A read can load the same generation while Settings opens.
+            // A read can load the same generation meanwhile.
             let mut slot = install.helper.lock().unwrap();
             if !matches!(install.status(&snapshot), Some(Status::Checking)) {
                 return;
             }
-            let status = install.load(&mut slot, &snapshot);
+            let status = install.load(&mut slot, &snapshot, stops);
             let mut checked = install.checked.lock().unwrap();
-            if let Some((current, result @ Status::Checking)) = checked.as_mut()
-                && *current == snapshot
-            {
-                *result = status;
+            if checked.as_ref().is_some_and(|(s, _)| *s == snapshot) {
+                *checked = status.map(|status| (snapshot, status));
             }
         });
-        Status::Checking
     }
 
-    fn in_background(self: &Arc<Self>, load: impl FnOnce(&Self) + Send + 'static) {
-        self.loading.fetch_add(1, Ordering::AcqRel);
+    fn in_background(self: &Arc<Self>, work: impl FnOnce(&Self) + Send + 'static) {
+        self.busy.fetch_add(1, Ordering::AcqRel);
         let install = self.clone();
         thread::spawn(move || {
-            load(&install);
-            install.loading.fetch_sub(1, Ordering::AcqRel);
+            work(&install);
+            install.busy.fetch_sub(1, Ordering::AcqRel);
         });
     }
 
@@ -212,30 +232,38 @@ impl Installation {
         }
     }
 
-    fn load(&self, slot: &mut Option<Helper>, snapshot: &Snapshot) -> Status {
+    // `stops` is the count when the work was asked for. A stop since then cancels it, which
+    // says nothing about the files or the model.
+    fn load(&self, slot: &mut Option<Helper>, snapshot: &Snapshot, stops: u64) -> Option<Status> {
         self.discard_stopped(slot);
+        let cancelled = || self.stops.load(Ordering::Acquire) != stops;
+        if cancelled() {
+            return None;
+        }
         if slot.as_ref().is_none_or(|h| h.snapshot != *snapshot) {
             *slot = None;
-            match self.open(snapshot) {
+            match self.open(snapshot, stops) {
                 Ok(helper) => *slot = Some(helper),
+                Err(_) if cancelled() => return None,
                 Err(status) => {
                     if matches!(status, Status::Rejected) {
                         self.missing.store(true, Ordering::Release);
                     }
-                    return status;
+                    return Some(status);
                 }
             }
         }
-        Status::Ready
+        Some(Status::Ready)
     }
 
     // Loads ahead of the next read, or keeps a loaded model for another idle period.
     pub fn warm(self: &Arc<Self>) {
-        // A load or an answer in progress already does both.
+        let stops = self.stops.load(Ordering::Acquire);
+        // A load or an answer in progress already does both. After an ending, the next call
+        // loads again.
         let Ok(mut slot) = self.helper.try_lock() else {
             return;
         };
-        let stops = self.stops.load(Ordering::Acquire);
         if let Some(helper) = slot.as_mut().filter(|h| h.stops == stops) {
             helper.used = Instant::now();
             return;
@@ -245,25 +273,26 @@ impl Installation {
             return;
         };
         self.in_background(move |install| {
-            let status = install.load(&mut install.helper.lock().unwrap(), &snapshot);
-            install.set(snapshot, status);
+            let status = install.load(&mut install.helper.lock().unwrap(), &snapshot, stops);
+            if let Some(status) = status {
+                install.set(snapshot, status);
+            }
         });
     }
 
     fn may_load(&self, snapshot: &Snapshot) -> bool {
         self.intact()
-            && match self.status(snapshot) {
-                Some(Status::Rejected) => false,
-                Some(Status::Retry(until)) => Instant::now() >= until,
-                _ => true,
-            }
+            && !matches!(
+                self.status(snapshot),
+                Some(Status::Rejected | Status::Retry(_))
+            )
     }
 
     // False only while a load is worth waiting for, which this call starts if needed. A
     // failure settles too: the read then gets its unavailable answer and goes to a person.
     pub fn settled(self: &Arc<Self>) -> bool {
         self.warm();
-        self.loading.load(Ordering::Acquire) == 0
+        self.busy.load(Ordering::Acquire) == 0
     }
 
     pub fn intact(&self) -> bool {
@@ -274,6 +303,8 @@ impl Installation {
         self.missing.store(false, Ordering::Release);
     }
 
+    // A read never loads the model. Its host does that first, so a read that outlived the
+    // model, or the choice of it, starts nothing.
     fn answer(&self, id: u64, line: &[u8]) -> Option<Value> {
         let mut slot = self.helper.lock().unwrap();
         self.discard_stopped(&mut slot);
@@ -287,18 +318,15 @@ impl Installation {
             *slot = None;
             return None;
         };
-        if slot.is_none() {
-            if !self.may_load(&snapshot) {
-                return None;
-            }
-            let status = self.load(&mut slot, &snapshot);
-            self.set(snapshot.clone(), status);
-        }
-        match slot.as_mut()?.exchange(line) {
+        let helper = slot.as_mut()?;
+        match helper.exchange(line) {
             Ok(mut reply) if reply["id"] == id => Some(reply["value"].take()),
             _ => {
+                let stopped = helper.stops != self.stops.load(Ordering::Acquire);
                 *slot = None;
-                self.set(snapshot, Status::Retry(Instant::now() + BACKOFF));
+                if !stopped {
+                    self.set(snapshot, Status::Retry(Instant::now() + BACKOFF));
+                }
                 None
             }
         }
@@ -330,23 +358,26 @@ impl Installation {
     }
 
     // Closing the channel ends even a load or an answer in progress, without waiting.
-    pub fn stop(self: &Arc<Self>) -> JoinHandle<()> {
+    pub fn stop(self: &Arc<Self>) {
         self.stops.fetch_add(1, Ordering::AcqRel);
         if let Some(channel) = self.stop.lock().unwrap().take() {
             let _ = channel.shutdown(Shutdown::Both);
         }
-        let install = self.clone();
-        thread::spawn(move || install.discard_stopped(&mut install.helper.lock().unwrap()))
+        self.in_background(|install| install.discard_stopped(&mut install.helper.lock().unwrap()));
     }
 
-    // The process gets two seconds to leave before it is killed. The extra second
-    // covers its reaping. A digest in progress holds no process.
-    pub fn stop_now(self: &Arc<Self>) {
-        let done = self.stop();
+    // Whether no process is left. One gets two seconds to leave before it is killed, and the
+    // extra second covers its reaping. A digest in progress has none and will start none.
+    pub fn stop_now(self: &Arc<Self>) -> bool {
+        self.stop();
         let until = Instant::now() + Duration::from_secs(3);
-        while !done.is_finished() && Instant::now() < until {
+        while self.live.load(Ordering::Acquire) > 0 {
+            if Instant::now() >= until {
+                return false;
+            }
             thread::sleep(Duration::from_millis(10));
         }
+        true
     }
 
     pub fn expire(self: &Arc<Self>, idle: Duration) {

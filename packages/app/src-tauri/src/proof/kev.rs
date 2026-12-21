@@ -27,11 +27,18 @@ pub(super) fn exercise(window: &WebviewWindow, step: &str) -> Result<String, ()>
             println!("verified no transfer before Download");
         }
         "scored" => {
+            let until = Instant::now() + Duration::from_secs(600);
+            // After a restart nothing has loaded the model yet.
+            while !state.lock().map_err(|_| ())?.wake_kev() {
+                if Instant::now() >= until {
+                    return Err(());
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
             let root = &window.state::<Run>().root;
             let answer = root.join("prove-kev.json");
             let _ = fs::remove_file(&answer);
             fs::write(root.join("prove-kev"), []).map_err(|_| ())?;
-            let until = Instant::now() + Duration::from_secs(600);
             while !answer.exists() {
                 if Instant::now() >= until {
                     return Err(());

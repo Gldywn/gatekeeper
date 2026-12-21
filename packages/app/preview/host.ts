@@ -41,6 +41,10 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   databaseReadOnly: rejected ? undefined : scenario.lock === "database",
   retry: scenario.health === "lost" ? 3 : undefined,
 }));
+const models = catalog();
+const kev = models.available.find((m) => m.location === "local")!;
+// The host allows another start after a while.
+if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
 let drafts = feedbackDrafts();
 let openFailed = false;
 const decided = new Map<string, Entry[]>(
@@ -207,7 +211,15 @@ function shell(body: Body): unknown {
         reference: `ref-${String(body.client)}`,
       };
     case "models":
-      return catalog();
+      return structuredClone(models);
+    case "checkModel":
+      kev.checking = true;
+      setTimeout(() => (kev.checking = false), 3000);
+      return structuredClone(models);
+    case "saveModel":
+      if (!body.activate) throw Error("no fixture for an inactive model");
+      models.selected = { ...models.selected!, model: String(body.model), revision: "next" };
+      return structuredClone(models);
     case "permissions": {
       const input = body.input as { kind: string };
       if (input.kind === "get")
