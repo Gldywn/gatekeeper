@@ -200,6 +200,7 @@ fn a_read_waiting_for_a_load_does_not_start_another_after_a_stop() {
     let waiting = kev.clone();
     let read = thread::spawn(move || ask(&waiting, 1, "SELECT 1"));
     kev.stop();
+    wait_for("the read started another load", || read.is_finished());
     assert!(read.join().unwrap().is_null());
     idle(&kev);
     assert_eq!(noted(&root, "starts").len(), 1);
