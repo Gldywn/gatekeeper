@@ -7,7 +7,8 @@
   --accent: var(--honey);
 }
 [data-chosen="destructive"],
-[data-choose="destructive"] {
+[data-choose="destructive"],
+.mac .cell .write.severe {
   --accent: #ff918a;
 }
 .mac .bar {
@@ -17,9 +18,6 @@
 }
 .mac .execution {
   align-items: center;
-}
-.cell .write.severe {
-  color: #ff918a;
 }
 .proposal-modal .destination {
   width: fit-content;
@@ -84,7 +82,7 @@
   text-align: left;
   background: #111217;
   border-radius: 10px;
-  border: 1px solid #ffffff12;
+  border: 1px solid var(--hair);
   font: 12.5px / 1.65 var(--font-mono);
   color: #e2e2e7;
   padding: 12px 14px;
@@ -270,7 +268,7 @@
   line-height: 15px;
 }
 .run-sql {
-  background: #121318;
+  background: var(--sunken);
   box-shadow: inset 0 0 0 1px #ffffff18;
   border-radius: 10px;
 }
@@ -278,7 +276,7 @@
   margin: 0;
   background: none;
   border: 0;
-  border-top: 1px solid #ffffff14;
+  border-top: 1px solid var(--edge);
   border-radius: 0 0 10px 10px;
 }
 .run-mode {
@@ -346,7 +344,7 @@
   font-size: 12px;
 }
 .mac .cell .write.severe {
-  color: #ff918a;
+  color: var(--accent);
 }
 .mac aside:is(:hover, :focus-within) {
   width: 305px;
@@ -482,7 +480,7 @@
   stroke-width: 2.2;
 }
 .mode-sheet button[aria-pressed="true"] {
-  background: #ffffff0e;
+  background: var(--hi);
 }
 .mode-sheet button:enabled:is(:hover, :focus-visible) {
   outline: none;
@@ -594,7 +592,7 @@
   border-radius: 20px;
   box-shadow:
     inset 0 1px 3px #0004,
-    0 0 0 1px #ffffff1a;
+    0 0 0 1px var(--line);
   background: #505159;
 }
 .rocker .auto-value {
@@ -1099,6 +1097,9 @@
   font: 470 12px / 17px var(--font-ui);
   letter-spacing: -0.005em;
   text-align: left;
+}
+.rocker .slider,
+.mac #details {
   --line: #ffffff1a;
 }
 .mac #details[hidden] {
@@ -1192,7 +1193,7 @@
   flex: none;
 }
 .mac .link-command:hover {
-  background: #ffffff12;
+  background: var(--hair);
 }
 .mac .link-command:active {
   filter: brightness(0.85);
