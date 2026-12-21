@@ -65,10 +65,13 @@ action once within one second. A scripted click cannot remove connection
 protection, approve SQL or arm a mode.
 The debug proof bundle alone accepts synthetic clicks. These checks cannot prove
 intent if a compromised view misrepresents a control. The view supplies no SQL
-or access class for execution. PostgreSQL enforces the single statement
-limit. The service classifies the original SQL at submission, at claim and
-again at reservation. It refuses several statements
-at submission. A change needs the person's approval in an armed mode that
+or access class for execution. The service classifies the original SQL at
+submission, at claim and again at reservation. When the grammar is available,
+the service refuses several statements at submission. Without it, they can
+appear together on an unknown statement card. Even after confirmation,
+PostgreSQL's extended protocol rejects them before any statement runs.
+
+A change needs the person's approval in an armed mode that
 covers it. A statement the classifier cannot read needs the person's
 second action with a single-use token for that review. It runs with the armed
 access. In Read, on a protected connection too, it runs read-only. No change

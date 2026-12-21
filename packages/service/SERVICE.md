@@ -65,9 +65,13 @@ There is no MCP operation to read a draft or check what happened to it.
 
 `submit_query` takes the exact saved name in `target` (up to 200 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
-The service classifies the statement with PostgreSQL's grammar. Several
-statements, or one whose boundaries depend on a server setting, get the
-same refusal as an empty one and never become a request.
+When PostgreSQL's grammar is available, the service checks statement
+boundaries at submission. Several statements, or one whose boundaries depend
+on a server setting, get the same refusal as an empty statement.
+Without the grammar, several statements can reach review as one unknown
+request. Even after confirmation, PostgreSQL's extended protocol rejects
+the request before any statement runs.
+
 Each new request returns a pending ticket. Missing, ambiguous and declined
 destinations get the same rejection on follow-up. No tool lists profiles or
 uses the currently displayed database.
