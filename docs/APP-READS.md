@@ -1,4 +1,4 @@
-# PostgreSQL reads in the Mac app
+# PostgreSQL reads
 
 PostgreSQL refuses ordinary writes to persistent local tables inside the app's
 read transaction. Manual approval and Auto mode use this same restriction. For example, a
