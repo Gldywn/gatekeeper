@@ -15,7 +15,6 @@ const destinations = new Map<string, string>([
   [`${repo}#getting-started`, "getting-started"],
   [`${repo}/blob/main/LICENSE`, "license"],
   [`${repo}/blob/main/SECURITY.md`, "security"],
-  ["https://www.beekeeperstudio.io/", "beekeeper"],
   ["https://docs.typesafe.ai/models", "typesafe"],
   ["https://github.com/jaredpalmer/kev", "kev"],
 ]);
