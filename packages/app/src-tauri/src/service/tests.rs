@@ -1054,6 +1054,48 @@ fn service_lifecycle() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn connect_retries_a_failed_setup_once_it_has_settled() {
+    use crate::opening::tests::{fixture, wait};
+    let (root, conn) = fixture();
+    let mut host = start(&root);
+    let session = Uuid::new_v4();
+    host.editor_steps(Some(session), None).unwrap();
+    let draft = json!({"action":"save","fields":conn.fields,"password":conn.password,
+        "readOnly":true,"confirmed":false});
+    let rows = json!([{"line":"false","keep":false}]);
+    let saved = host
+        .local_edit(session, &draft, &rows, None)
+        .unwrap()
+        .finish(|_| panic!());
+    let profile = &saved["profiles"][0];
+    let connect = json!({"action":"connect","profileId":profile["profileId"],
+        "destinationRevision":profile["destinationRevision"]});
+    let snapshot = |h: &mut Host| {
+        h.handle(&json!({"action":"accesses"}))
+            .unwrap()
+            .finish(|_| panic!())
+    };
+    let mut previous = Value::Null;
+    for _ in 0..2 {
+        host.handle(&connect).unwrap();
+        assert!(host.handle(&connect).is_err());
+        wait(|| {
+            host.refresh().unwrap();
+            snapshot(&mut host)["routes"][0]["phase"]["state"] == "command"
+        });
+        let state = snapshot(&mut host);
+        assert_eq!(state["modes"][0]["mode"], "read");
+        let attempt = &state["routes"][0]["attempt"];
+        assert!(attempt.is_string());
+        assert_ne!(*attempt, previous);
+        previous = attempt.clone();
+    }
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

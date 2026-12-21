@@ -395,8 +395,11 @@ impl Host {
     }
 
     pub(super) fn connect_route(&mut self, key: (Uuid, Uuid)) -> Result<(), ()> {
-        if self.access.routes.contains_key(&key) || self.access.closing().any(|id| id == key.0) {
+        if self.access.closing().any(|id| id == key.0) {
             return Err(());
+        }
+        if let Some(route) = self.access.routes.get(&key) {
+            return self.route_action("retry", route.attempt.id).map(|_| ());
         }
         self.launch_route(key, Admission::Manual, vec![], BTreeMap::new())
     }
