@@ -71,8 +71,7 @@ const notes = [
     .notes li[data-in]::before { animation: mark var(--dur-short) var(--ease-out) var(--delay) backwards; }
     .notes li[data-in]::after { animation: connect var(--dur-long) var(--ease) var(--delay) backwards; }
     .notes li[data-in] > * {
-      --rise: var(--step);
-      animation: arrive var(--dur-long) var(--ease-out) calc(var(--delay) + var(--beat)) backwards;
+      animation: arrive var(--arrival) var(--ease-out) calc(var(--delay) + var(--beat)) backwards;
     }
     @keyframes connect { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
   }

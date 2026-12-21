@@ -20,12 +20,12 @@
   --g-sans: "Geist Variable", var(--font-ui);
   --g-mono: "Geist Mono Variable", var(--font-mono);
   --beat: 60ms;
-  --rise: 10px;
-  --step: 4px;
+  --rise: 16px;
+  --arrival: 600ms;
 }
 @media (width < 680px) {
   :root {
-    --rise: 7px;
+    --rise: 12px;
   }
 }
 .pv {
@@ -182,19 +182,14 @@ h1 em,
 
 @keyframes arrive {
   from {
-    opacity: 0.7;
+    opacity: 0;
     transform: translateY(var(--rise));
   }
 }
 @keyframes mark {
   from {
-    opacity: 0.25;
-    scale: 0.65;
-  }
-}
-@keyframes gold {
-  from {
-    opacity: 0.8;
+    opacity: 0;
+    scale: 0.4;
   }
 }
 @keyframes lift {
@@ -204,9 +199,22 @@ h1 em,
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
+  [data-wait],
+  [data-wait] *,
+  [data-wait]::before,
+  [data-wait]::after {
+    animation-play-state: paused !important;
+  }
+  [data-intro] .float {
+    --gk-arrive: fc-in;
+  }
+  /* A late observer must not hold the entrance at its invisible first frame. */
+  [data-intro] .float:not([data-playing]) {
+    --gk-play: paused, paused, running;
+  }
   /* Either block can be the largest paint. Keep both opaque from the first frame. */
   [data-intro] :is(h1, .hero-in .lead) {
-    animation: lift var(--dur-long) var(--ease-out) backwards;
+    animation: lift var(--arrival) var(--ease-out) backwards;
   }
   [data-intro] .hero-in .lead {
     animation-delay: calc(3 * var(--beat));
@@ -221,7 +229,7 @@ h1 em,
   [data-in]:where(:not(.row, .notes li, #windows)),
   [data-intro] :is(.new, .sub),
   [data-in] .windows-copy {
-    animation: arrive var(--dur-long) var(--ease-out) var(--delay) backwards;
+    animation: arrive var(--arrival) var(--ease-out) var(--delay) backwards;
   }
   .agents li[data-in] {
     animation-delay: calc(var(--delay) + var(--beat));
@@ -231,10 +239,6 @@ h1 em,
   }
   .trail li[data-in] {
     animation-delay: calc(var(--delay) + 2 * var(--beat));
-  }
-  [data-intro] h1 em,
-  [data-in]:is(.headline, .part-title) em {
-    animation: gold var(--dur-long) var(--ease) calc(var(--delay, 0ms) + var(--beat)) backwards;
   }
   [data-in] .panes i {
     animation: mark var(--dur-short) var(--ease-out) calc(var(--order) * var(--beat)) backwards;

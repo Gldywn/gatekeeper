@@ -154,7 +154,7 @@ const bolt =
   .stage { --cw: 264px; --station: 34%; --ya: 96px; --yb: 178px; position: relative; height: 562px; isolation: isolate; }
   /* The two checks are bands the rows travel across. Each lights up while it works. */
   .gate { position: absolute; top: 0; bottom: 0; width: 256px; margin-left: -128px; padding: 16px 14px; display: grid; gap: 3px; align-content: start; justify-items: center; text-align: center; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 13%, transparent), transparent), var(--g-card); box-shadow: inset 0 0 0 1px var(--g-line), inset 0 1px 0 color-mix(in oklch, var(--auto) 52%, transparent); }
-  .gate::after { content: ""; position: absolute; inset: 0; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 26%, transparent), color-mix(in oklch, var(--auto) 6%, transparent)); opacity: 0; animation-play-state: var(--gk-play, running); }
+  .gate::after { content: ""; position: absolute; inset: 0; border-radius: 14px; background: linear-gradient(180deg, color-mix(in oklch, var(--auto) 26%, transparent), color-mix(in oklch, var(--auto) 6%, transparent)); opacity: 0; }
   /* The lanes stop at the model card and carry on after it, so its contents sit on a clear field. */
   .stage::before, .stage::after { --gap: 128px; content: ""; position: absolute; z-index: -1; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, var(--g-line) calc(66% - var(--gap)), transparent 0 calc(66% + var(--gap)), var(--g-line) 0); }
   .stage::before { top: calc(var(--ya) + 26px); }
@@ -197,7 +197,7 @@ const bolt =
   .tag { position: absolute; top: 54px; display: grid; font-size: 14px; font-weight: 500; letter-spacing: -0.01em; color: var(--text); white-space: nowrap; }
   .who, .tag.to { display: inline-flex; align-items: center; gap: 9px; }
   /* Each agent gets four seconds on the same path. */
-  .who { grid-area: 1 / 1; opacity: 0; animation: who 24s linear infinite; animation-delay: calc(var(--n) * 4s - 2s); animation-play-state: var(--gk-play, running); }
+  .who { grid-area: 1 / 1; opacity: 0; animation: who 24s linear infinite; animation-delay: calc(var(--n) * 4s - 2s); }
   @keyframes who {
     0% { opacity: 0; translate: 0 4px; }
     1.5%, 15% { opacity: 1; translate: 0 0; }
@@ -209,7 +209,7 @@ const bolt =
   .mark :global(svg [fill="#fff"]), .mark :global(svg [fill="#027aff"]) { fill: var(--g-ground); }
   .db { color: var(--amber); }
   .tag.to { right: 0; }
-  .held { position: absolute; top: calc(var(--yb) + 79px); left: 34%; translate: -50% 0; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--amber); animation: held 12s linear infinite; animation-play-state: var(--gk-play, running); }
+  .held { position: absolute; top: calc(var(--yb) + 79px); left: 34%; translate: -50% 0; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--amber); animation: held 12s linear infinite; }
   @keyframes held {
     0%, 31% { opacity: 0; }
     33%, 95% { opacity: 1; }
@@ -225,9 +225,9 @@ const bolt =
   :is(.scores, .checks) ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 17px; }
   :is(.scores, .checks) li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: baseline; }
   .q { font-size: 13.5px; color: var(--text); }
-  .num { font: 500 12.5px / 1 var(--g-mono); color: var(--auto); animation: num 12s linear infinite; animation-delay: calc(var(--i) * 0.15s); animation-play-state: var(--gk-play, running); }
+  .num { font: 500 12.5px / 1 var(--g-mono); color: var(--auto); animation: num 12s linear infinite; animation-delay: calc(var(--i) * 0.15s); }
   .track { grid-column: 1 / -1; position: relative; height: 5px; border-radius: 3px; background: color-mix(in oklch, var(--text) 9%, transparent); }
-  .track i { position: absolute; inset: 0 auto 0 0; width: 0; min-width: 3px; border-radius: 3px; background: var(--auto); animation: fill 12s var(--ease-out) infinite; animation-delay: calc(var(--i) * 0.15s); animation-play-state: var(--gk-play, running); }
+  .track i { position: absolute; inset: 0 auto 0 0; width: 0; min-width: 3px; border-radius: 3px; background: var(--auto); animation: fill 12s var(--ease-out) infinite; animation-delay: calc(var(--i) * 0.15s); }
   /* The cutoff: the score must stay to its left. */
   .track b { position: absolute; top: -4px; bottom: -4px; width: 1.5px; background: var(--text); }
   .track em { position: absolute; top: 9px; left: 5px; font: 400 10.5px / 1 var(--g-mono); font-style: normal; color: var(--faint); }
@@ -236,16 +236,16 @@ const bolt =
     52%, 95% { width: var(--v); }
     100% { width: 0; }
   }
-  .ok { display: inline-flex; color: var(--ok); opacity: 0; animation: ok 12s linear infinite; animation-delay: calc(var(--i) * 0.15s); animation-play-state: var(--gk-play, running); }
+  .ok { display: inline-flex; color: var(--ok); opacity: 0; animation: ok 12s linear infinite; animation-delay: calc(var(--i) * 0.15s); }
   .ok :global(svg), .no :global(svg) { width: 14px; height: 14px; }
   .ok, .no { grid-area: 1 / 2; }
-  .no { display: inline-flex; color: var(--danger); opacity: 0; animation: no 12s linear infinite; animation-play-state: var(--gk-play, running); }
+  .no { display: inline-flex; color: var(--danger); opacity: 0; animation: no 12s linear infinite; }
   /* Checks pass in green and fail in red: cyan belongs to the evaluator. */
   .checks .track i { animation-name: pass; background: var(--ok); }
   /* Once the read that runs leaves the band, it shows the held read: its emails fail the last check. */
   .checks li:last-child .ok { animation-name: ok-last; animation-delay: 0s; }
   .checks li:last-child .track i { animation-name: pass, warn; animation-delay: calc(var(--i) * 0.15s), 0s; }
-  .checks li:last-child .q { animation: warn-text 12s linear infinite; animation-play-state: var(--gk-play, running); }
+  .checks li:last-child .q { animation: warn-text 12s linear infinite; }
   @keyframes ok-last {
     0%, 23.5% { opacity: 0; }
     27.5%, 28.5% { opacity: 1; }

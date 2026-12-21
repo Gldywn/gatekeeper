@@ -104,26 +104,27 @@ const asked = ["you", "really", "do", "that", "?"];
 
   @media screen and (prefers-reduced-motion: no-preference) {
     .row[data-in] { --delay: calc(var(--order, 0) * 2 * var(--beat)); }
-    .row[data-in] .way { animation: arrive var(--dur-long) var(--ease-out) var(--delay) backwards; }
+    .row[data-in] .way { animation: arrive var(--arrival) var(--ease-out) var(--delay) backwards; }
     .row[data-in] .cell {
       --at: calc(var(--delay) + (1 + var(--column)) * var(--beat));
     }
     .row[data-in]:not(.ask) .cell i { animation: mark var(--dur-short) var(--ease-out) var(--at) backwards; }
     @media (max-width: 860px) {
-      .row[data-in]:not(.ask) .lbl { --rise: var(--step); animation: arrive var(--dur-long) var(--ease-out) var(--at) backwards; }
+      .row[data-in]:not(.ask) .lbl { animation: arrive var(--arrival) var(--ease-out) var(--at) backwards; }
     }
     .row.ask[data-in] .cell {
-      animation: arrive var(--dur-long) var(--ease-out) calc((1 + 2 * var(--column)) * var(--beat)) backwards;
+      animation: arrive 260ms var(--ease-out) calc(200ms + var(--column) * 150ms) backwards;
     }
     .row.ask[data-in] .cell:last-child {
       animation-name: question;
-      animation-delay: calc(12 * var(--beat));
+      animation-duration: var(--dur-long);
+      animation-delay: 1250ms;
     }
     @keyframes question {
-      from { opacity: .45; transform: translateY(var(--rise)) rotate(-30deg); }
+      from { opacity: 0; transform: translateY(var(--rise)) rotate(-30deg); }
     }
     .row.gk[data-in] {
-      --delay: calc(var(--order, 0) * 3 * var(--beat));
+      --delay: calc(var(--order, 0) * 5 * var(--beat));
       position: relative;
       isolation: isolate;
       overflow: clip;
@@ -133,14 +134,19 @@ const asked = ["you", "really", "do", "that", "?"];
       position: absolute;
       inset: 0;
       z-index: -1;
-      background: linear-gradient(90deg, transparent, #ffce742b, transparent);
-      animation: approve-row calc(2 * var(--dur-long)) var(--ease-in-out) var(--delay) both;
+      background: linear-gradient(var(--direction, 90deg), transparent, #ffce742b, transparent);
+      animation: approve-row calc(14 * var(--beat)) linear var(--delay) both;
     }
     @keyframes approve-row {
-      from { transform: translateX(-100%); }
-      to { transform: translateX(100%); }
+      from { translate: var(--start, -100% 0); }
+      to { translate: var(--end, 100% 0); }
     }
-    .row.gk[data-in] .cell i { animation-delay: calc(var(--at) + 4 * var(--beat)); }
+    /* The light travels two row widths in 14 beats. The label occupies the first two columns. */
+    .row.gk[data-in] .cell { --at: calc(var(--delay) + (5.5 + var(--column)) * var(--beat)); }
+    @media (max-width: 860px) {
+      .row.gk[data-in] { --direction: 180deg; --start: 0 -100%; --end: 0 100%; }
+      .row.gk[data-in] .cell { --at: calc(var(--delay) + (6.5 + .75 * var(--column)) * var(--beat)); }
+    }
   }
 
   @media (min-width: 861px) and (hover: hover) {
