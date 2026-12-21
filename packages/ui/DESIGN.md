@@ -18,6 +18,8 @@ and feature hints below.
   during periodic checks. Use amber for one or two failures, red for three.
   Count down retries on the badge. Show dots while connecting and an
   unplugged plug after Disconnect. Recovery goes straight to Connected.
+- Start new connections with Read-only connection off. Keep older profiles
+  protected when the setting is missing.
 - Show the current execution mode in a menu beside the connection and all
   three options in Settings. A locked Read opens the reason. Confirm raises
   and require the database name for Destructive. Lower immediately.

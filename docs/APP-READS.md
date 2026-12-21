@@ -10,7 +10,9 @@ This protection works without a separate role.
 Every connection starts in Read. Read-only connection blocks higher modes.
 It starts off on a new profile and defaults to on for a profile missing the
 setting. Enabling or disabling protection resets the mode. The PostgreSQL
-adapter also blocks a raise on a server in recovery.
+adapter also blocks a raise on a server in recovery. A missing or lost check
+prevents a raise. After a successful check, the first three failures are
+warnings. A fourth in a row marks the connection lost.
 
 Write allows individually approved INSERT and UPDATE statements. Destructive
 also allows other changes, including DELETE and CREATE. Raising the mode

@@ -32,7 +32,9 @@ Server name when set and Host otherwise. Host and Port determine the route.
 Disabling TLS exposes traffic to interception. Use a least-privileged login.
 Read-only connection prevents arming Write or Destructive. It starts off for a new
 connection. An older profile without a stored value stays protected. The PostgreSQL
-adapter also checks for recovery on the server. An unavailable check prevents a raise.
+adapter also checks for recovery on the server. A missing or lost check prevents
+a raise. The first three failed checks after a success are warnings. The fourth
+marks the connection lost and resets the mode to Read.
 
 Only use commands you trust. When a granted request needs a closed
 connection, the app can run the saved list even with its window hidden.
@@ -59,7 +61,8 @@ may be reachable by other local users. Check the expected server with TLS.
 The local view is trusted to display the original SQL and label its controls honestly.
 An isolated WebKit script reports trusted clicks on enabled controls in the main
 document. Native code checks the visible, focused window and consumes the matching
-action once within one second. A scripted click cannot approve SQL or arm a mode.
+action once within one second. A scripted click cannot remove connection
+protection, approve SQL or arm a mode.
 The debug proof bundle alone accepts synthetic clicks. These checks cannot prove
 intent if a compromised view misrepresents a control. The view supplies no SQL
 or access class for execution. PostgreSQL enforces the single statement
@@ -68,8 +71,8 @@ again at reservation. It refuses several statements
 at submission. A change needs the person's approval in an armed mode that
 covers it. A statement the classifier cannot read needs the person's
 second action with a single-use token for that review. It runs with the armed
-access, including on an unprotected connection in Read. No change or unknown
-statement goes to a model. Only a read can be approved automatically. The reservation
+access. In Read, on a protected connection too, it runs read-only. No change
+or unknown statement goes to a model. Only a read can be approved automatically. The reservation
 binds the statement, lease, owner, approval source, attempt, registration,
 grant generation, profile and revision, with the verdict, the bound access
 and, for a change or an unparsed statement, the mode generation.
