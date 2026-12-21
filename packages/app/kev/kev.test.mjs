@@ -87,6 +87,48 @@ describe("helper manifest", () => {
   });
 });
 
+describe("published helper", () => {
+  const base = "https://github.com/Gldywn/gatekeeper/releases/download/";
+  const hex = (value, length) => new RegExp(`^[0-9a-f]{${length}}$`).test(value);
+  // The app takes whatever this file names, so the file itself may only name a release of ours.
+  const publishable = (release) =>
+    release === null ||
+    (Object.keys(release).sort().join() === "bytes,cdhash,sha256,size,url" &&
+      new URL(release.url).href === release.url &&
+      release.url.startsWith(base) &&
+      /^[\w.-]+\/GatekeeperKev\.zip$/.test(release.url.slice(base.length)) &&
+      hex(release.sha256, 64) &&
+      hex(release.cdhash, 40) &&
+      [release.size, release.bytes].every((n) => Number.isSafeInteger(n) && n > 0));
+
+  it("is absent, or fully pinned to a release of this project", () => {
+    expect(publishable(JSON.parse(readFileSync(join(KEV, "release.json"), "utf8")))).toBe(true);
+  });
+
+  it("is refused from anywhere else or with a partial pin", () => {
+    const good = {
+      url: `${base}v2.0.0/GatekeeperKev.zip`,
+      size: 1,
+      sha256: "a".repeat(64),
+      cdhash: "b".repeat(40),
+      bytes: 2,
+    };
+    expect(publishable(good)).toBe(true);
+    for (const url of [
+      "https://example.com/GatekeeperKev.zip",
+      "http://github.com/Gldywn/gatekeeper/releases/download/v2.0.0/GatekeeperKev.zip",
+      "https://github.com/other/gatekeeper/releases/download/v2.0.0/GatekeeperKev.zip",
+      `${base}v2.0.0/../../../../../other/GatekeeperKev.zip`,
+      `${base}v2.0.0/Other.zip`,
+    ])
+      expect(publishable({ ...good, url })).toBe(false);
+    for (const pin of [{ sha256: "" }, { cdhash: "a".repeat(64) }, { size: 0 }, { bytes: "2" }])
+      expect(publishable({ ...good, ...pin })).toBe(false);
+    const { cdhash: _, ...partial } = good;
+    expect(publishable(partial)).toBe(false);
+  });
+});
+
 describe("wheel derivation", () => {
   it("evaluates the lock's markers for CPython 3.13 on Apple Silicon", () => {
     expect(marker("platform_machine == 'arm64' and sys_platform == 'darwin'")).toBe(true);
