@@ -153,10 +153,13 @@ export function usageCard(enabled: boolean, failed: boolean) {
 const setUsage = (enabled: boolean) =>
   window.__TAURI__.core.invoke("shell", { action: "setUsage", enabled });
 
-export function usageSettings(main: HTMLElement, change: (op: Promise<unknown>) => void) {
+export function usageSettings(
+  main: HTMLElement,
+  change: (toggle: HTMLInputElement, op: Promise<unknown>) => void,
+) {
   const toggle = main.querySelector<HTMLInputElement>(".usage .switch")!;
   toggle.setAttribute("aria-describedby", "usage-summary");
-  toggle.onchange = () => change(setUsage(toggle.checked));
+  toggle.onchange = () => change(toggle, setUsage(toggle.checked));
   main.querySelector<HTMLButtonElement>(".more-data")!.onclick = details;
 }
 

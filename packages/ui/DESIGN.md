@@ -561,6 +561,13 @@ the exports get no direction mark. Without a cut the display can trust, each run
 beyond ASCII is its own isolate instead: nothing moves across an ASCII character, though a value
 of several right-to-left words then reads word by word.
 
+## Query settings
+
+Place Auto-stop long queries under Execution mode for each connection. Count
+down beside Running. Show database errors in Message in the request detail.
+Keep Alert sound in Settings, under Service. Show the permission hint only
+when sound is on and macOS has muted it or denied notifications.
+
 ## Empty states
 
 The app asks about usage statistics once, after the person closes a successful read

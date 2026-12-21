@@ -30,6 +30,18 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });
 
+it("defaults alert sound on and explains a system mute only when sound is wanted", () => {
+  const hint = "Allow notifications and sounds for Gatekeeper in System Settings > Notifications.";
+  const normal = serviceSheet("running", "1");
+  expect(normal).toContain('aria-label="Alert sound" checked');
+  expect(normal).not.toContain(hint);
+  const muted = (enabled: boolean) =>
+    serviceSheet("running", "1", false, false, { sound: { enabled, blocked: true } });
+  expect(muted(true)).toContain(hint);
+  expect(muted(false)).not.toContain(hint);
+  expect(muted(false)).not.toContain('aria-label="Alert sound" checked');
+});
+
 const agent: Agent = {
   id: "a",
   name: "Codex CLI 2",

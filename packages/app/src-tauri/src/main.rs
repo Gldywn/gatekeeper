@@ -114,6 +114,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "settings"
                 | "save"
                 | "setUsage"
+                | "setAlertSound"
                 | "usageCommand"
                 | "serviceAction"
                 | "quit"
@@ -137,6 +138,18 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
     ) {
         return editor::layout(&window, body);
+    }
+    if let Some(enabled) = body["enabled"].as_bool()
+        && body == &serde_json::json!({"action":"setAlertSound","enabled":enabled})
+    {
+        #[cfg(not(feature = "proof"))]
+        unsafe {
+            unsafe extern "C" {
+                fn set_alert_sound(enabled: bool);
+            }
+            set_alert_sound(enabled);
+        }
+        return Ok(enabled.into());
     }
     if body == &serde_json::json!({"action":"usageCommand"}) {
         #[cfg(not(feature = "proof"))]
@@ -244,7 +257,19 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         }
         (host.handle(body)?, host.probes.clone())
     };
-    Ok(response.finish(|connection| probes.test(connection)))
+    let result = response.finish(|connection| probes.test(connection));
+    #[cfg(not(feature = "proof"))]
+    if body == &serde_json::json!({"action":"service"}) {
+        unsafe extern "C" {
+            fn alert_sound(blocked: *mut bool) -> bool;
+        }
+        let mut blocked = false;
+        let enabled = unsafe { alert_sound(&mut blocked) };
+        let mut status = result;
+        status["sound"] = serde_json::json!({"enabled":enabled,"blocked":blocked});
+        return Ok(status);
+    }
+    Ok(result)
 }
 
 #[test]

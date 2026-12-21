@@ -49,6 +49,7 @@ export const scenario = {
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
   usage: params.get("usage"),
+  sound: params.get("sound"),
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
 };

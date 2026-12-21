@@ -106,6 +106,18 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
     }
 }
 
+#[cfg(all(test, not(feature = "proof")))]
+#[test]
+fn review_notifications_use_the_system_sound_only_when_enabled() {
+    unsafe extern "C" {
+        fn review_sound(enabled: bool) -> *const std::ffi::c_void;
+    }
+    unsafe {
+        assert!(review_sound(false).is_null());
+        assert!(!review_sound(true).is_null());
+    }
+}
+
 #[test]
 fn silent_when_denied_focused_or_no_longer_waiting() {
     unsafe extern "C" {

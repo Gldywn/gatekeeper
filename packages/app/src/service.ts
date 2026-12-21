@@ -1,7 +1,8 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
-import { type Color, heading, refreshIcon } from "./appearance";
+import { switchInput } from "../../ui/src/render/controls";
+import { type Color, failure, heading, refreshIcon } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange, type Message } from "./profile";
 import { usageCard, usageSettings } from "./usage";
@@ -10,6 +11,7 @@ type Service = {
   state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable";
   downloading?: boolean;
   usage?: boolean;
+  sound?: { enabled: boolean; blocked: boolean };
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
@@ -40,8 +42,11 @@ export function serviceSheet(
   version: string,
   failed = false,
   downloading = false,
-  usage = false,
-  usageFailed = false,
+  {
+    usage = false,
+    sound = { enabled: true, blocked: false },
+  }: Pick<Service, "usage" | "sound"> = {},
+  errors: { statistics?: boolean; alertSound?: boolean } = {},
 ) {
   const permission = state === "permission";
   const active = canManageAgents(state);
@@ -64,7 +69,14 @@ export function serviceSheet(
   <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
   ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}
-  ${usageCard(usage, usageFailed)}</div>
+  ${usageCard(usage, !!errors.statistics)}
+  <section class="bunch alerts" aria-labelledby="sound-title">
+    <div class="lined"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 4 1 5 2 7a1 1 0 0 1-1 1.5H5A1 1 0 0 1 4 16c1-2 2-3 2-7ZM10 21a4 4 0 0 0 4 0"/></svg>
+      <div><b id="sound-title">Alert sound</b>
+        <small id="sound-summary">${sound.enabled && sound.blocked ? "Allow notifications and sounds for Gatekeeper in System Settings > Notifications." : "Play a sound for approval requests and reminders."}</small>${errors.alertSound ? failure.replace(" hidden", "") : ""}</div>
+      ${switchInput("alertSound", "Alert sound", sound.enabled)}
+    </div>
+  </section></div>
 </section>`;
 }
 
@@ -80,9 +92,9 @@ export function service(
   let last = "",
     live = true,
     busy = false,
-    usageFailed = false,
     failed = false,
     reading = false;
+  const errors: Record<string, boolean> = {};
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;
   function exit(callback: () => void) {
     if (busy) return;
@@ -124,39 +136,50 @@ export function service(
       void refresh(true);
     }
   }
+  async function change(toggle: HTMLInputElement, save: Promise<unknown>) {
+    busy = true;
+    const key = toggle.dataset.setting!;
+    const switches = main.querySelectorAll<HTMLInputElement>(".switch");
+    for (const control of switches) control.disabled = true;
+    try {
+      await save;
+      errors[key] = false;
+    } catch {
+      errors[key] = true;
+    } finally {
+      for (const control of switches) control.disabled = false;
+      toggle.focus();
+      busy = false;
+      last = "";
+      void refresh();
+    }
+  }
   async function refresh(focus = false) {
     if (!live || busy || reading) return;
     reading = true;
     try {
-      const { state, downloading, usage } = await serviceStatus().catch(
-        (): Service => ({ state: "unavailable" }),
-      );
+      const status = await serviceStatus().catch((): Service => ({ state: "unavailable" }));
       if (!live || busy) return;
-      const html = serviceSheet(state, version, failed, downloading, usage, usageFailed);
+      const { state, downloading } = status;
+      const html = serviceSheet(state, version, failed, downloading, status, errors);
       if (html === last && !focus) return;
       const index = Array.from(main.querySelectorAll("button")).indexOf(
         document.activeElement as HTMLButtonElement,
       );
       last = html;
-      const switchFocused = document.activeElement?.matches(".usage .switch");
+      const switchFocused = (document.activeElement as HTMLElement | null)?.dataset.setting;
       main.innerHTML = html;
-      usageSettings(main, async (save) => {
-        busy = true;
-        const toggle = main.querySelector<HTMLInputElement>(".usage .switch")!;
-        toggle.disabled = true;
-        try {
-          await save;
-          usageFailed = false;
-        } catch {
-          usageFailed = true;
-        } finally {
-          toggle.disabled = false;
-          toggle.focus();
-          busy = false;
-          last = "";
-          void refresh();
-        }
-      });
+      usageSettings(main, change);
+      const sound = main.querySelector<HTMLInputElement>(".alerts .switch")!;
+      sound.setAttribute("aria-describedby", "sound-summary");
+      sound.onchange = () =>
+        change(
+          sound,
+          window.__TAURI__.core.invoke("shell", {
+            action: "setAlertSound",
+            enabled: sound.checked,
+          }),
+        );
       find(".close").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
       find(".models").onclick = () => exit(models);
@@ -167,7 +190,7 @@ export function service(
       (focus
         ? find(".control")
         : switchFocused
-          ? find(".usage .switch")
+          ? find(`[data-setting="${switchFocused}"]`)
           : main.querySelectorAll("button")[index]
       )?.focus();
       if (restart && canManageAgents(state)) void act("restart");

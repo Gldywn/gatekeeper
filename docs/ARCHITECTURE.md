@@ -162,8 +162,10 @@ Closing the only window hides it. A second launch connects to a private
 socket that accepts no data and asks the original app to show the window.
 The host continues to renew leases and count human reviews while hidden.
 The service stamps alert stages and the halfway reminder in its own queue.
-The native app receives only a count and a flag for notifications. A click
-opens the queue. Quitting ends the app and service, with confirmation if a
+The native app receives only a count and a flag for notifications. Requests
+and reminders use the default macOS notification sound unless Alert sound is
+off in Settings. macOS controls permission, volume and Focus. A click opens
+the queue. Quitting ends the app and service, with confirmation if a
 read is in progress.
 
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP

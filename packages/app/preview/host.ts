@@ -54,6 +54,7 @@ const decided = new Map<string, Entry[]>(
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
 const PAGE = 20;
+let sound = scenario.sound !== "off";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -182,7 +183,15 @@ function shell(body: Body): unknown {
       return snapshot;
     }
     case "service":
-      return { state: scenario.service, usage: !!usage };
+      return {
+        state: scenario.service,
+        usage: !!usage,
+        sound: { enabled: sound, blocked: scenario.sound === "muted" },
+      };
+    case "setAlertSound":
+      if (scenario.sound === "error") throw Error();
+      sound = body.enabled === true;
+      return sound;
     case "offerUsage":
       return !scenario.invoices && usage === undefined;
     case "usageShown":
