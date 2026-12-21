@@ -79,7 +79,7 @@ async function wait(
   const statement = ctx.db
     .prepare(`SELECT id FROM requests WHERE session_id = ? AND state IN ${OPEN_STATES}
       AND EXISTS (SELECT 1 FROM current_targets WHERE request_id = requests.id)
-      AND (state != 'pending' OR expires_at >= ?)`)
+      AND (state != 'pending' OR expires_at > ?)`)
     .pluck();
   const open = () => new Set(statement.all(sessionId, ctx.now()));
   let current = open();
@@ -333,6 +333,9 @@ export function registerTools(
           return fail("The request was cancelled before it was sent.");
         return answer && authorized() ? encode(answer) : fail("Database unavailable.");
       }
+      if (!meta.poll && typeof meta.ticket !== "string") return result;
+      // The reply reads the queue at handoff, when a proposal past its deadline has expired.
+      queueTransaction(ctx, () => settleQueue(ctx));
       if (meta.poll) return encode(pollSession(ctx, sessionId));
       if (typeof meta.ticket !== "string") return result;
       const request = getForSession(ctx, meta.ticket, sessionId);

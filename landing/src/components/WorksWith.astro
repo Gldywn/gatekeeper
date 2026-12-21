@@ -6,7 +6,7 @@ import { agents } from "./agents";
   <ul class="agents">
     {agents.map(([name, svg]) => <li><span class="mark" aria-hidden="true" set:html={svg} />{name}</li>)}
   </ul>
-  <span class="more">and any other MCP client</span>
+  <span class="more">and other MCP clients that support local stdio servers</span>
 </div>
 
 <style>

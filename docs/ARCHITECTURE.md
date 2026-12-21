@@ -1,13 +1,13 @@
 # Architecture
 
-Gatekeeper for Mac is one app with three parts, and the agent never holds a database credential.
+Gatekeeper has three parts. The agent never holds database credentials.
 
 ```
   agent (MCP client)        relay (per agent)       service (Node)           native host (Rust)
  ┌──────────────────┐ stdio ┌───────────────┐ socket ┌──────────────────┐ pair ┌──────────────────┐
  │ submit_query     │ ────► │ gatekeeper-   │ ─────► │ MCP tools        │ ◄──► │ window, profiles │
  │ get_query_result │ ◄──── │ relay         │ ◄───── │ SQLite queue and │      │ grants, leases   │
- │ cancel_query     │       └───────────────┘        │ audit trail      │      │ driver ──► PostgreSQL
+ │ cancel_query     │       └───────────────┘        │ audit trail      │      │ driver ──► database
  └──────────────────┘                                └──────────────────┘      └──────────────────┘
 ```
 
@@ -17,7 +17,7 @@ audit trail; it never connects to a database. The native host holds the connecti
 shows each proposal in the window, claims the work under a lease and runs an approved statement in a
 separate driver process.
 
-## Mac app (unpublished)
+## Desktop app
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
@@ -73,7 +73,7 @@ failure returns the connection to Read and starts retries every three seconds.
 Disconnect also resets the mode. Neither reset clears the Auto mode setting.
 The service stores dismissal of the Schema access suggestion by profile ID.
 Enabling sharing also dismisses it permanently.
-See [PostgreSQL reads in the Mac app](APP-READS.md) for what the database enforces
+See [PostgreSQL reads](APP-READS.md) for what the database enforces
 and which effects can survive rollback.
 Ordered fields and array rows preserve duplicate column names. Rust caps the
 response once for the agent and the sealed archive. The grid uses column
@@ -226,7 +226,7 @@ must supply a valid credential. Preserve the service signing key across updates.
 Replacing it requires relaunching each relay with the new public key. Until then,
 the relay treats the service as unavailable.
 
-No relay has shipped yet. The protocol number determines compatibility.
+The protocol number determines compatibility.
 The version is informational and defaults to `Unknown`. Protocol 1 carries client
 requests, client notifications and service replies with stdio framing. A service
 must not initiate requests over this protocol. Both transports require `initialize`
@@ -246,7 +246,7 @@ The MCP tool `propose_feedback` stores a suggestion in `feedback_drafts` in
 for 24 hours to enforce the limit and ignore duplicates. The regular sweep
 clears old receipts. Drafts have no timeout and never enter the SQL queue,
 notifications or Audit Trail.
-Removing an agent leaves its drafts on the Mac until the person discards
+Removing an agent leaves its drafts on the device until the person discards
 them or continues to GitHub.
 
 The window reads the count with the roster. Opening the feedback bubble
@@ -307,7 +307,8 @@ Proposals live in a SQLite queue with a lease state machine
 for 30 seconds and renewed while the host holds it; a renewal never shortens a lease. If a host
 dies mid-decision the lease expires and the proposal is re-offered; if it dies mid-execution
 the proposal is failed as `execution_unknown` and never re-run, so a query is never silently
-executed twice.
+executed twice. `packages/service/src/lifecycle.test.ts` checks this, with the rest of the
+request lifecycle, on random command sequences.
 
 The service is the only process that opens its queue, `app.sqlite`, under an exclusive lock.
 Its schema is one ordered list of migrations in `packages/service/src/store/db.ts`, and
@@ -346,4 +347,4 @@ Every approved result is kept twice, for two readers.
   tool reads the kept copy below.
 - **The kept copy**, in the `results` table, is the same capped result sealed by the native
   host, which the window opens from the history. What this protects, and what it does not, is
-  in [`SECURITY.md`](../SECURITY.md#unpublished-mac-app).
+  in [`SECURITY.md`](../SECURITY.md#desktop-app).

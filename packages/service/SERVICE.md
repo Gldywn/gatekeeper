@@ -1,6 +1,6 @@
 # Standalone service
 
-The Mac app starts `gatekeeper-service` beside its own executable with a private
+The app starts `gatekeeper-service` beside its own executable with a private
 duplex socket on descriptor 3. Its fixed entry point is `child.ts`.
 The first frame supplies the launch identity, private directories, app
 version and Ed25519 seed. The host checks the

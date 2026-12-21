@@ -13,7 +13,13 @@ import {
   queueRowHtml,
   recentRowHtml,
 } from "../../ui/src/render/inbox";
-import { cardGate, denyField, renderCard, verdictGate } from "../../ui/src/render/queue";
+import {
+  cardGate,
+  denyField,
+  LONG_RUN_MS,
+  renderCard,
+  verdictGate,
+} from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { corrections, forgetClosed } from "./corrections";
@@ -23,7 +29,7 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
-import { positional, type Result, showGrid } from "./results";
+import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
 
 const engine = "postgresql";
@@ -368,14 +374,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         pane.scrollTop = top;
       }
     }
+    const now = Date.now();
     for (const r of rows) {
-      const left = r.expiresAt - Date.now();
+      const left = r.expiresAt - now;
       const timer = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"] .ix-side`);
-      const value = clock(r.startedAt ? Date.now() - r.startedAt : left);
+      const duration = r.startedAt ? now - r.startedAt : left;
+      const value = clock(duration);
       if (timer) timer.textContent = value;
       if (row === r) {
         const time = queue.querySelector<HTMLElement>(".lease,.run-clock");
         if (time) time.textContent = value;
+        if (r.startedAt) time?.closest(".card")?.classList.toggle("long", duration >= LONG_RUN_MS);
         if (left <= 0) {
           queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
           document.querySelector<HTMLDialogElement>("dialog[open]:has(.run-sql)")?.close();
@@ -593,9 +602,16 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
             () => null,
           )) as Result | null)
         : null;
+    // Keep Tabulator out of the initial window until there are rows to display.
+    const grid = data?.rows.length
+      ? await import("./results").catch((error) => {
+          console.error("Could not load the result grid", error);
+          return null;
+        })
+      : null;
     if (!live || opening !== generation || !detail.isConnected) return;
     const table = data && positional(data);
-    if (table) item.result = { ...item.result, ...table };
+    if (table) item.result = { ...item.result, ...table, rows: grid ? table.rows : [] };
     else if (entry.truncated && entry.sentCount !== null)
       item.result = {
         ...item.result,
@@ -608,7 +624,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       item,
       audit.hidden ? "hist" : "audit",
       engine,
-      !table?.rows.length,
+      !grid || !table?.rows.length,
       false,
       {
         unknown: "Check the database before trying again.",
@@ -631,8 +647,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       toggle.setAttribute("aria-expanded", String(!block.hidden));
       find(".rq-label").textContent = block.hidden ? "Show request" : "Hide request";
     };
-    if (!data || !table?.rows.length) return;
-    release = showGrid(pane, item, data, table, () => tab(false));
+    if (!grid || !data || !table?.rows.length) return;
+    release = grid.showGrid(pane, item, data, table, () => tab(false));
   }
   pane.onclick = async (event) => {
     if (!(event.target instanceof Element)) return;

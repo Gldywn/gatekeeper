@@ -6,23 +6,34 @@ know on top of it.
 
 ## What this is
 
-Gatekeeper lets an AI agent propose SQL that a human approves and runs.
-`packages/app` is the Mac app, the product, not published yet. Its service, transports and
-evaluations live in `packages/service`.
+Gatekeeper runs SQL proposed by an agent. A person approves each query unless Auto mode approves an eligible read.
+
+`packages/app` is the desktop app. Its service, transports and evaluations live in `packages/service`.
 `packages/sql` holds the SQL analysis (parsing, risk classification, load and output checks)
 and `packages/ui` the rendering, styles, fonts and design system of the window.
 `packages/shared` holds the wire types and the design tokens.
 `packages/executor` is a private reference executor for PostgreSQL, for a host that holds the
 connection itself, with its conformance suite; nothing shipped imports it.
-`skills/gatekeeper` is the agent skill. `landing/` is the marketing site, not the product.
-`legacy/beekeeper-plugin` is the frozen Beekeeper Studio plugin: the 1.3.1 release, patched once
-and numbered 1.3.2.
+`skills/gatekeeper` covers database tasks. `skills/install-gatekeeper` covers setup.
+`landing/` is the marketing site.
 
-The Beekeeper Studio plugin and the npm MCP server (1.3.1, the last release of each) keep
-working where they are installed, and the plugin stays installable, but neither ships another
-release (`docs/RELEASING.md`). Their sources are gone; the `v1.3.1` tag has them. Build
-nothing for that route. Do not announce its end anywhere public (npm, the Beekeeper registry
-entry, the README, the landing) before the app launches: there is nothing to move to yet.
+Keep the two setups separate. Check whether `submit_query` requires `target`. If you cannot
+inspect the tool, ask which setup is in use before changing it.
+
+**Desktop app.** `target` is required. The app holds the database connections, shows the
+approvals and hosts one MCP service for all agents. Use **Connect an agent** and the
+[installation guide](docs/INSTALL.md#desktop-app).
+
+**Existing Beekeeper Studio installations.** The plugin’s `submit_query` has no `target`.
+Each agent starts its own npm MCP server. Beekeeper Studio runs approved SQL.
+The plugin and server are deprecated. Keep the frozen build in `legacy/beekeeper-plugin`
+at 1.3.2 and the server and skills at 1.3.1. Do not publish new versions.
+Keep the frozen plugin assets in each [app release](docs/RELEASING.md#the-beekeeper-studio-plugin-in-app-releases).
+Follow the [plugin guide](docs/PLUGIN.md) and pin both skills to the frozen tag.
+
+```bash
+npx skills add https://github.com/Gldywn/gatekeeper/tree/v1.3.1
+```
 
 Read before changing:
 
@@ -40,7 +51,7 @@ Read before changing:
 pnpm only (the version in `packageManager`), Node >= 22. Never npm, yarn or bun.
 Dependencies are exact-pinned and quarantined for 7 days (`.npmrc`, `pnpm-workspace.yaml`).
 Ask before adding or bumping one.
-For the Mac app, review every `Cargo.lock` change before building (`SECURITY.md`, Supply-chain policy).
+For `packages/app`, review every `Cargo.lock` change before building (`SECURITY.md`, Supply-chain policy).
 
 ## Checks before handing work back
 
@@ -134,9 +145,8 @@ meant one more rewrite; the fix was to parse PostgreSQL with its own grammar (`p
 
 ## No exception lists
 
-Gatekeeper reads PostgreSQL today and is built for more engines, so a list of engine-specific
-cases (function names, argument positions, dialect spellings, one patch per query shape) never
-ends: every review round finds the next entry. Do not build one, and do not extend one to answer a finding.
+Engine-specific lists of function names, argument positions or dialect spellings grow with
+every new query shape. Do not build one, and do not extend one to answer a finding.
 
 - Use one generic rule that holds across engines, read from the grammar or the live catalog,
   never from a name.

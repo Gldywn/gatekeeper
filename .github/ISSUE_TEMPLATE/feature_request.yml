@@ -6,9 +6,11 @@ body:
     id: piece
     attributes:
       label: Piece
+      description: The plugin and its npm server are frozen. We consider new features for the desktop app.
       options:
+        - Desktop app
         - Beekeeper Studio plugin
-        - MCP server
+        - Plugin MCP server
         - Agent skill
         - Install / update skills
         - Landing site

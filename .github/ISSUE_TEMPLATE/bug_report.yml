@@ -6,14 +6,16 @@ body:
     attributes:
       value: |
         A suspected vulnerability goes through the [security policy](https://github.com/Gldywn/gatekeeper/security/policy), never a public issue.
-        First run on Windows or Linux? Those platforms are not verified yet, so a [platform report](https://github.com/Gldywn/gatekeeper/issues/new?template=platform_report.yml) fits better than a bug.
+        For the Beekeeper Studio plugin, see the [plugin guide](https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md).
+        To report how the plugin works on Windows or Linux, use the [platform report](https://github.com/Gldywn/gatekeeper/issues/new?template=platform_report.yml).
   - type: dropdown
     id: piece
     attributes:
       label: Piece
       options:
+        - Desktop app
         - Beekeeper Studio plugin
-        - MCP server
+        - Plugin MCP server
         - Agent skill
         - Install / update skills
         - Landing site
@@ -25,23 +27,23 @@ body:
     id: version
     attributes:
       label: Version
-      description: Shown in Beekeeper under Manage Plugins. Plugin and server ship under one version, but an unpinned `npx` server can be newer than your plugin. If they differ, give both.
-      placeholder: "0.1.1 (or: plugin 0.1.1, server 0.2.0)"
+      description: For the app, open About Gatekeeper. For the plugin, check Manage Plugins and include the npm server version.
+      placeholder: App version or plugin and server versions
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: Environment
-      description: "Whatever applies to the piece: OS, Beekeeper Studio version, Node version, agent or MCP client."
-      placeholder: macOS 15.5, Beekeeper Studio 5.4.2, Node 22.17, Claude Code
+      description: Include your OS and agent. For the plugin, add your Beekeeper Studio and Node versions.
+      placeholder: macOS 15.5, Claude Code
     validations:
       required: true
   - type: textarea
     id: what-happened
     attributes:
       label: What happened
-      description: What you did, what you expected, what you got instead. Paste the exact error text, whether it surfaced in the plugin, the tool result, or the agent's log.
+      description: What did you do? What did you expect? What happened? Remove secrets, database names, SQL, and results before sharing an error.
     validations:
       required: true
   - type: textarea

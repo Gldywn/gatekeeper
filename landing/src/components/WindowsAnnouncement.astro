@@ -1,6 +1,6 @@
-<a class="launch" href="#mac">
-  <span class="tile"><img src="/gatekeeper-icon.svg" width="26" height="26" alt="" /></span>
-  Gatekeeper for Mac
+<a class="launch" href="#windows">
+  <span class="tile" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+  Gatekeeper for Windows
   <span class="soon">Coming soon</span>
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10l7 7 7-7"/></svg>
 </a>
@@ -14,12 +14,12 @@
     position: relative;
     isolation: isolate;
     overflow: hidden;
-    padding: 11px 8px;
+    padding: 13px 8px;
     font-weight: 560;
     font-size: 15px;
     letter-spacing: -0.015em;
     background:
-      radial-gradient(ellipse 440px 110px at 50% 140%, #ffb13b24, transparent),
+      radial-gradient(ellipse 440px 110px at 50% 140%, #489cff38, transparent),
       var(--g-card);
     box-shadow: inset 0 -1px var(--g-line), inset 0 1px #ffffff08;
     outline-offset: -3px;
@@ -29,14 +29,18 @@
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--g-dots);
+    background: linear-gradient(90deg, #b2d8ff22 1px, transparent 1px), linear-gradient(#b2d8ff22 1px, transparent 1px);
+    background-size: 24px 24px;
+    transform: skewX(-18deg);
     opacity: 0.6;
     mask-image: radial-gradient(ellipse 560px 100px, transparent 26%, black 47%, transparent);
     transition: opacity 400ms var(--ease);
   }
   .launch:hover::before { opacity: 1; }
-  .tile { position: relative; border-radius: 28%; box-shadow: 0 2px 6px #0008, 0 0 18px #ffb13a3d; transition: transform 320ms var(--ease); }
-  .tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 1px #fff9, inset 0 -2px 2px #8c49004a; }
+  .tile { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; width: 20px; aspect-ratio: 1; filter: drop-shadow(0 2px 8px #339bff80); transition: transform 320ms var(--ease); }
+  .tile i { background: linear-gradient(140deg, #b8e3ff, #589bf1); }
+  .tile i:nth-child(2), .tile i:nth-child(3) { opacity: .8; }
+  .tile i:last-child { opacity: .65; }
   .soon {
     position: relative;
     overflow: hidden;
@@ -45,7 +49,7 @@
     font-size: 12px;
     line-height: 1.15;
     letter-spacing: 0;
-    color: var(--g-gold);
+    color: #b7dcff;
     background: color-mix(in srgb, currentColor 7%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
   }
@@ -53,7 +57,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(110deg, transparent 26%, var(--g-gold) 48%, transparent 70%);
+    background: linear-gradient(110deg, transparent 26%, #b7dcff 48%, transparent 70%);
     opacity: 0.2;
     translate: -100%;
   }
@@ -63,7 +67,7 @@
     .launch:hover svg { transform: translateY(2px); }
   }
   @keyframes sheen { 25%, 100% { translate: 100%; } }
-  .launch svg { color: var(--g-gold); transition: transform var(--dur) var(--ease); }
+  .launch svg { color: #b7dcff; transition: transform var(--dur) var(--ease); }
   @media (max-width: 520px) {
     .launch { gap: 8px; font-size: 14px; }
     .soon { padding-inline: 8px; font-size: 11.5px; }

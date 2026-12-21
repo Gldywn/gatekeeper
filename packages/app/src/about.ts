@@ -1,5 +1,5 @@
 import license from "../../../LICENSE?raw";
-import logo from "../../ui/src/assets/gatekeeper-logo.svg";
+import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { escapeName } from "../../ui/src/html";
 import { xIcon } from "../../ui/src/icons";
 import notices from "../../ui/THIRD-PARTY-NOTICES.txt?raw";
