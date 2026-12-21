@@ -26,6 +26,13 @@ const sample = await demoSql(story.map(({ sql }) => sql));
     <script>
       import "../../../packages/app/preview/main";
 
+      // The parent keeps the demo mounted so scrolling back preserves the visitor's work.
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver(([entry]) => {
+          document.documentElement.toggleAttribute("data-playing", entry.isIntersecting);
+        }).observe(document.body);
+      }
+
       // Selecting the initial request from the fixture is not a visitor action.
       document.addEventListener("click", (event) => {
         if (!event.isTrusted || !(event.target instanceof Element)) return;
@@ -45,6 +52,9 @@ const sample = await demoSql(story.map(({ sql }) => sql));
 </html>
 
 <style is:global>
+  html:not([data-playing]) *, html:not([data-playing]) ::before, html:not([data-playing]) ::after {
+    animation-play-state: paused !important;
+  }
   /* The fixture host has no native editor, clipboard, file picker or feedback handoff. */
   body.mac :is(.setup-link, .add, .cell .plain, .status-bar, [data-copy-sql], .flyout-wrap, [data-permissions], [data-model]) {
     display: none;

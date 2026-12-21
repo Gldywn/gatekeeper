@@ -261,7 +261,7 @@ const float = `:host{position:absolute;inset:0;container-type:size}
 ---
 <section class="hero" id="top">
   <Filaments id="hero-gold" />
-  <div class="float" aria-hidden="true">
+  <div class="float" aria-hidden="true" data-loop>
     <QueueView>
       <style is:inline set:html={float}></style>
       {cards.map((c, i) => (

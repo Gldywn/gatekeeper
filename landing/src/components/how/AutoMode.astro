@@ -14,18 +14,19 @@ const show = (name: string, from: number, to: number) =>
 const stage = `:host{position:absolute;inset:0}
 .c{position:absolute;width:var(--cw);display:grid;grid-template-columns:minmax(0,1fr)}
 .c>*{grid-area:1/1;border-radius:var(--r);background:var(--surface,#1a1b20);box-shadow:var(--elev-2),inset 0 0 0 1px var(--edge)}
-.a{top:var(--ya);left:${end};animation:a 12s var(--ease-in-out) infinite}
-.b{top:var(--yb);left:${g1};animation:b 12s var(--ease-in-out) infinite}
+.a{top:var(--ya);left:${end};--phase:a}
+.b{top:var(--yb);left:${g1};--phase:b}
+.c{animation:var(--gk-story,var(--phase) 12s var(--ease-in-out) infinite)}
+.c>*{animation:var(--gk-story,var(--phase) 12s linear infinite)}
 .a .p,.a .e,.b .p{opacity:0}
-.a .p{animation:ap 12s linear infinite}.a .e{animation:ae 12s linear infinite}.a .d{animation:ad 12s linear infinite}
-.b .p{animation:bp 12s linear infinite}.b .h{animation:bh 12s linear infinite}
+.a .p{--phase:ap}.a .e{--phase:ae}.a .d{--phase:ad}
+.b .p{--phase:bp}.b .h{--phase:bh}
 @keyframes a{0%{left:0;opacity:0}3%{left:0;opacity:1}15%,29%{left:${g1}}41%,57%{left:${g2}}69%,95%{left:${end};opacity:1}100%{left:${end};opacity:0}}
 @keyframes b{0%,8%{left:0;opacity:0}11%{left:0;opacity:1}23%,95%{left:${g1};opacity:1}100%{left:${g1};opacity:0}}
 @keyframes ap{0%,14%{opacity:1}15.5%,100%{opacity:0}}${show("ae", 14, 61)}
 @keyframes ad{0%,62.5%{opacity:0}64%,100%{opacity:1}}
 @keyframes bp{0%,30%{opacity:1}31.5%,100%{opacity:0}}
-@keyframes bh{0%,30%{opacity:0}31.5%,100%{opacity:1}}
-@media (prefers-reduced-motion:reduce){.c,.c *{animation:none!important}}`;
+@keyframes bh{0%,30%{opacity:0}31.5%,100%{opacity:1}}`;
 
 // Illustrative scores against the default TypeSafe Jev thresholds.
 const scores = [
@@ -63,7 +64,7 @@ const bolt =
     <p class="lede">Your agent gets its answer in seconds and you only see the reads that need a person.</p>
   </div>
 
-  <div class="bench">
+  <div class="bench" data-loop>
     <div class="stage" role="img" aria-label="Gatekeeper applies deterministic checks to the SQL and permissions. The decision model assesses both reads. The daily order count passes both checks and returns 7 rows. The email column is marked as Personal data, so that read waits for you.">
       <div class="gate one"><strong>Deterministic checks</strong></div>
       <div class="gate two"><strong>Decision model</strong><span class="trust">
@@ -314,7 +315,7 @@ const bolt =
   @media (max-width: 760px) {
     .tag, .tag.to { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media print, (prefers-reduced-motion: reduce), (scripting: none) {
     .gate::after, .held, .num, .ok, .who, .track i { animation: none; }
     .who:first-child { opacity: 1; }
     .held, .num, .ok { opacity: 1; }

@@ -19,6 +19,14 @@
   --g-dots: radial-gradient(circle, #ffdb932e 0.8px, transparent 1px) center / 16px 16px;
   --g-sans: "Geist Variable", var(--font-ui);
   --g-mono: "Geist Mono Variable", var(--font-mono);
+  --beat: 60ms;
+  --rise: 10px;
+  --step: 4px;
+}
+@media (width < 680px) {
+  :root {
+    --rise: 7px;
+  }
 }
 .pv {
   --text: var(--g-plugin-text);
@@ -172,18 +180,80 @@ h1 em,
     inset 0 1px 0 #ffffff0d;
 }
 
-/* Without JavaScript every decorative loop stays paused. The custom property inherits into the
-   plugin samples' shadow roots, which this selector cannot reach. */
-html:not([data-js]) {
-  --gk-play: paused;
+@keyframes arrive {
+  from {
+    opacity: 0.7;
+    transform: translateY(var(--rise));
+  }
 }
-html:not([data-js]) *,
-html:not([data-js]) *::before,
-html:not([data-js]) *::after {
-  animation-play-state: paused !important;
+@keyframes mark {
+  from {
+    opacity: 0.25;
+    scale: 0.65;
+  }
+}
+@keyframes gold {
+  from {
+    opacity: 0.8;
+  }
+}
+@keyframes lift {
+  from {
+    transform: translateY(var(--rise));
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Either block can be the largest paint. Keep both opaque from the first frame. */
+  [data-intro] :is(h1, .hero-in .lead) {
+    animation: lift var(--dur-long) var(--ease-out) backwards;
+  }
+  [data-intro] .hero-in .lead {
+    animation-delay: calc(3 * var(--beat));
+  }
+  [data-intro] .sub {
+    --order: 2;
+  }
+  [data-in],
+  [data-intro] :is(.new, .sub) {
+    --delay: calc(var(--order, 0) * var(--beat));
+  }
+  [data-in]:not(.row, .notes li, #windows),
+  [data-intro] :is(.new, .sub),
+  [data-in] .windows-copy {
+    animation: arrive var(--dur-long) var(--ease-out) var(--delay) backwards;
+  }
+  .agents li[data-in] {
+    animation-delay: calc(var(--delay) + var(--beat));
+  }
+  .works .more[data-in] {
+    animation-delay: calc(6 * var(--beat));
+  }
+  .trail li[data-in] {
+    animation-delay: calc(var(--delay) + 2 * var(--beat));
+  }
+  [data-intro] h1 em,
+  [data-in]:is(.headline, .part-title) em {
+    animation: gold var(--dur-long) var(--ease) calc(var(--delay, 0ms) + var(--beat)) backwards;
+  }
+  [data-in] .panes i {
+    animation: mark var(--dur-short) var(--ease-out) calc(var(--order) * var(--beat)) backwards;
+  }
+}
+
+/* Reset each story together, including the cards in the shadow roots. */
+[data-loop]:not([data-playing]) {
+  --gk-play: paused;
+  --gk-story: none;
+}
+[data-loop]:not([data-playing]) *,
+[data-loop]:not([data-playing]) ::before,
+[data-loop]:not([data-playing]) ::after,
+[data-loop]:not([data-playing])::before {
+  animation: none !important;
+}
+
+@media print, (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {

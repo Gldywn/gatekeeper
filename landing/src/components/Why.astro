@@ -59,7 +59,7 @@ const asked = ["you", "really", "do", "that", "?"];
           <span>{w.how}</span>
         </div>
         {w.marks.map((m, i) => (
-          <span class:list={["cell", m]} role="cell"><i aria-hidden="true">{m === "ask" && asked[i]}</i><span class="lbl">{wants[i]}</span><span class="sr-only">: {word[m]}</span></span>
+          <span class:list={["cell", m]} role="cell" style={`--column:${i}`}><i aria-hidden="true">{m === "ask" && asked[i]}</i><span class="lbl">{wants[i]}</span><span class="sr-only">: {word[m]}</span></span>
         ))}
       </div>
     ))}
@@ -101,6 +101,47 @@ const asked = ["you", "really", "do", "that", "?"];
   .row.gk .way strong img { width: 20px; height: 20px; }
   .row.gk .way span { color: var(--muted); }
   .row.gk .cell.yes i { color: var(--g-gold); box-shadow: 0 0 16px #ffb54826; }
+
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .row[data-in] { --delay: calc(var(--order, 0) * 2 * var(--beat)); }
+    .row[data-in] .way { animation: arrive var(--dur-long) var(--ease-out) var(--delay) backwards; }
+    .row[data-in] .cell {
+      --at: calc(var(--delay) + (1 + var(--column)) * var(--beat));
+    }
+    .row[data-in]:not(.ask) .cell i { animation: mark var(--dur-short) var(--ease-out) var(--at) backwards; }
+    @media (max-width: 860px) {
+      .row[data-in]:not(.ask) .lbl { --rise: var(--step); animation: arrive var(--dur-long) var(--ease-out) var(--at) backwards; }
+    }
+    .row.ask[data-in] .cell {
+      animation: arrive var(--dur-long) var(--ease-out) calc((1 + 2 * var(--column)) * var(--beat)) backwards;
+    }
+    .row.ask[data-in] .cell:last-child {
+      animation-name: question;
+      animation-delay: calc(12 * var(--beat));
+    }
+    @keyframes question {
+      from { opacity: .45; transform: translateY(var(--rise)) rotate(-30deg); }
+    }
+    .row.gk[data-in] {
+      --delay: calc(var(--order, 0) * 3 * var(--beat));
+      position: relative;
+      isolation: isolate;
+      overflow: clip;
+    }
+    .row.gk[data-in]::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: linear-gradient(90deg, transparent, #ffce742b, transparent);
+      animation: approve-row calc(2 * var(--dur-long)) var(--ease-in-out) var(--delay) both;
+    }
+    @keyframes approve-row {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(100%); }
+    }
+    .row.gk[data-in] .cell i { animation-delay: calc(var(--at) + 4 * var(--beat)); }
+  }
 
   @media (min-width: 861px) and (hover: hover) {
     .row:not(.head, .gk):hover { background: #ffffff04; }
