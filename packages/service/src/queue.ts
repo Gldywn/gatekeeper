@@ -577,6 +577,21 @@ export function submitTargeted(
   });
 }
 
+// When an agent that Auto mode covers on some connection last connected or called a tool, so
+// the host can load a local model before the read arrives. A heartbeat does not count.
+export function lastCovered(
+  ctx: StoreContext,
+  registrationFor: (sessionId: string) => string | undefined,
+): number | null {
+  const covered = ctx.db.prepare(`SELECT 1 FROM current_grants g
+    JOIN auto_modes USING (profile_id, destination_revision) WHERE g.registration_id=? AND g.allowed`);
+  const recent = ctx.db
+    .prepare(`SELECT session_id AS id, last_active AS active FROM sessions
+      WHERE left_at IS NULL AND last_active>? ORDER BY last_active DESC`)
+    .all(ctx.now() - ctx.rosterIdleTtl) as { id: string; active: number }[];
+  return recent.find(({ id }) => covered.get(registrationFor(id) ?? null))?.active ?? null;
+}
+
 // Only a ready connection can defer attention while waiting for a lease
 // or a live automatic review, at most until half the proposal's lifetime.
 export function attention(ctx: StoreContext, models: ModelReviews, ready: Set<string>) {

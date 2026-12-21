@@ -4,6 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,14 +16,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { BUILD, KEV, matches } from "./inputs.mjs";
+import { KEV, MODELS, matches, ROOT } from "./inputs.mjs";
+import { OUT } from "./variant.mjs";
 
-const mode = process.argv.slice(2).join(" ");
-if (mode !== "" && mode !== "--signed") throw Error("usage: kev:check [--signed]");
+const modes = process.argv.slice(2).filter((arg) => arg !== "--proof");
 // Signed: install from the ZIP and start the helper from a host signed as the app, to prove
 // the sandbox, the model group, the private socket and the launch constraint.
-const signed = mode === "--signed";
-const OUT = join(BUILD, "out");
+const signed = modes[0] === "--signed";
+// Model: also run the real scorer on the files kev:prepare --models fetched. Only an ad hoc or
+// unsigned helper can start here, since a signed one accepts no parent but the app.
+const model = modes[0] === "--model";
+if (modes.length > Number(signed || model))
+  throw Error("usage: kev:check [--proof] [--signed | --model]");
 const APP = join(OUT, "GatekeeperKev.app");
 const AWAY = `${APP}.away`;
 if (!existsSync(APP)) throw Error("no helper to check; run kev:build");
@@ -136,6 +141,12 @@ if (signed) {
   }
 }
 
+// The scorer needs model files, so the checks below run their own script in its place. Only
+// the seal protects this file, which is why the app verifies it before every start.
+const entry = join(moved, "Contents/Resources/gatekeeper_kev.py");
+const scorer = readFileSync(entry);
+copyFileSync(join(KEV, "check.py"), entry);
+
 // Signed, the host prints its own report after the helper's output.
 const helper = (args, env, cwd = root, host = hosts.app) => {
   const options = { env, cwd, encoding: "utf8", timeout: 300_000 };
@@ -240,6 +251,16 @@ try {
       other.signal === 9 && other.stdout === "",
       `exit ${other.status}, signal ${other.signal}, spawn ${other.outcome?.spawn}\n${other.stderr}`,
     );
+  }
+
+  if (model) {
+    writeFileSync(entry, scorer);
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "evals/kev-run.ts", executable, MODELS],
+      { cwd: join(ROOT, "packages/service"), stdio: "inherit", timeout: 600_000 },
+    );
+    expect("scores the five questions within the limit, from local files", run.status === 0, "");
   }
 } finally {
   renameSync(AWAY, APP);

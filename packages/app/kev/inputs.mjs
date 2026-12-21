@@ -6,6 +6,8 @@ export const KEV = import.meta.dirname;
 export const ROOT = resolve(KEV, "../../..");
 export const BUILD = join(ROOT, ".scratch/kev-build");
 export const INPUTS = join(BUILD, "inputs");
+// The weights kev:check --model and kev:proof read. The app keeps its own copy elsewhere.
+export const MODELS = join(BUILD, "models");
 
 // Every build input with the relative path it is stored under in INPUTS.
 export function inputs(manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"))) {

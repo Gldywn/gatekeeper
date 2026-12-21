@@ -1,11 +1,22 @@
-// Fetches every pinned helper build input into .scratch/kev-build/inputs and verifies its
-// length and SHA-256. Only the hosts below are contacted, with no credentials, and no
-// redirect leaves them. No model file is fetched here.
+// Fetches the pinned helper inputs, or with --models the files kev:check --model and kev:proof
+// read, and keeps a file only if its length and SHA-256 match. It contacts only the hosts below,
+// without credentials, and no redirect leaves them.
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { crates } from "./crates.mjs";
-import { INPUTS, inputs, matches } from "./inputs.mjs";
+import { INPUTS, inputs, KEV, MODELS, matches } from "./inputs.mjs";
+
+const mode = process.argv.slice(2).join(" ");
+if (mode !== "" && mode !== "--models") throw Error("usage: kev:prepare [--models]");
 
 const HOSTS = new Set([
   "github.com",
@@ -14,13 +25,16 @@ const HOSTS = new Set([
   "files.pythonhosted.org",
   "static.crates.io",
 ]);
+// The app's own rule for model files: the Hub and its download hosts.
+const hub = (host) => host === "huggingface.co" || host.endsWith(".hf.co");
 
 // A crate archive's size is not in the SBOM: its digest pins it, this only bounds the transfer.
 const CRATE_LIMIT = 64 * 1024 * 1024;
 
 function allowed(url) {
   const u = new URL(url);
-  if (u.protocol !== "https:" || u.username || u.password || !HOSTS.has(u.hostname) || u.port)
+  const known = mode === "--models" ? hub(u.hostname) : HOSTS.has(u.hostname);
+  if (u.protocol !== "https:" || u.username || u.password || !known || u.port)
     throw Error(`refused destination: ${u.protocol}//${u.host}`);
   return u;
 }
@@ -30,7 +44,8 @@ async function open(url) {
   for (let hop = 0; hop < 5; hop++) {
     const response = await fetch(target, {
       redirect: "manual",
-      signal: AbortSignal.timeout(15 * 60 * 1000),
+      // The largest model file is 5.3 GB.
+      signal: AbortSignal.timeout((mode ? 240 : 15) * 60 * 1000),
       headers: {
         "user-agent": "gatekeeper-kev-prepare",
         // Only the Contents API needs this, to answer with the file itself rather than JSON.
@@ -74,8 +89,8 @@ async function fetchInput(input, path) {
   renameSync(part, path);
 }
 
-async function ensure(input) {
-  const path = join(INPUTS, input.file);
+async function ensure(input, folder = INPUTS) {
+  const path = join(folder, input.file);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   if (await matches(path, input)) return 0;
   rmSync(path, { force: true });
@@ -85,6 +100,16 @@ async function ensure(input) {
 }
 
 process.umask(0o077);
+if (mode === "--models") {
+  const { files } = JSON.parse(readFileSync(join(KEV, "models.json"), "utf8"));
+  let fetched = 0;
+  for (const f of files) {
+    console.log(`${f.path}, ${(f.size / 1e6).toFixed(1)} MB`);
+    fetched += await ensure({ ...f, file: f.path }, MODELS);
+  }
+  console.log(`${files.length} model files verified, ${fetched} fetched, in ${MODELS}`);
+  process.exit();
+}
 const list = inputs();
 let fetched = 0;
 for (const input of list) fetched += await ensure(input);

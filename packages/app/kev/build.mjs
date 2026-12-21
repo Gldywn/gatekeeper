@@ -1,5 +1,6 @@
 // Assembles the unsigned Kev helper offline from the inputs kev:prepare verified.
-// Output: .scratch/kev-build/out/GatekeeperKev.app and its inventory.json.
+// Output: .scratch/kev-build/out/GatekeeperKev.app and its inventory.json. With --proof the
+// output is out-proof, and only the bundle identifier in Info.plist differs.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -24,10 +25,11 @@ import { checkPin, crates, licenceFiles, licenceIds, provenance } from "./crates
 import { BUILD, bundleFiles, INPUTS, inputs, KEV, matches, ROOT, walk } from "./inputs.mjs";
 import { derive } from "./lock.mjs";
 import { entries } from "./tar.mjs";
+import { IDENTIFIER, OUT, PROOF } from "./variant.mjs";
 
+if (process.argv.length > (PROOF ? 3 : 2)) throw Error("usage: kev:build [--proof]");
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const WORK = join(BUILD, "work");
-const OUT = join(BUILD, "out");
 // Private copies of the inputs: the build verifies and reads only these.
 const STAGE = join(WORK, "inputs");
 const APP = join(OUT, "GatekeeperKev.app");
@@ -35,7 +37,6 @@ const CONTENTS = join(APP, "Contents");
 const RESOURCES = join(CONTENTS, "Resources");
 const FRAMEWORKS = join(CONTENTS, "Frameworks");
 const EXECUTABLE = join(CONTENTS, "MacOS/gatekeeper-kev");
-const IDENTIFIER = "dev.trygatekeeper.desktop.kev";
 const STDLIB = join(RESOURCES, "python/lib/python3.13");
 const SITE = join(STDLIB, "site-packages");
 const MIN_MACOS = [14, 0];

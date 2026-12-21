@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { checkPin, licenceFiles, licenceIds, provenance, sbomCrates } from "./crates.mjs";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
@@ -11,6 +11,15 @@ import { entries } from "./tar.mjs";
 
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const models = JSON.parse(readFileSync(join(KEV, "models.json"), "utf8"));
+const folders = [];
+const temporary = (prefix) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  folders.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of folders.splice(0)) rmSync(dir, { recursive: true });
+});
 const wheel = (file) => ({ url: `https://files.pythonhosted.org/packages/aa/${file}` });
 
 describe("helper manifest", () => {
@@ -109,7 +118,7 @@ describe("wheel derivation", () => {
 
 describe("tar reader", () => {
   it("reads files, long names and links from a .tar.zst", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kev-tar-"));
+    const dir = temporary("kev-tar-");
     const long = `python/licenses/${"x".repeat(120)}.txt`;
     mkdirSync(join(dir, "src/python/licenses"), { recursive: true });
     writeFileSync(join(dir, "src", long), "notice");
@@ -182,7 +191,7 @@ describe("crate notices", () => {
   });
 
   it("reads a crate archive, which is a .tar.gz", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kev-crate-"));
+    const dir = temporary("kev-crate-");
     mkdirSync(join(dir, "src/serde-1.0.0"), { recursive: true });
     writeFileSync(join(dir, "src/serde-1.0.0/LICENSE-MIT"), "mit");
     execFileSync("tar", ["-cf", join(dir, "a.tar"), "-C", join(dir, "src"), "serde-1.0.0"]);

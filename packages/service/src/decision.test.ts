@@ -31,6 +31,7 @@ import {
 } from "./decision.js";
 import { gemini, geminiId } from "./gemini.js";
 import { jev, jevAdapter, jevId } from "./jev.js";
+import { kevId } from "./kev.js";
 import { ModelReviews } from "./models.js";
 import { postgresInput, postgresRoutines } from "./postgres-input.js";
 
@@ -122,6 +123,13 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
           secret_disclosure: 0.107092,
           insufficient_context: 0.327763,
         },
+      }),
+      expect.objectContaining({
+        id: kevId,
+        location: "local",
+        credential: null,
+        disclosure: "none",
+        defaults: null,
       }),
     ],
   });

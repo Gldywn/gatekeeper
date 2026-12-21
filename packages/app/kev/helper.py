@@ -1,198 +1,123 @@
 """Entry script of the Kev helper, run by the launcher and nothing else.
 
-This version only proves the bundle: it imports Kev's scoring modules and their native
-dependencies, runs one synthetic calculation on the Metal GPU, checks that every module and
-library it loaded comes from the bundle or the system, reports what the app sandbox allows
-when the app passes its private socket, and prints one JSON line.
+It serves one private socket on fd 3 with JSON lines and stops when that socket closes. The app
+first names the folder of model files it has just verified. The helper loads them, scores one
+synthetic read and reports ready. Each later request gets one reply, in order: the length of its
+longest question in tokens, or the probability of yes for every question. An error ends the
+process: the app then leaves the read to a person.
 """
 
-import ctypes
-import errno
 import json
-import os
+import math
 import socket
-import sys
-import tempfile
+import time
 
-# For each module, the modules whose code was running when it was first imported, innermost
-# first, so the report can say which import pulled in a module from outside the bundle.
-importers = {}
+# Claimed before any library can open a file on the same descriptor.
+channel = socket.socket(fileno=3)
 
-
-class Recorder:
-    """First meta path finder: sees every search, importlib.import_module included, and finds
-    nothing itself."""
-
-    @staticmethod
-    def find_spec(fullname, path=None, target=None):
-        if fullname in importers:
-            return None
-        chain, frame = [], sys._getframe(1)
-        while frame:
-            name = frame.f_globals.get("__name__")
-            if name and name not in chain and not name.startswith(("importlib", "_frozen_")):
-                chain.append(name)
-            frame = frame.f_back
-        importers[fullname] = chain
-        return None
+PROTOCOL = 1
+# Kev-4B's validated context, for one question together with the whole state and its markers.
+LIMIT = 8192
+UNBOUNDED = 1 << 30
 
 
-sys.meta_path.insert(0, Recorder)
-
-
-def outcome(action):
-    """What an attempt gave: its result, or the name of the error that refused it."""
-    try:
-        return action()
-    except OSError as error:
-        return errno.errorcode.get(error.errno, type(error).__name__)
-
-
-def private_channel():
-    """The socket the app passes on fd 3, claimed before any library can open a file there."""
-    try:
-        return socket.socket(fileno=3)
-    except OSError:
-        return None
-
-
-def sandbox_probe(channel):
-    """Report what the app sandbox lets this process do. The host names a file in the model
-    group, a file of its own and a loopback port it listens on, and gets its nonce back."""
-    if channel is None:
-        return None
-    with channel, channel.makefile("rwb") as stream:
-        request = json.loads(stream.readline())
-
-        def read(path):
-            with open(path, "rb") as f:
-                return f.read()
-
-        def connect():
-            with socket.create_connection(("127.0.0.1", request["port"]), timeout=5):
-                return "allowed"
-
-        def send():
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.sendto(b"kev", ("127.0.0.1", request["port"]))
-                return "allowed"
-
-        def listen():
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", 0))
-                s.listen()
-                return "allowed"
-
-        def temporary():
-            with tempfile.NamedTemporaryFile() as f:
-                return os.path.dirname(f.name)
-
-        result = {
-            "sandboxed": ctypes.CDLL(None).sandbox_check(os.getpid(), None, 0) == 1,
-            "group": outcome(lambda: read(request["group"]) == request["nonce"].encode()),
-            "host_file": outcome(lambda: read(request["private"]) and "allowed"),
-            "connect": outcome(connect),
-            "send": outcome(send),
-            "listen": outcome(listen),
-            "tmpdir": os.environ["TMPDIR"],
-            "temporary": outcome(temporary),
-        }
-        stream.write(json.dumps({"nonce": request["nonce"]}).encode() + b"\n")
-        stream.flush()
-    return result
-
-
-def main(channel):
-    contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable))) + os.sep
-
-    import numpy as np
+def load(folder, mark):
     import torch
     import torch.distributed.rpc
 
     # Stopgap: transformers reaches torch.distributed.nn, whose RPC module writes and imports code
-    # in a temp folder at import (upstream cause). Kev never uses RPC; the isolation check stays.
-    if "torch.distributed.nn" in sys.modules:
-        raise SystemExit("torch.distributed.nn was imported before RPC could be disabled")
+    # in a temp folder at import (upstream cause). Kev never uses RPC; kev:check proves the result.
     torch.distributed.rpc.is_available = lambda: False
 
-    import mlx.core as mx
+    from kev.checkpoint import Meta
+    from kev.mlx_model import MLXDecisionModel, load_base, merge_lora
+    from kev.model import pad_id
+    from transformers import AutoTokenizer
 
-    import kev.api  # noqa: F401
-    import kev.checkpoint  # noqa: F401
-    import kev.mlx_model  # noqa: F401
-    import kev.model  # noqa: F401
+    mark("imports")
+    # Kev's own loader resolves the base on the Hub, so its steps run here on local files only.
+    tok = AutoTokenizer.from_pretrained(folder, local_files_only=True, trust_remote_code=False)
+    head = torch.load(f"{folder}/head.pt", map_location="cpu", weights_only=True)
+    meta = Meta.from_dict(head)
+    if meta.weights != "lora" or meta.option_isolation or meta.special_embeddings:
+        raise ValueError("unexpected checkpoint")
+    if not (math.isfinite(meta.temperature) and meta.temperature > 0):
+        raise ValueError("unexpected temperature")
+    lm = load_base(folder)
+    mark("weights")
+    merge_lora(lm, folder)
+    mark("adapter")
+    model = MLXDecisionModel(lm, pad_id(tok), head_dim=meta.head_dim)
+    if model.dtype != "bfloat16":
+        raise ValueError(f"unexpected weights: {model.dtype}")
+    model.head.load_state_dict(meta.head)
+    model.head.temperature = meta.temperature
+    return tok, model.eval()
 
-    if not mx.metal.is_available():
-        raise SystemExit("Metal is unavailable")
-    a = mx.arange(4096, dtype=mx.float32).reshape(64, 64) / 4096
-    on_gpu = mx.sum(mx.matmul(a, a.T, stream=mx.gpu), stream=mx.gpu)
-    mx.eval(on_gpu)
-    n = np.arange(4096, dtype=np.float32).reshape(64, 64) / 4096
-    t = torch.from_numpy(n)
-    expected = float((n.astype(np.float64) @ n.T.astype(np.float64)).sum())
-    for got in (float(on_gpu.item()), float((t @ t.T).sum())):
-        if abs(got - expected) > 1e-3 * expected:
-            raise SystemExit(f"unexpected result {got}, expected {expected}")
 
-    libc = ctypes.CDLL(None)
-    libc._dyld_get_image_name.restype = ctypes.c_char_p
-    images = [
-        os.path.realpath(libc._dyld_get_image_name(i).decode())
-        for i in range(libc._dyld_image_count())
-    ]
-    system = ("/usr/lib/", "/System/Library/")
-    foreign_images = [p for p in images if not p.startswith((contents, *system))]
-    # Judge what the import system read, not what a module says about itself: a module object
-    # that code creates (torch.ops sets __file__ = "_ops.py") has no spec with a location and
-    # read no file. Anything loaded from a file, hostile or not, has its origin checked.
-    foreign_modules = sorted(
-        name
-        for name, module in list(sys.modules.items())
-        if (spec := getattr(module, "__spec__", None))
-        and spec.has_location
-        and not os.path.realpath(spec.origin).startswith(contents)
-    )
-    foreign_paths = [p for p in sys.path if not os.path.realpath(p).startswith(contents)]
-    flags = sys.flags
-    isolated = (
-        flags.isolated
-        and flags.ignore_environment
-        and flags.no_user_site
-        and flags.no_site
-        and flags.safe_path
-        and flags.dont_write_bytecode
-        and "site" not in sys.modules
-    )
-    report = {
-        "ok": bool(
-            isolated
-            and os.getcwd() == "/"
-            and not foreign_images
-            and not foreign_modules
-            and not foreign_paths
-        ),
-        "cwd": os.getcwd(),
-        "isolated": bool(isolated),
-        "argv": sys.argv[1:],
-        "metal": {"device": str(mx.default_device()), "sum": float(on_gpu.item())},
-        "versions": {
-            "python": sys.version.split()[0],
-            "mlx": mx.__version__,
-            "numpy": np.__version__,
-            "torch": torch.__version__,
+def answer(tok, model, request):
+    from kev.api import SystemOneRequest, prepare_request, to_answers, to_record
+    from kev.model import ContextOverflow, rows_of
+
+    asked = SystemOneRequest(state=request["state"], questions=request["questions"])
+    record, meta = to_record(prepare_request(asked))
+    if not request["score"]:
+        # Without a cap, so the app learns the real length of what it must not score.
+        encoded = model.encode(tok, record, max_state=UNBOUNDED, max_branch=UNBOUNDED, strict=True)
+        state, _, rows = rows_of(encoded)
+        return len(state) + max(len(row["ids"]) for row in rows)
+    try:
+        encoded = model.encode(tok, record, max_state=LIMIT, max_branch=LIMIT, strict=True)
+    except ContextOverflow:
+        return "overflow"
+    answers = to_answers([p.tolist() for p in model.probs(encoded)], meta)
+    return {name: a["noul"] for name, a in answers.items()}
+
+
+def main(stream):
+    def reply(value):
+        stream.write(json.dumps(value, allow_nan=False).encode() + b"\n")
+        stream.flush()
+
+    folder = json.loads(stream.readline())["model"]
+    seconds, last = {}, time.monotonic()
+
+    def mark(phase):
+        nonlocal last
+        now = time.monotonic()
+        seconds[phase], last = round(now - last, 2), now
+
+    tok, model = load(folder, mark)
+    from kev.model import SPECIAL
+
+    # The first pass compiles the Metal kernels, before a read has to wait for them.
+    question = {"type": "noul", "instructions": "Does this statement change data?"}
+    warm = answer(
+        tok,
+        model,
+        {
+            "score": True,
+            "state": {"sql": "SELECT $1"},
+            "questions": {str(i): question for i in range(5)},
         },
-        "path": sys.path,
-        "home": os.environ.get("HOME"),
-        "foreign_images": foreign_images,
-        "foreign_modules": {name: importers.get(name) for name in foreign_modules},
-        "foreign_paths": foreign_paths,
-        "modules": len(sys.modules),
-        "images": len(images),
-        "sandbox": sandbox_probe(channel),
-    }
-    print(json.dumps(report, sort_keys=True))
-    if not report["ok"]:
-        raise SystemExit(1)
+    )
+    if len(warm) != 5 or not all(0 <= p <= 1 for p in warm.values()):
+        raise ValueError("unexpected warm-up")
+    mark("warm")
+    reply(
+        {
+            "protocol": PROTOCOL,
+            "limit": LIMIT,
+            "dtype": model.dtype,
+            "temperature": model.head.temperature,
+            "delimiters": tok.convert_tokens_to_ids(SPECIAL),
+            "seconds": seconds,
+        }
+    )
+    for line in stream:
+        request = json.loads(line)
+        reply({"id": request["id"], "value": answer(tok, model, request)})
 
 
-main(private_channel())
+with channel, channel.makefile("rwb") as stream:
+    main(stream)
