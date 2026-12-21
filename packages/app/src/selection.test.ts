@@ -119,11 +119,10 @@ afterEach(() => {
 });
 
 it("finishes Use when the person comes back to the page after a cold check", async () => {
-  let checking = true;
   const page = await open((action) =>
-    action === "checkModel" ? list({ checking: true }) : list({ checking }),
+    action === "checkModel" ? list({ checking: true }) : list(),
   );
-  checking = false;
+  expect(page.main.rendered).toMatch(/use" >Use Kev-4B/);
   await page.click(".use");
   page.leave();
   await vi.advanceTimersByTimeAsync(5000);
@@ -135,6 +134,52 @@ it("finishes Use when the person comes back to the page after a cold check", asy
   expect(page.saves()).toBe(1);
   await page.back();
   expect(page.saves()).toBe(1);
+});
+
+it("reads the catalog again before it saves, so a choice made on an old revision is dropped", async () => {
+  let revision = "old";
+  const page = await open((action) => ({
+    ...list(action === "checkModel" ? { checking: true } : {}),
+    saved: [
+      {
+        model: kev.id,
+        revision,
+        hasKey: false,
+        inUse: false,
+        needsUpdate: false,
+        thresholds: null,
+      },
+    ],
+  }));
+  await page.click(".use");
+  page.leave();
+  await vi.advanceTimersByTimeAsync(500);
+  revision = "new";
+  await page.back();
+  expect(page.actions).toEqual(["models", "checkModel", "models", "models"]);
+});
+
+it("drops the pending choice when the person edits before the catalog is back", async () => {
+  const pending = later();
+  let slow = false;
+  const page = await open((action) => {
+    if (action === "checkModel") return list({ checking: true });
+    return slow ? pending.promise : list();
+  });
+  await page.click(".use");
+  page.leave();
+  await vi.advanceTimersByTimeAsync(500);
+  slow = true;
+  await page.back();
+  expect(page.actions).toEqual(["models", "checkModel", "models", "models"]);
+  void page.click(".edit");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(page.saves()).toBe(0);
+  const editor = page.main.firstElementChild;
+  pending.resolve(list());
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(page.saves()).toBe(0);
+  expect(page.main.firstElementChild).toBe(editor);
 });
 
 it("leaves Use for a second press when the selection or the page changed meanwhile", async () => {

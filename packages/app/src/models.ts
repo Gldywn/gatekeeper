@@ -302,6 +302,8 @@ export async function models(
     (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus();
   }
   function detail(edit?: Edit): Promise<void> | undefined {
+    // A new edit replaces the pending choice, even while the catalog is being read again.
+    if (edit) chosen = undefined;
     main.innerHTML = fields(catalog, model, edit);
     find(".close").onclick = close;
     find(".back").onclick = overview;
