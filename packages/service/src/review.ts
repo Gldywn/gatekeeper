@@ -7,7 +7,7 @@ import { LEASE_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines, postgresVerdict } from "./postgres-input.js";
-import { currentMode, invalidate } from "./queue.js";
+import { currentMode, reject } from "./queue.js";
 import type { StoreContext } from "./store/db.js";
 import { markExecuting, requireLease, resolve, withdrawExecution } from "./store/requests.js";
 
@@ -352,7 +352,9 @@ export function decideReview(
         )
         .run(leaseId, id);
     models.drop(leaseId);
-    if (!live) invalidate(ctx, "withdraw");
+    // Its access is already gone, so no sweep runs first: a lapsed lease must not turn this
+    // refusal into an expiry.
+    if (!live) reject(ctx, id, "leased", "withdraw");
     return {};
   }
   const { outcome } = action;

@@ -1047,14 +1047,23 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const outcome = { status: "failed", error: "Stop requested" };
     expect(await act({ ...failed.bound, kind: "resolve", outcome })).toEqual({});
     expect(get(ctx, failed.requestId)?.state).toBe("failed");
-    // Once access is gone, the agent reads a refusal, and a withdrawn attempt stays refused.
+    // Once access is gone, the agent reads a refusal, and a withdrawn attempt stays refused,
+    // even when the approval's lease lapses while the withdrawal runs.
     const unheld = await approved("unheld");
-    clock.mockReturnValue(now + 2000);
+    clock.mockReturnValue(now + 15_000);
+    expect(await send({ command: "heartbeat" })).not.toBeNull();
+    clock.mockReturnValue(now + 29_999);
     await app.answer("withdraw");
     const refused = { state: "rejected" };
     expect(await call(client, read, { request_id: unheld.requestId })).toMatchObject(refused);
+    const original = requests.withdrawExecution;
+    vi.spyOn(requests, "withdrawExecution").mockImplementationOnce((...args) => {
+      original(...args);
+      clock.mockReturnValue(now + 30_001);
+    });
     expect(await act({ ...unheld.bound, kind: "withdraw" })).toEqual({});
     expect(get(ctx, unheld.requestId)?.state).toBe("rejected");
+    expect(await call(client, read, { request_id: unheld.requestId })).toMatchObject(refused);
   });
 
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {

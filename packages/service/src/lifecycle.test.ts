@@ -1167,7 +1167,7 @@ class Run {
       });
       if (live) this.settle();
       this.dropCheck(bound.leaseId, "decided");
-      if (!live) this.invalidate();
+      if (!live) this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
       return true;
     }
     const rows = outcome.rows as unknown[][] | undefined;

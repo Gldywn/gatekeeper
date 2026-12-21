@@ -110,7 +110,12 @@ export function drain(ctx: StoreContext, keep = false) {
   return { drained: true };
 }
 
-function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirement | "unmatched") {
+export function reject(
+  ctx: StoreContext,
+  id: string,
+  fromState: string,
+  cause: Retirement | "unmatched",
+) {
   const change = ctx.db
     .prepare(`UPDATE requests SET state = 'rejected', decided_at = ?,
     result_json = ?, lease_id = NULL, lease_expires_at = NULL,
