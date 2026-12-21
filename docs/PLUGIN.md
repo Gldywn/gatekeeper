@@ -117,6 +117,12 @@ Tools > Manage Plugins.
 ## Updating
 
 Use Beekeeper’s plugin manager to update older installations to 1.3.1. Pairing survives the update.
+
+If you installed from the release zip and the plugin manager does not list Gatekeeper,
+extract the [new zip](#1-the-plugin) into a new folder. Check that `manifest.json` sits
+directly in it. Replace the old `gatekeeper` folder with the new one, name it `gatekeeper`
+and restart Beekeeper Studio.
+
 Keep the npm server at 1.3.1. Restart every agent session after changing the MCP entry.
 
 For the plugin skills, repeat the pinned command in [step 3](#3-the-agent-skills) instead of `npx skills update`. An unpinned install can replace both with incompatible versions.

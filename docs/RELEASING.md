@@ -234,24 +234,16 @@ Complete these steps once the first desktop release is available.
 3. Set `macReleased` to `true` in [Install.astro](../landing/src/components/Install.astro)
    to replace the Mac waitlist with the download button.
 4. Update the [plugin guide](PLUGIN.md) to name build 1.3.2 and `gatekeeper-1.3.2.zip` for installation and updates.
+   Set the example plugin version in the [platform report](../.github/ISSUE_TEMPLATE/platform_report.yml) to 1.3.2.
    The plugin’s Settings still show 1.3.1. Keep the npm server and both skills at 1.3.1.
-5. Retire the landing survey (below).
+5. When reading Mac signups under `waitlist/`, skip `waitlist/windows/`.
 
 ## Landing survey
 
-In Vercel Firewall, rate limit `POST /api/survey` separately from the waitlist.
-Match Request Method equals POST and Request Path equals `/api/survey`. Use a fixed
-60-second window, 5 requests per IP, and return 429 above the limit.
+Once the deployment that removes `POST /api/survey` is live, let pending writes finish.
 
-Read survey answers only to count choices. Blob stores upload times. Never compare them
-with waitlist signups or request logs. Do not retain individual exports.
-
-Complete these steps at launch.
-
-1. Retire the survey panel and stop accepting writes, including from old tabs. Let
-   in-flight writes finish. Keep `/#survey` pointing to the download section for older plugins.
-2. In the private Blob store, list only `survey/v1/` through the last page. Keep only
+1. In the private Blob store, list only `survey/v1/` through the last page. Keep only
    aggregate counts. Check the prefix and UUID filename of every object before deleting
    those exact paths in batches. Leave `waitlist/` untouched.
-3. Allow a minute for cache propagation, list the prefix again and verify it is empty.
-   Record completion and remove the survey notice and firewall rule.
+2. Allow a minute for cache propagation, list the prefix again and verify it is empty.
+3. Record completion and remove the Vercel Firewall rule for `POST /api/survey`.
