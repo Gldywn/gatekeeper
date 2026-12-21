@@ -1449,10 +1449,6 @@ dialog.confirm-change form[method] button.danger {
 .profile .before .plain span {
   margin: 0;
 }
-.mac #detail .sql::after,
-.mac #detail .sql::before {
-  opacity: 0;
-}
 .profile .toolrow {
   padding-top: 10px;
 }
@@ -1652,13 +1648,14 @@ dialog.confirm-change form[method] button.danger {
 }
 .mac #detail .sql,
 .mac #queue .card .sql {
+  --sql-radius: 10px;
   background: #111217;
-  border-radius: 10px;
   border: 1px solid #ffffff12;
 }
-.mac #queue .card .sql::before,
-.mac #queue .card .sql::after {
-  opacity: 0;
+.mac :is(#detail, #queue .card) .sql::before,
+.mac :is(#detail, #queue .card) .sql::after {
+  /* The Mac frame adds a real border outside the shared inset edge. */
+  margin: -1px;
 }
 .mac #queue .dbar .actions {
   gap: 8px;

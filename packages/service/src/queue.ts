@@ -7,7 +7,7 @@ import { postgresPermissions, postgresVerdict } from "./postgres-input.js";
 import { handOffAlerts, remindAlerts } from "./store/alerts.js";
 import { logAudit } from "./store/audit.js";
 import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
-import { claimNext, submit } from "./store/requests.js";
+import { claimNext, settleQueue, submit } from "./store/requests.js";
 import { type Destination, type GatekeeperRequest, StoreError } from "./store/types.js";
 
 export type Profile = Destination & { name: string; schemaAccess?: boolean; readOnly?: boolean };
@@ -110,7 +110,12 @@ export function drain(ctx: StoreContext, keep = false) {
   return { drained: true };
 }
 
-function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirement | "unmatched") {
+export function reject(
+  ctx: StoreContext,
+  id: string,
+  fromState: string,
+  cause: Retirement | "unmatched",
+) {
   const change = ctx.db
     .prepare(`UPDATE requests SET state = 'rejected', decided_at = ?,
     result_json = ?, lease_id = NULL, lease_expires_at = NULL,
@@ -123,7 +128,9 @@ function reject(ctx: StoreContext, id: string, fromState: string, cause: Retirem
 }
 
 // Always in the transaction removing authority. Executing work may still settle for history.
+// Overdue work expires first, so a refusal only ever ends work that was still live.
 export function invalidate(ctx: StoreContext, cause: Retirement) {
+  settleQueue(ctx);
   ctx.db.exec(
     "DELETE FROM metadata_timeouts WHERE generation NOT IN (SELECT generation FROM current_grants)",
   );
@@ -183,14 +190,17 @@ export function expireMetadata(ctx: StoreContext) {
   ctx.db.prepare("DELETE FROM metadata WHERE expires <= ?").run(now);
 }
 
-// Do not let a future submission revive a prompt after its last ticket goes away.
+// Do not let a future submission revive a prompt after its last ticket goes away. An overdue
+// proposal expires first, at the same instant, so none is left waiting without its prompt.
 function discardEmptyPrompts(ctx: StoreContext) {
+  const now = ctx.now();
+  settleQueue(ctx, now);
   expireMetadata(ctx);
   ctx.db
     .prepare(`DELETE FROM grants WHERE NOT allowed AND generation NOT IN
     (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
     WHERE state = 'pending' AND expires_at > ? UNION SELECT generation FROM current_metadata)`)
-    .run(ctx.now());
+    .run(now);
 }
 
 export function listGrants(ctx: StoreContext, after = "") {

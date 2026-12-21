@@ -13,7 +13,13 @@ import {
   queueRowHtml,
   recentRowHtml,
 } from "../../ui/src/render/inbox";
-import { cardGate, denyField, renderCard, verdictGate } from "../../ui/src/render/queue";
+import {
+  cardGate,
+  denyField,
+  LONG_RUN_MS,
+  renderCard,
+  verdictGate,
+} from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
 import { assessment, type TableFacts } from "./assessment";
 import { corrections, forgetClosed } from "./corrections";
@@ -368,14 +374,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         pane.scrollTop = top;
       }
     }
+    const now = Date.now();
     for (const r of rows) {
-      const left = r.expiresAt - Date.now();
+      const left = r.expiresAt - now;
       const timer = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"] .ix-side`);
-      const value = clock(r.startedAt ? Date.now() - r.startedAt : left);
+      const duration = r.startedAt ? now - r.startedAt : left;
+      const value = clock(duration);
       if (timer) timer.textContent = value;
       if (row === r) {
         const time = queue.querySelector<HTMLElement>(".lease,.run-clock");
         if (time) time.textContent = value;
+        if (r.startedAt) time?.closest(".card")?.classList.toggle("long", duration >= LONG_RUN_MS);
         if (left <= 0) {
           queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
           document.querySelector<HTMLDialogElement>("dialog[open]:has(.run-sql)")?.close();

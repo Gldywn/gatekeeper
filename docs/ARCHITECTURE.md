@@ -307,7 +307,8 @@ Proposals live in a SQLite queue with a lease state machine
 for 30 seconds and renewed while the host holds it; a renewal never shortens a lease. If a host
 dies mid-decision the lease expires and the proposal is re-offered; if it dies mid-execution
 the proposal is failed as `execution_unknown` and never re-run, so a query is never silently
-executed twice.
+executed twice. `packages/service/src/lifecycle.test.ts` checks this, with the rest of the
+request lifecycle, on random command sequences.
 
 The service is the only process that opens its queue, `app.sqlite`, under an exclusive lock.
 Its schema is one ordered list of migrations in `packages/service/src/store/db.ts`, and

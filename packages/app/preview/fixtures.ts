@@ -178,6 +178,8 @@ export function agents(list: Profile[]): Agent[] {
   });
 }
 
+const ids = params.has("long") ? Array.from({ length: 100 }, (_, i) => 101 + i).join(", ") : "";
+
 export const SQL = {
   check: `SELECT id, invoice_number, amount_eur, billing_email
 FROM invoices
@@ -190,7 +192,7 @@ RETURNING id, status`,
 FROM invoices i
 JOIN subscriptions s ON s.id = i.subscription_id
 JOIN plans p ON p.id = s.plan_id
-WHERE i.issued_at >= '2026-07-01' AND i.issued_at < '2026-10-01'
+WHERE i.issued_at >= '2026-07-01' AND i.issued_at < '2026-10-01'${ids ? ` AND i.id IN (${ids})` : ""}
 GROUP BY p.name
 ORDER BY revenue_eur DESC`,
   unpaid: `SELECT i.invoice_number, i.amount_eur, i.issued_at
@@ -233,12 +235,12 @@ const PENDING: [keyof typeof SQL, string][] = [
 
 const update = {
   intent: "Update spring prices",
-  sql: "UPDATE items SET price = 12.00 WHERE id IN (101, 102)",
+  sql: `UPDATE items SET price = 12.00 WHERE id IN (${ids || "101, 102"})`,
 };
 const returning = { ...update, sql: `${update.sql} RETURNING id, price;` };
 const del = {
   intent: "Remove expired offers",
-  sql: "DELETE FROM offers WHERE ends_at < CURRENT_DATE;",
+  sql: `DELETE FROM offers WHERE ends_at < CURRENT_DATE${ids ? ` AND id IN (${ids})` : ""};`,
 };
 const next = {
   intent: "Set the summer discount",

@@ -18,6 +18,21 @@ The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificate
 Without it, local runs skip those tests and CI fails. The native relay tests run
 on macOS with the Xcode command line tools.
 
+`packages/service/src/lifecycle.test.ts` runs random sequences of agent, host and clock commands
+on the real service and its SQLite file. After every step it checks that no request is sent
+twice, none is lost, and a change runs only with a matching approval. CI takes its seed from the
+commit, so each commit tries new sequences and a rerun replays the same ones. Local runs start
+from seed 1. A failure prints the property, the seed and a shrunk sequence as one JSON line.
+Save that line to a file to replay it:
+
+```bash
+GATEKEEPER_TEST_REPLAY=<file> pnpm --filter @gatekeeper/service test src/lifecycle.test.ts
+GATEKEEPER_TEST_SEED=<seed> GATEKEEPER_TEST_RUNS=1 pnpm --filter @gatekeeper/service test src/lifecycle.test.ts
+```
+
+`GATEKEEPER_TEST_RUNS` sets how many sequences run, for a longer local run. The file needs no
+database and no Unix socket.
+
 ## Mac app
 
 The workspace build produces only web assets for the unpublished Mac app.
