@@ -511,6 +511,12 @@ async function proveRead(mode: unknown) {
       await wait('[data-state="running"]');
       return await invoke("captureSample", "finish");
     }
+    const click = async (selector: string) => {
+      await focus();
+      const node = await wait(selector);
+      if (node.dataset.row) clickedRow = node.dataset.row;
+      node.click();
+    };
     const multi = !!document.querySelector(".cell:nth-child(2)");
     if (multi) {
       await focus();
@@ -523,7 +529,7 @@ async function proveRead(mode: unknown) {
     await checkAgent(".ix-row.pend .ix-who", "Codex CLI");
     if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
     await invoke("capture09");
-    (await wait(".ix-row.pend")).click();
+    await click(".ix-row.pend:enabled");
     const approve = await wait("[data-approve]:enabled");
     await checkAgent("#queue .pd-name", "Codex CLI");
     await sleep(600);
@@ -611,7 +617,7 @@ async function proveRead(mode: unknown) {
     await invoke("captureSample", "queue");
     await wait(".ix-row.pend + .ix-row.pend");
     const pending = document.querySelectorAll<HTMLButtonElement>(".ix-row.pend");
-    pending[0]!.click();
+    await click(`.ix-row.pend[data-row="${pending[0]!.dataset.row}"]:enabled`);
     check = "start";
     await focus();
     (await wait("[data-approve]:enabled")).click();
@@ -630,10 +636,14 @@ async function proveRead(mode: unknown) {
     check = "draft";
     await focus();
     (await wait("[data-deny-open]")).click();
-    const input = (await wait("[data-deny-input]")) as HTMLInputElement;
-    input.value = "Test the connection";
+    const draft = () =>
+      wait(`[data-deny-input="${pending[1]!.dataset.row}"]`) as Promise<HTMLInputElement>;
+    const reason = "Test the connection";
+    (await draft()).value = reason;
     await wait(`.ix-row:not(.pend)[data-row="${pending[0]!.dataset.row}"]`);
-    if (document.activeElement !== input || !input.value) throw Error();
+    // Late findings can replace the field while preserving the focused draft.
+    const input = await draft();
+    if (document.activeElement !== input || input.value !== reason) throw Error();
     check = "retry draft";
     await focus();
     // Scripted input can exceed maxlength. The native guard must reject before touching the card.
@@ -641,10 +651,10 @@ async function proveRead(mode: unknown) {
     input.setSelectionRange(2, 5);
     (await wait("[data-deny]")).click();
     await wait(".card > .cs-unparsed + .dbar [data-deny]:enabled");
-    const retry = (await wait("[data-deny-input]")) as HTMLInputElement;
+    const retry = await draft();
     if (retry.value !== input.value || retry.selectionStart !== 2 || retry.selectionEnd !== 5)
       throw Error();
-    retry.value = "Test the connection";
+    retry.value = reason;
     retry.setSelectionRange(2, 5);
     for (const checked of [true, false]) {
       await focus();
@@ -656,7 +666,7 @@ async function proveRead(mode: unknown) {
         `.preferences:not([inert]) ${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`,
       );
       (await wait(".preferences [data-close]")).click();
-      const restored = (await wait("[data-deny-input]")) as HTMLInputElement;
+      const restored = await draft();
       if (
         document.activeElement !== gear ||
         restored.value !== retry.value ||
@@ -676,12 +686,6 @@ async function proveRead(mode: unknown) {
     await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
     await invoke("captureSample", "decisions");
     if (!multi) {
-      const click = async (selector: string) => {
-        await focus();
-        const node = await wait(selector);
-        if (node.dataset.row) clickedRow = node.dataset.row;
-        node.click();
-      };
       const submit = async (sample: "create" | "update" | "again") =>
         JSON.parse((await invoke("captureSample", sample)) as string) as string[];
       // History can include the previous decision before the pending list catches up.
