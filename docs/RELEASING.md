@@ -15,12 +15,15 @@ workflows that built and published them (`release-plugin.yml`, `publish-server.y
 ## The app's version
 
 `release-please` owns it. Do not hand-edit versions. One component, the repository root,
-bumps three files from one source of truth: the root `package.json`, and the app's
-`Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`. The app bundle, About and
+bumps five files from one source of truth: the root `package.json`, the app's
+`Cargo.toml` and `Cargo.lock` in `packages/app/src-tauri`, and the `version` line of
+`skills/gatekeeper/SKILL.md` and `skills/install-gatekeeper/SKILL.md`, marked
+`x-release-please-version`. The app bundle, About and
 the embedded service all use the Cargo version. The service checks that the
 host sends that version at startup.
 
-`packages/shared`, `server.json` and the skills stay at 1.3.1. Nothing bumps them any more.
+`packages/shared` and `server.json` stay at 1.3.1. Nothing bumps them any more. The plugin's
+skills stay at the `v1.3.1` tag.
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
 counts toward the next app release, including commits to the shared packages
@@ -184,8 +187,9 @@ These need a human with account access. None of them are in the repo.
    `feat!:`/`BREAKING CHANGE` the major).
 2. release-please opens or updates the Release PR. Its `ci` run waits for a maintainer's
    approval: approve it. Review the version and the CHANGELOG, and wait for `ci` to pass.
-   It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json` and
-   the app's `Cargo.toml` and `Cargo.lock`, with the same version in all of them.
+   It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json`, the
+   app's `Cargo.toml` and `Cargo.lock` and the two skills' `SKILL.md`, with the same version
+   in all of them.
 3. Merge it. release-please creates the draft release and its tag.
 4. Run the release script on the owner's Mac against that tag, and attach its assets.
 5. Publish the draft as the latest release, not a prerelease.

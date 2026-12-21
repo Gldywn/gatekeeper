@@ -1,6 +1,6 @@
 # Gatekeeper install troubleshooting
 
-Read this only when something misbehaves during an install. It is the companion to `SKILL.md` next to it.
+Read this only when something misbehaves while installing the Beekeeper Studio plugin. The steps it names are those of the plugin's [install-gatekeeper skill](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/skills/install-gatekeeper/SKILL.md).
 
 - **The plugin never shows up in Beekeeper.** It depends on the Beekeeper version, a setting and, for a hand install, the folder name. The [install guide](https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#if-the-plugin-never-shows-up) covers every case. Give the human that link; the plugin is theirs to install.
 - **No Gatekeeper tools in the agent at all.** Restart the session. If the tools are still missing, ask the human to check the entry privately as in step 2. They check the scope, whether it is enabled or awaiting approval, and the key their client expects (`mcpServers` or `mcp`).
