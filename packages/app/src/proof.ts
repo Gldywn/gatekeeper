@@ -63,7 +63,10 @@ async function proveRead(mode: unknown) {
     if (!document.hasFocus()) throw Error();
   };
   const resultCell = "[data-result-grid] .tabulator-cell:not(.tabulator-row-header)";
+  let lastSelector = "";
+  let clickedRow = "";
   const wait = async (selector: string) => {
+    lastSelector = selector;
     const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
       const node = document.querySelector<HTMLElement>(selector);
@@ -673,46 +676,59 @@ async function proveRead(mode: unknown) {
     await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
     await invoke("captureSample", "decisions");
     if (!multi) {
-      const click = async (s: string) => (await wait(s)).click();
+      const click = async (selector: string) => {
+        await focus();
+        const node = await wait(selector);
+        if (node.dataset.row) clickedRow = node.dataset.row;
+        node.click();
+      };
+      const submit = async (sample: "create" | "update" | "again") =>
+        JSON.parse((await invoke("captureSample", sample)) as string) as string[];
+      // History can include the previous decision before the pending list catches up.
+      const open = async (id: string) => {
+        const request = CSS.escape(id);
+        await click(`#listQueue .ix-row.pend[data-row="${request}"]:enabled`);
+        await wait(`#queue [data-card="${request}"]`);
+      };
       check = "arm";
       await focus();
-      await invoke("captureSample", "create");
-      await click(".ix-row.pend");
+      const [create] = await submit("create");
+      await open(create);
       await wait(".approve.destructive:disabled");
       if (document.querySelector(".bar [data-choose]")) throw Error();
       await click(".cell .plain");
       await click('[data-setting="readOnly"]:checked');
-      await click(".profile .btn:enabled");
+      await click(".profile footer .btn[data-gesture]:enabled");
       const choose = async (mode: string) => {
         await click(".bar [data-mode-trigger]:enabled");
-        await click(`.bar [data-choose="${mode}"]:enabled`);
+        await click(`.bar .mode-sheet:not([hidden]) [data-choose="${mode}"]:enabled`);
       };
       await choose("destructive");
       const field = (await wait(".typed input")) as HTMLInputElement;
       field.value = "gatekeeper_test";
       field.dispatchEvent(new Event("input"));
-      await click("dialog [value=yes]:enabled");
+      await click("dialog[open] [value=yes][data-gesture]:enabled");
       await wait('.bar [data-chosen="destructive"]');
-      await click(".ix-row.pend");
+      await open(create);
       await click(".approve.destructive:enabled");
       await wait("#inbox:not(:has(.ix-row.pend))");
       check = "change";
       await choose("read");
       await wait('.bar [data-chosen="read"]');
-      await invoke("captureSample", "update");
-      await click(".ix-row.pend");
+      const [update] = await submit("update");
+      await open(update);
       await wait(".approve.write:disabled");
       await choose("write");
-      await click("dialog [value=yes]:enabled");
+      await click("dialog[open] [value=yes][data-gesture]:enabled");
       await click(".approve.write:enabled");
       check = "receipt";
       await wait(resultCell);
       await invoke("captureSample", "receipt");
-      await invoke("captureSample", "again");
+      const [again, remove] = await submit("again");
       await wait(".ix-row.pend + .ix-row.pend");
-      await click(".ix-row.pend");
+      await open(again);
       await wait(".approve.write:enabled");
-      await click(".ix-row.pend + .ix-row.pend");
+      await open(remove);
       await wait(".approve.destructive:disabled");
       check = "disconnect";
       await wait('.bar [data-chosen="write"]');
@@ -776,7 +792,9 @@ async function proveRead(mode: unknown) {
     }
     await invoke("captureSample", "finish");
   } catch {
-    await invoke("captureIssue").catch(() => {});
+    await window.__TAURI__.core
+      .invoke("shell", { action: "captureIssue", selector: lastSelector, clickedRow })
+      .catch(() => {});
     await window.__TAURI__.core.invoke("shell", { action: "proofFailed", check });
   }
 }

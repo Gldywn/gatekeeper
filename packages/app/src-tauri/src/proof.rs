@@ -19,7 +19,6 @@ struct Run {
 }
 
 pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()> {
-    use std::os::unix::fs::OpenOptionsExt;
     let run = window.state::<Run>();
     // The test chooser cancels once, then supplies a path inside its own root.
     if !run
@@ -28,16 +27,7 @@ pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()
     {
         return Ok(false);
     }
-    let path = run
-        .root
-        .join(format!("result-{}.{format}", std::process::id()));
-    File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut f| f.write_all(data.as_bytes()))
-        .map_err(|_| ())?;
+    write_capture(window, "result", format, data.as_bytes())?;
     Ok(true)
 }
 
@@ -214,6 +204,13 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
             window.app_handle().exit(1);
             return Err(());
         }
+        if matches!(client, "create" | "update" | "again") {
+            let run = window.state::<Run>();
+            let tickets = run.tickets.lock().map_err(|_| ())?;
+            let count = if client == "again" { 2 } else { 1 };
+            let first = tickets.len().checked_sub(count).ok_or(())?;
+            return serde_json::to_string(&tickets[first..]).map_err(|_| ());
+        }
         return Ok(String::new());
     }
     let frame_name;
@@ -256,6 +253,16 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "41"
     } else if body == &serde_json::json!({"action":"captureContext"}) {
         "context"
+    } else if let (Some(selector), Some(row)) =
+        (body["selector"].as_str(), body["clickedRow"].as_str())
+        && selector.len() <= 512
+        && row.len() <= 128
+        && body
+            == &serde_json::json!({"action":"captureIssue","selector":selector,"clickedRow":row})
+    {
+        // Keep webview diagnostics beside the private snapshot, off the terminal.
+        write_capture(&window, "Issue", "json", body.to_string().as_bytes())?;
+        "Issue"
     } else if let Some(
         id @ ("03" | "04" | "08" | "05" | "05a" | "32" | "33" | "34" | "35" | "36" | "37" | "39"
         | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38" | "43"
@@ -309,18 +316,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         .recv_timeout(Duration::from_secs(10))
         .map_err(|_| ())?
         .ok_or(())?;
-    let path = window
-        .state::<Run>()
-        .root
-        .join(format!("{name}-{}.tiff", std::process::id()));
-    use std::os::unix::fs::OpenOptionsExt;
-    File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut file| file.write_all(&data))
-        .map_err(|_| ())?;
+    write_capture(&window, name, "tiff", &data)?;
     println!(
         "captured {name} focused={}",
         window.is_focused().map_err(|_| ())?
@@ -343,6 +339,26 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         window.app_handle().exit(0);
     }
     Ok(String::new())
+}
+
+fn write_capture(
+    window: &WebviewWindow,
+    name: &str,
+    extension: &str,
+    data: &[u8],
+) -> Result<(), ()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = window
+        .state::<Run>()
+        .root
+        .join(format!("{name}-{}.{extension}", std::process::id()));
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(data))
+        .map_err(|_| ())
 }
 
 fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
