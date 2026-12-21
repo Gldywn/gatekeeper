@@ -23,11 +23,14 @@ export type ConnectionMode = {
   generation: string;
   offer: number;
   checking?: boolean;
+  opening?: string;
+  rejected?: boolean;
   age?: number | null;
   databaseReadOnly?: boolean | null;
   failures?: number;
   retry?: number;
 };
+export const modeDescription = "Which statements can run once you approve.";
 const modeNames = { read: "Read", write: "Write", destructive: "Destructive" };
 const icons = { read: shieldCheckIcon, write: pencilIcon, destructive: trashIcon };
 const lock =
@@ -197,13 +200,14 @@ export function connectionControls(
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", "Execution mode");
       const inline = group.classList.contains("inline");
+      if (inline)
+        group.closest(".execution")!.querySelector(".set-desc")!.textContent =
+          reason?.text ?? modeDescription;
       if (reason) {
         group.innerHTML = `<button data-mode-trigger><span>Read</span>${lock}</button>`;
         const trigger = group.querySelector("button")!;
         explain(trigger, reason);
         if (focused) trigger.focus({ preventScroll: true });
-        if (inline)
-          group.closest(".execution")!.querySelector(".set-desc")!.textContent = reason.text;
         continue;
       }
       const options = Object.entries(modeNames)
@@ -320,11 +324,14 @@ export function connectionMark(
   ready: boolean,
   seconds?: number | null,
 ) {
-  if (seconds === null) return "lost";
+  if (mode?.rejected || seconds === null) return "lost";
   if (mode?.retry !== undefined || seconds != null)
     return mode?.checking || mode?.retry === 0 || seconds === 0 ? "start" : "lost";
-  if (!ready || mode?.age === null) return mode?.checking ? "start" : "off";
+  if (!ready || mode?.age == null) return mode?.checking ? "start" : "off";
   return (["ok", "one", "two", "three"] as const)[mode?.failures ?? 0];
+}
+export function nextCheck(age: number) {
+  return age >= 15 ? "Checking again shortly." : `Checking again in ${15 - age}s.`;
 }
 function connectionStatus(
   panel: HTMLElement,
@@ -352,7 +359,8 @@ function connectionStatus(
     const state = connectionMark(mode, ready, loss?.seconds);
     const lost = state === "lost",
       live = !lost && state !== "start" && state !== "off";
-    const seconds = loss?.seconds === null ? 0 : Math.min(3, mode?.retry ?? loss?.seconds ?? 3);
+    const seconds =
+      mode?.rejected || loss?.seconds === null ? 0 : Math.min(3, mode?.retry ?? loss?.seconds ?? 3);
     const retry = seconds ? `Retrying in ${seconds} s` : "";
     trigger.classList.toggle("checking", live && !!mode?.checking);
     trigger.setAttribute(
@@ -370,7 +378,9 @@ function connectionStatus(
       emblem.innerHTML = face;
       lastFace = face;
     }
-    if (pop.dataset.mark !== state) {
+    const attempt = mode?.opening ?? "";
+    if (pop.dataset.mark !== state || pop.dataset.attempt !== attempt) {
+      pop.dataset.attempt = attempt;
       if (pop.contains(document.activeElement)) trigger.focus({ preventScroll: true });
       pop.dataset.mark = state;
       const action =
@@ -395,11 +405,13 @@ function connectionStatus(
         : "";
       pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${timer}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
       const command = pop.querySelector("button")!;
-      const request = {
-        action: state === "off" ? "connect" : "disconnect",
-        profileId: p.profileId,
-        destinationRevision: p.destinationRevision,
-      };
+      const request = attempt
+        ? { action: "cancelOpening", attempt }
+        : {
+            action: state === "off" ? "connect" : "disconnect",
+            profileId: p.profileId,
+            destinationRevision: p.destinationRevision,
+          };
       if (state === "off") command.dataset.gesture = JSON.stringify(request);
       command.onclick = () => {
         close();
@@ -410,11 +422,9 @@ function connectionStatus(
     }
     const time = pop.querySelector("time");
     if (time) {
-      const age = mode?.age ?? 0;
-      time.textContent = relAge(Date.now() - 1000 * age);
-      pop.querySelector(".upcoming")!.textContent = lost
-        ? retry
-        : `Checking again in ${Math.max(0, 15 - age)}s.`;
+      const age = mode?.age;
+      time.textContent = age == null ? "" : relAge(Date.now() - 1000 * age);
+      pop.querySelector(".upcoming")!.textContent = lost ? retry : nextCheck(age ?? 0);
     }
   };
 }

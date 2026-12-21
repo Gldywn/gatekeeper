@@ -30,10 +30,12 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   mode: i || readOnly || scenario.lock ? "read" : scenario.mode,
   generation: "g",
   offer: 1,
-  checking: scenario.health === "start",
-  connected: !["off", "lost", "start"].includes(scenario.health ?? ""),
+  checking: scenario.health === "start" || scenario.health === "opening",
+  opening: scenario.health === "opening" ? `opening-${profileId}` : undefined,
+  rejected: scenario.health === "rejected",
+  connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
   failures: Number(scenario.health) || 0,
-  age: 4,
+  age: scenario.health === "rejected" ? undefined : scenario.health === "due" ? 15 : 4,
   databaseReadOnly: scenario.lock === "database",
   retry: scenario.health === "lost" ? 3 : undefined,
 }));
@@ -221,9 +223,16 @@ function shell(body: Body): unknown {
     case "copy":
       if (scenario.feedback === "copy-error") throw Error("copy failed");
       return true;
+    case "cancelOpening": {
+      const mode = modes.find((m) => m.opening && m.opening === body.attempt);
+      if (mode) {
+        mode.opening = undefined;
+        mode.checking = false;
+      }
+      return true;
+    }
     case "editor":
     case "layout":
-    case "cancelOpening":
     case "releaseNotes":
     case "quit":
       return true;

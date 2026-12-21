@@ -653,7 +653,7 @@ fn a_catalog_rejection_survives_a_concurrent_readiness_result() {
 }
 
 #[test]
-fn metadata_and_readiness_share_rejections_and_backoff_per_edit() {
+fn metadata_and_readiness_share_rejections_and_three_second_retries_per_edit() {
     let mut access = Access::default();
     let now = Instant::now();
     let key = (Uuid::new_v4(), Uuid::new_v4());

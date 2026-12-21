@@ -3,7 +3,7 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
-import { type ConnectionMode, connectionMark } from "./modes";
+import { type ConnectionMode, connectionMark, nextCheck } from "./modes";
 import { formatted, positional } from "./results";
 import {
   afterDecision,
@@ -166,8 +166,15 @@ it("counts failures and keeps a periodic check distinct from a reconnect", () =>
     destinationRevision: "d",
     generation: "g",
     offer: 0,
+    age: 4,
   };
   expect(connectionMark(current, false)).toBe("off");
+  expect(connectionMark({ ...current, age: undefined }, true)).toBe("off");
+  expect(connectionMark({ ...current, checking: true, opening: "attempt" }, false)).toBe("start");
+  expect(connectionMark({ ...current, age: undefined, rejected: true }, true)).toBe("lost");
+  expect(nextCheck(4)).toBe("Checking again in 11s.");
+  expect(nextCheck(15)).toBe("Checking again shortly.");
+  expect(nextCheck(16)).toBe("Checking again shortly.");
   expect(
     [0, 1, 2, 3].map((failures) => connectionMark({ ...current, failures, checking: true }, true)),
   ).toEqual(["ok", "one", "two", "three"]);

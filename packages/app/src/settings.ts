@@ -2,7 +2,7 @@ import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../ui/
 import { switchInput } from "../../ui/src/render/controls";
 import { brand, type Color, failure } from "./appearance";
 import { getModels, recipient } from "./models";
-import { connectionControls, explain, helpAuto } from "./modes";
+import { connectionControls, explain, helpAuto, modeDescription } from "./modes";
 import type { Directory, Profile } from "./profile";
 import { identity } from "./rail";
 import type { Snapshot } from "./review";
@@ -35,7 +35,7 @@ export function settingsHtml(profile: Profile) {
   return `<div class="detail-card settings-card" aria-labelledby="settingsTitle">
  <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${identity(profile)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
  <section class="set-group">${section(`${keyIcon}Permissions`)}
- ${row("Execution mode", "Which statements can run once you approve.", '<span class="quick inline"></span>', "execution")}
+ ${row("Execution mode", modeDescription, '<span class="quick inline"></span>', "execution")}
  <button type="button" class="set-row model-link" data-permissions><span class="set-name">Tables and columns</span><span class="set-control">Edit permissions${chevronRight}</span></button>
  <button type="button" class="set-row model-link" data-model><span class="set-name">Decision model</span><span class="model-name" data-recipient></span><span class="set-control">Configure${chevronRight}</span></button>
  ${row(`Auto mode${helpAuto}`, "Run eligible reads without your approval and return their results to your agents.", switchInput("automatic", "Auto mode", false))}

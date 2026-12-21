@@ -56,6 +56,43 @@ impl Access {
         self.watches.insert(id, watch);
     }
 
+    pub(super) fn connection_status(
+        &self,
+        (id, edit): (Uuid, Uuid),
+        revision: Uuid,
+        now: Instant,
+        value: &mut Value,
+    ) {
+        if self.catalog_rejected((id, edit), revision) {
+            value["rejected"] = json!(true);
+            return;
+        }
+        if let Some(route) = self
+            .routes
+            .get(&(id, revision))
+            .filter(|route| route.opening())
+        {
+            value["checking"] = json!(true);
+            value["opening"] = json!(route.attempt.id);
+            return;
+        }
+        if let Some(watch) = self.watches.get(&id) {
+            value["checking"] = json!(watch.probe.is_some());
+            value["age"] = json!(
+                watch
+                    .checked
+                    .map(|at| now.saturating_duration_since(at).as_secs())
+            );
+            value["databaseReadOnly"] = json!(watch.protected);
+            value["failures"] = json!(watch.failures.min(3));
+            if watch.lost() {
+                value["retry"] = json!(watch.remaining(now).as_secs_f64().ceil() as u64);
+            }
+        } else if matches!(self.openings.get(&(id, edit)), Some(Opening::Checking(..))) {
+            value["checking"] = json!(true);
+        }
+    }
+
     pub(in crate::service) fn keep_current(&mut self, profiles: &Profiles) {
         self.manual
             .retain(|(id, rev)| profiles.revision(*id) == Some(*rev));
@@ -200,23 +237,10 @@ impl Host {
             let id: Uuid = serde_json::from_value(value["profileId"].clone()).map_err(|_| ())?;
             self.reviews
                 .refresh_mode(id, &value["mode"], &value["generation"]);
-            if let Some(watch) = self.access.watches.get(&id) {
-                value["checking"] = json!(watch.probe.is_some());
-                value["age"] = json!(
-                    watch
-                        .checked
-                        .map(|at| now.saturating_duration_since(at).as_secs())
-                );
-                value["databaseReadOnly"] = json!(watch.protected);
-                value["failures"] = json!(watch.failures.min(3));
-                if watch.lost() {
-                    value["retry"] = json!(watch.remaining(now).as_secs_f64().ceil() as u64);
-                }
-            } else if self.access.openings.iter().any(|((profile, _), state)| {
-                *profile == id && matches!(state, Opening::Checking(..))
-            }) {
-                value["checking"] = json!(true);
-            }
+            let revision = self.profiles.revision(id).ok_or(())?;
+            let edit = self.profiles.edit_id(id).ok_or(())?;
+            self.access
+                .connection_status((id, edit), revision, now, value);
         }
         Ok(modes)
     }

@@ -59,6 +59,14 @@ impl Route {
         matches!(self.admission, Admission::Closing | Admission::Cancelling)
     }
 
+    pub(super) fn opening(&self) -> bool {
+        matches!(self.admission, Admission::Waiting | Admission::Manual)
+            && !matches!(
+                self.attempt.state.lock().unwrap().stage,
+                Stage::Failed(_) | Stage::Cancelled
+            )
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.admission == Admission::Open && self.attempt.state.lock().unwrap().ready()
     }
@@ -91,6 +99,13 @@ fn routes_require_admission_and_close_before_reaping() {
             catalog_rejection: None,
         },
     );
+    let edit = (profile, profiles.edit_id(profile).unwrap());
+    let status = |access: &Access| {
+        let mut mode = json!({});
+        access.connection_status(edit, key.1, Instant::now(), &mut mode);
+        mode
+    };
+    assert_eq!(status(&access), json!({"checking":true,"opening":id}));
     wait(|| access.routes[&key].attempt.state.lock().unwrap().ready());
     assert_eq!(access.ready().count(), 0);
     let mut waiting = vec![];
@@ -127,9 +142,10 @@ fn routes_require_admission_and_close_before_reaping() {
     assert!(!keep(route, &grant));
     route.admission = Admission::Open;
     assert_eq!(access.route_id(key.0, key.1), Some(id));
-    let edit = (profile, profiles.edit_id(profile).unwrap());
+    assert_eq!(status(&access), json!({}));
     access.reject_catalog(edit, key.1);
     assert!(access.catalog_rejected(edit, key.1));
+    assert_eq!(status(&access), json!({"rejected":true}));
     assert!(!access.catalog_rejected((profile, Uuid::new_v4()), key.1));
     assert_eq!(access.probe_delay(edit, Instant::now()), Some(0));
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
