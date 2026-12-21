@@ -3,6 +3,7 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
+import { type ConnectionMode, connectionMark } from "./modes";
 import { formatted, positional } from "./results";
 import { afterDecision, localReviews, nextWaiting, type Review, reviewCard } from "./review";
 
@@ -82,21 +83,61 @@ it("keeps the active profile and revision separate", () => {
   ).toEqual([a]);
 });
 
-it("keeps the scroll check and leaves the read-only restriction to PostgreSQL", async () => {
+it("keeps the scroll check for every approvable class", async () => {
   expect(await loadPgParser()).toBe(true);
   for (const sql of ["SELECT 1", "SELECT (", "DELETE FROM sample", "UPDATE t SET i=0"]) {
-    const html = reviewCard({
-      ...row("a", { sql }),
-      state: "ready",
-      leaseId: "a",
-      leaseExpiresAt: 1,
-    });
+    const html = reviewCard(
+      {
+        ...row("a", { sql }),
+        state: "ready",
+        leaseId: "a",
+        leaseExpiresAt: 1,
+      },
+      { mode: "destructive" },
+    );
     expect(html).toContain("sql-frame");
     expect(html).toContain("data-approve");
     expect(html).not.toContain("mode is required");
   }
 });
 
+it("requires a fresh approval within the armed mode, including the second click for unknown SQL", () => {
+  const card = { ...row("a"), leaseId: "a", leaseExpiresAt: 1, state: "ready" as const };
+  for (const mode of ["read", "write", "destructive"] as const) {
+    for (const verdict of ["read", "write", "destructive", "unknown"] as const) {
+      const html = reviewCard(card, { mode, verdict, parser: true });
+      const allowed =
+        verdict === "unknown" || verdict === "read" || mode === "destructive" || mode === verdict;
+      expect(html.includes("sql-frame")).toBe(allowed);
+      if (verdict === "unknown") expect(html).toContain("unread-alert");
+      if (verdict === "write" || verdict === "destructive") {
+        expect(html).toContain(`Approve ${verdict}`);
+        expect(reviewCard(card, { mode, verdict }, true)).not.toContain("sql-frame");
+      }
+      expect(reviewCard(card, { mode, verdict, parser: false })).not.toContain("sql-frame");
+    }
+  }
+});
+it("counts failures and keeps a periodic check distinct from a reconnect", () => {
+  const current: ConnectionMode = {
+    mode: "read",
+    profileId: "p",
+    destinationRevision: "d",
+    generation: "g",
+    offer: 0,
+  };
+  expect(connectionMark(current, false)).toBe("off");
+  expect(
+    [0, 1, 2, 3].map((failures) => connectionMark({ ...current, failures, checking: true }, true)),
+  ).toEqual(["ok", "one", "two", "three"]);
+  for (const retry of [3, 2, 1]) expect(connectionMark({ ...current, retry }, false)).toBe("lost");
+  expect(connectionMark({ ...current, retry: 0, checking: true }, false)).toBe("start");
+});
+it("preserves affected and returned counts independently in exports", () => {
+  const data = { fields: [], rows: [], truncated: false, rowCount: null, affectedRows: 0 };
+  expect(positional(data)).toMatchObject(data);
+  expect(JSON.parse(formatted("json", data))).toEqual(data);
+});
 it("uses separate grid keys even if both columns have the same title", () => {
   const title = { name: "tag", typeOid: 25 };
   const data = {

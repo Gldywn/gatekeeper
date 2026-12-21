@@ -23,6 +23,20 @@ type Handler = (event: { payload: string }) => void;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
+const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
+const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) => ({
+  profileId,
+  destinationRevision,
+  mode: i || readOnly || scenario.lock ? "read" : scenario.mode,
+  generation: "g",
+  offer: 1,
+  checking: scenario.health === "start",
+  connected: !["off", "lost", "start"].includes(scenario.health ?? ""),
+  failures: Number(scenario.health) || 0,
+  age: 4,
+  databaseReadOnly: scenario.lock === "database",
+  retry: scenario.health === "lost" ? 3 : undefined,
+}));
 let drafts = feedbackDrafts();
 let openFailed = false;
 const decided = new Map<string, Entry[]>(
@@ -59,7 +73,8 @@ function settle(reference: string, decision: string, reason?: string) {
       reason: reason ?? null,
       error: null,
       rowCount: rows?.rowCount ?? null,
-      affectedRows: null,
+      affectedRows: rows?.affectedRows ?? null,
+      verdict: row.verdict,
       kept: !!rows,
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
@@ -107,9 +122,13 @@ function shell(body: Body): unknown {
         agents: roster,
         lost: [],
         routes: [],
-        reviews: pending,
-        ready: directory.map((p) => p.profileId),
-        automatic: scenario.auto && directory[0] ? [directory[0].profileId] : [],
+        reviews: pending.map((row) => ({
+          ...row,
+          mode: modes.find((m) => m.profileId === row.profileId)?.mode,
+        })),
+        modes,
+        ready: modes.filter((m) => m.connected).map((m) => m.profileId),
+        automatic: [...automatic],
       };
     case "service":
       return { state: scenario.service, usage: !!usage };
@@ -137,7 +156,35 @@ function shell(body: Body): unknown {
       if (!entry?.kept) throw Error("no rows");
       return result(entry.sql);
     }
+    case "autoMode":
+      if (body.enabled) automatic.add(String(body.profileId));
+      else automatic.delete(String(body.profileId));
+      return !!body.enabled;
+    case "dismissSchema":
+    case "mode":
+    case "connect":
+    case "disconnect": {
+      const m = modes.find((m) => m.profileId === body.profileId)!;
+      if (body.action === "dismissSchema") {
+        m.offer = 0;
+        return;
+      }
+      if (body.action === "mode") m.mode = body.mode as typeof m.mode;
+      else {
+        m.connected = body.action === "connect";
+        m.mode = "read";
+        m.retry = undefined;
+        m.checking = false;
+      }
+      m.generation += "+";
+      for (const row of pending)
+        if (row.profileId === m.profileId && !row.startedAt && row.verdict !== "read")
+          row.reference += "+";
+      return;
+    }
     case "review":
+      if (body.decision === "confirm") return "confirmation";
+      if (body.decision === "dismiss") return;
       settle(String(body.reference), String(body.decision), body.reason as string | undefined);
       return true;
     case "settings": {

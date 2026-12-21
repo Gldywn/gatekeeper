@@ -55,6 +55,7 @@ export interface Proposal {
 
 // Host-side audit record served by GET /activity: SQL and metadata, never result rows.
 export interface ActivityEntry {
+  verdict?: AccessMode | "unknown" | "blocked" | null;
   id: string;
   createdAt: number;
   decidedAt: number | null;

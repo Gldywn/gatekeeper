@@ -1,0 +1,417 @@
+import type { AccessMode } from "@gatekeeper/shared";
+import { rank } from "../../sql/src/risk";
+import { escapeName, relAge } from "../../ui/src/html";
+import {
+  alertTriangleIcon,
+  checkIcon,
+  helpCircleIcon,
+  pencilIcon,
+  shieldCheckIcon,
+  trashIcon,
+  xIcon,
+} from "../../ui/src/icons";
+import { autoIcon } from "../../ui/src/render/auto";
+import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
+import { confirmChange, type Profile } from "./profile";
+import { identity } from "./rail";
+import type { Snapshot } from "./review";
+
+export type ConnectionMode = {
+  profileId: string;
+  destinationRevision: string;
+  mode: AccessMode;
+  generation: string;
+  offer: number;
+  checking?: boolean;
+  age?: number | null;
+  databaseReadOnly?: boolean | null;
+  failures?: number;
+  retry?: number;
+};
+const modeNames = { read: "Read", write: "Write", destructive: "Destructive" };
+const icons = { read: shieldCheckIcon, write: pencilIcon, destructive: trashIcon };
+const lock =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>';
+const chevrons =
+  '<svg viewBox="0 0 14 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.7 6 3.3-3.3L10.3 6M3.7 10l3.3 3.3 3.3-3.3"/></svg>';
+export const helpAuto =
+  '<button type="button" class="help-auto" aria-label="About Auto mode">' +
+  helpCircleIcon +
+  "</button>";
+
+function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => void) {
+  trigger.setAttribute("aria-expanded", "false");
+  const close = () => {
+    pop.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("focusin", outside, true);
+    document.removeEventListener("keydown", key, true);
+    window.removeEventListener("resize", close);
+  };
+  function outside(event: Event) {
+    if (
+      !trigger.isConnected ||
+      (!trigger.contains(event.target as Node) && !pop.contains(event.target as Node))
+    )
+      close();
+  }
+  function key(event: KeyboardEvent) {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    close();
+    trigger.focus({ preventScroll: true });
+  }
+  trigger.onclick = () => {
+    if (!pop.hidden) return close();
+    pop.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("resize", close);
+    position();
+  };
+  return close;
+}
+
+const reasons = {
+  Gatekeeper: "Read-only connection is on.",
+  Database: "This database only allows reads.",
+};
+export function protection(profile: Pick<Profile, "readOnly">, current?: ConnectionMode) {
+  if (profile.readOnly !== false) return { source: "Gatekeeper", text: reasons.Gatekeeper };
+  if (current?.databaseReadOnly) return { source: "Database", text: reasons.Database };
+}
+export function explain(trigger: HTMLButtonElement, reason?: ReturnType<typeof protection>) {
+  const pop = document.createElement("span");
+  pop.className = `mode-help ${reason ? "locked" : "explain"}`;
+  pop.hidden = true;
+  pop.innerHTML = `<strong><i>${reason ? lock : autoIcon}</i>${reason?.source ?? "Auto mode"}</strong><p>${reason?.text ?? "Auto mode only approves reads. Write and Destructive always need your approval."}</p>`;
+  trigger.after(pop);
+  popup(trigger, pop, () => {
+    const r = trigger.getBoundingClientRect(),
+      center = r.left + r.width / 2;
+    const left = Math.min(
+      window.innerWidth - pop.offsetWidth - 9,
+      Math.max(9, center - pop.offsetWidth / 2),
+    );
+    pop.style.left = `${left}px`;
+    const anchor = trigger.closest(".auto-tools") ?? trigger;
+    pop.style.top = `${anchor.getBoundingClientRect().bottom + 9}px`;
+    pop.style.setProperty("--point", `${center - left}px`);
+  });
+}
+
+function modal(title: string, body: string, action: string, danger: boolean, request: object) {
+  const t = document.createElement("template");
+  t.innerHTML = body;
+  const answer = confirmChange(title, t.content, action);
+  const dialog = document.querySelector<HTMLDialogElement>(
+    "dialog.confirm-change[open]:last-of-type",
+  )!;
+  dialog.classList.add("proposal-modal");
+  const button = dialog.querySelector<HTMLButtonElement>("[value=yes]")!;
+  button.classList.toggle("danger", danger);
+  button.dataset.gesture = JSON.stringify(request);
+  return { dialog, button, answer };
+}
+function arm(p: Profile, m: AccessMode, auto: boolean, request: object) {
+  const danger = m === "destructive";
+  const title = `Enable ${modeNames[m]} Mode`;
+  const explanation = danger
+    ? "Destructive mode lets you approve <code>DELETE</code>, <code>DROP</code>, <code>TRUNCATE</code> and other data-changing statements. Creating a table or index also requires Destructive mode."
+    : "Write mode lets you approve <code>INSERT</code> and <code>UPDATE</code> statements. Each still runs only on your one-click approval, one at a time.";
+  const notice = auto
+    ? `${danger ? "Destructive statements" : "Writes"} always wait for you. Auto mode only approves reads.`
+    : danger
+      ? "Write and Destructive always need your approval."
+      : "";
+  const challenge = danger
+    ? `<label class="typed">Type the database name to confirm.<input type="text" spellcheck="false" autocomplete="off" placeholder="${escapeName(p.database)}"></label>`
+    : "";
+  const body = `<div class="arm-context">${identity(p)}</div><p>${explanation}</p>${notice ? `<p class="privacy">${notice}</p>` : ""}${challenge}`;
+  const { dialog, button, answer } = modal(title, body, title, danger, request);
+  if (danger) {
+    const field = dialog.querySelector("input")!;
+    button.disabled = true;
+    field.oninput = () => {
+      button.disabled = !field.value.trim() || field.value !== p.database;
+    };
+    field.focus();
+  }
+  return { dialog, answer };
+}
+
+export function confirmRun(p: Profile, mode: AccessMode, sql: string, request: object) {
+  const editing = mode !== "read";
+  const body = `<div class="run-facts arm-context">${identity(p)}</div>
+  <div class="unread-alert" role="alert">${alertTriangleIcon}<span>${UNREAD_SENTENCE}<span>${editing ? "It can change or delete data." : "It will run read-only."}</span></span></div>
+  <div class="run-sql"><div class="run-mode">Execution mode<span class="mode-badge" data-chosen="${mode}">${icons[mode]}${modeNames[mode]}</span></div><pre dir="ltr">${sqlBody(sql, true, "postgresql")}</pre></div>`;
+  return modal("Run this statement?", body, "Run statement", editing, request);
+}
+
+export function connectionControls(
+  panel: HTMLElement,
+  profile: Profile,
+  edit: () => void,
+  refresh: () => void,
+) {
+  const { profileId, destinationRevision } = profile;
+  const context = { profileId, destinationRevision };
+  const send = async (request: object) => {
+    try {
+      await window.__TAURI__.core.invoke("shell", request);
+    } catch {
+      console.warn("Connection or approval authority changed");
+    } finally {
+      refresh();
+    }
+  };
+  const status = connectionStatus(panel, profile, edit, send);
+  let dialog: HTMLDialogElement | undefined;
+  return (state: Snapshot) => {
+    const current = state.modes?.find(
+      (m) => m.profileId === profileId && m.destinationRevision === destinationRevision,
+    );
+    const ready = state.ready.includes(profileId);
+    status(
+      current,
+      ready,
+      state.lost?.find((l) => l.id === profileId),
+    );
+    const mode = current?.mode ?? "read";
+    const reason = protection(profile, current);
+    const disabled = !ready || current?.databaseReadOnly !== false;
+    const auto = !!state.automatic?.includes(profileId);
+    const key = JSON.stringify([mode, reason, disabled, current?.generation, auto]);
+    for (const group of panel.querySelectorAll<HTMLElement>(".quick")) {
+      if (group.dataset.key === key) continue;
+      const focused = group.contains(document.activeElement);
+      if (group.dataset.key) dialog?.close();
+      group.dataset.key = key;
+      group.dataset.chosen = mode;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "Execution mode");
+      const inline = group.classList.contains("inline");
+      if (reason) {
+        group.innerHTML = `<button data-mode-trigger><span>Read</span>${lock}</button>`;
+        const trigger = group.querySelector("button")!;
+        explain(trigger, reason);
+        if (focused) trigger.focus({ preventScroll: true });
+        if (inline)
+          group.closest(".execution")!.querySelector(".set-desc")!.textContent = reason.text;
+        continue;
+      }
+      const options = Object.entries(modeNames)
+        .map(([m, name]) => {
+          const active = m === mode;
+          return `<button data-choose="${m}" aria-label="${name}" aria-pressed="${active}" ${disabled ? "disabled" : ""}><span class="mode-symbol">${active ? checkIcon : ""}</span><span class="mode-label">${name}</span></button>`;
+        })
+        .join("");
+      group.innerHTML = inline
+        ? options
+        : `<button data-mode-trigger ${disabled ? "disabled" : ""}><span>${modeNames[mode]}</span>${chevrons}</button><div class="mode-sheet" role="group" aria-label="Execution mode" hidden>${options}</div>`;
+      const trigger = group.querySelector<HTMLButtonElement>("[data-mode-trigger]");
+      const sheet = group.querySelector<HTMLElement>(".mode-sheet");
+      const close =
+        trigger && sheet
+          ? popup(trigger, sheet, () =>
+              sheet
+                .querySelector<HTMLButtonElement>("[aria-pressed=true]")
+                ?.focus({ preventScroll: true }),
+            )
+          : undefined;
+      const choices = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-choose]"));
+      if (focused)
+        (trigger ?? choices.find((c) => c.dataset.choose === mode))?.focus({ preventScroll: true });
+      group.onkeydown = (e) => {
+        if (sheet?.hidden || !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key))
+          return;
+        e.preventDefault();
+        const dir = ["ArrowDown", "ArrowRight"].includes(e.key) ? 1 : -1;
+        choices[
+          (choices.indexOf(document.activeElement as HTMLButtonElement) + dir + choices.length) %
+            choices.length
+        ].focus();
+      };
+      for (const option of choices) {
+        const next = option.dataset.choose as AccessMode;
+        const request = {
+          action: "mode",
+          ...context,
+          mode: next,
+          expected: current?.generation,
+          challenge: next === "destructive" ? profile.database : undefined,
+        };
+        const raise = rank(next) > rank(mode);
+        if (!raise && next !== mode) option.dataset.gesture = JSON.stringify(request);
+        option.onclick = async (e) => {
+          close?.();
+          trigger?.focus({ preventScroll: true });
+          if (!group.isConnected || e.detail > 1 || next === mode || disabled) return;
+          if (raise) {
+            const confirmation = arm(profile, next, auto, request);
+            dialog = confirmation.dialog;
+            if (!(await confirmation.answer) || !group.isConnected || group.dataset.key !== key)
+              return;
+          }
+          await send(request);
+        };
+      }
+    }
+  };
+}
+const failure = '<path d="M7 3.55V7.45" stroke-width="1.85"/><circle cx="7" cy="10.25" r="1.03"/>';
+const marks = {
+  off: '<g transform="translate(-.14 .2) rotate(40 7 7)"><path d="M5.28 2.75v2.7m3.44-2.7v2.7M7 9v2.22" stroke-width="1.45"/><path d="M3.55 5.03h6.9v1A3.1 3.1 0 0 1 7.3 9.18h-.6a3.1 3.1 0 0 1-3.15-3.15Z" fill="currentColor" stroke-width=".58"/></g>',
+  ok: '<path d="m3.4 7 2.45 2.55 5.1-5.3" stroke-width="1.75"/>',
+  one: failure,
+  two: failure,
+  three: failure,
+  lost: '<path d="m4.2 4.2 5.6 5.6m0-5.6-5.6 5.6" stroke-width="1.65"/>',
+  start: [3.5, 7, 10.5].map((x) => `<circle cx="${x}" cy="7" r=".95"/>`).join(""),
+};
+const digits: Record<number, string> = {
+  3: "M4.98 5.1C5.13 3.17 9.05 3.04 9.05 5.22C9.05 6.35 8.15 6.81 6.75 6.81M6.75 6.81C8.3 6.81 9.2 7.24 9.2 8.55C9.2 10.96 5.02 10.93 4.77 8.83",
+  2: "M4.94 5.36C5.03 3.06 9.08 3.02 9.08 5.33C9.08 7.25 5.24 7.79 4.93 10.04H9.18",
+  1: "M5.5 5.32Q6.85 5.13 7.52 3.87V10.11",
+};
+function badge(state: keyof typeof marks, count = 0) {
+  const seconds = state === "lost" && count;
+  const face = seconds
+    ? '<path stroke-width="1.55" transform="translate(' +
+      (count === 1 ? "1.08" : ".1") +
+      ' 0)" d="' +
+      digits[count] +
+      '"/><path transform="translate(' +
+      (count === 1 ? "-.32" : "0") +
+      ' 0)" stroke-width="1.36" d="M14.96 6.16c-.44-1.2-3.38-1.16-3.38.28 0 1.5 3.54.67 3.54 2.53 0 1.54-3.13 1.69-3.73.23"/>'
+    : marks[state];
+  return (
+    '<span class="gem" data-mark="' +
+    state +
+    '" ' +
+    (seconds ? `data-seconds="${count}s" ` : "") +
+    'aria-hidden="true"><svg viewBox="0 0 ' +
+    (seconds ? 20 : 14) +
+    ' 14">' +
+    face +
+    "</svg></span>"
+  );
+}
+
+const power =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M12 2v10m-5.8-7a9 9 0 1 0 11.6 0"/></svg>';
+const titles = {
+  ok: "Last check passed",
+  one: "Last check failed",
+  two: "2 checks failed in a row",
+  three: "3 checks failed in a row",
+  lost: "Connection lost.",
+  off: "Disconnected",
+  start: "Connecting…",
+};
+export function connectionMark(
+  mode: ConnectionMode | undefined,
+  ready: boolean,
+  seconds?: number | null,
+) {
+  if (seconds === null) return "lost";
+  if (mode?.retry !== undefined || seconds != null)
+    return mode?.checking || mode?.retry === 0 || seconds === 0 ? "start" : "lost";
+  if (!ready || mode?.age === null) return mode?.checking ? "start" : "off";
+  return (["ok", "one", "two", "three"] as const)[mode?.failures ?? 0];
+}
+function connectionStatus(
+  panel: HTMLElement,
+  p: Profile,
+  edit: () => void,
+  send: (request: object) => Promise<void>,
+) {
+  const trigger = panel.querySelector<HTMLButtonElement>(".bar .inspect")!;
+  trigger.setAttribute("aria-controls", "details");
+  let lastFace = "";
+  const emblem = document.createElement("i");
+  emblem.className = "emblem";
+  trigger.querySelector(".mini-cell")!.append(emblem);
+  const pop = document.createElement("section");
+  pop.id = "details";
+  pop.hidden = true;
+  pop.setAttribute("aria-label", "Database");
+  trigger.after(pop);
+  const close = popup(trigger, pop, () => {
+    const rect = trigger.closest(".bar")!.getBoundingClientRect();
+    pop.style.left = `${rect.left}px`;
+    pop.style.top = `${rect.bottom + 3}px`;
+  });
+  return (mode: ConnectionMode | undefined, ready: boolean, loss?: { seconds: number | null }) => {
+    const state = connectionMark(mode, ready, loss?.seconds);
+    const lost = state === "lost",
+      live = !lost && state !== "start" && state !== "off";
+    const seconds = loss?.seconds === null ? 0 : Math.min(3, mode?.retry ?? loss?.seconds ?? 3);
+    const retry = seconds ? `Retrying in ${seconds} s` : "";
+    trigger.classList.toggle("checking", live && !!mode?.checking);
+    trigger.setAttribute(
+      "aria-label",
+      p.name +
+        ", " +
+        p.database +
+        ", " +
+        (live ? "Connected, " : "") +
+        titles[state] +
+        (lost ? ` ${retry}` : ""),
+    );
+    const face = badge(state, seconds);
+    if (lastFace !== face) {
+      emblem.innerHTML = face;
+      lastFace = face;
+    }
+    if (pop.dataset.mark !== state) {
+      if (pop.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+      pop.dataset.mark = state;
+      const action =
+        state === "off"
+          ? "Connect"
+          : state === "start"
+            ? "Cancel"
+            : lost
+              ? "Edit connection"
+              : "Disconnect";
+      const glyph = state === "start" ? xIcon : lost ? pencilIcon : power;
+      const result = `<div class="probe-result"><strong>${titles[state]}</strong>${live ? "<time></time>" : ""}</div>`;
+      const last = lost
+        ? '<div class="check-line"><span>Last check failed</span><time></time></div>'
+        : "";
+      const timer = live || lost ? '<div class="upcoming" role="timer"></div>' : "";
+      const clipped = Array.from(trigger.querySelectorAll("b,code")).some(
+        (e) => e.scrollWidth > e.clientWidth,
+      );
+      const name = clipped
+        ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
+        : "";
+      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${timer}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
+      const command = pop.querySelector("button")!;
+      const request = {
+        action: state === "off" ? "connect" : "disconnect",
+        profileId: p.profileId,
+        destinationRevision: p.destinationRevision,
+      };
+      if (state === "off") command.dataset.gesture = JSON.stringify(request);
+      command.onclick = () => {
+        close();
+        trigger.focus({ preventScroll: true });
+        if (lost || loss?.seconds === null) edit();
+        else void send(request);
+      };
+    }
+    const time = pop.querySelector("time");
+    if (time) {
+      const age = mode?.age ?? 0;
+      time.textContent = relAge(Date.now() - 1000 * age);
+      pop.querySelector(".upcoming")!.textContent = lost
+        ? retry
+        : `Checking again in ${Math.max(0, 15 - age)}s.`;
+    }
+  };
+}

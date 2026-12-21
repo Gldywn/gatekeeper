@@ -26,6 +26,16 @@ export const scenario = {
   // How long an approved read runs before its result comes back.
   delay: num("delay", 800),
   auto: num("auto", 0),
+  mode:
+    params.get("mode") === "destructive"
+      ? ("destructive" as const)
+      : params.get("mode") === "write"
+        ? ("write" as const)
+        : ("read" as const),
+  lock: params.get("lock"),
+  health: params.get("health"),
+  changes: params.get("changes"),
+  sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
@@ -94,11 +104,11 @@ export function profiles(): Profile[] {
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
-    settings: { color: c.color, schemaAccess: i === 0, recentlyResolved: 20 },
+    settings: { color: c.color, schemaAccess: i === 0 && !!scenario.sharing, recentlyResolved: 20 },
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
-    readOnly: true,
+    readOnly: scenario.lock === "profile",
     hasPassword: true,
     caName: null,
   }));
@@ -206,6 +216,74 @@ const PENDING: [keyof typeof SQL, string][] = [
   ["notes", "read the latest support notes"],
 ];
 
+const update = {
+  intent: "Update spring prices",
+  sql: "UPDATE items SET price = 12.00 WHERE id IN (101, 102)",
+};
+const returning = { ...update, sql: `${update.sql} RETURNING id, price;` };
+const del = {
+  intent: "Remove expired offers",
+  sql: "DELETE FROM offers WHERE ends_at < CURRENT_DATE;",
+};
+const next = {
+  intent: "Set the summer discount",
+  sql: "UPDATE offers SET discount = 0.15 WHERE id = 351;",
+};
+const unknown = {
+  intent: "Update the first two prices",
+  sql: "UPDATE items\nSET price = 12.00\nORDER BY id LIMIT 2;",
+};
+const changes = [
+  { ...returning, verdict: "write" as const },
+  { ...del, verdict: "destructive" as const },
+  { ...unknown, verdict: "unknown" as const },
+  { ...next, verdict: "write" as const },
+];
+const receipts: [{ sql: string; intent: string }, number | null, number | null, string?][] = [
+  [returning, 2, 2],
+  [{ ...update, sql: `${update.sql};` }, 2, 0],
+  [
+    { intent: "Retire the winter offer", sql: "UPDATE offers SET active = false WHERE id = 82;" },
+    0,
+    0,
+  ],
+  [
+    { intent: "Index offer dates", sql: "CREATE INDEX offers_end ON offers (ends_at);" },
+    null,
+    null,
+  ],
+  [
+    {
+      intent: "Reprice the full catalog",
+      sql: "UPDATE items SET price = 12.00 RETURNING id, price;",
+    },
+    12500,
+    12500,
+  ],
+  [
+    { intent: "Adjust the sale price", sql: "UPDATE items SET price = 9.00 WHERE id = 184;" },
+    null,
+    null,
+    "The query failed at execution.",
+  ],
+  [
+    {
+      intent: "Reprice featured items",
+      sql: "UPDATE items SET price = 18.00 WHERE featured RETURNING id, price;",
+    },
+    3,
+    3,
+  ],
+  [
+    {
+      intent: "Extend the flash sale",
+      sql: "UPDATE offers SET ends_at = CURRENT_DATE + 2 WHERE id = 443;",
+    },
+    null,
+    null,
+    "execution_unknown",
+  ],
+];
 export function reviews(list: Profile[]): Review[] {
   const [first, second] = list;
   if (!first) return [];
@@ -217,13 +295,32 @@ export function reviews(list: Profile[]): Review[] {
       reference: `ref-${i + 1}`,
       profileId: first.profileId,
       destinationRevision: first.destinationRevision,
-      sql: SQL[key],
-      intent,
+      parser: true,
+      ...(scenario.changes
+        ? changes[
+            (i + (scenario.changes === "unknown" ? 2 : scenario.changes === "delete" ? 1 : 0)) %
+              changes.length
+          ]
+        : { sql: SQL[key], intent, verdict: "read" as const }),
       createdAt: NOW - (25 - i * 4) * 1000,
       expiresAt: NOW + (4.5 + i * 0.1) * MIN,
       sessionId: s.sessionId,
       session: s,
       facts: null,
+      ...(scenario.changes && scenario.changes !== "unknown" && i === 0
+        ? {
+            permissions: {
+              hits: [
+                {
+                  schema: "public",
+                  table: scenario.changes === "delete" ? "offers" : "items",
+                  property: "client_data" as const,
+                },
+              ],
+              unresolved: false,
+            },
+          }
+        : {}),
       decision: null,
     };
   });
@@ -236,6 +333,7 @@ export function reviews(list: Profile[]): Review[] {
       profileId: second.profileId,
       destinationRevision: second.destinationRevision,
       sql: SQL.active,
+      verdict: "read",
       intent: "weekly active customers since August",
       startedAt: undefined,
     });
@@ -261,6 +359,9 @@ export function history(list: Profile[]): Entry[] {
     const decidedAt = NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
     const sql = scenario.usage === "columns" && i === 0 ? "SELECT 1, 2 AS total, 3" : SQL[key];
     const rows = state === "approved" ? result(sql) : null;
+    const receipt =
+      scenario.changes &&
+      receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -282,6 +383,23 @@ export function history(list: Profile[]): Entry[] {
       reasonTyped: state === "rejected" ? true : undefined,
       sentCount: rows?.rows.length ?? null,
       truncated: false,
+      ...(receipt
+        ? {
+            ...receipt[0],
+            verdict: receipt[0].sql.startsWith("CREATE")
+              ? ("destructive" as const)
+              : ("write" as const),
+            state: receipt[3] ? ("failed" as const) : ("approved" as const),
+            approval: { source: "human" as const },
+            error: receipt[3] ?? null,
+            reason: null,
+            affectedRows: receipt[1],
+            rowCount: receipt[2],
+            kept: !!receipt[2] && receipt[2] !== 3,
+            truncated: receipt[2] === 12500,
+            sentCount: Math.min(10000, receipt[2] ?? 0),
+          }
+        : {}),
     };
   });
 }
@@ -337,6 +455,22 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
+  const receipt = receipts.find(([query]) => query.sql === sql);
+  if (receipt) {
+    const count = receipt[2] ?? 0;
+    return {
+      ...table(
+        [
+          ["id", 23],
+          ["price", NUMERIC],
+        ],
+        Array.from({ length: Math.min(10000, count) }, (_, i) => [String(101 + i), "12.00"]),
+      ),
+      rowCount: receipt[2],
+      affectedRows: receipt[1] ?? undefined,
+      truncated: count > 10000,
+    };
+  }
   if (sql === "SELECT 1, 2 AS total, 3")
     return table(
       [
@@ -406,6 +540,14 @@ const cloud = {
 export function catalog(): Catalog {
   return {
     policy: "sql-v6",
+    selected: {
+      model: "jev-1.13.0",
+      revision: "example",
+      inUse: true,
+      hasKey: true,
+      thresholds: null,
+      needsUpdate: false,
+    },
     available: [
       {
         ...cloud,

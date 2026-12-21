@@ -350,6 +350,7 @@ export function receiptPg(sql: string): Receipt | null {
   const stmts = read ? stmtsOf(read) : [];
   if (stmts.length !== 1) return null;
   const [kind, body] = Object.entries(stmts[0])[0] ?? [];
+  if (kind === "IndexStmt") return { op: "CREATE INDEX", tables: [] };
   const op = RECEIPT[kind];
   if (!op || !isNode(body) || body.withClause) return null;
   const ops = tableOpsPg(sql);
