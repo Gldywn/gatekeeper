@@ -22,8 +22,24 @@ remove_folder() {
 clean_stages() {
   local dir
   for dir in "$applications"/.gatekeeper.??????; do
-    [[ $dir =~ /\.gatekeeper\.[a-zA-Z0-9]{6}$ && -d $dir && ! -L $dir && -O $dir && ! -e $dir/keep ]] || continue
-    remove_folder "$dir"
+    [[ $dir =~ /\.gatekeeper\.[a-zA-Z0-9]{6}$ && -d $dir && ! -L $dir && -O $dir ]] || continue
+    if [[ -e $dir/keep ]]; then
+      echo "Saved copy at $dir/Gatekeeper.app." >&2
+    else
+      remove_folder "$dir"
+    fi
+  done
+}
+
+check_cargo_config() {
+  local dir file
+  dir=$(pwd -P)/packages/app/src-tauri
+  while true; do
+    for file in "$dir/.cargo/config" "$dir/.cargo/config.toml"; do
+      if [[ -e $file || -L $file ]]; then stop "Cannot build with Cargo settings at $file."; fi
+    done
+    [[ -n $dir ]] || break
+    dir=${dir%/*}
   done
 }
 
@@ -88,20 +104,25 @@ install_app() {
   trap '' INT TERM HUP
   : >"$stage/keep"
   swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" "$app" >&3 || result=$?
-  if [[ $result -ge 4 && $inode != 0 ]]; then
-    stop "Gatekeeper could not start. Previous copy kept at $app."
+  # Exit 4 follows a successful swap. A killed helper can leave either bundle in staging.
+  if [[ $result == 4 && $inode != 0 ]]; then
+    stop "Gatekeeper or its service is unavailable. Previous copy kept at $app."
   fi
-  rm "$stage/keep" || echo "Could not remove the marker in $stage." >&2
-  if [[ $result -ge 4 ]]; then stop "Gatekeeper could not start."; fi
-  if [[ $result == 3 ]]; then
+  if [[ $result != 0 && $inode != 0 && $(stat -f %i "$app" 2>/dev/null) == "$inode" ]]; then
+    echo "Previous copy kept at $app." >&2
+  else
+    rm "$stage/keep" || echo "Could not remove the marker in $stage." >&2
+  fi
+  if [[ $result == 4 ]]; then stop "Gatekeeper or its service is unavailable."; fi
+  if [[ $result == 1 || $result == 2 ]]; then exit "$result"; fi
+  if [[ $result != 0 ]]; then
     # Quit may have finished an in-app update. Verify the replacement before opening it.
-    inode=$(stat -f %i "$installed")
+    inode=$(stat -f %i "$installed" 2>/dev/null) || stop "The install failed. No app to reopen."
     verify_app "$installed"
     swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" >&3 ||
-      stop "The install failed and Gatekeeper could not reopen."
+      stop "The install failed. Check Gatekeeper and its service."
     stop "The install failed. Gatekeeper reopened."
   fi
-  if [[ $result != 0 ]]; then exit "$result"; fi
   trap - EXIT
   cleanup_install
   echo "Installed Gatekeeper $version (${revision:0:7})." >&3

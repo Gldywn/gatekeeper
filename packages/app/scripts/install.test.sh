@@ -30,7 +30,7 @@ case $tool in
     test "$CARGO_NET_OFFLINE" = true
     test "$CARGO_HOME" != "$HOME/.cargo"
     if [[ $* == *'run bundle' ]]; then
-      test ! -e packages/app/src-tauri/target/release/bundle
+      test ! -e packages/app/src-tauri/target/release
       touch built
     fi
     exit ;;
@@ -81,11 +81,14 @@ case $tool in
 esac
 
 scripts=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-install.XXXXXX")
-trap 'if [[ $? != 0 ]]; then cat terminal calls; fi; rm -rf "$work"' EXIT
+root=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-install.XXXXXX")
+work=$root/checkout
+mkdir "$work" "$root/.cargo"
+trap 'if [[ $? != 0 ]]; then cat terminal calls; fi; rm -rf "$root"' EXIT
 cd "$work"
 swiftc -typecheck -module-cache-path "$work/modules" "$scripts/install.swift"
-sed 's/^import AppKit$/import Foundation/;s/addingTimeInterval(30)/addingTimeInterval(0.1)/' "$scripts/install.swift" >main.swift
+sed -e 's/^import AppKit$/import Foundation/' -e 's/addingTimeInterval(30)/addingTimeInterval(0.1)/' \
+  -e 's/^func relayParent()/func unusedRelayParent()/' "$scripts/install.swift" >main.swift
 swiftc -module-cache-path "$work/modules" main.swift "$scripts/install.test.swift" -o swap
 mkdir -p bin Applications packages/app/scripts packages/app/src-tauri node_modules/.pnpm
 cp "$scripts/release.sh" "$scripts/developer-id.sh" packages/app/scripts/
@@ -138,6 +141,13 @@ echo mismatch >pnpm-lock.yaml
 refuse lockfile "$base"
 grep 'installed dependencies' terminal
 : >pnpm-lock.yaml
+for config in "$root/.cargo/config" "$root/.cargo/config.toml"; do
+  touch "$config"
+  refuse settings "$base"
+  grep -F 'Cannot build with Cargo settings' terminal
+  if grep '^cargo ' calls; then exit 1; fi
+  rm "$config"
+done
 printf wrong >"$archive"
 refuse corrupt "$base"
 grep 'does not match Cargo.lock' terminal
@@ -157,6 +167,8 @@ grep 'open requested' terminal
 run same "$base"
 grep 'already at' terminal
 if grep -E '^(pnpm|ditto) ' calls || grep 'requested' terminal; then exit 1; fi
+refuse same-unavailable "$base"
+grep 'service is unavailable' terminal
 (
   exec 8>"$work/Library/Caches/dev.trygatekeeper.desktop.install.lock"
   lockf -st 0 8
@@ -185,19 +197,22 @@ echo malformed >"$plist"
 refuse malformed "$next"
 grep 'no known revision' terminal
 echo "$base" >"$plist"
-for case_name in partial bad-mark stale moved busy swap changed updated other; do
+for case_name in partial bad-mark stale moved busy swap changed updated other unexpected killed; do
   refuse "$case_name" "$next"
   case $case_name in
     partial) grep -q '^ditto ' calls ;;
     bad-mark|stale) grep 'signed app does not match' terminal ;;
     moved) grep 'clean checkout' terminal ;;
     busy) test "$result" = 2; grep 'quit request' terminal; grep 'still open' terminal ;;
-    swap|updated) grep 'quit requested' terminal; grep 'open requested' terminal; grep 'reopened' terminal ;;
+    swap|updated|unexpected|killed)
+      grep 'open requested' terminal
+      grep 'reopened' terminal
+      if grep 'Previous copy kept' terminal; then exit 1; fi ;;
     changed|other) grep -E 'installed app changed|Close the other copy' terminal
       if grep 'quit requested' terminal; then exit 1; fi ;;
   esac
   test "$(cat "$plist")" = "$base"
-  if [[ $case_name != swap && $case_name != updated ]] && grep 'open requested' terminal; then exit 1; fi
+  if ! [[ $case_name =~ ^(swap|updated|unexpected|killed)$ ]] && grep 'open requested' terminal; then exit 1; fi
   test "$(ls -A Applications)" = Gatekeeper.app
 done
 run interrupt "$next"
@@ -207,14 +222,25 @@ test "$(cat "$plist")" = "$next"
 refuse older "$base"
 grep 'newer' terminal
 if grep -E '^(pnpm|swift) ' calls; then exit 1; fi
-for case_name in open-fails never-starts crash; do
+echo "$base" >"$plist"
+run late-service "$next"
+test "$(grep -c 'relay probe' terminal)" = 3
+grep 'Installed Gatekeeper' terminal
+for case_name in open-fails never-starts crash no-service other-service lost-service killed-after; do
   echo "$base" >"$plist"
   refuse "$case_name" "$next"
   grep 'Previous copy kept' terminal
+  if [[ $case_name == killed-after ]]; then
+    grep 'reopened' terminal
+  else
+    grep 'service is unavailable' terminal
+  fi
+  if grep 'Installed Gatekeeper' terminal; then exit 1; fi
   backup=$(sed -n 's/^.*Previous copy kept at \(.*\)\.$/\1/p' terminal)
   test "$(cat "$plist")" = "$next"
   test "$(cat "$backup/Contents/Info.plist")" = "$base"
   run retry "$next"
+  grep -F "Saved copy at $backup." terminal
   grep 'open requested' terminal
   grep 'already at' terminal
   test -d "$backup"

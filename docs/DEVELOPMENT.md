@@ -69,28 +69,36 @@ loopback peer with generated certificates.
 
 ### Install the current commit on this Mac
 
-Run `pnpm run app:install` from a clean checkout of `main` with Xcode, `jq`, matching
-dependencies and exactly one valid Developer ID Application identity. Use a trusted
-clone, including its ignored files, `node_modules`, pnpm store and build outputs.
-The lockfile comparison cannot verify installed JavaScript files. Cargo unpacks
-cached archives verified against `Cargo.lock` into a fresh private directory offline.
-Signing requests timestamps from Apple. No disk image or notarization is needed.
+Use a clean, trusted clone on `main`, with Xcode, `jq`, the pinned service Node
+installed through `mise` and exactly one valid Developer ID Application identity.
+From the repository root, run `git pull --ff-only origin main`. Use merged commits
+so the next install can verify that the installed commit is an ancestor.
 
-Start from a merged commit. A squash merge leaves branch commits outside the
-history of `main`. Only an ancestor signed by the same team can be replaced.
-For a copy without a revision, first confirm that `main` includes its changes.
-Quit Gatekeeper and move the old app out of Applications by hand. Keep it until
-you have checked the new app. The history database cannot go backwards.
+Run both commands once. After a lockfile changes, review it and repeat the
+corresponding command.
 
-The command builds and verifies the app, asks Gatekeeper to quit, replaces
-`/Applications/Gatekeeper.app` atomically and opens it. At the same commit it
-only opens the app if needed. Exit code 2 means Gatekeeper stayed open for 30
-seconds. Check the quit dialog before trying again. A late confirmation can
-still close the app. If the new app fails to stay open, the command prints
-the previous copy’s location. It never rolls back automatically.
+```bash
+pnpm install --frozen-lockfile
+cargo fetch --locked --target aarch64-apple-darwin --manifest-path packages/app/src-tauri/Cargo.toml
+```
 
-Settings > General and About show the short commit beside the version. Local
-builds send no usage data and still check for newer published versions.
+For an old copy without a revision, first check that `main` includes its changes.
+Quit Gatekeeper and move that copy out of Applications by hand. Keep it until
+you have checked the new app and its history.
+
+Run **`pnpm run app:install`** when ready to close Gatekeeper. The command builds
+from cached crates, signs with an Apple timestamp and installs directly in
+Applications. Local builds send no usage data and still receive published updates.
+
+* **Installed** or **already at** means the app and service are running. Check
+  the short commit in Settings > General or About. A matching build skips compilation.
+* **Still open** (exit 2) means nothing was installed. Check the quit dialog.
+  Answering later can still close the app.
+* **Reopened** means installation failed and the app in Applications is running.
+  For other refusals, correct the reported problem before retrying.
+* **Unavailable** means the app or its service did not start. Check whether the
+  service was disabled. The command lists saved copies on each run. Remove them
+  yourself only after checking history. An older app may no longer read it.
 
 ### Fixture preview
 

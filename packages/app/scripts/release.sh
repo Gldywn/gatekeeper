@@ -43,6 +43,7 @@ fi
 if [[ $mode == --install ]]; then
   clean_stages
   check_installed
+  check_cargo_config
 fi
 mkdir -p .scratch
 name=release
@@ -111,7 +112,11 @@ pnpm --version
 pnpm --filter @gatekeeper/app exec tauri --version
 
 # The signing and verification scripts both read this exact output directory.
-rm -rf packages/app/src-tauri/target/release/bundle
+if [[ $mode == --install ]]; then
+  rm -rf packages/app/src-tauri/target/release
+else
+  rm -rf packages/app/src-tauri/target/release/bundle
+fi
 CARGO_TARGET_DIR="$PWD/packages/app/src-tauri/target" pnpm --filter @gatekeeper/app run bundle >&3
 node packages/app/src-tauri/check-bundle.mjs --signed
 check_source
