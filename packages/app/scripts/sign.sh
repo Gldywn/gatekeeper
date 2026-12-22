@@ -63,33 +63,39 @@ if [[ ${2:-} != --verify ]]; then
   sign_service() {
     sign "$1" "$id.service" "$2" --entitlements "$(dirname "$0")/../src-tauri/service.entitlements"
   }
+  # The app and its helper share one group of model files. Its prefix is the team that signed the
+  # first library, so it stays out of the repository. An ad hoc signature has no team and no group.
+  share_models() {
+    local owner=$2 base=${3:-}
+    entitlements=
+    team=$(codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+    [[ $team != "not set" ]] || return 0
+    [[ $team =~ ^[A-Z0-9]{10}$ ]] || fail "Not ad hoc or Developer ID"
+    work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-sign.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    entitlements=$work/shared.entitlements
+    if [[ -n $base ]]; then cp "$base" "$entitlements"; else plutil -create xml1 "$entitlements"; fi
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
+      -c "Add :com.apple.security.application-groups:0 string $team.$owner.models" \
+      "$entitlements" >/dev/null
+  }
   if [[ $id == *.kev ]]; then
-    # Libraries first: the team they are signed with decides what the executables carry.
     for path in "${code[@]}"; do
       executable "$path" && continue
       sign "$contents/$path" "$(leaf "$path")" ""
       library=$contents/$path
     done
-    team=$(codesign -dv "$library" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-    constraint=
-    entitlements=
     # Only a Developer ID build is sandboxed: an ad hoc run would create the helper's
     # container for a signature no release carries.
+    share_models "$library" "$parent" "$kev/helper.entitlements"
+    constraint=
     if [[ $team != "not set" ]]; then
-      [[ $team =~ ^[A-Z0-9]{10}$ ]] || fail "Not ad hoc or Developer ID"
-      work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-sign.XXXXXX")
-      trap 'rm -rf "$work"' EXIT
       # A copied executable must not run under this signature from another parent.
       constraint=$work/parent.plist
       plutil -create xml1 "$constraint"
       plutil -insert signing-identifier -string "$parent" "$constraint"
       plutil -insert team-identifier -string "$team" "$constraint"
       plutil -insert validation-category -integer 6 "$constraint"
-      entitlements=$work/helper.entitlements
-      cp "$kev/helper.entitlements" "$entitlements"
-      /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
-        -c "Add :com.apple.security.application-groups:0 string $team.$parent.models" \
-        "$entitlements" >/dev/null
     fi
     limits() {
       sign "$@" ${constraint:+--enforce-constraint-validity --launch-constraint-parent "$constraint"}
@@ -103,8 +109,9 @@ if [[ ${2:-} != --verify ]]; then
     sign "$contents/Frameworks/better_sqlite3.node" "$id.sqlite" ""
     sign_service "$contents/MacOS/$service" "$service_runtime"
     sign "$contents/MacOS/gatekeeper-relay" "$id.relay" runtime
+    share_models "$contents/Frameworks/better_sqlite3.node" "$id"
     # Signing the bundle signs its main executable.
-    sign "$app" "$id" runtime
+    sign "$app" "$id" runtime ${entitlements:+--entitlements "$entitlements"}
   fi
 fi
 
@@ -163,7 +170,10 @@ else
   check Frameworks/better_sqlite3.node "$id.sqlite" no '{}'
   check "MacOS/$service" "$id.service" "$hardened" "$jit"
   check MacOS/gatekeeper-relay "$id.relay" yes '{}'
-  check "MacOS/$main" "$id" yes '{}'
+  shared='{}'
+  [[ $team == "not set" ]] ||
+    shared="{\"com.apple.security.application-groups\":[\"$team.$id.models\"]}"
+  check "MacOS/$main" "$id" yes "$shared"
 fi
 if [[ $team == "not set" ]]; then
   # Keep the Developer ID requirement checked in ad hoc builds: exit 3 means it parsed

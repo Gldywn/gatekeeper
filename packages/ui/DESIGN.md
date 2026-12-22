@@ -628,6 +628,10 @@ and never waits on an animation.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
   leaving. Under reduced motion it is a still badge from the start.
+- A wait of more than about half a second shows `.spin`, the running query’s mark, beside the
+  text or control it concerns, or a progress bar. It adds no sentence and moves nothing, stands
+  still under reduced motion and is hidden from screen readers. A wait that can also end at
+  once adds `.late`, which holds the mark back 160ms.
 - A layout tier change never retriggers an entrance.
 
 ## Anti-slop

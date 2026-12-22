@@ -11,7 +11,7 @@ import {
 } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
-import { failure, heading } from "./appearance";
+import { failure, heading, lateSpinner } from "./appearance";
 import { askButton, askRow, askWindow, proposalHint } from "./ask";
 import { glyph, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
@@ -250,9 +250,11 @@ export function permissionSettings(
     const missing = find(".missing");
     accept.disabled = true;
     missing.hidden = true;
+    accept.insertAdjacentHTML("afterend", lateSpinner);
     // Rejecting a proposal never needs a database connection.
     void load(profile, accept, p.changes).then((catalog) => {
       if (!accept.isConnected) return;
+      find(".commit .spin").remove();
       const valid =
         catalog?.revision === p.revision &&
         p.changes.every((c) =>
@@ -333,7 +335,7 @@ export function permissionSettings(
     sheet(
       "permissions",
       heading("Settings"),
-      `${tabs("permissions")}<p class="explain">Choose which reads Auto mode can approve and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count"></span>${chevronRight}</button>`).join("")}</div></section>`,
+      `${tabs("permissions")}<p class="explain">Choose which reads Auto mode can approve and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count">${lateSpinner}</span>${chevronRight}</button>`).join("")}</div></section>`,
     );
     find(".service").onclick = service;
     find(".agents").onclick = agents;

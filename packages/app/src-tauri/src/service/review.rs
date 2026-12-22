@@ -7,6 +7,8 @@ use std::sync::{
     mpsc::{self, Receiver},
 };
 
+// The service refuses to approve a read whose review starts later than this.
+pub(super) const LOAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BASE64: usize = 12 * 1024 * 1024;
 
@@ -91,6 +93,8 @@ struct Card {
     owner: Uuid,
     model: Option<Uuid>,
     activation: Option<Uuid>,
+    // Since when the read has waited for a model that is loading.
+    waiting: Option<Instant>,
     deadline: u64,
     bound: Value,
     view: Value,
@@ -324,6 +328,7 @@ impl Reviews {
                 owner: Uuid::new_v4(),
                 model: None,
                 activation: None,
+                waiting: None,
                 deadline: u64::MAX,
                 bound: Value::Null,
                 view: Value::Null,
@@ -849,6 +854,34 @@ impl Host {
         }
     }
 
+    // The lease runs on while a local model loads, and the person can decide meanwhile. The
+    // review starts once the model can answer, so a cold start costs it no time.
+    fn evaluate_waiting(&mut self) {
+        let waiting: Vec<_> = self
+            .reviews
+            .cards
+            .iter()
+            .filter(|(_, c)| c.model.is_some() && c.result.is_none())
+            .filter_map(|(&reference, c)| Some((reference, c.waiting?)))
+            .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let settled = self.kev.settled();
+        for (reference, since) in waiting {
+            if !settled && since.elapsed() < LOAD_WAIT {
+                continue;
+            }
+            if let Some(card) = self.reviews.cards.get_mut(&reference) {
+                card.waiting = None;
+                if !settled {
+                    card.activation = None;
+                }
+            }
+            self.evaluate_card(reference);
+        }
+    }
+
     pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
         self.reviews.collect_checks();
         let mut finished = vec![];
@@ -1020,6 +1053,7 @@ impl Host {
                 }
             });
             let model = model.filter(|_| reply["planned"] == true && reply["verdict"] == "read");
+            let local = self.profiles.registry().uses(KEV.id);
             self.reviews.cards.insert(
                 reference,
                 Card {
@@ -1034,6 +1068,7 @@ impl Host {
                     route: self.access.route_id(profile, revision),
                     owner,
                     model,
+                    waiting: model.filter(|_| local).map(|_| Instant::now()),
                     activation: model.and_then(|_| {
                         serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
                     }),
@@ -1045,8 +1080,12 @@ impl Host {
                     stop: None,
                 },
             );
-            self.evaluate_card(reference);
+            // Only a local model has to load first.
+            if !local {
+                self.evaluate_card(reference);
+            }
         }
+        self.evaluate_waiting();
         // Keep waiting work on its card. Removal or approval cancels a queued
         // inspection without dropping the next card's column information.
         let checks = &mut self.reviews.checks;

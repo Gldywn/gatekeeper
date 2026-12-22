@@ -1,5 +1,9 @@
 import { once } from "node:events";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
+import { prove } from "../../service/evals/kev.ts";
+import { localModel } from "../../service/src/kev.ts";
 
 // Only the proof bundle starts here. Exercise the adapter's real HTTP code
 // without a configurable endpoint or network access outside loopback.
@@ -34,3 +38,13 @@ globalThis.fetch = async (url, options) => {
   }
 };
 await import("../../service/src/child.ts");
+
+// The proof app asks for the scorer checks through a file in its private test folder.
+const asked = join(process.env.HOME, "prove-kev");
+setInterval(async () => {
+  if (!existsSync(asked)) return;
+  rmSync(asked);
+  const report = await prove(localModel()).catch((error) => ({ ok: false, error: String(error) }));
+  writeFileSync(`${asked}.part`, JSON.stringify(report));
+  renameSync(`${asked}.part`, `${asked}.json`);
+}, 250).unref();

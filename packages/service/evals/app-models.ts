@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -6,16 +5,15 @@ import { fileURLToPath } from "node:url";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { type DecisionModel, planInputs, policy, type Scores } from "../src/decision.js";
 import { gemini, geminiDefaults, geminiId } from "../src/gemini.js";
-import { laya, layaDefaults } from "../src/laya.js";
 import { postgresInput } from "../src/postgres-input.js";
 import { geminiHoldout } from "./app-gemini-holdout.js";
 import { calibrate, summarizeModel } from "./app-jev.js";
-import { development, holdout as layaHoldout } from "./app-model-cases.js";
+import { development, holdout as localHoldout } from "./app-model-cases.js";
 
 export async function preflight(model: DecisionModel) {
   if (!(await loadPgParser())) throw Error();
   const inputs = new Set<string>();
-  const cases = [...development, ...layaHoldout];
+  const cases = [...development, ...localHoldout];
   if (model.id === geminiId) cases.push(...geminiHoldout);
   for (const { id, sql } of cases) {
     const input = postgresInput(sql);
@@ -30,7 +28,7 @@ export async function measure(
   defaults?: Scores,
   pace?: (signal: AbortSignal) => Promise<void>,
 ) {
-  const holdout = model.id === geminiId ? geminiHoldout : layaHoldout;
+  const holdout = model.id === geminiId ? geminiHoldout : localHoldout;
   const cases = defaults ? holdout : development;
   await preflight(model);
   await mkdir(dir, { recursive: true });
@@ -55,29 +53,6 @@ export async function measure(
 }
 
 async function run(args: string[]) {
-  if (args[0] === "--laya") {
-    const native = spawn(
-      fileURLToPath(new URL("../../app/src-tauri/target/debug/examples/laya", import.meta.url)),
-      [],
-      { stdio: ["pipe", "pipe", "inherit"] },
-    );
-    const model = laya(native.stdout, native.stdin);
-    try {
-      if (args.length === 1) {
-        await preflight(model);
-        console.log({ development: development.length, holdout: layaHoldout.length });
-        return true;
-      }
-      if (args.length !== 2 || !["--development", "--holdout"].includes(args[1])) throw Error();
-      return await measure(
-        model,
-        new URL("../../../.scratch/decisions/", import.meta.url),
-        args[1] === "--holdout" ? layaDefaults : undefined,
-      );
-    } finally {
-      native.stdin.end();
-    }
-  }
   await preflight(gemini(""));
   if (args.length === 0) {
     console.log({ development: development.length, holdout: geminiHoldout.length });

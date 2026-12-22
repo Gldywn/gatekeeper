@@ -1,7 +1,8 @@
+import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
-import type { Catalog } from "../src/models";
+import type { Catalog, Model } from "../src/models";
 import type { Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
@@ -51,6 +52,11 @@ export const scenario = {
   usage: params.get("usage"),
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
+  kev: params.get("kev") ?? "unavailable",
+  // How long the slow answers take: a database login, a model's key, files to remove.
+  wait: num("wait", 0),
+  // 1 gives the oldest read a column to adjust, and one recommendation to review.
+  marks: num("marks", 0),
 };
 
 export function feedbackDrafts(): FeedbackDraft[] {
@@ -350,6 +356,15 @@ export function reviews(list: Profile[]): Review[] {
             },
           }
         : {}),
+      ...(scenario.marks && i === 0
+        ? {
+            permissions: {
+              hits: [],
+              unresolved: false,
+              columns: [{ schema: "public", table: "customers", column: "email" }],
+            },
+          }
+        : {}),
       decision: null,
     };
   });
@@ -614,7 +629,7 @@ export function result(sql: string): Result {
   );
 }
 
-// Descriptors as the service lists them (packages/service/src/{jev,gemini,laya}.ts).
+// Descriptors as the service lists them (packages/service/src/{jev,gemini,kev}.ts).
 const cloud = {
   location: "cloud",
   disclosure: "sql",
@@ -623,14 +638,39 @@ const cloud = {
   state: "available",
 } as const;
 
+const jevCutoffs = {
+  personal_disclosure: 0.57,
+  organization_disclosure: 0.29,
+  action_danger: 0.65,
+  secret_disclosure: 0.355,
+  insufficient_context: 0.36,
+};
+
+// What the host reports about the local files. A build without a published helper says unavailable.
+const kevStates: Record<string, Partial<Model>> = {
+  unavailable: { state: "unavailable" },
+  memory: { state: "unavailable", memory: 24 },
+  download: { state: "download" },
+  progress: { state: "download", received: 5_329_398_712 },
+  verifying: { state: "download", received: 9_641_294_288 },
+  checking: { checking: true },
+  failed: { state: "unavailable", failed: true },
+  ready: {},
+  // With cutoffs, as after the calibration: Use checks the model, and a failed start recovers.
+  installed: { defaults: jevCutoffs },
+  stalled: { defaults: jevCutoffs, failed: true },
+};
+
+const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
+
 export function catalog(): Catalog {
   return {
     policy: "sql-v6",
     selected: {
-      model: "jev-1.13.0",
+      model: scenario.kev === "stalled" ? kevId : "jev-1.13.0",
       revision: "example",
       inUse: true,
-      hasKey: true,
+      hasKey: scenario.kev !== "stalled",
       thresholds: null,
       needsUpdate: false,
     },
@@ -640,13 +680,7 @@ export function catalog(): Catalog {
         id: "jev-1.13.0",
         name: "TypeSafe Jev",
         provider: "TypeSafe",
-        defaults: {
-          personal_disclosure: 0.57,
-          organization_disclosure: 0.29,
-          action_danger: 0.65,
-          secret_disclosure: 0.355,
-          insufficient_context: 0.36,
-        },
+        defaults: jevCutoffs,
       },
       {
         ...cloud,
@@ -660,6 +694,18 @@ export function catalog(): Catalog {
           secret_disclosure: 0.107092,
           insufficient_context: 0.327763,
         },
+      },
+      {
+        id: kevId,
+        name: "Kev-4B",
+        provider: "Kev",
+        location: "local",
+        disclosure: "none",
+        credential: null,
+        downloadBytes: 9_641_294_288,
+        state: "available",
+        defaults: null,
+        ...kevStates[scenario.kev],
       },
     ],
     automatic: scenario.auto ? ["profile-1"] : [],
@@ -685,3 +731,25 @@ export const TABLES = [
   },
   { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
 ];
+
+export function proposals([profile]: Profile[]): Proposal[] {
+  if (!scenario.marks || !profile) return [];
+  const target = { schema: "public", table: "customers" };
+  return [
+    {
+      id: "proposal-1",
+      profileId: profile.profileId,
+      destinationRevision: profile.destinationRevision,
+      revision: null,
+      agent: "analytics",
+      harness: "codex-cli",
+      reason: "`email` and `phone` identify a customer.",
+      changes: ["email", "phone"].map((column) => ({
+        ...target,
+        column,
+        property: "personal_data" as const,
+        value: true,
+      })),
+    },
+  ];
+}

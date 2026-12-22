@@ -20,6 +20,7 @@ import {
   decide,
   drain,
   interruptOpenings,
+  lastCovered,
   listGrants,
   opening,
   setProfiles,
@@ -278,7 +279,10 @@ export async function serveAdmin(
       case "permissions":
         return host.update(() => editPermissions(ctx, input.input));
       case "attention":
-        return host.update(() => attention(ctx, models, new Set(input.ready)));
+        return {
+          ...host.update(() => attention(ctx, models, new Set(input.ready))),
+          active: lastCovered(ctx, (id) => sessions.registrationFor(id)),
+        };
       case "drain": {
         const status = host.stopAdmission(input.preparing, input.keepPending);
         if ("drained" in status) await sessions.disconnect();

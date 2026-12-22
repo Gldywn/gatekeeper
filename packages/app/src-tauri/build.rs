@@ -20,8 +20,10 @@ fn main() {
             "pg-module.mjs",
             "proof-service.mjs",
             "../../../pnpm-lock.yaml",
-            "installer-fixture.c",
+            "kev-fixture.c",
+            "../kev/confine.h",
             "../../service/src",
+            "../../service/evals",
             "../../ui/src",
             "../../sql/src",
             "../../shared/src",
@@ -29,7 +31,7 @@ fn main() {
             "desktop.h",
             "editor.h",
             "archive.swift",
-            "laya.swift",
+            "download.swift",
             "usage.swift",
         ] {
             println!("cargo:rerun-if-changed={path}");
@@ -105,7 +107,7 @@ fn main() {
                     "-whole-module-optimization",
                     "-emit-object",
                     "archive.swift",
-                    "laya.swift",
+                    "download.swift",
                     "usage.swift",
                     "-o"
                 ])
@@ -125,6 +127,11 @@ fn main() {
                         "-DPROOF"
                     } else {
                         "-UPROOF"
+                    },
+                    if std::env::var("PROFILE").unwrap() == "debug" {
+                        "-DADHOC_HELPER"
+                    } else {
+                        "-UADHOC_HELPER"
                     },
                     "-c",
                     "peer.m",
@@ -158,7 +165,6 @@ fn main() {
         println!("cargo:rustc-link-lib=z");
         println!("cargo:rustc-link-lib=static=peer");
         println!("cargo:rustc-link-lib=framework=Security");
-        println!("cargo:rustc-link-lib=framework=CoreML");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
