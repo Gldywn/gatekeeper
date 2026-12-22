@@ -284,7 +284,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
     ]);
   });
-  it("holds built-ins that run SQL text or read a named relation before dispatch", async () => {
+  it("holds restricted, volatile and set-returning built-ins before dispatch", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresRoutines } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
@@ -310,6 +310,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     });
     try {
       for (const [sql, name] of [
+        ["SELECT pg_sleep(0)", "pg_sleep"],
+        ["SELECT pg_relation_size('users')", "pg_relation_size"],
+        ["SELECT generate_series(1, 2)", "generate_series"],
         ["SELECT query_to_xml('select phone from users', true, true, '')", "query_to_xml"],
         ["SELECT pg_catalog.query_to_xmlschema('select 1', true, true, '')", "query_to_xmlschema"],
         ["SELECT id, table_to_xml('users', true, true, '') FROM users", "table_to_xml"],
@@ -322,7 +325,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         // Field notation calls a routine with its base value, whatever the base type.
         ["SELECT ('select to_tsvector(email) from users').ts_stat", "ts_stat"],
         ["SELECT (0).lo_get", "lo_get"],
-        ["SELECT t.ts_stat FROM unnest(ARRAY['select 1']) t", "ts_stat"],
+        ["SELECT t.ts_stat FROM lower('select 1') t", "ts_stat"],
         // Documented false holds: a restricted overload with the same count, or session state.
         ["SELECT age(now())", "age"],
         ["SELECT id FROM users ORDER BY random() LIMIT 1", "random"],
@@ -335,7 +338,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "SELECT age(now(), now() - interval '1 day')",
         "SELECT ts_rewrite('a'::tsquery, 'a'::tsquery, 'b'::tsquery)",
         "SELECT make_interval(days => 1), concat('a', 'b'), count(*) FROM users",
-        "SELECT pg_relation_size('users'), pg_get_indexdef('users_pkey'::regclass)",
+        "SELECT pg_get_indexdef('users_pkey'::regclass)",
+        "SELECT count(*)::int + int4('1'), row_number() OVER (), now() FROM users",
         "SELECT lower(email), now() FROM users LIMIT 1",
         // Field notation passes one row value, which no routine Auto mode holds accepts.
         "SELECT t.age, t.random FROM (SELECT 1 AS age, 2 AS random) t",
@@ -388,8 +392,6 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   });
 }
 
-// Auto mode holds built-ins that PostgreSQL does not mark parallel safe. A server version
-// that marks one of these SQL-text or relation-name executors safe must fail here.
 describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
   const executor = target && createPgExecutor(target);
   afterAll(() => executor?.close());
@@ -415,13 +417,38 @@ describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
     ]);
   });
 
-  it("keeps a row value out of every built-in that is not parallel safe", async () => {
+  it("marks every overload of the action built-ins volatile", async () => {
+    expect(
+      await executor!.run({
+        attemptId: `volatility-${Date.now()}`,
+        sql: `SELECT proname, bool_and(provolatile = 'v') FROM pg_catalog.pg_proc
+          WHERE pronamespace = 'pg_catalog'::regnamespace
+            AND proname IN ('pg_terminate_backend', 'pg_sleep', 'pg_read_file')
+          GROUP BY proname ORDER BY proname`,
+        access: "read",
+        deadline: Date.now() + 60_000,
+        timeoutMs: 10_000,
+        maxRows: 100,
+        maxBytes: 100_000,
+      }),
+    ).toMatchObject({
+      ok: true,
+      rows: [
+        ["pg_read_file", "t"],
+        ["pg_sleep", "t"],
+        ["pg_terminate_backend", "t"],
+      ],
+    });
+  });
+
+  it("keeps a row value out of every built-in Auto mode holds", async () => {
     // The check lets field notation (row.name) through on this fact.
     expect(
       await executor!.run({
         attemptId: `row-argument-${Date.now()}`,
         sql: `SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p
-          WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proparallel <> 's'
+          WHERE p.pronamespace = 'pg_catalog'::regnamespace
+            AND (p.proparallel <> 's' OR p.provolatile = 'v' OR p.proretset)
             AND p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
             AND p.proargtypes[0] IN ('record'::regtype, '"any"'::regtype, 'anyelement'::regtype,
               'anycompatible'::regtype, 'anynonarray'::regtype, 'anycompatiblenonarray'::regtype)`,

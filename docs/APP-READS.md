@@ -102,12 +102,22 @@ variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.
 Field notation such as `(expr).name` counts as a call with one argument.
 Qualified names use only their specified schema. It requires pg_catalog
 objects and implementations below PostgreSQL's first normal object ID
-(16384) and rejects extension routines. Each implementation must also be
-marked parallel safe. PostgreSQL marks a built-in that runs SQL text or
-reads a relation named by an argument as parallel restricted or unsafe.
+(16384) and rejects extension routines. Each implementation must be parallel
+safe. A volatile or set-returning implementation requires review. These checks use
+`pg_proc.proparallel`, `pg_proc.provolatile` and `pg_proc.proretset`.
+They apply only to Auto mode. A person can still approve the read.
+
+PostgreSQL marks a built-in that runs SQL text or reads a relation named
+by an argument as parallel restricted or unsafe.
 For example, `query_to_xml`, `table_to_xml` and `ts_stat` require review,
-whatever their masked arguments contain. It checks column types for custom
-I/O and casts added between built-in types. A missing routine, a possible
+whatever their masked arguments contain. PostgreSQL marks `pg_terminate_backend`,
+`pg_read_file` and `pg_sleep` as parallel safe and volatile. Volatility does
+not prove a side effect. For example, `pg_relation_size` also waits.
+A set-returning function such as `generate_series` or `jsonb_array_elements`
+requires review even when the result would fit in one row.
+
+The driver checks column types for custom I/O and casts added between
+built-in types. A missing routine, a possible
 user overload, unknown call syntax or a failed check requires manual review.
 An unrelated overload with the same number of arguments can cause a hold.
 For example, `age(now())` waits for review because `age(xid)` is not
@@ -116,8 +126,8 @@ such as `random()`, `current_schema()` and `pg_backend_pid()`. So can an
 expression such as `BETWEEN` when the raw grammar does not identify the
 underlying operators. The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
-These parallel markings were verified on PostgreSQL 16. A test fails if a
-server marks one of those query or relation built-ins parallel safe.
+These markings were verified on PostgreSQL 16. Tests check the parallel
+markings and the volatility of `pg_terminate_backend`, `pg_sleep` and `pg_read_file`.
 
 Auto mode holds every read that names a view, since the checks cannot see
 what its definition runs. The card shows the view under Views. A
@@ -293,10 +303,8 @@ A row security policy, an index or a constraint can call a function absent
 from the submitted SQL. Always ask and the two data marks cannot guarantee a
 pause for data that such code reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
 interpret arguments as queries or relation names. Auto mode holds them for
-review because none is parallel safe. Some parallel-safe built-ins read
-outside tables, such as `pg_read_file` with the required privileges. A direct
-call to one of them still depends on the model, which sees its name but not
-its masked arguments.
+review because none is parallel safe. The catalog checks cannot bound the
+work of a join or the number of rows a table scan reads.
 
 Result limits do not bound database work or protect sensitive columns.
 Each decision covers one statement. Repeated lookups can retrieve many
