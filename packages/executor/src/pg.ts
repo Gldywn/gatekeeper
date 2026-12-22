@@ -379,15 +379,17 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         await session.query(`BEGIN TRANSACTION READ ONLY${limit}`);
         if (serverVersion >= 14) {
           // A platform that rejects the setting must still have a usable transaction.
-          await session.query("SAVEPOINT gatekeeper_check");
           try {
-            await session.query("SET LOCAL client_connection_check_interval = 2000");
+            await session.query(
+              "SAVEPOINT gatekeeper_check; SET LOCAL client_connection_check_interval = 2000; RELEASE SAVEPOINT gatekeeper_check",
+            );
           } catch (error) {
             const code = sqlState(error);
             if (!code || !/^[A-Z0-9]{5}$/.test(code) || code.startsWith("08")) throw error;
-            await session.query("ROLLBACK TO SAVEPOINT gatekeeper_check");
+            await session.query(
+              "ROLLBACK TO SAVEPOINT gatekeeper_check; RELEASE SAVEPOINT gatekeeper_check",
+            );
           }
-          await session.query("RELEASE SAVEPOINT gatekeeper_check");
         }
       } catch (error) {
         return setupFailure(error);

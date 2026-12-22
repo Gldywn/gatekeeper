@@ -297,18 +297,26 @@ for (const name of ["reference", "native"]) {
     `${name} connection checks`,
     () => {
       it.each([
+        ["16.0", "accepted", true],
         ["14.1", "22023", true],
         ["16.0", "42704", true],
         ["16.0", "08P01", false],
         ["16.0", "lost", false],
-      ] as const)("handles a refused interval on %s (%s)", async (serverVersion, code, recover) => {
-        const setting = "SET LOCAL client_connection_check_interval = 2000";
+      ] as const)("handles the interval on %s (%s)", async (serverVersion, code, usable) => {
+        const setting =
+          "SAVEPOINT gatekeeper_check; SET LOCAL client_connection_check_interval = 2000; RELEASE SAVEPOINT gatekeeper_check";
+        const recovery =
+          "ROLLBACK TO SAVEPOINT gatekeeper_check; RELEASE SAVEPOINT gatekeeper_check";
         const server = await peer({
           serverVersion,
           onSimple(sql, reply) {
-            if (sql === setting) {
+            if (sql === setting && code !== "accepted") {
               if (code === "lost") return reply.destroy();
-              return reply.send(backend.error(code, "refused"), backend.ready("E"));
+              return reply.send(
+                backend.commandComplete("SAVEPOINT"),
+                backend.error(code, "refused"),
+                backend.ready("E"),
+              );
             }
             reply.send(
               ...sql.split(";").map(() => backend.commandComplete("OK")),
@@ -320,24 +328,18 @@ for (const name of ["reference", "native"]) {
         const app = name === "native" ? native(config) : undefined;
         const exec = app ?? createPgExecutor(config);
         try {
-          if (app) expect(await app.probe()).toBe(recover);
+          if (app) expect(await app.probe()).toBe(usable);
           const result = await exec.run(request());
           expect(result).toMatchObject(
-            recover
+            usable
               ? { ok: true, rows: [["1"]] }
               : { ok: false, kind: "connection", dispatched: false },
           );
           for (const seen of server.connections) {
-            const index = seen.simple.indexOf(setting);
-            expect(index).toBeGreaterThan(0);
-            if (recover)
-              expect(seen.simple.slice(index - 1, index + 3)).toEqual([
-                "SAVEPOINT gatekeeper_check",
-                setting,
-                "ROLLBACK TO SAVEPOINT gatekeeper_check",
-                "RELEASE SAVEPOINT gatekeeper_check",
-              ]);
-            else expect(seen.parsed).toEqual([]);
+            expect(seen.simple.filter((sql) => sql.includes("gatekeeper_check"))).toEqual(
+              usable && code !== "accepted" ? [setting, recovery] : [setting],
+            );
+            if (!usable) expect(seen.parsed).toEqual([]);
           }
         } finally {
           await exec.close();

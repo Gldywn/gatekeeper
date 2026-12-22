@@ -286,14 +286,16 @@ impl Client {
         }
         if unsafe { pq::PQserverVersion(client.0) } >= 140000 {
             // Some platforms reject this setting. Keep it local even behind a pooler.
-            client.command("SAVEPOINT gatekeeper_check")?;
-            match client.command("SET LOCAL client_connection_check_interval = 2000") {
+            match client.command(
+                "SAVEPOINT gatekeeper_check; SET LOCAL client_connection_check_interval = 2000; RELEASE SAVEPOINT gatekeeper_check",
+            ) {
                 Err(ConnectError::Failure(Some(code))) if !code.starts_with("08") => {
-                    client.command("ROLLBACK TO SAVEPOINT gatekeeper_check")?;
+                    client.command(
+                        "ROLLBACK TO SAVEPOINT gatekeeper_check; RELEASE SAVEPOINT gatekeeper_check",
+                    )?;
                 }
                 result => result?,
             }
-            client.command("RELEASE SAVEPOINT gatekeeper_check")?;
         }
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;
