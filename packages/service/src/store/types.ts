@@ -82,10 +82,11 @@ export type Outcome =
     }
   | {
       status: "rejected";
+      // History keeps the combined text, including punctuation between the note and warnings.
       reason?: string;
+      typedReason?: string;
+      gatekeeperWarnings?: string[];
       declinedBy?: import("@gatekeeper/shared").DeclinedBy;
-      // The reason starts with words a person typed (recorded for a person's decline only).
-      reasonTyped?: boolean;
     }
   | { status: "failed"; error: string; archive?: Buffer };
 

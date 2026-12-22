@@ -444,8 +444,8 @@ export async function serveAdmin(
             holder,
           });
         if (action.kind === "resolve") host.sent.delete(action.requestId);
-        if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
-          models.drop(input.action.leaseId);
+        if (action.kind !== "auto" && action.kind !== "evaluate" && action.kind !== "takeOver")
+          models.drop(action.leaseId);
         return reply;
       }
       case "register": {

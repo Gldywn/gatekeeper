@@ -103,6 +103,10 @@ stops the wait. A poll returns every open ticket and the latest 200 decisions
 from the last ten minutes. If `truncated` is true, use `get_query_result` for
 older tickets. Agents can use `cancel_query` for pending or leased requests.
 Approved rows are available for up to ten minutes, including on retries.
+On rejection, `terminal.reason` contains only the user's note, when available.
+`terminal.gatekeeperWarnings` lists any messages from Gatekeeper. A warning
+of `Database unavailable.` can hide an earlier outcome after access changes.
+Never infer that a change did not run from this warning.
 For a confirmed statement failure, `get_query_result` can include the
 five-character PostgreSQL `sqlstate`. Server messages stay private.
 
@@ -116,6 +120,10 @@ an optional schema and up to 100 unqualified table names. Each call times
 out after 25 seconds without stopping an authorized opening, so another
 request can join it. The session, grant generation, name and revision must
 still match at delivery. No metadata survives a restart.
+
+For inserts, a `required` column needs a value. An `automatic` column has a
+default, an identity or a generated value. Both flags are omitted when false.
+Default expressions stay in the database.
 
 `propose_permissions` needs an existing grant to the exact saved
 name. It accepts a reason and up to 50 proposed changes to table or column

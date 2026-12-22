@@ -15,6 +15,10 @@ import {
 it("keeps the catalog hold separate from the model and escapes identifiers", () => {
   const model = { model: "jev", name: "TypeSafe Jev" };
   expect(concernText()).toBe("");
+  const pending = concernText(null, { ...model, name: "Example <Cloud>" });
+  expect(pending).toContain("Example &lt;Cloud&gt;");
+  expect(pending).toContain(spinner);
+  expect(concernText({ ...model, concerns: [] }, model)).not.toContain(spinner);
   expect(concernText({ ...model, concerns: [] })).toContain("No concerns flagged");
   expect(concernText({ ...model, concerns: null })).toContain("Unavailable");
   expect(concernText({ ...model, concerns: null, reason: "size" })).toContain("Too long to check");
@@ -27,6 +31,22 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   expect(routineFinding("public.<x>")).toContain("public.&lt;x&gt;");
   expect(viewFinding("public.<v>")).toContain("Views</span>");
   expect(viewFinding("public.<v>")).toContain("public.&lt;v&gt;");
+});
+
+it("announces Auto mode once and attributes only its own run", () => {
+  const model = { model: "test", name: "<Cloud>", automatic: true };
+  const pending = concernText(null, model, "judging");
+  expect(pending).toContain("Auto mode is evaluating this read with &lt;Cloud&gt;.");
+  expect(pending).toContain('aria-hidden="true"><span class="evaluating">Evaluating…');
+  expect(pending).not.toContain("Checking…");
+  const early = concernText(null, model);
+  expect(early).not.toContain("Evaluating…");
+  expect(early).toContain('id="auto-evaluation" hidden>Auto mode is evaluating');
+  expect(pending).toContain('id="auto-evaluation" class="sr-only">Auto mode is evaluating');
+  expect(concernText(null, { ...model, automatic: false })).toContain(spinner);
+  const finding = { ...model, concerns: [] };
+  expect(concernText(finding, undefined, "approved")).toContain("Approved automatically");
+  expect(concernText(finding)).not.toContain("Approved automatically");
 });
 
 const cloud = {

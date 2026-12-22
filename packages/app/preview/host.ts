@@ -52,9 +52,51 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
 }));
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
+if (scenario.judging) {
+  const model = models.available.find((m) => m.id === models.selected?.model)!;
+  for (const row of pending
+    .filter((r) => r.verdict === "read" && !r.startedAt)
+    .slice(0, scenario.judging)) {
+    const source = { model: model.id, name: model.name };
+    row.judging = { ...source, automatic: automatic.has(row.profileId) && !scenario.manual };
+    setTimeout(() => {
+      if (row.startedAt || !pending.includes(row)) return;
+      const delegated = row.judging?.automatic;
+      row.judging = undefined;
+      if (scenario.finding === "withdrawn") return;
+      if (scenario.finding === "stopped") {
+        pending = [];
+        return;
+      }
+      if (scenario.finding === "cancelled")
+        return settle({ reference: row.reference, action: "review", decision: "cancel" });
+      row.decision = {
+        ...source,
+        concerns:
+          scenario.finding === "clear"
+            ? []
+            : scenario.finding === "error"
+              ? null
+              : ["personal_disclosure"],
+      };
+      if (delegated && row.decision.concerns?.length === 0) {
+        row.automatic = true;
+        settle({ action: "review", reference: row.reference, decision: "approve" });
+      }
+    }, scenario.wait);
+  }
+}
 const suggestions = proposals(directory);
 // What the native host answers only after a login, a network call or a process that leaves.
-const slow = new Set(["testModel", "removeModel", "cancelDownload"]);
+const slow = new Set([
+  "testModel",
+  "removeModel",
+  "cancelDownload",
+  "checkUpdate",
+  "serviceAction",
+]);
+let offer = false;
+let cancelled: unknown;
 const logsIn = new Set(["get", "count", "correct"]);
 // The host allows another start after a while.
 if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
@@ -82,6 +124,11 @@ function settle(body: Body) {
   const flags = body.flags as Pick<Entry, "sensitivity"> | undefined;
   const row = pending.find((r) => r.reference === reference);
   if (!row) throw Error("unknown review");
+  if (decision === "takeOver") {
+    if (row.startedAt || row.verdict !== "read") return false;
+    if (row.judging) row.judging = { ...row.judging, automatic: false };
+    return true;
+  }
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
     const rows = state === "approved" ? result(row.sql) : null;
@@ -97,7 +144,7 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: row.startedAt ? { source: "human" } : undefined,
+      approval: row.startedAt ? { source: row.automatic ? "automatic" : "human" } : undefined,
       reason: reason ?? null,
       error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
@@ -111,6 +158,7 @@ function settle(body: Body) {
       truncated: false,
     });
   };
+  if (decision === "cancel") return record("cancelled");
   if (decision === "reject") return record("rejected");
   if (decision === "stop" && row.startedAt) {
     const elapsed = Date.now() - row.startedAt;
@@ -128,6 +176,7 @@ function settle(body: Body) {
     return record("failed");
   }
   row.startedAt = Date.now();
+  row.judging = undefined;
   row.limitMs =
     (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
   setTimeout(() => {
@@ -226,6 +275,8 @@ function shell(body: Body): unknown {
       const row = pending.find((r) => r.startedAt);
       const profile = directory.find((p) => p.profileId === row?.profileId);
       if (profile) return { running: profile.name, color: profile.settings.color };
+      if (body.operation !== "permission")
+        scenario.service = body.operation === "disable" ? "stopped" : "running";
       return { state: scenario.service };
     }
     case "history":
@@ -276,6 +327,9 @@ function shell(body: Body): unknown {
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
       else automatic.delete(String(body.profileId));
+      // A new activation covers later reads only.
+      for (const r of pending)
+        if (r.judging && r.profileId === body.profileId) r.judging.automatic = false;
       return !!body.enabled;
     case "dismissSchema":
     case "mode":
@@ -302,8 +356,7 @@ function shell(body: Body): unknown {
     case "review":
       if (body.decision === "confirm") return "confirmation";
       if (body.decision === "dismiss") return;
-      settle(body);
-      return true;
+      return settle(body) ?? true;
     case "settings": {
       const profile = directory.find((p) => p.editId === body.editId);
       if (!profile) throw Error("stale edit");
@@ -346,12 +399,21 @@ function shell(body: Body): unknown {
       if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
-    case "updateOffer":
-      return false;
+    case "updateOffer": {
+      const available = offer;
+      offer = false;
+      return available;
+    }
     case "updateState":
       return { misplaced: false };
+    case "cancelUpdate":
+      cancelled = body.id;
+      offer = false;
+      return true;
     case "checkUpdate":
-      return "current";
+      if (body.id === cancelled) throw Error("cancelled");
+      offer = scenario.update === "available";
+      return scenario.update;
     case "copy":
       if (scenario.feedback === "copy-error") throw Error("copy failed");
       return true;

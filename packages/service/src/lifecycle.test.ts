@@ -45,7 +45,7 @@ const SQL: Record<Kind | "blocked", string> = {
   blocked: "SELECT 1; SELECT 2",
 };
 const RANK: Record<Mode, number> = { read: 0, write: 1, destructive: 2 };
-const UNAVAILABLE = "Database unavailable.";
+const UNAVAILABLE = { status: "rejected", gatekeeperWarnings: ["Database unavailable."] };
 const NOT_SENT = "The connection failed. The request was not sent.";
 const CANCELLED = "The request was cancelled before it was sent.";
 const thresholds = Object.fromEntries(concerns.map((id) => [id, 0.5]));
@@ -220,7 +220,7 @@ interface Request {
   released: boolean;
   opening: boolean;
   decidedAt?: number;
-  lease?: { id: string; until: number; reviewer: number };
+  lease?: { id: string; until: number; reviewer: number | null };
   attempt?: Attempt;
   // Every non-null dispatch reply the service gave for this request, across attempts.
   dispatches: number;
@@ -395,7 +395,7 @@ class Run {
     this.settle();
     for (const q of this.reqs)
       if ((q.state === "pending" || q.state === "leased") && !this.live(q))
-        this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+        this.finish(q, "rejected", UNAVAILABLE);
   }
 
   private discard() {
@@ -636,7 +636,7 @@ class Run {
     this.reqs.push(q);
     const dest = Object.values(this.dests).find((d) => d.present && d.name === target);
     if (!dest) {
-      this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+      this.finish(q, "rejected", UNAVAILABLE);
       return true;
     }
     this.discard();
@@ -654,7 +654,7 @@ class Run {
 
   private visible(q: Request) {
     if (q.state !== "expired" && q.state !== "cancelled" && !this.live(q))
-      return { state: "rejected", terminal: { status: "rejected", reason: UNAVAILABLE } };
+      return { state: "rejected", terminal: UNAVAILABLE };
     return { state: q.state, terminal: this.ticket(q) };
   }
 
@@ -851,7 +851,8 @@ class Run {
       q.kind === "read" && q.activation && dest.auto?.activation === q.activation
         ? { ...dest.auto }
         : undefined;
-    const planned = q.kind === "read" && !q.checked ? true : undefined;
+    const planned =
+      q.kind === "read" && !q.checked ? { model: jevId, name: "TypeSafe Jev" } : undefined;
     const until = Math.min(now + LEASE_MS, q.expiresAt);
     const card: Card = {
       requestId: reply.requestId,
@@ -926,11 +927,17 @@ class Run {
     this.settle();
     const now = this.now;
     const expected = held.map((q) => {
-      if ((q.state !== "leased" && q.state !== "executing") || q.lease!.until <= now) return null;
+      if (q.state !== "leased" && q.state !== "executing") return null;
+      const lease = q.lease!;
+      if (lease.until <= now) {
+        // A refused renewal ends the host's right to resume, even before the next sweep.
+        lease.reviewer = null;
+        return null;
+      }
       const renewed =
         q.state === "executing" ? now + LEASE_MS : Math.min(q.expiresAt, now + LEASE_MS);
-      q.lease!.until = Math.max(q.lease!.until, renewed);
-      return q.lease!.until;
+      lease.until = Math.max(lease.until, renewed);
+      return lease.until;
     });
     same("model", "lease renewal", reviews ? reply.deadlines : reply, expected);
     if (reviews) {
@@ -1178,7 +1185,7 @@ class Run {
       });
       if (live) this.settle();
       this.dropCheck(bound.leaseId, "decided");
-      if (!live) this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+      if (!live) this.finish(q, "rejected", UNAVAILABLE);
       return true;
     }
     const rows = outcome.rows as unknown[][] | undefined;
@@ -1436,8 +1443,7 @@ class Run {
       }
       same("model", "drain", reply, { drained: true });
       for (const q of this.reqs)
-        if (q.state === "pending" || q.state === "leased")
-          this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+        if (q.state === "pending" || q.state === "leased") this.finish(q, "rejected", UNAVAILABLE);
       this.grants = this.grants.filter((g) => g.allowed);
     }
     await this.stop();
@@ -1949,6 +1955,20 @@ const replay = process.env.GATEKEEPER_TEST_REPLAY;
 const command = "pnpm --filter @gatekeeper/service test src/lifecycle.test.ts";
 
 describe.skipIf(process.platform === "win32")("request lifecycle", () => {
+  it("cannot resume a dispatched attempt after renewal failed at its deadline", async () => {
+    const { failure } = await play(0, [
+      { op: "connect", r: 0 },
+      { op: "submit", s: 0, kind: "read", target: "a", key: "fresh", ref: -1 },
+      { op: "decide", g: 0, decision: "allow" },
+      { op: "claim", d: "a" },
+      { op: "approve", q: 0, card: "latest", gen: "none", confirm: false, alter: "none" },
+      { op: "dispatch", q: 0, bound: "latest" },
+      { op: "tick", ms: 1_000, renew: false },
+      { op: "tick", ms: 29_000, renew: true },
+    ]);
+    if (failure) throw failure;
+  });
+
   it(
     "never sends a request twice, never loses one and runs a change only with its approval",
     async () => {

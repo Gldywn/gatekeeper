@@ -379,9 +379,16 @@ operations use red. Keep the decision bar aligned with the SQL when it sticks to
   in amber, `Company identity 0.06 ≤ 0.15` plain, the number alone when no cutoff is on record.
 - A blocking reason sits above the actions, tied to the disabled action it blocks
   (`aria-describedby`), not only in a tooltip. Nothing ever says "nothing blocks".
-- While Auto mode evaluates, the row's dot turns `--auto` and pulses, with no word, and a ring
-  runs around the SQL block at the brackets' width, radius and position, so its fill covers
-  them cleanly as it passes.
+- When Auto mode will decide this read, disable only Approve at once. After 160ms the
+  row's dot turns `--auto`. Only the selected dot pulses. The model line shows
+  “Evaluating…” beside the honeycomb and bolt. Two one-pixel lines extend from the
+  SQL corners and fade towards the centre. Reduced motion keeps all three marks still.
+  An automatic run keeps the blue corners and shows “Approved automatically” with a small
+  check. When a person needs to decide, restore the usual controls and show any finding
+  in place. A check without automatic approval keeps the quiet rings.
+- Opening Request changes returns only that read to the person. Wait for the host to
+  confirm before focusing the field. The model still reports its finding. Escape closes
+  the field and the decision stays with the person.
 - The detection toggles (PII, client data) are display preferences for the
   requests still to decide, applied live. Settings shows each with a sample
   of what it surfaces, in that detection's own accent.
@@ -643,7 +650,7 @@ and never waits on an animation.
   Pending approval).
 - The selected tab underline expands and fades in over 160ms. An unselected row changes
   background colour on hover over 120ms. Both require `prefers-reduced-motion: no-preference`.
-- Animate `transform` and `opacity` by default. The Auto ring also animates its fill.
+- Animate `transform` and `opacity` by default.
 - Infinite loops are for liveness and waiting: an active agent, a connecting or failing status,
   an evaluation, the waiting mark. Keep the release arrow and star still.
   A green dot holds still. Data never pulses.

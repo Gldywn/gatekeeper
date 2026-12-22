@@ -8,11 +8,17 @@ import { positional } from "./result-row";
 import { formatted } from "./results";
 import {
   afterDecision,
+  approvalCue,
+  autoChecks,
+  changeRequests,
   holdApproval,
+  judging,
   localReviews,
   nextWaiting,
+  pendingRefresh,
   type Review,
   reviewCard,
+  setApproval,
 } from "./review";
 
 registerEngines({ postgresql: pgEngine });
@@ -28,6 +34,183 @@ const row = (id: string, changes: Partial<Review> = {}): Review => ({
   createdAt: 1,
   expiresAt: Date.now() + 60_000,
   ...changes,
+});
+
+it("lets the press finish before late inspection replaces a waiting card", () => {
+  let pressed = true;
+  const card = {
+    dataset: { card: "a" },
+    querySelector: (selector: string) =>
+      pressed && selector === ".dbar button:active" ? {} : null,
+  };
+  const queue = { querySelector: () => card } as unknown as HTMLElement;
+  const pane = { scrollTop: 0 } as HTMLElement;
+  expect(pendingRefresh(queue, pane, row("a"))).toBe("defer");
+  expect(pendingRefresh(queue, pane, row("b"))).toBeUndefined();
+  expect(pendingRefresh(queue, pane, row("a", { startedAt: 1 }))).toBeUndefined();
+  pressed = false;
+  expect(pendingRefresh(queue, pane, row("a"))).toHaveProperty("restore");
+});
+
+it("restores both scroll positions after inspection even without a draft", () => {
+  const pane = { scrollTop: 150 } as HTMLElement;
+  const sql = { scrollTop: 85 };
+  const card = {
+    dataset: { card: "a" },
+    querySelector: (selector: string) => (selector === ".sql" ? sql : null),
+  };
+  const fresh = { scrollTop: 0 };
+  const queue = {
+    querySelector: (selector: string) => (selector === ".card .sql" ? fresh : card),
+  } as unknown as HTMLElement;
+  const keep = pendingRefresh(queue, pane, row("a"));
+  if (!keep || keep === "defer") throw Error();
+  expect(keep.draft).toBeNull();
+  pane.scrollTop = 0;
+  keep.restore();
+  expect([pane.scrollTop, fresh.scrollTop]).toEqual([150, 85]);
+});
+
+it("explains the automatic hold and restores the scroll cue only for unread SQL", () => {
+  const described = () => {
+    const attrs = new Map<string, string>();
+    return {
+      getAttribute: attrs.get.bind(attrs),
+      setAttribute: attrs.set.bind(attrs),
+      removeAttribute: attrs.delete.bind(attrs),
+    } as unknown as HTMLButtonElement;
+  };
+  const button = described();
+  const sql = described();
+  const cue = { id: "gate-a", hidden: false, style: { visibility: "" } } as HTMLElement;
+  const update = (owned: boolean, endSeen: boolean) => {
+    approvalCue(button, sql, cue, owned, endSeen);
+    return [
+      button.getAttribute("aria-describedby"),
+      sql.getAttribute("aria-describedby"),
+      cue.style.visibility,
+    ];
+  };
+  expect(update(true, false)).toEqual(["auto-evaluation", undefined, "hidden"]);
+  expect(update(false, false)).toEqual(["gate-a", "gate-a", ""]);
+  expect(update(true, true)).toEqual(["auto-evaluation", undefined, "hidden"]);
+  expect(update(false, true)).toEqual([undefined, undefined, "hidden"]);
+});
+
+const checking = { model: "test", name: "Test", automatic: true };
+it("waits for a confirmed takeover and ignores an older automatic snapshot", async () => {
+  const requests = changeRequests();
+  const first = row("a", { judging: checking });
+  const second = row("b", { judging: checking });
+  const invoke = vi.fn(async () => true);
+  const taken = requests.takeOver(first.reference, invoke);
+  expect(invoke).toHaveBeenCalledWith("review", {
+    decision: "takeOver",
+    reference: first.reference,
+  });
+  requests.apply([first, second]);
+  expect(judging(first)?.automatic).toBe(true);
+  expect(await taken).toBe(true);
+  for (const snapshot of [first, row("a", { judging: checking })]) {
+    requests.apply([snapshot, second]);
+    expect(judging(snapshot)).toEqual({ ...checking, automatic: false });
+    expect(judging(second)?.automatic).toBe(true);
+  }
+  const verdict = row("a", { decision: { ...checking, concerns: ["personal_disclosure"] } });
+  requests.apply([verdict]);
+  expect(verdict.decision?.concerns).toEqual(["personal_disclosure"]);
+});
+
+it("tells a run that won from a takeover that failed, and withdraws nothing for either", async () => {
+  const requests = changeRequests();
+  const waiting = row("a", { judging: checking });
+  const untouched = () => {
+    requests.apply([waiting]);
+    expect(judging(waiting)?.automatic).toBe(true);
+  };
+  expect(await requests.takeOver(waiting.reference, async () => false)).toBe(false);
+  untouched();
+  for (const invoke of [async () => null, () => Promise.reject(Error())]) {
+    await expect(requests.takeOver(waiting.reference, invoke)).rejects.toThrow();
+    untouched();
+  }
+});
+
+it("delays only the visible check, once for a batch, and forgets quick or cancelled reads", () => {
+  vi.useFakeTimers();
+  try {
+    const draw = vi.fn();
+    const checks = autoChecks(draw);
+    const rows = Array.from({ length: 5 }, (_, i) => row(String(i), { judging: checking }));
+    const first = rows[0]!;
+    checks.update(rows);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(159);
+    expect(checks.visible(first)).toBe(false);
+    checks.update([]);
+    vi.advanceTimersByTime(1);
+    expect(draw).not.toHaveBeenCalled();
+    checks.update(rows);
+    vi.advanceTimersByTime(160);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(rows.every(checks.visible)).toBe(true);
+    checks.update(rows.slice(1));
+    expect(checks.visible(first)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    checks.update([]);
+    expect(rows.some(checks.visible)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["model unavailable", { decision: { ...checking, concerns: null } }],
+  ["Auto mode disabled", { judging: { ...checking, automatic: false } }],
+  ["connection disabled without a verdict", { judging: undefined }],
+  ["permission hold", { decision: { ...checking, concerns: [] }, routineHold: "Review" }],
+] as const)("returns Approve on the first snapshot after %s", (_, changes) => {
+  const button = { disabled: false, toggleAttribute: vi.fn() } as unknown as HTMLButtonElement;
+  setApproval(button, row("a", { judging: checking }), false);
+  expect(button.disabled).toBe(true);
+  expect(button.toggleAttribute).toHaveBeenLastCalledWith("data-owned", true);
+  const next = row("a", changes as Partial<Review>);
+  setApproval(button, next, false);
+  expect(button.disabled).toBe(false);
+  expect(button.toggleAttribute).toHaveBeenLastCalledWith("data-owned", false);
+  setApproval(button, next, true);
+  expect(button.disabled).toBe(true);
+});
+
+it.each([
+  ["service stops", []],
+  ["agent cancels one read", [row("b")]],
+] as const)("drops the old approval hold when the %s", (_, remaining) => {
+  vi.useFakeTimers();
+  try {
+    const checks = autoChecks(vi.fn());
+    const previous = row("a", { judging: checking });
+    checks.update([previous]);
+    vi.advanceTimersByTime(160);
+    expect(checks.visible(previous)).toBe(true);
+    checks.update([...remaining]);
+    expect(checks.visible(previous)).toBe(false);
+    const next = remaining[0] ?? row("a", { reference: "new claim" });
+    const button = { disabled: true, toggleAttribute: vi.fn() } as unknown as HTMLButtonElement;
+    setApproval(button, next, false);
+    expect(button.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("ignores a stale judge on an expired, decided or running request", () => {
+  for (const change of [
+    { expiresAt: 1 },
+    { startedAt: 1 },
+    { decision: { ...checking, concerns: [] } },
+  ])
+    expect(judging(row("a", { judging: checking, ...change }))).toBeUndefined();
 });
 
 it("follows approval below, wrapping past expired and executing requests", () => {

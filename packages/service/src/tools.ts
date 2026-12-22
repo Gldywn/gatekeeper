@@ -236,7 +236,7 @@ export function registerTools(
     "get_query_result",
     {
       description:
-        "Read a submitted query by request_id. affectedRows counts changes and rowCount counts returned rows. Approved rows are available for 10 minutes.",
+        "Read by request_id. affectedRows counts changes, rowCount counts rows returned. Rows last 10 minutes. On rejection, reason is the user's note, if any. gatekeeperWarnings come from the app. ‘Database unavailable.’ hides the outcome, so a change may have run.",
       inputSchema: { request_id, wait_ms },
     },
     ({ request_id, wait_ms }, { signal }) =>
@@ -308,7 +308,7 @@ export function registerTools(
     "get_schema",
     {
       description:
-        "Read tables, columns, types and keys when Schema access is on. Use exact table names and pass the schema separately.",
+        "Read tables, columns, types and keys when Schema access is on. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
       inputSchema: z
         .object({
           target,
