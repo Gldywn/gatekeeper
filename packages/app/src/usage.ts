@@ -120,21 +120,26 @@ function hints(root: HTMLDialogElement) {
 
 function details() {
   const view = document.createElement("dialog");
+  const local = document.body.hasAttribute("data-local-build");
   view.className = "sheet flow usage-detail";
   view.setAttribute("aria-labelledby", "usageTitle");
   view.innerHTML = `<div class="panel-head">${relief}<span class="crest">${emblem}</span><span class="panel-title" id="usageTitle">What we send</span><button class="plain close" aria-label="Close">${xIcon}</button></div>
     <div class="flowbody">
       <section class="service-note">
-        <p>Gatekeeper sends its version once per day of use. It marks new installs and the first use each month.</p>
-        <i>To turn this off, run <button class="docs">the command${externalLinkIcon}</button> or ask your agent to run it.</i>
+        ${
+          local
+            ? "<p>This local build sends no usage data. Your choice applies to published versions.</p>"
+            : `<p>Gatekeeper sends its version once per day of use. It marks new installs and the first use each month.</p>
+        <i>To turn this off, run <button class="docs">the command${externalLinkIcon}</button> or ask your agent to run it.</i>`
+        }
       </section>
       <section><h2>${title}<small>Only if you opt in</small></h2><div class="signals">${events.map(record).join("")}</div></section>
       <p class="never">${shieldCheckIcon}We never send user IDs, device IDs or anything about your databases.</p>
     </div>`;
   document.body.append(view);
   hints(view);
-  view.querySelector<HTMLButtonElement>(".docs")!.onclick = () =>
-    window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
+  const docs = view.querySelector<HTMLButtonElement>(".docs");
+  if (docs) docs.onclick = () => window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
   view.querySelector<HTMLButtonElement>(".close")!.onclick = () => view.close();
   view.onclose = () => view.remove();
   view.showModal();

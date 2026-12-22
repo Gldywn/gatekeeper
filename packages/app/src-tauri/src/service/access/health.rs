@@ -8,6 +8,7 @@ pub(super) struct Watch {
     route: Option<Uuid>,
     checked: Option<Instant>,
     failures: u8,
+    cause: Option<Cause>,
     protected: Option<bool>,
     probe: Option<std::thread::JoinHandle<Result<Value, ()>>>,
 }
@@ -19,6 +20,7 @@ impl Watch {
             route,
             checked: None,
             failures: 0,
+            cause: None,
             protected: None,
             probe: None,
         }
@@ -65,6 +67,7 @@ impl Access {
     ) {
         if self.catalog_rejected((id, edit), revision) {
             value["rejected"] = json!(true);
+            value["cause"] = json!(Cause::Login);
             return;
         }
         if let Some(route) = self
@@ -77,6 +80,9 @@ impl Access {
             return;
         }
         if let Some(watch) = self.watches.get(&id) {
+            if let Some(cause) = watch.cause {
+                value["cause"] = json!(cause);
+            }
             value["checking"] = json!(watch.probe.is_some());
             value["age"] = json!(
                 watch
@@ -88,6 +94,8 @@ impl Access {
             if watch.lost() {
                 value["retry"] = json!(watch.remaining(now).as_secs_f64().ceil() as u64);
             }
+        } else if let Some(Opening::Lost(_, cause)) = self.openings.get(&(id, edit)) {
+            value["cause"] = json!(cause);
         } else if matches!(self.openings.get(&(id, edit)), Some(Opening::Checking(..))) {
             value["checking"] = json!(true);
         }
@@ -212,7 +220,8 @@ impl Host {
             }
             if watch.probe.as_ref().is_some_and(|p| p.is_finished()) {
                 let value = watch.probe.take().unwrap().join().unwrap_or(Err(()));
-                if matches!(value, Ok(Value::Null)) {
+                watch.cause = value.as_ref().ok().and_then(|v| Cause::deserialize(v).ok());
+                if watch.cause == Some(Cause::Login) {
                     self.access.reject_catalog((id, edit), revision);
                     self.access.watches.remove(&id);
                     self.set_mode(id, revision, "read", None)?;

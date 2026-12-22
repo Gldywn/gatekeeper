@@ -148,7 +148,7 @@ fn routes_require_admission_and_close_before_reaping() {
     assert_eq!(status(&access), json!({}));
     access.reject_catalog(edit, key.1);
     assert!(access.catalog_rejected(edit, key.1));
-    assert_eq!(status(&access), json!({"rejected":true}));
+    assert_eq!(status(&access), json!({"rejected":true,"cause":"login"}));
     assert!(!access.catalog_rejected((profile, Uuid::new_v4()), key.1));
     assert_eq!(access.probe_delay(edit, Instant::now()), Some(0));
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
@@ -213,8 +213,10 @@ impl Attempt {
                 Failure::Unsupported => json!({"state":"unsupported"}),
                 Failure::Command(number) => json!({"state":"command","number":number}),
                 Failure::Taken => json!({"state":"taken"}),
-                Failure::Timeout => json!({"state":"timeout"}),
-                Failure::Verification => json!({"state":"verification"}),
+                Failure::Timeout => json!({"state":"timeout","cause":Cause::Unreachable}),
+                Failure::Probe(cause, local) => {
+                    json!({"state":"connection","cause":cause,"local":local})
+                }
                 Failure::Connection => json!({"state":"connection"}),
             },
             Stage::Cancelled => Value::Null,

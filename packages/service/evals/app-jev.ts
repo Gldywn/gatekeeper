@@ -511,6 +511,6 @@ export async function runCalibration(argv: string[], key: string | undefined, di
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const dir = new URL("../../../.orch/295/engine/", import.meta.url);
+  const dir = new URL("../../../.scratch/engine/", import.meta.url);
   process.exitCode = await runCalibration(process.argv.slice(2), process.env.JEV_API_KEY, dir);
 }
