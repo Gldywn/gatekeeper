@@ -21,7 +21,7 @@ SELECT json_build_object(
     )) ORDER BY a.attnum)
     FROM pg_attribute a JOIN pg_type ty ON ty.oid=a.atttypid
     CROSS JOIN LATERAL (
-      SELECT a.atthasdef OR a.attidentity<>'' OR a.attgenerated<>''
+      SELECT a.atthasdef OR a.attidentity<>''
         OR ty.typdefault IS NOT NULL AS automatic
     ) flags
     WHERE a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped

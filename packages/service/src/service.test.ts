@@ -1650,7 +1650,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.close();
     const again = await start(dir, undefined, [billing]);
     expect(get(again.ctx, waiting)?.state).toBe("rejected");
-    expect(get(again.ctx, requestId)?.state).toBe("rejected");
+    expect(get(again.ctx, requestId)).toMatchObject({
+      state: "rejected",
+      result: { reason: "Database unavailable.", gatekeeperWarnings: ["Database unavailable."] },
+    });
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
