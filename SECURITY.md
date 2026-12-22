@@ -233,6 +233,11 @@ copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
 
+An Audit Trail export includes the statements, intent, session information
+and outcomes from the selected days, including earlier destinations of the
+same saved connection. It includes counts but no result rows. SQL and free
+text can themselves contain sensitive data. Check the file before sharing it.
+
 ## Network
 
 Feedback drafts contain free text. Check the title and description for private

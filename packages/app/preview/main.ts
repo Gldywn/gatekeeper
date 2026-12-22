@@ -21,7 +21,13 @@ if (view) {
       }
       throw Error("Missing fixture control");
     }
-    if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
+    if (view === "audit" || view === "export") {
+      await click('[aria-controls="listAudit"]');
+      if (view === "export") {
+        await click("[data-export-open]:not([hidden])");
+        if (scenario.audit === "error") await click(".audit-export .btn:enabled");
+      }
+    } else if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
     else if (view === "settings") await click(".bar .gear");
     else {
       await click(".ix-row.pend");

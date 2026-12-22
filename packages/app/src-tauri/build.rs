@@ -24,6 +24,7 @@ fn main() {
             "../kev/confine.h",
             "../../service/src",
             "../../service/evals",
+            "../../ui/src",
             "../../sql/src",
             "../../shared/src",
             "peer.m",

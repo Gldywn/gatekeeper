@@ -10,7 +10,11 @@ import type { ActivityEntry } from "../../ui/src/types";
 import type { Profile } from "./profile";
 import { vignette } from "./queue";
 
-export type Entry = ActivityEntry & { sentCount: number | null; truncated: boolean };
+export type Entry = ActivityEntry & {
+  sentCount: number | null;
+  truncated: boolean;
+  previousDestination?: true;
+};
 type Page = { page: Entry[]; more: boolean };
 
 export function historyList(audit: HTMLElement, profile: Profile, selected: () => string) {

@@ -4,6 +4,7 @@ import { countsRows } from "../../../sql/src/inspect";
 import {
   capitalize,
   clock,
+  EXECUTION_UNKNOWN,
   escapeHtml,
   formatCount,
   relAge,
@@ -36,7 +37,7 @@ import type {
 } from "../types";
 import { autoIcon } from "./auto";
 import { mention } from "./connection";
-import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./detail";
+import { CANCELLED_NOTE, NOT_DELIVERED_NOTE } from "./detail";
 import { AUTO_EVALUATING, busyLabel, evalNote, requestTitle, UNKNOWN_WORD } from "./queue";
 import { rosterRow } from "./roster";
 import { statusIcon } from "./status";

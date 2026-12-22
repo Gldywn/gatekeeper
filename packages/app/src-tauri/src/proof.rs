@@ -19,6 +19,18 @@ struct Run {
     cancelled: std::sync::atomic::AtomicBool,
 }
 
+pub fn audit_path(window: &WebviewWindow, name: &str) -> Result<Option<PathBuf>, ()> {
+    if !name.starts_with("gatekeeper-audit-trail-billing-") || !name.ends_with(".json") {
+        return Err(());
+    }
+    Ok(Some(
+        window
+            .state::<Run>()
+            .root
+            .join(format!("audit-{}.json", std::process::id())),
+    ))
+}
+
 pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()> {
     let run = window.state::<Run>();
     // The test chooser cancels once, then supplies a path inside its own root.
@@ -445,6 +457,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         return Ok(());
     }
     if client == "exports" {
+        let audit = run.root.join(format!("audit-{}.json", std::process::id()));
+        let timeline: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(audit).map_err(|_| ())?).map_err(|_| ())?;
+        if timeline[0]["sql"] != "SELECT 1"
+            || timeline[0]["rows_returned"] != 1
+            || timeline[0].get("rows").is_some()
+            || timeline[0].get("fields").is_some()
+        {
+            return Err(());
+        }
+        println!("verified Audit Trail JSON with counts only");
         let result = run.root.join(format!("result-{}", std::process::id()));
         let csv = std::fs::read_to_string(result.with_extension("csv")).map_err(|_| ())?;
         let bytes = std::fs::read(result.with_extension("json")).map_err(|_| ())?;

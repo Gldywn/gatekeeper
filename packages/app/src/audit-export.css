@@ -1,0 +1,98 @@
+.pane-head [data-export-open] {
+  margin-left: auto;
+  align-self: center;
+}
+.pane-head [data-export-open][hidden],
+.audit-export:not([open]) {
+  display: none;
+}
+.audit-export::backdrop {
+  background: #08090db3;
+}
+dialog.audit-export {
+  inset: 46px 0 0;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(100% - 62px);
+  max-width: 540px;
+}
+.audit-export .flowbody {
+  margin: 0;
+  min-width: 0;
+  border: none;
+  padding-bottom: 18px;
+  gap: 17px;
+}
+.audit-export .ex-opt {
+  padding: 10px 15px;
+}
+.audit-export .ex-when {
+  color: var(--sub);
+}
+.audit-export .ex-days {
+  margin-top: 8px;
+  border-radius: 12px;
+  max-height: clamp(128px, calc(100vh - 598px), 260px);
+}
+.audit-export .ex-month .act-retry {
+  margin-right: 13px;
+  font-size: 11.5px;
+}
+.audit-export .ex-month {
+  background: var(--surface);
+}
+.audit-export .ex-month-toggle {
+  min-height: 36px;
+}
+.audit-export .ex-day .act-day-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+}
+.audit-export .ex-ext {
+  font-size: 11px;
+}
+.audit-export .flowbody p {
+  margin: 10px 2px 0;
+  color: var(--sub);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.audit-export .issue-actions {
+  text-align: left;
+  gap: 10px;
+}
+.audit-export .issue-actions svg {
+  width: 18px;
+  height: 18px;
+}
+.audit-export .btn {
+  white-space: nowrap;
+}
+.audit-export .ex-scope {
+  color: var(--sub);
+  font-size: 12px;
+  text-wrap: balance;
+}
+.audit-export[aria-busy] .btn {
+  cursor: progress;
+}
+.audit-export .spin {
+  --exec: currentColor;
+}
+@media (max-width: 530px) {
+  .audit-export .ex-scope {
+    grid-column: 1 / -1;
+  }
+  .audit-export .cancel {
+    grid-column: 2;
+  }
+  .audit-export .ex-opt {
+    padding-block: 8px;
+  }
+  .audit-export .issue-actions {
+    padding-block: 12px;
+  }
+}

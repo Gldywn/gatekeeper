@@ -1365,10 +1365,7 @@ class Run {
     });
     if (!dest.present) return this.refuse(reply, () => {}, "history of a removed profile");
     const entries = this.reqs
-      .filter(
-        (q) =>
-          q.released && q.decidedAt !== undefined && q.dest === d && q.revision === dest.revision,
-      )
+      .filter((q) => q.released && q.decidedAt !== undefined && q.dest === d)
       .sort((x, y) => y.decidedAt! - x.decidedAt! || (x.id < y.id ? 1 : -1))
       .slice(0, 20);
     const counts = (q: Request) => {
