@@ -32,7 +32,7 @@ for tool in dirname mktemp mkdir rm cp ln cmp grep readlink diff bash sleep; do
   ln -s "$(command -v "$tool")" "bin/$tool"
 done
 run() {
-  env -i PATH="$work/bin" picture="$1" positions="$2" /bin/bash dmg.sh Gatekeeper.app test.dmg
+  env -i PATH="$work/bin" TMPDIR="$work" picture="$1" positions="$2" /bin/bash dmg.sh Gatekeeper.app test.dmg
 }
 run background.png correct
 if run other.png correct; then exit 1; fi
