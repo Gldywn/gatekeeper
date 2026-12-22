@@ -1,13 +1,14 @@
 import { version } from "../../../package.json";
 import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
-import type { Directory, Profile } from "../src/profile";
+import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
 import {
   agents,
   catalog,
   feedbackDrafts,
   history,
+  importList,
   MIN,
   profiles,
   proposals,
@@ -27,12 +28,6 @@ type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
 let directory: Profile[] = profiles();
-// Deliver the whole batch as one editor result so the real welcome waits for Done.
-let batch: Directory | undefined;
-export function finishImport(saved: Directory) {
-  batch = saved;
-}
-
 const roster = agents(directory);
 let pending = reviews(directory);
 let followUp: Review | undefined;
@@ -168,6 +163,10 @@ function shell(body: Body): unknown {
       return true;
     case "profiles":
       return directory;
+    case "importOffer":
+      return !!scenario.imports;
+    case "importList":
+      return importList(scenario.imports ?? "empty");
     case "accesses": {
       for (const row of pending) {
         if (row.startedAt && row.limitMs && Date.now() - row.startedAt >= row.limitMs)
@@ -366,12 +365,13 @@ function shell(body: Body): unknown {
     }
     case "editor":
       if (body.session) {
-        const payload = JSON.stringify(
-          batch
-            ? { session: body.session, action: "save", result: batch }
-            : { ...body, editId: body.editId ?? null, choices: [], valid: true, menu: -1 },
-        );
-        batch = undefined;
+        const payload = JSON.stringify({
+          ...body,
+          editId: body.editId ?? null,
+          choices: [],
+          valid: true,
+          menu: -1,
+        });
         for (const handler of listeners.get("controls") ?? []) handler({ payload });
       }
       return true;
@@ -383,9 +383,12 @@ function shell(body: Body): unknown {
         : { connected: true };
     }
     case "save": {
-      const profileId = crypto.randomUUID();
+      const current = directory.find((profile) => profile.editId === body.editId);
+      const profileId = current?.profileId ?? crypto.randomUUID();
+      const fields = body.fields as Profile;
       const profile: Profile = {
-        ...(body.fields as Profile),
+        ...fields,
+        name: savedName(fields.name),
         profileId,
         editId: profileId,
         destinationRevision: profileId,
@@ -398,7 +401,9 @@ function shell(body: Body): unknown {
         caName: null,
         readOnly: !!body.readOnly,
       };
-      directory = [...directory, profile];
+      directory = current
+        ? directory.map((p) => (p === current ? profile : p))
+        : [...directory, profile];
       return { profiles: directory, profileId };
     }
     case "layout":

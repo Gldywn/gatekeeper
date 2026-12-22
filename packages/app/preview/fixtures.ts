@@ -2,8 +2,9 @@ import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
+import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
-import type { Profile } from "../src/profile";
+import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 
@@ -67,17 +68,17 @@ export const scenario = {
   marks: num("marks", 0),
 };
 
-export type Candidate = Pick<
-  Profile,
-  "name" | "host" | "port" | "user" | "database" | "tls" | "readOnly"
-> & {
-  color: NonNullable<Profile["settings"]["color"]>;
-  certificate?: boolean;
-  clientKey?: boolean;
-  unsupported?: string;
-};
+export function importList(view: string): ImportList {
+  if (view === "unreadable") return { error: "unreadable" };
+  if (view === "unknown") return { error: "unknownFormat" };
+  return {
+    connections: candidates(view),
+    leftOut: ["standard", "mixed", "empty", "partial"].includes(view),
+    truncated: view === "limited" || view === "partial",
+  };
+}
 
-export function candidates(view: string): Candidate[] {
+function candidates(view: string): Candidate[] {
   const row = (
     name: string,
     color: Candidate["color"],
@@ -93,13 +94,19 @@ export function candidates(view: string): Candidate[] {
       user: "analyst",
       tls: "verify-full",
       readOnly: true,
+      caCertificate: false,
+      clientCertificate: false,
       ...changes,
     };
   };
   const first = row("Atlas", "Sky");
   if (view === "one") return [first];
-  if (view === "many" || view === "limited") {
+  if (view === "many" || view === "limited" || view === "partial") {
     const colors = ["Sky", "Mint", "Honey", "Iris", "Rose", "Graphite"] as const;
+    if (view !== "many")
+      return Array.from({ length: view === "limited" ? 500 : 493 }, (_, i) =>
+        row(`Store ${i + 1}`, colors[i % colors.length]),
+      );
     return ["Atlas", "Books", "Catalog", "Events", "Ledger", "Orders", "Search", "Store"].flatMap(
       (name, i) =>
         ["", "Dev", "QA", "Stage", "Test"].map((env, j) =>
@@ -112,11 +119,11 @@ export function candidates(view: string): Candidate[] {
       first,
       row("Orders", "Mint", { database: "", readOnly: false }),
       row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
-      row("Archive", "Iris", { certificate: true, clientKey: true }),
-      row("Reports", "Rose", { unsupported: "AWS login" }),
+      row("Archive", "Iris", { caCertificate: true, clientCertificate: true }),
       row("Local", "Graphite", { host: "localhost", tls: "disable" }),
     ];
-  if (["empty", "unreadable", "unknown"].includes(view)) return [];
+  if (view === "empty" || view === "blank") return [];
+  if (view === "incomplete") return [row("Atlas", "Sky", { port: null }), row("Atlas", "Iris")];
   return [first, row("Orders", "Mint", { readOnly: false }), row("Ledger", "Honey")];
 }
 

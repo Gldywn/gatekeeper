@@ -1,37 +1,70 @@
-import { expect, it, vi } from "vitest";
-import type { Directory } from "../src/profile";
+import { expect, it } from "vitest";
+import { importRow } from "../src/imports";
+import { nameInUse, sheet } from "../src/profile";
+import { importList, profiles } from "./fixtures";
 
-it("keeps each save and returns the first connection only when the import ends", async () => {
-  vi.stubGlobal("document", { body: { dataset: { fixtures: "imports=standard&profiles=0" } } });
-  vi.stubGlobal("window", {});
-  try {
-    const { finishImport } = await import("./host");
-    const { candidates } = await import("./fixtures");
-    const shell = (action: string, args = {}) =>
-      window.__TAURI__.core.invoke("shell", { action, ...args });
-    const results: Directory[] = [];
-    await window.__TAURI__.event.listen("controls", ({ payload }) => {
-      const { result } = JSON.parse(payload);
-      if (result) results.push(result);
-    });
-    let first: string | null = null;
-    for (const { color, readOnly, ...fields } of candidates("standard")) {
-      const saved = (await shell("save", { fields, color, readOnly })) as Directory;
-      first ??= saved.profileId;
-    }
-    const profiles = (await shell("profiles")) as Directory["profiles"];
-    expect(profiles.map((p) => [p.name, p.settings.color, p.readOnly])).toEqual([
-      ["Atlas", "Sky", true],
-      ["Orders", "Mint", false],
-      ["Ledger", "Honey", true],
-    ]);
-    expect(results).toHaveLength(0);
-    finishImport({ profiles, profileId: first });
-    await shell("editor", { session: "import" });
-    await shell("editor", { session: "next" });
-    expect(results).toEqual([{ profiles, profileId: profiles[0].profileId }]);
-  } finally {
-    vi.unstubAllGlobals();
-    vi.resetModules();
+function rows(view: string) {
+  const result = importList(view);
+  if ("error" in result) throw Error(result.error);
+  return result.connections;
+}
+
+it("keeps each imported protection in the form without changing manual entry", () => {
+  const [atlas, orders] = rows("standard");
+  const readOnly = /data-setting="readOnly"[^>]+checked/;
+  const html = sheet(undefined, atlas);
+  expect(html).toMatch(readOnly);
+  expect(html).toContain("Enter your password");
+  expect(html).toContain("TLS now checks the server certificate and name.");
+  expect(html).not.toContain("Use URL");
+  expect(sheet(undefined, orders)).not.toMatch(readOnly);
+  expect(sheet()).not.toMatch(readOnly);
+  expect(sheet()).toContain("Use URL");
+});
+
+it("checks names separately from destinations against the latest saved profiles", () => {
+  const [row] = rows("standard");
+  const saved = { ...profiles()[0], ...row, port: 5432 };
+  expect(importRow(row, []).html).toContain(">Import<");
+  expect(nameInUse(" atlas ", [])).toBe(false);
+  expect(importRow({ ...row, name: "Other" }, [saved]).html).toContain("May already exist");
+  for (const change of [
+    { host: "other.example.com" },
+    { port: 6432 },
+    { database: "other" },
+    { user: "other" },
+  ]) {
+    expect(importRow({ ...row, ...change }, [saved]).html).toContain(">Import<");
   }
+  expect(nameInUse(" atlas ", [saved])).toBe(true);
+  expect(nameInUse("Atlas", [saved], saved)).toBe(false);
+  const added = importRow(row, [saved], { ...saved, name: "Renamed" });
+  expect(added.html).toContain(">Added<");
+  expect(added.text).toContain("Renamed");
+});
+
+it("escapes the list and form and leaves a rejected port blank", () => {
+  const [row] = rows("incomplete");
+  const draft = { ...row, name: "<script>", user: 'user" autofocus' };
+  const { html } = importRow(draft, []);
+  expect(html).toContain("&lt;script&gt;");
+  expect(html).toContain('data-color="Sky"');
+  expect(html).not.toMatch(/<script>|:null|:5432/);
+  const form = sheet(undefined, draft);
+  expect(form).toContain('name="port" value=""');
+  expect(form).toContain("user&quot; autofocus");
+  expect(form).not.toContain("<script>");
+});
+
+it("keeps certificate notes beside imported details only when needed", () => {
+  const archive = rows("mixed").find((row) => row.caCertificate)!;
+  const form = sheet(undefined, archive);
+  expect(form).toContain("Choose the CA certificate again.");
+  expect(form).toContain("The client certificate and key were left out.");
+  const local = sheet(
+    undefined,
+    rows("mixed").find((row) => row.tls === "disable"),
+  );
+  expect(local).toContain("<option selected>disable</option>");
+  expect(local).not.toContain("TLS now checks");
 });

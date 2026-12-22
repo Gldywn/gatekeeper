@@ -1,8 +1,8 @@
-.profile .password-prompt svg {
+.profile .credentials .field > span svg {
   width: 16px;
   height: 16px;
 }
-.profile .field > .password-prompt {
+.profile .credentials .field > span:has(svg) {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -26,6 +26,19 @@
 }
 .imports .btn.close {
   margin-left: auto;
+}
+.imports .em-hive-wrap {
+  padding: 18px 0 16px;
+}
+.imports .em-center {
+  max-width: 34ch;
+  text-wrap: balance;
+}
+.imports .em-center > span {
+  color: var(--sub);
+}
+.imports .em-hive-wrap .btn {
+  margin-top: 16px;
 }
 .imports .flowbody {
   grid-template-rows: minmax(0, auto);
@@ -61,7 +74,7 @@
 .imports .lined:disabled {
   cursor: default;
 }
-.imports .lined:disabled:has(> svg) :is(small, svg:last-child) {
+.imports .lined:disabled :is(small, svg:last-child) {
   color: var(--ok);
 }
 @media (max-width: 600px) {
@@ -80,7 +93,4 @@
     text-align: right;
     text-wrap: balance;
   }
-}
-.imports .lined:disabled:not(:has(> svg)) small {
-  margin-right: 23px;
 }

@@ -18,8 +18,15 @@ and feature hints below.
   during periodic checks. Use amber for one or two failures, red for three.
   Count down retries on the badge. Show dots while connecting and an
   unplugged plug after Disconnect. Recovery goes straight to Connected.
-- Start new connections with Read-only connection off. Keep older profiles
-  protected when the setting is missing.
+- Offer import in its own card below Database type. Only show it when the
+  source is present. Read the file on request and leave out connections
+  the app cannot import. For an empty list or a file error, use the Queue
+  vignette with the import icon and open the form from Add manually.
+- Keep the imported color and Read-only connection setting. Focus the first
+  detail to fix, otherwise Enter your password. After Save, mark the row
+  Added, focus the next one and replace Close with Done in the header.
+- Start manually added connections with Read-only connection off. Keep
+  older profiles protected when the setting is missing.
 - Start with TLS mode set to verify-full, including on loopback. Show a failed
   test under the fields that can fix it. Only a refused login replaces Password
   with the alert. Keep User editable. When Host, Port or User changes, keep

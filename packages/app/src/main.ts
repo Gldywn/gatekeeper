@@ -11,6 +11,7 @@ import "./ask.css";
 import "./modes.css";
 import "./feedback.css";
 import "./audit-export.css";
+import "./imports.css";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
@@ -22,6 +23,7 @@ import { firstConnection, firstStep } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
 import { feedback } from "./feedback";
+import { offerImport } from "./imports";
 import { models } from "./models";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
@@ -208,16 +210,17 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     active?.destroy();
     active = undefined;
     title.querySelector("button")?.remove();
+    editProfile(main, profile, (saved) => finishEdit(saved, !!profile), profiles);
+  }
+  function finishEdit(saved?: Directory, editing = false) {
     const before = profiles.length;
-    editProfile(main, profile, (saved?: Directory) => {
-      if (saved) {
-        profiles = labeled(saved.profiles);
-        selected = saved.profileId ?? selected;
-      }
-      const created = profiles.find((p) => p.profileId === saved?.profileId);
-      if (created && firstConnection(before, !!profile, saved)) return welcome(created);
-      showQueue(!saved);
-    });
+    if (saved) {
+      profiles = labeled(saved.profiles);
+      selected = saved.profileId ?? selected;
+    }
+    const created = profiles.find((p) => p.profileId === saved?.profileId);
+    if (created && firstConnection(before, editing, saved)) return welcome(created);
+    showQueue(!saved);
   }
   function welcome(profile: Profile) {
     const keep = () => showQueue();
@@ -253,6 +256,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
     if (!profiles.length) close.remove();
     if (focus) main.querySelector("button")?.focus();
+    void offerImport(main, profiles, () => edit(), finishEdit);
   }
   if (profiles.length) showQueue(false);
   else showConnection();
