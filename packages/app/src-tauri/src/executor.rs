@@ -473,7 +473,7 @@ fn check_memory(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
-// Deferred constraints and triggers run under a fresh statement timeout at COMMIT.
+// PostgreSQL disables statement_timeout during COMMIT. Only this deadline bounds the wait.
 fn commit_wait(timeout_ms: u32) -> Duration {
     if timeout_ms == 0 {
         Duration::from_secs(600)
