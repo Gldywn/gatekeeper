@@ -2,8 +2,9 @@
 
 Gatekeeper counts active installations with a daily ping. Sharing usage statistics
 is a separate choice. It starts off. Both requests come from the native host in
-Developer ID builds only. Local installs and local disk images send neither,
-as with development, ad hoc and proof builds.
+Developer ID builds only. Development, ad hoc and proof builds send neither.
+The same applies to [local installs](RELEASING.md#run-the-latest-main-before-a-release)
+and [local disk images](RELEASING.md#build-a-disk-image-for-this-mac-only).
 
 ## Daily ping
 

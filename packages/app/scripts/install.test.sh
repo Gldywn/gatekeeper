@@ -82,6 +82,7 @@ esac
 
 scripts=$(cd "$(dirname "$0")" && pwd)
 root=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-install.XXXXXX")
+root=$(cd "$root" && pwd -P)
 work=$root/checkout
 mkdir "$work" "$root/.cargo"
 trap 'if [[ $? != 0 ]]; then cat terminal calls; fi; rm -rf "$root"' EXIT
@@ -144,7 +145,7 @@ grep 'installed dependencies' terminal
 for config in "$root/.cargo/config" "$root/.cargo/config.toml"; do
   touch "$config"
   refuse settings "$base"
-  grep -F 'Cannot build with Cargo settings' terminal
+  grep -Fx "Cannot build with Cargo settings at $config. Move the file aside or use a clone outside the folder containing .cargo." terminal
   if grep '^cargo ' calls; then exit 1; fi
   rm "$config"
 done
@@ -168,7 +169,8 @@ run same "$base"
 grep 'already at' terminal
 if grep -E '^(pnpm|ditto) ' calls || grep 'requested' terminal; then exit 1; fi
 refuse same-unavailable "$base"
-grep 'service is unavailable' terminal
+unavailable='Gatekeeper or its service is unavailable. Answer any Keychain prompt, then run this command again.'
+grep -Fx "$unavailable" terminal
 (
   exec 8>"$work/Library/Caches/dev.trygatekeeper.desktop.install.lock"
   lockf -st 0 8
@@ -192,10 +194,11 @@ rm "$app/foreign"
 refuse wrong-id "$next"
 grep 'selected team' terminal
 refuse original "$next"
-grep 'no known revision' terminal
+unknown='The installed build has no known revision. Quit Gatekeeper, move it out of Applications and run this command again.'
+grep -Fx "$unknown" terminal
 echo malformed >"$plist"
 refuse malformed "$next"
-grep 'no known revision' terminal
+grep -Fx "$unknown" terminal
 echo "$base" >"$plist"
 for case_name in partial bad-mark stale moved busy swap changed updated other unexpected killed; do
   refuse "$case_name" "$next"
@@ -203,7 +206,9 @@ for case_name in partial bad-mark stale moved busy swap changed updated other un
     partial) grep -q '^ditto ' calls ;;
     bad-mark|stale) grep 'signed app does not match' terminal ;;
     moved) grep 'clean checkout' terminal ;;
-    busy) test "$result" = 2; grep 'quit request' terminal; grep 'still open' terminal ;;
+    busy)
+      test "$result" = 2
+      grep -Fx 'Gatekeeper is still open, so nothing was installed. Quit when ready, then run this command again.' terminal ;;
     swap|updated|unexpected|killed)
       grep 'open requested' terminal
       grep 'reopened' terminal
@@ -233,7 +238,7 @@ for case_name in open-fails never-starts crash no-service other-service lost-ser
   if [[ $case_name == killed-after ]]; then
     grep 'reopened' terminal
   else
-    grep 'service is unavailable' terminal
+    grep -Fx "$unavailable" terminal
   fi
   if grep 'Installed Gatekeeper' terminal; then exit 1; fi
   backup=$(sed -n 's/^.*Previous copy kept at \(.*\)\.$/\1/p' terminal)

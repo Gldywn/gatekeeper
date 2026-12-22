@@ -4,6 +4,7 @@ let arguments = CommandLine.arguments
 let identifier = arguments[1]
 let destination = arguments[2]
 let inode = UInt64(arguments[3])!
+let unavailable = "Gatekeeper or its service is unavailable. Answer any Keychain prompt, then run this command again.\n"
 
 func running() -> [NSRunningApplication] {
     NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
@@ -82,7 +83,7 @@ guard apps.allSatisfy({ $0.bundleURL?.path == destination && inode != 0 }) else 
 }
 if arguments.count == 4 {
     guard start(apps.first) else {
-        print("Gatekeeper or its service is unavailable.")
+        fputs(unavailable, stderr)
         exit(1)
     }
     exit(0)
@@ -95,7 +96,7 @@ for app in apps {
         object: String(app.processIdentifier), userInfo: nil, deliverImmediately: true)
 }
 guard waitFor({ running().isEmpty }) else {
-    print("Gatekeeper is still open. Check the quit request. Nothing was installed.")
+    print("Gatekeeper is still open, so nothing was installed. Quit when ready, then run this command again.")
     exit(2)
 }
 
@@ -105,4 +106,7 @@ guard unchanged(),
     print("Could not replace Gatekeeper. Nothing was installed.")
     exit(apps.isEmpty ? 1 : 3)
 }
-guard start() else { exit(4) }
+guard start() else {
+    fputs(unavailable, stderr)
+    exit(4)
+}

@@ -121,8 +121,21 @@ contacts Apple only for the signature timestamps, builds no plugin files and ref
 macOS requires notarization only for files marked with the `com.apple.quarantine` attribute,
 which browsers and AirDrop add. Never share this image: another Mac would block it. The app
 uses the same data and Keychain items and checks for updates. Like a
-[local install](DEVELOPMENT.md#install-the-current-commit-on-this-mac), it shows
+[local install](#run-the-latest-main-before-a-release), it shows
 the commit beside its version and sends no [usage data](USAGE-DATA.md).
+
+### Run the latest main before a release
+
+Maintainers need a clean checkout of `main` and exactly one valid Developer ID Application
+identity for Gatekeeper’s team. Use Xcode, `jq` and the [Mac build prerequisites](DEVELOPMENT.md#mac-app)
+with the service Node installed through `mise`.
+On first use and after reviewing lockfile changes, run `pnpm install --frozen-lockfile` and
+`cargo fetch --locked --target aarch64-apple-darwin --manifest-path packages/app/src-tauri/Cargo.toml`.
+
+From the repository root, `pnpm run app:install` builds and signs the checked-out commit,
+asks Gatekeeper to quit, replaces it in Applications and reopens it with your connections and history.
+It refuses unknown or newer builds and keeps the previous copy if the app or service fails to start.
+The app shows its commit, sends no [usage data](USAGE-DATA.md) and still receives published updates.
 
 ## PostgreSQL TLS roots
 

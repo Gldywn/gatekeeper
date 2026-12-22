@@ -256,8 +256,11 @@ The app makes the following outbound requests.
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
 | This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |
-| `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in non-local Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
-| `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a non-local Developer ID build. |
+| `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
+| `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a Developer ID build. |
+
+[Local installs](docs/RELEASING.md#run-the-latest-main-before-a-release) and
+[local disk images](docs/RELEASING.md#build-a-disk-image-for-this-mac-only) send neither usage request.
 
 The native host sends both [usage requests](docs/USAGE-DATA.md) without
 cookies, credentials or redirects. The webview has no permission to contact

@@ -36,7 +36,9 @@ check_cargo_config() {
   dir=$(pwd -P)/packages/app/src-tauri
   while true; do
     for file in "$dir/.cargo/config" "$dir/.cargo/config.toml"; do
-      if [[ -e $file || -L $file ]]; then stop "Cannot build with Cargo settings at $file."; fi
+      if [[ -e $file || -L $file ]]; then
+        stop "Cannot build with Cargo settings at $file. Move the file aside or use a clone outside the folder containing .cargo."
+      fi
     done
     [[ -n $dir ]] || break
     dir=${dir%/*}
@@ -78,7 +80,8 @@ check_installed() {
     inode=$(stat -f %i "$installed")
     verify_app "$installed"
     previous=$(plutil -extract GatekeeperRevision raw "$plist" 2>/dev/null) &&
-      [[ $previous =~ ^[0-9a-f]{40}$ ]] || stop "The installed build has no known revision."
+      [[ $previous =~ ^[0-9a-f]{40}$ ]] ||
+      stop "The installed build has no known revision. Quit Gatekeeper, move it out of Applications and run this command again."
     if [[ $previous == "$revision" ]]; then
       swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" >&2 || exit 1
       echo "Gatekeeper is already at ${revision:0:7}." >&2
@@ -106,14 +109,14 @@ install_app() {
   swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" "$app" >&3 || result=$?
   # Exit 4 follows a successful swap. A killed helper can leave either bundle in staging.
   if [[ $result == 4 && $inode != 0 ]]; then
-    stop "Gatekeeper or its service is unavailable. Previous copy kept at $app."
+    stop "Previous copy kept at $app."
   fi
   if [[ $result != 0 && $inode != 0 && $(stat -f %i "$app" 2>/dev/null) == "$inode" ]]; then
     echo "Previous copy kept at $app." >&2
   else
     rm "$stage/keep" || echo "Could not remove the marker in $stage." >&2
   fi
-  if [[ $result == 4 ]]; then stop "Gatekeeper or its service is unavailable."; fi
+  if [[ $result == 4 ]]; then exit 1; fi
   if [[ $result == 1 || $result == 2 ]]; then exit "$result"; fi
   if [[ $result != 0 ]]; then
     # Quit may have finished an in-app update. Verify the replacement before opening it.
