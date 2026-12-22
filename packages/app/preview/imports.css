@@ -1,28 +1,31 @@
-.import-offers {
-  display: grid;
-  margin-right: auto;
-  gap: 5px;
+.profile .password-prompt svg {
+  width: 16px;
+  height: 16px;
 }
-.engine-list .import-offers .plain {
-  justify-content: start;
-  margin: 0;
-  padding-inline: 0;
-  gap: 9px;
-  background: none;
-  box-shadow: none;
-  color: var(--ink);
-  text-align: left;
+.profile .field > .password-prompt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--honey);
+  font: 590 15px / 1.4 var(--font-ui);
+  letter-spacing: -0.02em;
+  margin-bottom: 2px;
 }
-.import-offers svg {
+.engine-list .import-offers {
+  margin: 0 var(--pad) var(--pad);
+}
+.engine-list .import-offers .lined {
+  min-height: 50px;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 540;
+}
+.import-offers .lined > svg:first-child {
+  margin-left: 0;
   color: var(--sub);
-  flex: none;
 }
-.import-offers .plain:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.sheet.flow.imports [hidden] {
-  display: none;
+.imports .btn.close {
+  margin-left: auto;
 }
 .imports .flowbody {
   grid-template-rows: minmax(0, auto);
@@ -58,34 +61,8 @@
 .imports .lined:disabled {
   cursor: default;
 }
-.imports .lined:disabled:has(> svg) :is(small, svg:last-child),
-.imports footer [role="status"]:has(svg) {
+.imports .lined:disabled:has(> svg) :is(small, svg:last-child) {
   color: var(--ok);
-}
-.imports footer {
-  min-height: 64px;
-}
-.imports footer [role="status"] {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-right: auto;
-  color: var(--sub);
-  font-size: 12.5px;
-}
-.imports footer svg,
-.profile .password-prompt svg {
-  width: 16px;
-  height: 16px;
-}
-.profile .field > .password-prompt {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--honey);
-  font: 590 15px / 1.4 var(--font-ui);
-  letter-spacing: -0.02em;
-  margin-bottom: 2px;
 }
 @media (max-width: 600px) {
   .imports .bunch .lined {

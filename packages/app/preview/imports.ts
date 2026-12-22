@@ -88,10 +88,7 @@ function browse(
   const list = document.createElement("section");
   list.className = "sheet flow imports";
   list.setAttribute("aria-labelledby", "heading");
-  const skipped =
-    view === "empty" || view === "mixed" || view === "standard"
-      ? "Skipped 2 SSH tunnels and 3 connections to other database types."
-      : "";
+  const filtered = view === "empty" || view === "mixed" || view === "standard";
   const problem =
     view === "unreadable"
       ? "Couldn’t read this file."
@@ -112,10 +109,9 @@ function browse(
           ? `${filter}<div class="bunch"></div>`
           : "<strong>No connections to import</strong>"
     }
-    ${skipped ? `<p>${skipped}</p>` : ""}
+    ${filtered ? "<p>Only PostgreSQL connections without an SSH tunnel are shown.</p>" : ""}
     ${view === "limited" ? "<p>Only the first 40 connections are shown.</p>" : ""}
-    </div>
-    ${rows.length ? '<footer><span role="status">Passwords aren’t imported.</span><button class="btn approve write" hidden>Done</button></footer>' : ""}`;
+    </div>`;
   function leave() {
     if (!saved) {
       main.replaceChildren(chooser);
@@ -125,14 +121,13 @@ function browse(
     finishImport(saved);
     button(chooser, ".btn").click();
   }
-  button(list, ".close").onclick = leave;
+  const done = button(list, ".close");
+  done.onclick = leave;
   main.replaceChildren(list);
   if (!rows.length) {
-    button(list, ".close").focus();
+    done.focus();
     return;
   }
-  const done = button(list, ".btn");
-  done.onclick = leave;
   const group = list.querySelector<HTMLElement>(".bunch")!;
   const search = list.querySelector<HTMLInputElement>("input");
   function paint() {
@@ -156,9 +151,7 @@ function browse(
           ? "Not supported yet"
           : match
             ? "May already exist"
-            : !row.database || row.certificate || profiles.some((p) => p.name === row.name)
-              ? "Needs details"
-              : "Ready";
+            : "Import";
       const line = document.createElement("button");
       line.className = "lined";
       line.dataset.row = String(i);
@@ -179,6 +172,11 @@ function browse(
             return;
           }
           profiles = result.profiles;
+          if (!saved) {
+            done.className = "btn approve write close";
+            done.removeAttribute("aria-label");
+            done.textContent = "Done";
+          }
           saved = { profiles, profileId: saved?.profileId ?? result.profileId };
           added.set(row, profiles.find((p) => p.profileId === result.profileId)!);
           paint();
@@ -193,15 +191,10 @@ function browse(
       group.append(line);
     }
     if (!group.childElementCount) group.innerHTML = '<p class="lined">No matching connections</p>';
-    if (added.size) {
-      const status = list.querySelector<HTMLElement>('[role="status"]')!;
-      status.innerHTML = `${checkIcon}${added.size} connection${added.size === 1 ? "" : "s"} added`;
-      done.hidden = false;
-    }
   }
   if (search) search.oninput = paint;
   paint();
-  (search ?? button(group, "button:enabled") ?? button(list, ".close")).focus();
+  (search ?? button(group, "button:enabled") ?? done).focus();
 }
 
 function importPreview(view: string) {
@@ -212,12 +205,12 @@ function importPreview(view: string) {
     if (!chooser || chooser.querySelector(".import-offers")) return;
     const main = chooser.parentElement!;
     const offers = document.createElement("div");
-    offers.className = "import-offers";
+    offers.className = "bunch import-offers";
     for (const source of sources) {
       const link = document.createElement("button");
       link.type = "button";
-      link.className = "plain";
-      link.innerHTML = `${downloadIcon}Import from ${source.name}`;
+      link.className = "lined";
+      link.innerHTML = `${downloadIcon}Import from ${source.name}${chevronRight}`;
       link.onclick = async () => {
         const profiles = (await window.__TAURI__.core.invoke("shell", {
           action: "profiles",
@@ -226,7 +219,7 @@ function importPreview(view: string) {
       };
       offers.append(link);
     }
-    chooser.querySelector("footer")!.prepend(offers);
+    chooser.append(offers);
   };
   new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
   attach();
