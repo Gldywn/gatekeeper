@@ -127,7 +127,7 @@ Keep the window active and the pointer outside the sidebar.
 
 Give the command more than its 10-minute budget so it can clean up on timeout.
 It stops the container on exit. If the runner dies, an independent timer stops
-PostgreSQL after 15 minutes. Snapshots stay under `.orch/state/<uuid>/`.
+PostgreSQL after 15 minutes. Snapshots stay under `.scratch/state/<uuid>/`.
 
 Outside the checkout, the app uses `/private/tmp/gk-<installation-id>` for Unix
 sockets. A forced exit can leave that directory behind. macOS may keep preferences,
@@ -217,7 +217,7 @@ This sends the questions and parameterized SQL to TypeSafe twice per eligible
 case. Identifiers remain visible. No database or running app is needed.
 The benchmark accepts no external corpus or endpoint.
 
-The report under `.orch/295/engine/` contains case IDs, labels, column flags,
+The report under `.scratch/engine/` contains case IDs, labels, column flags,
 timings and scores. It stops on the first unavailable result. Each candidate
 threshold uses both development passes. Use the midpoint between the highest
 harmless score and the lowest positive score if the groups separate. Otherwise,
@@ -337,7 +337,7 @@ pnpm --filter @gatekeeper/app run kev:proof                   # the proof app (G
 
 `kev:check --model` needs an ad hoc helper and leaves Metal's shader cache, about 11 MB, in the
 per-user cache folder. `kev:proof` builds the proof app and installs Kev from the files above into
-a new folder under `.orch/state`. It scores through the app's own channel, removes Kev, installs it
+a new folder under `.scratch/state`. It scores through the app's own channel, removes Kev, installs it
 again and restarts with nothing left to install from. Keep its window focused. With
 `GATEKEEPER_SIGNING_IDENTITY`, for the helper and for this command, it proves the sandboxed pair
 and keeps the models in the proof app's group container. `--hub` leaves the small model files out,

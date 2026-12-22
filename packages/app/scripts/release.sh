@@ -42,14 +42,14 @@ fi
 if [[ $mode == --install ]]; then
   check_installed
 fi
-mkdir -p .orch
+mkdir -p .scratch
 name=release
 image=Gatekeeper.dmg
 if [[ -n ${GATEKEEPER_LOCAL_COMMIT:-} ]]; then
   name=local
   image="Gatekeeper-local-${revision:0:7}-not-notarized.dmg"
 fi
-run=$(mktemp -d ".orch/$name.XXXXXX")
+run=$(mktemp -d ".scratch/$name.XXXXXX")
 echo "Release log: $run/release.log"
 exec 3>&1 >"$run/release.log"
 trap 'echo "Release failed at line $LINENO. See $run/release.log" >&2' ERR

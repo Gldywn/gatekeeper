@@ -99,7 +99,7 @@ issues. Both artifacts must pass `codesign`, `stapler validate` and `spctl`.
 The script prints each submission ID before waiting for Apple. If notarization
 fails or Apple reports issues, the terminal shows the available summary and issues.
 Keep `release.log` and both `*.notary.json` reports in the private run directory
-under `.orch/`. Only use `Gatekeeper.dmg` after the script prints
+under `.scratch/`. Only use `Gatekeeper.dmg` after the script prints
 `Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
 The command above prepares the files without uploading them to GitHub.
 

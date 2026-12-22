@@ -96,7 +96,7 @@ run() {
 # A local build needs no notary profile and leaves the disk image as its only product.
 profile='' run Local --local
 image=$(tail -n 1 terminal)
-[[ $image == "$(pwd -P)"/.orch/local.*/Gatekeeper-local-test-co-not-notarized.dmg && -f $image ]] || exit 1
+[[ $image == "$(pwd -P)"/.scratch/local.*/Gatekeeper-local-test-co-not-notarized.dmg && -f $image ]] || exit 1
 test "$(ls "$(dirname "$image")")" = "$(printf '%s\n' "${image##*/}" release.log)"
 test ! -e forbidden
 grep -Fx 'node packages/app/src-tauri/check-bundle.mjs --signed' calls
@@ -113,18 +113,18 @@ changes=' M README.md' refuse run Local --local
 grep -F 'clean checkout' terminal
 profile='' refuse run Local
 test ! -e forbidden
-test "$(echo .orch/*)" = .orch/local.*
+test "$(echo .scratch/*)" = .scratch/local.*
 if run Rejected; then exit 1; fi
 grep -F 'Team is not yet configured for notarization.' terminal
-grep -F '"statusCode": 7000' .orch/release.*/release.log
-jq -e '.statusCode == 7000' .orch/release.*/Gatekeeper.zip.notary.json
+grep -F '"statusCode": 7000' .scratch/release.*/release.log
+jq -e '.statusCode == 7000' .scratch/release.*/Gatekeeper.zip.notary.json
 if run Warning; then exit 1; fi
 grep -F 'Test warning' terminal
 run Accepted
 grep -F 'test-zip. Waiting for Apple.' terminal
 grep -F 'test-dmg. Waiting for Apple.' terminal
 grep -F 'Verified ' terminal
-jq -e '.status == "Accepted" and .issues == []' .orch/release.*/Gatekeeper.dmg.notary.json
+jq -e '.status == "Accepted" and .issues == []' .scratch/release.*/Gatekeeper.dmg.notary.json
 test ! -e attached
 if draft=false run Accepted --upload; then exit 1; fi
 if tagged=other-commit run Accepted --upload; then exit 1; fi
@@ -138,10 +138,10 @@ cmp extracted/manifest.json attached/manifest.json
 mv attached verified
 touch legacy/beekeeper-plugin/dist/extra
 if run Accepted --upload; then exit 1; fi
-grep -F dist/extra .orch/release.*/release.log
+grep -F dist/extra .scratch/release.*/release.log
 test ! -e attached
 mv legacy/beekeeper-plugin/dist/extra .
 echo changed >> legacy/beekeeper-plugin/dist/index.html
 if run Accepted --upload; then exit 1; fi
-grep -F 'dist/index.html: FAILED' .orch/release.*/release.log
+grep -F 'dist/index.html: FAILED' .scratch/release.*/release.log
 test ! -e attached

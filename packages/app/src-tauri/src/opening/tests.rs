@@ -27,7 +27,7 @@ fn fixture_port() -> u16 {
 
 fn fixture_root() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../.orch/state")
+        .join("../../../.scratch/state")
         .join(Uuid::new_v4().to_string());
     let home = path.join("fixture home");
     fs::DirBuilder::new()
