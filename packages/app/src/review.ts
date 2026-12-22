@@ -233,12 +233,11 @@ export function changeRequests() {
   const manual = new Set<string>();
   return {
     async takeOver(reference: string, invoke: (action: string, args: object) => Promise<unknown>) {
-      const confirmed = await invoke("review", { decision: "takeOver", reference }).catch(
-        () => false,
-      );
-      if (confirmed !== true) return false;
-      manual.add(reference);
-      return true;
+      const confirmed = await invoke("review", { decision: "takeOver", reference });
+      // False means the run won. Anything else unconfirmed is a failure to report.
+      if (typeof confirmed !== "boolean") throw Error();
+      if (confirmed) manual.add(reference);
+      return confirmed;
     },
     apply(rows: Review[]) {
       for (const reference of manual) {
@@ -619,6 +618,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         reference,
       });
     let busy = false;
+    const fail = () => {
+      if (selected !== row.id || !queue.isConnected) return;
+      failed = reference;
+      shown = "";
+      paint();
+    };
     async function decide(decision: string, reason?: string) {
       if (
         busy ||
@@ -687,11 +692,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         }
         advance(nextWaiting(rows, row, selected));
       } catch {
-        if (selected === row.id && queue.isConnected) {
-          failed = row.reference;
-          shown = "";
-          paint();
-        }
+        fail();
       } finally {
         refresh();
       }
@@ -773,10 +774,16 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (row.verdict !== "read") return edit();
       if (requesting) return;
       requesting = true;
-      const confirmed = await changes.takeOver(reference, invoke);
+      const confirmed = await changes.takeOver(reference, invoke).catch(() => undefined);
       requesting = false;
       if (!live || !queue.isConnected) return;
+      if (confirmed === undefined) fail();
       if (confirmed) {
+        // A retry that works must not keep the notice of the attempt that failed.
+        if (failed === reference) {
+          failed = undefined;
+          shown = "";
+        }
         changes.apply(rows);
         paint();
         if (rows.some((r) => r.reference === reference && r.id === selected && !r.startedAt))

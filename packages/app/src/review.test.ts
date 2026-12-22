@@ -121,13 +121,18 @@ it("waits for a confirmed takeover and ignores an older automatic snapshot", asy
   expect(verdict.decision?.concerns).toEqual(["personal_disclosure"]);
 });
 
-it("keeps the editor closed if the run won or the host did not confirm", async () => {
+it("tells a run that won from a takeover that failed, and withdraws nothing for either", async () => {
   const requests = changeRequests();
   const waiting = row("a", { judging: checking });
-  for (const invoke of [async () => false, async () => null, () => Promise.reject(Error())]) {
-    expect(await requests.takeOver(waiting.reference, invoke)).toBe(false);
+  const untouched = () => {
     requests.apply([waiting]);
     expect(judging(waiting)?.automatic).toBe(true);
+  };
+  expect(await requests.takeOver(waiting.reference, async () => false)).toBe(false);
+  untouched();
+  for (const invoke of [async () => null, () => Promise.reject(Error())]) {
+    await expect(requests.takeOver(waiting.reference, invoke)).rejects.toThrow();
+    untouched();
   }
 });
 
