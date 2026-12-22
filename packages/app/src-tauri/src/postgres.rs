@@ -278,14 +278,22 @@ impl Client {
             "BEGIN TRANSACTION READ ONLY"
         })?;
         if timeout > 0 {
-            // pg_settings reports milliseconds regardless of the role's display units.
+            // current_setting includes the unit and works without access to pg_settings.
             client.query(
-                &format!("SELECT pg_catalog.set_config('statement_timeout', '{timeout}', true) FROM pg_catalog.pg_settings WHERE pg_catalog.texteq(name, 'statement_timeout') AND (pg_catalog.int4eq(setting::int, 0) OR pg_catalog.int4gt(setting::int, {timeout}))"),
+                &format!("SELECT pg_catalog.set_config('statement_timeout', '{timeout}', true) FROM pg_catalog.current_setting('statement_timeout') AS configured(v) WHERE pg_catalog.texteq(v, '0') OR pg_catalog.interval_gt(v::pg_catalog.interval, '{timeout}ms')"),
                 PGRES_TUPLES_OK,
             )?;
         }
         if unsafe { pq::PQserverVersion(client.0) } >= 140000 {
-            client.command("SET LOCAL client_connection_check_interval = 2000")?;
+            // Some platforms reject this setting. Keep it local even behind a pooler.
+            client.command("SAVEPOINT gatekeeper_check")?;
+            match client.command("SET LOCAL client_connection_check_interval = 2000") {
+                Err(ConnectError::Failure(Some(code))) if !code.starts_with("08") => {
+                    client.command("ROLLBACK TO SAVEPOINT gatekeeper_check")?;
+                }
+                result => result?,
+            }
+            client.command("RELEASE SAVEPOINT gatekeeper_check")?;
         }
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;

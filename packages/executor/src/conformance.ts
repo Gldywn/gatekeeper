@@ -239,13 +239,14 @@ export function conformance({ name, create, target, prepareCode = "55000" }: Con
         const sql = `select current_setting('client_connection_check_interval', true)`;
         const outcome = await run(sql, { timeoutMs: 0 });
         expect(outcome).toMatchObject({ ok: true });
-        if (outcome.ok) expect([null, "2s"]).toContain(outcome.rows[0]![0]);
+        if (outcome.ok) expect([null, "0", "2s"]).toContain(outcome.rows[0]![0]);
       });
 
       it("preserves the server's statement timeout for Never", async () => {
         expect(
           await run(
-            "select setting = reset_val from pg_catalog.pg_settings where name='statement_timeout'",
+            `with observed as materialized (select current_setting('statement_timeout') as value)
+             select value = set_config('statement_timeout', null, true) from observed`,
             { timeoutMs: 0 },
           ),
         ).toMatchObject({ ok: true, rows: [["t"]] });

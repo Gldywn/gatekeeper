@@ -502,6 +502,55 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
   const write = (sql: string, extra: Partial<ChangeRequest> = {}) =>
     executor.change(change({ sql, timeoutMs: 5000, ...extra }));
 
+  it("respects every timeout unit without access to pg_settings", async () => {
+    const canReadSettings = async () =>
+      (
+        await observer.query(
+          "SELECT has_table_privilege($1, 'pg_catalog.pg_settings', 'SELECT') AS allowed",
+          [login],
+        )
+      ).rows[0].allowed;
+    const restore = await canReadSettings();
+    if (restore) await observer.query("REVOKE SELECT ON pg_catalog.pg_settings FROM PUBLIC");
+    const reference = createPgExecutor(config);
+    try {
+      expect(await canReadSettings()).toBe(false);
+      expect(await executor.probe()).toBe(true);
+      for (const roleLimit of ["500ms", "2s", "5min", "1h", "1d", "0"]) {
+        await observer.query(`ALTER ROLE ${login} SET statement_timeout='${roleLimit}'`);
+        for (const read of [executor, reference]) {
+          for (const [timeoutMs, expected] of [
+            [0, roleLimit],
+            [250, "250ms"],
+            [172_800_000, roleLimit === "0" ? "2d" : roleLimit],
+          ] as const) {
+            const sql =
+              "SELECT current_setting('statement_timeout'), current_setting('transaction_read_only')";
+            expect(
+              await read.run({ ...change({ sql, timeoutMs }), access: "read" }),
+              roleLimit,
+            ).toMatchObject({
+              ok: true,
+              rows: [[expected, "on"]],
+            });
+          }
+        }
+      }
+      for (const read of [executor, reference]) {
+        expect(
+          await read.run({
+            ...change({ sql: "RELEASE SAVEPOINT gatekeeper_check" }),
+            access: "read",
+          }),
+        ).toMatchObject({ ok: false, dispatched: true, code: "3B001" });
+      }
+    } finally {
+      if (restore) await observer.query("GRANT SELECT ON pg_catalog.pg_settings TO PUBLIC");
+      await observer.query(`ALTER ROLE ${login} RESET statement_timeout`);
+      await reference.close();
+    }
+  }, 15_000);
+
   it("only shortens a role's statement timeout, including on changes", async () => {
     await observer.query(`ALTER ROLE ${login} SET statement_timeout='2s'`);
     const reference = createPgExecutor(config);

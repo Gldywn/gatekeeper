@@ -239,7 +239,8 @@ host, not to this package.
   and rolls back as usual.
 - **Disconnection.** Both executors request cancellation before abandoning a running
   statement. The native child also cancels on loss of its parent. PostgreSQL 14 and
-  later check the connection every two seconds during execution. If cancellation
+  later check the connection every two seconds where supported. A savepoint
+  isolates a server refusal of this transaction-local setting. If cancellation
   fails and a tunnel hides the disconnect, the backend may keep working until
   the network fails or a server limit fires. Session advisory locks are released when the backend exits. On the
   usual path the run answers after the server acknowledged the `ROLLBACK` and closed the

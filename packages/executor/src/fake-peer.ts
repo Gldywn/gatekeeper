@@ -14,7 +14,7 @@ const SSL_REQUEST = 80877103;
 const CANCEL_REQUEST = 80877102;
 
 export const statementLimit = (ms: number) =>
-  `SELECT pg_catalog.set_config('statement_timeout', '${ms}', true) FROM pg_catalog.pg_settings WHERE pg_catalog.texteq(name, 'statement_timeout') AND (pg_catalog.int4eq(setting::int, 0) OR pg_catalog.int4gt(setting::int, ${ms}))`;
+  `SELECT pg_catalog.set_config('statement_timeout', '${ms}', true) FROM pg_catalog.current_setting('statement_timeout') AS configured(v) WHERE pg_catalog.texteq(v, '0') OR pg_catalog.interval_gt(v::pg_catalog.interval, '${ms}ms')`;
 
 const int16 = (value: number) => {
   const buffer = Buffer.alloc(2);
@@ -156,6 +156,7 @@ export interface Reply {
 }
 
 export interface FakeOptions {
+  serverVersion?: string;
   // Answers an SSLRequest with S and this certificate, without it with N; "close" closes the
   // connection unanswered and "stall" never answers.
   tls?: (index: number) => { key: string; cert: string } | "close" | "stall" | undefined;
@@ -247,6 +248,9 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     reply.send(
       message("R", int32(0)),
       backend.parameterStatus("client_encoding", "UTF8"),
+      ...(options.serverVersion
+        ? [backend.parameterStatus("server_version", options.serverVersion)]
+        : []),
       message("K", int32(backendKey.processID), int32(backendKey.secretKey)),
       backend.ready("I"),
     );

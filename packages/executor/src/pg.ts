@@ -374,11 +374,21 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         connected = true;
         const { timeoutMs } = request;
         const limit = timeoutMs
-          ? `; SELECT pg_catalog.set_config('statement_timeout', '${timeoutMs}', true) FROM pg_catalog.pg_settings WHERE pg_catalog.texteq(name, 'statement_timeout') AND (pg_catalog.int4eq(setting::int, 0) OR pg_catalog.int4gt(setting::int, ${timeoutMs}))`
+          ? `; SELECT pg_catalog.set_config('statement_timeout', '${timeoutMs}', true) FROM pg_catalog.current_setting('statement_timeout') AS configured(v) WHERE pg_catalog.texteq(v, '0') OR pg_catalog.interval_gt(v::pg_catalog.interval, '${timeoutMs}ms')`
           : "";
         await session.query(`BEGIN TRANSACTION READ ONLY${limit}`);
-        if (serverVersion >= 14)
-          await session.query("SET LOCAL client_connection_check_interval = 2000");
+        if (serverVersion >= 14) {
+          // A platform that rejects the setting must still have a usable transaction.
+          await session.query("SAVEPOINT gatekeeper_check");
+          try {
+            await session.query("SET LOCAL client_connection_check_interval = 2000");
+          } catch (error) {
+            const code = sqlState(error);
+            if (!code || !/^[A-Z0-9]{5}$/.test(code) || code.startsWith("08")) throw error;
+            await session.query("ROLLBACK TO SAVEPOINT gatekeeper_check");
+          }
+          await session.query("RELEASE SAVEPOINT gatekeeper_check");
+        }
       } catch (error) {
         return setupFailure(error);
       }

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
 import { backend, type FakeOptions, rowsReply, startFake, statementLimit } from "./fake-peer.ts";
 import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
+import { createPgExecutor } from "./pg.ts";
 
 const target = (port: number) => ({
   host: "127.0.0.1",
@@ -290,6 +291,63 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     ]);
   });
 });
+
+for (const [name, create] of [
+  ["reference", createPgExecutor],
+  ["native", native],
+] as const) {
+  describe.runIf(name === "reference" || process.env.GATEKEEPER_TEST_NATIVE === "1")(
+    `${name} connection checks`,
+    () => {
+      it.each([
+        ["14.1", "22023", true],
+        ["16.0", "42704", true],
+        ["16.0", "08P01", false],
+        ["16.0", "lost", false],
+      ] as const)("handles a refused interval on %s (%s)", async (serverVersion, code, recover) => {
+        const setting = "SET LOCAL client_connection_check_interval = 2000";
+        const server = await peer({
+          serverVersion,
+          onSimple(sql, reply) {
+            if (sql === setting) {
+              if (code === "lost") return reply.destroy();
+              return reply.send(backend.error(code, "refused"), backend.ready("E"));
+            }
+            reply.send(
+              ...sql.split(";").map(() => backend.commandComplete("OK")),
+              backend.ready(sql === "ROLLBACK" ? "I" : "T"),
+            );
+          },
+        });
+        const exec = create(target(server.port));
+        try {
+          if ("probe" in exec) expect(await exec.probe()).toBe(recover);
+          const result = await exec.run(request());
+          expect(result).toMatchObject(
+            recover
+              ? { ok: true, rows: [["1"]] }
+              : { ok: false, kind: "connection", dispatched: false },
+          );
+          for (const seen of server.connections) {
+            const index = seen.simple.indexOf(setting);
+            expect(index).toBeGreaterThan(0);
+            if (recover)
+              expect(seen.simple.slice(index - 1, index + 3)).toEqual([
+                "SAVEPOINT gatekeeper_check",
+                setting,
+                "ROLLBACK TO SAVEPOINT gatekeeper_check",
+                "RELEASE SAVEPOINT gatekeeper_check",
+              ]);
+            else expect(seen.parsed).toEqual([]);
+          }
+        } finally {
+          await exec.close();
+          await server.close();
+        }
+      });
+    },
+  );
+}
 
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => {
   it("does not dispatch when PostgreSQL rejects the cursor", async () => {
