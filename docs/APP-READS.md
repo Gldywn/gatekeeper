@@ -245,6 +245,9 @@ Auto-stop long queries in the connection's Settings applies to approved reads,
 changes and Auto mode. Never, the default, sets `statement_timeout` to zero and
 leaves the running statement without a client deadline. Choose 1, 5, 15 or
 30 minutes to limit new runs. Stop remains available until commit.
+The app waits up to three seconds for a statement to answer after Stop and up to
+five seconds for confirmation of a commit. If the link stays silent, the app
+closes it and reports the outcome as unknown.
 Approval and lease checks still apply before dispatch. The host renews the lease
 while the statement runs. A five-second idle transaction timeout applies between
 commands. After a read the app sends only `ROLLBACK` and closes the session.

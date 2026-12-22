@@ -706,6 +706,23 @@ describe("cancel", () => {
     }
   });
 
+  it("ends an unconfirmed stop even without auto-stop", async () => {
+    const write = holdCancelWrite();
+    try {
+      const statement = held();
+      const peer = await fake({ ...statement.options, onCancel: () => {} });
+      const run = executor(peer.port, { connectTimeoutMs: 300 });
+      const attempt = request("select 1", { timeoutMs: 0 });
+      const outcome = run.run(attempt);
+      await statement.arrived;
+      expect(await run.cancel(attempt)).toMatchObject({ kind: "error" });
+      expect(await outcome).toMatchObject({ kind: "connection", dispatched: true });
+      await peer.connections[0]!.closed;
+    } finally {
+      write.restore();
+    }
+  }, 6000);
+
   it("ignores a write that completes after the cancel's deadline", async () => {
     const write = holdCancelWrite();
     try {

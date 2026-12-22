@@ -99,7 +99,8 @@ dispatch; after dispatch the write of a cancel request completed locally, which 
 the server received it. The server never confirms a cancel request either, so `sent` does not
 claim the statement stopped. `notFound` means no approved
 statement of that attempt is running: unknown, finished, or already in cleanup. `error` means
-the cancel connection failed; the run then goes on under its own timers. One cancel is in
+the cancel connection failed. Both executors close the session if the statement has
+not answered three seconds after the first Stop. The outcome is unknown. One cancel is in
 flight per attempt at a time: a second call made meanwhile joins it and gets its answer.
 
 ## One run
@@ -230,7 +231,8 @@ host, not to this package.
   accepts exactly one `S` byte in answer, and writes the request only on an authorized TLS
   socket. The stop counts only once the operating system accepted that write; an interruption
   seen meanwhile waits for it before being named. Every wait of the cancel (the connection,
-  the answer, the handshake, the write) ends at `connectTimeoutMs`, or as soon as its socket
+  the answer, the handshake, the write) ends within two seconds or `connectTimeoutMs`, whichever
+  comes first, or as soon as its socket
   fails or closes. After a sent cancel the run keeps its session, reads the server's answer
   and rolls back as usual.
 - **Closing a socket is local cleanup.** When a cap, the guard or `close()` destroys a session,

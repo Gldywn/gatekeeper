@@ -532,28 +532,24 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await server.close();
     }
   });
-  it("allows another stop and keeps the original timer after a failed cancellation", async () => {
+  it("ends an unconfirmed stop even without auto-stop", async () => {
     const started = Promise.withResolvers<void>();
-    let answer: () => void = () => {};
     const server = await peer({
-      onStatement(_sql, reply) {
-        answer = () => reply.send(...rowsReply([["n", 23]], [["1"]]));
+      onStatement() {
         started.resolve();
       },
     });
     const exec = native(target(server.port));
     try {
-      const req = request({ timeoutMs: 8000 });
+      const req = request({ timeoutMs: 0 });
       const result = exec.run(req);
       await started.promise;
       expect(await exec.cancel(req)).toMatchObject({ kind: "error" });
-      expect(await exec.cancel(req)).toMatchObject({ kind: "error" });
-      expect(server.connections.filter((s) => s.cancel)).toHaveLength(2);
-      answer();
-      expect(await result).toMatchObject({ ok: true, rows: [["1"]] });
+      expect(await result).toMatchObject({ kind: "connection", dispatched: true });
+      await server.connections[0].closed;
     } finally {
       await exec.close();
       await server.close();
     }
-  }, 12000);
+  }, 6000);
 });

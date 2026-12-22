@@ -432,13 +432,13 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
     }
   });
 
-  it("reports a commit that never answers as uncertain and reaps the process", async () => {
+  it.each([0, 100])("bounds a silent commit with auto-stop %i", async (timeoutMs) => {
     const server = await peer({
       onStatement: (_sql, reply) => reply.send(...updated(1)),
       onCommit() {},
     });
     try {
-      expect(await once(server.port, change({ timeoutMs: 100 }))).toMatchObject({
+      expect(await once(server.port, change({ timeoutMs }))).toMatchObject({
         ok: false,
         kind: "timeout",
         dispatched: true,
@@ -447,7 +447,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
     } finally {
       await server.close();
     }
-  });
+  }, 8000);
 });
 
 const disposable = Number(process.env.GATEKEEPER_DISPOSABLE_PG_PORT);

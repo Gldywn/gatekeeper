@@ -68,7 +68,7 @@ interface Run {
   // The one cancel in flight for this attempt; a second call joins it.
   cancelling?: Promise<CancelOutcome>;
   cancelGuard?: NodeJS.Timeout;
-  forced?: "cap" | "guard" | "close";
+  forced?: "cap" | "guard" | "close" | "cancel";
   socket: net.Socket;
   session: Session;
   peer: { address: string; port: number } | null;
@@ -402,7 +402,10 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     aborted.catch(() => {});
     const until = (emitter: EventEmitter, event: string) =>
       Promise.race([once(emitter, event), aborted]);
-    const timer = setTimeout(() => abort(new Error(CANCEL_FAILED)), settings.connectTimeoutMs);
+    const timer = setTimeout(
+      () => abort(new Error(CANCEL_FAILED)),
+      Math.min(2000, settings.connectTimeoutMs),
+    );
     raw.on("error", abort);
     raw.once("close", () => abort(new Error(CANCEL_FAILED)));
     let settle: (accepted: boolean) => void = () => {};
@@ -434,12 +437,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         settle = (ok) => {
           if (settled) return;
           settled = true;
-          if (ok) {
-            run.stopped = true;
-            if (run.phase === "running") {
-              run.cancelGuard ??= setTimeout(() => force(run, "guard"), 3000);
-            }
-          }
+          if (ok) run.stopped = true;
           resolve(ok);
         };
       });
@@ -481,6 +479,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         force(run);
         return { kind: "sent" };
       }
+      // Start before dialing. A hung cancel or a later retry cannot extend this wait.
+      run.cancelGuard ??= setTimeout(() => force(run, "cancel"), 3000);
       const { processID, secretKey } = run.session;
       if (!run.peer || processID === null || secretKey === null) {
         return { kind: "error", message: CANCEL_FAILED };

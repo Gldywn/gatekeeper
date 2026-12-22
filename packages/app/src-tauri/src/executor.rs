@@ -470,6 +470,9 @@ fn supervise(
                 if until.is_some_and(|end| Instant::now() >= end)
                     || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
                 {
+                    if asked {
+                        return Err(io::ErrorKind::BrokenPipe.into());
+                    }
                     return Err(io::ErrorKind::TimedOut.into());
                 }
                 check_memory(child.id())?;
@@ -484,6 +487,7 @@ fn supervise(
                             return Err(io::ErrorKind::Interrupted.into());
                         }
                         pipe.write_all(b"S")?;
+                        until = stop_deadline(until);
                         stopping = true;
                         asked = true;
                     }
@@ -507,7 +511,6 @@ fn supervise(
                 if stopping && (out.starts_with(b"sent\n") || out.starts_with(b"error\n")) {
                     let result = if out[0] == b's' {
                         out.drain(..5);
-                        until = stop_deadline(until);
                         json!({"kind":"sent"})
                     } else {
                         out.drain(..6);
@@ -565,7 +568,9 @@ fn supervise(
                     if commit {
                         // From here a stop can no longer undo the change.
                         state.outcome = Some(json!({"kind":"committing"}));
-                        until = running_deadline(run);
+                        // COMMIT has its own reply deadline even for a statement without a limit.
+                        let guard = Instant::now() + Duration::from_secs(5);
+                        until = Some(running_deadline(run).map_or(guard, |end| end.min(guard)));
                     } else {
                         state.answer(json!({"kind":"sent"}));
                         until = stop_deadline(until);
