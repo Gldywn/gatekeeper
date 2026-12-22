@@ -50,6 +50,7 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
 }));
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
+export const delegated = new Set<string>();
 if (scenario.judging) {
   const model = models.available.find((m) => m.id === models.selected?.model)!;
   for (const row of pending
@@ -57,19 +58,30 @@ if (scenario.judging) {
     .slice(0, scenario.judging)) {
     const source = { model: model.id, name: model.name };
     row.judging = source;
-    setTimeout(() => {
-      if (row.startedAt) return;
-      row.judging = undefined;
-      row.decision = {
-        ...source,
-        concerns:
-          scenario.finding === "clear"
-            ? []
-            : scenario.finding === "error"
-              ? null
-              : ["personal_disclosure"],
-      };
-    }, scenario.wait);
+    setTimeout(
+      () => {
+        if (row.startedAt || !pending.includes(row)) return;
+        row.judging = undefined;
+        row.decision = {
+          ...source,
+          concerns:
+            scenario.finding === "clear"
+              ? []
+              : scenario.finding === "error"
+                ? null
+                : ["personal_disclosure"],
+        };
+        if (
+          scenario.direction &&
+          row.decision.concerns?.length === 0 &&
+          automatic.has(row.profileId)
+        ) {
+          delegated.add(row.id);
+          settle({ action: "review", reference: row.reference, decision: "approve" });
+        }
+      },
+      scenario.wait + (scenario.direction && row !== pending[0] ? 10000 : 0),
+    );
   }
 }
 const suggestions = proposals(directory);
@@ -124,7 +136,9 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: row.startedAt ? { source: "human" } : undefined,
+      approval: row.startedAt
+        ? { source: delegated.has(row.id) ? "automatic" : "human" }
+        : undefined,
       reason: reason ?? null,
       error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,

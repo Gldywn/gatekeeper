@@ -17,26 +17,30 @@ const params = new URLSearchParams(
     : (document.body.dataset.fixtures ?? location.search),
 );
 const invoices = params.get("story") === "invoices";
+const direction = params.get("direction");
+const motion = direction === "arc" || direction === "hive" ? direction : undefined;
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
 };
 
 export const scenario = {
-  view: params.get("view"),
+  direction: motion,
+  still: params.has("still"),
+  view: params.get("view") ?? (motion ? "pending" : null),
   invoices,
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
-  queue: num("queue", invoices ? 1 : 3),
+  queue: num("queue", motion || invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
   audit: params.get("audit"),
   // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
   autoStopMinutes: num("autoStopMinutes", 0),
   // How long an approved read runs before its result comes back.
-  delay: num("delay", 800),
-  auto: num("auto", 0),
+  delay: num("delay", motion ? 3000 : 800),
+  auto: num("auto", motion ? 1 : 0),
   mode:
     params.get("mode") === "destructive"
       ? ("destructive" as const)
@@ -49,7 +53,7 @@ export const scenario = {
   sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
   update: params.get("update") ?? "current",
-  judging: num("judging", 0),
+  judging: num("judging", motion ? 1 : 0),
   finding: params.get("finding"),
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
@@ -60,7 +64,7 @@ export const scenario = {
   feedback: params.get("feedback"),
   kev: params.get("kev") ?? "unavailable",
   // How long the slow answers take: a database login, a model's key, files to remove.
-  wait: num("wait", 0),
+  wait: num("wait", motion ? 3500 : 0),
   // 1 gives the oldest read a column to adjust, and one recommendation to review.
   marks: num("marks", 0),
 };
@@ -332,13 +336,15 @@ export function reviews(list: Profile[]): Review[] {
   const [first, second] = list;
   if (!first) return [];
   const rows: Review[] = Array.from({ length: scenario.queue }, (_, i) => {
-    const [key, intent] =
-      invoices && i === 0
+    const count = motion && i === 0 && scenario.finding === "clear";
+    const [key, intent] = count
+      ? (["status", "Count invoices by status"] as const)
+      : (motion || invoices) && i === 0
         ? (["check", "Check two duplicate invoices"] as const)
         : PENDING[i % PENDING.length];
     const s = session(i);
     return {
-      id: `req_${(0xd05e7a1b3c96 + i * 104729).toString(16)}`,
+      id: `req_${(0xd05e7a1b3c96 + i * 104729 + (count ? 1 : 0)).toString(16)}`,
       reference: `ref-${i + 1}`,
       profileId: first.profileId,
       destinationRevision: first.destinationRevision,
