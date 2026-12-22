@@ -222,10 +222,13 @@ fn verification_failure_and_listener_loss_never_relaunch() {
     let (root, conn) = fixture();
     let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
     let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |_| {
-        Err(Failure::Verification)
+        Err(Failure::Probe(Cause::Verification, true))
     });
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
-    assert_eq!(stage(&attempt), Stage::Failed(Failure::Verification));
+    assert_eq!(
+        stage(&attempt),
+        Stage::Failed(Failure::Probe(Cause::Verification, true))
+    );
     drop(attempt);
     let attempt = Attempt::start(root.clone(), list, conn, |_| Ok(()));
     wait(|| stage(&attempt) == Stage::Ready);

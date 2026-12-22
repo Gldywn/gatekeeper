@@ -1,7 +1,7 @@
 //! Only the native host owns an opening. A driver gets the prepared route alone.
 
 use crate::{
-    connection::{Connection, Tls},
+    connection::{Cause, Connection, Tls},
     executor::Probes,
     profiles::Setup,
 };
@@ -98,7 +98,7 @@ pub(crate) enum Failure {
     Command(usize),
     Taken,
     Timeout,
-    Verification,
+    Probe(Cause, bool),
     Connection,
 }
 
@@ -449,11 +449,10 @@ impl Attempt {
         let probes = Arc::new(Probes::default());
         let driver = probes.clone();
         let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
-            match driver.probe(route, serde_json::json!("opening")) {
-                Ok(serde_json::Value::Bool(true)) => Ok(()),
-                Ok(serde_json::Value::Bool(false)) => Err(Failure::Verification),
-                _ => Err(Failure::Connection),
-            }
+            let local = route.fields.local();
+            driver
+                .test(route)
+                .map_err(|cause| Failure::Probe(cause, local))
         });
         attempt.probes = probes;
         attempt

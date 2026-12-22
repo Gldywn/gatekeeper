@@ -2,21 +2,35 @@ import { escapeName } from "../../ui/src/html";
 import { chevronDown, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import type { Profile, SaveResult } from "./profile";
 
+export type ConnectionFailure = {
+  cause?:
+    | "noTls"
+    | "untrusted"
+    | "verification"
+    | "unreachable"
+    | "login"
+    | "database"
+    | "busy"
+    | "unknown";
+  local?: boolean;
+};
+export type TestResult = { connected: boolean } & ConnectionFailure;
+
 export type Route = {
   id: string;
   revision: string;
   attempt: string;
-  phase: { state: string; number: number; total: number };
+  phase: { state: string; number: number; total: number } & ConnectionFailure;
   hasOutput: boolean;
 };
 type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
-export type Reply = Route | SaveResult | { connected: true } | { error: true };
+export type Reply = Route | SaveResult | TestResult | { error: true };
 type Editor = {
   form: HTMLElement;
   session: string;
   busy?: boolean;
   editId?: string;
-  read: () => Promise<object>;
+  read: (withoutTls?: boolean) => Promise<object>;
   rows: (value: Rows) => void;
   finish: (action: string, value: Reply) => void;
 };
@@ -106,18 +120,22 @@ export async function controls() {
   // AppKit reads a single ordinary field snapshot on a native press. This
   // function cannot submit it or observe any command text.
   Object.assign(window, {
-    async connectionDraft(session: string, action: string) {
+    async connectionDraft(session: string, action: string, index = 0) {
       const current = editor;
       if (
         !current?.form.isConnected ||
         current.session !== session ||
         current.busy ||
-        !current.form.querySelector(`[data-control="${action}"]:enabled`)
+        !current.form.querySelector(
+          `[data-control="${action}"]${index ? '[data-index="1"]' : ""}:enabled`,
+        )
       )
         return null;
       current.busy = true;
       current.form.inert = true;
-      const snapshot = await current.read().catch(() => ({ editId: current.editId }));
+      const snapshot = await current
+        .read(action === "test" && index === 1)
+        .catch(() => ({ editId: current.editId }));
       if (current !== editor || !current.form.isConnected) return null;
       return JSON.stringify(snapshot);
     },
@@ -191,8 +209,28 @@ export function commandRows({ choices, menu }: Rows) {
 }
 
 type Address = Pick<Profile, "host" | "port" | "serverName">;
+export function connectionError(cause: ConnectionFailure["cause"], { host, serverName }: Address) {
+  switch (cause) {
+    case "noTls":
+      return "This server doesn’t support TLS.";
+    case "untrusted":
+      return "The server certificate isn’t trusted. Check the CA certificate.";
+    case "verification":
+      return `The server certificate doesn’t match ${serverName || host}.`;
+    case "unreachable":
+      return "Can’t reach the server. Check the host and port.";
+    case "login":
+      return "The server refused the login.";
+    case "database":
+      return "This database doesn’t exist. Check the name.";
+    case "busy":
+      return "Too many connections. Try again later.";
+    default:
+      return "Connection failed";
+  }
+}
 export function statusText(
-  { state, number, total }: Route["phase"],
+  { state, number, total, cause }: Route["phase"],
   { host, port, serverName }: Address,
 ) {
   switch (state) {
@@ -209,17 +247,15 @@ export function statusText(
     case "taken":
       return `${host}:${port} is already in use.`;
     case "timeout":
-      return `${host}:${port} didn’t respond in time.`;
-    case "verification":
-      return `The server certificate doesn’t match ${serverName || host}.`;
+      return connectionError("unreachable", { host, port });
     case "unsupported":
       return "This login shell isn't supported.";
     default:
-      return "Connection failed";
+      return connectionError(cause, { host, port, serverName });
   }
 }
 
-export function opening(parent: HTMLElement, route: Route, address: Address, edit?: () => void) {
+export function opening(parent: HTMLElement, route: Route, address?: Address, edit?: () => void) {
   const { phase, attempt, hasOutput } = route;
   const { state } = phase;
   const failed = !["running", "waiting", "checking", "connecting"].includes(state);
@@ -236,11 +272,16 @@ export function opening(parent: HTMLElement, route: Route, address: Address, edi
   bar.dataset.attempt = attempt;
   bar.dataset.state = state;
   bar.dataset.key = key;
-  bar.innerHTML = `<div role="status">${failed ? xCircleIcon : '<span class="spin"></span>'}<span>${escapeName(statusText(phase, address))}</span>
-    ${hasOutput ? '<button type="button" class="plain show" data-control="output" title="Output may contain secrets.">Show output</button>' : ""}
+  const output = hasOutput
+    ? '<button type="button" class="plain show" data-control="output" title="Output may contain secrets.">Show output</button>'
+    : "";
+  const status = address
+    ? `${failed ? xCircleIcon : '<span class="spin"></span>'}<span>${escapeName(statusText(phase, address))}</span>
+    ${output}
     ${failed && edit && state !== "unsupported" ? '<button type="button" class="plain edit">Edit connection</button>' : ""}
-    ${failed && edit ? '<button type="button" class="plain" data-control="retry">Try again</button>' : '<button type="button" class="plain stop-setup">Cancel</button>'}
-  </div><pre data-control="tail" hidden></pre>`;
+    ${failed && edit ? '<button type="button" class="plain" data-control="retry">Try again</button>' : '<button type="button" class="plain stop-setup">Cancel</button>'}`
+    : output;
+  bar.innerHTML = `<div role="status">${status}</div><pre data-control="tail" hidden></pre>`;
   const link = bar.querySelector<HTMLButtonElement>(".edit");
   if (link && edit) link.onclick = edit;
   return bar;

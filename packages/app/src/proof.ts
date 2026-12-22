@@ -966,8 +966,8 @@ export async function prove() {
   await snapshot("capture39");
   get("dialog button").click();
   await new Promise((resolve) => setTimeout(resolve, 80));
-  set("password", canary);
   set("user", "unavailable");
+  set("password", canary);
   await click(".test", ".failure");
   await snapshot("capture37");
   get(".cancel").click();

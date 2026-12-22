@@ -214,8 +214,8 @@ static GKControls *controls;
         NSMutableArray *steps = [NSMutableArray new];
         for (NSUInteger j=0;j<self.lines.count;j++)
             [steps addObject:@{@"line":self.lines[j].raw,@"keep":self.choices[j]}];
-        [self.web callAsyncJavaScript:@"return await window.connectionDraft(session, action)"
-            arguments:@{@"session":session,@"action":kind}
+        [self.web callAsyncJavaScript:@"return await window.connectionDraft(session, action, index)"
+            arguments:@{@"session":session,@"action":kind,@"index":@(i)}
             inFrame:nil inContentWorld:WKContentWorld.pageWorld
             completionHandler:^(id reply, NSError *error) {
                 if (![self.session isEqual:session] || ![self.edit isEqual:edit]) return;
@@ -337,7 +337,7 @@ static GKControls *controls;
             NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"retry":@"Try again",
                 @"output":@"Show output",@"disconnect":@"Disconnect",@"choice":@"Command behavior",
                 @"add":@"Add command",@"menu":@"Command actions",@"up":@"Move up",@"down":@"Move down",@"remove":@"Remove"};
-            btn.accessibilityLabel = labels[kind];
+            btn.accessibilityLabel = [kind isEqual:@"test"] && i == 1 ? @"Turn off TLS and retry" : labels[kind];
             if ([kind isEqual:@"output"]) btn.toolTip=@"Output may contain secrets.";
             if ([kind isEqual:@"disconnect"]) btn.toolTip=@"Disconnect";
             self.buttons[key] = btn;

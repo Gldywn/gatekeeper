@@ -12,7 +12,16 @@ import {
 import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
 import { brand, type Color, palette, selector } from "./appearance";
-import { commandRows, layout, opening, type Reply, startEditor } from "./controls";
+import {
+  type ConnectionFailure,
+  commandRows,
+  connectionError,
+  layout,
+  opening,
+  type Reply,
+  startEditor,
+  type TestResult,
+} from "./controls";
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
 
@@ -151,6 +160,7 @@ export function editProfile(
   let native = false,
     complete = false;
   let testing: string | undefined;
+  let failedAttempt: string | undefined;
   const body = find<HTMLElement>(".formbody");
   const commands = find<HTMLElement>(".commands");
   function running() {
@@ -173,15 +183,17 @@ export function editProfile(
 
   function update() {
     result.replaceChildren();
+    form.querySelector(".before .opening")?.remove();
     const source = profile?.hasPassword ? profile : imported?.token ? imported : undefined;
     if (
       source &&
       password.querySelector(".saved") &&
       (field("host").value.trim() !== source.host ||
-        field("serverName").value.trim() !== (source.serverName ?? "") ||
+        (mode.value !== "disable" &&
+          field("serverName").value.trim() !== (source.serverName ?? "")) ||
         Number(field("port").value) !== source.port ||
         field("user").value !== source.user ||
-        mode.value !== source.tls ||
+        (profile && mode.value !== source.tls) ||
         file.files?.length)
     ) {
       password.innerHTML = credentials(profile ? "replace" : "empty");
@@ -193,7 +205,7 @@ export function editProfile(
       Number(port) > 0 &&
       Number(port) <= 65535 &&
       (!profile?.hasPassword || !field("password") || !!field("password").value);
-    password.querySelector(".failure")?.remove();
+    form.querySelector(".failure")?.remove();
     password.classList.remove("failed");
     test.disabled = !valid || !complete || !!testing;
     save.disabled = test.disabled || !field("name").value.trim();
@@ -212,16 +224,50 @@ export function editProfile(
     update();
     field("password").focus();
   }
-  function failed() {
-    result.replaceChildren();
-    password.classList.add("failed");
-    password.querySelector(".failure")?.remove();
-    password.insertAdjacentHTML(
-      "beforeend",
-      `<div class="warning failure" role="alert">${xCircleIcon}<b>Connection failed</b><button type="button" class="plain replace">Enter password again</button></div>`,
-    );
-    find(".failure .replace").onclick = replace;
-    find(".failure").scrollIntoView({ block: "nearest" });
+  function failed({ cause, local }: ConnectionFailure) {
+    update();
+    const alert = document.createElement("div");
+    alert.className = "warning failure";
+    alert.setAttribute("role", "alert");
+    alert.innerHTML = `${xCircleIcon}<b></b>`;
+    alert.querySelector("b")!.textContent = connectionError(cause, {
+      host: field("host").value.trim(),
+      port: Number(field("port").value),
+      serverName: field("serverName").value.trim(),
+    });
+    if (cause === "login") {
+      password.classList.add("failed");
+      password.append(alert);
+      alert.insertAdjacentHTML(
+        "beforeend",
+        '<button type="button" class="plain replace">Enter password again</button>',
+      );
+      find(".failure .replace").onclick = replace;
+    } else if (cause === "noTls" || cause === "untrusted") {
+      find(".transport").after(alert);
+      if (
+        cause === "noTls" &&
+        local &&
+        mode.value === "verify-full" &&
+        !(profile?.hasPassword && password.querySelector(".saved"))
+      ) {
+        alert.insertAdjacentHTML(
+          "beforeend",
+          '<button type="button" class="plain retry" data-index="1">Turn off TLS and retry</button>',
+        );
+        const retry = find(".failure .retry");
+        if (native) retry.dataset.control = "test";
+        else
+          retry.onclick = () => {
+            disableTls();
+            submit("test");
+          };
+      }
+    } else if (cause === "verification") field("serverName").closest(".field")!.after(alert);
+    else if (cause === "unreachable" || cause === "busy") find(".formrow.port").after(alert);
+    else if (cause === "database") field("database").closest(".formrow")!.after(alert);
+    else result.append(alert);
+    alert.scrollIntoView({ block: "nearest" });
   }
   function run(prepare: () => Promise<() => void>, saving = false) {
     void revealTogether(form, prepare).catch(() => {
@@ -293,7 +339,16 @@ export function editProfile(
     find(".choose").textContent = "Change…";
     update();
   };
-  async function read() {
+  function disableTls() {
+    mode.value = "disable";
+    update();
+  }
+  async function read(withoutTls = false) {
+    if (failedAttempt) {
+      await invoke("shell", { action: "cancelOpening", attempt: failedAttempt });
+      failedAttempt = undefined;
+    }
+    if (withoutTls) disableTls();
     const chosen = file.files?.[0];
     if (chosen && chosen.size > 262144) throw Error();
     return {
@@ -318,10 +373,7 @@ export function editProfile(
     if (native) return;
     run(async () => {
       const request = { ...(await read()), action, confirmed };
-      const reply = (await invoke("shell", request)) as
-        | { weak: true }
-        | { connected: boolean }
-        | SaveResult;
+      const reply = (await invoke("shell", request)) as { weak: true } | TestResult | SaveResult;
       if ("running" in reply) return running;
       if ("weak" in reply)
         return async () => {
@@ -337,7 +389,7 @@ export function editProfile(
             submit(action, true);
         };
       if ("profiles" in reply) return () => close(reply);
-      if (!reply.connected) return failed;
+      if (!reply.connected) return () => failed(reply);
       return () => {
         update();
         result.innerHTML = connected;
@@ -361,9 +413,16 @@ export function editProfile(
     if ("profiles" in reply) return close(reply);
     if ("connected" in reply) {
       reset();
-      if (!reply.connected) return failed();
+      if (!reply.connected) return failed(reply);
       result.innerHTML = connected;
       result.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (reply.phase.cause) {
+      failedAttempt = reply.attempt;
+      reset();
+      failed(reply.phase);
+      if (reply.hasOutput) opening(find(".before"), reply);
       return;
     }
     testing = reply.attempt;
@@ -418,7 +477,15 @@ export function editProfile(
   void startEditor(session);
   save.onclick = () => submit("save");
   test.onclick = () => submit("test");
-  form.oninput = update;
+  form.oninput = (event) => {
+    if (
+      event.target instanceof HTMLInputElement &&
+      ["host", "port", "user"].includes(event.target.name) &&
+      field("password")
+    )
+      field("password").value = "";
+    update();
+  };
   update();
   field(profile || imported ? "name" : "url").focus();
 }

@@ -42,6 +42,7 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   checking: scenario.health === "start" || opening,
   opening: opening ? `opening-${profileId}` : undefined,
   rejected,
+  cause: scenario.cause,
   connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
   failures: Number(scenario.health) || 0,
   age: rejected ? undefined : scenario.health === "due" ? 15 : 4,
@@ -356,6 +357,24 @@ function shell(body: Body): unknown {
       return true;
     }
     case "editor":
+      if (body.session) {
+        const payload = JSON.stringify({
+          ...body,
+          editId: body.editId ?? null,
+          choices: [],
+          valid: true,
+          menu: -1,
+        });
+        for (const handler of listeners.get("controls") ?? []) handler({ payload });
+      }
+      return true;
+    case "test": {
+      const { host, tls } = body.fields as Profile;
+      const cause = scenario.cause;
+      return cause && !(cause === "noTls" && tls === "disable")
+        ? { connected: false, cause, local: host === "localhost" }
+        : { connected: true };
+    }
     case "layout":
     case "repository":
     case "releaseNotes":
