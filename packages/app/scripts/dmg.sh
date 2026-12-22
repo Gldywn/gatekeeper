@@ -32,9 +32,8 @@ layout() {
   fi
 }
 
-mkdir -p "$work/stage/.background"
+mkdir -p "$work/stage"
 ditto "$app" "$work/stage/Gatekeeper.app"
-cp "$scripts/background.png" "$work/stage/.background/"
 ln -s /Applications "$work/stage/Applications"
 hdiutil create -quiet -fs HFS+ -format UDRW -volname Gatekeeper -srcfolder "$work/stage" "$work/edit.dmg"
 
@@ -48,11 +47,19 @@ hdiutil convert -quiet "$work/edit.dmg" -format UDZO -o "$dmg"
 # Finder writes the layout asynchronously. Read it back from the compressed image.
 hdiutil attach -quiet -readonly -noautoopen -nobrowse -mountpoint "$mount" "$dmg"
 mounted=yes
-test -s "$mount/.DS_Store"
+# Finder can return -10000 for the picture alias on a read-only volume. Check the
+# saved icon view and the signed artwork instead. Keeping it in the app leaves no
+# extra icon when Finder shows hidden files.
+cmp "$scripts/background.png" "$mount/Gatekeeper.app/Contents/Resources/background.png"
+for field in backgroundImageAlias background.png; do
+  LC_ALL=C grep -aFq "$field" "$mount/.DS_Store" || {
+    echo "Missing Finder background in the disk image layout." >&2
+    exit 1
+  }
+done
 layout verify
 echo "Verified Finder layout on the read-only disk image."
 test "$(readlink "$mount/Applications")" = /Applications
-cmp "$scripts/background.png" "$mount/.background/background.png"
 diff -qr "$app" "$mount/Gatekeeper.app"
 bash "$scripts/sign.sh" "$mount/Gatekeeper.app" --verify
 if [[ -n ${GATEKEEPER_SIGNING_IDENTITY:-} && $stapling != --unstapled ]]; then

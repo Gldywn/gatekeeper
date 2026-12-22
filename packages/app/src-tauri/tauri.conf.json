@@ -51,7 +51,10 @@
     "icon": ["Gatekeeper.icns", "../../../landing/public/apple-touch-icon-256.png"],
     "macOS": {
       "minimumSystemVersion": "13.5",
-      "files": { "Frameworks/better_sqlite3.node": "target/native/Frameworks/better_sqlite3.node" }
+      "files": {
+        "Frameworks/better_sqlite3.node": "target/native/Frameworks/better_sqlite3.node",
+        "Resources/background.png": "../scripts/background.png"
+      }
     }
   }
 }
