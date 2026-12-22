@@ -21,7 +21,10 @@ if (view) {
       }
       throw Error("Missing fixture control");
     }
-    if (view === "audit" || view === "export") {
+    if (view === "add" || view === "import") {
+      if (scenario.profiles) await click(".add button");
+      if (view === "import") await click(".import-offers button");
+    } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');
       if (view === "export") {
         await click("[data-export-open]:not([hidden])");

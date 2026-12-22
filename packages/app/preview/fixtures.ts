@@ -24,6 +24,7 @@ const num = (key: string, fallback: number) => {
 
 export const scenario = {
   view: params.get("view"),
+  imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
@@ -61,6 +62,59 @@ export const scenario = {
   // 1 gives the oldest read a column to adjust, and one recommendation to review.
   marks: num("marks", 0),
 };
+
+export type Candidate = Pick<
+  Profile,
+  "name" | "host" | "port" | "user" | "database" | "tls" | "readOnly"
+> & {
+  color: NonNullable<Profile["settings"]["color"]>;
+  certificate?: boolean;
+  clientKey?: boolean;
+  unsupported?: string;
+};
+
+export function candidates(view: string): Candidate[] {
+  const row = (
+    name: string,
+    color: Candidate["color"],
+    changes?: Partial<Candidate>,
+  ): Candidate => {
+    const database = name.toLowerCase().replaceAll(" ", "_");
+    return {
+      name,
+      color,
+      host: `${database.replaceAll("_", "-")}.example.com`,
+      port: 5432,
+      database,
+      user: "analyst",
+      tls: "verify-full",
+      readOnly: true,
+      ...changes,
+    };
+  };
+  const first = row("Atlas", "Sky");
+  if (view === "one") return [first];
+  if (view === "many" || view === "limited") {
+    const colors = ["Sky", "Mint", "Honey", "Iris", "Rose", "Graphite"] as const;
+    return ["Atlas", "Books", "Catalog", "Events", "Ledger", "Orders", "Search", "Store"].flatMap(
+      (name, i) =>
+        ["", "Dev", "QA", "Stage", "Test"].map((env, j) =>
+          row(`${name} ${env}`.trim(), colors[(i + j) % colors.length]),
+        ),
+    );
+  }
+  if (view === "mixed")
+    return [
+      first,
+      row("Orders", "Mint", { database: "", readOnly: false }),
+      row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
+      row("Archive", "Iris", { certificate: true, clientKey: true }),
+      row("Reports", "Rose", { unsupported: "AWS login" }),
+      row("Local", "Graphite", { host: "localhost", tls: "disable" }),
+    ];
+  if (["empty", "unreadable", "unknown"].includes(view)) return [];
+  return [first, row("Orders", "Mint", { readOnly: false }), row("Ledger", "Honey")];
+}
 
 export function feedbackDrafts(): FeedbackDraft[] {
   const paragraph =

@@ -1,7 +1,7 @@
 import { version } from "../../../package.json";
 import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
-import type { Profile } from "../src/profile";
+import type { Directory, Profile } from "../src/profile";
 import type { Review } from "../src/review";
 import {
   agents,
@@ -27,6 +27,12 @@ type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
 let directory: Profile[] = profiles();
+// Deliver the whole batch as one editor result so the real welcome waits for Done.
+let batch: Directory | undefined;
+export function finishImport(saved: Directory) {
+  batch = saved;
+}
+
 const roster = agents(directory);
 let pending = reviews(directory);
 let followUp: Review | undefined;
@@ -356,6 +362,37 @@ function shell(body: Body): unknown {
       return true;
     }
     case "editor":
+      if (scenario.imports && body.session && !body.editId) {
+        const payload = JSON.stringify(
+          batch
+            ? { session: body.session, action: "save", result: batch }
+            : { session: body.session, editId: body.editId ?? null, choices: [], valid: true },
+        );
+        batch = undefined;
+        for (const handler of listeners.get("controls") ?? []) handler({ payload });
+      }
+      return true;
+    case "test":
+      return { connected: true };
+    case "save": {
+      const profileId = crypto.randomUUID();
+      const profile: Profile = {
+        ...(body.fields as Profile),
+        profileId,
+        editId: profileId,
+        destinationRevision: profileId,
+        settings: {
+          color: body.color as Profile["settings"]["color"],
+          schemaAccess: false,
+          recentlyResolved: 20,
+        },
+        hasPassword: !!body.password,
+        caName: null,
+        readOnly: !!body.readOnly,
+      };
+      directory = [...directory, profile];
+      return { profiles: directory, profileId };
+    }
     case "layout":
     case "repository":
     case "releaseNotes":

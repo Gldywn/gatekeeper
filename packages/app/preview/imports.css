@@ -1,0 +1,109 @@
+.import-offers {
+  display: grid;
+  margin-right: auto;
+  gap: 5px;
+}
+.engine-list .import-offers .plain {
+  justify-content: start;
+  margin: 0;
+  padding-inline: 0;
+  gap: 9px;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  text-align: left;
+}
+.import-offers svg {
+  color: var(--sub);
+  flex: none;
+}
+.import-offers .plain:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sheet.flow.imports [hidden] {
+  display: none;
+}
+.imports .flowbody {
+  grid-template-rows: minmax(0, auto);
+}
+.imports:has(.filter) {
+  height: calc(100% - 16px);
+}
+.imports .flowbody:has(.filter) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.imports .bunch {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.imports .filter + .bunch {
+  align-self: start;
+  max-height: 100%;
+}
+.imports .lined .destination {
+  gap: 11px;
+}
+.imports .bunch .lined > small + svg {
+  margin-left: -6px;
+}
+.imports .lined:first-child {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+.imports .lined:last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.imports .lined:disabled {
+  cursor: default;
+}
+.imports .lined:disabled:has(> svg) :is(small, svg:last-child),
+.imports footer [role="status"]:has(svg) {
+  color: var(--ok);
+}
+.imports footer {
+  min-height: 64px;
+}
+.imports footer [role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.imports footer svg,
+.profile .password-prompt svg {
+  width: 16px;
+  height: 16px;
+}
+.profile .field > .password-prompt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--honey);
+  font: 590 15px / 1.4 var(--font-ui);
+  letter-spacing: -0.02em;
+  margin-bottom: 2px;
+}
+@media (max-width: 600px) {
+  .imports .bunch .lined {
+    gap: 8px;
+    padding-inline: 11px;
+  }
+  .imports .lined .destination {
+    gap: 8px;
+  }
+  .imports .destination .technical code {
+    font-size: 11.5px;
+  }
+  .imports .lined small {
+    max-width: 82px;
+    text-align: right;
+    text-wrap: balance;
+  }
+}
+.imports .lined:disabled:not(:has(> svg)) small {
+  margin-right: 23px;
+}
