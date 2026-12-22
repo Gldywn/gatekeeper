@@ -12,6 +12,7 @@ import {
 } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
 import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
+import { type ConnectionFailure, connectionError } from "./controls";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
 import type { Snapshot } from "./review";
@@ -28,6 +29,7 @@ export type ConnectionMode = {
   age?: number | null;
   databaseReadOnly?: boolean | null;
   failures?: number;
+  cause?: ConnectionFailure["cause"];
   retry?: number;
 };
 export const modeDescription = "Which statements can run once you approve.";
@@ -362,6 +364,8 @@ function connectionStatus(
     const seconds =
       mode?.rejected || loss?.seconds === null ? 0 : Math.min(3, mode?.retry ?? loss?.seconds ?? 3);
     const retry = seconds ? `Retrying in ${seconds} s` : "";
+    const cause =
+      mode?.cause && (lost || (live && state !== "ok")) ? connectionError(mode.cause, p) : "";
     trigger.classList.toggle("checking", live && !!mode?.checking);
     trigger.setAttribute(
       "aria-label",
@@ -371,6 +375,7 @@ function connectionStatus(
         ", " +
         (live ? "Connected, " : "") +
         titles[state] +
+        (cause ? ` ${cause}` : "") +
         (lost && retry ? ` ${retry}` : ""),
     );
     const face = badge(state, seconds);
@@ -379,7 +384,12 @@ function connectionStatus(
       lastFace = face;
     }
     const attempt = mode?.opening ?? "";
-    if (pop.dataset.mark !== state || pop.dataset.attempt !== attempt) {
+    if (
+      pop.dataset.mark !== state ||
+      pop.dataset.attempt !== attempt ||
+      pop.dataset.cause !== cause
+    ) {
+      pop.dataset.cause = cause;
       pop.dataset.attempt = attempt;
       if (pop.contains(document.activeElement)) trigger.focus({ preventScroll: true });
       pop.dataset.mark = state;
@@ -403,7 +413,8 @@ function connectionStatus(
       const name = clipped
         ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
         : "";
-      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${timer}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
+      const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
+      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
       const command = pop.querySelector("button")!;
       const request = attempt
         ? { action: "cancelOpening", attempt }

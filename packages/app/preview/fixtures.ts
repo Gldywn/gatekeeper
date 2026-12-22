@@ -23,6 +23,7 @@ const num = (key: string, fallback: number) => {
 };
 
 export const scenario = {
+  local: params.get("local") === "1",
   view: params.get("view"),
   invoices,
   // 0 opens on the first connection screen.
@@ -45,6 +46,9 @@ export const scenario = {
         : ("read" as const),
   lock: params.get("lock"),
   health: params.get("health"),
+  // With profiles=0 and view=test, exercise a failed connection test.
+  cause: params.get("cause"),
+  remote: params.has("remote"),
   changes: params.get("changes"),
   sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
