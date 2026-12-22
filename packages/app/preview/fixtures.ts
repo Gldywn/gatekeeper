@@ -48,6 +48,9 @@ export const scenario = {
   changes: params.get("changes"),
   sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
+  update: params.get("update") ?? "current",
+  judging: num("judging", 0),
+  finding: params.get("finding"),
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
   usage: params.get("usage"),
@@ -683,7 +686,10 @@ export function catalog(): Catalog {
   return {
     policy: "sql-v6",
     selected: {
-      model: scenario.kev === "stalled" ? kevId : "jev-1.13.0",
+      model:
+        scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
+          ? kevId
+          : "jev-1.13.0",
       revision: "example",
       inUse: true,
       hasKey: scenario.kev !== "stalled",

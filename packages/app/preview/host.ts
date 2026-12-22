@@ -50,9 +50,38 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
 }));
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
+if (scenario.judging) {
+  const model = models.available.find((m) => m.id === models.selected?.model)!;
+  for (const row of pending
+    .filter((r) => r.verdict === "read" && !r.startedAt)
+    .slice(0, scenario.judging)) {
+    const source = { model: model.id, name: model.name };
+    row.judging = source;
+    setTimeout(() => {
+      if (row.startedAt) return;
+      row.judging = undefined;
+      row.decision = {
+        ...source,
+        concerns:
+          scenario.finding === "clear"
+            ? []
+            : scenario.finding === "error"
+              ? null
+              : ["personal_disclosure"],
+      };
+    }, scenario.wait);
+  }
+}
 const suggestions = proposals(directory);
 // What the native host answers only after a login, a network call or a process that leaves.
-const slow = new Set(["testModel", "removeModel", "cancelDownload"]);
+const slow = new Set([
+  "testModel",
+  "removeModel",
+  "cancelDownload",
+  "checkUpdate",
+  "serviceAction",
+]);
+let offer = false;
 const logsIn = new Set(["get", "count", "correct"]);
 // The host allows another start after a while.
 if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
@@ -126,6 +155,7 @@ function settle(body: Body) {
     return record("failed");
   }
   row.startedAt = Date.now();
+  row.judging = undefined;
   row.limitMs =
     (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
   setTimeout(() => {
@@ -218,6 +248,8 @@ function shell(body: Body): unknown {
       const row = pending.find((r) => r.startedAt);
       const profile = directory.find((p) => p.profileId === row?.profileId);
       if (profile) return { running: profile.name, color: profile.settings.color };
+      if (body.operation !== "permission")
+        scenario.service = body.operation === "disable" ? "stopped" : "running";
       return { state: scenario.service };
     }
     case "history":
@@ -338,12 +370,16 @@ function shell(body: Body): unknown {
       if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
-    case "updateOffer":
-      return false;
+    case "updateOffer": {
+      const available = offer;
+      offer = false;
+      return available;
+    }
     case "updateState":
       return { misplaced: false };
     case "checkUpdate":
-      return "current";
+      offer = scenario.update === "available";
+      return scenario.update;
     case "copy":
       if (scenario.feedback === "copy-error") throw Error("copy failed");
       return true;

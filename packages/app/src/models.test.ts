@@ -15,6 +15,10 @@ import {
 it("keeps the catalog hold separate from the model and escapes identifiers", () => {
   const model = { model: "jev", name: "TypeSafe Jev" };
   expect(concernText()).toBe("");
+  const pending = concernText(null, { ...model, name: "Example <Cloud>" });
+  expect(pending).toContain("Example &lt;Cloud&gt;");
+  expect(pending).toContain(spinner);
+  expect(concernText({ ...model, concerns: [] }, model)).not.toContain(spinner);
   expect(concernText({ ...model, concerns: [] })).toContain("No concerns flagged");
   expect(concernText({ ...model, concerns: null })).toContain("Unavailable");
   expect(concernText({ ...model, concerns: null, reason: "size" })).toContain("Too long to check");

@@ -25,7 +25,14 @@ import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
 import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
-import { columnSource, concernText, type Finding, routineFinding, viewFinding } from "./models";
+import {
+  checkingRead,
+  columnSource,
+  concernText,
+  type Finding,
+  routineFinding,
+  viewFinding,
+} from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
@@ -46,6 +53,7 @@ export type Review = Pick<
   waiting?: boolean;
   facts?: TableFacts[] | null;
   decision?: Finding | null;
+  judging?: Pick<Finding, "model" | "name">;
   routineHold?: string;
   viewHold?: string;
   permissions?: PermissionFinding;
@@ -151,6 +159,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const frame = find("#inbox");
   const pane = find("#detailBody");
   const queue = find("#queue");
+  let modelHtml = "";
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
   const initial = empty.innerHTML;
@@ -326,7 +335,6 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.limitMs,
           row.stop,
           row.facts !== undefined,
-          row.decision,
           row.routineHold,
           row.viewHold,
           row.permissions,
@@ -363,6 +371,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       queue.querySelector<HTMLElement>("[data-card]")?.dataset.card === row.id
         ? queue.querySelector<HTMLInputElement>("[data-deny-input]")
         : null;
+    const now = Date.now();
+    const judging = (r: Review) =>
+      !r.startedAt && !r.decision && r.expiresAt > now ? r.judging : undefined;
+    const finding = row ? concernText(row.decision, judging(row)) : "";
     if (next !== shown) {
       // Refresh late findings without taking focus or losing a change request.
       const focused = draft === document.activeElement;
@@ -374,17 +386,25 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       frame.dataset.show = next ? "detail" : "list";
       detail.hidden = !item;
       queue.hidden = !row;
-      if (row) showCard(row, draft, focused);
+      if (row) showCard(row, draft, focused, finding);
       else if (item && entry) void showResult(item, entry);
       if (draft) {
         find(".card .sql").scrollTop = sqlTop;
         pane.scrollTop = top;
       }
+    } else if (row && finding !== modelHtml) {
+      // Keep the SQL scroll, focus and decision controls intact when the verdict arrives.
+      find('.cs-auto[role="status"]').innerHTML = finding;
     }
-    const now = Date.now();
+    modelHtml = finding;
     for (const r of rows) {
       const left = r.expiresAt - now;
-      const timer = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"] .ix-side`);
+      const button = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"]`);
+      const timer = button?.querySelector(".ix-side");
+      const wait = button?.querySelector(".checking-read");
+      if (!judging(r)) wait?.remove();
+      else if (!wait)
+        button?.querySelector(".ix-mark")?.insertAdjacentHTML("beforeend", checkingRead);
       const duration = r.startedAt ? now - r.startedAt : left;
       const value = clock(duration);
       if (timer) timer.textContent = value;
@@ -430,7 +450,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     return true;
   }
-  function showCard(row: Review, draft: HTMLInputElement | null, focused: boolean) {
+  function showCard(
+    row: Review,
+    draft: HTMLInputElement | null,
+    focused: boolean,
+    finding: string,
+  ) {
     const opening = generation;
     const card = proposal(row);
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
@@ -450,7 +475,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const correcting = columns?.length
       ? corrections(legend, card, profile, columns, row.reference, row.permissions?.refreshing)
       : undefined;
-    note.innerHTML = concernText(row.decision);
+    note.setAttribute("role", "status");
+    note.innerHTML = finding;
     legend.before(note);
     note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
     if (row.routineHold) note.insertAdjacentHTML("beforebegin", routineFinding(row.routineHold));

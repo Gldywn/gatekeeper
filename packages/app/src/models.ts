@@ -53,8 +53,13 @@ const labels: Record<Concern, string> = {
   insufficient_context: "Unclear context",
 };
 
-export function concernText(finding?: Finding | null) {
-  if (!finding) return "";
+export const checkingRead = `<span class="checking-read">${spinner}<span class="sr-only">Checking…</span></span>`;
+
+export function concernText(finding?: Finding | null, judging?: Pick<Finding, "model" | "name">) {
+  const model = finding ?? judging;
+  if (!model) return "";
+  const source = `<span class="source">${artwork(model.model).icon}${escapeName(model.name)}</span>`;
+  if (!finding) return `${source}${checkingRead}`;
   const { concerns, reason } = finding;
   const both =
     concerns?.includes("personal_disclosure") && concerns.includes("organization_disclosure");
@@ -73,7 +78,7 @@ export function concernText(finding?: Finding | null) {
                 : [labels[id]],
           )
           .join(" ");
-  return `<span class="source">${artwork(finding.model).icon}${escapeName(finding.name)}</span><span class="${concerns?.length ? "finding" : ""}">${text}</span>`;
+  return `${source}<span class="${concerns?.length ? "finding" : ""}">${text}</span>`;
 }
 
 const holdFinding = (source: string, text: string) =>

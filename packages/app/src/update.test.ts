@@ -143,6 +143,11 @@ function screenFor(offers: boolean[], checks: unknown[] = []) {
       return reply === "deferred" ? new Promise((resolve) => pending.push(resolve)) : reply;
     },
     busy: () => busy,
+    checking(cancel) {
+      calls.push("checking");
+      view.cancel = cancel;
+      return () => calls.push("hidden");
+    },
     whenFree: (then) => {
       calls.push("waiting");
       free = then;
@@ -161,7 +166,8 @@ function screenFor(offers: boolean[], checks: unknown[] = []) {
       calls.push("misplaced");
     },
   };
-  return {
+  const view = {
+    cancel: () => {},
     calls,
     screen,
     setBusy: (value: boolean) => {
@@ -174,9 +180,44 @@ function screenFor(offers: boolean[], checks: unknown[] = []) {
     },
     answer: (value: unknown) => pending.shift()?.(value),
   };
+  return view;
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+it("keeps quick checks quiet and ignores a late offer after Cancel", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = screenFor([true], ["deferred", "current"]);
+    const updates = updater(view.screen);
+    const check = updates.check();
+    await vi.advanceTimersByTimeAsync(159);
+    expect(view.calls).toEqual(["checkUpdate"]);
+    await vi.advanceTimersByTimeAsync(1);
+    view.cancel();
+    await check;
+    await updates.check();
+    view.answer("available");
+    await vi.runAllTimersAsync();
+    expect(view.calls).toEqual(["checkUpdate", "checking", "hidden", "checkUpdate", "current"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the check visible until the host hands over the offer", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = screenFor([true], ["deferred"]);
+    const check = updater(view.screen).check();
+    await vi.advanceTimersByTimeAsync(160);
+    view.answer("available");
+    await check;
+    expect(view.calls).toEqual(["checkUpdate", "checking", "updateOffer", "hidden", "offer"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("shows each automatic offer once, at launch or from the daily check", async () => {
   const view = screenFor([true, false]);
