@@ -46,7 +46,7 @@ declare global {
 }
 
 function mount(version: string, profiles: Profile[], commit: string | null) {
-  const build = commit ? `${version} (${commit})` : version;
+  const build = commit ? `${version} (${commit.slice(0, 7)})` : version;
   document.body.toggleAttribute("data-local-build", !!commit);
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;

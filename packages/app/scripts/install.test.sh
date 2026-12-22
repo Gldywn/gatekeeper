@@ -16,21 +16,42 @@ case $tool in
     exit 0 ;;
   git)
     case $1 in
-      rev-parse) echo "$head" ;;
-      status) ;;
+      rev-parse)
+        if [[ $scenario == moved && -f built ]]; then echo "$base"; else echo "$head"; fi ;;
+      status) if [[ $scenario == dirty ]]; then echo ' M README.md'; fi ;;
       merge-base) test "$*" = "merge-base --is-ancestor $base $head" ;;
       *) exit 1 ;;
     esac
     exit ;;
   pnpm)
     test "$GATEKEEPER_SIGNING_IDENTITY" = 2222222222222222222222222222222222222222
-    test "$GATEKEEPER_LOCAL_COMMIT" = "${head:0:7}"
+    test "$GATEKEEPER_LOCAL_COMMIT" = "$head"
     test "$GATEKEEPER_REVISION" = "$head"
     test "$CARGO_NET_OFFLINE" = true
+    test "$CARGO_HOME" != "$HOME/.cargo"
+    if [[ $* == *'run bundle' ]]; then
+      test ! -e packages/app/src-tauri/target/release/bundle
+      touch built
+    fi
     exit ;;
+  node)
+    if [[ $1 == *install-cargo.mjs ]]; then exec real-node "$scripts/install-cargo.mjs"; fi
+    exit 0 ;;
+  cargo)
+    if [[ $1 == metadata ]]; then
+      test -f "$CARGO_HOME/registry/cache/$registry/abc-1.0.0.crate"
+      test ! -e "$CARGO_HOME/registry/src"
+    fi
+    exit ;;
+  rm)
+    if [[ $scenario == cleanup && $* == *'.gatekeeper.abcdef' ]]; then exit 1; fi
+    exec /bin/rm "$@" ;;
   ditto)
-    mkdir -p "$2/Contents"
+    mkdir -p "$2/Contents/MacOS"
     echo "$head" >"$2/Contents/Info.plist"
+    echo "$head" >"$2/Contents/MacOS/main"
+    if [[ $scenario == bad-mark ]]; then echo "$base" >"$2/Contents/Info.plist"; fi
+    if [[ $scenario == stale ]]; then echo "$base" >"$2/Contents/MacOS/main"; fi
     if [[ $scenario == partial ]]; then exit 1; fi
     exit 0 ;;
   codesign)
@@ -44,6 +65,7 @@ case $tool in
       CFBundleIdentifier)
         if [[ $scenario == wrong-id ]]; then echo dev.example.other; else echo dev.trygatekeeper.desktop; fi ;;
       CFBundleShortVersionString) echo 0.1.0 ;;
+      CFBundleExecutable) echo main ;;
       GatekeeperRevision)
         if [[ $scenario == original && $4 == "$PWD/Applications/Gatekeeper.app/"* ]]; then exit 1; fi
         cat "$4" ;;
@@ -52,37 +74,46 @@ case $tool in
     exit ;;
   swift)
     test "$3" = "$PWD/Applications/Gatekeeper.app"
-    if [[ $scenario == busy ]]; then echo "Gatekeeper did not quit."; exit 2; fi
-    # Exercise the actual filesystem operation on fixtures. No app uses this identifier or path.
-    if [[ $scenario == swap ]]; then mv "$5" "$5.missing"; fi
+    if [[ $scenario == swap && $# == 5 ]]; then mv "$5" "$5.missing"; fi
     if [[ $scenario == changed ]]; then set -- "$1" "$2" "$3" 1 "$5"; fi
-    exec "$PWD/swap" "dev.trygatekeeper.fixture.$$" "$3" "$4" "$5" ;;
-  open)
-    test "$1" = "$PWD/Applications/Gatekeeper.app"
-    test "$(cat "$1/Contents/Info.plist")" = "$head"
-    test "$scenario" != open-fails
-    exit ;;
+    if [[ $scenario == interrupt ]]; then kill -TERM "$$"; fi
+    exec "$PWD/swap" dev.trygatekeeper.fixture "${@:3}" ;;
 esac
 
 scripts=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-install.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+trap 'if [[ $? != 0 ]]; then cat terminal calls; fi; rm -rf "$work"' EXIT
 cd "$work"
-swiftc -module-cache-path "$work/modules" "$scripts/install.swift" -o swap
+swiftc -typecheck -module-cache-path "$work/modules" "$scripts/install.swift"
+sed 's/^import AppKit$/import Foundation/;s/addingTimeInterval(30)/addingTimeInterval(0.1)/' "$scripts/install.swift" >main.swift
+swiftc -module-cache-path "$work/modules" main.swift "$scripts/install.test.swift" -o swap
 mkdir -p bin Applications packages/app/scripts packages/app/src-tauri node_modules/.pnpm
 cp "$scripts/release.sh" "$scripts/developer-id.sh" packages/app/scripts/
 sed 's|^applications=/Applications$|applications=$PWD/Applications|' "$scripts/install.sh" >packages/app/scripts/install.sh
 grep -Fxq 'applications=$PWD/Applications' packages/app/scripts/install.sh
 touch packages/app/src-tauri/service-node-version pnpm-lock.yaml node_modules/.pnpm/lock.yaml
-for tool in git security codesign pnpm ditto plutil swift open; do
+for tool in git security codesign pnpm ditto plutil swift rm cargo node; do
   ln -s "$scripts/install.test.sh" "bin/$tool"
 done
-for tool in dirname cmp mkdir mktemp cat sed stat rm mv; do
+for tool in dirname cmp mkdir mktemp cat sed stat mv grep touch lockf; do
   ln -s "$(command -v "$tool")" "bin/$tool"
 done
-for tool in sw_vers xcodebuild rustc cargo node; do
+for tool in sw_vers xcodebuild rustc; do
   ln -s /usr/bin/true "bin/$tool"
 done
+ln -s "$(command -v node)" bin/real-node
+registry=index.crates.io-1949cf8c6b5b557f
+archive=.cargo/registry/cache/$registry/abc-1.0.0.crate
+mkdir -p ".cargo/registry/cache/$registry" ".cargo/registry/index/$registry/.cache/3/a" .cargo/registry/src
+touch ".cargo/registry/index/$registry/.cache/3/a/abc"
+printf abc >"$archive"
+cat >packages/app/src-tauri/Cargo.lock <<'EOF'
+[[package]]
+name = "abc"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+EOF
 
 base=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 next=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -90,22 +121,57 @@ app=Applications/Gatekeeper.app
 plist=$app/Contents/Info.plist
 run() {
   : > calls
-  env -i PATH="$work/bin" scenario="$1" head="$2" base="$base" \
+  rm -f built
+  env -i HOME="$work" PATH="$work/bin" scenario="$1" head="$2" base="$base" scripts="$scripts" registry="$registry" \
     /bin/bash packages/app/scripts/release.sh --install >terminal 2>&1
 }
 refuse() {
-  if run "$@"; then echo "Unexpected success for $1"; exit 1; fi
+  if run "$@"; then echo "Unexpected success for $1"; exit 1; else result=$?; fi
 }
 refuse none "$base"
 grep -Fx 'A valid Developer ID Application identity is required.' terminal
 refuse multiple "$base"
 grep 'multiple Developer ID' terminal
+refuse dirty "$base"
+grep 'clean checkout' terminal
+echo mismatch >pnpm-lock.yaml
+refuse lockfile "$base"
+grep 'installed dependencies' terminal
+: >pnpm-lock.yaml
+printf wrong >"$archive"
+refuse corrupt "$base"
+grep 'does not match Cargo.lock' terminal
+rm "$archive"
+refuse missing "$base"
+grep 'required Cargo archive' terminal
+printf abc >outside
+ln -s "$work/outside" "$archive"
+refuse link "$base"
+grep 'Could not prepare' terminal
+rm "$archive"
+printf abc >"$archive"
+mkdir -p packages/app/src-tauri/target/release/bundle
 run first "$base"
 grep -Fx 'Installed Gatekeeper 0.1.0 (aaaaaaa).' terminal
-grep '^open ' calls
+grep 'open requested' terminal
 run same "$base"
 grep 'already at' terminal
-if grep -E '^(pnpm|ditto|swift|open) ' calls; then exit 1; fi
+if grep -E '^(pnpm|ditto) ' calls || grep 'requested' terminal; then exit 1; fi
+(
+  exec 8>"$work/Library/Caches/dev.trygatekeeper.desktop.install.lock"
+  lockf -st 0 8
+  refuse locked "$next"
+  grep 'in progress' terminal
+  test ! -s calls
+)
+mkdir Applications/.gatekeeper.abcdef
+ln -s "$work" Applications/.gatekeeper.linked
+run cleanup "$base"
+grep 'Could not remove .*abcdef' terminal
+run same "$base"
+test ! -e Applications/.gatekeeper.abcdef
+test -L Applications/.gatekeeper.linked
+rm Applications/.gatekeeper.linked
 touch "$app/foreign"
 refuse foreign "$next"
 grep 'selected team' terminal
@@ -113,23 +179,44 @@ if grep '^swift ' calls; then exit 1; fi
 rm "$app/foreign"
 refuse wrong-id "$next"
 grep 'selected team' terminal
-if grep '^pnpm ' calls; then exit 1; fi
-for case_name in partial busy swap changed; do
+refuse original "$next"
+grep 'no known revision' terminal
+echo malformed >"$plist"
+refuse malformed "$next"
+grep 'no known revision' terminal
+echo "$base" >"$plist"
+for case_name in partial bad-mark stale moved busy swap changed updated other; do
   refuse "$case_name" "$next"
-  if [[ $case_name == partial ]]; then grep -q '^ditto ' calls; else grep -q '^swift ' calls; fi
+  case $case_name in
+    partial) grep -q '^ditto ' calls ;;
+    bad-mark|stale) grep 'signed app does not match' terminal ;;
+    moved) grep 'clean checkout' terminal ;;
+    busy) test "$result" = 2; grep 'quit request' terminal; grep 'still open' terminal ;;
+    swap|updated) grep 'quit requested' terminal; grep 'open requested' terminal; grep 'reopened' terminal ;;
+    changed|other) grep -E 'installed app changed|Close the other copy' terminal
+      if grep 'quit requested' terminal; then exit 1; fi ;;
+  esac
   test "$(cat "$plist")" = "$base"
-  if grep '^open ' calls; then exit 1; fi
+  if [[ $case_name != swap && $case_name != updated ]] && grep 'open requested' terminal; then exit 1; fi
   test "$(ls -A Applications)" = Gatekeeper.app
 done
-run replace "$next"
+run interrupt "$next"
+grep 'quit requested' terminal
+grep 'open requested' terminal
 test "$(cat "$plist")" = "$next"
 refuse older "$base"
 grep 'newer' terminal
-if grep -E '^(pnpm|swift|open) ' calls; then exit 1; fi
-run original "$next"
-grep '^open ' calls
-echo "$base" >"$plist"
-refuse open-fails "$next"
-grep 'installed but could not open' terminal
-test "$(cat "$plist")" = "$next"
+if grep -E '^(pnpm|swift) ' calls; then exit 1; fi
+for case_name in open-fails never-starts crash; do
+  echo "$base" >"$plist"
+  refuse "$case_name" "$next"
+  grep 'Previous copy kept' terminal
+  backup=$(sed -n 's/^.*Previous copy kept at \(.*\)\.$/\1/p' terminal)
+  test "$(cat "$plist")" = "$next"
+  test "$(cat "$backup/Contents/Info.plist")" = "$base"
+  run retry "$next"
+  grep 'open requested' terminal
+  grep 'already at' terminal
+  test -d "$backup"
+done
 echo "Local install checks passed."

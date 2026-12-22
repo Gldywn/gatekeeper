@@ -9,6 +9,7 @@ if [[ $mode == --install ]]; then
   exec </dev/null
   export CARGO_NET_OFFLINE=true
   source packages/app/scripts/install.sh
+  lock_install
   choose_identity
 fi
 : "${GATEKEEPER_SIGNING_IDENTITY:?Choose a Developer ID Application identity}"
@@ -20,7 +21,7 @@ unset GATEKEEPER_LOCAL_COMMIT
 revision=$(git rev-parse HEAD)
 export GATEKEEPER_REVISION=$revision
 if [[ $mode == --local || $mode == --install ]]; then
-  export GATEKEEPER_LOCAL_COMMIT=${revision:0:7}
+  export GATEKEEPER_LOCAL_COMMIT=$revision
 else
   : "${GATEKEEPER_NOTARY_PROFILE:?Choose a notarytool keychain profile}"
 fi
@@ -40,6 +41,7 @@ if ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml; then
   exit 1
 fi
 if [[ $mode == --install ]]; then
+  clean_stages
   check_installed
 fi
 mkdir -p .scratch
@@ -55,9 +57,14 @@ exec 3>&1 >"$run/release.log"
 trap 'echo "Release failed at line $LINENO. See $run/release.log" >&2' ERR
 app="$run/Gatekeeper.app"
 if [[ $mode == --install ]]; then
+  export CARGO_HOME="$PWD/$run/cargo"
+  trap 'cleanup_install' EXIT
+  node packages/app/scripts/install-cargo.mjs || exit 1
+  cargo metadata --format-version 1 --offline --locked --filter-platform aarch64-apple-darwin \
+    --manifest-path packages/app/src-tauri/Cargo.toml 2>&1 >/dev/null ||
+    stop "A required Cargo archive is missing or invalid. See $run/release.log."
   # Stage on the destination volume so even a checkout on another disk can swap atomically.
   stage=$(mktemp -d "$applications/.gatekeeper.XXXXXX")
-  trap 'rm -rf "$stage"' EXIT
   app="$stage/Gatekeeper.app"
 fi
 dmg="$run/$image"
@@ -104,6 +111,7 @@ pnpm --version
 pnpm --filter @gatekeeper/app exec tauri --version
 
 # The signing and verification scripts both read this exact output directory.
+rm -rf packages/app/src-tauri/target/release/bundle
 CARGO_TARGET_DIR="$PWD/packages/app/src-tauri/target" pnpm --filter @gatekeeper/app run bundle >&3
 node packages/app/src-tauri/check-bundle.mjs --signed
 check_source

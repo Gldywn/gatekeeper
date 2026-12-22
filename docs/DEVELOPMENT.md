@@ -69,17 +69,25 @@ loopback peer with generated certificates.
 
 ### Install the current commit on this Mac
 
-Run `pnpm run app:install` at the root of a clean checkout with matching dependencies,
-cached Cargo crates, Xcode, `jq` and exactly one valid Developer ID Application identity.
-Signing requests timestamps from Apple. The build stays on this Mac. There is no
-disk image or notarization.
+Run `pnpm run app:install` from a clean checkout of `main` with Xcode, `jq`, matching
+dependencies and exactly one valid Developer ID Application identity. Use a trusted
+clone, including its ignored files, `node_modules`, pnpm store and build outputs.
+The lockfile comparison cannot verify installed JavaScript files. Cargo unpacks
+cached archives verified against `Cargo.lock` into a fresh private directory offline.
+Signing requests timestamps from Apple. No disk image or notarization is needed.
 
-The command skips an installed copy at the same commit. Otherwise it builds and
-verifies the app, asks Gatekeeper to quit, replaces `/Applications/Gatekeeper.app`
-atomically and opens it. If the app stays open, quit it when ready and run the
-command again. An older copy may need this once. Only a copy from the same team
-can be replaced. Keep the installed commit in your checkout’s history. The history
-database cannot go backwards.
+Start from a merged commit. A squash merge leaves branch commits outside the
+history of `main`. Only an ancestor signed by the same team can be replaced.
+For a copy without a revision, first confirm that `main` includes its changes.
+Quit Gatekeeper and move the old app out of Applications by hand. Keep it until
+you have checked the new app. The history database cannot go backwards.
+
+The command builds and verifies the app, asks Gatekeeper to quit, replaces
+`/Applications/Gatekeeper.app` atomically and opens it. At the same commit it
+only opens the app if needed. Exit code 2 means Gatekeeper stayed open for 30
+seconds. Check the quit dialog before trying again. A late confirmation can
+still close the app. If the new app fails to stay open, the command prints
+the previous copy’s location. It never rolls back automatically.
 
 Settings > General and About show the short commit beside the version. Local
 builds send no usage data and still check for newer published versions.

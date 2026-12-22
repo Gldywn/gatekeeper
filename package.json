@@ -10,7 +10,7 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "ci": "pnpm typecheck && pnpm build && pnpm test",
-    "app:install": "bash packages/app/scripts/release.sh --install",
+    "app:install": "/usr/bin/env -i HOME=\"$HOME\" USER=\"$USER\" PATH=\"$PATH\" TMPDIR=\"${TMPDIR:-/tmp}\" /bin/bash packages/app/scripts/release.sh --install",
     "native-pass": "node scripts/native-pass.mjs",
     "db:up": "docker compose -f test-db/compose.yaml up -d --wait",
     "db:down": "docker compose -f test-db/compose.yaml down"

@@ -8,6 +8,13 @@ if [[ ${result:-} == Local && $tool =~ ^(xcrun|spctl|syspolicy_check|gh|zip)$ ]]
   exit 1
 fi
 case $tool in
+  pnpm)
+    if [[ $result == Local ]]; then
+      test "$GATEKEEPER_LOCAL_COMMIT" = test-commit
+    else
+      test -z "${GATEKEEPER_LOCAL_COMMIT+x}"
+    fi
+    exit ;;
   dmg.sh)
     if [[ $result == Local ]]; then test "$3" = --unstapled; else test $# = 2; fi
     touch "$2"
@@ -76,20 +83,20 @@ cp "$scripts/../../../LICENSE" .
 echo '{"version":"1.4.0"}' > package.json
 touch packages/app/src-tauri/service-node-version pnpm-lock.yaml node_modules/.pnpm/lock.yaml
 ln -s "$scripts/release.test.sh" packages/app/scripts/dmg.sh
-for tool in git gh xcrun spctl syspolicy_check node codesign; do
+for tool in git gh xcrun spctl syspolicy_check node codesign pnpm; do
   ln -s "$scripts/release.test.sh" "bin/$tool"
 done
 # Never fall back to the real Apple tools if a stub is missing.
 for tool in dirname cmp mkdir mktemp cat jq grep tee bash cp touch rm diff cut find sed sort zip unzip shasum; do
   ln -s "$(command -v "$tool")" "bin/$tool"
 done
-for tool in sw_vers xcodebuild rustc cargo pnpm ditto osascript plutil; do
+for tool in sw_vers xcodebuild rustc cargo ditto osascript plutil; do
   ln -s /usr/bin/true "bin/$tool"
 done
 
 run() {
   env -i PATH="$work/bin" result="$1" draft="${draft:-true}" tagged="${tagged:-test-commit}" \
-    dirty="${changes:-}" GATEKEEPER_SIGNING_IDENTITY="${identity-test}" \
+    dirty="${changes:-}" GATEKEEPER_SIGNING_IDENTITY="${identity-test}" GATEKEEPER_LOCAL_COMMIT=stale \
     GATEKEEPER_NOTARY_PROFILE="${profile-test-profile}" \
     /bin/bash packages/app/scripts/release.sh "${@:2}" >terminal 2>&1
 }

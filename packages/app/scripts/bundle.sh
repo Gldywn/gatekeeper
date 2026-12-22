@@ -21,6 +21,11 @@ for arg in "$@"; do
   if [[ $arg == --debug ]]; then profile=debug; fi
 done
 app="src-tauri/target/$profile/bundle/macos/Gatekeeper.app"
+if [[ -n ${GATEKEEPER_LOCAL_COMMIT:-} ]]; then
+  main=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
+  LC_ALL=C grep -aFq "$GATEKEEPER_LOCAL_COMMIT" "$app/Contents/MacOS/$main" ||
+    { echo "The built executable does not match the checkout." >&2; exit 1; }
+fi
 if [[ -n ${GATEKEEPER_REVISION:-} ]]; then
   plutil -insert GatekeeperRevision -string "$GATEKEEPER_REVISION" "$app/Contents/Info.plist"
 fi

@@ -9,6 +9,29 @@ stop() {
   exit 1
 }
 
+lock_install() {
+  mkdir -p "$HOME/Library/Caches"
+  exec 9>"$HOME/Library/Caches/$identifier.install.lock"
+  lockf -st 0 9 || stop "Another Gatekeeper install is in progress."
+}
+
+remove_folder() {
+  rm -rf "$1" || echo "Could not remove $1." >&2
+}
+
+clean_stages() {
+  local dir
+  for dir in "$applications"/.gatekeeper.??????; do
+    [[ $dir =~ /\.gatekeeper\.[a-zA-Z0-9]{6}$ && -d $dir && ! -L $dir && -O $dir && ! -e $dir/keep ]] || continue
+    remove_folder "$dir"
+  done
+}
+
+cleanup_install() {
+  if [[ -n ${stage:-} && ! -e $stage/keep ]]; then remove_folder "$stage"; fi
+  remove_folder "$CARGO_HOME"
+}
+
 choose_identity() {
   local identities hash owner selected=
   identities=$(security find-identity -v -p codesigning 2>/dev/null |
@@ -38,32 +61,48 @@ check_installed() {
   if [[ -e $installed || -L $installed ]]; then
     inode=$(stat -f %i "$installed")
     verify_app "$installed"
-    if previous=$(plutil -extract GatekeeperRevision raw "$plist" 2>/dev/null); then
-      if [[ $previous == "$revision" ]]; then
-        echo "Gatekeeper is already at ${revision:0:7}." >&2
-        exit 0
-      fi
-      [[ $previous =~ ^[0-9a-f]{40}$ ]] &&
-        git merge-base --is-ancestor "$previous" "$revision" 2>/dev/null ||
-        stop "The installed build is newer or its commit is outside this history."
-    else
-      # Only the original pre-release bundles shipped without a revision.
-      [[ $(plutil -extract CFBundleShortVersionString raw "$plist") == 0.1.0 ]] ||
-        stop "The installed build has no known revision."
+    previous=$(plutil -extract GatekeeperRevision raw "$plist" 2>/dev/null) &&
+      [[ $previous =~ ^[0-9a-f]{40}$ ]] || stop "The installed build has no known revision."
+    if [[ $previous == "$revision" ]]; then
+      swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" >&2 || exit 1
+      echo "Gatekeeper is already at ${revision:0:7}." >&2
+      exit 0
     fi
+    git merge-base --is-ancestor "$previous" "$revision" 2>/dev/null ||
+      stop "The installed build is newer or its commit is outside this history."
   fi
 }
 
 install_app() {
-  local plist="$app/Contents/Info.plist" version
+  local plist="$app/Contents/Info.plist" version main result=0
   verify_app "$app"
-  [[ $(plutil -extract GatekeeperRevision raw "$plist") == "$revision" ]] ||
+  main=$(plutil -extract CFBundleExecutable raw "$plist")
+  [[ $(plutil -extract GatekeeperRevision raw "$plist") == "$revision" ]] &&
+    LC_ALL=C grep -aFq "$revision" "$app/Contents/MacOS/$main" ||
     stop "The signed app does not match the checkout."
   version=$(plutil -extract CFBundleShortVersionString raw "$plist")
   check_source
   # Another installer or the app's updater may have run during the build.
   check_installed
-  swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" "$app" >&3 || exit 1
-  open "$installed" || stop "Gatekeeper was installed but could not open."
+  # Never let cleanup race the swap or discard an unconfirmed backup.
+  trap '' INT TERM HUP
+  : >"$stage/keep"
+  swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" "$app" >&3 || result=$?
+  if [[ $result -ge 4 && $inode != 0 ]]; then
+    stop "Gatekeeper could not start. Previous copy kept at $app."
+  fi
+  rm "$stage/keep" || echo "Could not remove the marker in $stage." >&2
+  if [[ $result -ge 4 ]]; then stop "Gatekeeper could not start."; fi
+  if [[ $result == 3 ]]; then
+    # Quit may have finished an in-app update. Verify the replacement before opening it.
+    inode=$(stat -f %i "$installed")
+    verify_app "$installed"
+    swift packages/app/scripts/install.swift "$identifier" "$installed" "$inode" >&3 ||
+      stop "The install failed and Gatekeeper could not reopen."
+    stop "The install failed. Gatekeeper reopened."
+  fi
+  if [[ $result != 0 ]]; then exit "$result"; fi
+  trap - EXIT
+  cleanup_install
   echo "Installed Gatekeeper $version (${revision:0:7})." >&3
 }
