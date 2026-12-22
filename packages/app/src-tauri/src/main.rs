@@ -7,7 +7,7 @@ mod proof;
 
 use gatekeeper_app::{
     launch::Launch,
-    service::{Exit, Host},
+    service::{AuditSave, Exit, Host},
 };
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -108,6 +108,7 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "mode"
                 | "dismissSchema"
                 | "export"
+                | "exportAudit"
                 | "copy"
                 | "feedback"
                 | "openIssue"
@@ -191,6 +192,35 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
             window.app_handle().exit(0);
         }
         return Ok(true.into());
+    }
+    if matches!(
+        body["action"].as_str(),
+        Some("exportAudit" | "cancelAudit" | "auditDays" | "auditCount")
+    ) {
+        return window.state::<AuditSave>().run(&host, body, |name| {
+            #[cfg(feature = "proof")]
+            return proof::audit_path(&window, name);
+            #[cfg(not(feature = "proof"))]
+            {
+                use std::ffi::{CStr, CString, OsStr};
+                use std::os::unix::ffi::OsStrExt;
+                unsafe extern "C" {
+                    fn audit_path(name: *const libc::c_char, path: *mut *mut libc::c_char) -> i32;
+                }
+                let name = CString::new(name).map_err(|_| ())?;
+                let mut path = std::ptr::null_mut();
+                match unsafe { audit_path(name.as_ptr(), &mut path) } {
+                    0 => Ok(None),
+                    1 if !path.is_null() => {
+                        let dest = OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes())
+                            .to_owned();
+                        unsafe { libc::free(path.cast()) };
+                        Ok(Some(dest.into()))
+                    }
+                    _ => Err(()),
+                }
+            }
+        });
     }
     if matches!(body["action"].as_str(), Some("export" | "copy")) {
         let data = body["data"]
@@ -471,6 +501,7 @@ fn main() {
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
                     gatekeeper_app::usage::schedule(root, app.package_info().version.to_string());
+                    app.manage(AuditSave::default());
                     app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

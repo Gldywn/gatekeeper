@@ -2546,6 +2546,156 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
   });
 
+  it("exports the saved profile across revisions, only released decisions on selected days", async () => {
+    const app = await start(root(), undefined, [billing, warehouse]);
+    const audit = (input: object, profile = billing) =>
+      app.send({ command: "audit", ...scopeOf(profile), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,intent,state,decided_at,expires_at,profile_id,destination_revision,
+       released,policy_json,result_json)
+      VALUES (?,1,?,?,'=A2','approved',?,3,?,?,?,?,
+        '{"rows":[["private row"]],"fields":["private field"],"rowCount":1}')`);
+    const at = (day: number) => new Date(2026, 9, day).getTime();
+    const sql = "SELECT email FROM customers -- note\r WHERE active\u200b";
+    const policy = JSON.stringify({
+      approval: { source: "automatic", decision: { key: "private key" } },
+    });
+    insert.run("old", "one", sql, at(24), "a", "old", 1, policy);
+    insert.run("gap", "two", sql, at(25), "a", "1", 1, policy);
+    insert.run(
+      "new",
+      "one",
+      sql,
+      at(26),
+      "a",
+      "1",
+      1,
+      JSON.stringify({ sensitivity: { pii: false, value: true, client: false } }),
+    );
+    insert.run("tie", "three", sql, at(26), "a", "1", 1, policy);
+    insert.run("other", "four", sql, at(26), "b", "1", 1, policy);
+    insert.run("waiting", "five", sql, at(26), "a", "1", 0, policy);
+    insert.run("pending", "six", sql, null, "a", "1", 1, policy);
+    expect(await audit({ kind: "days" })).toEqual([
+      { ts: at(26), queries: 2, sessions: 2 },
+      { ts: at(25), queries: 1, sessions: 1 },
+      { ts: at(24), queries: 1, sessions: 1 },
+    ]);
+    const ranges = [
+      [at(24), at(25)],
+      [at(26), at(27)],
+    ];
+    expect(await audit({ kind: "count", ranges })).toEqual({ queries: 3, sessions: 2 });
+    expect(await audit({ kind: "count", ranges: [[at(25), at(24)]] })).toBeNull();
+    const token = randomUUID();
+    const file = { kind: "file", ranges, token, queries: 3, locale: "en-US", timeZone: "UTC" };
+    expect(await audit({ ...file, format: "md", queries: 4 })).toBeNull();
+    for (const format of ["md", "csv", "json"]) {
+      let part = await audit({ ...file, format });
+      expect(await audit({ kind: "next", token }, warehouse)).toBeNull();
+      let data = "";
+      while (!part.done) {
+        data += part.data;
+        part = await audit({ kind: "next", token });
+      }
+      expect(data).not.toMatch(/private|pending|waiting|other/);
+      if (format === "json") {
+        const rows = JSON.parse(data);
+        expect(rows.map((row: { request_id: string }) => row.request_id)).toEqual([
+          "old",
+          "new",
+          "tie",
+        ]);
+        expect(rows[0]).toMatchObject({ sql, approval: { source: "automatic" }, rows_returned: 1 });
+        expect(rows[0].flags).toEqual(["PII"]);
+        expect(rows[1].flags).toEqual(["sensitive value"]);
+      } else {
+        expect(data).toContain("-- note\r\n WHERE active[U+200B]");
+        expect(data).toContain("sensitive value");
+        if (format === "csv") expect(data).toContain(",'=A2,");
+        else {
+          expect(data).toContain("- Sessions: 2");
+          expect(data).not.toContain("Evaluation: null");
+        }
+      }
+    }
+    await audit({ ...file, format: "json" });
+    expect(await audit({ kind: "stop", token })).toEqual({});
+    expect(await audit({ kind: "next", token })).toBeNull();
+    await audit({ ...file, format: "json" });
+    await app.send({ command: "setProfiles", profiles: [warehouse] });
+    expect(await audit({ kind: "next", token })).toBeNull();
+    expect(await audit({ kind: "days" })).toBeNull();
+    expect(await audit({ ...file, format: "csv" })).toBeNull();
+  });
+
+  it("separates failed and unconfirmed changes and uses the window's local midnight", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,destination_revision,
+       released,result_json)
+      VALUES (?,1,'s','UPDATE t SET x = 1','failed',?,3,'a','1',1,?)`);
+    const midnight = Date.UTC(2026, 9, 25, 4);
+    insert.run("lost", midnight - 1, JSON.stringify({ error: "execution_unknown" }));
+    insert.run("failed", midnight, JSON.stringify({ error: "statement timeout" }));
+    const file = {
+      kind: "file",
+      format: "md",
+      ranges: [[midnight - 1, midnight + 1]],
+      queries: 2,
+      token: randomUUID(),
+      timeZone: "America/New_York",
+      locale: "fr-FR",
+    };
+    let data = "";
+    for (
+      let part = await audit(file);
+      !part.done;
+      part = await audit({ kind: "next", token: file.token })
+    )
+      data += part.data;
+    expect(data).toContain("2 (1 Failed · 1 Unconfirmed)");
+    expect(data).toContain("## 24 oct. 2026");
+    expect(data).toContain("#### 23:59:59 · Unconfirmed");
+    expect(data).toContain("## 25 oct. 2026");
+    expect(data).toContain("#### 00:00:00 · Failed");
+  });
+
+  it("streams a file beyond the result export limit and keeps each control reply bounded", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const queries = 1200;
+    app.ctx.db
+      .prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+      INSERT INTO requests (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,
+        destination_revision,released,policy_json)
+      SELECT 'q'||i,1,'session',?,'approved',2,3,'a','1',1,
+        '{"sensitivity":{"pii":false,"value":false,"client":false}}' FROM seq`)
+      .run(queries, `SELECT '${"𐐀".repeat(14500)}'`);
+    const token = randomUUID();
+    let part = await audit({
+      kind: "file",
+      format: "csv",
+      queries,
+      token,
+      ranges: [[2, 3]],
+      locale: "en-US",
+      timeZone: "UTC",
+    });
+    let bytes = 0,
+      lines = 0;
+    while (!part.done) {
+      expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThan(1024 * 1024);
+      expect(part.data.isWellFormed()).toBe(true);
+      bytes += Buffer.byteLength(part.data);
+      lines += part.data.split("\n").length - 1;
+      part = await audit({ kind: "next", token });
+    }
+    expect(bytes).toBeGreaterThan(64 * 1024 * 1024);
+    expect(lines).toBe(queries + 1);
+  }, 30000);
+
   it("pages a grant inventory larger than the native line limit", async () => {
     const profiles = Array.from({ length: 225 }, (_, i) => ({
       name: String(i),
@@ -2816,6 +2966,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await replace([billing])).toEqual({});
     expect(get(ctx, second.requestId)?.state).toBe("rejected");
     expect(await grants()).toEqual([]);
+    // Only the second request had a grant. Its decision survives the edit for the person.
+    const history = { command: "history", ...scopeOf(billing) };
+    expect((await send(history)).page).toMatchObject([
+      { id: second.requestId, previousDestination: true },
+    ]);
+    expect(await send({ ...history, ...scopeOf(revision) })).toBeNull();
+    expect(await replace([])).toEqual({});
+    expect(await send(history)).toBeNull();
   });
 
   it("remembers closing or enabling Schema access per profile across restart", async () => {
@@ -2872,7 +3030,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(4);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(5);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,

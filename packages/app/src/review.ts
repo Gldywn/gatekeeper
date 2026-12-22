@@ -22,6 +22,7 @@ import {
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
 import { assessment, type TableFacts } from "./assessment";
+import { openExport } from "./audit-export";
 import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import { columnSource, concernText, type Finding, routineFinding, viewFinding } from "./models";
@@ -162,6 +163,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     history: HistItem[] = [];
   let release: (() => void) | undefined;
   const trail = historyList(audit, profile, () => selected);
+  const exportButton = find<HTMLButtonElement>("[data-export-open]");
+  exportButton.onclick = () => openExport(exportButton, profile);
   let generation = 0;
   let protection: string | false = false;
   let failed: string | undefined;
@@ -267,6 +270,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
   };
   function paint() {
+    exportButton.hidden = audit.hidden || trail.empty() || trail.unavailable();
     if (prompt && (rows.length || selected || !audit.hidden)) dismiss();
     const pending = rows.filter((r) => !r.startedAt).length;
     find("#queueCount").textContent = pending ? String(pending) : "";
@@ -311,7 +315,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
-    const item = entry && auditItem(entry, profile);
+    // The current database name may be wrong for a decision from before an edit.
+    const item = entry && auditItem(entry, entry.previousDestination ? null : profile);
     const next = row
       ? JSON.stringify([
           row.reference,

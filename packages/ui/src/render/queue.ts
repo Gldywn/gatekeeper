@@ -5,7 +5,7 @@ import { highlight, isolateRuns } from "../../../sql/src/highlight";
 import { analyzeTableOps } from "../../../sql/src/inspect";
 import type { Line, LoadResult, Segment } from "../../../sql/src/load";
 import { permits, type RiskMode } from "../../../sql/src/mode";
-import { hasHidden, visibleControls } from "../../../sql/src/sanitize";
+import { hasHidden, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
 import type { SchemaContext } from "../../../sql/src/schema";
 import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
 import {
@@ -202,33 +202,6 @@ export function requestTitle(
     ? highlight(shown, null, false)
     : isolateRuns(escapeHtml(shown.map((t) => t.v).join("")));
   return `<bdi dir="ltr">${html}${more ? "..." : ""}</bdi>`;
-}
-
-// Display only: two or more blank lines in a row become one marked line, so padding cannot push
-// what runs out of the visible box. A single blank line and a final line break stay as written,
-// and every line keeps its own break: CRLF, LF, or a lone CR, which sqlBody shows as a break.
-export function markBlankRuns(text: string): string {
-  // Lines at even indexes, each followed by its break.
-  const parts = text.split(/(\r\n?|\n)/);
-  if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
-  let out = "";
-  let blank: string[] = [];
-  const flush = () => {
-    const end = blank[blank.length - 1]?.replace(/^[^\r\n]*/, "");
-    out += blank.length > 1 ? `[${blank.length} blank lines]${end}` : blank.join("");
-    blank = [];
-  };
-  for (let i = 0; i < parts.length; i += 2) {
-    const line = parts[i] + (parts[i + 1] ?? "");
-    if (parts[i].trim()) {
-      flush();
-      out += line;
-    } else {
-      blank.push(line);
-    }
-  }
-  flush();
-  return out;
 }
 
 // Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would

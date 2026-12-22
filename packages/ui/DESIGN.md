@@ -345,8 +345,8 @@ operations use red. Keep the decision bar aligned with the SQL when it sticks to
   except when the load check is who declined it, and its request line carries the card's Heavy
   query badge. No reason or estimate: they never leave the plugin.
 - An Auto mode hold says where it happened and why, in its sentence, then "Waiting for your
-  review." (operator's direction B, 2026-11-13). The same sentence on the card, in the history
-  and in the Markdown export (`autoOutcome` in `render/auto.ts`). No reason chips.
+  review." (operator's direction B, 2026-11-13). The same sentence on the card and in the
+  history (`autoOutcome` in `render/auto.ts`). No reason chips.
   - Refused by its cutoffs: "jev-1.13.0 did not clear this read: it may reveal personal
     data." One fixed phrase per question went over, never a number on the card: "it may
     reveal personal data", "it may reveal a client company", "it may reveal access secrets",
@@ -519,12 +519,13 @@ marks the end on a card. In the capped run confirm both corners stay on the fram
 
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves
-("Export 31 queries"). It reads the trail only as far as the period needs, and states the scope
-as facts only once every day in it has been read; until then the line above the action says
-how far reading got. Choose days lists whole days in the trail's anatomy, month by month; a
-ticked month means the calendar month, days not read yet included. Its radios and checkboxes
-are neutral (a muted fill): picking is not a decision, so no colour stands for it. One sentence
-says what the file holds and that result rows never are.
+("Export 31 queries"). The service counts queries and distinct sessions for the period
+independently of the days loaded in the list. Choose days lists whole days in the trail's
+anatomy, month by month. A tick selects the whole month. A dash means some of its days
+are selected. Period radios and day checkboxes use a muted fill. The format uses the
+app's segmented control. The scope stays beside the actions, or above them at narrow
+widths. The note says what the file holds and excludes result rows.
+Cancel, Close and Escape stop a write and leave the destination untouched.
 
 **SQL formatting** is for display only: SET, RETURNING and each top-level AND or OR of a
 condition start a line; subqueries and parenthesised groups stay on one. It moves only the
