@@ -80,7 +80,9 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
 `agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
-`checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).
+`verifying`, `checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).
+`marks=1` adds a column to adjust and a recommendation, and `wait` sets the milliseconds a
+database login, a key test or a removal takes.
 `preview/frame.html?w=440&h=760` renders it at a fixed size.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show

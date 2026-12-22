@@ -11,7 +11,7 @@ import {
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
-import { heading, refreshIcon } from "./appearance";
+import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
 
 export type Model = Omit<Adapter, "connect" | "defaults"> & {
@@ -186,22 +186,24 @@ function fileSize(total: number, received?: number) {
 }
 // A failed start. The files stay good, and the host allows another one after a while.
 const stalled = (model: Model) => model.state === "available" && !!model.failed;
+// The bar is full while the downloaded files are checked, so the text takes over.
+function fileText(model: Model) {
+  const { received, state, failed } = model;
+  const total = model.downloadBytes!;
+  const checking = model.checking || received === total;
+  const status = checking ? `${spinner}Checking…` : state === "available" && !failed ? "Ready" : "";
+  const size = fileSize(total, checking ? undefined : received);
+  return status ? `${status}<span class="file-weight">${size}</span>` : size;
+}
 function fileControl(model: Model) {
   const progress = model.received;
-  const size = fileSize(model.downloadBytes!, progress);
-  const status = model.checking
-    ? "Checking…"
-    : model.state === "available" && !model.failed
-      ? "Ready"
-      : "";
-  const text = status ? `${status}<span class="file-weight">${size}</span>` : size;
   const button =
     model.state !== "download"
       ? '<button class="link destructive remove">Remove file</button>'
       : progress !== undefined
         ? '<button class="plain stop">Cancel download</button>'
         : `<button class="plain download">${downloadIcon}Download</button>`;
-  return `<div class="resource"><div class="resource-name">${mac}<div><b>Model file</b><small>${text}</small>${model.failed ? '<span role="alert" class="danger">Unavailable</span>' : ""}</div></div><div class="commands">${button}</div></div>
+  return `<div class="resource"><div class="resource-name">${mac}<div><b>Model file</b><small>${fileText(model)}</small>${model.failed ? '<span role="alert" class="danger">Unavailable</span>' : ""}</div></div><div class="commands">${button}</div></div>
   ${progress === undefined ? "" : `<div class="track"><progress aria-label="Download" max="${model.downloadBytes}" value="${progress}"></progress></div>`}`;
 }
 
@@ -355,8 +357,22 @@ export async function models(
     const secret = find<HTMLInputElement>('input[type="password"]');
     if (model.location === "local") {
       const resource = find(".resource");
+      const row = find(".resource small");
+      let said = fileText(model);
+      let acting = false;
+      const say = (text: string) => {
+        // Writing the same text again would restart its mark.
+        if (acting || text === said) return;
+        row.innerHTML = said = text;
+      };
       const refresh = async (action: string) => {
-        if (action !== "models") main.inert = true;
+        if (action !== "models") {
+          main.inert = true;
+          // The process has to leave and the files to go. Nothing else on the page shows it.
+          if (action === "removeModel" || action === "cancelDownload")
+            row.insertAdjacentHTML("beforeend", lateSpinner);
+          acting = true;
+        }
         try {
           const next = (await (action === "models"
             ? getModels()
@@ -370,7 +386,7 @@ export async function models(
           if (!next.available.length) {
             // A transfer can finish while the child is restarting. Keep the
             // detail open until the catalog can report the outcome.
-            find(".resource small").textContent = "Unavailable";
+            say("Unavailable");
             if (model.received !== undefined) {
               find(".track").hidden = true;
               find(".stop").disabled = true;
@@ -393,7 +409,7 @@ export async function models(
             find(".track").hidden = false;
             find(".stop").disabled = false;
             find<HTMLProgressElement>("progress").value = model.received;
-            find(".resource small").textContent = fileSize(model.downloadBytes!, model.received);
+            say(fileText(model));
             poll();
           } else await detail();
         } catch {
@@ -403,6 +419,8 @@ export async function models(
             return;
           }
           chosen = undefined;
+          acting = false;
+          row.querySelector(".late")?.remove();
           resource.after(error);
           error.hidden = false;
         } finally {
@@ -485,10 +503,15 @@ export async function models(
         const token = ++attempt;
         const current = () => test.isConnected && attempt === token;
         status.replaceChildren();
+        // A saved key has no status line until the answer. Beside its name, the mark moves nothing.
+        status.className = secret ? "busy" : "";
+        const line = secret ? status : find(".resource b");
+        line.insertAdjacentHTML("beforeend", lateSpinner);
         const connected = await testConnection({ ...args, key: secret?.value }, current).catch(
           () => false,
         );
         if (!current()) return;
+        line.querySelector(".late")?.remove();
         test.disabled = false;
         status.className = connected ? "passed" : "danger";
         status.innerHTML = connected ? `${checkIcon}Connected` : `${rowIcons[2]}Connection failed`;

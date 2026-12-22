@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { spinner } from "./appearance";
 import {
   type Catalog,
   concernText,
@@ -172,13 +173,17 @@ it("rounds large sizes, shows a check in progress and keeps unqualified download
   const progress = fields(catalog, { ...file, state: "download", received: 5329398712 });
   expect(progress).toContain("5.33 of 9.47 GB");
   expect(progress).toContain('max="9467906416" value="5329398712"');
+  expect(progress).not.toContain(spinner);
+  const received = fields(catalog, { ...file, state: "download", received: 9467906416 });
+  expect(received).toContain(`${spinner}Checking…`);
   const ready = fields(catalog, file);
   expect(ready).toContain("Ready");
+  expect(ready).not.toContain(spinner);
   expect(ready).toContain("disabled>Use Kev-4B");
   expect(ready).not.toContain("Cutoffs");
   const checking = fields(catalog, { ...local, checking: true });
   expect(checking).toContain("disabled>Use Lab Offline");
-  expect(checking).toContain("Checking…");
+  expect(checking).toContain(`${spinner}Checking…`);
 });
 
 it("says why a Mac with too little memory cannot open a local model", () => {

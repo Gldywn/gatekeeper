@@ -9,6 +9,7 @@ import {
   history,
   MIN,
   profiles,
+  proposals,
   result,
   reviews,
   SQL,
@@ -48,6 +49,10 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
 }));
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
+const suggestions = proposals(directory);
+// What the native host answers only after a login, a network call or a process that leaves.
+const slow = new Set(["testModel", "removeModel", "cancelDownload"]);
+const logsIn = new Set(["get", "count", "correct"]);
 // The host allows another start after a while.
 if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
 let drafts = feedbackDrafts();
@@ -246,12 +251,21 @@ function shell(body: Body): unknown {
       if (!body.activate) throw Error("no fixture for an inactive model");
       models.selected = { ...models.selected!, model: String(body.model), revision: "next" };
       return structuredClone(models);
+    case "testModel":
+      return { token: "test" };
+    case "modelStatus":
+      return { connected: true };
+    case "cancelDownload":
+    case "removeModel":
+      Object.assign(kev, { state: "download", received: undefined, failed: false });
+      return structuredClone(models);
     case "permissions": {
       const input = body.input as { kind: string };
       if (input.kind === "get")
         return { revision: null, marks: [], hasMemory: false, tables: TABLES };
       if (input.kind === "count") return TABLES.length;
-      if (input.kind === "pending") return [];
+      if (input.kind === "pending") return suggestions;
+      if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
     case "updateOffer":
@@ -287,6 +301,9 @@ window.__TAURI__ = {
       const body = args as Body;
       try {
         if (command !== "shell") throw Error(`no command ${command}`);
+        const { kind } = (body.input ?? {}) as { kind?: string };
+        if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
+          await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);
       } catch (error) {
         // An unhandled action is a gap in the fixtures, not an app failure: say which one.

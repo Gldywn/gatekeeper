@@ -1,3 +1,4 @@
+import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
@@ -51,6 +52,10 @@ export const scenario = {
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
   kev: params.get("kev") ?? "unavailable",
+  // How long the slow answers take: a database login, a model's key, files to remove.
+  wait: num("wait", 0),
+  // 1 gives the oldest read a column to adjust, and one recommendation to review.
+  marks: num("marks", 0),
 };
 
 export function feedbackDrafts(): FeedbackDraft[] {
@@ -350,6 +355,15 @@ export function reviews(list: Profile[]): Review[] {
             },
           }
         : {}),
+      ...(scenario.marks && i === 0
+        ? {
+            permissions: {
+              hits: [],
+              unresolved: false,
+              columns: [{ schema: "public", table: "customers", column: "email" }],
+            },
+          }
+        : {}),
       decision: null,
     };
   });
@@ -627,6 +641,7 @@ const kevStates: Record<string, Partial<Model>> = {
   memory: { state: "unavailable", memory: 24 },
   download: { state: "download" },
   progress: { state: "download", received: 5_329_398_712 },
+  verifying: { state: "download", received: 9_641_294_288 },
   checking: { checking: true },
   failed: { state: "unavailable", failed: true },
   ready: {},
@@ -705,3 +720,25 @@ export const TABLES = [
   },
   { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
 ];
+
+export function proposals([profile]: Profile[]): Proposal[] {
+  if (!scenario.marks || !profile) return [];
+  const target = { schema: "public", table: "customers" };
+  return [
+    {
+      id: "proposal-1",
+      profileId: profile.profileId,
+      destinationRevision: profile.destinationRevision,
+      revision: null,
+      agent: "analytics",
+      harness: "codex-cli",
+      reason: "`email` and `phone` identify a customer.",
+      changes: ["email", "phone"].map((column) => ({
+        ...target,
+        column,
+        property: "personal_data" as const,
+        value: true,
+      })),
+    },
+  ];
+}

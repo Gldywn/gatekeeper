@@ -2556,3 +2556,42 @@ dialog.confirm-change form[method] button.danger {
 .profile .field:is(:has([name="database"]), :has([name="user"])) input {
   font-family: var(--font-mono);
 }
+/* A wait that ends at once shows nothing, as with the loading cover. */
+.spin.late {
+  display: inline-block;
+  animation: late 0.16s step-end;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin.late {
+    animation:
+      late 0.16s step-end,
+      spin 0.7s linear infinite;
+  }
+}
+@keyframes late {
+  from {
+    visibility: hidden;
+  }
+}
+.model .actions .busy {
+  margin-right: auto;
+}
+/* Before the buttons, which stay where they are. */
+.commit .spin {
+  order: -1;
+}
+.flow .count .spin {
+  vertical-align: -1px;
+}
+.feedback .correct .spin {
+  margin: 0 2px;
+}
+.model .resource .spin {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: -1px;
+}
+/* After a text that stays, so nothing moves. */
+.model .resource .late {
+  margin: 0 0 0 7px;
+}
