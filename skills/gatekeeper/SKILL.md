@@ -36,7 +36,7 @@ Call `submit_query` with `target`, one statement in `sql` and a short `intent`. 
 - `submit_query` returns a `requestId` at once. Keep working if you have something useful to do, then collect.
 - Call `poll_results` for all your queries together. It returns states and a `pending` count, never rows. It lists all open requests and up to 200 decisions from the last ten minutes. A missing entry proves nothing, especially when `truncated` is true.
 - As each query finishes, call `get_query_result` with its `requestId` as `request_id`. Do the same for any known ID missing from the poll. Read the outcome in `terminal` before reporting it, even for an approval or failure.
-- Both tools accept `wait_ms` up to 25000. Omit it for an immediate check. While waiting, use `wait_ms: 25000` and check the returned state each time. If your client cuts a wait short, wait again with a shorter `wait_ms`. A timeout is never a decision.
+- Use `wait_ms: 25000` on either tool, less if your client cuts the wait short. Omit it for an immediate check. When a wait ends, check the state and keep waiting if needed. **Auto-stop long queries** defaults to **Never** per connection. The database can still impose a limit.
 - Wait in your own turn. Never hand the wait to a subagent: the rows would land in its context, and with its own MCP connection it is another session that cannot see your queries.
 - Never ask the user to tell you they approved. The decision reaches you through your next call.
 - If a reply was lost, use `get_query_result` with the original `request_id` while you still have access. If you never received the `requestId`, nothing identifies that query: another one can share its intent. Stop and ask the user to check the Audit Trail and, if the query could change data, the database. Never resubmit it or claim an outcome for it.
@@ -49,13 +49,13 @@ Call `submit_query` with `target`, one statement in `sql` and a short `intent`. 
 - `rejected`: read `terminal.reason` with `get_query_result`.
   - No reason means the user declined. Stop and tell the user. Propose it again only if they ask.
   - `Database unavailable.` means Gatekeeper cannot show you the outcome of this request, for example after your access changed or when the name matched no single saved database. A query that was approved or already running may have run anyway. Stop. If it was a change, ask the user to check the Audit Trail and the database. Never propose it again, guess another target or ask for access again until the user asks.
-  - Any other reason is the user's request for changes. Revise the query as they ask, then propose it again.
+  - Gatekeeper can add SQL hints even when the user wrote nothing. Only propose a revision if the user clearly requested one. If all you see is a warning or you're unsure, stop and ask.
 - `cancelled`: the request was cancelled before dispatch. Tell the user and stop.
 - `expired`: the query never ran. Only after confirming this state in the same session, propose it again once if the task still needs it. If that one expires too, tell the user.
 - `failed`: read `terminal.error` first.
   - `execution_unknown` means the query may have run. Stop and ask the user to check the Audit Trail and the database. Losing access can hide the outcome. It does not prove a rollback.
-  - `Stop requested` means the user stopped the query. Do not propose the same statement again. Propose a cheaper one or ask the user.
-  - Otherwise, a `terminal.sqlstate` means the database refused the statement. If the code shows a mistake you can fix, for example `42P01` for an unknown table, `42703` for an unknown column or `42601` for a syntax error, correct the SQL against the schema and propose it again. If not, tell the user.
+  - On `Stop requested` or `terminal.sqlstate` of `57014`, report the cancellation and stop. Never guess who stopped it or retry it.
+  - For other `terminal.sqlstate` codes, propose a correction only for a mistake you can verify, such as an unknown column (`42703`). Otherwise report the code. You receive no database error text. For details, point the user to the Audit Trail without asking them to share an export.
   - Any other failure, such as a lost connection, says nothing about your SQL. Tell the user and do not propose it again until they ask.
 
 After any uncertainty or a reconnect, never resubmit the statement. On a denial or a lost connection, stop and tell the user. Never switch tools, servers or targets to get around a refusal.
@@ -73,10 +73,10 @@ The `intent` is the line the user reads before approving. Write one plain senten
 ## Get the query right the first time
 
 - If you need table or column names, call `get_schema` and spell them exactly as reported. Skip it for `SELECT 1`. If the response lists tables without columns, call again with up to 100 unqualified names in `tables`, passing `schema` separately. Check `hint` for omitted or missing tables. When `complete` is false or a table is marked `incomplete`, a missing name does not prove absence. Confirm it with one catalog read only if the task requires and permits SQL.
-- If `get_schema` answers `Database unavailable.`, stop. Schema access may be off, the request may have timed out or your access may have changed. If the task forbids SQL, report the problem without proposing a fallback. Only if the task needs SQL, ask the user to confirm the intended `target` and whether you may propose a catalog read. They can also turn Schema access on. With their agreement, propose one read of `information_schema.columns` for schema, table and column names and types, leaving out the engine's own catalog schemas. On any other `get_schema` error, report it and stop.
+- If `get_schema` says `Schema access is off for this connection.`, ask the user to enable **Schema access** in that connection's **Settings**. Wait for confirmation before trying again. On `Database unavailable.`, stop and ask the user to check the saved name and access. Report other errors and stop. Never use SQL to bypass a refusal.
 - Write in the dialect `databaseType` names. Ask for the columns you need, and prefer a count or an aggregate when it answers the question.
 - Write SQL a reviewer can follow top to bottom: standard functions, one named CTE per step, and aliases that say what each column holds.
-- When the user has selected a decision model, its provider can see the identifiers and aliases of every read you propose, even with Auto mode off. It never sees literal values. Keep private values in string literals, never in double quotes or aliases.
+- A selected cloud model can see identifiers and aliases in reads even with Auto mode off. Gatekeeper masks literals. Keep private values in string literals, never in double quotes or aliases. If a name or the length of the masked SQL prevents evaluation, wait for human approval. Never rewrite a query to bypass review.
 
 ## Settings and feedback
 
