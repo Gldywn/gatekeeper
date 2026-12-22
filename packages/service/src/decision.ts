@@ -43,7 +43,8 @@ export type Adapter = {
   credential: "apiKey" | null;
   downloadBytes: number | null;
   state: "available" | "download" | "unavailable";
-  defaults: Scores;
+  // Null until calibrated. Such a model cannot judge a read, whatever cutoffs were saved.
+  defaults: Scores | null;
   connect: (key: string) => DecisionModel & { check?: (signal: AbortSignal) => Promise<boolean> };
 };
 

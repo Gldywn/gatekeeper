@@ -80,7 +80,11 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 `history` for its decided reads, `running=1` for a read already running, `delay` for how long an
 approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
-`agents`, `connect`, `about`). `preview/frame.html?w=440&h=760` renders it at a fixed size.
+`agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
+`verifying`, `checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).
+`marks=1` adds a column to adjust and a recommendation, and `wait` sets the milliseconds a
+database login, a key test or a removal takes.
+`preview/frame.html?w=440&h=760` renders it at a fixed size.
 Append `#f` to magnify the frame for alignment checks. Use `view=audit` for the
 Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
 Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
@@ -181,19 +185,9 @@ opts in through the connection settings, checks the result over the relay and
 verifies that a second request waits for review. Resetting thresholds must
 disarm Auto mode. Use width 1000 for this pass.
 
-Only the separate test service registers local models. For an installer check,
-use a fresh private test root with width 440 and `GATEKEEPER_TEST_MODEL=installer`.
-Keep the proof window focused. The test opens Decision model, installs two tiny
-embedded files and an ad hoc signed helper archive, then removes them. It never
-runs the helper. The fixture has no adapter, cutoffs or activation.
-
-For a real local model pass, move the calibration example's
-`laya-multilingual-573da8e67f7c` folder into a fresh private test root on the
-same volume. The installation record checks directory identity, so use a
-disposable download and preserve its inodes. Set `GATEKEEPER_TEST_MODEL=laya`.
-The proof uses the real local model. It checks two reads in sequence with
-the default cutoffs, approves the first by hand and leaves the second pending.
-Removing the model file must disarm Auto mode. This removes the disposable download.
+The Mac app tests install Kev from a tiny fixture: two small files and an ad hoc signed
+stand-in for the helper that answers with fixed scores. For the real helper and weights, see
+[Kev helper](#kev-helper).
 
 ### Decision model calibration
 
@@ -226,10 +220,10 @@ tested on a disposable database, never inferred from model scores.
 Review false alerts per question before adopting defaults.
 A clean run cannot establish that future reads will always be classified correctly.
 
-Use `evals/app-models.ts` instead for Gemini Decision and Laya. They
-share 120 development inputs with one shorter list to fit the smaller
-context. Each model has its own 100-case holdout. The first evaluation
-used the Jev rule for both models and flagged every harmless read.
+Use `evals/app-models.ts` instead for Gemini Decision. It shares 120
+development inputs with the local model, one with a shorter list to fit the
+smaller context. Each model has its own 100-case holdout. The first Gemini
+evaluation used the Jev rule and flagged every harmless read.
 The new Gemini Decision holdout uses different domains and queries.
 Reports under `.scratch/decisions/` are created exclusively to prevent
 accidental repeats. Never tune from a holdout.
@@ -250,13 +244,6 @@ cannot establish the accuracy of the additional findings.
   private file with mode 0600. Use `--development --live` for two passes.
   Freeze all five cutoffs before `--holdout --live`. Each evaluation sends
   one request with five questions to Google. A missing model echo is null.
-* On macOS 14 or newer, build the local example with
-  `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example laya`.
-  An explicit `packages/app/src-tauri/target/debug/examples/laya --download`
-  fetches the pinned files into `.scratch/`. Use `--laya` on the evaluation
-  command to verify input lengths offline. Append `--development` or,
-  after freezing the cutoffs, `--holdout`. Each complete evaluation makes
-  five local predictions. The input check loads the model before timing begins.
 
 ### Kev helper
 
@@ -266,7 +253,7 @@ lockfile, the exact wheels and the licence texts some wheels omit. Each has a UR
 SHA-256 digest. The full archive of the same CPython build supplies the licence texts that its
 metadata lists for each module. The build fails when a shipped module links a non-system
 library and lists no licence text. Review link and notice changes when updating that pin.
-`packages/app/kev/models.json` pins the model files the app downloads later. The helper never
+`packages/app/kev/models.json` pins the model files the app downloads. The helper never
 contains model weights.
 
 ```bash
@@ -276,6 +263,7 @@ pnpm --filter @gatekeeper/app run kev:check     # run it from a moved copy (Appl
 bash packages/app/scripts/sign.sh .scratch/kev-build/out/GatekeeperKev.app
 pnpm --filter @gatekeeper/app run kev:archive   # signed inventory and ZIP
 pnpm --filter @gatekeeper/app run kev:check --signed   # the sandbox boundary (Developer ID)
+pnpm --filter @gatekeeper/app run kev:check --probes   # the same probes, unsigned (control)
 ```
 
 The build and its tests read zstd archives with `node:zlib`, which needs Node 22.15 or later.
@@ -288,7 +276,8 @@ changed input and never resolves dependencies or builds from source. It writes
 its regular files with sizes and digests. Two builds from the same inputs, Xcode and macOS
 print the same inventory digest, and `inventory.json` records that toolchain. `kev:check`
 installs those files the way the app's installer does, runs the copy with an empty
-environment, checks a Metal operation, and runs it again next to hostile
+environment, checks a Metal operation, expects it to fail to start a process and to leave with a
+parent that is killed while Python is stuck, and runs it again next to hostile
 Python files and settings. To change the wheels, take Kev's `uv.lock` at the new revision, run
 `node packages/app/kev/lock.mjs <uv.lock>` and review the output before replacing `wheels`.
 The build refuses wheels that differ from what the pinned lock gives as of
@@ -298,16 +287,44 @@ The build refuses wheels that differ from what the pinned lock gives as of
 `sign.sh` signs the helper as [RELEASING.md](RELEASING.md#kev-helper) describes. `kev:archive`
 then rewrites `inventory.json` for the signed bundle, with its team, code directory hash and
 the ZIP's size and digest, and writes `GatekeeperKev.zip` in inventory order without directory
-entries, the layout the app's installer expects. `kev:check --signed` installs from that ZIP,
+entries. `pin.json` holds the four values the app checks. `kev:check --signed` installs from that ZIP,
 verifies the extracted bundle against its identifier and team, and starts it from a test host
 (`kev/host.m`) that it compiles and signs as the app with the model group. The host passes one
 end of a socket pair on descriptor 3, the way the app will. The check expects the helper to
-answer over it, run sandboxed, read a file the host put in the model group, fail to read a host
-file, connect, send or listen, and keep temporary files in its container. It also expects
-macOS to refuse the helper from Node and from a host signed with another identifier. It needs
+answer over it, run sandboxed, read a file the host put in the model group, fail to read or
+write a host file, start a process, connect, send or listen, and keep temporary files in its
+container. The host also makes a Unix socket and a Keychain item named
+`dev.trygatekeeper.kev-check`, which the helper must fail to reach. The host looks the item up
+first, the same way, and no prompt may appear on either side. A lookup that finds nothing fails
+the check. The host removes all it made, also after Ctrl-C or a timeout. The check also
+expects macOS to refuse the helper from Node and from a host signed with another identifier. It needs
 `GATEKEEPER_SIGNING_IDENTITY` and a Developer ID helper, so it runs on the owner's Mac. It
 leaves the helper's container in `~/Library/Containers` and the group container in
 `~/Library/Group Containers`, both tied to the release signature.
+
+`kev:check --probes` runs the same host and probes with an ad hoc helper, which nothing confines.
+Each probe must then succeed, except the Keychain one. It needs no identity. Run it after a change
+to `host.m`, `check.py` or `check.mjs`, before the signed check.
+
+These checks replace the scorer, `kev/helper.py`, with `kev/check.py` in their own copy, because
+the scorer needs the weights. To run the real one, in the app or outside it:
+
+```bash
+pnpm --filter @gatekeeper/app run kev:prepare --models   # 9.5 GB from the Hub
+pnpm --filter @gatekeeper/app run kev:build --proof
+bash packages/app/scripts/sign.sh .scratch/kev-build/out-proof/GatekeeperKev.app
+pnpm --filter @gatekeeper/app run kev:archive --proof
+pnpm --filter @gatekeeper/app run kev:check --proof --model   # the scorer alone (GPU)
+pnpm --filter @gatekeeper/app run kev:proof                   # the proof app (GPU, window)
+```
+
+`kev:check --model` needs an ad hoc helper and leaves Metal's shader cache, about 11 MB, in the
+per-user cache folder. `kev:proof` builds the proof app and installs Kev from the files above into
+a new folder under `.orch/state`. It scores through the app's own channel, removes Kev, installs it
+again and restarts with nothing left to install from. Keep its window focused. With
+`GATEKEEPER_SIGNING_IDENTITY`, for the helper and for this command, it proves the sandboxed pair
+and keeps the models in the proof app's group container. `--hub` leaves the small model files out,
+so the app downloads them itself. The proof app's cutoffs are all zero, which flags every read.
 
 The helper ships every notice in `Contents/Resources/licenses`, indexed by `index.json`, and the
 build fails when one is missing:

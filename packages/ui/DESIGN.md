@@ -562,14 +562,24 @@ the exports get no direction mark. Without a cut the display can trust, each run
 beyond ASCII is its own isolate instead: nothing moves across an ASCII character, though a value
 of several right-to-left words then reads word by word.
 
+## Query settings
+
+Place Auto-stop long queries under Execution mode for each connection. Count
+down beside Running. Show database errors in Message in the request detail.
+In Settings > General, place Alert sound below Gatekeeper service and above Usage
+statistics. Center the version in muted text below the last card.
+When macOS blocks notifications or sound, show a warning in the
+card. Show the switch off and disabled until permission returns. Preserve
+the person's choice.
+
 ## Empty states
 
 The app asks about usage statistics once, after the person closes a successful read
 they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
 space below the recent rows on a narrow window. Never focus either choice. A new request
 dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
-Keep the switch off until the person opts in. In Settings, place the card below Version
-in Service, even while stopped. Both places open What we send. Explain the daily ping
+Keep the switch off until the person opts in. In Settings > General, place the card below
+Alert sound, even while stopped. Both places open What we send. Explain the daily ping
 and link to its command there alone. Give each optional event one help button.
 
 A Beekeeper installation that was already paired can show one app invitation
@@ -628,6 +638,10 @@ and never waits on an animation.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
   leaving. Under reduced motion it is a still badge from the start.
+- A wait of more than about half a second shows `.spin`, the running query’s mark, beside the
+  text or control it concerns, or a progress bar. It adds no sentence and moves nothing, stands
+  still under reduced motion and is hidden from screen readers. A wait that can also end at
+  once adds `.late`, which holds the mark back 160ms.
 - A layout tier change never retriggers an entrance.
 
 ## Anti-slop

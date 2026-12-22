@@ -4,7 +4,7 @@ import { type Adapter, type DecisionModel, type Input, InputOverflow } from "./d
 
 const endpoint = "https://api.typesafe.ai/v1";
 export const jevId = "jev-1.13.0";
-export const jevAdapter: Adapter = {
+export const jevAdapter = {
   id: jevId,
   name: "TypeSafe Jev",
   provider: "TypeSafe",
@@ -23,7 +23,7 @@ export const jevAdapter: Adapter = {
     insufficient_context: 0.36,
   },
   connect: jev,
-};
+} satisfies Adapter;
 
 function body({ sql, ids }: Input) {
   return JSON.stringify({ model: jevId, state: { sql }, questions: checks(ids) });

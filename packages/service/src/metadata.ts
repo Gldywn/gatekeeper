@@ -178,7 +178,8 @@ export function finishMetadata(
       })
     | undefined;
   forget(ctx, id);
-  if (!row || (row.filter && !row.schema_access) || !row.answer) return null;
+  if (row?.filter && !row.schema_access) return { end: "schemaOff" };
+  if (!row?.answer) return null;
   const result = JSON.parse(row.answer);
   if (result?.end) return result;
   if (!result || result.capturedAt > ctx.now() || ctx.now() - result.capturedAt > MAX_WAIT_MS)

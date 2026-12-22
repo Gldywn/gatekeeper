@@ -21,19 +21,21 @@ function cellText(value: unknown): string {
   return String(value);
 }
 
-// The formula guard rides only string-sourced cells, so a negative number stays -5 (not
-// '-5) and a JSON-inlined object is never mistaken for a formula.
-function csvCell(value: unknown): string {
+function csvCell(value: unknown, numeric = false): string {
   const text = cellText(value);
+  // An untrusted server can label arbitrary text numeric. Never round through Number.
+  if (numeric && /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)) return text;
   return csvQuote(typeof value === "string" ? csvFormulaGuard(text) : text);
 }
 
 // Held rows as an RFC-4180 CSV, BOM-led and CRLF-terminated to match the audit export so
 // Excel decodes it as UTF-8. Column order follows resultColumns() (shared with the grid).
-export function resultCsv(result: HistResult, labels?: string[]): string {
+export function resultCsv(result: HistResult, labels?: string[], numeric?: boolean[]): string {
   const cols = resultColumns(result);
   const header = (labels ?? cols).map((name) => csvQuote(csvFormulaGuard(name))).join(",");
-  const rows = result.rows.map((row) => cols.map((name) => csvCell(row[name])).join(","));
+  const rows = result.rows.map((row) =>
+    cols.map((name, i) => csvCell(row[name], numeric?.[i])).join(","),
+  );
   const body = [header, ...rows].join("\r\n");
   return `\ufeff${body}\r\n`;
 }

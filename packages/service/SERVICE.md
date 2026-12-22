@@ -144,8 +144,10 @@ retry as described below. On loss of the stream, start a new child with fresh
 sessions.
 
 Every successful `attach` releases all review leases, even on the same stream.
-Drop open reviews and call `claim` again. Executing attempts stay reserved
-until settlement or expiry.
+Drop open reviews and call `claim` again. Only the same live control stream can
+resume settlement of a dispatched attempt after sleep. The first sweep on wake
+allows one lease interval to reattach. The original grant must still apply.
+The same attempt and SQL can settle once. A second dispatch is always refused.
 
 Each profile supplies `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
@@ -177,7 +179,7 @@ again. No command, output or driver credential crosses the service channel.
 | --- | --- | --- |
 | `attach` | `profiles`, `operations` | `owner`, `ownerLease`, `operations`, `deadline` (epoch ms) |
 | `heartbeat` | None | `deadline` |
-| `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert` |
+| `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert`, `active` or `null` |
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
@@ -196,7 +198,7 @@ again. No command, output or driver credential crosses the service channel.
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
 | `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
-| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
+| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or database message, or `null` |
 
 These three commands require the current destination and include released
 decisions from earlier revisions of the saved profile. History marks those
@@ -246,6 +248,11 @@ Use `mute` on rejection to suppress a recommendation. History actions
 The model credential travels only over the inherited stream and to the
 selected provider. The service keeps it in memory. A claim can plan a check
 once. Send `evaluate` with the original binding. Table annotations are independent.
+A passing check can approve a read for 30 seconds from the claim. For the local
+model those 30 seconds start at `evaluate`, because the host first waits for the
+model to load on the same lease. An `evaluate` more than 60 seconds after the claim
+only informs the person. `active` in the `attention` reply is when an agent that
+Auto mode covers last connected or called a tool. The host starts loading on it.
 Before requesting automatic dispatch, the native driver must check
 `routineCheck` and resolve the claim's `permissionPlan` against the
 reservation's `marks` on the execution connection. If either check fails,

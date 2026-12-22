@@ -49,7 +49,7 @@ const item: Proposal = {
   ],
 };
 it("renders one escaped batch with reductions first and independent overrides", () => {
-  expect(tabs("permissions")).toMatch(/Service.*Permissions.*Agents.*Decision model/);
+  expect(tabs("permissions")).toMatch(/General.*Permissions.*Agents.*Decision model/);
   const html = batch(item);
   expect(html).toContain("Accept all 3 changes");
   expect(html).toContain("<blockquote><p>&lt;img&gt; &amp; text</p></blockquote>");

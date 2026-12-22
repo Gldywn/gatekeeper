@@ -36,16 +36,16 @@ const OPERATIONS: [&str; 28] = [
     "revoke",
 ];
 
-struct Child {
-    pid: i32,
+pub(crate) struct Child {
+    pub(crate) pid: i32,
     status: Option<ExitStatus>,
 }
 
 impl Child {
-    fn spawn(
+    pub(crate) fn spawn(
         root: &Path,
         args: &[&OsStr],
-        input: &UnixStream,
+        input: Option<&UnixStream>,
         control: &UnixStream,
     ) -> Result<Self, ()> {
         unsafe extern "C" {
@@ -57,7 +57,8 @@ impl Child {
                 control: i32,
             ) -> i32;
         }
-        if args.is_empty() || input.as_raw_fd() <= 2 || control.as_raw_fd() <= 2 {
+        if args.is_empty() || input.is_some_and(|i| i.as_raw_fd() <= 2) || control.as_raw_fd() <= 2
+        {
             return Err(());
         }
         let dir = CString::new(root.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
@@ -75,7 +76,7 @@ impl Child {
                 dir.as_ptr(),
                 argv.as_ptr(),
                 [home.as_ptr(), std::ptr::null()].as_ptr(),
-                input.as_raw_fd(),
+                input.map_or(-1, AsRawFd::as_raw_fd),
                 control.as_raw_fd(),
             )
         };
@@ -109,6 +110,18 @@ impl Child {
         }
         self.wait(0)?.ok_or(())
     }
+
+    // The caller has closed the channel. A process that does not leave is killed.
+    pub(crate) fn finish(&mut self) -> Option<i32> {
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if let Some(status) = self.wait(libc::WNOHANG).ok()? {
+                return status.code();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.kill().ok()?.code()
+    }
 }
 
 #[test]
@@ -122,7 +135,7 @@ fn service_inherits_only_its_two_channels() {
     let _inheritable = unsafe { OwnedFd::from_raw_fd(fd) };
     let check = |flag: &str, path: &str| {
         let args = ["/bin/test", flag, path].map(OsStr::new);
-        Child::spawn(Path::new("/"), &args, &local, &side)
+        Child::spawn(Path::new("/"), &args, Some(&local), &side)
             .unwrap()
             .wait(0)
             .unwrap()
@@ -138,6 +151,8 @@ pub(super) struct Process {
     child: Child,
     control: BufReader<UnixStream>,
     owner: Owner,
+    #[cfg(test)]
+    pub(super) calls: Vec<String>,
     lease: Option<Uuid>,
     pub key: [u8; 32],
     heartbeat: Instant,
@@ -158,14 +173,7 @@ impl Process {
 
     fn stop(&mut self) -> Option<i32> {
         let _ = self.control.get_ref().shutdown(std::net::Shutdown::Both);
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until {
-            if let Some(status) = self.child.wait(libc::WNOHANG).ok()? {
-                return status.code();
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        self.child.kill().ok()?.code()
+        self.child.finish()
     }
 }
 
@@ -181,10 +189,10 @@ impl Process {
         owner: Owner,
         profiles: &Profiles,
         busy: &mut bool,
-        laya: Arc<crate::laya::Installation>,
+        kev: Arc<Installation>,
     ) -> Result<Self, ()> {
         let (control, side) = UnixStream::pair().map_err(|_| ())?;
-        // A separate inherited socket lets Core ML run without blocking lease renewal.
+        // A separate inherited socket lets the model answer without blocking lease renewal.
         let (native, local) = UnixStream::pair().map_err(|_| ())?;
         control
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -192,17 +200,18 @@ impl Process {
         control
             .set_write_timeout(Some(Duration::from_secs(5)))
             .map_err(|_| ())?;
-        let child = Child::spawn(root, &[entry.as_os_str()], &local, &side)?;
+        let child = Child::spawn(root, &[entry.as_os_str()], Some(&local), &side)?;
         drop(local);
         drop(side);
-        let directory = root.to_owned();
         std::thread::spawn(move || {
-            let _ = laya.serve(&directory, BufReader::new(&native), &native);
+            let _ = kev.serve(BufReader::new(&native), &native);
         });
         let mut service = Self {
             child,
             control: BufReader::new(control),
             owner,
+            #[cfg(test)]
+            calls: Vec::new(),
             lease: None,
             key: [0; 32],
             heartbeat: Instant::now(),
@@ -293,6 +302,13 @@ impl Process {
     }
 
     pub fn call(&mut self, input: Value) -> Result<Value, ()> {
+        #[cfg(test)]
+        if let Some(name) = input["action"]["kind"]
+            .as_str()
+            .or(input["command"].as_str())
+        {
+            self.calls.push(name.into());
+        }
         let mut packet = json!({"owner":self.owner,"input":input});
         if let Some(lease) = self.lease {
             packet["ownerLease"] = json!(lease);

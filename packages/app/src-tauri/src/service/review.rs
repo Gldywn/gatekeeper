@@ -7,6 +7,8 @@ use std::sync::{
     mpsc::{self, Receiver},
 };
 
+// The service refuses to approve a read whose review starts later than this.
+pub(super) const LOAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BASE64: usize = 12 * 1024 * 1024;
 
@@ -65,7 +67,7 @@ fn archive_binds_each_request_and_rejects_tampering() {
 #[derive(Default)]
 pub(super) struct Reviews {
     pub host: Weak<Mutex<Host>>,
-    executor: Executor,
+    pub(super) executor: Executor,
     cards: BTreeMap<Uuid, Card>,
     confirmation: Option<(Uuid, Uuid)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
@@ -91,6 +93,8 @@ struct Card {
     owner: Uuid,
     model: Option<Uuid>,
     activation: Option<Uuid>,
+    // Since when the read has waited for a model that is loading.
+    waiting: Option<Instant>,
     deadline: u64,
     bound: Value,
     view: Value,
@@ -276,6 +280,8 @@ impl Card {
         binding.remove("verdict");
         let view = self.view.as_object_mut().ok_or(())?;
         view.remove("startedAt");
+        view.remove("limitMs");
+        view.remove("stopAtMs");
         view.remove("automatic");
         view.remove("stop");
         self.result = None;
@@ -324,6 +330,7 @@ impl Reviews {
                 owner: Uuid::new_v4(),
                 model: None,
                 activation: None,
+                waiting: None,
                 deadline: u64::MAX,
                 bound: Value::Null,
                 view: Value::Null,
@@ -342,6 +349,13 @@ impl Reviews {
         cards
             .map(|(r, c)| (*r, c.bound.clone(), c.result.is_some()))
             .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn mock_result(&mut self, reference: Uuid) -> mpsc::Sender<Value> {
+        let (tx, rx) = mpsc::channel();
+        self.cards.get_mut(&reference).unwrap().result = Some(rx);
+        tx
     }
 
     // The next update renews leases and claims at once.
@@ -479,6 +493,143 @@ impl Reviews {
             card.clear_model();
         }
     }
+}
+
+fn stop_request(view: &Value, elapsed: u64) -> Option<String> {
+    let limit = view["limitMs"].as_u64().unwrap_or_default();
+    let clicked = view["stopAtMs"].as_u64();
+    if limit > 0 && clicked.unwrap_or(elapsed) >= limit && view["stop"] != "committing" {
+        return Some(format!(
+            "auto-stop at the {} min limit set on this connection",
+            limit / 60_000
+        ));
+    }
+    let seconds = (clicked? + 500) / 1000;
+    let duration = if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    };
+    Some(format!("the operator after {duration}"))
+}
+
+#[test]
+fn first_stop_owns_the_note_even_when_the_server_answers_later() {
+    let mut view = json!({"limitMs":60_000});
+    assert_eq!(stop_request(&view, 59_999), None);
+    assert_eq!(
+        stop_request(&view, 60_000).unwrap(),
+        "auto-stop at the 1 min limit set on this connection"
+    );
+    view["stopAtMs"] = json!(5500);
+    assert_eq!(
+        stop_request(&view, 61_000).unwrap(),
+        "the operator after 6s"
+    );
+    assert_eq!(stop_request(&json!({"limitMs":0}), 3_600_000), None);
+}
+
+fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<Value>), ()> {
+    let dispatched = value["dispatched"] == true;
+    let message = value["databaseMessage"].take();
+    let outcome = capped(value)?;
+    if !dispatched {
+        return Ok((outcome, None));
+    }
+    let private = match (outcome["error"].as_str(), outcome["sqlstate"].as_str()) {
+        (None | Some("execution_unknown"), _) => None,
+        (Some(error), code) if code.is_some() || stop.is_some() => {
+            let note = match code {
+                Some(code) => format!("{code}  {}", message.as_str().unwrap_or(error)),
+                None => error.to_owned(),
+            };
+            let note = match stop {
+                Some(who) => format!("Stop requested by {who}. The query then ended with: {note}"),
+                None => note,
+            };
+            Some(json!({"note":note}))
+        }
+        _ => None,
+    };
+    Ok((outcome, private))
+}
+
+// A rejected archive must not turn a known outcome into a lost attempt.
+fn submit_outcome(
+    mut action: Value,
+    mut send: impl FnMut(Value) -> Result<Value, ()>,
+) -> Result<(), ()> {
+    if action.get("archive").is_some() {
+        if send(action.clone())? == json!({}) {
+            return Ok(());
+        }
+        action.as_object_mut().ok_or(())?.remove("archive");
+    }
+    // A settled attempt can refuse a late outcome. Only a failed call needs a host reset.
+    if send(action)? != json!({}) {
+        eprintln!("The service refused a query outcome.");
+    }
+    Ok(())
+}
+
+#[test]
+fn retries_only_a_refused_archive_and_checks_the_final_reply() {
+    let mut sent = vec![];
+    let action = json!({"requestId":"id","archive":"sealed","outcome":{"status":"failed"}});
+    submit_outcome(action.clone(), |value| {
+        sent.push(value);
+        Ok(if sent.len() == 1 {
+            Value::Null
+        } else {
+            json!({})
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        sent,
+        [
+            action.clone(),
+            json!({"requestId":"id","outcome":{"status":"failed"}})
+        ]
+    );
+    assert!(submit_outcome(action.clone(), |_| Ok(Value::Null)).is_ok());
+    assert!(submit_outcome(action.clone(), |_| Err(())).is_err());
+    assert!(
+        submit_outcome(action, |value| {
+            if value.get("archive").is_some() {
+                Ok(Value::Null)
+            } else {
+                Err(())
+            }
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn stop_before_dispatch_needs_no_archive() {
+    let failed = crate::executor::failure("cancelled", false, None);
+    let (outcome, private) = resolution(failed, Some("the operator after 1s".into())).unwrap();
+    assert_eq!(outcome, json!({"status":"failed","error":"Stop requested"}));
+    assert_eq!(private, None);
+}
+
+#[test]
+fn server_text_is_only_in_the_private_receipt() {
+    let (outcome, private) = resolution(
+        json!({"ok":false,"dispatched":true,"kind":"database",
+        "code":"23505","databaseMessage":"duplicate key\nKey (id)=(42) already exists."}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        outcome,
+        json!({"status":"failed","error":"The query failed at execution.","sqlstate":"23505"})
+    );
+    assert_eq!(
+        private.unwrap()["note"],
+        "23505  duplicate key\nKey (id)=(42) already exists."
+    );
 }
 
 fn capped(result: Value) -> Result<Value, ()> {
@@ -639,7 +790,7 @@ impl Host {
             }
             expected["token"] = json!(token);
         }
-        if matches!(decision, "approve" | "run")
+        if matches!(decision, "approve" | "run" | "reject")
             && let Some(flags) = body.get("flags")
         {
             let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
@@ -671,6 +822,10 @@ impl Host {
                         .executor
                         .cancel(card.bound["attemptId"].as_str().ok_or(())?),
                 );
+                if card.view["stopAtMs"].is_null() {
+                    card.view["stopAtMs"] =
+                        json!(now().saturating_sub(card.view["startedAt"].as_u64().ok_or(())?));
+                }
                 card.view["stop"] = json!("pending");
             }
             return Ok(Value::Null);
@@ -688,6 +843,9 @@ impl Host {
             self.check(&card)?;
             let mut action = card.bound.clone();
             card.observe(&mut action, false);
+            if body["flags"]["heavy"] == true {
+                action["heavy"] = json!(true);
+            }
             if let Some(reason) = body.get("reason") {
                 action["reason"] = reason.clone();
             }
@@ -720,6 +878,7 @@ impl Host {
         if !crate::executor::isolated_database(&conn) {
             return Err(());
         }
+        let limit = self.profiles.auto_stop_ms(card.profile).ok_or(())?;
         let mut approval = card.bound.clone();
         let access = match card.view["verdict"].as_str() {
             Some("read") => "read",
@@ -753,6 +912,10 @@ impl Host {
                 approval["flags"] = flags.clone();
             }
         }
+        // Reservation spends the request. The host holds the executor until start.
+        if !self.reviews.executor.has_capacity() {
+            return Ok(json!("waiting"));
+        }
         let reply = self.review_call(approval, if automatic { "auto" } else { "approve" })?;
         let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
         let mut card = self.reviews.cards.remove(&reference).ok_or(())?;
@@ -773,7 +936,7 @@ impl Host {
             .check(&card)
             .unwrap_or_default()
             .min(reply["deadline"].as_u64().ok_or(())?);
-        let mut job = json!({"attemptId":attempt,"access":access,"sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let mut job = json!({"attemptId":attempt,"access":access,"sql":card.bound["sql"],"timeoutMs":limit,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
         if automatic {
             // A missing plan must never turn an automatic job into a manual one.
             job["routineCheck"] = reply
@@ -794,6 +957,10 @@ impl Host {
             loop {
                 if let Ok(mut state) = host.try_lock() {
                     state.dispatch(reference, &bound).map_err(|_| refused)?;
+                    if let Some(card) = state.reviews.cards.get_mut(&reference) {
+                        card.view["startedAt"] = json!(now());
+                        card.view["limitMs"] = json!(limit);
+                    }
                     let result = send();
                     #[cfg(feature = "proof")]
                     if let Some(card) = state.reviews.cards.get_mut(&reference) {
@@ -849,6 +1016,34 @@ impl Host {
         }
     }
 
+    // The lease runs on while a local model loads, and the person can decide meanwhile. The
+    // review starts once the model can answer, so a cold start costs it no time.
+    fn evaluate_waiting(&mut self) {
+        let waiting: Vec<_> = self
+            .reviews
+            .cards
+            .iter()
+            .filter(|(_, c)| c.model.is_some() && c.result.is_none())
+            .filter_map(|(&reference, c)| Some((reference, c.waiting?)))
+            .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let settled = self.kev.settled();
+        for (reference, since) in waiting {
+            if !settled && since.elapsed() < LOAD_WAIT {
+                continue;
+            }
+            if let Some(card) = self.reviews.cards.get_mut(&reference) {
+                card.waiting = None;
+                if !settled {
+                    card.activation = None;
+                }
+            }
+            self.evaluate_card(reference);
+        }
+    }
+
     pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
         self.reviews.collect_checks();
         let mut finished = vec![];
@@ -882,21 +1077,25 @@ impl Host {
                     continue;
                 }
             }
-            let outcome = capped(value)?;
+            let elapsed = now().saturating_sub(card.view["startedAt"].as_u64().ok_or(())?);
+            // A delayed receipt alone is no evidence that the limit fired.
+            let timed = matches!(value["kind"].as_str(), Some("timeout" | "cancelled"));
+            let stop = stop_request(&card.view, if timed { elapsed } else { 0 });
+            let (outcome, private) = resolution(value, stop)?;
             let mut action = card.bound;
-            if outcome["status"] == "approved"
+            if (outcome["status"] == "approved" || private.is_some())
                 && let Some(key) = self.profiles.archive_key(true)
                 && let Some(payload) = archive(
                     true,
                     &key,
                     action["requestId"].as_str().ok_or(())?,
-                    &serde_json::to_vec(&outcome).map_err(|_| ())?,
+                    &serde_json::to_vec(private.as_ref().unwrap_or(&outcome)).map_err(|_| ())?,
                 )
             {
                 action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);
             }
             action["outcome"] = outcome;
-            self.review_call(action, "resolve")?;
+            submit_outcome(action, |action| self.review_call(action, "resolve"))?;
         }
         let at = Instant::now();
         if self.reviews.next.is_some_and(|next| next > at) {
@@ -936,7 +1135,11 @@ impl Host {
                     card.view["decision"] = json!({"model":update["model"],"name":update["name"],
                         "concerns":update["concerns"],"reason":update["reason"]});
                 }
-                card.deadline > now()
+                let live = card.deadline > now();
+                if !live && let Some(id) = card.bound["attemptId"].as_str() {
+                    self.reviews.executor.interrupt(id);
+                }
+                live
             });
         }
         let ready: Vec<_> = self.access.ready().collect();
@@ -1020,6 +1223,7 @@ impl Host {
                 }
             });
             let model = model.filter(|_| reply["planned"] == true && reply["verdict"] == "read");
+            let local = self.profiles.registry().uses(KEV.id);
             self.reviews.cards.insert(
                 reference,
                 Card {
@@ -1034,6 +1238,7 @@ impl Host {
                     route: self.access.route_id(profile, revision),
                     owner,
                     model,
+                    waiting: model.filter(|_| local).map(|_| Instant::now()),
                     activation: model.and_then(|_| {
                         serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
                     }),
@@ -1045,8 +1250,12 @@ impl Host {
                     stop: None,
                 },
             );
-            self.evaluate_card(reference);
+            // Only a local model has to load first.
+            if !local {
+                self.evaluate_card(reference);
+            }
         }
+        self.evaluate_waiting();
         // Keep waiting work on its card. Removal or approval cancels a queued
         // inspection without dropping the next card's column information.
         let checks = &mut self.reviews.checks;
@@ -1259,8 +1468,11 @@ fn disarming_keeps_manual_checks_on_the_same_profile() {
     let (root, conn) = crate::opening::tests::fixture();
     let mut profiles = Profiles::open(&root, Uuid::new_v4()).unwrap();
     let saved = profiles
-        .prepare(&json!({"action":"save","fields":conn.fields,
-        "password":conn.password,"readOnly":true,"confirmed":false}))
+        .prepare(
+            &json!({"action":"save","fields":conn.fields,
+        "password":conn.password,"readOnly":true,"confirmed":false}),
+            |_| false,
+        )
         .unwrap()
         .finish(|_| panic!());
     let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  type Adapter,
   concerns,
   concernsFor,
   type Evaluation,
@@ -11,7 +12,7 @@ import {
 } from "./decision.js";
 import { geminiAdapter } from "./gemini.js";
 import { jevAdapter } from "./jev.js";
-import { layaAdapter, releaseLocalModel } from "./laya.js";
+import { kevAdapter } from "./kev.js";
 import { postgresInput } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
@@ -44,15 +45,17 @@ export const modelCommand = z
   })
   .strict();
 
-const adapters = [jevAdapter, geminiAdapter];
-// Only the separate native test bundle can exercise an unqualified model.
-declare const __MODEL_PROOF__: boolean;
-if (typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__) adapters.push(layaAdapter);
+const adapters: Adapter[] = [jevAdapter, geminiAdapter, kevAdapter];
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
-  return adapter;
+  if (!adapter.defaults) return;
+  return { ...adapter, defaults: adapter.defaults };
 }
+
+const REVIEW_MS = 30_000;
+// The host gives up on a load after the same time.
+const LOAD_MS = 60_000;
 
 type Check = {
   profileId: string;
@@ -76,7 +79,6 @@ export class ModelReviews {
 
   clear(profileId?: string) {
     if (!profileId) {
-      releaseLocalModel();
       this.probe?.controller.abort();
       this.probe = undefined;
     }
@@ -98,24 +100,6 @@ export class ModelReviews {
     switch (input.kind) {
       case "list": {
         const available = adapters.map(({ connect: _, ...description }) => description);
-        // Installation only. With no adapter or cutoffs this ID cannot evaluate a read.
-        if (typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__) {
-          return {
-            policy,
-            available: [
-              ...available,
-              {
-                id: "kev-4b-fixture-r1",
-                name: "Kev-4B",
-                location: "local",
-                credential: null,
-                disclosure: "none",
-                state: "available",
-                defaults: null,
-              },
-            ],
-          };
-        }
         return { policy, available };
       }
       case "clear":
@@ -163,6 +147,9 @@ export class ModelReviews {
     const adapter = configured(settings);
     if (!adapter) return;
     const model = adapter.connect(settings.key);
+    // A read can wait on its lease while the local model loads. Its review starts afterwards.
+    const local = adapter.location === "local";
+    const begins = local ? LOAD_MS : REVIEW_MS;
     const check: Check = {
       profileId: row.profileId,
       controller: new AbortController(),
@@ -173,13 +160,17 @@ export class ModelReviews {
           ? {
               ...row.automatic,
               sqlDigest: digest(row.sql),
-              expires: Date.now() + 30_000,
-              until: performance.now() + 30_000,
+              expires: Date.now() + begins,
+              until: performance.now() + begins,
             }
           : undefined,
     };
     check.begin = () => {
       if (!this.covers(row.leaseId!)) check.automatic = undefined;
+      if (local && check.automatic) {
+        check.automatic.expires = Date.now() + REVIEW_MS;
+        check.automatic.until = performance.now() + REVIEW_MS;
+      }
       void evaluate(
         model,
         postgresInput(row.sql),

@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "confine.h"
+
 extern char **environ;
 
 // The only environment the interpreter sees: offline, HOME read-only so nothing caches.
@@ -52,6 +54,8 @@ int main(int argc, char **argv) {
     fputs("gatekeeper-kev takes no arguments\n", stderr);
     return 64;
   }
+
+  if (confine() != 0) return fail("cannot confine the process");
 
   // The bundle is located from the running executable, never from argv, PATH or the
   // working directory, so the helper keeps working wherever the bundle is moved.

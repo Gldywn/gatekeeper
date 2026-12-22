@@ -1,7 +1,8 @@
+import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
-import type { Catalog } from "../src/models";
+import type { Catalog, Model } from "../src/models";
 import type { Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
@@ -30,8 +31,9 @@ export const scenario = {
   queue: num("queue", invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
   audit: params.get("audit"),
-  // 1 shows the oldest pending read already running.
+  // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
+  autoStopMinutes: num("autoStopMinutes", 0),
   // How long an approved read runs before its result comes back.
   delay: num("delay", 800),
   auto: num("auto", 0),
@@ -49,8 +51,15 @@ export const scenario = {
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
   usage: params.get("usage"),
+  sound: params.get("sound"),
+  soundBlocked: params.get("sound") === "muted" || params.get("soundBlocked") === "1",
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
+  kev: params.get("kev") ?? "unavailable",
+  // How long the slow answers take: a database login, a model's key, files to remove.
+  wait: num("wait", 0),
+  // 1 gives the oldest read a column to adjust, and one recommendation to review.
+  marks: num("marks", 0),
 };
 
 export function feedbackDrafts(): FeedbackDraft[] {
@@ -113,7 +122,12 @@ export function profiles(): Profile[] {
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
-    settings: { color: c.color, schemaAccess: i === 0 && !!scenario.sharing, recentlyResolved: 20 },
+    settings: {
+      color: c.color,
+      schemaAccess: i === 0 && !!scenario.sharing,
+      recentlyResolved: 20,
+      autoStopMinutes: scenario.autoStopMinutes,
+    },
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
@@ -350,10 +364,23 @@ export function reviews(list: Profile[]): Review[] {
             },
           }
         : {}),
+      ...(scenario.marks && i === 0
+        ? {
+            permissions: {
+              hits: [],
+              unresolved: false,
+              columns: [{ schema: "public", table: "customers", column: "email" }],
+            },
+          }
+        : {}),
       decision: null,
     };
   });
-  if (scenario.running && rows[0]) rows[0].startedAt = NOW - 4_000;
+  if (scenario.running && rows[0]) {
+    rows[0].startedAt = NOW - (scenario.running > 1 ? scenario.running * 1000 : 4_000);
+    rows[0].createdAt = Math.min(rows[0].createdAt, rows[0].startedAt - 1000);
+    rows[0].limitMs = scenario.autoStopMinutes * MIN;
+  }
   if (second && scenario.queue)
     rows.push({
       ...rows[0],
@@ -410,7 +437,10 @@ export function history(list: Profile[]): Entry[] {
       invoices && i === 0
         ? paid
         : scenario.changes &&
-          receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
+          receipts[
+            (i + (scenario.changes === "uncertain" ? 7 : scenario.changes === "error" ? 5 : 0)) %
+              receipts.length
+          ];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -444,7 +474,8 @@ export function history(list: Profile[]): Entry[] {
             reason: null,
             affectedRows: receipt[1],
             rowCount: receipt[2],
-            kept: !!receipt[2] && receipt[2] !== 3,
+            kept:
+              receipt[3] === "The query failed at execution." || (!!receipt[2] && receipt[2] !== 3),
             truncated: receipt[2] === 12500,
             sentCount: Math.min(10000, receipt[2] ?? 0),
           }
@@ -614,7 +645,7 @@ export function result(sql: string): Result {
   );
 }
 
-// Descriptors as the service lists them (packages/service/src/{jev,gemini,laya}.ts).
+// Descriptors as the service lists them (packages/service/src/{jev,gemini,kev}.ts).
 const cloud = {
   location: "cloud",
   disclosure: "sql",
@@ -623,14 +654,39 @@ const cloud = {
   state: "available",
 } as const;
 
+const jevCutoffs = {
+  personal_disclosure: 0.57,
+  organization_disclosure: 0.29,
+  action_danger: 0.65,
+  secret_disclosure: 0.355,
+  insufficient_context: 0.36,
+};
+
+// What the host reports about the local files. A build without a published helper says unavailable.
+const kevStates: Record<string, Partial<Model>> = {
+  unavailable: { state: "unavailable" },
+  memory: { state: "unavailable", memory: 24 },
+  download: { state: "download" },
+  progress: { state: "download", received: 5_329_398_712 },
+  verifying: { state: "download", received: 9_641_294_288 },
+  checking: { checking: true },
+  failed: { state: "unavailable", failed: true },
+  ready: {},
+  // With cutoffs, as after the calibration: Use checks the model, and a failed start recovers.
+  installed: { defaults: jevCutoffs },
+  stalled: { defaults: jevCutoffs, failed: true },
+};
+
+const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
+
 export function catalog(): Catalog {
   return {
     policy: "sql-v6",
     selected: {
-      model: "jev-1.13.0",
+      model: scenario.kev === "stalled" ? kevId : "jev-1.13.0",
       revision: "example",
       inUse: true,
-      hasKey: true,
+      hasKey: scenario.kev !== "stalled",
       thresholds: null,
       needsUpdate: false,
     },
@@ -640,13 +696,7 @@ export function catalog(): Catalog {
         id: "jev-1.13.0",
         name: "TypeSafe Jev",
         provider: "TypeSafe",
-        defaults: {
-          personal_disclosure: 0.57,
-          organization_disclosure: 0.29,
-          action_danger: 0.65,
-          secret_disclosure: 0.355,
-          insufficient_context: 0.36,
-        },
+        defaults: jevCutoffs,
       },
       {
         ...cloud,
@@ -660,6 +710,18 @@ export function catalog(): Catalog {
           secret_disclosure: 0.107092,
           insufficient_context: 0.327763,
         },
+      },
+      {
+        id: kevId,
+        name: "Kev-4B",
+        provider: "Kev",
+        location: "local",
+        disclosure: "none",
+        credential: null,
+        downloadBytes: 9_641_294_288,
+        state: "available",
+        defaults: null,
+        ...kevStates[scenario.kev],
       },
     ],
     automatic: scenario.auto ? ["profile-1"] : [],
@@ -685,3 +747,25 @@ export const TABLES = [
   },
   { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
 ];
+
+export function proposals([profile]: Profile[]): Proposal[] {
+  if (!scenario.marks || !profile) return [];
+  const target = { schema: "public", table: "customers" };
+  return [
+    {
+      id: "proposal-1",
+      profileId: profile.profileId,
+      destinationRevision: profile.destinationRevision,
+      revision: null,
+      agent: "analytics",
+      harness: "codex-cli",
+      reason: "`email` and `phone` identify a customer.",
+      changes: ["email", "phone"].map((column) => ({
+        ...target,
+        column,
+        property: "personal_data" as const,
+        value: true,
+      })),
+    },
+  ];
+}

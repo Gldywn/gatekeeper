@@ -14,8 +14,10 @@ Only the Cargo example `conformance` accepts raw statements. The native parent
 starts a process with a private socket pair for each run. After a read-only
 transaction opens, the child waits for permission to hand the
 unchanged statement to libpq. Single-row mode counts text bytes before copying
-each cell. The first excess row closes the session without draining it.
-The native adapter keeps SQLSTATE but suppresses server text. A read-only
+each cell. The first excess row triggers a cancel before the session closes without draining it.
+The conformance adapter keeps SQLSTATE but suppresses server text. The app alone
+receives the primary message and detail on its private pipe, capped at 16 KiB each.
+It seals them for the person's history alongside the code. A read-only
 transaction cannot prevent external effects of functions. Use least privilege.
 
 The parent consumes valid attempt IDs once. It checks both deadlines before
@@ -29,7 +31,6 @@ for this session only. A sent cancel does not confirm that the statement stopped
 The native executor also runs a change the app's service bound to `write` or `destructive`.
 The contract's `run` never accepts one: the host calls a separate entry point, and the
 child starts with its own argument, so a read child cannot open a writable transaction.
-Nothing in the app calls it yet.
 
 The session keeps the read-only startup default and opens `BEGIN TRANSACTION READ WRITE`
 with the same timeouts and `WITH HOLD` cursor. Before dispatch, `session_user` and
@@ -99,7 +100,8 @@ dispatch; after dispatch the write of a cancel request completed locally, which 
 the server received it. The server never confirms a cancel request either, so `sent` does not
 claim the statement stopped. `notFound` means no approved
 statement of that attempt is running: unknown, finished, or already in cleanup. `error` means
-the cancel connection failed; the run then goes on under its own timers. One cancel is in
+the cancel connection failed. Both executors close the session if the statement has
+not answered three seconds after the first Stop. The outcome is unknown. One cancel is in
 flight per attempt at a time: a second call made meanwhile joins it and gets its answer.
 
 ## One run
@@ -110,14 +112,15 @@ flight per attempt at a time: a second call made meanwhile joins it and gets its
    instance, so an attempt runs at most once there; across instances, the host stays the
    single owner of an attempt.
 2. **A new session** per run, never reused, never pooled.
-3. **The transaction** opens with one fixed query, `BEGIN TRANSACTION READ ONLY; SET LOCAL
-   statement_timeout = <timeoutMs>`.
+3. **The transaction** opens with `BEGIN TRANSACTION READ ONLY`. A positive
+   `timeoutMs` sets a local limit only if the server allows more time.
 4. **One synchronous step** checks the stop mark, the closed state and the deadline, then
    hands the approved text to the driver through the extended protocol, unchanged. Nothing
    can slip in between the check and the hand-off.
 5. **The statement settles**: all its rows, a cap reached, or an error.
 6. **Cleanup**: an awaited `ROLLBACK`, then the session is closed and the run waits for the
-   socket to close. A cap, the guard or `close()` destroy the socket instead.
+  socket to close. A cap, the guard or `close()` request cancellation of a running
+  statement before destroying the socket.
 
 **Invariant:** the approved statement is the last statement that can have an effect. After it
 the executor sends only `ROLLBACK` and the protocol's Terminate. That is why a statement such
@@ -168,9 +171,8 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
   directly, so `NODE_PG_FORCE_NATIVE` cannot swap in the native driver. Some variables are
   still read, into values the session never uses.
 - **`pg.defaults` is process-wide.** Code in the same process that changes it (its `binary`
-  flag, for one) changes this executor's sessions. The host's process is trusted with that. A
-  run still settles whatever the driver does with a query's callback, so a `query_timeout` set
-  there cannot keep a run or `close()` waiting.
+  flag, for one) changes this executor's sessions. The host's process is trusted with that.
+  The executor clears the driver's inherited `query_timeout` on its own client.
 - **TLS** has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
   bundled roots, never the operating system's store and never what `NODE_EXTRA_CA_CERTS`
   adds; `rejectUnauthorized` always on; a DNS name is sent as SNI and checked, an IP address
@@ -211,7 +213,8 @@ host, not to this package.
 
 ## Stop and timeouts
 
-- **Server side:** `statement_timeout` from the run's `timeoutMs`.
+- **Server side:** zero leaves `statement_timeout` untouched. A positive `timeoutMs`
+  can shorten the server's limit or set one if the server has none.
 - **Idle in the transaction:** every session starts with `idle_in_transaction_session_timeout`
   at 5 seconds. It bounds the time between two commands of a run: a link lost between them no
   longer leaves the transaction, its snapshot and its locks open on the server, and a host
@@ -220,22 +223,27 @@ host, not to this package.
   server's TCP settings (`tcp_user_timeout`) bound that. It is set at startup, not in the
   transaction, because a value set with `SET LOCAL` is undone when the transaction aborts, as
   it does after an interruption. A pooler that drops startup options drops this limit too.
-- **Client side:** one guard per run, from the call to the end of cleanup, of
+- **Client side:** for a positive timeout the reference executor uses one guard per run, from the call to the end of cleanup, of
   `connectTimeoutMs + timeoutMs` plus a fixed margin, clamped to the largest delay a Node timer
   accepts. It covers a server that never answers. The connect itself is bounded by
-  `connectTimeoutMs`.
+  `connectTimeoutMs`. With zero both executors remove the running deadline at dispatch.
+  Setup, cancellation and cleanup stay bounded and TCP keepalives check for a lost peer.
 - **Cancel** sends PostgreSQL's cancel request on a new connection to the address and port the
   run's session actually reached, never resolving the name again. Under `verify-full` it
   negotiates TLS first, with the same trusted roots and the same identity check as the run,
   accepts exactly one `S` byte in answer, and writes the request only on an authorized TLS
   socket. The stop counts only once the operating system accepted that write; an interruption
   seen meanwhile waits for it before being named. Every wait of the cancel (the connection,
-  the answer, the handshake, the write) ends at `connectTimeoutMs`, or as soon as its socket
+  the answer, the handshake, the write) ends within two seconds or `connectTimeoutMs`, whichever
+  comes first, or as soon as its socket
   fails or closes. After a sent cancel the run keeps its session, reads the server's answer
   and rolls back as usual.
-- **Closing a socket is local cleanup.** When a cap, the guard or `close()` destroys a session,
-  the server may go on with the statement until its next write to the socket or its
-  `statement_timeout`. Session advisory locks are released when the backend exits. On the
+- **Disconnection.** Both executors request cancellation before abandoning a running
+  statement. The native child also cancels on loss of its parent. PostgreSQL 14 and
+  later check the connection every two seconds where supported. A savepoint
+  isolates a server refusal of this transaction-local setting. If cancellation
+  fails and a tunnel hides the disconnect, the backend may keep working until
+  the network fails or a server limit fires. Session advisory locks are released when the backend exits. On the
   usual path the run answers after the server acknowledged the `ROLLBACK` and closed the
   session.
 

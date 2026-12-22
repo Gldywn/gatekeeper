@@ -20,7 +20,11 @@ const Client: typeof PgClient = createRequire(import.meta.url)("pg/lib/client.js
 const Query = (Client as unknown as { Query: typeof PgQuery }).Query;
 
 // Present at runtime in the pinned pg, missing from @types/pg.
-type Session = PgClient & { processID: number | null; secretKey: number | null };
+type Session = PgClient & {
+  processID: number | null;
+  secretKey: number | null;
+  connectionParameters: { query_timeout: number };
+};
 type SessionConfig = ClientConfig & { replication: string };
 type StatementConfig = QueryConfig & { queryMode: "extended"; rowMode: "array" };
 type Row = (string | null)[];
@@ -63,7 +67,8 @@ interface Run {
   stopping?: Promise<void>;
   // The one cancel in flight for this attempt; a second call joins it.
   cancelling?: Promise<CancelOutcome>;
-  forced?: "cap" | "guard" | "close";
+  cancelGuard?: NodeJS.Timeout;
+  forced?: "cap" | "guard" | "close" | "cancel";
   socket: net.Socket;
   session: Session;
   peer: { address: string; port: number } | null;
@@ -117,7 +122,7 @@ function readRequest(input: unknown): RunRequest | undefined {
     typeof deadline === "number" &&
     Number.isFinite(deadline) &&
     // statement_timeout takes milliseconds up to INT_MAX.
-    isInteger(timeoutMs, 1, MAX_TIMER_MS) &&
+    isInteger(timeoutMs, 0, MAX_TIMER_MS) &&
     isInteger(maxRows, 1, Number.MAX_SAFE_INTEGER) &&
     isInteger(maxBytes, 1, Number.MAX_SAFE_INTEGER);
   return valid ? { attemptId, sql, access, deadline, timeoutMs, maxRows, maxBytes } : undefined;
@@ -198,12 +203,40 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     run.socket.destroy();
   }
 
+  function cancelBackend(run: Run): Promise<CancelOutcome> {
+    const { processID, secretKey } = run.session;
+    if (!run.peer || processID === null || secretKey === null) {
+      return Promise.resolve({ kind: "error", message: CANCEL_FAILED });
+    }
+    if (!run.cancelling) {
+      run.cancelling = track(sendCancel(run, processID, secretKey));
+      void run.cancelling.then(() => {
+        run.cancelling = undefined;
+      });
+    }
+    return run.cancelling;
+  }
+
+  async function abandon(run: Run, reason: "cap" | "guard" | "close") {
+    run.forced ??= reason;
+    if (run.phase === "running" && !run.stopped) {
+      // Stop consuming rows while the cancel travels on its separate connection.
+      run.session.connection.stream.pause();
+      await cancelBackend(run);
+    }
+    force(run);
+  }
+
   async function execute(request: RunRequest): Promise<RunOutcome> {
     const socket = new net.Socket();
+    socket.setKeepAlive(true, 15_000);
     const session = new Client(sessionConfig(socket)) as Session;
+    // The pinned driver replaces a zero config option with pg.defaults.query_timeout.
+    session.connectionParameters.query_timeout = 0;
     const run: Run = { phase: "setup", stopped: false, socket, session, peer: null };
     runs.set(request.attemptId, run);
     let connected = false;
+    let serverVersion = 0;
     let encodingChanged = false;
     // Whatever the driver does with a call's callback, a closed socket ends every wait below.
     const socketClosed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
@@ -214,6 +247,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     session.connection.on(
       "parameterStatus",
       (message: { parameterName: string; parameterValue: string }) => {
+        if (message.parameterName === "server_version")
+          serverVersion = Number.parseInt(message.parameterValue, 10);
         if (message.parameterName === "client_encoding" && message.parameterValue !== "UTF8") {
           encodingChanged = true;
         }
@@ -225,8 +260,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         run.peer = { address: socket.remoteAddress, port: socket.remotePort };
       }
     });
-    const guard = setTimeout(
-      () => force(run, "guard"),
+    let guard = setTimeout(
+      () => void abandon(run, "guard"),
       Math.min(settings.connectTimeoutMs + request.timeoutMs + GUARD_MARGIN_MS, MAX_TIMER_MS),
     );
 
@@ -275,11 +310,12 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           const size = sizeOf(row);
           // A cap is reached only by a row that would go past it, so exactly maxRows is complete.
           if (rows.length >= request.maxRows || bytes + size > request.maxBytes) {
-            force(run, "cap");
             resolve(
-              encodingChanged
-                ? failure("connection", ENCODING, true)
-                : { ok: true, fields: fieldsOf(shape), rows, truncated: true },
+              abandon(run, "cap").then(() =>
+                encodingChanged
+                  ? failure("connection", ENCODING, true)
+                  : { ok: true, fields: fieldsOf(shape), rows, truncated: true },
+              ),
             );
             return;
           }
@@ -313,8 +349,6 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           else serverError ??= error;
         };
         query.on("error", failed);
-        // pg hands a server error to the query's callback instead of `error` when it set one
-        // (it does for pg.defaults.query_timeout), so the run listens for it on the connection.
         session.connection.on("errorMessage", failed);
         session.connection.on("readyForQuery", () => {
           if (serverError !== undefined) resolve(afterDispatch(serverError));
@@ -329,6 +363,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
             resolve(afterDispatch(serverError));
           }
         });
+        if (!request.timeoutMs) clearTimeout(guard);
         run.phase = "running";
         session.query(query);
       });
@@ -337,9 +372,25 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       try {
         await session.connect();
         connected = true;
-        await session.query(
-          `BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = ${request.timeoutMs}`,
-        );
+        const { timeoutMs } = request;
+        const limit = timeoutMs
+          ? `; SELECT pg_catalog.set_config('statement_timeout', '${timeoutMs}', true) FROM pg_catalog.current_setting('statement_timeout') AS configured(v) WHERE pg_catalog.texteq(v, '0') OR pg_catalog.interval_gt(v::pg_catalog.interval, '${timeoutMs}ms')`
+          : "";
+        await session.query(`BEGIN TRANSACTION READ ONLY${limit}`);
+        if (serverVersion >= 14) {
+          // A platform that rejects the setting must still have a usable transaction.
+          try {
+            await session.query(
+              "SAVEPOINT gatekeeper_check; SET LOCAL client_connection_check_interval = 2000; RELEASE SAVEPOINT gatekeeper_check",
+            );
+          } catch (error) {
+            const code = sqlState(error);
+            if (!code || !/^[A-Z0-9]{5}$/.test(code) || code.startsWith("08")) throw error;
+            await session.query(
+              "ROLLBACK TO SAVEPOINT gatekeeper_check; RELEASE SAVEPOINT gatekeeper_check",
+            );
+          }
+        }
       } catch (error) {
         return setupFailure(error);
       }
@@ -353,6 +404,10 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
 
     const outcome = await settle();
     run.phase = "cleanup";
+    clearTimeout(run.cancelGuard);
+    if (!request.timeoutMs) {
+      guard = setTimeout(() => force(run), settings.connectTimeoutMs);
+    }
     // Nothing from here on changes the outcome; a failure only forces the socket closed.
     if (connected && !socket.destroyed) {
       try {
@@ -391,7 +446,10 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     aborted.catch(() => {});
     const until = (emitter: EventEmitter, event: string) =>
       Promise.race([once(emitter, event), aborted]);
-    const timer = setTimeout(() => abort(new Error(CANCEL_FAILED)), settings.connectTimeoutMs);
+    const timer = setTimeout(
+      () => abort(new Error(CANCEL_FAILED)),
+      Math.min(2000, settings.connectTimeoutMs),
+    );
     raw.on("error", abort);
     raw.once("close", () => abort(new Error(CANCEL_FAILED)));
     let settle: (accepted: boolean) => void = () => {};
@@ -423,7 +481,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         settle = (ok) => {
           if (settled) return;
           settled = true;
-          if (ok) run.stopped = true;
+          if (ok && !run.forced) run.stopped = true;
           resolve(ok);
         };
       });
@@ -465,24 +523,14 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         force(run);
         return { kind: "sent" };
       }
-      const { processID, secretKey } = run.session;
-      if (!run.peer || processID === null || secretKey === null) {
-        return { kind: "error", message: CANCEL_FAILED };
-      }
-      if (!run.cancelling) {
-        const cancelling = track(sendCancel(run, processID, secretKey));
-        run.cancelling = cancelling;
-        // Joined while in flight; a later call may try again.
-        void cancelling.then(() => {
-          run.cancelling = undefined;
-        });
-      }
-      return run.cancelling;
+      // Start before dialing. A hung cancel or a later retry cannot extend this wait.
+      run.cancelGuard ??= setTimeout(() => force(run, "cancel"), 3000);
+      return cancelBackend(run);
     },
 
     async close() {
       closed = true;
-      for (const run of runs.values()) force(run, "close");
+      for (const run of runs.values()) void abandon(run, "close");
       while (pending.size > 0) await Promise.allSettled(pending);
     },
   };

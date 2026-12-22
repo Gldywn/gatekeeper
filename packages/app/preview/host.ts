@@ -10,6 +10,7 @@ import {
   history,
   MIN,
   profiles,
+  proposals,
   result,
   reviews,
   SQL,
@@ -47,14 +48,24 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   databaseReadOnly: rejected ? undefined : scenario.lock === "database",
   retry: scenario.health === "lost" ? 3 : undefined,
 }));
+const models = catalog();
+const kev = models.available.find((m) => m.location === "local")!;
+const suggestions = proposals(directory);
+// What the native host answers only after a login, a network call or a process that leaves.
+const slow = new Set(["testModel", "removeModel", "cancelDownload"]);
+const logsIn = new Set(["get", "count", "correct"]);
+// The host allows another start after a while.
+if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
 let drafts = feedbackDrafts();
 let openFailed = false;
 let writing: { token: unknown; stop: () => void } | undefined;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
+const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
 const PAGE = 20;
+let sound = scenario.sound !== "off";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -84,14 +95,14 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: state === "approved" ? { source: "human" } : undefined,
+      approval: row.startedAt ? { source: "human" } : undefined,
       reason: reason ?? null,
-      error: null,
+      error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
       affectedRows: rows?.affectedRows ?? null,
       verdict: row.verdict,
       sensitivity: flags?.sensitivity,
-      kept: !!rows,
+      kept: !!rows || stopNotes.has(row.id),
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
       sentCount: rows?.rows.length ?? null,
@@ -99,8 +110,24 @@ function settle(body: Body) {
     });
   };
   if (decision === "reject") return record("rejected");
-  if (decision === "stop") return record("cancelled");
+  if (decision === "stop" && row.startedAt) {
+    const elapsed = Date.now() - row.startedAt;
+    const seconds = Math.round(elapsed / 1000);
+    const duration = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    const limit = row.limitMs && elapsed >= row.limitMs;
+    const who = limit
+      ? `auto-stop at the ${row.limitMs! / MIN} min limit set on this connection`
+      : `the operator after ${duration}`;
+    const cause = limit ? "statement timeout" : "user request";
+    stopNotes.set(
+      row.id,
+      `Stop requested by ${who}. The query then ended with: 57014  canceling statement due to ${cause}`,
+    );
+    return record("failed");
+  }
   row.startedAt = Date.now();
+  row.limitMs =
+    (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
   setTimeout(() => {
     if (pending.includes(row)) record("approved");
   }, scenario.delay);
@@ -133,6 +160,10 @@ function shell(body: Body): unknown {
     case "profiles":
       return directory;
     case "accesses": {
+      for (const row of pending) {
+        if (row.startedAt && row.limitMs && Date.now() - row.startedAt >= row.limitMs)
+          settle({ action: "review", reference: row.reference, decision: "stop" });
+      }
       if (scenario.invoices) {
         const now = Date.now();
         for (const row of pending) {
@@ -163,7 +194,15 @@ function shell(body: Body): unknown {
       return snapshot;
     }
     case "service":
-      return { state: scenario.service, usage: !!usage };
+      return {
+        state: scenario.service,
+        usage: !!usage,
+        sound: { enabled: sound, blocked: scenario.soundBlocked },
+      };
+    case "setAlertSound":
+      if (scenario.sound === "error") throw Error();
+      sound = body.enabled === true;
+      return sound;
     case "offerUsage":
       return !scenario.invoices && usage === undefined;
     case "usageShown":
@@ -219,6 +258,11 @@ function shell(body: Body): unknown {
     case "rows": {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
+      if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      if (entry.state === "failed")
+        return {
+          note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
+        };
       return result(entry.sql);
     }
     case "autoMode":
@@ -268,13 +312,30 @@ function shell(body: Body): unknown {
         reference: `ref-${String(body.client)}`,
       };
     case "models":
-      return catalog();
+      return structuredClone(models);
+    case "checkModel":
+      kev.checking = true;
+      setTimeout(() => (kev.checking = false), 3000);
+      return structuredClone(models);
+    case "saveModel":
+      if (!body.activate) throw Error("no fixture for an inactive model");
+      models.selected = { ...models.selected!, model: String(body.model), revision: "next" };
+      return structuredClone(models);
+    case "testModel":
+      return { token: "test" };
+    case "modelStatus":
+      return { connected: true };
+    case "cancelDownload":
+    case "removeModel":
+      Object.assign(kev, { state: "download", received: undefined, failed: false });
+      return structuredClone(models);
     case "permissions": {
       const input = body.input as { kind: string };
       if (input.kind === "get")
         return { revision: null, marks: [], hasMemory: false, tables: TABLES };
       if (input.kind === "count") return TABLES.length;
-      if (input.kind === "pending") return [];
+      if (input.kind === "pending") return suggestions;
+      if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
     case "updateOffer":
@@ -296,6 +357,7 @@ function shell(body: Body): unknown {
     }
     case "editor":
     case "layout":
+    case "repository":
     case "releaseNotes":
     case "quit":
       return true;
@@ -310,6 +372,9 @@ window.__TAURI__ = {
       const body = args as Body;
       try {
         if (command !== "shell") throw Error(`no command ${command}`);
+        const { kind } = (body.input ?? {}) as { kind?: string };
+        if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
+          await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);
       } catch (error) {
         // An unhandled action is a gap in the fixtures, not an app failure: say which one.

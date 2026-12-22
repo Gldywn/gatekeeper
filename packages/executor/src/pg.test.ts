@@ -17,10 +17,11 @@ import {
   rowsReply,
   type Seen,
   startFake,
+  statementLimit,
 } from "./fake-peer.ts";
 import { createPgExecutor } from "./pg.ts";
 
-const PRELUDE = "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = 5000";
+const PRELUDE = `BEGIN TRANSACTION READ ONLY; ${statementLimit(5000)}`;
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -336,6 +337,7 @@ describe("the session", () => {
 
   it("stops at a cap while the server is still sending the result", async () => {
     const peer = await fake({
+      finishCancel: true,
       onStatement: (_sql, reply) =>
         reply.send(
           backend.parseComplete(),
@@ -353,6 +355,7 @@ describe("the session", () => {
       truncated: true,
     });
     expect(Date.now() - started).toBeLessThan(1_000);
+    expect(peer.connections[1]?.cancel).toEqual({ processID: 4242, secretKey: 1234 });
   });
 });
 
@@ -706,6 +709,23 @@ describe("cancel", () => {
     }
   });
 
+  it("ends an unconfirmed stop even without auto-stop", async () => {
+    const write = holdCancelWrite();
+    try {
+      const statement = held();
+      const peer = await fake({ ...statement.options, onCancel: () => {} });
+      const run = executor(peer.port, { connectTimeoutMs: 300 });
+      const attempt = request("select 1", { timeoutMs: 0 });
+      const outcome = run.run(attempt);
+      await statement.arrived;
+      expect(await run.cancel(attempt)).toMatchObject({ kind: "error" });
+      expect(await outcome).toMatchObject({ kind: "connection", dispatched: true });
+      await peer.connections[0]!.closed;
+    } finally {
+      write.restore();
+    }
+  }, 6000);
+
   it("ignores a write that completes after the cancel's deadline", async () => {
     const write = holdCancelWrite();
     try {
@@ -822,7 +842,7 @@ describe("attempts and deadlines", () => {
     { sql: "select '\ud800'" },
     { access: "write" },
     { deadline: Number.NaN },
-    { timeoutMs: 0 },
+    { timeoutMs: -1 },
     { timeoutMs: 2 ** 31 },
     { maxRows: 0 },
     { maxBytes: 1.5 },
@@ -846,6 +866,27 @@ describe("attempts and deadlines", () => {
 });
 
 describe("timers and settled outcomes", () => {
+  it("sends no statement limit for Never", async () => {
+    const peer = await fake();
+    expect(await executor(peer.port).run(request("select 1", { timeoutMs: 0 }))).toMatchObject({
+      ok: true,
+    });
+    expect(peer.connections[0]!.simple).toEqual(["BEGIN TRANSACTION READ ONLY", "ROLLBACK"]);
+  });
+
+  it("waits past the setup guard and dispatch deadline when auto-stop is off", async () => {
+    const peer = await fake({
+      onStatement: async (_sql, reply) => {
+        await new Promise((done) => setTimeout(done, 1500));
+        reply.send(...rowsReply([["value", 25]], [["1"]]));
+      },
+    });
+    const result = await executor(peer.port, { connectTimeoutMs: 200 }).run(
+      request("select 1", { timeoutMs: 0, deadline: Date.now() + 1000 }),
+    );
+    expect(result).toMatchObject({ ok: true, rows: [["1"]] });
+  });
+
   it("times out a statement the server never answers", async () => {
     const peer = await fake({ onStatement: () => {} });
     const outcome = await executor(peer.port, { connectTimeoutMs: 200 }).run(
@@ -945,6 +986,24 @@ describe("timers and settled outcomes", () => {
       defaults.query_timeout = false;
     });
 
+    it("does not inherit a client deadline for Never", async () => {
+      const peer = await fake({
+        onStatement: async (_sql, reply) => {
+          await new Promise((done) => setTimeout(done, 150));
+          reply.send(...rowsReply([["value", 25]], [["1"]]));
+        },
+      });
+      defaults.query_timeout = 50;
+      try {
+        expect(await executor(peer.port).run(request("select 1", { timeoutMs: 0 }))).toMatchObject({
+          ok: true,
+          rows: [["1"]],
+        });
+      } finally {
+        defaults.query_timeout = 4000;
+      }
+    });
+
     it("still answers a database error at once", async () => {
       const peer = await fake({
         onStatement: (_sql, reply) =>
@@ -991,6 +1050,7 @@ describe("close", () => {
     await arrived.promise;
     await run.close();
     expect(await outcome).toMatchObject({ ok: false, kind: "connection", dispatched: true });
+    expect(peer.connections[1]?.cancel).toEqual({ processID: 4242, secretKey: 1234 });
     await run.close();
     expect(await run.run(request())).toMatchObject({ ok: false, kind: "refused" });
   });

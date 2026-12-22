@@ -161,9 +161,15 @@ cannot drain a recovered service. Only a SQLite lock reports a busy queue.
 Closing the only window hides it. A second launch connects to a private
 socket that accepts no data and asks the original app to show the window.
 The host continues to renew leases and count human reviews while hidden.
+Each running query holds a macOS activity to prevent idle system sleep.
+After a forced sleep, the same control stream gets one renewal interval to
+reattach and keep the original dispatched attempt for settlement only.
+Losing the stream or the grant prevents recovery.
 The service stamps alert stages and the halfway reminder in its own queue.
-The native app receives only a count and a flag for notifications. A click
-opens the queue. Quitting ends the app and service, with confirmation if a
+The native app receives only a count and a flag for notifications. Requests
+and reminders use the default macOS notification sound unless Alert sound is
+off in Settings > General. macOS controls permission, volume and Focus. A click opens
+the queue. Quitting ends the app and service, with confirmation if a
 read is in progress.
 
 In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
@@ -357,3 +363,8 @@ Every approved result is kept twice, for two readers.
 - **The kept copy**, in the `results` table, is the same capped result sealed by the native
   host, which the window opens from the history. What this protects, and what it does not, is
   in [`SECURITY.md`](../SECURITY.md#desktop-app).
+
+For a failed statement the host seals the database message and detail in the same
+`results` table. Only the window can open this copy. The agent gets the fixed failure
+text and SQLSTATE when known. Neither the database message nor the detail enters
+`requests`, technical events or model inputs.

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { backend, makeCertificates, startFake } from "./fake-peer.ts";
+import { backend, makeCertificates, startFake, statementLimit } from "./fake-peer.ts";
 
 const app = fileURLToPath(
   new URL("../../app/src-tauri/target/release/gatekeeper-app", import.meta.url),
@@ -26,7 +26,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         }
       },
       onSimple(sql, reply, seen) {
-        if (sql.startsWith("SET LOCAL statement_timeout")) {
+        if (sql === statementLimit(5000)) {
           if (seen.index === 4) return reply.destroy();
           if (seen.index === 6)
             return reply.send(backend.error("42501", secret), backend.ready("E"));
@@ -89,7 +89,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(first.password === secret).toBe(true);
       expect(first.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
-        "SET LOCAL statement_timeout = 5000",
+        statementLimit(5000),
         "ROLLBACK",
       ]);
       await first.closed;

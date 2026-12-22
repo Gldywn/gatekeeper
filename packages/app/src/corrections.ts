@@ -3,7 +3,7 @@ import { escapeName } from "../../ui/src/html";
 import { keyIcon } from "../../ui/src/icons";
 import { sqlBody } from "../../ui/src/render/queue";
 import type { Card } from "../../ui/src/types";
-import { failure } from "./appearance";
+import { failure, lateSpinner } from "./appearance";
 import {
   destination,
   flyout,
@@ -72,6 +72,11 @@ export function corrections(
   );
   const button = legend.querySelector<HTMLButtonElement>(".correct")!;
   button.disabled = refreshing;
+  // Each change is checked in the database before it is saved.
+  function working() {
+    button.disabled = state.busy || refreshing;
+    button.innerHTML = `${state.busy ? lateSpinner : adjust}Adjust`;
+  }
   const receipts = legend.querySelector<HTMLElement>(".receipts")!;
   const error = legend.querySelector<HTMLElement>(".failure")!;
   const menu = flyout(
@@ -106,7 +111,7 @@ export function corrections(
     });
   }
   function render() {
-    button.disabled = state.busy || refreshing;
+    working();
     receipts.innerHTML = state.changes
       .map((c) => {
         const name = nameOf(c);
@@ -123,7 +128,7 @@ export function corrections(
     if (menu.open) menu.close();
     error.hidden = true;
     state.busy = true;
-    button.disabled = true;
+    working();
     try {
       if (undo) {
         reconcile(await invoke<Rules>({ kind: "rules", ...destination(profile) }));

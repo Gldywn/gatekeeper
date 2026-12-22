@@ -13,6 +13,9 @@ import { promisify } from "node:util";
 const SSL_REQUEST = 80877103;
 const CANCEL_REQUEST = 80877102;
 
+export const statementLimit = (ms: number) =>
+  `SELECT pg_catalog.set_config('statement_timeout', '${ms}', true) FROM pg_catalog.current_setting('statement_timeout') AS configured(v) WHERE pg_catalog.texteq(v, '0') OR pg_catalog.interval_gt(v::pg_catalog.interval, '${ms}ms')`;
+
 const int16 = (value: number) => {
   const buffer = Buffer.alloc(2);
   buffer.writeInt16BE(value);
@@ -153,6 +156,7 @@ export interface Reply {
 }
 
 export interface FakeOptions {
+  serverVersion?: string;
   // Answers an SSLRequest with S and this certificate, without it with N; "close" closes the
   // connection unanswered and "stall" never answers.
   tls?: (index: number) => { key: string; cert: string } | "close" | "stall" | undefined;
@@ -244,6 +248,9 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     reply.send(
       message("R", int32(0)),
       backend.parameterStatus("client_encoding", "UTF8"),
+      ...(options.serverVersion
+        ? [backend.parameterStatus("server_version", options.serverVersion)]
+        : []),
       message("K", int32(backendKey.processID), int32(backendKey.secretKey)),
       backend.ready("I"),
     );
@@ -255,6 +262,8 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         const sql = next.body.toString("utf8", 0, next.body.length - 1);
         seen.messages.push(`Q:${sql}`);
         seen.simple.push(sql);
+        if (sql.startsWith("SELECT pg_catalog.set_config('statement_timeout'"))
+          reply.send(backend.rowDescription([["set_config", 25]]));
         await (options.onSimple ?? defaultSimple)(sql, reply, seen);
       } else if (next.type === "P") {
         const [, text] = next.body.toString("utf8").split("\u0000");
