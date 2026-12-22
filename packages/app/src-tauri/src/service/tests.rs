@@ -711,6 +711,99 @@ fn turning_auto_mode_off_and_on_never_covers_a_read_already_waiting() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
+    let mut cold = Cold::new();
+    cold.release();
+    let failed = |kind: &str| json!({"ok":false,"dispatched":false,"kind":kind});
+    let mut permissions = failed("permissions");
+    let hit =
+        json!({"schema":"public","table":"contacts","column":"email","property":"personal_data"});
+    permissions["permissions"] = json!({"unresolved":false,"columns":[],"hits":[hit]});
+    let mut routines = failed("routines");
+    routines["finding"] = json!("public.total isn’t built into PostgreSQL. Review required.");
+    let mut views = failed("views");
+    views["finding"] = json!("Auto mode can’t check public.monthly. Review required.");
+    // The reason each hold gives, and what the person then decides.
+    let returns = [
+        (permissions, Some("/permissions/hits/0"), "approve"),
+        (routines, Some("/routineHold"), "reject"),
+        (views, Some("/viewHold"), "reject"),
+        (failed("connection"), None, "reject"),
+    ];
+    let row = |c: &mut Cold, sql: &str| received(&mut c.host, |r| r["sql"] == sql);
+    // Approves the read by itself, then stands in for the execution connection.
+    let run = |c: &mut Cold, sql: &str| {
+        let reference = c.submit(sql);
+        let approvals = c.approvals + 1;
+        c.until("never approved", |c| c.approvals == approvals);
+        let reply = c.host.reviews.mock_result(reference);
+        let running = row(c, sql).unwrap();
+        assert_eq!(running["automatic"], true);
+        assert!(running["startedAt"].is_u64() && running["judging"].is_null());
+        assert_eq!(running["decision"]["concerns"], json!([]));
+        (reference, reply)
+    };
+    let recorded = |c: &mut Cold, sql: &str| {
+        let history = json!({"action":"history","id":c.profile});
+        let page = c.host.review_command(&history).unwrap()["page"].take();
+        let entry = page.as_array().unwrap().iter().find(|e| e["sql"] == sql);
+        let entry = entry.unwrap();
+        (entry["state"].clone(), entry["approval"]["source"].clone())
+    };
+    let done = json!({"ok":true,"fields":[],"rows":[],"truncated":false});
+    let dispatch = |c: &mut Cold, reference: Uuid| {
+        let cards = c.host.reviews.waiting();
+        let (_, bound, _) = cards.iter().find(|(r, _, _)| *r == reference).unwrap();
+        c.host.dispatch(reference, bound).unwrap();
+    };
+    let (reference, reply) = run(&mut cold, "SELECT 10");
+    dispatch(&mut cold, reference);
+    reply.send(done.clone()).unwrap();
+    cold.step();
+    // The first snapshot without the card already finds its record.
+    assert!(row(&mut cold, "SELECT 10").is_none());
+    assert_eq!(
+        recorded(&mut cold, "SELECT 10"),
+        (json!("approved"), json!("automatic"))
+    );
+    for (i, (held, reason, decision)) in returns.into_iter().enumerate() {
+        let sql = format!("SELECT {}", i + 20);
+        let (reference, reply) = run(&mut cold, &sql);
+        let expected = held["finding"].clone();
+        reply.send(held).unwrap();
+        cold.step();
+        let back = row(&mut cold, &sql).unwrap();
+        assert!(back["automatic"].is_null() && back["startedAt"].is_null());
+        assert!(back["judging"].is_null());
+        assert_eq!(back["decision"]["concerns"], json!([]));
+        match reason {
+            Some("/permissions/hits/0") => {
+                assert_eq!(back["permissions"]["hits"], json!([hit]));
+            }
+            Some(path) => assert_eq!(back.pointer(path), Some(&expected)),
+            None => assert!(back["routineHold"].is_null() && back["viewHold"].is_null()),
+        }
+        cold.decide(reference, decision).unwrap();
+        if decision == "approve" {
+            let reply = cold.host.reviews.mock_result(reference);
+            let clicked = row(&mut cold, &sql).unwrap();
+            assert!(clicked["startedAt"].is_u64() && clicked["automatic"].is_null());
+            dispatch(&mut cold, reference);
+            reply.send(done.clone()).unwrap();
+            cold.step();
+            let human = (json!("approved"), json!("human"));
+            assert_eq!(recorded(&mut cold, &sql), human);
+        } else {
+            // The withdrawn approval stays on the record, so the source alone proves no run.
+            let declined = (json!("rejected"), json!("automatic"));
+            assert_eq!(recorded(&mut cold, &sql), declined);
+        }
+    }
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn a_failed_start_hides_neither_the_choice_nor_its_cutoffs() {
     let mut cold = Cold::new();
     cold.release();

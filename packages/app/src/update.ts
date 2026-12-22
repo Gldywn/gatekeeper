@@ -216,7 +216,8 @@ export type Screen = {
   // A dialog, an inert view or an editor with unsaved changes is on screen.
   busy: () => boolean;
   whenFree: (then: () => void) => void;
-  checking: (cancel: () => void) => (() => void) | undefined;
+  // `cancel` tells whether it stopped the check. Otherwise the dialog stays.
+  checking: (cancel: () => boolean) => (() => void) | undefined;
   offer: (checked?: boolean) => Promise<void>;
   current: () => Promise<unknown>;
   failed: (checked: boolean) => Promise<boolean>;
@@ -258,10 +259,11 @@ export function updater(screen: Screen) {
         deferOffer = screen.busy();
         hide = screen.checking(() => {
           // Too late to cancel: the offer to come can be an automatic one, shown only once.
-          if (found) return;
+          if (found) return false;
           resolve("cancelled");
           // The dialog is gone either way, and the check has its own time limit.
           stopping = screen.shell({ action: "cancelUpdate", id }).catch(() => {});
+          return true;
         });
       }, delay);
     });
@@ -317,8 +319,10 @@ export function screen(main: HTMLElement, version: string): Screen {
       dialog.setAttribute("aria-labelledby", "checking");
       dialog.innerHTML = `${relief}<img alt="" src="${logo}"><h2 id="checking">${spinner}Checking for updates…</h2><p></p><form method="dialog"><button>Cancel</button></form>`;
       dialog.querySelector("p")!.textContent = `Version ${version}`;
-      dialog.oncancel = cancel;
-      dialog.onsubmit = cancel;
+      // Escape and Cancel close the dialog by themselves, which would look like a cancellation.
+      dialog.oncancel = dialog.onsubmit = (event: Event) => {
+        if (!cancel()) event.preventDefault();
+      };
       document.body.append(dialog);
       dialog.showModal();
       return () => {

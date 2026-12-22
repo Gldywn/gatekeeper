@@ -49,6 +49,9 @@ export type Review = Pick<
   profileId: string;
   destinationRevision: string;
   startedAt?: number;
+  // Sent with `startedAt` when Auto mode approved this run, never for a click. Both leave when
+  // the read comes back to the person.
+  automatic?: true;
   limitMs?: number;
   waiting?: boolean;
   facts?: TableFacts[] | null;

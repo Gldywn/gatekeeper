@@ -7,6 +7,7 @@ import {
   type Screen,
   type Ui,
   updater,
+  screen as windowScreen,
 } from "./update";
 
 const declining = [
@@ -169,7 +170,7 @@ function screenFor(offers: unknown[], checks: unknown[] = [], stops: unknown[] =
     },
   };
   const view = {
-    cancel: () => {},
+    cancel: () => false,
     ids,
     calls,
     screen,
@@ -246,6 +247,53 @@ it("shows an automatic offer that a manual check has already asked for, even aft
       "updateOffer",
     ]);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the dialog through Cancel and Escape once the update is found", async () => {
+  vi.useFakeTimers();
+  const dialog = {
+    setAttribute() {},
+    querySelector: () => ({}),
+    showModal() {},
+    close: vi.fn(),
+    remove() {},
+  } as unknown as HTMLDialogElement;
+  vi.stubGlobal("document", {
+    querySelector: () => null,
+    createElement: () => dialog,
+    body: { append() {} },
+  });
+  // The browser closes the dialog on both, unless the page prevents it.
+  const closes = (type: "oncancel" | "onsubmit") => {
+    let closed = true;
+    const event = { preventDefault: () => (closed = false) };
+    (dialog[type] as (event: unknown) => void)(event);
+    return closed;
+  };
+  try {
+    const view = screenFor(["deferred"], ["deferred", "deferred"]);
+    const { checking } = windowScreen({} as HTMLElement, "1.0.0");
+    const updates = updater({ ...view.screen, checking });
+    // No automatic check is involved.
+    const found = updates.check();
+    await vi.advanceTimersByTimeAsync(160);
+    view.answer("available");
+    await vi.advanceTimersByTimeAsync(0);
+    expect([closes("onsubmit"), closes("oncancel")]).toEqual([false, false]);
+    expect(dialog.close).not.toHaveBeenCalled();
+    view.answer(true);
+    await found;
+    expect(dialog.close).toHaveBeenCalledOnce();
+    expect(view.calls).toEqual(["checkUpdate", "updateOffer", "offer"]);
+    const stopped = updates.check();
+    await vi.advanceTimersByTimeAsync(160);
+    expect(closes("oncancel")).toBe(true);
+    await stopped;
+    expect(view.calls.slice(3)).toEqual(["checkUpdate", "cancelUpdate"]);
+  } finally {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   }
 });
