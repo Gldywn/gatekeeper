@@ -16,7 +16,7 @@ case $tool in
   syspolicy_check) exit 0 ;;
   git)
     if [[ $1 == rev-parse ]]; then echo test-commit; fi
-    if [[ $1 == status && -n ${changes:-} ]]; then echo "$changes"; fi
+    if [[ $1 == status && -n ${dirty:-} ]]; then echo "$dirty"; fi
     exit 0 ;;
   gh)
     case "$1 $2" in
@@ -89,7 +89,7 @@ done
 
 run() {
   env -i PATH="$work/bin" result="$1" draft="${draft:-true}" tagged="${tagged:-test-commit}" \
-    changes="${changes:-}" GATEKEEPER_SIGNING_IDENTITY="${identity-test}" \
+    dirty="${changes:-}" GATEKEEPER_SIGNING_IDENTITY="${identity-test}" \
     GATEKEEPER_NOTARY_PROFILE="${profile-test-profile}" \
     /bin/bash packages/app/scripts/release.sh "${@:2}" >terminal 2>&1
 }
@@ -110,6 +110,7 @@ refuse run Local --upload --local
 identity=- refuse run Local --local
 identity='' refuse run Local --local
 changes=' M README.md' refuse run Local --local
+grep -F 'clean checkout' terminal
 profile='' refuse run Local
 test ! -e forbidden
 test "$(echo .orch/*)" = .orch/local.*
