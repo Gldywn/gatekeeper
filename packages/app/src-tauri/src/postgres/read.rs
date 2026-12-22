@@ -426,7 +426,12 @@ impl Client {
             }
             if fds[0].revents != 0 {
                 let mut action = [0];
-                io::stdin().read_exact(&mut action).map_err(|_| ())?;
+                if io::stdin().read_exact(&mut action).is_err() {
+                    if *cancelled != Some(true) {
+                        self.cancel();
+                    }
+                    return Err(());
+                }
                 if action != [b'S'] || *cancelled == Some(true) {
                     return Err(());
                 }
@@ -505,8 +510,11 @@ impl Client {
                         total += 1;
                         if !data.truncated && !data.keep(&rows, &mut remaining, limit)? {
                             data.truncated = true;
-                            // Closing the session drops a read without draining unbounded rows.
+                            // PostgreSQL may still be computing the next row after we disconnect.
                             if !drain {
+                                if cancelled != Some(true) {
+                                    self.cancel();
+                                }
                                 break;
                             }
                         } else if drain && !data.truncated {

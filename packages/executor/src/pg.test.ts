@@ -336,6 +336,7 @@ describe("the session", () => {
 
   it("stops at a cap while the server is still sending the result", async () => {
     const peer = await fake({
+      finishCancel: true,
       onStatement: (_sql, reply) =>
         reply.send(
           backend.parseComplete(),
@@ -353,6 +354,7 @@ describe("the session", () => {
       truncated: true,
     });
     expect(Date.now() - started).toBeLessThan(1_000);
+    expect(peer.connections[1]?.cancel).toEqual({ processID: 4242, secretKey: 1234 });
   });
 });
 
@@ -1039,6 +1041,7 @@ describe("close", () => {
     await arrived.promise;
     await run.close();
     expect(await outcome).toMatchObject({ ok: false, kind: "connection", dispatched: true });
+    expect(peer.connections[1]?.cancel).toEqual({ processID: 4242, secretKey: 1234 });
     await run.close();
     expect(await run.run(request())).toMatchObject({ ok: false, kind: "refused" });
   });

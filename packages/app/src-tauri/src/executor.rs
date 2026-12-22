@@ -453,6 +453,7 @@ fn supervise(
             let grace = Instant::now() + Duration::from_secs(3);
             Some(until.map_or(grace, |end| end.min(grace)))
         };
+        let mut decided = false;
         let value = (|| {
             payload.push(b'\n');
             pipe.write_all(&payload)?;
@@ -465,7 +466,6 @@ fn supervise(
             // Any stop request before the commit decision rolls a change back, even one whose
             // cancel could not be sent: the person asked for no change.
             let mut asked = false;
-            let mut decided = false;
             loop {
                 if until.is_some_and(|end| Instant::now() >= end)
                     || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
@@ -589,8 +589,17 @@ fn supervise(
             serde_json::from_slice(&out).map_err(io::Error::other)
         })();
         drop(pipe);
-        if value.is_ok() {
-            let grace = Instant::now() + Duration::from_millis(500);
+        // EOF asks the child to cancel the backend. Give its bounded cancel time to finish.
+        let interrupt = *dispatched
+            && !decided
+            && value.as_ref().is_err_and(|e| {
+                matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::TimedOut
+                )
+            });
+        if value.is_ok() || interrupt {
+            let grace = Instant::now() + Duration::from_millis(if interrupt { 2250 } else { 500 });
             while Instant::now() < grace && child.try_wait()?.is_none() {
                 std::thread::sleep(Duration::from_millis(2));
             }

@@ -14,7 +14,7 @@ Only the Cargo example `conformance` accepts raw statements. The native parent
 starts a process with a private socket pair for each run. After a read-only
 transaction opens, the child waits for permission to hand the
 unchanged statement to libpq. Single-row mode counts text bytes before copying
-each cell. The first excess row closes the session without draining it.
+each cell. The first excess row triggers a cancel before the session closes without draining it.
 The conformance adapter keeps SQLSTATE but suppresses server text. The app alone
 receives the primary message and detail on its private pipe, capped at 16 KiB each.
 It seals them for the person's history alongside the code. A read-only
@@ -118,7 +118,8 @@ flight per attempt at a time: a second call made meanwhile joins it and gets its
    can slip in between the check and the hand-off.
 5. **The statement settles**: all its rows, a cap reached, or an error.
 6. **Cleanup**: an awaited `ROLLBACK`, then the session is closed and the run waits for the
-   socket to close. A cap, the guard or `close()` destroy the socket instead.
+  socket to close. A cap, the guard or `close()` request cancellation of a running
+  statement before destroying the socket.
 
 **Invariant:** the approved statement is the last statement that can have an effect. After it
 the executor sends only `ROLLBACK` and the protocol's Terminate. That is why a statement such
@@ -235,9 +236,11 @@ host, not to this package.
   comes first, or as soon as its socket
   fails or closes. After a sent cancel the run keeps its session, reads the server's answer
   and rolls back as usual.
-- **Closing a socket is local cleanup.** When a cap, the guard or `close()` destroys a session,
-  the server may go on with the statement until its next write to the socket or its
-  `statement_timeout`. Session advisory locks are released when the backend exits. On the
+- **Disconnection.** Both executors request cancellation before abandoning a running
+  statement. The native child also cancels on loss of its parent. PostgreSQL 14 and
+  later check the connection every two seconds during execution. If cancellation
+  fails and a tunnel hides the disconnect, the backend may keep working until
+  the network fails or a server limit fires. Session advisory locks are released when the backend exits. On the
   usual path the run answers after the server acknowledged the `ROLLBACK` and closed the
   session.
 

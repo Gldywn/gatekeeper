@@ -235,6 +235,13 @@ export function conformance({ name, create, target, prepareCode = "55000" }: Con
     });
 
     describe("stop and timeout", () => {
+      it("asks the backend to detect a vanished client where supported", async () => {
+        const sql = `select current_setting('client_connection_check_interval', true)`;
+        const outcome = await run(sql, { timeoutMs: 0 });
+        expect(outcome).toMatchObject({ ok: true });
+        if (outcome.ok) expect([null, "2s"]).toContain(outcome.rows[0]![0]);
+      });
+
       it("disables the statement timeout for Never", async () => {
         expect(
           await run("select current_setting('statement_timeout')", { timeoutMs: 0 }),

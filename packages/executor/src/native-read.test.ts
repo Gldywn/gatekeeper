@@ -314,15 +314,11 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       ["c", 25],
     ];
     const row = ["9007199254740993", "  é ", "", null];
+    const results = [[row], [row, row], [row, row], [["x".repeat(200000), "", "", null]]];
     const server = await peer({
-      onStatement(_sql, reply, seen) {
-        const rows =
-          seen.index === 0
-            ? [row]
-            : seen.index === 3
-              ? [["x".repeat(200000), "", "", null]]
-              : [row, row];
-        reply.send(...rowsReply(columns, rows));
+      finishCancel: true,
+      onStatement(_sql, reply) {
+        reply.send(...rowsReply(columns, results.shift()!));
       },
     });
     try {
@@ -472,6 +468,31 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await Promise.all([exec.close(), exec.close()]);
       expect(await next).toMatchObject({ kind: "connection", dispatched: false });
       expect(await exec.run(request())).toMatchObject({ kind: "refused" });
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
+  it.each(["close", "cap"])("cancels the backend before %s ends a read", async (reason) => {
+    const started = Promise.withResolvers<void>();
+    const server = await peer({
+      finishCancel: true,
+      onStatement(_sql, reply) {
+        started.resolve();
+        if (reason === "cap") reply.send(...rowsReply([["n", 23]], [["1"], ["2"]]).slice(0, -2));
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const result = exec.run(request({ timeoutMs: 0, maxRows: 1 }));
+      await started.promise;
+      if (reason === "close") await exec.close();
+      expect(await result).toMatchObject(
+        reason === "close"
+          ? { kind: "connection", dispatched: true }
+          : { truncated: true, rows: [["1"]] },
+      );
+      expect(server.connections[1]?.cancel).toEqual({ processID: 4242, secretKey: 1234 });
     } finally {
       await exec.close();
       await server.close();

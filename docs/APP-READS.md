@@ -251,8 +251,10 @@ closes it and reports the outcome as unknown.
 Approval and lease checks still apply before dispatch. The host renews the lease
 while the statement runs. A five-second idle transaction timeout applies between
 commands. After a read the app sends only `ROLLBACK` and closes the session.
-If a result exceeds the cap or the connection fails, the app closes without
-draining the result. The backend can take time to exit. Session advisory locks,
+At a read cap, on quit or on loss of the lease, the app requests cancellation
+before closing the session. PostgreSQL 14 and later also check for a disconnected
+client every two seconds. A tunnel can hide a lost connection, and the backend
+can take time to exit. Session advisory locks,
 prepared statements, cursors, listeners and settings do not carry over to the
 next read.
 

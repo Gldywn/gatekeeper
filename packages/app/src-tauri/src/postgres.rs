@@ -278,6 +278,9 @@ impl Client {
             "BEGIN TRANSACTION READ ONLY"
         })?;
         client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
+        if unsafe { pq::PQserverVersion(client.0) } >= 140000 {
+            client.command("SET LOCAL client_connection_check_interval = 2000")?;
+        }
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;
             unsafe {

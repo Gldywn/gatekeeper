@@ -203,6 +203,30 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     run.socket.destroy();
   }
 
+  function cancelBackend(run: Run): Promise<CancelOutcome> {
+    const { processID, secretKey } = run.session;
+    if (!run.peer || processID === null || secretKey === null) {
+      return Promise.resolve({ kind: "error", message: CANCEL_FAILED });
+    }
+    if (!run.cancelling) {
+      run.cancelling = track(sendCancel(run, processID, secretKey));
+      void run.cancelling.then(() => {
+        run.cancelling = undefined;
+      });
+    }
+    return run.cancelling;
+  }
+
+  async function abandon(run: Run, reason: "cap" | "guard" | "close") {
+    run.forced ??= reason;
+    if (run.phase === "running" && !run.stopped) {
+      // Stop consuming rows while the cancel travels on its separate connection.
+      run.session.connection.stream.pause();
+      await cancelBackend(run);
+    }
+    force(run);
+  }
+
   async function execute(request: RunRequest): Promise<RunOutcome> {
     const socket = new net.Socket();
     socket.setKeepAlive(true, 15_000);
@@ -212,6 +236,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     const run: Run = { phase: "setup", stopped: false, socket, session, peer: null };
     runs.set(request.attemptId, run);
     let connected = false;
+    let serverVersion = 0;
     let encodingChanged = false;
     // Whatever the driver does with a call's callback, a closed socket ends every wait below.
     const socketClosed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
@@ -222,6 +247,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
     session.connection.on(
       "parameterStatus",
       (message: { parameterName: string; parameterValue: string }) => {
+        if (message.parameterName === "server_version")
+          serverVersion = Number.parseInt(message.parameterValue, 10);
         if (message.parameterName === "client_encoding" && message.parameterValue !== "UTF8") {
           encodingChanged = true;
         }
@@ -234,7 +261,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       }
     });
     let guard = setTimeout(
-      () => force(run, "guard"),
+      () => void abandon(run, "guard"),
       Math.min(settings.connectTimeoutMs + request.timeoutMs + GUARD_MARGIN_MS, MAX_TIMER_MS),
     );
 
@@ -283,11 +310,12 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
           const size = sizeOf(row);
           // A cap is reached only by a row that would go past it, so exactly maxRows is complete.
           if (rows.length >= request.maxRows || bytes + size > request.maxBytes) {
-            force(run, "cap");
             resolve(
-              encodingChanged
-                ? failure("connection", ENCODING, true)
-                : { ok: true, fields: fieldsOf(shape), rows, truncated: true },
+              abandon(run, "cap").then(() =>
+                encodingChanged
+                  ? failure("connection", ENCODING, true)
+                  : { ok: true, fields: fieldsOf(shape), rows, truncated: true },
+              ),
             );
             return;
           }
@@ -347,6 +375,8 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         await session.query(
           `BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = ${request.timeoutMs}`,
         );
+        if (serverVersion >= 14)
+          await session.query("SET LOCAL client_connection_check_interval = 2000");
       } catch (error) {
         return setupFailure(error);
       }
@@ -437,7 +467,7 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
         settle = (ok) => {
           if (settled) return;
           settled = true;
-          if (ok) run.stopped = true;
+          if (ok && !run.forced) run.stopped = true;
           resolve(ok);
         };
       });
@@ -481,24 +511,12 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       }
       // Start before dialing. A hung cancel or a later retry cannot extend this wait.
       run.cancelGuard ??= setTimeout(() => force(run, "cancel"), 3000);
-      const { processID, secretKey } = run.session;
-      if (!run.peer || processID === null || secretKey === null) {
-        return { kind: "error", message: CANCEL_FAILED };
-      }
-      if (!run.cancelling) {
-        const cancelling = track(sendCancel(run, processID, secretKey));
-        run.cancelling = cancelling;
-        // Joined while in flight; a later call may try again.
-        void cancelling.then(() => {
-          run.cancelling = undefined;
-        });
-      }
-      return run.cancelling;
+      return cancelBackend(run);
     },
 
     async close() {
       closed = true;
-      for (const run of runs.values()) force(run, "close");
+      for (const run of runs.values()) void abandon(run, "close");
       while (pending.size > 0) await Promise.allSettled(pending);
     },
   };
