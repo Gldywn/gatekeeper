@@ -6,13 +6,7 @@ import { scenario } from "./fixtures";
 import { delegated } from "./host";
 
 const bolt = `<span class="charge">${autoIcon}</span>`;
-const discharge = `<svg viewBox="0 0 124 18" fill="none" stroke-linejoin="round" stroke-linecap="round">
-  <path d="M1 9H32L45 6L42 9L62 8L78 3L73 8L87 7L97 9H123" stroke="currentColor" stroke-width="2.4" opacity=".55"/>
-  <path d="M9 9H30L48 5L43 9L63 8L78 3L73 8L87 7L98 9H120" stroke="#e0ffff" stroke-width="1.2"/>
-  <path d="M50 9L63 12L60 10L78 14M78 4L90 2M91 8L104 6" stroke="currentColor" stroke-width=".9"/>
-</svg>`;
-const edge = `<span class="current-edge"><span class="surge">${discharge}</span></span>`;
-const circuit = `<span class="circuit" aria-hidden="true">${edge}${edge}</span>`;
+const trail = `<span class="cell-trail" aria-hidden="true"></span>`;
 
 // Two interlocking rows on each side feed the larger cell in the middle.
 const half = Array.from({ length: 6 }, (_, index) => {
@@ -28,9 +22,7 @@ const hive = `<span class="auto-hive" aria-hidden="true"><svg viewBox="-110 -21 
 </svg>${bolt}</span>`;
 
 export function preview() {
-  const arc = scenario.direction === "arc";
   let visible: string | undefined;
-  document.body.dataset.direction = scenario.direction;
   document.body.classList.toggle("still", scenario.still);
   function paint() {
     const on = document.querySelector("#instant")?.ariaChecked === "true";
@@ -41,6 +33,14 @@ export function preview() {
     const note = card?.querySelector<HTMLElement>('.cs-auto[role="status"]');
     if (!card || !note) return;
     const active = note.querySelector(".checking-read");
+    const approve = card.querySelector<HTMLButtonElement>("[data-approve]");
+    if (approve && on && active && !approve.disabled) {
+      approve.dataset.owned = "";
+      approve.disabled = true;
+    } else if (approve?.hasAttribute("data-owned") && (!on || !active)) {
+      delete approve.dataset.owned;
+      approve.disabled = false;
+    }
     const id = card.dataset.card;
     const running = card.classList.contains("running");
     const beat =
@@ -54,10 +54,16 @@ export function preview() {
     if ((card.dataset.beat ?? "") === beat) return;
     card.dataset.beat = beat;
     note.querySelector(".auto-signal")?.remove();
-    card.querySelector(".circuit")?.remove();
+    for (const edge of card.querySelectorAll(".cell-trail")) edge.remove();
     if (active) {
       const source = note.querySelector(".source")!;
       source.ariaHidden = String(on);
+      active.querySelector(".evaluating")?.remove();
+      if (on)
+        active.insertAdjacentHTML(
+          "beforeend",
+          '<span class="evaluating" aria-hidden="true">Evaluating…</span>',
+        );
       const model = source.textContent!.trim();
       active.querySelector(".sr-only")!.textContent = on ? evalNote(model) : "Checking…";
     }
@@ -66,7 +72,7 @@ export function preview() {
       return;
     }
     if (beat === "judging") visible = id;
-    if (arc && visible === id) card.querySelector(".sql")!.insertAdjacentHTML("beforeend", circuit);
+    if (visible === id) card.querySelector(".sql")!.insertAdjacentHTML("beforeend", trail + trail);
     if (beat === "approved") {
       note.lastElementChild?.remove();
       note.insertAdjacentHTML(
@@ -74,7 +80,7 @@ export function preview() {
         `<span class="accepted">${autoIcon}${AUTO_APPROVED}</span>`,
       );
     }
-    const mark = beat === "approved" ? checkIcon : arc ? bolt : hive;
+    const mark = beat === "approved" ? checkIcon : hive;
     note.insertAdjacentHTML(
       "beforeend",
       `<span aria-hidden="true" class="auto-signal">${mark}</span>`,
@@ -102,7 +108,7 @@ export function preview() {
   }).observe(document.body, {
     childList: true,
     subtree: true,
-    attributeFilter: ["aria-checked"],
+    attributeFilter: ["aria-checked", "disabled"],
   });
   for (const el of document.querySelectorAll(".checking-read")) {
     if (el.getAnimations().length === 0) el.classList.add("ready");

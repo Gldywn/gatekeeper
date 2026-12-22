@@ -3,7 +3,7 @@ import "./host";
 import "../src/main";
 import { scenario } from "./fixtures";
 
-if (scenario.direction) void import("./auto").then(({ preview }) => preview());
+if (scenario.swarm) void import("./auto").then(({ preview }) => preview());
 
 const { view } = scenario;
 if (view) {

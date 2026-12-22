@@ -71,16 +71,12 @@ if (scenario.judging) {
                 ? null
                 : ["personal_disclosure"],
         };
-        if (
-          scenario.direction &&
-          row.decision.concerns?.length === 0 &&
-          automatic.has(row.profileId)
-        ) {
+        if (scenario.swarm && row.decision.concerns?.length === 0 && automatic.has(row.profileId)) {
           delegated.add(row.id);
           settle({ action: "review", reference: row.reference, decision: "approve" });
         }
       },
-      scenario.wait + (scenario.direction && row !== pending[0] ? 10000 : 0),
+      scenario.wait + (scenario.swarm && row !== pending[0] ? 10000 : 0),
     );
   }
 }

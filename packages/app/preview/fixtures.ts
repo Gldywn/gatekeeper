@@ -17,15 +17,14 @@ const params = new URLSearchParams(
     : (document.body.dataset.fixtures ?? location.search),
 );
 const invoices = params.get("story") === "invoices";
-const direction = params.get("direction");
-const motion = direction === "arc" || direction === "hive" ? direction : undefined;
+const motion = params.get("direction") === "hive";
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
 };
 
 export const scenario = {
-  direction: motion,
+  swarm: motion,
   still: params.has("still"),
   view: params.get("view") ?? (motion ? "pending" : null),
   invoices,
