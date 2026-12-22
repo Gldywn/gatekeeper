@@ -100,8 +100,9 @@ mark. A type named in a masked argument can also run user code during
 conversion. Some stable built-ins that read server settings or file metadata,
 such as `current_setting` and `pg_tablespace_location`, still depend on the model.
 For direct references the driver checks names in the same session
-before automatic dispatch. An unresolved reference or a matching permission
-requires human review. The service
+before automatic dispatch. A matching permission, unknown relation or
+unsupported statement requires human review. If only column resolution
+fails, any mark on a referenced table or dependency requires review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.

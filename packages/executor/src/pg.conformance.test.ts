@@ -23,6 +23,93 @@ conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
   conformance({ name: "libpq", create: native, target, prepareCode: "0A000" });
+  it("covers the column dependencies PostgreSQL records for nested reads", async () => {
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const db = new pg.Client(target);
+    await db.connect();
+    try {
+      await db.query("BEGIN");
+      for (const sql of [
+        "SELECT id,total FROM orders WHERE user_id IN (SELECT id FROM users WHERE phone IS NOT NULL)",
+        "SELECT (SELECT (SELECT u.phone FROM products LIMIT 1)) FROM users u",
+        "SELECT (SELECT phone FROM products LIMIT 1) FROM users",
+        "SELECT (SELECT id FROM products LIMIT 1) FROM users",
+        "SELECT (SELECT u.id FROM products u LIMIT 1) FROM users u",
+        "SELECT (SELECT public.users.email FROM products users LIMIT 1) FROM users",
+        "SELECT a.x FROM (SELECT phone FROM users) a(x)",
+        "SELECT b.* FROM (SELECT a.x AS y FROM (SELECT phone FROM users) a(x)) b",
+        "SELECT v.x FROM users u CROSS JOIN LATERAL (VALUES (u.phone), (u.email)) v(x)",
+        "SELECT o.x FROM users u, LATERAL (SELECT u.phone AS x FROM orders WHERE user_id=u.id) o",
+        "SELECT 1 AS x FROM users u WHERE EXISTS (SELECT 1 FROM orders o JOIN products p ON p.id=o.id AND u.phone=p.sku)",
+        "SELECT 1 AS x FROM users u WHERE EXISTS (SELECT 1 FROM orders WHERE user_id=u.id ORDER BY total)",
+        "SELECT * FROM (SELECT id FROM users ORDER BY phone) s",
+        "SELECT * FROM (SELECT count(*) FROM users HAVING max(phone) IS NOT NULL) s",
+        "SELECT * FROM (SELECT row_number() OVER w FROM users WINDOW w AS (PARTITION BY phone ORDER BY email)) s",
+        "SELECT * FROM (SELECT DISTINCT ON (phone) id FROM users) s",
+        "SELECT * FROM (SELECT count(*) FILTER (WHERE phone IS NULL) FROM users) s",
+        "WITH users AS (SELECT phone FROM users) SELECT phone FROM users",
+        "WITH users AS (SELECT sku FROM products) SELECT email FROM public.users",
+        "WITH users AS (SELECT sku FROM products) SELECT sku FROM users",
+        "WITH a(x) AS (SELECT phone FROM users), b AS (SELECT x AS y FROM a) SELECT y FROM b",
+        "WITH a AS (SELECT phone FROM users) SELECT (WITH a AS (SELECT sku FROM products) SELECT sku FROM a LIMIT 1) FROM a",
+        "WITH RECURSIVE a(n) AS (SELECT id FROM users UNION ALL SELECT a.n+1 FROM a WHERE a.n<2) SELECT * FROM a",
+        "WITH RECURSIVE a AS (SELECT x FROM b), b(x) AS (SELECT email FROM users) SELECT * FROM a",
+        "SELECT id FROM users UNION SELECT user_id FROM orders INTERSECT SELECT id FROM products EXCEPT SELECT company_id FROM users",
+        "SELECT id FROM users UNION ALL SELECT user_id FROM orders ORDER BY id",
+        "(WITH u AS (SELECT phone FROM users) SELECT phone FROM u) UNION ALL SELECT sku FROM products",
+        "VALUES ((SELECT max(phone) FROM users)), ((SELECT min(sku) FROM products))",
+        "SELECT x FROM users AS u(a,b,c,x)",
+        "SELECT j.phone FROM (users u JOIN products p ON u.id=p.id) j",
+        "SELECT j.x FROM (users u JOIN products p USING(id)) j(k,b,c,x)",
+        "SELECT j.id FROM users u JOIN products p USING(id) AS j",
+        "SELECT id FROM users NATURAL JOIN products",
+        "SELECT 1 AS x FROM users NATURAL JOIN orders",
+        "SELECT 1 AS x FROM users a JOIN (products b JOIN orders c USING(id)) USING(id)",
+        "SELECT 1 AS x FROM users u JOIN (SELECT user_id AS id FROM orders) o USING(id)",
+        "SELECT u.* FROM users u",
+        "SELECT * FROM (SELECT u.* FROM users u) s",
+        "SELECT p.id FROM products p, LATERAL (SELECT p.sku FROM users) q",
+        "SELECT * FROM (SELECT phone FROM users WHERE email IS NOT NULL) s",
+        "SELECT u FROM users u",
+        "SELECT (SELECT u) FROM users u",
+        "SELECT u FROM users u, (VALUES (1)) v(u)",
+        "SELECT (SELECT u FROM products u LIMIT 1) FROM users",
+        "SELECT count(*) FROM users",
+      ]) {
+        await db.query(`CREATE TEMP VIEW observed AS ${sql}`);
+        // Sub-ID zero can mean either a whole row or no column at all.
+        const { rows } = await db.query(`
+          SELECT DISTINCT n.nspname AS schema,c.relname AS "table",a.attname AS "column"
+          FROM pg_rewrite w JOIN pg_depend d ON d.classid='pg_rewrite'::regclass
+            AND d.objid=w.oid AND d.refclassid='pg_class'::regclass
+          JOIN pg_class c ON c.oid=d.refobjid AND c.oid<>w.ev_class
+          JOIN pg_namespace n ON n.oid=c.relnamespace
+          LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.refobjsubid
+          WHERE w.ev_class='pg_temp.observed'::regclass`);
+        await db.query("DROP VIEW pg_temp.observed");
+        const plan = postgresPermissions(sql);
+        const columns = rows.filter((r) => r.column !== null);
+        const marks = columns.map((r) => ({ ...r, property: "personal_data", value: true }));
+        const { permissions } = nativeStructure(target, { plan, marks });
+        expect(permissions.unresolved, sql).toBe(false);
+        for (const column of columns) {
+          expect(permissions.columns, sql).toContainEqual(column);
+          expect(permissions.hits, sql).toContainEqual({ ...column, property: "personal_data" });
+        }
+        if (sql === "SELECT (SELECT id FROM products LIMIT 1) FROM users") {
+          expect(columns).toEqual([{ schema: "public", table: "products", column: "id" }]);
+          expect(permissions.columns).toEqual(columns);
+        }
+        if (sql === "SELECT u FROM users u" || sql === "SELECT count(*) FROM users")
+          expect(rows).toEqual([{ schema: "public", table: "users", column: null }]);
+      }
+    } finally {
+      await db.query("ROLLBACK");
+      await db.end();
+    }
+  }, 30000);
   it("holds protected references before dispatch and honors independent column exceptions", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
@@ -52,6 +139,10 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "SELECT count(*) FROM users GROUP BY phone",
         "SELECT * FROM users",
         "SELECT u.* FROM users u",
+        "SELECT u FROM users u",
+        "SELECT (SELECT u) FROM users u",
+        "SELECT row_to_json(u) FROM users u",
+        "SELECT (SELECT x FROM (SELECT phone FROM users) q(x) LIMIT 1)",
         "SELECT u.id FROM users u JOIN users v USING(phone)",
       ])
         expect(await auto(sql), sql).toMatchObject({
@@ -88,10 +179,16 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         permissions: { unresolved: true },
       });
       expect(await auto("SELECT id FROM missing")).toMatchObject(held);
-      expect(await auto("SELECT 1 UNION SELECT 2", [])).toMatchObject({
-        ...held,
-        permissions: { unresolved: true },
-      });
+      expect(await auto("SELECT 1 UNION SELECT 2", [])).toMatchObject({ ok: true });
+      expect(
+        await auto("SELECT id FROM users WHERE id IN (SELECT user_id FROM orders)"),
+      ).toMatchObject({ ok: true });
+      expect(
+        await auto("SELECT id FROM users WHERE id IN (SELECT id FROM missing)", []),
+      ).toMatchObject(held);
+      expect(
+        await auto("SELECT id FROM users WHERE id IN (SELECT id FROM users WHERE phone IS NULL)"),
+      ).toMatchObject(held);
       expect(await auto("SELECT tablename FROM pg_catalog.pg_tables")).toMatchObject(held);
       expect
         .soft(
@@ -187,7 +284,36 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     // About thirty reads in sequence, each with its own login and catalog check: 3 to 4 s
     // on a hosted runner, and past the 5 s default on a slower one.
   }, 20_000);
-  it("attributes a USING key to its join operands while checking every protected target", async () => {
+  it("allows incomplete column lookup only across known, unmarked relations", async () => {
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const schema = "permission_fixtures";
+    const mark = { schema, table: "child", column: "id", property: "client_data", value: true };
+    const check = (from: string, marks: object[]) =>
+      nativeStructure(target, {
+        plan: postgresPermissions(
+          `SELECT p.sku FROM (SELECT * FROM products) p JOIN ${from} USING(id)`,
+        ),
+        marks,
+      }).permissions;
+    const pass = { unresolved: false, hits: [], columns: [] };
+    const hold = { unresolved: true, columns: [] };
+    expect(check("users", [mark])).toEqual(pass);
+    expect(
+      check("users", [{ ...mark, schema: "public", table: "users", column: "phone" }]),
+    ).toMatchObject(hold);
+    expect(
+      check("users", [{ ...mark, schema: "public", table: "users", column: null }]),
+    ).toMatchObject(hold);
+    expect(check(`${schema}.parent`, [mark])).toMatchObject(hold);
+    expect(check(`${schema}.child`, [{ ...mark, table: "parent" }])).toMatchObject(hold);
+    expect(
+      check(`${schema}.visible`, [{ ...mark, schema: "public", table: "users", column: "email" }]),
+    ).toMatchObject(hold);
+    expect(check("absent", []).unresolved).toBe(true);
+  });
+  it("attributes a USING key only to its join operands", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
@@ -204,10 +330,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     const child = { ...mark, table: "child", property: "personal_data" };
     const { permissions } = nativeStructure(target, { plan, marks: [mark, child] });
     expect(permissions.unresolved).toBe(false);
-    expect(permissions.hits).toMatchObject([
-      { table: "child", property: "personal_data" },
-      { table: "parent", property: "always_ask" },
-    ]);
+    expect(permissions.hits).toEqual([]);
     expect(permissions.columns).toHaveLength(2);
     for (const table of ["users", "products"])
       expect(permissions.columns).toContainEqual({ schema: "public", table, column: "id" });
@@ -226,18 +349,30 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
     expect(await loadPgParser()).toBe(true);
-    const resolve = (from: string) =>
+    const resolve = (from: string, marks: object[] = []) =>
       nativeStructure(target, {
         plan: postgresPermissions(`SELECT a.id FROM ${from}`),
-        marks: [],
+        marks,
       }).permissions;
     for (const from of [
       "users a JOIN products b USING(phone) CROSS JOIN users c",
       "products a JOIN users b USING(phone)",
       "(users a CROSS JOIN products b) JOIN users c USING(id)",
       "((users a JOIN products b USING(id, id)) CROSS JOIN users c) JOIN products d USING(id)",
-    ])
-      expect(resolve(from)).toMatchObject({ unresolved: true, columns: [] });
+    ]) {
+      expect(resolve(from)).toMatchObject({ unresolved: false, columns: [] });
+      expect(
+        resolve(from, [
+          {
+            schema: "public",
+            table: "users",
+            column: "email",
+            property: "client_data",
+            value: true,
+          },
+        ]),
+      ).toMatchObject({ unresolved: true, columns: [] });
+    }
     for (const from of [
       "users a JOIN products b USING(id) JOIN permission_fixtures.parent c USING(id)",
       "users a JOIN (products b JOIN permission_fixtures.parent c USING(id)) USING(id)",

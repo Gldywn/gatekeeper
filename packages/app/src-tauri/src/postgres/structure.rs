@@ -85,11 +85,12 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, 
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
         return Err(());
     }
-    let resolved = check(
+    let mut resolved = check(
         client,
         concat!(include_str!("readable.sql"), include_str!("references.sql")),
-        plan.clone(),
+        json!({"sources":plan["sources"]}),
     )?;
+    references::resolve(plan, &mut resolved, &input["marks"])?;
     let check = evaluate_permissions(&resolved, plan, &input["marks"])?;
     Ok((check, resolved["view"].clone()))
 }
