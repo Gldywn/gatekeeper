@@ -3,6 +3,8 @@
 # into Applications. Neither local mode submits anything for notarization.
 set -Eeuo pipefail
 
+updater_key=${GATEKEEPER_UPDATER_KEY:-}
+unset GATEKEEPER_UPDATER_KEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 cd "$(dirname "$0")/../../.."
 mode=$*
 if [[ $mode == --install ]]; then
@@ -24,6 +26,13 @@ if [[ $mode == --local || $mode == --install ]]; then
   export GATEKEEPER_LOCAL_COMMIT=$revision
 else
   : "${GATEKEEPER_NOTARY_PROFILE:?Choose a notarytool keychain profile}"
+  if [[ ! -f $updater_key || ! -r $updater_key ]]; then
+    echo "Set GATEKEEPER_UPDATER_KEY to a readable signing key file." >&2
+    exit 1
+  fi
+  version=$(jq -er .version package.json)
+  tag="v$version"
+  repo=Gldywn/gatekeeper
 fi
 profile=${GATEKEEPER_NOTARY_PROFILE:-}
 unset GATEKEEPER_NOTARY_PROFILE
@@ -98,6 +107,23 @@ assess() {
   grep -Fx 'source=Notarized Developer ID' <<<"$assessment"
 }
 
+check_draft() {
+  local tagged
+  tagged=$(gh api "repos/$repo/commits/$tag" --jq .sha)
+  if [[ $tagged != "$revision" ]] ||
+    ! gh release view "$tag" --repo "$repo" --json isDraft,assets |
+      jq -e '.isDraft == true and .assets == []' >/dev/null; then
+    echo "Expected an empty draft release for $tag at $revision." >&2
+    exit 1
+  fi
+}
+
+make_update() {
+  GATEKEEPER_UPDATER_KEY="$updater_key" bash packages/app/scripts/update.sh "$1" "$version"
+  packages/app/src-tauri/target/debug/examples/verify-update "$1"
+}
+
+if [[ $mode == --upload ]]; then check_draft; fi
 echo "$revision"
 sw_vers
 xcodebuild -version
@@ -128,6 +154,24 @@ if [[ $mode == --install ]]; then
   exit
 fi
 if [[ $mode != --local ]]; then
+  source packages/app/scripts/developer-id.sh
+  identifier=$(jq -er .identifier packages/app/src-tauri/tauri.conf.json)
+  team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  [[ $team =~ ^[A-Z0-9]{10}$ ]] || exit 1
+  requirement="$(developer_id "$team") and identifier \"$identifier\""
+  codesign --verify --strict --deep -R="$requirement" "$app"
+  test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$identifier"
+  test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+  unexpected=$(find "$app" ! -type d \( ! -type f -o -links +1 -o -name '._*' \) -print)
+  test -z "$unexpected"
+  # Exercise the signer and the configured public key before waiting for Apple.
+  cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml \
+    --target-dir packages/app/src-tauri/target --example verify-update
+  mkdir -p "$run/probe/Gatekeeper.app"
+  echo "Checking the updater key." >&3
+  make_update "$run/probe"
+  rm -rf "$run/probe"
+  check_source
   # This local check can give a generic rejection even when strict verification passes.
   # Apple must still accept the submission and the stapled app must pass distribution.
   if ! syspolicy_check notary-submission "$app" 2>&1 | tee /dev/fd/3; then
@@ -178,18 +222,25 @@ scripts/plugin-zip.sh "$run"
 cp legacy/beekeeper-plugin/manifest.json "$run/manifest.json"
 plugin="$run/gatekeeper-$(jq -er .version "$run/manifest.json").zip"
 check_source
+echo "Signing the app update." >&3
+make_update "$run"
+copy="$run/unpacked/Gatekeeper.app"
+diff -qr "$app" "$copy"
+test "$(plutil -extract CFBundleIdentifier raw "$copy/Contents/Info.plist")" = "$identifier"
+test "$(plutil -extract CFBundleShortVersionString raw "$copy/Contents/Info.plist")" = "$version"
+codesign --verify --strict --deep -R="$requirement" "$copy"
+xcrun stapler validate "$copy"
+assess -t exec "$copy"
+syspolicy_check distribution "$copy" 2>&1
+check_source
 echo "Verified $dmg"
 echo "Verified $dmg" >&3
 
 if [[ $mode == --upload ]]; then
-  repo=Gldywn/gatekeeper
-  tag="v$(jq -er .version package.json)"
-  tagged=$(gh api "repos/$repo/commits/$tag" --jq .sha)
-  if [[ $tagged != "$revision" ]] ||
-    ! gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft | grep -Fxq true; then
-    echo "Expected a draft release for $tag at $revision." >&2
-    exit 1
-  fi
-  gh release upload "$tag" --repo "$repo" "$dmg" "$run/manifest.json" "$plugin"
-  echo "Attached the disk image and Beekeeper plugin to draft $tag." >&3
+  check_draft
+  # gh can upload files concurrently. Never advertise an incomplete set.
+  gh release upload "$tag" --repo "$repo" "$dmg" "$plugin" "$run/Gatekeeper.app.tar.gz"
+  gh release upload "$tag" --repo "$repo" "$run/manifest.json"
+  gh release upload "$tag" --repo "$repo" "$run/latest.json"
+  echo "Attached the disk image, Beekeeper plugin and update to draft $tag." >&3
 fi
