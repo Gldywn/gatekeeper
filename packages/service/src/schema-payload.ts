@@ -27,8 +27,7 @@ export function schemaPayload(
   now: number,
   filter: SchemaFilter = {},
 ): unknown {
-  // Checked first: with no connection there is no dialect either, so the introspection query the
-  // access-off answer suggests could not be written.
+  // A missing connection says nothing about its Schema access setting.
   if (!conn) {
     return {
       available: false,
