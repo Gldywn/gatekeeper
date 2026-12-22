@@ -40,7 +40,11 @@ pub struct Connection {
     pub ca: Option<Certificate>,
 }
 
-fn tcp_host(host: &str) -> bool {
+pub(crate) fn plain(text: &str) -> bool {
+    text.len() <= 1024 && !text.contains(char::is_control)
+}
+
+pub(crate) fn tcp_host(host: &str) -> bool {
     if host.parse::<IpAddr>().is_ok() {
         return true;
     }
@@ -75,6 +79,6 @@ impl Fields {
             && self.name.encode_utf16().count() <= 200
             && [&self.name, &self.user, &self.database]
                 .iter()
-                .all(|s| s.len() <= 1024 && !s.contains(char::is_control))
+                .all(|s| plain(s))
     }
 }
