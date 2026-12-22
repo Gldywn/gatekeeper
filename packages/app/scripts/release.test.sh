@@ -1,10 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 
-case ${0##*/} in
-  dmg.sh) touch "$2"; exit 0 ;;
+tool=${0##*/}
+# A local build stops before every one of these.
+if [[ ${result:-} == Local && $tool =~ ^(xcrun|spctl|syspolicy_check|gh|zip)$ ]]; then
+  echo "$tool $*" >> forbidden
+  exit 1
+fi
+case $tool in
+  dmg.sh)
+    if [[ $result == Local ]]; then test "$3" = --unstapled; else test $# = 2; fi
+    touch "$2"
+    exit 0 ;;
+  node|codesign) echo "$tool $*" >> calls; exit 0 ;;
+  syspolicy_check) exit 0 ;;
   git)
     if [[ $1 == rev-parse ]]; then echo test-commit; fi
+    if [[ $1 == status && -n ${changes:-} ]]; then echo "$changes"; fi
     exit 0 ;;
   gh)
     case "$1 $2" in
@@ -53,7 +65,7 @@ if [[ ${0##*/} == xcrun ]]; then
 fi
 
 scripts=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir -p bin packages/app/scripts packages/app/src-tauri node_modules/.pnpm legacy scripts
@@ -64,22 +76,43 @@ cp "$scripts/../../../LICENSE" .
 echo '{"version":"1.4.0"}' > package.json
 touch packages/app/src-tauri/service-node-version pnpm-lock.yaml node_modules/.pnpm/lock.yaml
 ln -s "$scripts/release.test.sh" packages/app/scripts/dmg.sh
-for tool in git gh xcrun spctl; do
+for tool in git gh xcrun spctl syspolicy_check node codesign; do
   ln -s "$scripts/release.test.sh" "bin/$tool"
 done
 # Never fall back to the real Apple tools if a stub is missing.
 for tool in dirname cmp mkdir mktemp cat jq grep tee bash cp touch rm diff cut find sed sort zip unzip shasum; do
   ln -s "$(command -v "$tool")" "bin/$tool"
 done
-for tool in sw_vers xcodebuild rustc cargo node pnpm ditto codesign syspolicy_check osascript plutil; do
+for tool in sw_vers xcodebuild rustc cargo pnpm ditto osascript plutil; do
   ln -s /usr/bin/true "bin/$tool"
 done
 
 run() {
   env -i PATH="$work/bin" result="$1" draft="${draft:-true}" tagged="${tagged:-test-commit}" \
-    GATEKEEPER_SIGNING_IDENTITY=test \
-    GATEKEEPER_NOTARY_PROFILE=test-profile /bin/bash packages/app/scripts/release.sh "${@:2}" >terminal 2>&1
+    changes="${changes:-}" GATEKEEPER_SIGNING_IDENTITY="${identity-test}" \
+    GATEKEEPER_NOTARY_PROFILE="${profile-test-profile}" \
+    /bin/bash packages/app/scripts/release.sh "${@:2}" >terminal 2>&1
 }
+# A local build needs no notary profile and leaves the disk image as its only product.
+profile='' run Local --local
+image=$(tail -n 1 terminal)
+[[ $image == "$(pwd -P)"/.orch/local.*/Gatekeeper-local-test-co-not-notarized.dmg && -f $image ]] || exit 1
+test "$(ls "$(dirname "$image")")" = "$(printf '%s\n' "${image##*/}" release.log)"
+test ! -e forbidden
+grep -Fx 'node packages/app/src-tauri/check-bundle.mjs --signed' calls
+grep -E '^codesign --sign test --timestamp .*-not-notarized\.dmg$' calls
+if grep -F Verified terminal; then exit 1; fi
+refuse() {
+  if "$@"; then echo "Not refused: $*" >&2; exit 1; fi
+}
+refuse run Local --local --upload
+refuse run Local --upload --local
+identity=- refuse run Local --local
+identity='' refuse run Local --local
+changes=' M README.md' refuse run Local --local
+profile='' refuse run Local
+test ! -e forbidden
+test "$(echo .orch/*)" = .orch/local.*
 if run Rejected; then exit 1; fi
 grep -F 'Team is not yet configured for notarization.' terminal
 grep -F '"statusCode": 7000' .orch/release.*/release.log

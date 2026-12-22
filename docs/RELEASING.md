@@ -99,6 +99,26 @@ under `.orch/`. Only use `Gatekeeper.dmg` after the script prints
 `Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
 The command above prepares the files without uploading them to GitHub.
 
+### Build a disk image for this Mac only
+
+To use the app on the Mac that builds it before notarization is available, run the script
+with `--local`. It needs the same clean checkout, Developer ID identity and Finder
+permission, but no notary profile.
+
+```zsh
+read 'identity?Developer ID Application hash: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" packages/app/scripts/release.sh --local
+```
+
+It builds, signs and checks the app and its disk image as for a release, then stops. It
+contacts Apple only for the signature timestamps, builds no plugin files and refuses
+`--upload`. The last line is the path of the image,
+`Gatekeeper-local-<commit>-not-notarized.dmg`.
+
+macOS requires notarization only for files marked with the `com.apple.quarantine` attribute,
+which browsers and AirDrop add. Never share this image: another Mac would block it. The app
+itself behaves like a release. It uses the same data and Keychain items, checks for
+updates and sends the [daily ping](USAGE-DATA.md#daily-ping).
+
 ## PostgreSQL TLS roots
 
 The app and the conformance build use the [bundled root certificates](https://nodejs.org/api/tls.html#tlsrootcertificates)
@@ -173,7 +193,7 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
 
-Leave the Release PR open until the release script can produce the signed assets.
+Leave the Release PR open until the release script also produces the signed update archive and `latest.json`.
 
 ## The Beekeeper Studio plugin in app releases
 

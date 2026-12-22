@@ -3,6 +3,7 @@ set -euo pipefail
 
 app=${1:?Missing app bundle}
 dmg=${2:?Missing output path}
+stapling=${3:-}
 scripts=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gatekeeper-image.XXXXXX")
 mount="$work/Gatekeeper"
@@ -54,7 +55,7 @@ test "$(readlink "$mount/Applications")" = /Applications
 cmp "$scripts/background.png" "$mount/.background/background.png"
 diff -qr "$app" "$mount/Gatekeeper.app"
 bash "$scripts/sign.sh" "$mount/Gatekeeper.app" --verify
-if [[ -n ${GATEKEEPER_SIGNING_IDENTITY:-} ]]; then
+if [[ -n ${GATEKEEPER_SIGNING_IDENTITY:-} && $stapling != --unstapled ]]; then
   xcrun stapler validate "$mount/Gatekeeper.app"
 fi
 detach
