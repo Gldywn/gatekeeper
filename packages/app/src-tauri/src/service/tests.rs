@@ -540,31 +540,22 @@ fn a_failed_load_leaves_the_waiting_read_to_a_person() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
-fn a_person_can_decide_during_the_load_and_that_decision_stands() {
+fn a_person_can_reject_but_not_approve_during_an_automatic_check() {
     let mut cold = Cold::new();
     let rejected = cold.submit("SELECT 1");
-    let approved = cold.submit("SELECT 2");
+    let held = cold.submit("SELECT 2");
     cold.pass(Duration::from_millis(300));
     assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
     cold.decide(rejected, "reject").unwrap();
-    cold.decide(approved, "approve").unwrap();
-    assert!(cold.judging("SELECT 2").is_null());
-    assert!(cold.decide(approved, "approve").is_err());
-    let source = |c: &Cold| {
-        let waiting = c.host.reviews.waiting();
-        let card = waiting.into_iter().find(|(r, _, _)| *r == approved);
-        card.map(|(_, bound, _)| bound["source"].clone())
-    };
-    assert!(source(&cold).is_none_or(|s| s == "human"));
+    assert_eq!(cold.decide(held, "approve").unwrap(), "waiting");
+    assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
     cold.release();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        cold.step();
-        assert!(source(&cold).is_none_or(|s| s == "human"));
-        assert!(cold.view("SELECT 1").is_none());
-        assert!(cold.judging("SELECT 2").is_null());
-    }
-    assert_eq!(cold.approvals, 0);
+    cold.until("never approved", |c| c.approvals == 1);
+    assert!(cold.view("SELECT 1").is_none());
+    assert_eq!(cold.view("SELECT 2").unwrap()["automatic"], true);
+    cold.until("never returned", |c| {
+        c.view("SELECT 2").is_none_or(|v| v["automatic"].is_null())
+    });
     cold.end();
 }
 
@@ -794,8 +785,7 @@ fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
             let human = (json!("approved"), json!("human"));
             assert_eq!(recorded(&mut cold, &sql), human);
         } else {
-            // The withdrawn approval stays on the record, so the source alone proves no run.
-            let declined = (json!("rejected"), json!("automatic"));
+            let declined = (json!("rejected"), Value::Null);
             assert_eq!(recorded(&mut cold, &sql), declined);
         }
     }

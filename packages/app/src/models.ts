@@ -67,7 +67,7 @@ export function concernText(
   const automatic = !finding && judging?.automatic;
   const source = `<span class="source"${automatic ? ' aria-hidden="true"' : ""}>${artwork(model.model).icon}${escapeName(model.name)}</span>`;
   if (automaticRun) return source + approved;
-  if (automatic) return beat === "judging" ? source + evaluating(model.name) : source;
+  if (automatic) return source + evaluating(model.name, beat === "judging");
   if (!finding) return source + checkingRead;
   const { concerns, reason } = finding;
   const both =

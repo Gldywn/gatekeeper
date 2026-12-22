@@ -39,7 +39,10 @@ it("announces Auto mode once and attributes only its own run", () => {
   expect(pending).toContain("Auto mode is evaluating this read with &lt;Cloud&gt;.");
   expect(pending).toContain('aria-hidden="true"><span class="evaluating">Evaluating…');
   expect(pending).not.toContain("Checking…");
-  expect(concernText(null, model)).not.toContain("Evaluating…");
+  const early = concernText(null, model);
+  expect(early).not.toContain("Evaluating…");
+  expect(early).toContain('id="auto-evaluation" hidden>Auto mode is evaluating');
+  expect(pending).toContain('id="auto-evaluation" class="sr-only">Auto mode is evaluating');
   expect(concernText(null, { ...model, automatic: false })).toContain(spinner);
   const finding = { ...model, concerns: [] };
   expect(concernText(finding, undefined, "approved")).toContain("Approved automatically");

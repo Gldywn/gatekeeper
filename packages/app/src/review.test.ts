@@ -8,11 +8,13 @@ import { positional } from "./result-row";
 import { formatted } from "./results";
 import {
   afterDecision,
+  approvalCue,
   autoChecks,
   holdApproval,
   judging,
   localReviews,
   nextWaiting,
+  pendingRefresh,
   type Review,
   reviewCard,
   setApproval,
@@ -31,6 +33,67 @@ const row = (id: string, changes: Partial<Review> = {}): Review => ({
   createdAt: 1,
   expiresAt: Date.now() + 60_000,
   ...changes,
+});
+
+it("lets the press finish before late inspection replaces a waiting card", () => {
+  let pressed = true;
+  const card = {
+    dataset: { card: "a" },
+    querySelector: (selector: string) =>
+      pressed && selector === ".dbar button:active" ? {} : null,
+  };
+  const queue = { querySelector: () => card } as unknown as HTMLElement;
+  const pane = { scrollTop: 0 } as HTMLElement;
+  expect(pendingRefresh(queue, pane, row("a"))).toBe("defer");
+  expect(pendingRefresh(queue, pane, row("b"))).toBeUndefined();
+  expect(pendingRefresh(queue, pane, row("a", { startedAt: 1 }))).toBeUndefined();
+  pressed = false;
+  expect(pendingRefresh(queue, pane, row("a"))).toHaveProperty("restore");
+});
+
+it("restores both scroll positions after inspection even without a draft", () => {
+  const pane = { scrollTop: 150 } as HTMLElement;
+  const sql = { scrollTop: 85 };
+  const card = {
+    dataset: { card: "a" },
+    querySelector: (selector: string) => (selector === ".sql" ? sql : null),
+  };
+  const fresh = { scrollTop: 0 };
+  const queue = {
+    querySelector: (selector: string) => (selector === ".card .sql" ? fresh : card),
+  } as unknown as HTMLElement;
+  const keep = pendingRefresh(queue, pane, row("a"));
+  if (!keep || keep === "defer") throw Error();
+  expect(keep.draft).toBeNull();
+  pane.scrollTop = 0;
+  keep.restore();
+  expect([pane.scrollTop, fresh.scrollTop]).toEqual([150, 85]);
+});
+
+it("explains the automatic hold and restores the scroll cue only for unread SQL", () => {
+  const described = () => {
+    const attrs = new Map<string, string>();
+    return {
+      getAttribute: attrs.get.bind(attrs),
+      setAttribute: attrs.set.bind(attrs),
+      removeAttribute: attrs.delete.bind(attrs),
+    } as unknown as HTMLButtonElement;
+  };
+  const button = described();
+  const sql = described();
+  const cue = { id: "gate-a", hidden: false, style: { visibility: "" } } as HTMLElement;
+  const update = (owned: boolean, endSeen: boolean) => {
+    approvalCue(button, sql, cue, owned, endSeen);
+    return [
+      button.getAttribute("aria-describedby"),
+      sql.getAttribute("aria-describedby"),
+      cue.style.visibility,
+    ];
+  };
+  expect(update(true, false)).toEqual(["auto-evaluation", undefined, "hidden"]);
+  expect(update(false, false)).toEqual(["gate-a", "gate-a", ""]);
+  expect(update(true, true)).toEqual(["auto-evaluation", undefined, "hidden"]);
+  expect(update(false, true)).toEqual([undefined, undefined, "hidden"]);
 });
 
 const checking = { model: "test", name: "Test", automatic: true };

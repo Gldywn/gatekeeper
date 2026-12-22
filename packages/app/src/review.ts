@@ -191,6 +191,40 @@ export function setApproval(button: HTMLButtonElement, row: Review, blocked: boo
   button.toggleAttribute("data-owned", owned);
   const disabled = owned || blocked || Date.now() >= row.expiresAt;
   if (button.disabled !== disabled) button.disabled = disabled;
+  return owned;
+}
+
+// A late inspection can land between pointerdown and click on the same proposal.
+export function pendingRefresh(queue: HTMLElement, pane: HTMLElement, row?: Review) {
+  const card = queue.querySelector<HTMLElement>("[data-card]:not(.running)");
+  if (!row || row.startedAt || card?.dataset.card !== row.id) return;
+  if (card.querySelector(".dbar button:active")) return "defer";
+  const top = pane.scrollTop;
+  const sqlTop = card.querySelector(".sql")?.scrollTop ?? 0;
+  return {
+    draft: card.querySelector<HTMLInputElement>("[data-deny-input]"),
+    restore() {
+      queue.querySelector(".card .sql")!.scrollTop = sqlTop;
+      pane.scrollTop = top;
+    },
+  };
+}
+
+export function approvalCue(
+  button: HTMLButtonElement,
+  sql: HTMLElement,
+  cue: HTMLElement,
+  owned: boolean,
+  endSeen: boolean,
+) {
+  const description = owned ? "auto-evaluation" : endSeen ? null : cue.id;
+  if (button.getAttribute("aria-describedby") === description) return;
+  cue.inert = owned;
+  cue.style.visibility = owned || endSeen ? "hidden" : "";
+  if (description) button.setAttribute("aria-describedby", description);
+  else button.removeAttribute("aria-describedby");
+  if (owned || endSeen) sql.removeAttribute("aria-describedby");
+  else if (!cue.hidden) sql.setAttribute("aria-describedby", cue.id);
 }
 
 export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void) {
@@ -419,28 +453,22 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       );
     }
     if (prompt) place();
-    const draft =
-      row &&
-      !row.startedAt &&
-      queue.querySelector<HTMLElement>("[data-card]")?.dataset.card === row.id
-        ? queue.querySelector<HTMLInputElement>("[data-deny-input]")
-        : null;
     const now = Date.now();
     const check = row && judging(row, now);
     const evaluating = row && checks.visible(row);
     const running = !!(row?.startedAt && row.automatic);
     const beat = evaluating ? "judging" : running ? "approved" : undefined;
     const finding = row ? concernText(row.decision, check, beat) : "";
-    const redraw = next !== shown;
+    const keep = next !== shown ? pendingRefresh(queue, pane, row) : undefined;
+    const redraw = next !== shown && keep !== "defer";
     const returning =
       !!row?.decision &&
       !running &&
       queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
     if (redraw) {
       // Refresh late findings without taking focus or losing a change request.
+      const draft = keep?.draft ?? null;
       const focused = draft === document.activeElement;
-      const top = pane.scrollTop;
-      const sqlTop = queue.querySelector(".card .sql")?.scrollTop ?? 0;
       shown = next;
       clear();
       close.hidden = !next;
@@ -449,10 +477,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       queue.hidden = !row;
       if (row) showCard(row, draft, focused, finding);
       else if (item && entry) void showResult(item, entry);
-      if (draft) {
-        find(".card .sql").scrollTop = sqlTop;
-        pane.scrollTop = top;
-      }
+      keep?.restore();
     }
     if (row && (redraw || finding !== modelHtml)) {
       // The verdict must not replace the SQL selection, a draft or the focused action.
@@ -649,7 +674,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (!approve) return;
     approve.disabled = true;
     let current = row;
-    const syncApproval = () => setApproval(approve, current, !!hold || !card.endSeen || busy);
+    const bar = find(".dbar");
+    const cue = bar.querySelector<HTMLElement>(".nb-msg");
+    const indicator = queue.querySelector<HTMLElement>(".sql-frame");
+    const sql = find(".card .sql");
+    const syncApproval = () => {
+      const owned = setApproval(approve, current, !!hold || !card.endSeen || busy);
+      if (indicator && cue) approvalCue(approve, sql, cue, owned, !!card.endSeen);
+    };
     updateApproval = (latest) => {
       current = latest;
       syncApproval();
@@ -659,19 +691,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       advanced = "";
       syncApproval();
     });
-    const bar = find(".dbar");
-    const cue = bar.querySelector<HTMLElement>(".nb-msg");
-    const indicator = queue.querySelector<HTMLElement>(".sql-frame");
     const releaseCue =
       indicator &&
       overflowCue(
         indicator,
-        find(".card .sql"),
+        sql,
         () => {
           card.endSeen = true;
           syncApproval();
-          approve.removeAttribute("aria-describedby");
-          if (cue) cue.style.visibility = "hidden";
         },
         { pane, bar, note: cue, request: card },
       );

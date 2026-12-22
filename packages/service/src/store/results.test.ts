@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { toTicket } from "../ticket.js";
-import { listActivity, readArchive } from "./audit.js";
+import { exportReader, listActivity, readArchive } from "./audit.js";
 import { createContext, migrate, type StoreContext } from "./db.js";
 import { claimNext, get, resolve, submit, sweep } from "./requests.js";
 import type { Destination } from "./types.js";
@@ -131,6 +131,20 @@ describe("kept results", () => {
     expect(ctx.db.pragma("secure_delete", { simple: true })).toBe(1);
   });
 });
+
+it.each(["approved", "failed", "rejected", "expired", "cancelled"])(
+  "agrees on automatic approval in history and export for a %s request",
+  (state) => {
+    const id = approve();
+    const approval = { source: "automatic" };
+    ctx.db
+      .prepare("UPDATE requests SET state = ?, policy_json = ? WHERE id = ?")
+      .run(state, JSON.stringify({ approval }), id);
+    const expected = state === "approved" || state === "failed" ? approval : undefined;
+    expect(listActivity(ctx, HOME)[0].approval).toEqual(expected);
+    expect(exportReader(ctx, HOME.profileId)(id).approval).toEqual(expected);
+  },
+);
 
 describe("who declined", () => {
   it.each(["human", "gate", "load"] as const)("records a %s decline and serves it back", (by) => {

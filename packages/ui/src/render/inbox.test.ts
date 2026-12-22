@@ -23,14 +23,6 @@ const entry = (over: Partial<ActivityEntry>): ActivityEntry => ({
   ...over,
 });
 
-it("credits Auto mode only for a completed or failed run", () => {
-  const approval = { source: "automatic" } as const;
-  for (const state of ["approved", "failed"] as const)
-    expect(auditItem(entry({ state, approval }), null).approval).toEqual(approval);
-  for (const state of ["rejected", "expired", "cancelled"] as const)
-    expect(auditItem(entry({ state, approval }), null).approval).toBeUndefined();
-});
-
 const card = (over: Partial<Card>): Card => ({
   id: "q_cd34",
   sql: "SELECT 1",

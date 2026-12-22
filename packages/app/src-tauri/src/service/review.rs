@@ -107,6 +107,12 @@ struct Card {
 }
 
 impl Card {
+    fn clear_verdict(&self) -> bool {
+        self.view["decision"]["concerns"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    }
+
     fn begin_correction(&mut self, profile: Uuid, input: &Value) -> bool {
         let change = &input["changes"][0];
         let eligible = |c: &Value| {
@@ -919,6 +925,13 @@ impl Host {
             return Err(());
         }
         self.check(card)?;
+        // A click can predate the snapshot that restores Auto mode after a reconnect.
+        if !automatic
+            && (card.view["decision"].is_null() || card.clear_verdict())
+            && self.delegated(card)
+        {
+            return Ok(json!("waiting"));
+        }
         let conn = self
             .access
             .connection(&self.profiles, card.profile, card.revision)
@@ -1065,8 +1078,8 @@ impl Host {
         }
     }
 
-    // The lease runs on while a local model loads, and the person can decide meanwhile. The
-    // review starts once the model can answer, so a cold start costs it no time.
+    // The lease runs on while a local model loads. Start the review only once the model
+    // can answer, so a cold start costs it no time.
     fn evaluate_waiting(&mut self) {
         let waiting: Vec<_> = self
             .reviews
@@ -1197,12 +1210,8 @@ impl Host {
             .cards
             .iter()
             .filter_map(|(&reference, c)| {
-                (c.activation.is_some()
-                    && c.result.is_none()
-                    && c.view["decision"]["concerns"]
-                        .as_array()
-                        .is_some_and(Vec::is_empty))
-                .then_some(reference)
+                (c.activation.is_some() && c.result.is_none() && c.clear_verdict())
+                    .then_some(reference)
             })
             .collect::<Vec<_>>();
         let mut manual = vec![];

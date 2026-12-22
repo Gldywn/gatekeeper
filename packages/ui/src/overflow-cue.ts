@@ -106,7 +106,7 @@ export function overflowCue(
     } else if (frame && card?.note?.hidden) {
       // Showing the note before the first visible measurement could itself hide the end.
       card.note.hidden = false;
-      box.setAttribute("aria-describedby", card.note.id);
+      if (!card.note.inert) box.setAttribute("aria-describedby", card.note.id);
     }
   };
   // Captured on the document, which sees the box's own scroll and the dialog's around it.

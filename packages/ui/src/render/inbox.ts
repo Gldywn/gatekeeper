@@ -301,11 +301,7 @@ export function auditItem(e: ActivityEntry, connection: HistItem["connection"]):
     ...(e.state === "rejected" && e.declinedBy === "load" ? { autoDenied: true } : {}),
     ...(e.kept ? { kept: true } : {}),
     ...(e.heavy === true ? { heavy: true } : {}),
-    // A withdrawn automatic reservation can remain on a record that never ran.
-    approval:
-      e.approval?.source === "automatic" && status !== "approved" && status !== "failed"
-        ? undefined
-        : e.approval,
+    approval: e.approval,
     evaluation: e.evaluation,
     autoHold: e.autoHold,
   };
