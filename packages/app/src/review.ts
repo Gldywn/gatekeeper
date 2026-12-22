@@ -520,8 +520,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           }
           decision = "run";
         }
-        await invoke("review", { decision, reference, token, reason, flags });
+        const reply = await invoke("review", { decision, reference, token, reason, flags });
         if (!live || !queue.isConnected || decision === "stop") return;
+        if (reply === "waiting") {
+          if (opening === generation) {
+            shown = "";
+            paint();
+          }
+          return;
+        }
         advance(nextWaiting(rows, row, selected));
       } catch {
         if (selected === row.id && queue.isConnected) {

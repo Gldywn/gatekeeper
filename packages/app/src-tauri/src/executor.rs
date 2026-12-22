@@ -237,6 +237,19 @@ pub struct Executor {
 pub type Handoff = Box<dyn FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()> + Send>;
 
 impl Executor {
+    #[cfg(test)]
+    pub(crate) fn hold_slots(&mut self) -> Vec<mpsc::Sender<()>> {
+        (0..16)
+            .map(|_| {
+                let (hold, wait) = mpsc::channel();
+                self.workers.push(std::thread::spawn(move || {
+                    let _ = wait.recv();
+                }));
+                hold
+            })
+            .collect()
+    }
+
     pub fn run(
         &mut self,
         connection: Connection,
@@ -261,6 +274,11 @@ impl Executor {
         self.start(connection, Run::parse_change(body, lease), handoff, reply);
     }
 
+    pub(crate) fn has_capacity(&mut self) -> bool {
+        self.workers.retain(|w| !w.is_finished());
+        !self.closed && self.workers.len() < 16
+    }
+
     fn start(
         &mut self,
         connection: Connection,
@@ -271,8 +289,7 @@ impl Executor {
         let Ok(run) = run else {
             return reply(failure("refused", false, None));
         };
-        self.workers.retain(|w| !w.is_finished());
-        if self.closed || self.used.contains_key(&run.attempt_id) || self.workers.len() >= 16 {
+        if !self.has_capacity() || self.used.contains_key(&run.attempt_id) {
             return reply(failure("refused", false, None));
         }
         let stop = Arc::new(Mutex::new(Stop::default()));

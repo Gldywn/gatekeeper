@@ -1179,6 +1179,20 @@ fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
         .iter()
         .find(|(_, b, _)| b["sql"] == "SELECT 1")
         .unwrap();
+    let slots = host.reviews.executor.hold_slots();
+    assert_eq!(
+        decide(&mut host, *read, "approve").unwrap(),
+        json!("waiting")
+    );
+    update(&mut host);
+    assert!(
+        host.reviews
+            .waiting()
+            .iter()
+            .any(|(r, bound, running)| r == read && bound.get("attemptId").is_none() && !running)
+    );
+    drop(slots);
+    host.reviews.executor = Default::default();
     assert_eq!(decide(&mut host, *read, "approve").unwrap(), Value::Null);
     assert!(
         host.reviews

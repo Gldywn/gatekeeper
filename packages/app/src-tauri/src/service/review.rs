@@ -65,7 +65,7 @@ fn archive_binds_each_request_and_rejects_tampering() {
 #[derive(Default)]
 pub(super) struct Reviews {
     pub host: Weak<Mutex<Host>>,
-    executor: Executor,
+    pub(super) executor: Executor,
     cards: BTreeMap<Uuid, Card>,
     confirmation: Option<(Uuid, Uuid)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
@@ -884,6 +884,10 @@ impl Host {
             if let Some(flags) = flags {
                 approval["flags"] = flags.clone();
             }
+        }
+        // Reservation spends the request. The host holds the executor until start.
+        if !self.reviews.executor.has_capacity() {
+            return Ok(json!("waiting"));
         }
         let reply = self.review_call(approval, if automatic { "auto" } else { "approve" })?;
         let attempt = reply["bound"]["attemptId"].as_str().ok_or(())?.to_owned();
