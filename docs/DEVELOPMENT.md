@@ -69,36 +69,37 @@ loopback peer with generated certificates.
 
 ### Install the current commit on this Mac
 
-Use a clean, trusted clone on `main`, with Xcode, `jq`, the pinned service Node
+Use a clean, trusted clone on `main` with Xcode, `jq`, the pinned service Node
 installed through `mise` and exactly one valid Developer ID Application identity.
-From the repository root, run `git pull --ff-only origin main`. Use merged commits
-so the next install can verify that the installed commit is an ancestor.
+Run `git pull --ff-only origin main` from the repository root. The installed
+commit must be in your checkout's history.
 
-Run both commands once. After a lockfile changes, review it and repeat the
-corresponding command.
+Run both commands once. When a lockfile changes, review it and repeat its command.
 
 ```bash
 pnpm install --frozen-lockfile
 cargo fetch --locked --target aarch64-apple-darwin --manifest-path packages/app/src-tauri/Cargo.toml
 ```
 
-For an old copy without a revision, first check that `main` includes its changes.
-Quit Gatekeeper and move that copy out of Applications by hand. Keep it until
-you have checked the new app and its history.
+Run **`pnpm run app:install`** when ready to close Gatekeeper. Local builds
+send no usage data and still receive published updates.
 
-Run **`pnpm run app:install`** when ready to close Gatekeeper. The command builds
-from cached crates, signs with an Apple timestamp and installs directly in
-Applications. Local builds send no usage data and still receive published updates.
+The installer never replaces a copy it cannot identify. If it reports **no known
+revision**, quit Gatekeeper and move it out of Applications before retrying.
+Gatekeeper stays closed during this first build. If installation fails before
+the new copy is in place, move the old one back and open it.
 
-* **Installed** or **already at** means the app and service are running. Check
-  the short commit in Settings > General or About. A matching build skips compilation.
-* **Still open** (exit 2) means nothing was installed. Check the quit dialog.
-  Answering later can still close the app.
-* **Reopened** means installation failed and the app in Applications is running.
-  For other refusals, correct the reported problem before retrying.
-* **Unavailable** means the app or its service did not start. Check whether the
-  service was disabled. The command lists saved copies on each run. Remove them
-  yourself only after checking history. An older app may no longer read it.
+* **Installed** or **already at** means the app and service are running.
+  Check the commit in Settings > General or About.
+* If the command names a **Cargo settings** file, move it aside for the
+  install or use a clone outside the folder containing `.cargo`.
+* **Still open** (exit 2) means nothing was installed. A late answer to the
+  quit dialog can still close Gatekeeper.
+* **Reopened** means the install failed but Gatekeeper is running again.
+* **Unavailable** can mean the service is disabled or a Keychain prompt went
+  unanswered for 30 seconds. Answer the prompt and run the command again.
+  Once the service starts, you'll see **already at**. Keep saved copies until
+  you've checked your history.
 
 ### Fixture preview
 
