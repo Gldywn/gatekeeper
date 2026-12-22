@@ -1,5 +1,6 @@
+import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { externalLinkIcon, xCircleIcon } from "../../ui/src/icons";
-import { relief } from "./appearance";
+import { relief, spinner } from "./appearance";
 import { confirmChange, type Message } from "./profile";
 import { delay, seal } from "./readiness";
 import type { Snapshot } from "./review";
@@ -52,8 +53,9 @@ function decorated(
   return answer;
 }
 
-const failed = (cause: Cause) =>
+const failed = (cause: Cause, checked = false) =>
   decorated("Update failed", causes[cause], "Try again", "Close", (dialog) => {
+    if (checked) dialog.classList.add("checked");
     const title = dialog.querySelector("h2")!;
     title.classList.add("failed");
     title.insertAdjacentHTML("afterbegin", xCircleIcon);
@@ -139,9 +141,17 @@ function notes() {
   return body;
 }
 
-async function offerUpdate(main: HTMLElement) {
-  if (!(await confirmChange("An update is available.", notes(), "Install and restart", "Later")))
-    return;
+async function offerUpdate(main: HTMLElement, checked = false) {
+  const accepted = await decorated(
+    "An update is available.",
+    notes(),
+    "Install and restart",
+    "Later",
+    (dialog) => {
+      if (checked) dialog.classList.add("checked");
+    },
+  );
+  if (!accepted) return;
   main.inert = true;
   try {
     await installUpdate(dom);
@@ -206,9 +216,11 @@ export type Screen = {
   // A dialog, an inert view or an editor with unsaved changes is on screen.
   busy: () => boolean;
   whenFree: (then: () => void) => void;
-  offer: () => Promise<void>;
+  // `cancel` tells whether it stopped the check. Otherwise the dialog stays.
+  checking: (cancel: () => boolean) => (() => void) | undefined;
+  offer: (checked?: boolean) => Promise<void>;
   current: () => Promise<unknown>;
-  failed: () => Promise<boolean>;
+  failed: (checked: boolean) => Promise<boolean>;
   misplaced: () => Promise<void>;
 };
 
@@ -217,6 +229,7 @@ export type Screen = {
 export function updater(screen: Screen) {
   let waiting = false;
   let checking: Promise<void> | undefined;
+  let stopping: Promise<unknown> | undefined;
   function later(then: () => void) {
     if (waiting) return;
     waiting = true;
@@ -234,11 +247,47 @@ export function updater(screen: Screen) {
     if ((await screen.shell({ action: "updateOffer" })) === true) show();
   }
   async function check(): Promise<void> {
-    const state = await screen.shell({ action: "checkUpdate" }).catch(() => "failed");
+    // The host refuses a second check until it has stopped the first.
+    if (stopping) await stopping;
+    const id = crypto.randomUUID();
+    let hide: (() => void) | undefined;
+    let deferOffer = false;
+    let found = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelled = new Promise<"cancelled">((resolve) => {
+      timer = setTimeout(() => {
+        deferOffer = screen.busy();
+        hide = screen.checking(() => {
+          // Too late to cancel: the offer to come can be an automatic one, shown only once.
+          if (found) return false;
+          resolve("cancelled");
+          // The dialog is gone either way, and the check has its own time limit.
+          stopping = screen.shell({ action: "cancelUpdate", id }).catch(() => {});
+          return true;
+        });
+      }, delay);
+    });
+    const result = screen
+      .shell({ action: "checkUpdate", id })
+      .then(async (state) => {
+        found = state === "available";
+        // Keep the dialog up until the host hands over the offer.
+        if (found && hide && !deferOffer)
+          return (await screen.shell({ action: "updateOffer" })) === true ? "offer" : "cancelled";
+        return state;
+      })
+      .catch(() => "failed");
+    const state = await Promise.race([result, cancelled]);
+    clearTimeout(timer);
+    const checked = !!hide;
+    hide?.();
+    hide = undefined;
+    if (state === "cancelled") return;
+    if (state === "offer") return screen.offer(true);
     if (state === "available") return present();
     if (state === "misplaced") return screen.misplaced();
     if (state === "current") return void (await screen.current());
-    if (await screen.failed()) return check();
+    if (await screen.failed(checked)) return check();
   }
   return {
     present,
@@ -263,7 +312,25 @@ export function screen(main: HTMLElement, version: string): Screen {
         then();
       }, 1000);
     },
-    offer: () => offerUpdate(main),
+    checking(cancel) {
+      if (document.querySelector("dialog[open], [inert]")) return;
+      const dialog = document.createElement("dialog");
+      dialog.className = "confirm-change current";
+      dialog.setAttribute("aria-labelledby", "checking");
+      dialog.innerHTML = `${relief}<img alt="" src="${logo}"><h2 id="checking">${spinner}Checking for updates…</h2><p></p><form method="dialog"><button>Cancel</button></form>`;
+      dialog.querySelector("p")!.textContent = `Version ${version}`;
+      // Escape and Cancel close the dialog by themselves, which would look like a cancellation.
+      dialog.oncancel = dialog.onsubmit = (event: Event) => {
+        if (!cancel()) event.preventDefault();
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+      return () => {
+        dialog.close();
+        dialog.remove();
+      };
+    },
+    offer: (checked) => offerUpdate(main, checked),
     current: () =>
       decorated(
         "You’re running the latest version of Gatekeeper.",
@@ -275,7 +342,7 @@ export function screen(main: HTMLElement, version: string): Screen {
           dialog.insertAdjacentHTML("afterbegin", relief);
         },
       ),
-    failed: () => failed("download"),
+    failed: (checked) => failed("download", checked),
     misplaced: showMisplaced,
   };
 }

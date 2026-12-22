@@ -340,6 +340,21 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .servicebox .lined .good {
   font: 500 12.5px var(--font-ui);
 }
+.servicebox .lined small:has(.working) {
+  position: relative;
+}
+.servicebox .lined small:has(.working) > :first-child {
+  visibility: hidden;
+}
+.servicebox .lined .working {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font: 500 12.5px var(--font-ui);
+}
 .model p {
   font: 400 13px / 1.5 var(--font-ui);
   color: var(--sub);
@@ -708,6 +723,27 @@ dialog.confirm-change form[method] button.danger {
   max-width: 275px;
   margin-inline: auto;
 }
+.confirm-change.checked[open] {
+  min-height: 292px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+.confirm-change.checked form {
+  width: 100%;
+}
+.confirm-change.checked:has(.failed) img {
+  width: 86px;
+  height: 86px;
+}
+.confirm-change #checking {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 2lh;
+}
 .confirm-change.location .relief {
   opacity: 0.65;
 }
@@ -890,6 +926,9 @@ dialog.confirm-change form[method] button.danger {
   }
   #queue .finding {
     font-size: 12px;
+  }
+  #queue .cs-auto[role="status"] .finding {
+    line-height: 1lh;
   }
 }
 .model .relief {
@@ -2559,7 +2598,27 @@ dialog.confirm-change form[method] button.danger {
 /* A wait that ends at once shows nothing, as with the loading cover. */
 .spin.late {
   display: inline-block;
+}
+.spin.late,
+.checking-read {
   animation: late 0.16s step-end;
+}
+.checking-read {
+  display: grid;
+  place-items: center;
+}
+.cs-auto .checking-read {
+  height: 1lh;
+}
+.ix-mark .checking-read,
+.ix-mark:has(.checking-read) .ix-dot {
+  grid-area: 1 / 1;
+}
+:where(.ix-mark) .checking-read .spin {
+  --exec: var(--amber);
+  width: 13px;
+  height: 13px;
+  border-width: 1.5px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .spin.late {

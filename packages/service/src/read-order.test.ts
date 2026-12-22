@@ -107,11 +107,11 @@ it("drops a lease with a score outstanding and keeps the next lease apart", asyn
     const config = { model: kevId, policy, key: "", thresholds: null, revision };
     for (const wrong of [{ policy: "old" }, { model: "old" }, { thresholds: { action_danger: 1 } }])
       expect(reviews.plan(row("bad", email), { ...config, ...wrong })).toBeUndefined();
-    expect(reviews.plan(row("old", plain), config)).toBe(true);
+    expect(reviews.plan(row("old", plain), config)).toEqual({ model: kevId, name: "Kev-4B" });
     reviews.inspect("old");
     await vi.waitFor(() => expect(delayed).toBeGreaterThan(0));
     reviews.drop("old");
-    expect(reviews.plan(row("new", email), config)).toBe(true);
+    expect(reviews.plan(row("new", email), config)).toBeTruthy();
     reviews.inspect("new");
     write(delayed, low);
     await vi.waitFor(() =>
@@ -140,7 +140,7 @@ it("counts a cloud model's thirty seconds from the claim, whenever its review st
         automatic: { activation: randomUUID(), revision },
       };
       const config = { model, key: "example", policy, thresholds: null, revision };
-      expect(reviews.plan(row, config)).toBe(true);
+      expect(reviews.plan(row, config)).toMatchObject({ model });
       vi.advanceTimersByTime(29_000);
       expect(reviews.inspect(model)).toEqual({ started: true, automatic: true });
       expect(reviews.covers(model)).toBe(true);

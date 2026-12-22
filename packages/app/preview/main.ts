@@ -42,6 +42,9 @@ if (view) {
         await click("[data-export-open]:not([hidden])");
         if (scenario.audit === "error") await click(".audit-export .btn:enabled");
       }
+    } else if (view === "disable" || view === "restart" || view === "retry") {
+      await click(view === "disable" ? ".servicebox .danger" : ".servicebox .control");
+      if (view !== "retry") await click("dialog [value=yes]");
     } else if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
     else if (view === "settings") await click(".bar .gear");
     else {

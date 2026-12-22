@@ -28,6 +28,7 @@ import { currentMode, decide, type Profile, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
+import { exportReader } from "./store/audit.js";
 import { createContext, queueTransaction, type StoreContext } from "./store/db.js";
 import * as requests from "./store/requests.js";
 import { claimNext, get, markExecuting, resolve, submit } from "./store/requests.js";
@@ -1190,7 +1191,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const check = async (text = sql) => {
       const { requestId, leaseId, generation, registrationId, automatic, planned } = await claim();
       expect(automatic).toEqual({ revision, activation });
-      expect(planned).toBe(true);
+      expect(planned).toEqual({ model: "jev-1.13.0", name: "TypeSafe Jev" });
       const evaluation = {
         requestId,
         leaseId,
@@ -1297,6 +1298,23 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await submit(app.client, literal);
     expect((await act(await check(literal))).bound.sql).toEqual(literal);
     expect(bodies.at(-1)).not.toContain("a;b");
+    await submit(app.client);
+    const taken = await check();
+    const person = { ...taken, source: "human" };
+    expect(await act({ ...person, kind: "takeOver" })).toEqual({});
+    expect(await act(taken)).toBeNull();
+    const run = await act({ ...person, kind: "approve" });
+    expect(run.bound.source).toBe("human");
+    expect(await act({ ...person, kind: "takeOver" })).toBeNull();
+    await act({ ...run.bound, kind: "dispatch" });
+    await act({
+      ...run.bound,
+      kind: "resolve",
+      outcome: { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false },
+    });
+    expect(exportReader(app.ctx, target.profileId)(taken.requestId).approval).toEqual({
+      source: "human",
+    });
     score = 0.2;
     await submit(app.client);
     expect(await act(await check())).toBeNull();
@@ -1506,7 +1524,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(
       await app.send({ command: "attach", profiles: [billing], operations: supported() }),
     ).not.toBeNull();
-    expect(await app.send(claim)).toMatchObject({ requestId: stale.requestId, planned: true });
+    expect(await app.send(claim)).toMatchObject({
+      requestId: stale.requestId,
+      planned: { model: model.model },
+    });
   });
 
   it("does not restart an interrupted setup for an old ticket after reattach", async () => {

@@ -1,0 +1,283 @@
+.mac .pend .ix-dot.eval {
+  animation: none;
+}
+.mac .pend[aria-current="true"]:has(.eval),
+.mac .gk:has([data-beat="approved"]) .pend[aria-current="true"] {
+  background: linear-gradient(110deg, #51e4eb20, #4dbfff08);
+  box-shadow: inset 0 0 0 1px #58eeee28;
+}
+.mac .pend[aria-current="true"]:has(.eval) .ix-title,
+.mac .gk:has([data-beat="approved"]) .pend[aria-current="true"] .ix-title {
+  color: #baf7fa;
+}
+.mac .pend:has(.eval) .ix-mark {
+  position: relative;
+}
+.mac .pend:has(.eval) .ix-mark::before {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 16px;
+  background: var(--auto);
+  clip-path: polygon(
+    50% 0,
+    100% 25%,
+    100% 75%,
+    50% 100%,
+    0 75%,
+    0 25%,
+    50% 0,
+    50% 8%,
+    7% 29%,
+    7% 71%,
+    50% 92%,
+    93% 71%,
+    93% 29%,
+    50% 8%
+  );
+  opacity: 0.7;
+}
+#queue [data-beat] .cs-auto[role="status"] {
+  position: relative;
+}
+.mac #queue [data-beat="judging"] .cs-auto[role="status"],
+.mac #queue [data-beat="approved"] .cs-auto[role="status"] {
+  background: linear-gradient(106deg, #203439, #1a2c35 60%, #1b323a);
+  border-color: #64e1ec3d;
+}
+.auto-signal,
+.charge {
+  position: absolute;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  color: var(--auto);
+}
+.auto-signal {
+  inset: 0 0 0 auto;
+  width: 42px;
+}
+.auto-signal > svg,
+.charge svg,
+.accepted svg {
+  width: 18px;
+  height: 18px;
+}
+.charge svg,
+.accepted svg {
+  fill: currentColor;
+}
+.accepted {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 550;
+  color: var(--auto);
+}
+.accepted svg {
+  width: 15px;
+  height: 15px;
+}
+[data-beat="approved"] .auto-signal {
+  color: var(--ok);
+}
+[data-beat="approved"] .auto-signal::before {
+  content: "";
+  width: 15px;
+  height: 17px;
+  background: var(--ok);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+[data-beat="review"] .auto-signal {
+  opacity: 0;
+  max-width: 22%;
+}
+.mac #queue .dbar button.approve[data-owned]:disabled {
+  color: #96b1b8;
+  background: #243339;
+  box-shadow: inset 0 0 0 1px #7fdaed30;
+  opacity: 1;
+  cursor: default;
+}
+.evaluating {
+  color: #a7dde5;
+  font-weight: 500;
+  font-size: 12px;
+}
+.auto-signal:has(.auto-hive) {
+  width: min(100% - 205px, 260px);
+  overflow: hidden;
+}
+.auto-hive {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: min(100%, 220px);
+  height: 42px;
+  mask-image: linear-gradient(90deg, transparent, black 28% 72%, transparent);
+}
+.auto-hive > svg {
+  width: 220px;
+  position: absolute;
+  fill: #58eae9;
+  stroke: var(--auto);
+  stroke-width: 0.8;
+}
+.auto-hive g g {
+  opacity: 0.25;
+}
+.auto-hive .socket {
+  fill: #143443;
+  stroke: #70f4ff99;
+}
+.auto-hive .core {
+  stroke: #b7ffff;
+  fill: var(--auto);
+}
+.auto-hive .charge {
+  color: #0e3947;
+}
+[data-beat="approved"] .auto-signal > svg {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  color: #0e3947;
+}
+#queue [data-beat="judging"] .sql::before,
+#queue [data-beat="judging"] .sql::after {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--auto) 46%, transparent);
+}
+.sql-trace {
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  user-select: none;
+  color: var(--auto);
+}
+.sql-trace::before,
+.sql-trace::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 13px;
+  width: 47%;
+  height: 1px;
+  background: linear-gradient(to right, currentColor, transparent);
+  opacity: 0.46;
+  transform-origin: left;
+}
+.sql-trace::after {
+  inset: auto 13px 0 auto;
+  transform-origin: right;
+  background: linear-gradient(to left, currentColor, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mac {
+    .pend[aria-current="true"] .ix-dot.eval {
+      animation: eval-pulse 1.6s ease-in-out infinite;
+    }
+    [data-beat="judging"] .sql-trace::before,
+    [data-beat="judging"] .sql-trace::after {
+      animation: extend-edge 4s cubic-bezier(0.45, 0.02, 0.46, 1) -0.48s infinite;
+    }
+    [data-beat="judging"] .charge svg {
+      animation: charge 2s ease-in-out infinite;
+    }
+    .gk:has(.ix-dot.eval) .spark svg {
+      animation: charge 2s ease-in-out infinite;
+    }
+    [data-beat="judging"] .auto-hive g g {
+      animation: gather 2s ease-in-out calc(var(--step) * -140ms) infinite;
+    }
+    [data-beat="judging"] .auto-hive .core {
+      animation: meet 2s ease-in-out infinite;
+    }
+    [data-beat="approved"] .auto-signal {
+      animation: arrive var(--dur-long) var(--ease-out);
+    }
+    [data-beat="review"] .auto-signal {
+      animation: release var(--dur-long) var(--ease-in-out);
+      transform-origin: right;
+    }
+  }
+}
+.mac #queue [data-beat="judging"] .cs-auto[role="status"] .source,
+.mac #queue [data-beat="judging"] .cs-auto[role="status"] .source svg {
+  color: #bcf6fc;
+}
+@keyframes extend-edge {
+  0%,
+  100% {
+    transform: scaleX(0.12);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scaleX(1);
+    opacity: 0.48;
+  }
+}
+@keyframes charge {
+  0%,
+  36%,
+  100% {
+    transform: scale(1);
+  }
+  49% {
+    transform: scale(1.22);
+  }
+  57% {
+    transform: scale(0.93);
+  }
+  68% {
+    transform: scale(1);
+  }
+}
+@keyframes gather {
+  0%,
+  21%,
+  92%,
+  100% {
+    opacity: 0.08;
+  }
+  46% {
+    opacity: 0.78;
+  }
+  65% {
+    opacity: 0.21;
+  }
+}
+@keyframes meet {
+  0%,
+  28%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.9);
+  }
+  47% {
+    opacity: 1;
+    transform: scale(1.09);
+  }
+  69% {
+    transform: scale(1);
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  48% {
+    transform: scale(1.25);
+  }
+}
+@keyframes release {
+  from {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
