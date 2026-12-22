@@ -1,6 +1,6 @@
 # Security
 
-Gatekeeper for Mac requires a person's approval by default for the SQL an AI agent proposes,
+Gatekeeper requires a person's approval by default for the SQL an AI agent proposes,
 and runs an approved statement on a connection the app holds, so the agent never holds database
 credentials. This document states what that guarantees, where the trust boundaries are, and
 the limitations worth knowing before you rely on it. The Beekeeper Studio plugin and the npm
@@ -13,12 +13,12 @@ Agents propose SQL on a connection the person controls. The agent is treated as 
 input: it reaches the app only through a relay or listener registered for it, and it sees
 results, never credentials. Auto mode is an explicit delegation of eligible reads for one
 connection; everything else waits for the person. PostgreSQL enforces a read-only
-transaction for reads ([PostgreSQL reads in the Mac app](docs/APP-READS.md)), and a
+transaction for reads ([PostgreSQL reads](docs/APP-READS.md)), and a
 least-privileged login is the hard backstop. Gatekeeper does not defend against a compromised
 app, a malicious approver, or another process running as the same OS user with access to the
 app's private files and sockets.
 
-## Unpublished Mac app
+## Desktop app
 
 The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
@@ -125,6 +125,9 @@ off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
+control or invisible characters, the app sends nothing to the model.
+The read requires human approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header
@@ -233,18 +236,18 @@ in the system save panel.
 ## Network
 
 Feedback drafts contain free text. Check the title and description for private
-details before continuing. On Continue to GitHub the Mac opens this repository's
+details before continuing. On Continue to GitHub the app opens this repository's
 new issue form in your browser. A prefilled link contains the reviewed text
 and can appear in browser history even if you never publish. A bug report
 includes the displayed app and macOS versions unless you turn them off.
 When the form cannot be prefilled, continuing copies the full text to the
 clipboard and opens a blank form. The app holds no GitHub token.
 
-The Mac app makes the following outbound requests.
+The app makes the following outbound requests.
 
 | Destination | When |
 | --- | --- |
-| The configured PostgreSQL server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
+| The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
 | This repository's GitHub Releases | Update checks and installation. The app can also open the releases page and usage instructions in your browser on request. |
@@ -265,7 +268,7 @@ for users, devices or sessions.
   a short, audited allowlist of native builds (`esbuild`, `better-sqlite3`) may run.
 - **Pinned package manager.** `pnpm` is version-pinned via `packageManager`, and the lockfile is
   committed, so every install resolves the same audited tree.
-- **Unpublished Mac app.** Pin direct crates exactly and build with `--locked`. Cargo can run
+- **Desktop app.** Pin direct crates exactly and build with `--locked`. Cargo can run
   build scripts and procedural macros. Before building any changed `Cargo.lock`, manually
   verify the seven-day minimum age, checksums, licenses, build code and native binaries
   for all new versions, including transitive dependencies. Rust has a minimum version in

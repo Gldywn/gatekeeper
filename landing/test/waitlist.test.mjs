@@ -112,7 +112,7 @@ test("the form times out even if BotID is still waiting for its script", {
   assert.equal(post.mock.calls[0].arguments[1].signal, controller.signal);
 });
 
-test("the waitlist keeps one private file per email and never returns its contents", async (t) => {
+test("the waitlist keeps one private file per email and platform and never returns its contents", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const files = new Map();
   const store = {
@@ -164,12 +164,33 @@ test("the waitlist keeps one private file per email and never returns its conten
   assert.equal(response.status, 204);
   assert.equal(await response.text(), "");
 
+  form.set("platform", "windows");
+  assert.equal(await subscribe(form), "success");
+  const windowsPath = "waitlist/windows/alex.o'neil-smith+mac@example.com";
+  const windowsDate = files.get(windowsPath);
+  assert.equal(new Date(windowsDate).toISOString(), windowsDate);
+  assert.equal(await subscribe(form), "success");
+  assert.equal(store.head.mock.calls.at(-1).arguments[0], windowsPath);
+  form.set("platform", "mac");
+  assert.equal(await subscribe(form), "success");
+  form.set("platform", "../mac");
+  assert.equal(await subscribe(form), "invalid");
+  assert.deepEqual(
+    [...files],
+    [
+      [path, date],
+      [windowsPath, windowsDate],
+    ],
+  );
+  assert.equal(store.head.mock.callCount(), 3);
+  store.head.mock.resetCalls();
+  form.delete("platform");
   form.set("email", "other@example.com");
   store.put.mock.mockImplementation(async () => {
     throw new BlobServiceRateLimited();
   });
   assert.equal(await subscribe(form), "limited");
-  assert.equal(store.head.mock.callCount(), 1);
+  assert.equal(store.head.mock.callCount(), 0);
   store.put.mock.mockImplementation(async () => {
     throw new BlobError("Unavailable for waitlist/other@example.com");
   });

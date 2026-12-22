@@ -1,15 +1,20 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
 import "./host";
 import "../src/main";
+import { scenario } from "./fixtures";
 
-const view = new URLSearchParams(location.search).get("view");
+const { view } = scenario;
 if (view) {
   const show = async () => {
     async function click(selector: string) {
       for (let i = 0; i < 600; i++) {
         const button = document.querySelector<HTMLButtonElement>(selector);
         if (button && !button.disabled && !button.closest("[inert]")) {
+          // Selecting the first request must not scroll an embedding page to the frame.
+          const embedded = document.body.hasAttribute("data-fixtures");
+          if (embedded) document.body.inert = true;
           button.click();
+          if (embedded) document.body.inert = false;
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, 50));

@@ -1,4 +1,4 @@
-import logo from "../../ui/src/assets/gatekeeper-logo.svg";
+import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { checkIcon, chevronDown, chevronLeft, xIcon } from "../../ui/src/icons";
 
 function pattern() {

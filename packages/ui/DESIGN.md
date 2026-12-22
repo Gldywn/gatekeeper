@@ -1,16 +1,16 @@
 # Gatekeeper design system
 
 The rules the panel UI keeps, for anyone about to change it: the queue, detail, history and
-result treatments of `packages/ui`, which the Mac app window renders. They were drawn for the
+result treatments of `packages/ui`, which the app window renders. They were drawn for the
 Beekeeper Studio plugin, whose own surfaces (its Settings, the database notice, the Mac
 invitation, the access menu) still appear below as the frozen plugin shows them. Amber on dark,
 terse, every element there for a reason. Values live in `packages/shared/tokens.css` and
 `packages/ui/src/style.css`; reuse them and the existing treatments before adding one. How to
 render and check a change is in `AGENTS.md`.
 
-## Mac app execution controls
+## App execution controls
 
-The Mac app uses the following controls in place of the plugin's access menu
+The app uses the following controls in place of the plugin's access menu
 and feature hints below.
 
 - Put the connection check on the hexagon. The name opens the result, its
@@ -228,7 +228,7 @@ agents strip, the Inbox and the status line. Only the Inbox panes scroll.
 - **Status line**: the version on the left, star and feedback on the right. Keep the
   version borderless. A green check marks the installed version and a green up arrow
   marks an available update. Both numbers use `--muted`. In Beekeeper
-  the 28px Gatekeeper for Mac button comes before the star. The `gk-status` container drops
+  the 28px app invitation button comes before the star. The `gk-status` container drops
   “Coming soon” and then the name as space runs out. On a narrow tab, expanding either
   neighbouring button leaves only the app icon. Keep the accessible name in every state.
   Hide the button while Settings is open.
@@ -396,7 +396,7 @@ The outcome comes first, then what was asked.
   rows."). A DDL's conventional zero and a write's empty result are left out. This is the one
   place for the outcome's count; counts that were not recorded add no sentence of their own.
 - Set field names in uppercase Geist Mono and reserve space alongside for the sort arrow.
-  In the Mac app, use muted italic “Column N” for a confirmed unnamed expression.
+  In the app, use muted italic “Column N” for a confirmed unnamed expression.
   Keep its original position in the grid and row reader. Preserve aliases and uncertain
   names, and always use the original fields for copy and export.
 - **Rows**: only a real table of rows gets a framed surface. Its top bar holds Copy and Export
@@ -428,7 +428,7 @@ The outcome comes first, then what was asked.
 
 ## Overlays
 
-The Mac app keeps feedback in the status line. With no agent drafts,
+The app keeps feedback in the status line. With no agent drafts,
 hover or focus reveals Give feedback. A count keeps the bubble expanded.
 One draft still opens the list so the person can start a separate one.
 Show the title, kind and agent on each row. Keep feedback out of Settings
@@ -451,10 +451,11 @@ Escape removes one layer per press: an open confirm first, then the export, then
 popover, then the enlarged rows, then Settings' evaluator page (back to Settings), then
 Settings, then the Queue's open item.
 
-**Gatekeeper for Mac** (operator decision, 2026-12-16). In Beekeeper, place the card after
-Version and before Danger zone on the main Settings page only. Both the card and the status
-line button use the local app icon and the landing page's “Gatekeeper for Mac” and “Coming
-soon”. Only a person's click or keyboard activation opens the site in their browser.
+**App invitation in the frozen plugin** (operator decision, 2026-12-16). In Beekeeper,
+place the card after Version and before Danger zone on the main Settings page only.
+The card and the status line button keep the local app icon and the frozen build’s
+original announcement. Only a person's click or keyboard activation opens the site in
+their browser.
 
 **The evaluator page** (operator's direction C, 2026-11-12). Settings' Auto mode box keeps its
 switch and one evaluator line instead of a key field: a sunken well, the whole of it a button,
@@ -562,7 +563,7 @@ of several right-to-left words then reads word by word.
 
 ## Empty states
 
-The Mac app asks about usage statistics once, after the person closes a successful read
+The app asks about usage statistics once, after the person closes a successful read
 they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
 space below the recent rows on a narrow window. Never focus either choice. A new request
 dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
@@ -570,9 +571,9 @@ Keep the switch off until the person opts in. In Settings, place the card below 
 in Service, even while stopped. Both places open What we send. Explain the daily ping
 and link to its command there alone. Give each optional event one help button.
 
-The Beekeeper installation that was already paired can show one Gatekeeper for Mac
-invitation after the update. Wait for the active host to recover its leases and find an
-empty Queue. Use the empty right pane, or the list on a narrow panel. Keep resolved rows
+A Beekeeper installation that was already paired can show one app invitation
+after the update. Wait for the active host to recover its leases and find an empty
+Queue. Use the empty right pane, or the list on a narrow panel. Keep resolved rows
 available. Hide the status line shortcut while the invitation is visible. A new request,
 review or Audit Trail takes priority immediately. Never use a notification or take focus.
 Close dismisses it for good. Only a person's activation opens the questions in the browser.
@@ -621,9 +622,8 @@ and never waits on an animation.
 - Infinite loops are for liveness and waiting: an active agent, a connecting or failing status,
   an evaluation, the waiting mark. Keep the release arrow and star still.
   A green dot holds still. Data never pulses.
-  An exception for the Gatekeeper for Mac
-  status line button (operator decision, 2026-12-16) allows one soft gold reflection over
-  3.2 seconds every 10 seconds, only under `prefers-reduced-motion: no-preference`.
+  An exception for the plugin’s app invitation button (operator decision, 2026-12-16)
+  allows one soft gold reflection over 3.2 seconds every 10 seconds, only under `prefers-reduced-motion: no-preference`.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
   leaving. Under reduced motion it is a still badge from the start.

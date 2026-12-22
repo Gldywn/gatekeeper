@@ -4,7 +4,8 @@ import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { assessment } from "./assessment";
 import { type ConnectionMode, connectionMark, nextCheck } from "./modes";
-import { formatted, positional } from "./results";
+import { positional } from "./result-row";
+import { formatted } from "./results";
 import {
   afterDecision,
   holdApproval,

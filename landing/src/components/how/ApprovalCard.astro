@@ -1,56 +1,40 @@
 ---
-// The plugin's real approval card, each part named in the margin. How it works opens on it.
-import PluginView from "../plugin/PluginView.astro";
-
 // y is the note's position down the card, in percent of the card's height.
 const notes = [
-  { side: "l", y: 5, t: "Who asks and why", d: "The agent session and the intent it stated." },
+  { side: "l", y: 2, t: "Who asks and why", d: "The agent session and the intent it stated." },
   {
     side: "l",
-    y: 30,
+    y: 23,
     t: "What it touches",
     d: "Each table and whether it is read, written or deleted from.",
   },
-  { side: "l", y: 56, t: "The exact SQL", d: "Formatted, with hidden characters made visible." },
   {
     side: "r",
-    y: 45,
-    t: "What is sensitive",
-    d: "Likely personal and client data in what the query returns.",
+    y: 35,
+    t: "Permissions",
+    d: "You marked both columns for review.",
   },
   {
-    side: "r",
-    y: 75,
+    side: "l",
+    y: 48,
     t: "What Auto mode did",
     d: "It held this read for you. Eligible reads run without a click.",
   },
-  { side: "l", y: 91, t: "Your answer", d: "Approve, reject, or send the agent a note to revise." },
+  {
+    side: "r",
+    y: 57,
+    t: "What is sensitive",
+    d: "Likely personal and client data in what the query returns.",
+  },
+  { side: "l", y: 70, t: "The exact SQL", d: "Formatted, with hidden characters made visible." },
+  { side: "r", y: 92, t: "Your answer", d: "Approve, reject, or send the agent a note to revise." },
 ];
 ---
 <div class="card-part">
   <div class="anatomy">
     <div class="specimen g-frame">
-      <PluginView>
-        <section class="pane pane-detail"><div class="pane-body"><div class="queue" id="queue">
-          <div class="pd-who"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href="#cx"/></svg></span><span class="pd-name">analytics</span><span class="pd-task">Weekly retention report</span></div>
-          <div class="card">
-            <div class="top"><span class="intent">Customers with an open ticket and their email</span></div>
-            <div class="meta">req_7c3e19a2b4d0 · Requested 12s ago</div>
-            <div class="cs-matrix"><table class="mx"><thead><tr><th scope="col">Table</th><th scope="col">Read</th><th scope="col">Write</th><th scope="col">Delete</th></tr></thead><tbody><tr><th scope="row" class="nm">customers</th><td class="mk on read"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#check"/></svg></td><td class="mk"></td><td class="mk"></td></tr><tr><th scope="row" class="nm">tickets</th><td class="mk on read"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#check"/></svg></td><td class="mk"></td><td class="mk"></td></tr></tbody></table></div>
-            <div class="cs-legend"><span class="lg-slot"><button class="lg pii" type="button"><span class="sw">Possible PII</span><span class="ct">1</span><span class="lg-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#help"/></svg></span></button></span></div>
-            <pre class="sql"><code class="sql-body"><span class="kw">SELECT</span> c.id, c.<span class="pii-col">email</span>, t.subject
-<span class="kw">FROM</span> public.customers c
-<span class="kw">JOIN</span> public.tickets t <span class="kw">ON</span> t.customer_id = c.id
-<span class="kw">WHERE</span> t.status = <span class="st">'open'</span></code></pre>
-            <div class="cs-auto"><div class="cs-unparsed auto" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bolt"/></svg><span><b>Auto mode:</b> Held on this machine before evaluation. Waiting for your review. <b class="auto-strong">Nothing was sent to the evaluator.</b></span></div></div>
-            <div class="dbar"><div class="actions">
-              <button class="btn approve" type="button">Approve</button>
-              <button class="btn reject" type="button">Reject</button>
-              <button class="deny-open" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg>Request changes</button><span class="nb-due">Expires in <span class="lease">4:41</span></span>
-            </div></div>
-          </div>
-        </div></div></section>
-      </PluginView>
+      <img src="/review/read.webp" width="514" height="565" loading="lazy"
+        alt="A read of customer emails and contract values waits for approval. Permissions flags both columns. TypeSafe Jev says the results may identify people or companies." />
     </div>
     <ol class="notes">
       {notes.map((n, i) => (
@@ -66,7 +50,9 @@ const notes = [
      it names, tied to the card's edge by a hairline. */
   .anatomy { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 540px) minmax(0, 1fr); }
   .anatomy::before { content: ""; position: absolute; inset: -48px 0; background: var(--g-dots), radial-gradient(ellipse closest-side, #ffc25c55, transparent); mask-image: radial-gradient(ellipse closest-side, black 56%, transparent); }
+  .card-part { padding-bottom: 48px; }
   .specimen { grid-column: 2; position: relative; }
+  .specimen img { display: block; width: 100%; height: auto; border-radius: 12px; }
   .notes { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
   .notes li { position: absolute; top: var(--y); width: calc(50% - 270px); display: grid; gap: 4px; }
   .notes li.l { left: 0; padding-right: 72px; text-align: right; justify-items: end; }
@@ -81,7 +67,17 @@ const notes = [
   .notes h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
   .notes p { max-width: 30ch; font-size: 14.5px; line-height: 1.45; color: var(--muted); }
 
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .notes li[data-in]::before { animation: mark var(--dur-short) var(--ease-out) var(--delay) backwards; }
+    .notes li[data-in]::after { animation: connect var(--dur-long) var(--ease) var(--delay) backwards; }
+    .notes li[data-in] > * {
+      animation: arrive var(--arrival) var(--ease-out) calc(var(--delay) + var(--beat)) backwards;
+    }
+    @keyframes connect { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+  }
+
   @media (max-width: 1140px) {
+    .card-part { padding-bottom: 0; }
     .anatomy { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 28px; }
     .specimen { grid-column: 1; width: 100%; max-width: 540px; }
     .notes { position: static; pointer-events: auto; width: 100%; max-width: 540px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 24px; }

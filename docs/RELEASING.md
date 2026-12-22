@@ -1,7 +1,7 @@
 # Releasing
 
-How a commit on `main` becomes a Gatekeeper for Mac release: a signed and notarized app,
-published in this repository's GitHub Releases, where installed copies find their updates.
+Publish signed and notarized builds of Gatekeeper in this repository’s GitHub Releases.
+Installed copies check there for updates.
 
 The Beekeeper Studio plugin and the npm MCP server are deprecated
 ([AGENTS.md](../AGENTS.md#what-this-is)). Neither ships another release, not even a fix. Their
@@ -135,7 +135,15 @@ Beekeeper's community registry then keep installing the plugin, and Beekeeper's 
 update, on by default for a plugin installed from its plugin manager, moves installed 1.3.1
 copies to 1.3.2.
 
-The release script does not attach them yet. Wire that step before the first app release is
+Use **Gatekeeper** as the release title. Include these lines in the release notes.
+
+```markdown
+Download the signed and notarized disk image for Apple Silicon Macs running macOS 13.5 or later.
+
+The ZIP file and `manifest.json` are for the Beekeeper Studio plugin. [Plugin setup and troubleshooting](https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md)
+```
+
+The release script does not attach the plugin assets yet. Wire that step before the first app release is
 published.
 
 The frozen build never looks up the latest release, so it does not offer app versions as
@@ -221,32 +229,26 @@ earlier commit ends up mid-message and is ignored, and the PR description does n
 
 ## At launch
 
-The release owner completes these steps when Gatekeeper for Mac launches, not before: until
-then there is nothing to move to.
+Complete these steps once the first desktop release is available.
 
 1. Deprecate `@gldywn/gatekeeper-mcp-server` on npm with a message that points to the app.
 2. Keep the Gatekeeper entry in Beekeeper Studio's community registry,
    `community-plugins.json` in
    [`beekeeper-studio/beekeeper-studio-plugins`](https://github.com/beekeeper-studio/beekeeper-studio-plugins),
    which installs the frozen plugin. Change it only through a pull request to that repository.
-3. Point the README, `docs/INSTALL.md` and the landing to the app.
-4. Retire the landing survey (below).
+3. Set `macReleased` to `true` in [Install.astro](../landing/src/components/Install.astro)
+   to enable the Mac download link.
+4. Update the [plugin guide](PLUGIN.md) to name build 1.3.2 and `gatekeeper-1.3.2.zip` for installation and updates.
+   Set the example plugin version in the [platform report](../.github/ISSUE_TEMPLATE/platform_report.yml) to 1.3.2.
+   The plugin’s Settings still show 1.3.1. Keep the npm server and both skills at 1.3.1.
+5. When reading Mac signups under `waitlist/`, skip `waitlist/windows/`.
 
 ## Landing survey
 
-In Vercel Firewall, rate limit `POST /api/survey` separately from the waitlist.
-Match Request Method equals POST and Request Path equals `/api/survey`. Use a fixed
-60-second window, 5 requests per IP, and return 429 above the limit.
+Once the deployment that removes `POST /api/survey` is live, let pending writes finish.
 
-Read survey answers only to count choices. Blob stores upload times. Never compare them
-with waitlist signups or request logs. Do not retain individual exports.
-
-The release owner completes these steps when Gatekeeper for Mac launches.
-
-1. Retire the survey panel and stop accepting writes, including from old tabs. Let
-   in-flight writes finish. Keep `/#survey` pointing to the Mac section for older plugins.
-2. In the private Blob store, list only `survey/v1/` through the last page. Keep only
+1. In the private Blob store, list only `survey/v1/` through the last page. Keep only
    aggregate counts. Check the prefix and UUID filename of every object before deleting
    those exact paths in batches. Leave `waitlist/` untouched.
-3. Allow a minute for cache propagation, list the prefix again and verify it is empty.
-   Record completion and remove the survey notice and firewall rule.
+2. Allow a minute for cache propagation, list the prefix again and verify it is empty.
+3. Record completion and remove the Vercel Firewall rule for `POST /api/survey`.

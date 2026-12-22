@@ -3,24 +3,32 @@ import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
 import type { Catalog, Model } from "../src/models";
 import type { Profile } from "../src/profile";
-import type { Result } from "../src/results";
+import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 
-// Synthetic data for the preview only: invented projects, tables and addresses on
-// example.com, so nothing here can be mistaken for a real database or a real person.
+// The homepage runs story=invoices, so changes to its fixtures affect the public demo.
+// Use invented projects, tables and addresses on example.com.
 
-const params = new URLSearchParams(location.search);
+export const invoiceDemo = "story=invoices&view=pending&profiles=2";
+const params = new URLSearchParams(
+  typeof document === "undefined"
+    ? invoiceDemo
+    : (document.body.dataset.fixtures ?? location.search),
+);
+const invoices = params.get("story") === "invoices";
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
 };
 
 export const scenario = {
+  view: params.get("view"),
+  invoices,
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
-  queue: num("queue", 3),
-  history: num("history", 12),
+  queue: num("queue", invoices ? 1 : 3),
+  history: num("history", invoices ? 5 : 12),
   // 1 shows the oldest pending read already running.
   running: num("running", 0),
   // How long an approved read runs before its result comes back.
@@ -88,7 +96,7 @@ export function feedbackDrafts(): FeedbackDraft[] {
 }
 
 export const NOW = Date.now();
-const MIN = 60_000;
+export const MIN = 60_000;
 const DAY = 86_400_000;
 
 const CONNECTIONS = [
@@ -174,6 +182,13 @@ export function agents(list: Profile[]): Agent[] {
 const ids = params.has("long") ? Array.from({ length: 100 }, (_, i) => 101 + i).join(", ") : "";
 
 export const SQL = {
+  check: `SELECT id, invoice_number, amount_eur, billing_email
+FROM invoices
+WHERE invoice_number IN ('INV-1042', 'INV-1081')`,
+  void: `UPDATE invoices
+SET status = 'void'
+WHERE id IN (411, 518) AND status = 'open'
+RETURNING id, status`,
   plans: `SELECT p.name AS plan, SUM(i.amount_eur) AS revenue_eur
 FROM invoices i
 JOIN subscriptions s ON s.id = i.subscription_id
@@ -287,11 +302,23 @@ const receipts: [{ sql: string; intent: string }, number | null, number | null, 
     "execution_unknown",
   ],
 ];
+const paid: (typeof receipts)[number] = [
+  {
+    sql: "UPDATE invoices SET status = 'paid' WHERE id IN (304, 316, 323)",
+    intent: "Mark three invoices as paid",
+  },
+  3,
+  0,
+];
+
 export function reviews(list: Profile[]): Review[] {
   const [first, second] = list;
   if (!first) return [];
   const rows: Review[] = Array.from({ length: scenario.queue }, (_, i) => {
-    const [key, intent] = PENDING[i % PENDING.length];
+    const [key, intent] =
+      invoices && i === 0
+        ? (["check", "Check two duplicate invoices"] as const)
+        : PENDING[i % PENDING.length];
     const s = session(i);
     return {
       id: `req_${(0xd05e7a1b3c96 + i * 104729).toString(16)}`,
@@ -337,9 +364,25 @@ export function reviews(list: Profile[]): Review[] {
       sql: SQL.active,
       verdict: "read",
       intent: "weekly active customers since August",
+      ...(invoices && { session: session(1), sessionId: session(1).sessionId }),
       startedAt: undefined,
     });
   return rows;
+}
+
+export function voidDuplicates(read: Review): Review {
+  const now = Date.now();
+  return {
+    ...read,
+    reference: "ref-void",
+    id: "req_ae3229dc4f01",
+    createdAt: now,
+    expiresAt: now + 5 * MIN,
+    startedAt: undefined,
+    sql: SQL.void,
+    intent: "Void two duplicate invoices",
+    verdict: "write",
+  };
 }
 
 const DECIDED: [keyof typeof SQL, string, Entry["state"], string | null][] = [
@@ -356,14 +399,16 @@ export function history(list: Profile[]): Entry[] {
   if (!first) return [];
   return Array.from({ length: scenario.history }, (_, i) => {
     const [key, intent, state, reason] = DECIDED[i % DECIDED.length];
-    const s = session(i + 1);
+    const s = session(invoices ? i : i + 1);
     // Two a day for the latest ones, then spread over the past weeks.
     const decidedAt = NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
     const sql = scenario.usage === "columns" && i === 0 ? "SELECT 1, 2 AS total, 3" : SQL[key];
     const rows = state === "approved" ? result(sql) : null;
     const receipt =
-      scenario.changes &&
-      receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
+      invoices && i === 0
+        ? paid
+        : scenario.changes &&
+          receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -457,6 +502,35 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
+  if (sql === SQL.check)
+    return table(
+      [
+        ["id", INT],
+        ["invoice_number", TEXT],
+        ["amount_eur", NUMERIC],
+        ["billing_email", TEXT],
+      ],
+      [
+        ["410", "INV-1042", "89.00", "piper@example.com"],
+        ["411", "INV-1042", "89.00", "piper@example.com"],
+        ["517", "INV-1081", "149.00", "jules@example.com"],
+        ["518", "INV-1081", "149.00", "jules@example.com"],
+      ],
+    );
+  if (sql === SQL.void)
+    return {
+      ...table(
+        [
+          ["id", INT],
+          ["status", TEXT],
+        ],
+        [
+          ["411", "void"],
+          ["518", "void"],
+        ],
+      ),
+      affectedRows: 2,
+    };
   const receipt = receipts.find(([query]) => query.sql === sql);
   if (receipt) {
     const count = receipt[2] ?? 0;
@@ -619,7 +693,15 @@ export const TABLES = [
   {
     schema: "public",
     table: "invoices",
-    columns: ["id", "invoice_number", "customer_id", "amount_eur", "status", "issued_at"],
+    columns: [
+      "id",
+      "invoice_number",
+      "customer_id",
+      "amount_eur",
+      ...(invoices ? ["billing_email"] : []),
+      "status",
+      "issued_at",
+    ],
   },
   { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
 ];

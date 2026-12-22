@@ -9,7 +9,7 @@ operations, on the privileged side of a host, and never on the side a UI can rea
 
 ## Native reads
 
-The unpublished Mac app has a separate implementation in `packages/app/src-tauri`.
+The desktop app has a separate implementation in `packages/app/src-tauri`.
 Only the Cargo example `conformance` accepts raw statements. The native parent
 starts a process with a private socket pair for each run. After a read-only
 transaction opens, the child waits for permission to hand the
