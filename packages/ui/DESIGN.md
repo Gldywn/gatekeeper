@@ -565,8 +565,10 @@ of several right-to-left words then reads word by word.
 
 Place Auto-stop long queries under Execution mode for each connection. Count
 down beside Running. Show database errors in Message in the request detail.
-Keep Alert sound in Settings, under Service. Show the permission hint only
-when sound is on and macOS has muted it or denied notifications.
+In Settings > General, place Alert sound below Version and above Usage
+statistics. When macOS blocks notifications or sound, show a warning in the
+card. Show the switch off and disabled until permission returns. Preserve
+the person's choice.
 
 ## Empty states
 
@@ -574,8 +576,8 @@ The app asks about usage statistics once, after the person closes a successful r
 they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
 space below the recent rows on a narrow window. Never focus either choice. A new request
 dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
-Keep the switch off until the person opts in. In Settings, place the card below Version
-in Service, even while stopped. Both places open What we send. Explain the daily ping
+Keep the switch off until the person opts in. In Settings > General, place the card below
+Alert sound, even while stopped. Both places open What we send. Explain the daily ping
 and link to its command there alone. Give each optional event one help button.
 
 A Beekeeper installation that was already paired can show one app invitation

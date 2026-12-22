@@ -30,17 +30,35 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });
 
-it("defaults alert sound on and explains a system mute only when sound is wanted", () => {
-  const hint = "Allow notifications and sounds for Gatekeeper in System Settings > Notifications.";
+it("keeps the service and version first, followed by alert sound and usage", () => {
   const normal = serviceSheet("running", "1");
+  expect(normal).toMatch(
+    /General[\s\S]*Gatekeeper service[\s\S]*Version[\s\S]*Alert sound[\s\S]*Usage statistics/,
+  );
   expect(normal).toContain('aria-label="Alert sound" checked');
-  expect(normal).not.toContain(hint);
-  const muted = (enabled: boolean) =>
-    serviceSheet("running", "1", false, false, { sound: { enabled, blocked: true } });
-  expect(muted(true)).toContain(hint);
-  expect(muted(false)).not.toContain(hint);
-  expect(muted(false)).not.toContain('aria-label="Alert sound" checked');
 });
+
+it.each([true, false])(
+  "explains a blocked sound switch without changing the saved choice (%s)",
+  (enabled) => {
+    const sound = { enabled, blocked: true };
+    const render = () => serviceSheet("running", "1", false, false, { sound });
+    const toggle = (html: string) => html.match(/<input [^>]*data-setting="alertSound"[^>]*>/)?.[0];
+    const muted = render();
+    expect(muted).toContain('class="warning" role="alert"');
+    expect(muted).toContain(
+      'id="sound-summary">Allow notifications and sounds for Gatekeeper in System Settings > Notifications.',
+    );
+    expect(toggle(muted)).toContain('aria-describedby="sound-summary"');
+    expect(toggle(muted)).toContain("disabled");
+    expect(toggle(muted)).not.toContain("checked");
+    sound.blocked = false;
+    const allowed = render();
+    expect(allowed).not.toContain('role="alert"');
+    expect(toggle(allowed)).not.toContain("disabled");
+    expect(toggle(allowed)?.includes("checked")).toBe(enabled);
+  },
+);
 
 const agent: Agent = {
   id: "a",

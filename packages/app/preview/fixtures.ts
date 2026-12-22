@@ -50,6 +50,7 @@ export const scenario = {
   open: params.get("open"),
   usage: params.get("usage"),
   sound: params.get("sound"),
+  soundBlocked: params.get("sound") === "muted" || params.get("soundBlocked") === "1",
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
 };

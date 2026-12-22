@@ -6,6 +6,7 @@ import {
   checkIcon,
   chevronRight,
   downloadIcon,
+  gearIcon,
   keyIcon,
   openaiIcon,
   pencilIcon,
@@ -87,7 +88,7 @@ export function tabs(
     const enabled = running || key === "service" || (key === "models" && downloading);
     return `<button type="button" class="${key}" ${key === active ? 'disabled aria-pressed="true"' : enabled ? "" : "disabled"}>${icon}${name}</button>`;
   };
-  return `<div class="tabs">${button("service", "Service", shieldCheckIcon)}${button("permissions", "Permissions", keyIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", cube)}</div>`;
+  return `<div class="tabs">${button("service", "General", gearIcon)}${button("permissions", "Permissions", keyIcon)}${button("agents", "Agents", botIcon)}${button("models", "Decision model", cube)}</div>`;
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);

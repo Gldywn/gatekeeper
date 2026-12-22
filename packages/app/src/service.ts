@@ -69,14 +69,19 @@ export function serviceSheet(
   <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
   ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}
-  ${usageCard(usage, !!errors.statistics)}
   <section class="bunch alerts" aria-labelledby="sound-title">
     <div class="lined"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 4 1 5 2 7a1 1 0 0 1-1 1.5H5A1 1 0 0 1 4 16c1-2 2-3 2-7ZM10 21a4 4 0 0 0 4 0"/></svg>
       <div><b id="sound-title">Alert sound</b>
-        <small id="sound-summary">${sound.enabled && sound.blocked ? "Allow notifications and sounds for Gatekeeper in System Settings > Notifications." : "Play a sound for approval requests and reminders."}</small>${errors.alertSound ? failure.replace(" hidden", "") : ""}</div>
-      ${switchInput("alertSound", "Alert sound", sound.enabled)}
+        ${
+          sound.blocked
+            ? `<div class="warning" role="alert" tabindex="0" aria-labelledby="sound-title" aria-describedby="sound-summary">${alertTriangleIcon}<span id="sound-summary">Allow notifications and sounds for Gatekeeper in System Settings > Notifications.</span></div>`
+            : '<small id="sound-summary">Play a sound for approval requests and reminders.</small>'
+        }
+        ${errors.alertSound ? failure.replace(" hidden", "") : ""}</div>
+      ${switchInput("alertSound", "Alert sound", sound.enabled && !sound.blocked, { disabled: sound.blocked, describedBy: "sound-summary" })}
     </div>
-  </section></div>
+  </section>
+  ${usageCard(usage, !!errors.statistics)}</div>
 </section>`;
 }
 
@@ -139,7 +144,7 @@ export function service(
   async function change(toggle: HTMLInputElement, save: Promise<unknown>) {
     busy = true;
     const key = toggle.dataset.setting!;
-    const switches = main.querySelectorAll<HTMLInputElement>(".switch");
+    const switches = main.querySelectorAll<HTMLInputElement>(".switch:enabled");
     for (const control of switches) control.disabled = true;
     try {
       await save;
@@ -171,7 +176,6 @@ export function service(
       main.innerHTML = html;
       usageSettings(main, change);
       const sound = main.querySelector<HTMLInputElement>(".alerts .switch")!;
-      sound.setAttribute("aria-describedby", "sound-summary");
       sound.onchange = () =>
         change(
           sound,

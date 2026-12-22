@@ -186,7 +186,7 @@ function shell(body: Body): unknown {
       return {
         state: scenario.service,
         usage: !!usage,
-        sound: { enabled: sound, blocked: scenario.sound === "muted" },
+        sound: { enabled: sound, blocked: scenario.soundBlocked },
       };
     case "setAlertSound":
       if (scenario.sound === "error") throw Error();

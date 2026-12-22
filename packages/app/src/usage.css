@@ -153,6 +153,17 @@
   transform: translateX(14px);
   background: white;
 }
+.mac .alerts .switch:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.mac .alerts .warning {
+  text-wrap: balance;
+}
+.mac .alerts .warning:focus-visible {
+  outline: 2px solid var(--honey);
+  outline-offset: 3px;
+}
 .mac :is(.usage, .alerts) .warning {
   margin-top: 9px;
   font: 470 12px / 1.4 var(--font-ui);
