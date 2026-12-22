@@ -56,7 +56,7 @@ if (scenario.judging) {
     .filter((r) => r.verdict === "read" && !r.startedAt)
     .slice(0, scenario.judging)) {
     const source = { model: model.id, name: model.name };
-    row.judging = source;
+    row.judging = { ...source, automatic: automatic.has(row.profileId) };
     setTimeout(() => {
       if (row.startedAt) return;
       row.judging = undefined;
@@ -300,6 +300,9 @@ function shell(body: Body): unknown {
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
       else automatic.delete(String(body.profileId));
+      // A new activation covers later reads only.
+      for (const r of pending)
+        if (r.judging && r.profileId === body.profileId) r.judging.automatic = false;
       return !!body.enabled;
     case "dismissSchema":
     case "mode":

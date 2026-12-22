@@ -550,9 +550,15 @@ impl Host {
         let modes = self.connection_modes(&roster)?;
         let mut reviews = self.reviews.snapshot();
         let routes = self.access.snapshot(&mut reviews);
-        Ok(
-            json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
-        )
+        let mut reply = json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()});
+        // The cards come first in `reviews`, before the requests waiting for a connection.
+        let rows = reply["reviews"].as_array_mut().ok_or(())?;
+        for (row, judging) in rows.iter_mut().zip(self.judging(&grants)) {
+            if let Some(source) = judging {
+                row["judging"] = source;
+            }
+        }
+        Ok(reply)
     }
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {

@@ -92,6 +92,8 @@ struct Card {
     route: Option<Uuid>,
     owner: Uuid,
     model: Option<Uuid>,
+    // The planned model's identifier and display name, as the claim gave them.
+    judge: Value,
     activation: Option<Uuid>,
     // Since when the read has waited for a model that is loading.
     waiting: Option<Instant>,
@@ -329,6 +331,7 @@ impl Reviews {
                 route: None,
                 owner: Uuid::new_v4(),
                 model: None,
+                judge: Value::Null,
                 activation: None,
                 waiting: None,
                 deadline: u64::MAX,
@@ -362,6 +365,18 @@ impl Reviews {
     #[cfg(test)]
     pub(super) fn renew_now(&mut self) {
         self.next = None;
+    }
+
+    // Every request expires, or the Mac sleeps past every lease, before the next maintenance.
+    #[cfg(test)]
+    pub(super) fn lapse(&mut self, lease: bool) {
+        for card in self.cards.values_mut() {
+            if lease {
+                card.deadline = now();
+            } else {
+                card.view["expiresAt"] = json!(now());
+            }
+        }
     }
 
     pub(super) fn running(&self) -> Option<Uuid> {
@@ -702,6 +717,29 @@ impl Host {
             .min(card.deadline)
             .min(card.view["expiresAt"].as_u64().ok_or(())?);
         (valid && now() < end).then_some(end).ok_or(())
+    }
+
+    // The model still checking each card, in the order of `Reviews::snapshot`. It is read from
+    // the state that decides whether a verdict counts and is never stored, so the verdict and
+    // every invalidation end it in the same snapshot.
+    pub(super) fn judging(&self, grants: &[Value]) -> Vec<Option<Value>> {
+        let source = |card: &Card| {
+            let running = card.model.is_some()
+                && card.result.is_none()
+                && card.view["decision"].is_null()
+                && self.check(card).is_ok()
+                && grants
+                    .iter()
+                    .any(|g| g["allowed"] == 1 && g["generation"] == card.bound["generation"]);
+            running.then(|| {
+                let mut source = card.judge.clone();
+                // Auto mode covers the read itself, not only its connection: it was submitted
+                // under the current activation, and nothing has withdrawn it since.
+                source["automatic"] = json!(self.delegated(card));
+                source
+            })
+        };
+        self.reviews.cards.values().map(source).collect()
     }
 
     fn delegated(&self, card: &Card) -> bool {
@@ -1222,7 +1260,8 @@ impl Host {
                     "project":agent.name(), "harness":agent.client, "harnessVersion":null,
                 }
             });
-            let model = model.filter(|_| reply["planned"] == true && reply["verdict"] == "read");
+            let model =
+                model.filter(|_| reply["planned"].is_object() && reply["verdict"] == "read");
             let local = self.profiles.registry().uses(KEV.id);
             self.reviews.cards.insert(
                 reference,
@@ -1238,6 +1277,7 @@ impl Host {
                     route: self.access.route_id(profile, revision),
                     owner,
                     model,
+                    judge: reply["planned"].clone(),
                     waiting: model.filter(|_| local).map(|_| Instant::now()),
                     activation: model.and_then(|_| {
                         serde_json::from_value(reply["automatic"]["activation"].clone()).ok()

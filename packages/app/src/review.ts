@@ -53,7 +53,9 @@ export type Review = Pick<
   waiting?: boolean;
   facts?: TableFacts[] | null;
   decision?: Finding | null;
-  judging?: Pick<Finding, "model" | "name">;
+  // The model checking this read until its verdict. `automatic` tells whether Auto mode would
+  // take this read on a verdict without concerns, which its connection alone cannot tell.
+  judging?: Pick<Finding, "model" | "name"> & { automatic: boolean };
   routineHold?: string;
   viewHold?: string;
   permissions?: PermissionFinding;
