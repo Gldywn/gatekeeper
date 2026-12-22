@@ -1123,9 +1123,7 @@ fn connect_retries_a_failed_setup_once_it_has_settled() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-#[ignore = "uses the bundled service and Unix sockets"]
-fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
+fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
     let root = path.canonicalize().unwrap();
@@ -1137,22 +1135,83 @@ fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
     let saved = host.handle(&body).unwrap().finish(|_| panic!());
     let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
     let access = host.setup("codex-cli").unwrap();
-    let statements = ["UPDATE invoices SET paid = true", "SELEKT 1", "SELECT 1"];
     attach_with_grant(
         &mut host,
         access["reference"].as_str().unwrap(),
         true,
-        &statements,
+        statements,
     );
     let revision = host.profiles.revision(profile).unwrap();
     host.access.mark_ready((profile, revision));
+    for _ in statements {
+        host.reviews.renew_now();
+        host.update_reviews().unwrap();
+    }
+    (root, host, profile)
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_refused_outcome_does_not_cancel_other_queries() {
+    let (root, mut host, profile) = with_statements(&["SELECT 1", "SELECT 2", "SELECT 3"]);
+    for (reference, _, _) in host.reviews.waiting() {
+        host.review_command(&json!({"action":"review","reference":reference,"decision":"approve"}))
+            .unwrap();
+    }
+    let cards = host.reviews.waiting();
+    assert_eq!(cards.len(), 3);
+    let mut replies = Vec::new();
+    for (reference, bound, running) in &cards {
+        assert!(running);
+        host.dispatch(*reference, bound).unwrap();
+        replies.push(host.reviews.mock_result(*reference));
+    }
+    // The first attempt has already settled when its late receipt arrives.
+    let mut action = cards[0].1.clone();
+    action["kind"] = json!("resolve");
+    action["outcome"] = json!({"status":"failed","error":"execution_unknown"});
+    assert_eq!(
+        host.service()
+            .unwrap()
+            .call(json!({"command":"review","action":action}))
+            .unwrap(),
+        json!({})
+    );
+    let result = json!({"ok":true,"fields":[],"rows":[],"truncated":false});
+    for reply in &replies[..2] {
+        reply.send(result.clone()).unwrap();
+    }
+    host.reviews.renew_now();
+    host.update_reviews().unwrap();
+    assert_eq!(host.reviews.waiting(), vec![cards[2].clone()]);
+    let history = host
+        .review_command(&json!({"action":"history","id":profile}))
+        .unwrap();
+    let page = history["page"].as_array().unwrap();
+    assert!(
+        page.iter()
+            .any(|e| e["id"] == cards[0].1["requestId"] && e["error"] == "execution_unknown")
+    );
+    assert!(
+        page.iter()
+            .any(|e| e["id"] == cards[1].1["requestId"] && e["state"] == "approved")
+    );
+    replies[2].send(result).unwrap();
+    host.update_reviews().unwrap();
+    assert!(host.reviews.waiting().is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
+    let (root, mut host, profile) =
+        with_statements(&["UPDATE invoices SET paid = true", "SELEKT 1", "SELECT 1"]);
     let update = |host: &mut Host| {
         host.reviews.renew_now();
         host.update_reviews().unwrap();
     };
-    for _ in statements {
-        update(&mut host);
-    }
     let cards = host.reviews.waiting();
     assert_eq!(cards.len(), 3);
     let decide = |host: &mut Host, reference: Uuid, decision: &str| {

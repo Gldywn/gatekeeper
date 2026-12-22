@@ -346,6 +346,13 @@ impl Reviews {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(super) fn mock_result(&mut self, reference: Uuid) -> mpsc::Sender<Value> {
+        let (tx, rx) = mpsc::channel();
+        self.cards.get_mut(&reference).unwrap().result = Some(rx);
+        tx
+    }
+
     // The next update renews leases and claims at once.
     #[cfg(test)]
     pub(super) fn renew_now(&mut self) {
@@ -553,7 +560,11 @@ fn submit_outcome(
         }
         action.as_object_mut().ok_or(())?.remove("archive");
     }
-    (send(action)? == json!({})).then_some(()).ok_or(())
+    // A settled attempt can refuse a late outcome. Only a failed call needs a host reset.
+    if send(action)? != json!({}) {
+        eprintln!("The service refused a query outcome.");
+    }
+    Ok(())
 }
 
 #[test]
@@ -576,7 +587,18 @@ fn retries_only_a_refused_archive_and_checks_the_final_reply() {
             json!({"requestId":"id","outcome":{"status":"failed"}})
         ]
     );
-    assert!(submit_outcome(action, |_| Ok(Value::Null)).is_err());
+    assert!(submit_outcome(action.clone(), |_| Ok(Value::Null)).is_ok());
+    assert!(submit_outcome(action.clone(), |_| Err(())).is_err());
+    assert!(
+        submit_outcome(action, |value| {
+            if value.get("archive").is_some() {
+                Ok(Value::Null)
+            } else {
+                Err(())
+            }
+        })
+        .is_err()
+    );
 }
 
 #[test]
