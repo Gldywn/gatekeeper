@@ -83,7 +83,8 @@ approved read runs, `auto=1` for Auto mode, `service` for the service state (`st
 Append `#f` to magnify the frame for alignment checks. Use `view=audit` for the
 Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
 Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
-a failed read, a cancelled save or a failed save.
+a failed read, a cancelled save panel or a failed save. With `audit=writing`,
+the save waits until you press Cancel, Close or Escape.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
 what the native host draws: the window frame, the connection editor's native fields, menus

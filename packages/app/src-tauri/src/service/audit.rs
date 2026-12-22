@@ -1,9 +1,16 @@
 use super::*;
 use std::os::unix::fs::OpenOptionsExt;
 
-impl Host {
-    pub fn audit(
-        host: &Mutex<Self>,
+// Cancellation must not wait behind a service call holding the host lock.
+#[derive(Default)]
+pub struct AuditSave {
+    active: Mutex<Option<Uuid>>,
+}
+
+impl AuditSave {
+    pub fn run(
+        &self,
+        host: &Mutex<Host>,
         body: &Value,
         choose: impl FnOnce(&str) -> Result<Option<PathBuf>, ()>,
     ) -> Result<Value, ()> {
@@ -11,7 +18,7 @@ impl Host {
         let revision = Uuid::deserialize(&body["destinationRevision"]).map_err(|_| ())?;
         // Never hold the supervisor lock over a panel or disk write.
         let call = |input: Value| {
-            let mut state = Self::for_form(host, false)?;
+            let mut state = Host::for_form(host, false)?;
             if state.profiles.revision(id) != Some(revision) {
                 return Err(());
             }
@@ -23,6 +30,10 @@ impl Host {
         match body["action"].as_str() {
             Some("auditDays") => return call(json!({"kind":"days"})),
             Some("auditCount") => return call(json!({"kind":"count","ranges":body["ranges"]})),
+            Some("cancelAudit") => {
+                self.cancel(Uuid::deserialize(&body["token"]).map_err(|_| ())?)?;
+                return Ok(Value::Null);
+            }
             Some("exportAudit") => (),
             _ => return Err(()),
         }
@@ -39,56 +50,85 @@ impl Host {
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
             })
             .ok_or(())?;
-        let token = Uuid::new_v4();
+        let token = Uuid::deserialize(&body["token"]).map_err(|_| ())?;
         let mut input = json!({"kind":"file","format":format,"ranges":body["ranges"],
             "locale":body["locale"],"timeZone":body["timeZone"],
             "queries":body["queries"],"token":token});
-        let path = choose(&format!("{stem}.{format}"))?;
-        let result = save(path, || {
-            let reply = call(std::mem::replace(
-                &mut input,
-                json!({"kind":"next","token":token}),
-            ))?;
-            if reply["done"] == true {
-                Ok(None)
-            } else {
-                reply["data"].as_str().map(|s| Some(s.to_owned())).ok_or(())
+        let result = self.save(
+            token,
+            || choose(&format!("{stem}.{format}")),
+            || {
+                let reply = call(std::mem::replace(
+                    &mut input,
+                    json!({"kind":"next","token":token}),
+                ))?;
+                if reply["done"] == true {
+                    Ok(None)
+                } else {
+                    reply["data"].as_str().map(|s| Some(s.to_owned())).ok_or(())
+                }
+            },
+        );
+        if result != Ok(true) {
+            self.cancel(token)?;
+            if input["kind"] == "next" {
+                let _ = call(json!({"kind":"stop","token":token}));
             }
-        });
-        if result.is_err() {
-            let _ = call(json!({"kind":"stop","token":token}));
         }
         result.map(Value::Bool)
     }
-}
 
-// Replace an existing file only after every chunk and the final acknowledgement arrived.
-fn save(
-    path: Option<PathBuf>,
-    mut read: impl FnMut() -> Result<Option<String>, ()>,
-) -> Result<bool, ()> {
-    let Some(path) = path else { return Ok(false) };
-    let temp = path.with_file_name(format!(".gatekeeper-{}", Uuid::new_v4()));
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(|_| ())?;
-    let result = (|| {
-        while let Some(data) = read()? {
-            file.write_all(data.as_bytes()).map_err(|_| ())?;
-            // Dispatch retries try_lock every 5 ms. Leave it a full interval outside the host lock.
-            std::thread::sleep(Duration::from_millis(5));
+    fn cancel(&self, token: Uuid) -> Result<(), ()> {
+        let mut active = self.active.lock().map_err(|_| ())?;
+        if *active == Some(token) {
+            *active = None;
         }
-        flush_export(&file, File::sync_all).map_err(|_| ())?;
-        fs::rename(&temp, path).map_err(|_| ())?;
-        Ok(true)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
+        Ok(())
     }
-    result
+
+    // Replace an existing file only after every chunk and the final acknowledgement arrived.
+    fn save(
+        &self,
+        token: Uuid,
+        choose: impl FnOnce() -> Result<Option<PathBuf>, ()>,
+        mut read: impl FnMut() -> Result<Option<String>, ()>,
+    ) -> Result<bool, ()> {
+        *self.active.lock().map_err(|_| ())? = Some(token);
+        let Some(path) = choose()? else {
+            return Ok(false);
+        };
+        let temp = path.with_file_name(format!(".gatekeeper-{}", Uuid::new_v4()));
+        let mut file = File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+            .map_err(|_| ())?;
+        let result = (|| {
+            loop {
+                if *self.active.lock().map_err(|_| ())? != Some(token) {
+                    return Ok(false);
+                }
+                let Some(data) = read()? else { break };
+                file.write_all(data.as_bytes()).map_err(|_| ())?;
+                // Dispatch retries try_lock every 5 ms. Leave it a full interval outside the host lock.
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            flush_export(&file, File::sync_all).map_err(|_| ())?;
+            // A cancellation during the final read or flush must still win before rename.
+            let mut active = self.active.lock().map_err(|_| ())?;
+            if *active != Some(token) {
+                return Ok(false);
+            }
+            fs::rename(&temp, path).map_err(|_| ())?;
+            *active = None;
+            Ok(true)
+        })();
+        if result != Ok(true) {
+            fs::remove_file(temp).map_err(|_| ())?;
+        }
+        result
+    }
 }
 
 fn flush_export(
@@ -128,11 +168,16 @@ fn a_volume_without_full_flush_can_still_sync_a_file() {
 fn each_chunk_leaves_a_dispatch_retry_interval_before_the_next_read() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let mut reads = Vec::new();
-    save(Some(path.clone()), || {
-        reads.push(Instant::now());
-        Ok((reads.len() <= 3).then(|| "chunk".to_owned()))
-    })
-    .unwrap();
+    AuditSave::default()
+        .save(
+            Uuid::new_v4(),
+            || Ok(Some(path.clone())),
+            || {
+                reads.push(Instant::now());
+                Ok((reads.len() <= 3).then(|| "chunk".to_owned()))
+            },
+        )
+        .unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(reads.len(), 4);
     for pair in reads.windows(2) {
@@ -142,22 +187,69 @@ fn each_chunk_leaves_a_dispatch_retry_interval_before_the_next_read() {
 
 #[test]
 fn cancel_does_not_read_and_failure_preserves_the_original() {
-    assert_eq!(save(None, || panic!()), Ok(false));
+    let job = AuditSave::default();
+    let token = Uuid::new_v4();
+    assert_eq!(job.save(token, || Ok(None), || panic!()), Ok(false));
     let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::create_dir(&dir).unwrap();
     let path = dir.join("trail.csv");
     fs::write(&path, "original").unwrap();
     let mut partial = [Ok(Some("one".into())), Err(())].into_iter();
-    assert!(save(Some(path.clone()), || partial.next().unwrap()).is_err());
+    let choose = || Ok(Some(path.clone()));
+    assert!(job.save(token, choose, || partial.next().unwrap()).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     let mut parts = ["one", "two"].into_iter();
     assert_eq!(
-        save(Some(path.clone()), || Ok(parts.next().map(String::from))),
+        job.save(token, choose, || Ok(parts.next().map(String::from))),
         Ok(true)
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), "onetwo");
-    assert!(save(Some(dir.join("missing/trail.csv")), || panic!()).is_err());
+    assert!(
+        job.save(
+            token,
+            || Ok(Some(dir.join("missing/trail.csv"))),
+            || panic!()
+        )
+        .is_err()
+    );
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn cancelling_during_a_chunk_or_final_ack_leaves_only_the_original() {
+    let job = AuditSave::default();
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("trail.csv");
+    fs::write(&path, "original").unwrap();
+    for final_ack in [true, false] {
+        let token = Uuid::new_v4();
+        let mut reads = 0;
+        let result = job.save(
+            token,
+            || Ok(Some(path.clone())),
+            || {
+                reads += 1;
+                match reads {
+                    1 => {
+                        job.cancel(Uuid::new_v4())?;
+                        Ok(Some("first".into()))
+                    }
+                    2 => {
+                        job.cancel(token)?;
+                        Ok((!final_ack).then(|| "second".into()))
+                    }
+                    _ => panic!("read after cancellation"),
+                }
+            },
+        );
+        assert_eq!(result, Ok(false));
+        assert_eq!(reads, 2);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }

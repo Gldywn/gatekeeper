@@ -14,6 +14,7 @@ use crate::{
     executor::Probes,
     profiles::{Profiles, Response},
 };
+pub use audit::AuditSave;
 pub use lifecycle::Exit;
 use process::Process;
 use serde::{Deserialize, Serialize};

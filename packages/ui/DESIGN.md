@@ -525,6 +525,7 @@ anatomy, month by month. A tick selects the whole month. A dash means some of it
 are selected. Period radios and day checkboxes use a muted fill. The format uses the
 app's segmented control. The scope stays beside the actions, or above them at narrow
 widths. The note says what the file holds and excludes result rows.
+Cancel, Close and Escape stop a write and leave the destination untouched.
 
 **SQL formatting** is for display only: SET, RETURNING and each top-level AND or OR of a
 condition start a line; subqueries and parenthesised groups stay on one. It moves only the

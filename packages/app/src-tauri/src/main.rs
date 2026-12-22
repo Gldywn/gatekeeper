@@ -7,7 +7,7 @@ mod proof;
 
 use gatekeeper_app::{
     launch::Launch,
-    service::{Exit, Host},
+    service::{AuditSave, Exit, Host},
 };
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -195,9 +195,9 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     }
     if matches!(
         body["action"].as_str(),
-        Some("exportAudit" | "auditDays" | "auditCount")
+        Some("exportAudit" | "cancelAudit" | "auditDays" | "auditCount")
     ) {
-        return Host::audit(&host, body, |name| {
+        return window.state::<AuditSave>().run(&host, body, |name| {
             #[cfg(feature = "proof")]
             return proof::audit_path(&window, name);
             #[cfg(not(feature = "proof"))]
@@ -501,6 +501,7 @@ fn main() {
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
                     gatekeeper_app::usage::schedule(root, app.package_info().version.to_string());
+                    app.manage(AuditSave::default());
                     app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

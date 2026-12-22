@@ -215,6 +215,7 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
   let days: Day[] | undefined;
   let picked: Set<Day> | undefined;
   let version = 0;
+  let token: string | undefined;
 
   async function refresh() {
     const request = ++version;
@@ -261,7 +262,8 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
       go.disabled = false;
       go.onclick = async () => {
         const format = find<HTMLInputElement>("[name=format]:checked").value;
-        form.disabled = go.disabled = cancel.disabled = close.disabled = true;
+        token = crypto.randomUUID();
+        form.disabled = go.disabled = true;
         error.hidden = true;
         dialog.setAttribute("aria-busy", "true");
         const spinner = document.createElement("span");
@@ -270,6 +272,7 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
         try {
           if (
             await invoke("exportAudit", {
+              token,
               ranges,
               queries,
               format,
@@ -282,9 +285,10 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
         } catch {
           error.hidden = false;
         } finally {
+          token = undefined;
           spinner.remove();
           dialog.removeAttribute("aria-busy");
-          form.disabled = go.disabled = cancel.disabled = close.disabled = false;
+          form.disabled = go.disabled = false;
           if (dialog.open) go.focus();
         }
       };
@@ -305,10 +309,16 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
     if (target.name === "period") void refresh();
     if (target.name === "format") error.hidden = true;
   };
-  cancel.onclick = close.onclick = () => dialog.close();
-  dialog.oncancel = (event) => {
-    if (form.disabled) event.preventDefault();
-  };
+  async function dismiss(event: Event) {
+    event.preventDefault();
+    try {
+      if (token) await invoke("cancelAudit", { token });
+      dialog.close();
+    } catch {
+      error.hidden = false;
+    }
+  }
+  dialog.oncancel = cancel.onclick = close.onclick = dismiss;
   dialog.onclose = () => {
     dialog.remove();
     const target =

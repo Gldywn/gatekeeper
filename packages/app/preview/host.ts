@@ -49,6 +49,7 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
 }));
 let drafts = feedbackDrafts();
 let openFailed = false;
+let writing: { token: unknown; stop: () => void } | undefined;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
@@ -205,7 +206,16 @@ function shell(body: Body): unknown {
     }
     case "exportAudit":
       if (scenario.audit === "error") throw Error("save failed");
+      if (scenario.audit === "writing")
+        return new Promise((resolve) => {
+          writing = { token: body.token, stop: () => resolve(false) };
+        });
       return scenario.audit !== "cancel";
+    case "cancelAudit":
+      if (!writing || writing.token !== body.token) throw Error("unknown export");
+      writing.stop();
+      writing = undefined;
+      return null;
     case "rows": {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
