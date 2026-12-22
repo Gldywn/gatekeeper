@@ -1161,6 +1161,7 @@
 }
 #details .check-line,
 #details .upcoming {
+  overflow-wrap: anywhere;
   font: 465 12px / 17px var(--font-ui);
   margin-top: 3px;
   color: #c8cad3;

@@ -33,7 +33,7 @@ fn main() -> Result<(), ()> {
                     serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;
                 let probes = probes.clone();
                 calls.push(std::thread::spawn(move || {
-                    respond(id, json!(probes.test(connection) == Ok(true)));
+                    respond(id, json!(probes.test(connection).is_ok()));
                 }));
             }
             // The contract's run stays read-only. A change is a separate, explicit call,
