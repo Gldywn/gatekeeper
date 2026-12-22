@@ -292,10 +292,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
   });
 });
 
-for (const [name, create] of [
-  ["reference", createPgExecutor],
-  ["native", native],
-] as const) {
+for (const name of ["reference", "native"]) {
   describe.runIf(name === "reference" || process.env.GATEKEEPER_TEST_NATIVE === "1")(
     `${name} connection checks`,
     () => {
@@ -319,9 +316,11 @@ for (const [name, create] of [
             );
           },
         });
-        const exec = create(target(server.port));
+        const config = target(server.port);
+        const app = name === "native" ? native(config) : undefined;
+        const exec = app ?? createPgExecutor(config);
         try {
-          if ("probe" in exec) expect(await exec.probe()).toBe(recover);
+          if (app) expect(await app.probe()).toBe(recover);
           const result = await exec.run(request());
           expect(result).toMatchObject(
             recover
