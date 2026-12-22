@@ -1403,8 +1403,11 @@ fn disarming_keeps_manual_checks_on_the_same_profile() {
     let (root, conn) = crate::opening::tests::fixture();
     let mut profiles = Profiles::open(&root, Uuid::new_v4()).unwrap();
     let saved = profiles
-        .prepare(&json!({"action":"save","fields":conn.fields,
-        "password":conn.password,"readOnly":true,"confirmed":false}))
+        .prepare(
+            &json!({"action":"save","fields":conn.fields,
+        "password":conn.password,"readOnly":true,"confirmed":false}),
+            |_| false,
+        )
         .unwrap()
         .finish(|_| panic!());
     let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();

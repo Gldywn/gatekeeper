@@ -1,10 +1,9 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
-import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
 import { type Color, failure, heading, refreshIcon } from "./appearance";
 import { tabs } from "./models";
-import { confirmChange, type Message } from "./profile";
+import { confirmChange, type Message, runningHeading } from "./profile";
 import { usageCard, usageSettings } from "./usage";
 
 type Service = {
@@ -26,14 +25,7 @@ export const waitForQuery = (
     cancel: string,
   ) => Promise<boolean> = confirmChange,
 ) =>
-  ask(
-    color
-      ? { html: `A query is running on${mention({ name, settings: { color } })}` }
-      : `A query is running on ${name}`,
-    "Wait for it to finish before restarting Gatekeeper.",
-    "OK",
-    "",
-  );
+  ask(runningHeading(name, color), "Wait for it to finish before restarting Gatekeeper.", "OK", "");
 export const serviceStatus = () =>
   window.__TAURI__.core.invoke("shell", { action: "service" }) as Promise<Service>;
 

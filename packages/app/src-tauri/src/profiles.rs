@@ -560,7 +560,11 @@ impl Profiles {
         Ok(json!({"profiles":profiles,"profileId":selected}))
     }
 
-    pub(crate) fn prepare(&mut self, body: &Value) -> Result<Response, ()> {
+    pub(crate) fn prepare(
+        &mut self,
+        body: &Value,
+        running: impl Fn(Uuid) -> bool,
+    ) -> Result<Response, ()> {
         let command = Command::deserialize(body).map_err(|_| ())?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
@@ -598,6 +602,9 @@ impl Profiles {
                 let id = self.directory.lookup(edit_id)?;
                 let mut next = self.directory.clone();
                 if matches!(command, Command::Remove { .. }) {
+                    if running(id) {
+                        return Ok(Response::Done(json!({"running":true})));
+                    }
                     next.profiles.remove(&id);
                     next.preferences.retain(|p| p.id != id);
                 } else {
@@ -607,8 +614,8 @@ impl Profiles {
                 }
                 self.commit(next, None)
             }
-            Command::Test(draft) => return self.apply(draft, true, None),
-            Command::Save(draft) => return self.apply(draft, false, None),
+            Command::Test(draft) => return self.apply(draft, true, None, running),
+            Command::Save(draft) => return self.apply(draft, false, None, running),
         }
         .map(Response::Done)
     }
@@ -617,10 +624,11 @@ impl Profiles {
         &mut self,
         body: &Value,
         setup: Option<Setup>,
+        running: impl Fn(Uuid) -> bool,
     ) -> Result<Response, ()> {
         match Command::deserialize(body).map_err(|_| ())? {
-            Command::Test(draft) => self.apply(draft, true, Some(setup)),
-            Command::Save(draft) => self.apply(draft, false, Some(setup)),
+            Command::Test(draft) => self.apply(draft, true, Some(setup), running),
+            Command::Save(draft) => self.apply(draft, false, Some(setup), running),
             _ => Err(()),
         }
     }
@@ -630,6 +638,7 @@ impl Profiles {
         draft: Draft,
         test: bool,
         native: Option<Option<Setup>>,
+        running: impl Fn(Uuid) -> bool,
     ) -> Result<Response, ()> {
         let Draft {
             mut fields,
@@ -719,6 +728,9 @@ impl Profiles {
             .filter(|p| p.connection.same_destination(&conn) && p.setup == setup)
             .map(|p| p.destination_revision)
             .unwrap_or_else(Uuid::new_v4);
+        if previous.is_some_and(|p| p.destination_revision != revision) && running(id) {
+            return Ok(Response::Done(json!({"running":true})));
+        }
         let mut next = self.directory.clone();
         next.profiles.insert(
             id,

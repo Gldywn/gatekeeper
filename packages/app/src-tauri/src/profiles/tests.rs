@@ -7,7 +7,8 @@ impl Profiles {
         body: &Value,
         test: impl FnOnce(Connection) -> Result<bool, ()>,
     ) -> Result<Value, ()> {
-        self.prepare(body).map(|response| response.finish(test))
+        self.prepare(body, |_| false)
+            .map(|response| response.finish(test))
     }
 }
 
@@ -78,10 +79,10 @@ fn capitalize_before_uniqueness_and_keep_color_out_of_the_destination() {
     assert_eq!(prior["database"], "ledger");
     assert_eq!(prior["settings"]["color"], "Sky");
     request["fields"]["name"] = json!("Équipe EU");
-    assert!(store.prepare(&request).is_err());
+    assert!(store.prepare(&request, |_| false).is_err());
     request["editId"] = prior["editId"].clone();
     request["color"] = json!("Blue");
-    assert!(store.prepare(&request).is_err());
+    assert!(store.prepare(&request, |_| false).is_err());
     request["color"] = json!("Honey");
     let next = store.handle(&request, no_test).unwrap();
     let next = &next["profiles"][0];
@@ -112,7 +113,7 @@ fn certificate_identity_is_bound_to_the_password_and_revision() {
     request["editId"] = prior["editId"].clone();
     request["fields"]["serverName"] = json!("db.example.com");
     request["password"] = Value::Null;
-    assert!(store.prepare(&request).is_err());
+    assert!(store.prepare(&request, |_| false).is_err());
     request["password"] = json!(Uuid::new_v4());
     let next = store.handle(&request, no_test).unwrap();
     assert_ne!(
@@ -122,7 +123,7 @@ fn certificate_identity_is_bound_to_the_password_and_revision() {
     assert_eq!(next["profiles"][0]["serverName"], "db.example.com");
     request["editId"] = next["profiles"][0]["editId"].clone();
     request["fields"]["serverName"] = json!("server,other");
-    assert!(store.prepare(&request).is_err());
+    assert!(store.prepare(&request, |_| false).is_err());
 }
 
 #[test]
@@ -154,7 +155,7 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
     };
     request["editId"] = prior["editId"].clone();
     request["setup"] = json!(setup);
-    assert!(store.prepare(&request).is_err());
+    assert!(store.prepare(&request, |_| false).is_err());
     request.as_object_mut().unwrap().remove("setup");
     let parsed = |value: &Value| match Command::deserialize(value).unwrap() {
         Command::Save(d) => d,
@@ -173,7 +174,9 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
             _ => setup.steps.reverse(),
         }
         let next = store
-            .apply(parsed(&request), false, Some(Some(setup.clone())))
+            .apply(parsed(&request), false, Some(Some(setup.clone())), |_| {
+                false
+            })
             .unwrap()
             .finish(no_test);
         assert!(!next.to_string().contains("sample"));
@@ -185,7 +188,7 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
         );
         prior = row.clone();
         request["editId"] = row["editId"].clone();
-        assert!(store.prepare(&request).is_err());
+        assert!(store.prepare(&request, |_| false).is_err());
         let dir: Directory = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
         assert!(dir.profiles.values().next().unwrap().setup.as_ref() == Some(&setup));
         assert!(record(&store).get("connection").is_none());
@@ -194,12 +197,14 @@ fn only_native_edits_can_change_setup_and_each_change_rotates_the_revision() {
         setup.steps[0].line = line.into();
         assert!(
             store
-                .apply(parsed(&request), false, Some(Some(setup.clone())))
+                .apply(parsed(&request), false, Some(Some(setup.clone())), |_| {
+                    false
+                })
                 .is_err()
         );
     }
     let cleared = store
-        .apply(parsed(&request), false, Some(None))
+        .apply(parsed(&request), false, Some(None), |_| false)
         .unwrap()
         .finish(no_test);
     assert_ne!(
@@ -289,12 +294,12 @@ fn future_settings_survive_an_edit_without_reaching_the_view() {
     let mut action = json!({"action":"settings","editId":summary[0]["editId"],"settings":summary[0]["settings"]});
     assert!(action["settings"].get("extraSetting").is_none());
     action["settings"]["extraSetting"] = json!(false);
-    assert!(store.prepare(&action).is_err());
+    assert!(store.prepare(&action, |_| false).is_err());
     action["settings"]
         .as_object_mut()
         .unwrap()
         .remove("extraSetting");
-    store.prepare(&action).unwrap();
+    store.prepare(&action, |_| false).unwrap();
     assert_eq!(
         json!(store.directory)["preferences"][0]["settings"]["extraSetting"],
         true

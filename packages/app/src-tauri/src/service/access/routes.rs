@@ -78,8 +78,11 @@ fn routes_require_admission_and_close_before_reaping() {
     let (root, conn) = fixture();
     let mut profiles = Profiles::open(&root, Uuid::new_v4()).unwrap();
     let saved = profiles
-        .prepare(&json!({"action":"save","fields":conn.fields,
-        "password":conn.password,"readOnly":true,"confirmed":false}))
+        .prepare(
+            &json!({"action":"save","fields":conn.fields,
+        "password":conn.password,"readOnly":true,"confirmed":false}),
+            |_| false,
+        )
         .unwrap()
         .finish(|_| panic!());
     let profile = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();

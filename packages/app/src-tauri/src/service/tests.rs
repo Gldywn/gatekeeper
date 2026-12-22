@@ -623,7 +623,7 @@ fn shutdown_removes_only_its_own_sockets_even_with_duplicate_descriptors() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
-fn update_waits_for_a_running_read() {
+fn updates_and_destination_changes_wait_for_a_running_read() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
     let root = path.canonicalize().unwrap();
@@ -634,9 +634,38 @@ fn update_waits_for_a_running_read() {
     let saved = host.handle(&body).unwrap().finish(|_| panic!());
     let profile = serde_json::from_value(saved["profileId"].clone()).unwrap();
     host.reviews = review::Reviews::with_read(profile);
+    let edit = &saved["profiles"][0]["editId"];
+    let mut change = body.clone();
+    change["editId"] = edit.clone();
+    change["fields"]["database"] = json!("elsewhere");
+    let session = Uuid::new_v4();
+    host.editor_steps(
+        Some(session),
+        Some(serde_json::from_value(edit.clone()).unwrap()),
+    )
+    .unwrap();
+    let busy = |reply: Result<Response, ()>| {
+        assert_eq!(reply.unwrap().finish(|_| panic!()), json!({"running":true}));
+    };
+    busy(host.handle(&change));
+    busy(host.local_edit(session, &change, &json!([]), None));
+    busy(host.handle(&json!({"action":"remove","editId":edit})));
+    change["fields"] = body["fields"].clone();
+    busy(host.local_edit(
+        session,
+        &change,
+        &json!([{"line":"other","keep":false}]),
+        None,
+    ));
+    change["color"] = json!("Sky");
+    let updated = host.handle(&change).unwrap().finish(|_| panic!());
+    assert_eq!(
+        updated["profiles"][0]["destinationRevision"],
+        saved["profiles"][0]["destinationRevision"]
+    );
     assert_eq!(
         host.stop_for_update(false).unwrap(),
-        Some(json!({"running":"Billing","color":"Graphite"}))
+        Some(json!({"running":"Billing","color":"Sky"}))
     );
     assert!(host.service.is_some() && !host.failed);
     assert_eq!(host.status()["state"], "running");

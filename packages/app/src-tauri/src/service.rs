@@ -681,7 +681,9 @@ impl Host {
         if let Some(result) = self.access_command(body) {
             return result.map(Response::Done);
         }
-        let reply = self.profiles.prepare(body)?;
+        let reply = self
+            .profiles
+            .prepare(body, |id| self.reviews.running_on(id))?;
         self.publish(body, reply)
     }
 
