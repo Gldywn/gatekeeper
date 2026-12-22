@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AccessMode } from "@gatekeeper/shared";
 import { z } from "zod";
+import { agentMessage, planLoad } from "../../sql/src/load.js";
 import { rank } from "../../sql/src/risk.js";
 import { LEASE_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
@@ -81,6 +82,7 @@ export const review = z
       }),
       binding.extend({
         kind: z.literal("reject"),
+        heavy: z.boolean().optional(),
         reason: z.string().max(2000).optional(),
         observation: observation.optional(),
       }),
@@ -114,7 +116,7 @@ export const review = z
 // never to dispatch it past the original deadline.
 export function maintainLeases(
   ctx: StoreContext,
-  child: string,
+  reviewer: (id: string) => string,
   leases: z.infer<typeof maintain>["leases"],
 ) {
   const now = ctx.now();
@@ -127,7 +129,7 @@ export function maintainLeases(
   return leases.map(
     (entry) =>
       (
-        renew.get({ ...entry, child, now, until: now + LEASE_MS }) as
+        renew.get({ ...entry, child: reviewer(entry.requestId), now, until: now + LEASE_MS }) as
           | { deadline: number }
           | undefined
       )?.deadline ?? null,
@@ -224,12 +226,22 @@ export function decideReview(
     const verdict = postgresVerdict(row.sql);
     const read = verdict === "read";
     if (action.kind === "reject") {
-      resolve(ctx, id, leaseId, {
-        status: "rejected",
-        reason: action.reason,
-        reasonTyped: !!action.reason,
-        declinedBy: action.source,
-      });
+      // Only a displayed warning warrants hints. Never include catalog facts.
+      const hints = action.heavy ? planLoad(row.sql, "postgresql").hints : [];
+      resolve(
+        ctx,
+        id,
+        leaseId,
+        {
+          status: "rejected",
+          reason: agentMessage(action.reason, hints),
+          reasonTyped: !!action.reason,
+          declinedBy: action.source,
+        },
+        undefined,
+        undefined,
+        action.heavy,
+      );
       if (read && action.observation && action.reason === undefined)
         learn(ctx, action, id, "reject", action.observation);
       return {};
@@ -358,6 +370,15 @@ export function decideReview(
     return {};
   }
   const { outcome } = action;
+  const archive = action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
+  if (
+    archive &&
+    (!handedOff ||
+      archive.length < 28 ||
+      archive.length > 9 * 1024 * 1024 ||
+      archive.toString("base64") !== action.archive)
+  )
+    throw Error();
   if (outcome.status === "approved") {
     if (
       !handedOff ||
@@ -370,15 +391,6 @@ export function decideReview(
         : outcome.rowCount !== outcome.rows.length)
     )
       throw Error();
-    const archive =
-      action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
-    if (
-      archive &&
-      (archive.length < 28 ||
-        archive.length > 9 * 1024 * 1024 ||
-        archive.toString("base64") !== action.archive)
-    )
-      throw Error();
     resolve(ctx, id, leaseId, { ...outcome, archive });
     // The short-lived result is swept independently of history and may have
     // been cut before the very first row. Keep this fact even if sealing failed.
@@ -388,7 +400,7 @@ export function decideReview(
       .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
   } else {
     if (!handedOff) withdrawExecution(ctx, id, leaseId);
-    resolve(ctx, id, leaseId, outcome);
+    resolve(ctx, id, leaseId, { ...outcome, archive });
     if (outcome.sqlstate && handedOff && outcome.error !== "execution_unknown")
       ctx.db
         .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.sqlstate',?) WHERE id=?")

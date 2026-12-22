@@ -562,14 +562,24 @@ the exports get no direction mark. Without a cut the display can trust, each run
 beyond ASCII is its own isolate instead: nothing moves across an ASCII character, though a value
 of several right-to-left words then reads word by word.
 
+## Query settings
+
+Place Auto-stop long queries under Execution mode for each connection. Count
+down beside Running. Show database errors in Message in the request detail.
+In Settings > General, place Alert sound below Gatekeeper service and above Usage
+statistics. Center the version in muted text below the last card.
+When macOS blocks notifications or sound, show a warning in the
+card. Show the switch off and disabled until permission returns. Preserve
+the person's choice.
+
 ## Empty states
 
 The app asks about usage statistics once, after the person closes a successful read
 they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
 space below the recent rows on a narrow window. Never focus either choice. A new request
 dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
-Keep the switch off until the person opts in. In Settings, place the card below Version
-in Service, even while stopped. Both places open What we send. Explain the daily ping
+Keep the switch off until the person opts in. In Settings > General, place the card below
+Alert sound, even while stopped. Both places open What we send. Explain the daily ping
 and link to its command there alone. Give each optional event one help button.
 
 A Beekeeper installation that was already paired can show one app invitation

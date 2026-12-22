@@ -87,7 +87,7 @@ export type Outcome =
       // The reason starts with words a person typed (recorded for a person's decline only).
       reasonTyped?: boolean;
     }
-  | { status: "failed"; error: string };
+  | { status: "failed"; error: string; archive?: Buffer };
 
 export interface SessionMeta {
   sessionId: string;

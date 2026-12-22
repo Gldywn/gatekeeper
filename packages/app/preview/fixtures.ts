@@ -31,8 +31,9 @@ export const scenario = {
   queue: num("queue", invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
   audit: params.get("audit"),
-  // 1 shows the oldest pending read already running.
+  // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
+  autoStopMinutes: num("autoStopMinutes", 0),
   // How long an approved read runs before its result comes back.
   delay: num("delay", 800),
   auto: num("auto", 0),
@@ -50,6 +51,8 @@ export const scenario = {
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
   usage: params.get("usage"),
+  sound: params.get("sound"),
+  soundBlocked: params.get("sound") === "muted" || params.get("soundBlocked") === "1",
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
   kev: params.get("kev") ?? "unavailable",
@@ -119,7 +122,12 @@ export function profiles(): Profile[] {
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
-    settings: { color: c.color, schemaAccess: i === 0 && !!scenario.sharing, recentlyResolved: 20 },
+    settings: {
+      color: c.color,
+      schemaAccess: i === 0 && !!scenario.sharing,
+      recentlyResolved: 20,
+      autoStopMinutes: scenario.autoStopMinutes,
+    },
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
@@ -368,7 +376,11 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
-  if (scenario.running && rows[0]) rows[0].startedAt = NOW - 4_000;
+  if (scenario.running && rows[0]) {
+    rows[0].startedAt = NOW - (scenario.running > 1 ? scenario.running * 1000 : 4_000);
+    rows[0].createdAt = Math.min(rows[0].createdAt, rows[0].startedAt - 1000);
+    rows[0].limitMs = scenario.autoStopMinutes * MIN;
+  }
   if (second && scenario.queue)
     rows.push({
       ...rows[0],
@@ -425,7 +437,10 @@ export function history(list: Profile[]): Entry[] {
       invoices && i === 0
         ? paid
         : scenario.changes &&
-          receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
+          receipts[
+            (i + (scenario.changes === "uncertain" ? 7 : scenario.changes === "error" ? 5 : 0)) %
+              receipts.length
+          ];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -459,7 +474,8 @@ export function history(list: Profile[]): Entry[] {
             reason: null,
             affectedRows: receipt[1],
             rowCount: receipt[2],
-            kept: !!receipt[2] && receipt[2] !== 3,
+            kept:
+              receipt[3] === "The query failed at execution." || (!!receipt[2] && receipt[2] !== 3),
             truncated: receipt[2] === 12500,
             sentCount: Math.min(10000, receipt[2] ?? 0),
           }

@@ -62,8 +62,10 @@ let writing: { token: unknown; stop: () => void } | undefined;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
+const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
 const PAGE = 20;
+let sound = scenario.sound !== "off";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -93,14 +95,14 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: state === "approved" ? { source: "human" } : undefined,
+      approval: row.startedAt ? { source: "human" } : undefined,
       reason: reason ?? null,
-      error: null,
+      error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
       affectedRows: rows?.affectedRows ?? null,
       verdict: row.verdict,
       sensitivity: flags?.sensitivity,
-      kept: !!rows,
+      kept: !!rows || stopNotes.has(row.id),
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
       sentCount: rows?.rows.length ?? null,
@@ -108,8 +110,24 @@ function settle(body: Body) {
     });
   };
   if (decision === "reject") return record("rejected");
-  if (decision === "stop") return record("cancelled");
+  if (decision === "stop" && row.startedAt) {
+    const elapsed = Date.now() - row.startedAt;
+    const seconds = Math.round(elapsed / 1000);
+    const duration = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    const limit = row.limitMs && elapsed >= row.limitMs;
+    const who = limit
+      ? `auto-stop at the ${row.limitMs! / MIN} min limit set on this connection`
+      : `the operator after ${duration}`;
+    const cause = limit ? "statement timeout" : "user request";
+    stopNotes.set(
+      row.id,
+      `Stop requested by ${who}. The query then ended with: 57014  canceling statement due to ${cause}`,
+    );
+    return record("failed");
+  }
   row.startedAt = Date.now();
+  row.limitMs =
+    (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
   setTimeout(() => {
     if (pending.includes(row)) record("approved");
   }, scenario.delay);
@@ -142,6 +160,10 @@ function shell(body: Body): unknown {
     case "profiles":
       return directory;
     case "accesses": {
+      for (const row of pending) {
+        if (row.startedAt && row.limitMs && Date.now() - row.startedAt >= row.limitMs)
+          settle({ action: "review", reference: row.reference, decision: "stop" });
+      }
       if (scenario.invoices) {
         const now = Date.now();
         for (const row of pending) {
@@ -172,7 +194,15 @@ function shell(body: Body): unknown {
       return snapshot;
     }
     case "service":
-      return { state: scenario.service, usage: !!usage };
+      return {
+        state: scenario.service,
+        usage: !!usage,
+        sound: { enabled: sound, blocked: scenario.soundBlocked },
+      };
+    case "setAlertSound":
+      if (scenario.sound === "error") throw Error();
+      sound = body.enabled === true;
+      return sound;
     case "offerUsage":
       return !scenario.invoices && usage === undefined;
     case "usageShown":
@@ -228,6 +258,11 @@ function shell(body: Body): unknown {
     case "rows": {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
+      if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      if (entry.state === "failed")
+        return {
+          note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
+        };
       return result(entry.sql);
     }
     case "autoMode":
@@ -322,6 +357,7 @@ function shell(body: Body): unknown {
     }
     case "editor":
     case "layout":
+    case "repository":
     case "releaseNotes":
     case "quit":
       return true;

@@ -187,6 +187,19 @@ it("preserves affected and returned counts independently in exports", () => {
   expect(positional(data)).toMatchObject(data);
   expect(JSON.parse(formatted("json", data))).toEqual(data);
 });
+it("keeps numeric CSV precision and guards text and malformed numbers by position", () => {
+  const data = {
+    fields: [21, 23, 20, 1700, 700, 701, 25, 23].map((typeOid) => ({ name: "-n", typeOid })),
+    rows: [["-5", "-5", "-9007199254740993", "-5.000", "-5e-8", "-0", "-5", "-1+2"]],
+    truncated: false,
+    rowCount: 1,
+  };
+  expect(formatted("csv", data).split("\r\n")).toEqual([
+    `\ufeff${Array(8).fill("'-n").join(",")}`,
+    "-5,-5,-9007199254740993,-5.000,-5e-8,-0,'-5,'-1+2",
+    "",
+  ]);
+});
 it("uses separate grid keys even if both columns have the same title", () => {
   const title = { name: "tag", typeOid: 25 };
   const data = {

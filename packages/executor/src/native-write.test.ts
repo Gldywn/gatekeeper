@@ -9,14 +9,16 @@ import {
   rowsReply,
   type Seen,
   startFake,
+  statementLimit,
 } from "./fake-peer.ts";
 import { type ChangeRequest, native } from "./native-adapter.ts";
+import { createPgExecutor } from "./pg.ts";
 
 const guard = "DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1";
 const identity = "SELECT session_user, current_user";
 const setup = (timeout = 1000) => [
   "BEGIN TRANSACTION READ WRITE",
-  `SET LOCAL statement_timeout = ${timeout}`,
+  ...(timeout ? [statementLimit(timeout)] : []),
   guard,
   identity,
 ];
@@ -389,7 +391,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
     });
     const exec = native(target(server.port));
     try {
-      const req = change({ timeoutMs: 8000 });
+      const req = change({ timeoutMs: 0 });
       const result = exec.change(req);
       await started.promise;
       expect(await exec.cancel(req)).toEqual({ kind: "sent" });
@@ -400,7 +402,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
         dispatched: true,
         rolledBack: true,
       });
-      expect(server.connections[0]?.simple).toEqual([...setup(8000), "ROLLBACK"]);
+      expect(server.connections[0]?.simple).toEqual([...setup(0), "ROLLBACK"]);
     } finally {
       await exec.close();
       await server.close();
@@ -432,22 +434,47 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
     }
   });
 
-  it("reports a commit that never answers as uncertain and reaps the process", async () => {
+  it("quits without waiting for a silent commit", async () => {
+    const committing = Promise.withResolvers<void>();
     const server = await peer({
       onStatement: (_sql, reply) => reply.send(...updated(1)),
-      onCommit() {},
+      onCommit: () => committing.resolve(),
     });
+    const exec = native(target(server.port));
     try {
-      expect(await once(server.port, change({ timeoutMs: 100 }))).toMatchObject({
-        ok: false,
-        kind: "timeout",
-        dispatched: true,
-      });
+      const result = exec.change(change({ timeoutMs: 0 }));
+      await committing.promise;
+      await exec.close();
+      expect(await result).toMatchObject({ ok: false, kind: "connection", dispatched: true });
       await server.connections[0]?.closed;
     } finally {
       await server.close();
+      await exec.close();
     }
   });
+
+  it.each([0, 100])(
+    "bounds a silent commit with auto-stop %i",
+    async (timeoutMs) => {
+      const server = await peer({
+        onStatement: (_sql, reply) => reply.send(...updated(1)),
+        onCommit() {},
+      });
+      const exec = native(target(server.port), undefined, true);
+      try {
+        expect(await exec.change(change({ timeoutMs }))).toMatchObject({
+          ok: false,
+          kind: "timeout",
+          dispatched: true,
+        });
+        await server.connections[0]?.closed;
+      } finally {
+        await server.close();
+        await exec.close();
+      }
+    },
+    8000,
+  );
 });
 
 const disposable = Number(process.env.GATEKEEPER_DISPOSABLE_PG_PORT);
@@ -495,6 +522,108 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
     (await observer.query(`SELECT price FROM ${table} ORDER BY id`)).rows.map((r) => r.price);
   const write = (sql: string, extra: Partial<ChangeRequest> = {}) =>
     executor.change(change({ sql, timeoutMs: 5000, ...extra }));
+
+  it("respects every timeout unit without access to pg_settings", async () => {
+    const canReadSettings = async () =>
+      (
+        await observer.query(
+          "SELECT has_table_privilege($1, 'pg_catalog.pg_settings', 'SELECT') AS allowed",
+          [login],
+        )
+      ).rows[0].allowed;
+    const restore = await canReadSettings();
+    if (restore) await observer.query("REVOKE SELECT ON pg_catalog.pg_settings FROM PUBLIC");
+    const reference = createPgExecutor(config);
+    try {
+      expect(await canReadSettings()).toBe(false);
+      expect(await executor.probe()).toBe(true);
+      for (const roleLimit of ["500ms", "2s", "5min", "1h", "1d", "0"]) {
+        await observer.query(`ALTER ROLE ${login} SET statement_timeout='${roleLimit}'`);
+        for (const read of [executor, reference]) {
+          for (const [timeoutMs, expected] of [
+            [0, roleLimit],
+            [250, "250ms"],
+            [172_800_000, roleLimit === "0" ? "2d" : roleLimit],
+          ] as const) {
+            const sql =
+              "SELECT current_setting('statement_timeout'), current_setting('transaction_read_only')";
+            expect(
+              await read.run({ ...change({ sql, timeoutMs }), access: "read" }),
+              roleLimit,
+            ).toMatchObject({
+              ok: true,
+              rows: [[expected, "on"]],
+            });
+          }
+        }
+      }
+      for (const read of [executor, reference]) {
+        expect(
+          await read.run({
+            ...change({ sql: "RELEASE SAVEPOINT gatekeeper_check" }),
+            access: "read",
+          }),
+        ).toMatchObject({ ok: false, dispatched: true, code: "3B001" });
+      }
+    } finally {
+      if (restore) await observer.query("GRANT SELECT ON pg_catalog.pg_settings TO PUBLIC");
+      await observer.query(`ALTER ROLE ${login} RESET statement_timeout`);
+      await reference.close();
+    }
+  }, 15_000);
+
+  it("only shortens a role's statement timeout, including on changes", async () => {
+    await observer.query(`ALTER ROLE ${login} SET statement_timeout='2s'`);
+    const reference = createPgExecutor(config);
+    try {
+      for (const [timeoutMs, expected] of [
+        [0, "2s"],
+        [60_000, "2s"],
+        [500, "500ms"],
+      ] as const) {
+        const sql = "SELECT current_setting('statement_timeout')";
+        for (const read of [executor, reference]) {
+          expect(await read.run({ ...change({ sql, timeoutMs }), access: "read" })).toMatchObject({
+            ok: true,
+            rows: [[expected]],
+          });
+        }
+        expect(await write(sql, { timeoutMs })).toMatchObject({ ok: true, rows: [[expected]] });
+      }
+      for (const timeoutMs of [0, 60_000]) {
+        expect(await write("SELECT pg_sleep(4)", { timeoutMs })).toMatchObject({
+          kind: "timeout",
+          code: "57014",
+          dispatched: true,
+        });
+      }
+    } finally {
+      await reference.close();
+      await observer.query(`ALTER ROLE ${login} RESET statement_timeout`);
+    }
+  }, 15000);
+
+  it.each([0, 30_000])(
+    "waits for a deferred trigger at commit with auto-stop %i",
+    async (timeoutMs) => {
+      await reset();
+      await observer.query(`
+      CREATE OR REPLACE FUNCTION ${schema}.slow_check() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_sleep(6); RETURN NEW; END $$;
+      CREATE CONSTRAINT TRIGGER slow_check AFTER UPDATE ON ${table}
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${schema}.slow_check()
+    `);
+      try {
+        expect(
+          await write(`UPDATE ${table} SET price = 12 WHERE id = 1`, { timeoutMs }),
+        ).toMatchObject({ ok: true, affectedRows: 1 });
+        expect(await prices()).toEqual([12, 10, 20]);
+      } finally {
+        await observer.query(`DROP TRIGGER slow_check ON ${table}`);
+      }
+    },
+    15_000,
+  );
 
   it("commits an update and counts changed and returned rows apart", async () => {
     await reset();
@@ -594,7 +723,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
       code: "57014",
       dispatched: true,
     });
-    const req = change({ sql: slow, timeoutMs: 8000 });
+    const req = change({ sql: slow, timeoutMs: 0 });
     const result = executor.change(req);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(await executor.cancel(req)).toEqual({ kind: "sent" });

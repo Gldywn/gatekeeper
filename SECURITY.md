@@ -215,8 +215,8 @@ the installer. A stolen release key alone cannot ship code. Checks require a tea
 in the running app's signature, even in development. Proof builds and copies on read-only
 volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It sets
-a statement timeout and sends one statement through the extended query
+The driver checks its signed parent and uses a fresh connection. It applies the connection’s
+auto-stop setting and sends one statement through the extended query
 protocol. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost
@@ -255,7 +255,7 @@ The app makes the following outbound requests.
 | The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
-| This repository's GitHub Releases | Update checks and installation. The app can also open the releases page and usage instructions in your browser on request. |
+| This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |
 | `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
 | `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a Developer ID build. |
 

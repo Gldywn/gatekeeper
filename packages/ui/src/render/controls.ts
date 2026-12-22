@@ -35,8 +35,13 @@ export function flyoutMenu(
 
 // A real, persisted toggle: an appearance:none checkbox styled as a track+knob. Its
 // data-setting maps it to a Settings key; the app's delegated change handler persists it.
-export function switchInput(setting: string, ariaLabel: string, checked: boolean): string {
-  return `<input class="switch" type="checkbox" role="switch" data-setting="${setting}" aria-label="${escapeHtml(ariaLabel)}"${checked ? " checked" : ""} />`;
+export function switchInput(
+  setting: string,
+  ariaLabel: string,
+  checked: boolean,
+  { disabled, describedBy }: { disabled?: boolean; describedBy?: string } = {},
+): string {
+  return `<input class="switch" type="checkbox" role="switch" data-setting="${setting}" aria-label="${escapeHtml(ariaLabel)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}${describedBy ? ` aria-describedby="${escapeHtml(describedBy)}"` : ""} />`;
 }
 
 interface ModeOption {

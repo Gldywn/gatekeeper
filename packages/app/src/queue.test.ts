@@ -11,6 +11,12 @@ it("keeps an empty installation free of connection and service claims", () => {
   expect(queue("<version>")).toContain("&lt;version&gt;");
 });
 
+it("offers the repository link in the status bar", () => {
+  expect(queue("1")).toMatch(
+    /<button[^>]+class="cta-fab star twinkle" aria-label="Star Gatekeeper on GitHub">.*Star on GitHub/,
+  );
+});
+
 it("names only the selected profile without claiming a live service", () => {
   const html = queue("1", { name: "Billing <EU>", database: "a&b" });
   expect(html).toContain("Billing &lt;EU&gt;");

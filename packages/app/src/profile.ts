@@ -35,6 +35,7 @@ export type Profile = Fields & {
   caName: string | null;
 };
 export type Directory = { profiles: Profile[]; profileId: string | null };
+export type SaveResult = Directory | { running: true };
 type Imported = Fields & { token: string | null; ignored: string[] };
 
 const lock =
@@ -97,6 +98,10 @@ export function sheet(profile?: Profile, imported?: Imported) {
 const connected = `<section class="testresult"><div>${checkIcon}Connected</div></section>`;
 
 export type Message = string | { html: string };
+export const runningHeading = (name: string, color?: Color): Message =>
+  color
+    ? { html: `A query is running on${mention({ name, settings: { color } })}` }
+    : `A query is running on ${name}`;
 const messageHtml = (text: Message) => (typeof text === "string" ? escapeName(text) : text.html);
 
 export function confirmChange(
@@ -148,6 +153,10 @@ export function editProfile(
   let testing: string | undefined;
   const body = find<HTMLElement>(".formbody");
   const commands = find<HTMLElement>(".commands");
+  function running() {
+    if (profile)
+      void confirmChange(runningHeading(profile.name, profile.settings.color), "", "OK", "");
+  }
   const reset = () => {
     testing = undefined;
     form.querySelector(".opening")?.remove();
@@ -241,7 +250,8 @@ export function editProfile(
   if (profile) {
     const change = (action: "forget" | "remove") =>
       run(async () => {
-        const state = (await invoke("shell", { action, editId: profile.editId })) as Directory;
+        const state = (await invoke("shell", { action, editId: profile.editId })) as SaveResult;
+        if ("running" in state) return running;
         return () => {
           if (action === "remove") return close(state);
           Object.assign(
@@ -311,7 +321,8 @@ export function editProfile(
       const reply = (await invoke("shell", request)) as
         | { weak: true }
         | { connected: boolean }
-        | Directory;
+        | SaveResult;
+      if ("running" in reply) return running;
       if ("weak" in reply)
         return async () => {
           if (
@@ -336,6 +347,10 @@ export function editProfile(
   }
   async function finish(action: string, reply: Reply) {
     if (!form.isConnected) return;
+    if ("running" in reply) {
+      reset();
+      return running();
+    }
     if ("error" in reply) {
       reset();
       run(async () => {

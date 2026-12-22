@@ -105,7 +105,7 @@ export function queue(version: string, profile?: { name: string; database: strin
     <footer class="status-bar">
       <span class="ver-dock ${chip.cls}">${chip.html}</span>
       <div class="cta-cluster">
-        <button type="button" class="cta-fab star twinkle" disabled aria-label="Star Gatekeeper on GitHub">${starGlyph}</button>
+        <button type="button" class="cta-fab star twinkle" aria-label="Star Gatekeeper on GitHub">${starGlyph}<span class="cta-lbl">Star on GitHub</span></button>
         <button type="button" class="cta-fab fb" aria-haspopup="dialog" aria-label="Give feedback">${feedbackGlyph}<span class="cta-lbl">Give feedback</span><strong hidden></strong></button>
       </div>
     </footer>`;
