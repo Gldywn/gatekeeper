@@ -220,7 +220,7 @@ interface Request {
   released: boolean;
   opening: boolean;
   decidedAt?: number;
-  lease?: { id: string; until: number; reviewer: number };
+  lease?: { id: string; until: number; reviewer: number | null };
   attempt?: Attempt;
   // Every non-null dispatch reply the service gave for this request, across attempts.
   dispatches: number;
@@ -926,11 +926,17 @@ class Run {
     this.settle();
     const now = this.now;
     const expected = held.map((q) => {
-      if ((q.state !== "leased" && q.state !== "executing") || q.lease!.until <= now) return null;
+      if (q.state !== "leased" && q.state !== "executing") return null;
+      const lease = q.lease!;
+      if (lease.until <= now) {
+        // A refused renewal ends the host's right to resume, even before the next sweep.
+        lease.reviewer = null;
+        return null;
+      }
       const renewed =
         q.state === "executing" ? now + LEASE_MS : Math.min(q.expiresAt, now + LEASE_MS);
-      q.lease!.until = Math.max(q.lease!.until, renewed);
-      return q.lease!.until;
+      lease.until = Math.max(lease.until, renewed);
+      return lease.until;
     });
     same("model", "lease renewal", reviews ? reply.deadlines : reply, expected);
     if (reviews) {
@@ -1948,6 +1954,20 @@ const replay = process.env.GATEKEEPER_TEST_REPLAY;
 const command = "pnpm --filter @gatekeeper/service test src/lifecycle.test.ts";
 
 describe.skipIf(process.platform === "win32")("request lifecycle", () => {
+  it("cannot resume a dispatched attempt after renewal failed at its deadline", async () => {
+    const { failure } = await play(0, [
+      { op: "connect", r: 0 },
+      { op: "submit", s: 0, kind: "read", target: "a", key: "fresh", ref: -1 },
+      { op: "decide", g: 0, decision: "allow" },
+      { op: "claim", d: "a" },
+      { op: "approve", q: 0, card: "latest", gen: "none", confirm: false, alter: "none" },
+      { op: "dispatch", q: 0, bound: "latest" },
+      { op: "tick", ms: 1_000, renew: false },
+      { op: "tick", ms: 29_000, renew: true },
+    ]);
+    if (failure) throw failure;
+  });
+
   it(
     "never sends a request twice, never loses one and runs a change only with its approval",
     async () => {
