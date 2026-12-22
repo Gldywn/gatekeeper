@@ -1,1 +1,1 @@
-export const localModelName = "Gatekeeper Local";
+export const localModelName = "Gatekeeper Mini";

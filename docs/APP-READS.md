@@ -77,7 +77,7 @@ risks triggered the action question. The set uses synthetic SQL. Future
 reads can still be misclassified. Raising a cutoff can let a risky read through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
-Gatekeeper Local is coming soon. No local decision model is available yet.
+Gatekeeper Mini is coming soon. No local decision model is available yet.
 
 For a passing evaluation, the PostgreSQL driver checks direct calls in the
 same read-only session immediately before dispatch. It binds names from the
