@@ -25,12 +25,19 @@ export GATEKEEPER_REVISION=$revision
 if [[ $mode == --local || $mode == --install ]]; then
   export GATEKEEPER_LOCAL_COMMIT=$revision
 else
+  version=$(jq -er .version package.json)
+  app_version=$(cargo metadata --format-version 1 --offline --locked --no-deps \
+    --manifest-path packages/app/src-tauri/Cargo.toml |
+    jq -er '.packages[] | select(.name == "gatekeeper-app") | .version')
+  if [[ $app_version != "$version" ]]; then
+    echo "Cargo.toml ($app_version) and package.json ($version) must have the same version." >&2
+    exit 1
+  fi
   : "${GATEKEEPER_NOTARY_PROFILE:?Choose a notarytool keychain profile}"
   if [[ ! -f $updater_key || ! -r $updater_key ]]; then
     echo "Set GATEKEEPER_UPDATER_KEY to a readable signing key file." >&2
     exit 1
   fi
-  version=$(jq -er .version package.json)
   tag="v$version"
   repo=Gldywn/gatekeeper
 fi
@@ -234,7 +241,7 @@ assess -t exec "$copy"
 syspolicy_check distribution "$copy" 2>&1
 check_source
 echo "Verified $dmg"
-echo "Verified $dmg" >&3
+echo "Verified $dmg (Team ID $team)" >&3
 
 if [[ $mode == --upload ]]; then
   check_draft

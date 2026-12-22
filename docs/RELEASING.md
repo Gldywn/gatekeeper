@@ -60,14 +60,16 @@ provide your Apple Account and [Team ID](https://developer.apple.com/help/glossa
 Enter an [app-specific password](https://support.apple.com/en-us/102654)
 only at Apple's secure prompt.
 
+To rehearse notarization before merging, run `release.sh` without `--upload` from
+the Release PR commit where `Cargo.toml` and `package.json` have the same version.
 Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
 at its root to use the same pinned dependencies as CI. The script compares the
 lockfile with the copy in the default pnpm virtual store. Keep the checkout
 unchanged until the script exits.
 From the repository root in zsh, select the identity by its certificate hash
 from the first command. Enter the saved profile name and the absolute path to the
-updater private key. Keep the key outside the checkout. The signer prompts for its
-password twice, first to check the key before submission and then to sign the update.
+updater private key. Keep the key outside the checkout. The signer asks for its
+password before submission and again to sign the update, with three attempts each time.
 Press Return for an empty password.
 
 ```zsh
@@ -103,7 +105,8 @@ The script prints each submission ID before waiting for Apple. If notarization
 fails or Apple reports issues, the terminal shows the available summary and issues.
 Keep `release.log` and both `*.notary.json` reports in the private run directory
 under `.scratch/`. Only use `Gatekeeper.dmg` after the script prints
-`Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
+`Verified`. Compare the Team ID beside `Verified` with the previous release's Team ID.
+Keep `Gatekeeper.zip` local. It is the submission to Apple.
 The command above prepares the files without uploading them to GitHub.
 
 ### Build a disk image for this Mac only

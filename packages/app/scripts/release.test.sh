@@ -8,6 +8,11 @@ if [[ ${result:-} == Local && $tool =~ ^(xcrun|spctl|syspolicy_check|gh|zip)$ ]]
   exit 1
 fi
 case $tool in
+  cargo)
+    if [[ $1 == metadata ]]; then
+      printf '{"packages":[{"name":"gatekeeper-app","version":"%s"}]}\n' "$app_version"
+    fi
+    exit 0 ;;
   pnpm)
     if [[ $result == Local ]]; then
       test "$GATEKEEPER_LOCAL_COMMIT" = test-commit
@@ -23,6 +28,11 @@ case $tool in
     if [[ $1 == */tauri.js ]]; then
       test -n "$TAURI_SIGNING_PRIVATE_KEY_PATH"
       test -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+x}${TAURI_SIGNING_PRIVATE_KEY+x}"
+      echo signer >>calls
+      if [[ $6 != */probe/* ]]; then
+        if [[ $fault == fail ]]; then exit 1; fi
+        if [[ $fault == retry && ! -e retried ]]; then touch retried; exit 1; fi
+      fi
       if [[ $fault == version && $6 != */probe/* ]]; then
         set -- "${@:1:4}" 1.4.1 "$6"
       fi
@@ -154,22 +164,23 @@ cp "$scripts/../../../LICENSE" .
 echo '{"version":"1.4.0"}' > package.json
 touch packages/app/src-tauri/service-node-version pnpm-lock.yaml node_modules/.pnpm/lock.yaml
 ln -s "$scripts/release.test.sh" packages/app/scripts/dmg.sh
-for tool in git gh xcrun spctl syspolicy_check node codesign pnpm plutil ditto tar jq; do
+for tool in git gh xcrun spctl syspolicy_check node codesign pnpm plutil ditto tar jq cargo; do
   ln -s "$scripts/release.test.sh" "bin/$tool"
 done
 # Never fall back to the real Apple tools if a stub is missing.
 for tool in dirname cmp mkdir mktemp cat grep tee bash cp touch rm diff cut find sed sort zip unzip shasum ln; do
   ln -s "$(command -v "$tool")" "bin/$tool"
 done
-for tool in sw_vers xcodebuild rustc cargo osascript; do
+for tool in sw_vers xcodebuild rustc osascript; do
   ln -s /usr/bin/true "bin/$tool"
 done
 
 run() {
+  : >calls
   env -i PATH="$work/bin" result="$1" draft="${draft:-true}" tagged="${tagged:-test-commit}" \
     dirty="${changes:-}" GATEKEEPER_SIGNING_IDENTITY="${identity-test}" GATEKEEPER_LOCAL_COMMIT=stale \
     GATEKEEPER_NOTARY_PROFILE="${profile-test-profile}" GATEKEEPER_UPDATER_KEY="${signing-$work/signing}" \
-    fault="${fault:-}" assets="${assets:-[]}" \
+    fault="${fault:-}" assets="${assets:-[]}" app_version="${app_version:-1.4.0}" \
     /bin/bash packages/app/scripts/release.sh "${@:2}" >terminal 2>&1 </dev/null
 }
 # A local build needs no notary profile and leaves the disk image as its only product.
@@ -192,12 +203,15 @@ changes=' M README.md' refuse run Local --local
 grep -F 'clean checkout' terminal
 profile='' refuse run Local
 test ! -e forbidden
+app_version=0.1.0 refuse run Accepted
+grep -F 'Cargo.toml (0.1.0) and package.json (1.4.0)' terminal
 test "$(echo .scratch/*)" = .scratch/local.*
 signing='' refuse run Accepted --upload
 grep -F GATEKEEPER_UPDATER_KEY terminal
 signing="$work/missing" refuse run Accepted --upload
 signing="$work/other" refuse run Accepted --upload
 grep -F 'Checking the updater key.' terminal
+test "$(grep -cx signer calls)" = 1
 test ! -e submitted
 test ! -e attached
 assets='[{}]' refuse run Accepted --upload
@@ -208,14 +222,19 @@ grep -F '"statusCode": 7000' .scratch/release.*/release.log
 jq -e '.statusCode == 7000' .scratch/release.*/Gatekeeper.zip.notary.json
 if run Warning; then exit 1; fi
 grep -F 'Test warning' terminal
-run Accepted
+fault=retry run Accepted
+test "$(grep -cx signer calls)" = 3
 grep -F 'test-zip. Waiting for Apple.' terminal
 grep -F 'test-dmg. Waiting for Apple.' terminal
-grep -F 'Verified ' terminal
+grep -E '^Verified .* \(Team ID ABCDEFGHIJ\)$' terminal
 jq -e '.status == "Accepted" and .issues == []' .scratch/release.*/Gatekeeper.dmg.notary.json
 test ! -e attached
 if draft=false run Accepted --upload; then exit 1; fi
 if tagged=other-commit run Accepted --upload; then exit 1; fi
+fault=fail refuse run Accepted --upload
+test "$(grep -cx signer calls)" = 4
+grep -F 'Update signing failed after three attempts.' terminal
+test ! -e attached
 for fault in version link hard extra metadata team url; do
   refuse run Accepted --upload
   grep -Fq 'Signing the app update.' terminal
