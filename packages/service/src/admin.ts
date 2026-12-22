@@ -157,13 +157,17 @@ export function nativeHost(
 ) {
   const identity = owner.parse(launch);
   const agents = new Map<string, z.infer<typeof agent>>();
+  // Only this control stream witnessed these handoffs. A fresh service cannot adopt them.
+  const sent = new Map<string, { leaseId: string; attemptId: string; holder: string }>();
   const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
   let accepting = true;
   let deadline = 0;
   let monotonic = 0;
+  let wakeUntil = 0;
   function heartbeat() {
+    wakeUntil = 0;
     deadline = ctx.now() + LEASE_MS;
     monotonic = performance.now() + LEASE_MS;
     return { deadline };
@@ -172,6 +176,18 @@ export function nativeHost(
     if (deadline && (ctx.now() >= deadline || performance.now() >= monotonic)) deadline = -1;
     return deadline > 0 && control.readable && control.writable;
   }
+  // The timer can sweep before the first heartbeat on wake. Give this stream one
+  // renewal interval to reattach, without ever reopening a terminal request.
+  ctx.beforeLeaseSweep = (now) => {
+    if (!sent.size || ready() || !control.readable || !control.writable) return;
+    wakeUntil ||= now + LEASE_MS;
+    if (now >= wakeUntil) return;
+    const resume = ctx.db.prepare(`UPDATE requests SET lease_expires_at=max(lease_expires_at,@until)
+      WHERE id=@id AND state='executing' AND lease_holder=@holder AND lease_id=@leaseId
+      AND attempt_id=@attemptId AND json_extract(policy_json,'$.handedOff')=1
+      AND EXISTS (SELECT 1 FROM current_targets WHERE request_id=@id AND allowed)`);
+    for (const [id, binding] of sent) resume.run({ id, ...binding, until: wakeUntil });
+  };
   function parse(line: string) {
     const packet = message.parse(JSON.parse(line));
     if (
@@ -224,8 +240,8 @@ export function nativeHost(
       return result;
     });
   }
-  // A reattach on the same stream must not adopt a reservation from before sleep.
-  const reviewer = () => digest(JSON.stringify([identity, ownerLease]));
+  const reviewer = (id?: string) =>
+    (id && sent.get(id)?.holder) || digest(JSON.stringify([identity, ownerLease]));
   function stopAdmission(preparing?: string, keep = false) {
     accepting = false;
     try {
@@ -249,6 +265,7 @@ export function nativeHost(
     update,
     parser,
     reviewer,
+    sent,
   };
 }
 
@@ -392,13 +409,27 @@ export async function serveAdmin(
         return { page, more: entries.length > page.length };
       }
       case "maintain": {
-        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
+        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer, input.leases));
+        input.leases.forEach(({ requestId, attemptId, leaseId }, i) => {
+          const entry = host.sent.get(requestId);
+          if (!deadlines[i] && entry?.attemptId === attemptId && entry.leaseId === leaseId)
+            host.sent.delete(requestId);
+        });
         const active = new Set(input.leases.filter((_, i) => deadlines[i]).map((l) => l.leaseId));
         const reviews = models.snapshot(active);
         return input.reviews ? { deadlines, reviews } : deadlines;
       }
       case "review": {
-        const reply = host.update(() => decideReview(ctx, host.reviewer(), input.action, models));
+        const { action } = input;
+        const holder = host.reviewer(action.requestId);
+        const reply = host.update(() => decideReview(ctx, holder, action, models));
+        if (action.kind === "dispatch")
+          host.sent.set(action.requestId, {
+            leaseId: action.leaseId,
+            attemptId: action.attemptId,
+            holder,
+          });
+        if (action.kind === "resolve") host.sent.delete(action.requestId);
         if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
           models.drop(input.action.leaseId);
         return reply;

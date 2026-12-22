@@ -161,6 +161,10 @@ cannot drain a recovered service. Only a SQLite lock reports a busy queue.
 Closing the only window hides it. A second launch connects to a private
 socket that accepts no data and asks the original app to show the window.
 The host continues to renew leases and count human reviews while hidden.
+Each running query holds a macOS activity to prevent idle system sleep.
+After a forced sleep, the same control stream gets one renewal interval to
+reattach and keep the original dispatched attempt for settlement only.
+Losing the stream or the grant prevents recovery.
 The service stamps alert stages and the halfway reminder in its own queue.
 The native app receives only a count and a flag for notifications. Requests
 and reminders use the default macOS notification sound unless Alert sound is

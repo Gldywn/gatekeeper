@@ -144,8 +144,10 @@ retry as described below. On loss of the stream, start a new child with fresh
 sessions.
 
 Every successful `attach` releases all review leases, even on the same stream.
-Drop open reviews and call `claim` again. Executing attempts stay reserved
-until settlement or expiry.
+Drop open reviews and call `claim` again. Only the same live control stream can
+resume settlement of a dispatched attempt after sleep. The first sweep on wake
+allows one lease interval to reattach. The original grant must still apply.
+The same attempt and SQL can settle once. A second dispatch is always refused.
 
 Each profile supplies `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`

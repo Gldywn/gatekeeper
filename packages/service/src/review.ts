@@ -116,7 +116,7 @@ export const review = z
 // never to dispatch it past the original deadline.
 export function maintainLeases(
   ctx: StoreContext,
-  child: string,
+  reviewer: (id: string) => string,
   leases: z.infer<typeof maintain>["leases"],
 ) {
   const now = ctx.now();
@@ -129,7 +129,7 @@ export function maintainLeases(
   return leases.map(
     (entry) =>
       (
-        renew.get({ ...entry, child, now, until: now + LEASE_MS }) as
+        renew.get({ ...entry, child: reviewer(entry.requestId), now, until: now + LEASE_MS }) as
           | { deadline: number }
           | undefined
       )?.deadline ?? null,

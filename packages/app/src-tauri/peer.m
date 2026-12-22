@@ -125,6 +125,19 @@ bool update_signature(const char *path) {
 bool should_notify(uint64_t count, bool granted, bool focused) {
     return count && granted && !focused;
 }
+
+void *begin_query_activity(void) {
+    @autoreleasepool {
+        return (__bridge_retained void *)[NSProcessInfo.processInfo
+            beginActivityWithOptions:NSActivityUserInitiated reason:@"Running"];
+    }
+}
+
+void end_query_activity(void *token) {
+    @autoreleasepool {
+        [NSProcessInfo.processInfo endActivity:(__bridge_transfer id)token];
+    }
+}
 #ifndef PROOF
 #import "desktop.h"
 #import <ServiceManagement/ServiceManagement.h>

@@ -414,6 +414,7 @@ export function listSessionRequests(
 // Expired leases return to pending; a lease that expired mid-execution fails
 // as execution_unknown, because the query may already have run.
 export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
+  ctx.beforeLeaseSweep?.(now);
   const reoffered = ctx.db
     .prepare(
       "UPDATE requests SET state = 'pending', lease_id = NULL, lease_expires_at = NULL, lease_holder = NULL WHERE state = 'leased' AND lease_expires_at < ? RETURNING id",

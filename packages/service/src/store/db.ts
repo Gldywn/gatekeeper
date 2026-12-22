@@ -13,6 +13,7 @@ export interface StoreContext {
   waiters: Set<() => void>;
   decisionPending: boolean;
   now: () => number;
+  beforeLeaseSweep?: (now: number) => void;
   /** How long a pending proposal lives before it self-expires. */
   ttl: number;
   /** Cap on un-terminal proposals per session (backpressure). */

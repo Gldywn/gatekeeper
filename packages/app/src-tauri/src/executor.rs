@@ -340,12 +340,43 @@ impl Drop for Executor {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct QueryActivity(*mut std::ffi::c_void);
+
+#[cfg(target_os = "macos")]
+impl QueryActivity {
+    fn begin() -> Self {
+        unsafe extern "C" {
+            fn begin_query_activity() -> *mut std::ffi::c_void;
+        }
+        Self(unsafe { begin_query_activity() })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for QueryActivity {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn end_query_activity(token: *mut std::ffi::c_void);
+        }
+        unsafe { end_query_activity(self.0) };
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn running_query_holds_a_system_activity() {
+    assert!(!QueryActivity::begin().0.is_null());
+}
+
 fn execute(
     connection: Connection,
     request: Run,
     stop: &Mutex<Stop>,
     handoff: Option<Handoff>,
 ) -> Value {
+    #[cfg(target_os = "macos")]
+    let _activity = QueryActivity::begin();
     let job = Job {
         connection,
         request,

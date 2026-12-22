@@ -2475,7 +2475,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await ask()).toMatchObject({ readOnly: true, mode: "read" });
   });
 
-  it.each(["sleep", "disconnect"])("fences each review stage across %s", async (event) => {
+  const interruptions = ["sleep", "swept", "abandoned", "withdrawn", "disconnect"];
+  it.each(interruptions)("fences each review stage across %s", async (event) => {
     const dir = root();
     const app = await labeled(dir);
     async function reserve(stage: string) {
@@ -2514,7 +2515,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             action: {
               ...bound,
               kind: "resolve",
-              outcome: { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false },
+              outcome: {
+                status: "approved",
+                rows: [],
+                fields: [],
+                rowCount: 0,
+                truncated: false,
+              },
             },
           }),
         ).toEqual({});
@@ -2525,12 +2532,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const setup = await reserve("setup");
     const sent = await reserve("sent");
     const recorded = await reserve("recorded");
-    app.ctx.db.exec(
-      "UPDATE requests SET lease_expires_at = lease_expires_at + 60000 WHERE state = 'executing'",
-    );
     let active: App = app;
-    if (event === "sleep") {
-      vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    if (event !== "disconnect") {
+      if (event === "withdrawn") await app.answer("withdraw");
+      const clock = vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 1_000_000);
+      if (event === "swept" || event === "abandoned") requests.sweep(app.ctx);
+      if (event === "abandoned") clock.mockReturnValue(app.ctx.now() + 31_000);
       expect(
         await app.send({ command: "attach", profiles: [billing], operations: supported() }),
       ).not.toBeNull();
@@ -2542,13 +2549,26 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const act = (action: object) => active.send({ command: "review", action });
     expect(await act(waiting)).toBeNull();
     expect(await act({ ...setup, kind: "dispatch" })).toBeNull();
-    expect(
-      await act({ ...sent, kind: "resolve", outcome: { status: "failed", error: "stale" } }),
-    ).toBeNull();
-    expect((await active.claim(billing)).requestId).toBe(waiting.requestId);
+    const outcome = { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false };
+    const receipt = { ...sent, kind: "resolve", outcome };
+    expect(await act({ ...receipt, sql: "SELECT 2" })).toBeNull();
+    expect(await act({ ...receipt, attemptId: randomUUID() })).toBeNull();
+    expect(await act({ ...receipt, leaseId: randomUUID() })).toBeNull();
+    expect(await act({ ...receipt, requestId: recorded.requestId })).toBeNull();
+    expect(await act({ ...sent, kind: "dispatch" })).toBeNull();
+    const resumed = event === "sleep" || event === "swept";
+    const { requestId, leaseId, attemptId } = sent;
+    const renew = () =>
+      active.send({ command: "maintain", leases: [{ requestId, leaseId, attemptId }] });
+    expect(await renew()).toEqual([resumed ? expect.any(Number) : null]);
+    expect(await act(receipt)).toEqual(resumed ? {} : null);
+    expect(await act(receipt)).toBeNull();
+    expect(await renew()).toEqual([null]);
+    if (event === "disconnect")
+      expect((await active.claim(billing)).requestId).toBe(waiting.requestId);
     active.ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'executing'");
     expect(await active.claim(billing)).toBeNull();
-    for (const row of [setup, sent])
+    for (const row of resumed ? [setup] : [setup, sent])
       expect(get(active.ctx, row.requestId)?.result).toEqual({ error: "execution_unknown" });
     expect(get(active.ctx, recorded.requestId)?.state).toBe("approved");
   });
