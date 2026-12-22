@@ -77,8 +77,10 @@ fn save(
     let result = (|| {
         while let Some(data) = read()? {
             file.write_all(data.as_bytes()).map_err(|_| ())?;
+            // Dispatch retries try_lock every 5 ms. Leave it a full interval outside the host lock.
+            std::thread::sleep(Duration::from_millis(5));
         }
-        file.sync_all().map_err(|_| ())?;
+        flush_export(&file, File::sync_all).map_err(|_| ())?;
         fs::rename(&temp, path).map_err(|_| ())?;
         Ok(true)
     })();
@@ -86,6 +88,55 @@ fn save(
         let _ = fs::remove_file(temp);
     }
     result
+}
+
+fn flush_export(
+    file: &File,
+    full: impl FnOnce(&File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    full(file).or_else(|error| {
+        // Some volumes reject F_FULLFSYNC. Never mask a writeback failure with a retry.
+        if !matches!(
+            error.raw_os_error(),
+            Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EINVAL | libc::ENOTTY | libc::ENOSYS)
+        ) {
+            return Err(error);
+        }
+        if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    })
+}
+
+#[test]
+fn a_volume_without_full_flush_can_still_sync_a_file() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let file = File::create_new(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    let unsupported = |_: &File| Err(std::io::Error::from_raw_os_error(libc::ENOTSUP));
+    flush_export(&file, unsupported).unwrap();
+    assert!(flush_export(&file, |_| Err(std::io::Error::from_raw_os_error(libc::EIO))).is_err());
+    let (socket, _peer) = UnixStream::pair().unwrap();
+    let socket = File::from(std::os::fd::OwnedFd::from(socket));
+    assert!(flush_export(&socket, unsupported).is_err());
+}
+
+#[test]
+fn each_chunk_leaves_a_dispatch_retry_interval_before_the_next_read() {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let mut reads = Vec::new();
+    save(Some(path.clone()), || {
+        reads.push(Instant::now());
+        Ok((reads.len() <= 3).then(|| "chunk".to_owned()))
+    })
+    .unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(reads.len(), 4);
+    for pair in reads.windows(2) {
+        assert!(pair[1].duration_since(pair[0]) >= Duration::from_millis(5));
+    }
 }
 
 #[test]
