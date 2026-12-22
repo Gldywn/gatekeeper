@@ -1,6 +1,23 @@
 export const delay = 160;
 const minimum = 360;
 
+// A second press can focus a control before its click, even open a select.
+// Keep double clicks within a screen without retaining a discarded password form.
+export function guardScreenClicks(main: HTMLElement) {
+  let origin: WeakRef<Element> | undefined;
+  function guard(event: MouseEvent) {
+    if (event.type === "click" && event.detail === 1 && main.firstElementChild)
+      origin = new WeakRef(main.firstElementChild);
+    if (event.detail > 1 && origin?.deref() !== main.firstElementChild) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+  main.addEventListener("mousedown", guard, true);
+  main.addEventListener("click", guard, true);
+  main.addEventListener("dblclick", guard, true);
+}
+
 type Pending = {
   ticket: number;
   timer: ReturnType<typeof setTimeout>;

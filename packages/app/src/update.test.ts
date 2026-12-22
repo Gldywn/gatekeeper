@@ -7,6 +7,7 @@ import {
   type Screen,
   type Ui,
   updater,
+  screen as windowScreen,
 } from "./update";
 
 const declining = [
@@ -129,20 +130,27 @@ it("shows the failure when the queue cannot be read, and installs nothing on tha
   ]);
 });
 
-function screenFor(offers: boolean[], checks: unknown[] = []) {
+function screenFor(offers: unknown[], checks: unknown[] = [], stops: unknown[] = []) {
   const calls: string[] = [];
+  const ids: string[] = [];
   let busy = false;
   let free: (() => void) | undefined;
   const pending: ((value: unknown) => void)[] = [];
   const screen: Screen = {
     async shell(body) {
-      const { action } = body as { action: string };
+      const { action, id } = body as { action: string; id?: string };
       calls.push(action);
-      if (action === "updateOffer") return offers.shift() ?? false;
-      const reply = checks.shift();
+      if (id) ids.push(id);
+      const replies = { cancelUpdate: stops, updateOffer: offers }[action] ?? checks;
+      const reply = replies.shift() ?? (action === "updateOffer" ? false : undefined);
       return reply === "deferred" ? new Promise((resolve) => pending.push(resolve)) : reply;
     },
     busy: () => busy,
+    checking(cancel) {
+      calls.push("checking");
+      view.cancel = cancel;
+      return () => calls.push("hidden");
+    },
     whenFree: (then) => {
       calls.push("waiting");
       free = then;
@@ -161,7 +169,9 @@ function screenFor(offers: boolean[], checks: unknown[] = []) {
       calls.push("misplaced");
     },
   };
-  return {
+  const view = {
+    cancel: () => false,
+    ids,
     calls,
     screen,
     setBusy: (value: boolean) => {
@@ -174,9 +184,156 @@ function screenFor(offers: boolean[], checks: unknown[] = []) {
     },
     answer: (value: unknown) => pending.shift()?.(value),
   };
+  return view;
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+it("keeps quick checks quiet and ignores a late offer after Cancel", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = screenFor([true], ["deferred", "current"]);
+    const updates = updater(view.screen);
+    const check = updates.check();
+    await vi.advanceTimersByTimeAsync(159);
+    expect(view.calls).toEqual(["checkUpdate"]);
+    await vi.advanceTimersByTimeAsync(1);
+    view.cancel();
+    await check;
+    await updates.check();
+    view.answer("available");
+    await vi.runAllTimersAsync();
+    expect(view.calls).toEqual([
+      "checkUpdate",
+      "checking",
+      "cancelUpdate",
+      "hidden",
+      "checkUpdate",
+      "current",
+    ]);
+    const [first, stopped, next] = view.ids;
+    expect(stopped).toBe(first);
+    expect(next).not.toBe(first);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows an automatic offer that a manual check has already asked for, even after Cancel", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = screenFor(["deferred"], ["deferred"]);
+    const updates = updater(view.screen);
+    const check = updates.check();
+    await vi.advanceTimersByTimeAsync(160);
+    // The daily check ends first, and its offer waits for the dialog to close.
+    view.setBusy(true);
+    await updates.present();
+    view.answer("available");
+    await vi.advanceTimersByTimeAsync(0);
+    view.cancel();
+    view.answer(true);
+    await check;
+    view.setBusy(false);
+    view.release();
+    await vi.runAllTimersAsync();
+    expect(view.calls).toEqual([
+      "checkUpdate",
+      "checking",
+      "waiting",
+      "updateOffer",
+      "hidden",
+      "offer",
+      "updateOffer",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the dialog through Cancel and Escape once the update is found", async () => {
+  vi.useFakeTimers();
+  const dialog = {
+    setAttribute() {},
+    querySelector: () => ({}),
+    showModal() {},
+    close: vi.fn(),
+    remove() {},
+  } as unknown as HTMLDialogElement;
+  vi.stubGlobal("document", {
+    querySelector: () => null,
+    createElement: () => dialog,
+    body: { append() {} },
+  });
+  // The browser closes the dialog on both, unless the page prevents it.
+  const closes = (type: "oncancel" | "onsubmit") => {
+    let closed = true;
+    const event = { preventDefault: () => (closed = false) };
+    (dialog[type] as (event: unknown) => void)(event);
+    return closed;
+  };
+  try {
+    const view = screenFor(["deferred"], ["deferred", "deferred"]);
+    const { checking } = windowScreen({} as HTMLElement, "1.0.0");
+    const updates = updater({ ...view.screen, checking });
+    // No automatic check is involved.
+    const found = updates.check();
+    await vi.advanceTimersByTimeAsync(160);
+    view.answer("available");
+    await vi.advanceTimersByTimeAsync(0);
+    expect([closes("onsubmit"), closes("oncancel")]).toEqual([false, false]);
+    expect(dialog.close).not.toHaveBeenCalled();
+    view.answer(true);
+    await found;
+    expect(dialog.close).toHaveBeenCalledOnce();
+    expect(view.calls).toEqual(["checkUpdate", "updateOffer", "offer"]);
+    const stopped = updates.check();
+    await vi.advanceTimersByTimeAsync(160);
+    expect(closes("oncancel")).toBe(true);
+    await stopped;
+    expect(view.calls.slice(3)).toEqual(["checkUpdate", "cancelUpdate"]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("starts the next check only once the host has stopped the cancelled one", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = screenFor([], ["deferred", "current"], ["deferred"]);
+    const updates = updater(view.screen);
+    const first = updates.check();
+    await vi.advanceTimersByTimeAsync(160);
+    view.cancel();
+    await first;
+    const next = updates.check();
+    await vi.advanceTimersByTimeAsync(1000);
+    const stopped = ["checkUpdate", "checking", "cancelUpdate", "hidden"];
+    expect(view.calls).toEqual(stopped);
+    // The cancelled check answers, then its cancellation.
+    view.answer("failed");
+    view.answer(true);
+    await next;
+    expect(view.calls).toEqual([...stopped, "checkUpdate", "current"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the check visible until the host hands over the offer", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = screenFor([true], ["deferred"]);
+    const check = updater(view.screen).check();
+    await vi.advanceTimersByTimeAsync(160);
+    view.answer("available");
+    await check;
+    expect(view.calls).toEqual(["checkUpdate", "checking", "updateOffer", "hidden", "offer"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("shows each automatic offer once, at launch or from the daily check", async () => {
   const view = screenFor([true, false]);

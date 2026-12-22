@@ -198,6 +198,10 @@ static GKControls *controls;
 }
 
 - (void)press:(NSButton *)button {
+    // These controls sit above the WebView, outside its click guard.
+    NSEvent *event = NSApp.currentEvent;
+    if ((event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseUp)
+        && event.clickCount > 1) return;
     NSString *kind = button.identifier;
     NSInteger i = button.tag;
     if (button.hidden || !button.enabled || !self.window.isKeyWindow) return;

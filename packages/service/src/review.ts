@@ -76,6 +76,7 @@ export const review = z
         modeGeneration: z.string().uuid().optional(),
       }),
       binding.extend({ kind: z.literal("evaluate") }),
+      binding.extend({ kind: z.literal("takeOver") }),
       binding.extend({
         kind: z.literal("auto"),
         source: z.literal("automatic"),
@@ -218,6 +219,7 @@ export function decideReview(
     action.kind === "approve" ||
     action.kind === "reject" ||
     action.kind === "auto" ||
+    action.kind === "takeOver" ||
     action.kind === "evaluate"
   ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
@@ -250,6 +252,11 @@ export function decideReview(
     // The claim recorded the verdict the card shows. A different one is a stale decision.
     if (ctx.db.prepare("SELECT verdict FROM requests WHERE id=?").pluck().get(id) !== verdict)
       throw Error();
+    if (action.kind === "takeOver") {
+      if (!read) throw Error();
+      models.disarm(profileId, leaseId);
+      return {};
+    }
     if (action.kind === "evaluate") {
       if (!read) throw Error();
       return models.inspect(leaseId);

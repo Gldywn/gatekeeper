@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { revealTogether } from "./readiness";
+import { guardScreenClicks, revealTogether } from "./readiness";
 
 function region() {
   return {
@@ -25,6 +25,26 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it("keeps a mouse sequence on its first screen without blocking repeated keyboard clicks", () => {
+  const main = Object.assign(new EventTarget(), { firstElementChild: {} });
+  guardScreenClicks(main as HTMLElement);
+  const save = vi.fn();
+  const send = (type: string, detail: number) =>
+    main.dispatchEvent(new CustomEvent(type, { detail, cancelable: true }));
+  send("click", 1);
+  main.firstElementChild = {};
+  main.addEventListener("click", save);
+  for (const type of ["mousedown", "click", "dblclick"]) expect(send(type, 2)).toBe(false);
+  expect(send("click", 3)).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+  send("click", 0);
+  send("click", 0);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(send("click", 1)).toBe(true);
+  expect(send("mousedown", 2)).toBe(true);
+  expect(send("click", 2)).toBe(true);
 });
 
 it("commits once without a loader when all parts arrive quickly", async () => {

@@ -8,8 +8,10 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+use tauri::async_runtime::{JoinHandle, block_on, channel, spawn};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::{Error, Update, Updater, UpdaterBuilder, UpdaterExt};
+use uuid::Uuid;
 
 const RELEASES: &str = "https://github.com/Gldywn/gatekeeper/releases/download/";
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -171,7 +173,8 @@ pub fn enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 pub struct Updates {
     slot: Mutex<Slot>,
-    checking: Mutex<()>,
+    // An async lock, so that a cancelled check also stops waiting for its turn.
+    checking: tauri::async_runtime::Mutex<()>,
     on: bool,
     misplaced: bool,
 }
@@ -181,6 +184,11 @@ struct Slot {
     found: Option<Update>,
     staged: Option<Arc<Staged>>,
     offer: bool,
+    // The manual check behind the last result, until an automatic check shares that result.
+    raised: Option<Uuid>,
+    // The manual check that runs. Only its holder may publish a manual result.
+    manual: Option<(Uuid, JoinHandle<()>)>,
+    cancelled: Option<Uuid>,
     installing: bool,
     checks: u64,
 }
@@ -189,7 +197,7 @@ impl Updates {
     pub fn new(on: bool, misplaced: bool) -> Self {
         Self {
             slot: Mutex::default(),
-            checking: Mutex::default(),
+            checking: Default::default(),
             on,
             misplaced,
         }
@@ -214,6 +222,36 @@ impl Updates {
     // Taken when a check is asked for: a check that ends in between answers for both.
     pub(crate) fn started(&self) -> u64 {
         self.slot.lock().map_or(0, |slot| slot.checks)
+    }
+
+    // One manual check at a time, and none that was cancelled before it got here.
+    fn reserve(&self, id: Uuid, start: impl FnOnce(u64) -> JoinHandle<()>) -> Result<(), ()> {
+        let mut slot = self.slot.lock().map_err(|_| ())?;
+        if slot.manual.is_some() || slot.cancelled == Some(id) {
+            return Err(());
+        }
+        slot.manual = Some((id, start(slot.checks)));
+        Ok(())
+    }
+
+    fn release(&self, id: Uuid) {
+        if let Ok(mut slot) = self.slot.lock() {
+            slot.manual.take_if(|(running, _)| *running == id);
+        }
+    }
+
+    // Dropping the task closes its connection, and the slot lock orders this with the result.
+    pub fn cancel(&self, id: Uuid) {
+        let Ok(mut slot) = self.slot.lock() else {
+            return;
+        };
+        slot.cancelled = Some(id);
+        if let Some((_, task)) = slot.manual.take_if(|(running, _)| *running == id) {
+            task.abort();
+        }
+        if slot.raised == Some(id) {
+            slot.offer = false;
+        }
     }
 
     // One install at a time, until it fails or the app restarts. `None` means already staged.
@@ -257,26 +295,48 @@ impl Updates {
     }
 }
 
-// One check at a time, so a slower check cannot overwrite a newer result.
+// An automatic check, which nothing cancels.
 pub(crate) fn check(
     updates: &Updates,
     started: u64,
     updater: Result<Updater, ()>,
 ) -> Result<bool, ()> {
-    let _turn = updates.checking.lock().map_err(|_| ())?;
+    block_on(run_check(updates, None, started, updater))
+}
+
+// One check at a time, so a slower check cannot overwrite a newer result.
+async fn run_check(
+    updates: &Updates,
+    manual: Option<Uuid>,
+    started: u64,
+    updater: Result<Updater, ()>,
+) -> Result<bool, ()> {
+    let _turn = updates.checking.lock().await;
     {
-        let slot = updates.slot.lock().map_err(|_| ())?;
+        let mut slot = updates.slot.lock().map_err(|_| ())?;
         // The check that ended meanwhile already raised its offer, so it shows once.
         if slot.checks != started {
+            // Unless it was cancelled, which withdrew the offer this one still owes.
+            let raised = slot.raised.take();
+            if raised.is_some() && raised == slot.cancelled {
+                slot.offer = slot.found.is_some();
+            }
             return Ok(slot.found.is_some());
         }
     }
-    let found = tauri::async_runtime::block_on(updater?.check()).map_err(|e| log("check", e))?;
+    let found = updater?.check().await.map_err(|e| log("check", e))?;
     let mut slot = updates.slot.lock().map_err(|_| ())?;
+    if manual.is_some() && slot.manual.as_ref().map(|(id, _)| *id) != manual {
+        return Err(());
+    }
     slot.checks += 1;
     // A release pointed back to an older one withdraws what was downloaded.
     if slot.staged.as_ref().map(|s| &s.update.version) != found.as_ref().map(|u| &u.version) {
         slot.staged = None;
+    }
+    // An automatic offer that still waits for the window survives a cancelled manual check.
+    if !slot.offer || slot.raised.is_some() {
+        slot.raised = manual;
     }
     slot.offer = found.is_some();
     slot.found = found;
@@ -333,7 +393,7 @@ pub fn schedule<R: Runtime>(app: AppHandle<R>) {
 }
 
 // Check for Updates… is the only check that answers when nothing is new.
-pub fn check_now<R: Runtime>(app: &AppHandle<R>) -> Result<Value, ()> {
+pub async fn check_now<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<Value, ()> {
     let updates = app.state::<Updates>();
     if updates.on && updates.misplaced {
         return Ok(json!("misplaced"));
@@ -341,10 +401,30 @@ pub fn check_now<R: Runtime>(app: &AppHandle<R>) -> Result<Value, ()> {
     if !updates.on() {
         return Err(());
     }
-    let started = updates.started();
-    let app = app.clone();
-    let found = off_runtime(move || check(&app.state::<Updates>(), started, updater(&app)))??;
+    let found = check_manually(app, id, updater(app)).await?;
     Ok(json!(if found { "available" } else { "current" }))
+}
+
+// Its own task, so that `Updates::cancel` can end it wherever it waits. The command awaits it
+// without holding a runtime worker, which the cancellation needs.
+async fn check_manually<R: Runtime>(
+    app: &AppHandle<R>,
+    id: Uuid,
+    updater: Result<Updater, ()>,
+) -> Result<bool, ()> {
+    let updates = app.state::<Updates>();
+    let (answer, mut result) = channel(1);
+    let host = app.clone();
+    updates.reserve(id, |started| {
+        spawn(async move {
+            let updates = host.state::<Updates>();
+            let found = run_check(&updates, Some(id), started, updater).await;
+            let _ = answer.send(found).await;
+        })
+    })?;
+    let found = result.recv().await;
+    updates.release(id);
+    found.ok_or(())?
 }
 
 pub fn state<R: Runtime>(app: &AppHandle<R>) -> Value {

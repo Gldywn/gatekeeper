@@ -90,6 +90,11 @@ Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
 Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
 a failed read, a cancelled save panel or a failed save. With `audit=writing`,
 the save waits until you press Cancel, Close or Escape.
+Use `profiles=0&imports=standard` for the Beekeeper Studio offer at first launch.
+Use `profiles=1&view=import&imports=mixed` for an existing connection, a missing
+field and certificate choices. Other `imports` values are `one`, `incomplete`,
+`many`, `limited`, `partial`, `blank`, `empty`, `unreadable` and `unknown`.
+The preview keeps saved connections until reload.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
 what the native host draws: the window frame, the connection editor's native fields, menus

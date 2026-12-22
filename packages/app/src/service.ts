@@ -1,9 +1,10 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Color, failure, heading, refreshIcon } from "./appearance";
+import { type Color, failure, heading, refreshIcon, spinner } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange, type Message, runningHeading } from "./profile";
+import { delay } from "./readiness";
 import { usageCard, usageSettings } from "./usage";
 
 type Service = {
@@ -103,6 +104,8 @@ export function service(
   async function act(operation: "disable" | "permission" | "restart" | "retry") {
     if (busy) return;
     busy = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const status = document.createElement("span");
     try {
       if (
         operation === "disable"
@@ -120,10 +123,32 @@ export function service(
       )
         return;
       main.inert = true;
-      const reply = (await window.__TAURI__.core.invoke("shell", {
-        action: "serviceAction",
-        operation,
-      })) as Service | Running;
+      if (operation !== "permission") {
+        // The service sheet is inert until the host answers.
+        status.className = "sr-only";
+        status.setAttribute("role", "status");
+        main.after(status);
+        timer = setTimeout(() => {
+          const label = { restart: "Restarting…", disable: "Disabling…", retry: "Trying again…" }[
+            operation
+          ];
+          find(".servicebox .lined small").insertAdjacentHTML(
+            "beforeend",
+            `<span class="working">${spinner}${label}</span>`,
+          );
+          status.textContent = label;
+        }, delay);
+      }
+      const reply = (await window.__TAURI__.core
+        .invoke("shell", {
+          action: "serviceAction",
+          operation,
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          status.remove();
+          main.querySelector(".servicebox .working")?.remove();
+        })) as Service | Running;
       failed = false;
       if ("running" in reply) await waitForQuery(reply);
     } catch {
