@@ -205,6 +205,9 @@ button.lined:enabled:hover {
 .servicebox .flowbody {
   gap: 11px;
 }
+.servicebox .app-version {
+  text-align: center;
+}
 .servicebox .lined {
   padding: 10px 12px;
 }

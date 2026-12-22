@@ -30,10 +30,10 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });
 
-it("keeps the service and version first, followed by alert sound and usage", () => {
-  const normal = serviceSheet("running", "1");
+it("keeps the installed version below all General settings", () => {
+  const normal = serviceSheet("running", "1.2.3");
   expect(normal).toMatch(
-    /General[\s\S]*Gatekeeper service[\s\S]*Version[\s\S]*Alert sound[\s\S]*Usage statistics/,
+    /General.*Gatekeeper service.*Alert sound.*Usage statistics.*Version 1\.2\.3/s,
   );
   expect(normal).toContain('aria-label="Alert sound" checked');
 });

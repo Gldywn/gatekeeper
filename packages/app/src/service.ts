@@ -67,7 +67,7 @@ export function serviceSheet(
   <div class="flowbody">${tabs("service", active, downloading)}
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>
   <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
-  <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
+  </div>
   ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}
   <section class="bunch alerts" aria-labelledby="sound-title">
     <div class="lined"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 4 1 5 2 7a1 1 0 0 1-1 1.5H5A1 1 0 0 1 4 16c1-2 2-3 2-7ZM10 21a4 4 0 0 0 4 0"/></svg>
@@ -81,7 +81,8 @@ export function serviceSheet(
       ${switchInput("alertSound", "Alert sound", sound.enabled && !sound.blocked, { disabled: sound.blocked, describedBy: "sound-summary" })}
     </div>
   </section>
-  ${usageCard(usage, !!errors.statistics)}</div>
+  ${usageCard(usage, !!errors.statistics)}
+  <p class="app-version">Version ${escapeName(version)}</p></div>
 </section>`;
 }
 

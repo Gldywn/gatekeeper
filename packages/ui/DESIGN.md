@@ -565,8 +565,9 @@ of several right-to-left words then reads word by word.
 
 Place Auto-stop long queries under Execution mode for each connection. Count
 down beside Running. Show database errors in Message in the request detail.
-In Settings > General, place Alert sound below Version and above Usage
-statistics. When macOS blocks notifications or sound, show a warning in the
+In Settings > General, place Alert sound below Gatekeeper service and above Usage
+statistics. Center the version in muted text below the last card.
+When macOS blocks notifications or sound, show a warning in the
 card. Show the switch off and disabled until permission returns. Preserve
 the person's choice.
 
