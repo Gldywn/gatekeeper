@@ -383,6 +383,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ]);
   });
 
+  it("parses the PostgreSQL schema collection as a single SELECT", async () => {
+    const query = new URL("../../app/src-tauri/src/postgres/structure.sql", import.meta.url);
+    expect(await grammar.loadPgParser()).toBe(true);
+    expect(grammar.readPg(fs.readFileSync(query, "utf8"))).toMatchObject({
+      tree: { stmts: [{ stmt: { SelectStmt: expect.any(Object) } }] },
+    });
+  });
+
   it("shares one live collection by revision and filters only at authorized delivery", async () => {
     const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }, warehouse]);
     const { secret } = app.accesses.register("relay");
@@ -412,7 +420,17 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         {
           name: "invoices",
           schema: "public",
-          columns: [{ name: "id", type: "integer", primaryKey: true, default: "forbidden" }],
+          columns: [
+            {
+              name: "id",
+              type: "integer",
+              primaryKey: true,
+              automatic: true,
+              default: "forbidden",
+            },
+            { name: "amount", type: "integer", required: true, automatic: false },
+            { name: "memo", type: "text", required: false, automatic: "forbidden" },
+          ],
         },
         { name: "unrelated", schema: "public", columns: [] },
       ],
@@ -433,8 +451,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(answer).toMatchObject({
       matched: 1,
       tableCount: 2,
-      tables: [{ name: "invoices", columns: [{ name: "id", primaryKey: true }] }],
+      tables: [{ name: "invoices" }],
     });
+    expect(answer.tables[0].columns).toEqual([
+      { name: "id", type: "integer", primaryKey: true, automatic: true },
+      { name: "amount", type: "integer", primaryKey: false, required: true },
+      { name: "memo", type: "text", primaryKey: false },
+    ]);
     expect(JSON.stringify(answer)).not.toMatch(/unrelated|forbidden/);
     const roster = await app.send({ command: "roster" });
     expect(roster.sessions.map((s: { targets: string[] }) => s.targets)).toEqual(
@@ -477,7 +500,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(message.isError).toBe(true);
       expect(JSON.stringify(message)).not.toContain("canary");
       if (cause === "off")
-        expect(JSON.stringify(message)).toMatch(/Schema access is off.*Settings/);
+        expect(JSON.stringify(message)).toMatch(
+          /Schema access is off.*Stop and ask the user.*Settings/,
+        );
       else expect(JSON.stringify(message)).toContain("Database unavailable.");
     },
   );
@@ -527,7 +552,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(rejected).toEqual({
         ...ticket,
         state: "rejected",
-        terminal: { status: "rejected", reason: "Database unavailable." },
+        terminal: { status: "rejected", gatekeeperWarnings: ["Database unavailable."] },
       });
       expect(await call(client, propose, input)).toEqual(rejected);
       expect(get(app.ctx, ticket.requestId)?.policy).toMatchObject({
@@ -639,15 +664,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await app.send({ command: "heartbeat" })).not.toBeNull();
   });
 
-  it("adds SQL hints only to declines with a Heavy warning", async () => {
+  it.each([undefined, "Narrow it"])("separates Heavy warnings from the note %s", async (reason) => {
     const app = await labeled(root(), [billing]);
     const sql = "DELETE FROM contacts";
+    const warning = "The DELETE has no WHERE clause.";
     for (const heavy of [false, true]) {
-      const { requestId } = await call(app.client, propose, {
-        ...proposal,
-        sql,
-        idempotency_key: randomUUID(),
-      });
+      const input = { ...proposal, sql, idempotency_key: randomUUID() };
+      const { requestId } = await call(app.client, propose, input);
       if (!heavy) await app.answer("allow");
       const { leaseId, generation, registrationId } = await app.claim(billing);
       const action = {
@@ -661,12 +684,22 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         destinationRevision: billing.destinationRevision,
         sql,
         heavy,
-        reason: "Narrow it",
+        reason,
       };
       expect(await app.send({ command: "review", action })).toEqual({});
-      expect((await call(app.client, read, { request_id: requestId })).terminal.reason).toBe(
-        heavy ? "Narrow it. The DELETE has no WHERE clause." : "Narrow it",
+      const ticket = await call(app.client, read, { request_id: requestId });
+      expect(ticket.terminal).toEqual({
+        status: "rejected",
+        ...(reason && { reason }),
+        ...(heavy && { gatekeeperWarnings: [warning] }),
+      });
+      expect(await call(app.client, propose, input)).toEqual(ticket);
+      const { page } = await app.send({ command: "history", ...scopeOf(billing) });
+      const entry = page.find((e: { id: string }) => e.id === requestId);
+      expect(entry.reason).toBe(
+        heavy ? (reason ? `${reason}. ${warning}` : warning) : (reason ?? null),
       );
+      expect(entry.reasonTyped).toBe(reason ? true : undefined);
     }
   });
 
@@ -1617,7 +1650,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.close();
     const again = await start(dir, undefined, [billing]);
     expect(get(again.ctx, waiting)?.state).toBe("rejected");
-    expect(get(again.ctx, requestId)?.state).toBe("rejected");
+    expect(get(again.ctx, requestId)).toMatchObject({
+      state: "rejected",
+      result: { reason: "Database unavailable.", gatekeeperWarnings: ["Database unavailable."] },
+    });
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
@@ -2117,8 +2153,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await send({ ...raise, expected: stale.generation })).toBeNull();
     expect(await send({ ...raise, expected: fresh.generation })).toMatchObject({ mode: "write" });
     let allowed = false;
-    const card = async (sql: string) => {
-      await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+    const card = async (sql: string, idempotency_key = randomUUID()) => {
+      await call(client, propose, { ...proposal, sql, idempotency_key });
       if (!allowed) await app.answer("allow");
       allowed = true;
       const { requestId, leaseId, generation, registrationId } = await app.claim(open);
@@ -2275,6 +2311,30 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       armedMode: "write",
       rowCount: 0,
       affectedRows: 2,
+    });
+    const input = { ...proposal, sql: update, idempotency_key: randomUUID() };
+    const zero = await card(update, input.idempotency_key);
+    const mode = await arm("write");
+    const { bound: empty } = await act({ ...zero, modeGeneration: mode.generation });
+    expect(await act({ ...empty, kind: "dispatch" })).toBeTruthy();
+    const outcome = { ...receipt, affectedRows: 0 };
+    expect(await act({ ...empty, kind: "resolve", outcome })).toEqual({});
+    const lookup = () => call(client, read, { request_id: zero.requestId });
+    expect((await lookup()).terminal).toEqual(outcome);
+    expect((await call(client, propose, input)).terminal).toEqual(outcome);
+    ctx.db
+      .prepare("UPDATE requests SET decided_at = decided_at - ? WHERE id = ?")
+      .run(ctx.resultTtl + 1, zero.requestId);
+    expect((await lookup()).terminal).toMatchObject({ purged: true, affectedRows: 0 });
+    requests.sweep(ctx);
+    expect(get(ctx, zero.requestId)?.result).toEqual({
+      purged: true,
+      rowCount: 0,
+      affectedRows: 0,
+    });
+    expect((await call(client, propose, input)).terminal).toMatchObject({
+      purged: true,
+      affectedRows: 0,
     });
     // A read is rolled back, so it cannot report changed rows.
     const select = await card("SELECT 1");
@@ -3052,7 +3112,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const expected = {
         ...ticket,
         state: "rejected",
-        terminal: { status: "rejected", reason: "Database unavailable." },
+        terminal: { status: "rejected", gatekeeperWarnings: ["Database unavailable."] },
       };
       expect(await call(client, read, { request_id: ticket.requestId })).toEqual(expected);
       expect(await call(client, propose, args)).toEqual(expected);

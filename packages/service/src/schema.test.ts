@@ -290,7 +290,21 @@ describe("schemaPayload", () => {
   });
 
   it("returns requested tables in detail up to the budget and counts the rest", () => {
-    const res = served(big, { tables: big.tables.slice(0, 100).map((t) => t.name) });
+    const filter = { tables: big.tables.slice(0, 100).map((t) => t.name) };
+    const flagged = sanitizeSchema(
+      {
+        ...big,
+        tables: big.tables.map((t) => ({
+          ...t,
+          columns: t.columns.map((c, i) => ({ ...c, required: i % 2 === 1, automatic: i === 0 })),
+        })),
+      },
+      big.capturedAt,
+    );
+    const baseline = sanitizeSchema({ ...big }, big.capturedAt);
+    expect(served(flagged)).toEqual(served(baseline));
+    const res = served(flagged, filter);
+    expect([served(baseline, filter).returned, res.returned]).toEqual([27, 24]);
     expect(res.mode).toBe("detail");
     expect(res.returned).toBeGreaterThan(0);
     expect(res.returned).toBeLessThan(100);

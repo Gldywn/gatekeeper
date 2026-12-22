@@ -17,7 +17,7 @@ export interface SchemaFilter {
 }
 
 export const schemaOff =
-  "Schema access is off for this connection. Ask the human to turn on Schema access in the connection’s Settings in Gatekeeper.";
+  "Schema access is off for this connection. Stop and ask the user to turn on Schema access in the connection’s Settings in Gatekeeper.";
 
 // Serve the last-posted structure only when the human has schema access on, only for the
 // connection it was captured against, and only while it is still fresh (see the TTL above).

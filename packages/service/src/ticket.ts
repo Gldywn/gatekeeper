@@ -18,6 +18,7 @@ export interface TerminalResult {
   rows?: unknown[];
   fields?: unknown[];
   reason?: string;
+  gatekeeperWarnings?: string[];
   error?: string;
   /** True when the result rows are no longer available to the agent. */
   purged?: boolean;
@@ -42,7 +43,8 @@ function terminalOf(req: GatekeeperRequest, resultCutoff: number): TerminalResul
   const result = (req.result ?? {}) as {
     rows?: unknown[];
     fields?: unknown[];
-    reason?: string | null;
+    typedReason?: string;
+    gatekeeperWarnings?: string[];
     error?: string;
     purged?: boolean;
     truncated?: boolean;
@@ -81,8 +83,16 @@ function terminalOf(req: GatekeeperRequest, resultCutoff: number): TerminalResul
             : { rowCount: result.rows?.length ?? 0 }),
         ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
       };
-    case "rejected":
-      return { status: "rejected", reason: result.reason ?? undefined };
+    case "rejected": {
+      // Older reasons can mix the person's words with hints, even when reasonTyped is true.
+      const policy = req.policy as { declinedBy?: string; reasonTyped?: boolean } | null;
+      const typed = policy?.declinedBy === "human" && policy.reasonTyped === true;
+      return {
+        status: "rejected",
+        ...(typed && result.typedReason && { reason: result.typedReason }),
+        ...(result.gatekeeperWarnings?.length && { gatekeeperWarnings: result.gatekeeperWarnings }),
+      };
+    }
     case "failed":
       return { status: "failed", error: result.error ?? "unknown" };
     case "expired":
