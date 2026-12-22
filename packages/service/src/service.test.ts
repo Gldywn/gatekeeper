@@ -140,10 +140,15 @@ it("publishes a skill for the app only", () => {
   expect(skill).toContain("Never switch tools, servers or targets");
   expect(skill).toContain("never resubmit");
   expect(skill).not.toMatch(/Beekeeper|plugin|pairing|run_query|gatekeeperVersion|_targeted_/i);
-  // A withdrawn grant hides even an approved change behind this rejection reason.
-  const unavailable = skill.match(/^ *- `Database unavailable\.` .*$/m)?.[0];
+  expect(skill).toContain("Only `terminal.reason` contains the user's note");
+  // A withdrawn grant can hide even an approved change behind this warning.
+  const unavailable = skill
+    .split("\n")
+    .find((line) =>
+      line.includes("`terminal.gatekeeperWarnings` contains `Database unavailable.`"),
+    );
   expect(unavailable).toContain("Audit Trail");
-  expect(unavailable).toContain("Never propose it again, guess another target or ask for access");
+  expect(unavailable).toContain("Never try another target, request access again or resubmit");
 });
 async function checkTools(client: Client) {
   const { tools } = await client.listTools();
