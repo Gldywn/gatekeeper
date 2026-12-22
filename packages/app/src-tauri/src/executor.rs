@@ -356,7 +356,9 @@ fn execute(
     let mut dispatched = false;
     supervise(payload, Some(&job.request), &mut dispatched, stop, handoff).unwrap_or_else(|e| {
         let state = stop.lock().unwrap();
-        let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent");
+        // The host can reject the handoff because Stop arrived while it held the lock.
+        let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent")
+            || (!dispatched && !state.waiting.is_empty());
         failure(
             if state.closing {
                 "connection"

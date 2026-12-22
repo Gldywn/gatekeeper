@@ -518,8 +518,12 @@ fn first_stop_owns_the_note_even_when_the_server_answers_later() {
 }
 
 fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<Value>), ()> {
+    let dispatched = value["dispatched"] == true;
     let message = value["databaseMessage"].take();
     let outcome = capped(value)?;
+    if !dispatched {
+        return Ok((outcome, None));
+    }
     let private = match (outcome["error"].as_str(), outcome["sqlstate"].as_str()) {
         (None | Some("execution_unknown"), _) => None,
         (Some(error), code) if code.is_some() || stop.is_some() => {
@@ -536,6 +540,51 @@ fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<V
         _ => None,
     };
     Ok((outcome, private))
+}
+
+// A rejected archive must not turn a known outcome into a lost attempt.
+fn submit_outcome(
+    mut action: Value,
+    mut send: impl FnMut(Value) -> Result<Value, ()>,
+) -> Result<(), ()> {
+    if action.get("archive").is_some() {
+        if send(action.clone())? == json!({}) {
+            return Ok(());
+        }
+        action.as_object_mut().ok_or(())?.remove("archive");
+    }
+    (send(action)? == json!({})).then_some(()).ok_or(())
+}
+
+#[test]
+fn retries_only_a_refused_archive_and_checks_the_final_reply() {
+    let mut sent = vec![];
+    let action = json!({"requestId":"id","archive":"sealed","outcome":{"status":"failed"}});
+    submit_outcome(action.clone(), |value| {
+        sent.push(value);
+        Ok(if sent.len() == 1 {
+            Value::Null
+        } else {
+            json!({})
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        sent,
+        [
+            action.clone(),
+            json!({"requestId":"id","outcome":{"status":"failed"}})
+        ]
+    );
+    assert!(submit_outcome(action, |_| Ok(Value::Null)).is_err());
+}
+
+#[test]
+fn stop_before_dispatch_needs_no_archive() {
+    let failed = crate::executor::failure("cancelled", false, None);
+    let (outcome, private) = resolution(failed, Some("the operator after 1s".into())).unwrap();
+    assert_eq!(outcome, json!({"status":"failed","error":"Stop requested"}));
+    assert_eq!(private, None);
 }
 
 #[test]
@@ -987,7 +1036,7 @@ impl Host {
                 action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);
             }
             action["outcome"] = outcome;
-            self.review_call(action, "resolve")?;
+            submit_outcome(action, |action| self.review_call(action, "resolve"))?;
         }
         let at = Instant::now();
         if self.reviews.next.is_some_and(|next| next > at) {
