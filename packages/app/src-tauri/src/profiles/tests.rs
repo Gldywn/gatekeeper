@@ -5,7 +5,7 @@ impl Profiles {
     fn handle(
         &mut self,
         body: &Value,
-        test: impl FnOnce(Connection) -> Result<bool, ()>,
+        test: impl FnOnce(Connection) -> Result<(), Cause>,
     ) -> Result<Value, ()> {
         self.prepare(body, |_| false)
             .map(|response| response.finish(test))
@@ -63,7 +63,7 @@ fn draft() -> Value {
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":false})
 }
 
-fn no_test(_: Connection) -> Result<bool, ()> {
+fn no_test(_: Connection) -> Result<(), Cause> {
     panic!("unexpected connection")
 }
 
@@ -239,14 +239,24 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     let reply = store
         .handle(&request, |conn| {
             assert!(conn.password == secret);
-            Ok(true)
+            Ok(())
         })
         .unwrap();
     assert_eq!(reply, json!({"connected":true}));
     assert_eq!(
-        store.handle(&request, |_| Err(())).unwrap(),
-        json!({"connected":false})
+        store.handle(&request, |_| Err(Cause::NoTls)).unwrap(),
+        json!({"connected":false,"cause":"noTls","local":false})
     );
+    request["fields"]["tls"] = json!("disable");
+    store
+        .handle(&request, |conn| {
+            assert!(conn.password == secret);
+            Ok(())
+        })
+        .unwrap();
+    request["fields"]["port"] = json!(15432);
+    assert!(store.handle(&request, no_test).is_err());
+    request["fields"]["port"] = json!(5432);
     request["fields"]["role"] = json!("reader");
     assert!(store.handle(&request, no_test).is_err());
     request["fields"].as_object_mut().unwrap().remove("role");
@@ -258,6 +268,31 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
         .unwrap();
     assert!(store.handle(&request, no_test).is_err());
     assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
+fn tls_changes_keep_the_destination_and_saved_password_checks_separate() {
+    let mut store = store();
+    let mut request = draft();
+    request["fields"]["host"] = json!("localhost");
+    let saved = store.handle(&request, no_test).unwrap();
+    let first = &saved["profiles"][0];
+    request["editId"] = first["editId"].clone();
+    request["password"] = Value::Null;
+    request["action"] = json!("test");
+    assert_eq!(
+        store.handle(&request, |_| Err(Cause::NoTls)).unwrap(),
+        json!({"connected":false,"cause":"noTls","local":true})
+    );
+    request["fields"]["tls"] = json!("disable");
+    assert!(store.handle(&request, no_test).is_err());
+    request["action"] = json!("save");
+    request["password"] = json!(Uuid::new_v4());
+    let next = store.handle(&request, no_test).unwrap();
+    assert_ne!(
+        first["destinationRevision"],
+        next["profiles"][0]["destinationRevision"]
+    );
 }
 
 #[test]

@@ -24,6 +24,21 @@ if (view) {
     if (view === "add" || view === "import") {
       if (scenario.profiles) await click(".add button");
       if (view === "import") await click(".import-offers button");
+    } else if (view === "test") {
+      await click("main .btn");
+      const fields = {
+        name: "Books",
+        host: scenario.remote ? "db.example.com" : "localhost",
+        user: "analyst",
+        database: "books",
+        password: crypto.randomUUID().slice(0, 10),
+      };
+      for (const [name, value] of Object.entries(fields)) {
+        const input = document.querySelector<HTMLInputElement>(`.profile [name="${name}"]`)!;
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      await click(".profile .test");
     } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');
       if (view === "export") {

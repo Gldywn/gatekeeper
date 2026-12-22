@@ -289,7 +289,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
         | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
         | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"
-        | "Cancelled" | "24" | "26" | "Model" | "Concerns"),
+        | "NoTls" | "Cancelled" | "24" | "26" | "Model" | "Concerns"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))

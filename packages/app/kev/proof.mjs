@@ -31,7 +31,7 @@ clone(join(OUT, "GatekeeperKev.zip"), "GatekeeperKev.zip");
 const files = read(join(KEV, "models.json")).files;
 for (const f of files) if (!hub || f.size > 20e6) clone(join(MODELS, f.path), f.path);
 
-const state = join(ROOT, ".orch/state", randomUUID());
+const state = join(ROOT, ".scratch/state", randomUUID());
 mkdirSync(state, { recursive: true, mode: 0o700 });
 const app = join(KEV, "..");
 const contents = join(app, "src-tauri/target/debug/bundle/macos/Gatekeeper.app/Contents");

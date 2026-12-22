@@ -1,5 +1,18 @@
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cause {
+    NoTls,
+    Untrusted,
+    Verification,
+    Unreachable,
+    Login,
+    Database,
+    Busy,
+    Unknown,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tls {
@@ -61,6 +74,11 @@ pub(crate) fn tcp_host(host: &str) -> bool {
 }
 
 impl Fields {
+    pub fn local(&self) -> bool {
+        self.host.eq_ignore_ascii_case("localhost")
+            || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
     pub fn verified_name(&self) -> &str {
         if self.server_name.is_empty() {
             &self.host

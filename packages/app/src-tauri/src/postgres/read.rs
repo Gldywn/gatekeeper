@@ -196,7 +196,7 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 }
             }
         }
-        Err(ConnectError::Mismatch) => failure("connection", false, None),
+        Err(ConnectError::Local(_)) => failure("connection", false, None),
         Err(ConnectError::Failure(code)) => failure("connection", false, code),
     };
     // Only the app's private pipe carries server text. Keep the executor contract value-free.

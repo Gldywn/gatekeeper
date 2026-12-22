@@ -21,7 +21,7 @@ const root = resolve(import.meta.dirname, "..");
 const app = resolve(root, "packages/app");
 const contents = resolve(app, "src-tauri/target/debug/bundle/macos/Gatekeeper.app/Contents");
 const id = randomUUID();
-const state = resolve(root, ".orch/state", id);
+const state = resolve(root, ".scratch/state", id);
 const { HOME, PATH, USER } = process.env;
 const env = { HOME, PATH, USER, TMPDIR: state };
 const execute = promisify(execFile);
@@ -94,7 +94,7 @@ async function freePort() {
 
 async function pass() {
   if (process.argv.length !== 2) throw Error("native-pass takes no arguments.");
-  for (const dir of [resolve(root, ".orch"), resolve(root, ".orch/state")]) {
+  for (const dir of [resolve(root, ".scratch"), resolve(root, ".scratch/state")]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (realpathSync(dir) !== dir) throw Error("Expected a local state directory.");
   }

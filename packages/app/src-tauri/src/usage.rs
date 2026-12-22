@@ -14,7 +14,9 @@ unsafe extern "C" {
 pub(crate) fn release() -> bool {
     static RELEASE: OnceLock<bool> = OnceLock::new();
     *RELEASE.get_or_init(|| {
-        !cfg!(any(debug_assertions, test, feature = "proof")) && unsafe { usage_release() }
+        crate::LOCAL_COMMIT.is_none()
+            && !cfg!(any(debug_assertions, test, feature = "proof"))
+            && unsafe { usage_release() }
     })
 }
 

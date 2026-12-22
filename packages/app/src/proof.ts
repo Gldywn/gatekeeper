@@ -179,8 +179,18 @@ async function proveRead(mode: unknown) {
       await press("ready");
       await click(".cell .plain");
       await wait(".command");
+      const tls = (await wait(".profile select")) as HTMLSelectElement;
+      tls.value = "verify-full";
+      tls.dispatchEvent(new Event("input", { bubbles: true }));
+      const password = (await wait('[name="password"]')) as HTMLInputElement;
+      const typed = crypto.randomUUID();
+      password.value = typed;
+      password.dispatchEvent(new Event("input", { bubbles: true }));
       await press("test-0");
+      await snap("NoTls", '.failure .retry[data-control="test"]');
+      await press("test-1");
       await snap("Tested", ".testresult");
+      if (tls.value !== "disable" || password.value !== typed) throw Error();
       await press("closed");
       await click(".profile .cancel");
       await press("sign");
@@ -208,7 +218,7 @@ async function proveRead(mode: unknown) {
       )
         throw Error();
       await press("closed");
-      if ((await press("launches")) !== "6") throw Error();
+      if ((await press("launches")) !== "7") throw Error();
       return await invoke("captureSample", "finish");
     }
     const model = mode === "model";
@@ -424,13 +434,12 @@ async function proveRead(mode: unknown) {
         await checkAgent("#detail .pd-name", "Claude Code");
         if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
         for (const format of ["csv", "csv", "json"]) {
-          const option = await wait(`[data-flyout-fmt="${format}"]`);
-          option
+          const option = `[data-flyout-fmt="${format}"]`;
+          (await wait(option))
             .closest(".flyout-wrap")!
             .querySelector<HTMLElement>("[data-flyout-trigger]")!
             .click();
-          await focus();
-          option.click();
+          await click(option);
           await wait("#detail-grid:not(:has([aria-busy]))");
         }
         await run("export");
@@ -525,12 +534,13 @@ async function proveRead(mode: unknown) {
     if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
     await invoke("capture09");
     await click(".ix-row.pend:enabled");
-    const approve = await wait("[data-approve]:enabled");
+    const approve = "[data-approve]:enabled";
+    await wait(approve);
     await checkAgent("#queue .pd-name", "Codex CLI");
     await sleep(600);
     await invoke("capture10");
-    await focus();
-    approve.click();
+    // Late findings can replace the card during the capture.
+    await click(approve);
     await wait(resultCell);
     await invoke("captureSample", "verify");
     await focus();
@@ -574,8 +584,8 @@ async function proveRead(mode: unknown) {
     check = "export";
     await focus();
     for (const format of ["md", "csv", "csv", "json"]) {
-      const option = await wait(`[data-flyout-fmt="${format}"]`);
-      const trigger = option
+      const option = `[data-flyout-fmt="${format}"]`;
+      const trigger = (await wait(option))
         .closest(".flyout-wrap")!
         .querySelector<HTMLElement>("[data-flyout-trigger]")!;
       trigger.click();
@@ -584,8 +594,7 @@ async function proveRead(mode: unknown) {
         await focus();
         await invoke("capture29");
       }
-      await focus();
-      option.click();
+      await click(option);
       await wait("#detail-grid:not(:has([aria-busy]))");
       if (format === "md") {
         const icon = document.createElement("span");
@@ -624,8 +633,8 @@ async function proveRead(mode: unknown) {
     check = "move";
     await wait(`[data-card="${pending[1]!.dataset.row}"] [data-approve]:disabled`);
     check = "scroll";
-    const sql = await wait(".card .sql");
     const pane = await wait("#detailBody");
+    const sql = await wait(".card .sql");
     if (sql.scrollHeight <= sql.clientHeight && pane.scrollHeight <= pane.clientHeight)
       throw Error();
     sql.scrollTop = sql.scrollHeight;
@@ -642,10 +651,10 @@ async function proveRead(mode: unknown) {
     (await draft()).value = reason;
     await wait(`.ix-row:not(.pend)[data-row="${pending[0]!.dataset.row}"]`);
     // Late findings can replace the field while preserving the focused draft.
+    await focus();
     const input = await draft();
     if (document.activeElement !== input || input.value !== reason) throw Error();
     check = "retry draft";
-    await focus();
     // Scripted input can exceed maxlength. The native guard must reject before touching the card.
     input.value = "x".repeat(141);
     input.setSelectionRange(2, 5);
@@ -968,6 +977,7 @@ export async function prove() {
   await new Promise((resolve) => setTimeout(resolve, 80));
   set("password", canary);
   set("user", "unavailable");
+  if (get<HTMLInputElement>('[name="password"]').value !== canary) return fail("snapshot");
   await click(".test", ".failure");
   await snapshot("capture37");
   get(".cancel").click();
