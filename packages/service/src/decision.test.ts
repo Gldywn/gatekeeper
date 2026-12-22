@@ -25,6 +25,7 @@ import {
   concernsFor,
   evaluate,
   type Input,
+  planInputs,
   policy,
   type Scores,
   selectModel,
@@ -561,6 +562,26 @@ it("checks the fresh holdout twice at fixed cutoffs and reports masked JSON sepa
   );
   expect(requests).toHaveLength(201);
 }, 20_000);
+
+it("limits masked SQL before asking even a larger model to measure it", async () => {
+  const ids = Array.from({ length: 6634 }, (_, i) => i).join(",");
+  const query = (table: string) => postgresInput(`SELECT id FROM ${table} WHERE id IN (${ids})`)!;
+  const model = gemini(key, vi.fn());
+  const limit = query("orders");
+  expect(limit).toHaveLength(52_000);
+  expect(await planInputs(model, limit)).toHaveLength(1);
+
+  const over = query("parcels");
+  expect(over).toHaveLength(52_001);
+  const measure = vi.spyOn(model, "measure");
+  const predict = vi.spyOn(model, "predict");
+  expect(await evaluate(model, over, deadline(), signal())).toEqual({
+    status: "unavailable",
+    reason: "size",
+  });
+  expect(measure).not.toHaveBeenCalled();
+  expect(predict).not.toHaveBeenCalled();
+});
 
 it("checks each question plus state and the whole batch before the first call", async () => {
   const model = await local();

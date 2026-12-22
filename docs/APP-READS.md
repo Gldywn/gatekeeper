@@ -55,9 +55,14 @@ It skips the model and asks for approval if a name uses Unicode escape syntax,
 exceeds 63 bytes or contains control or invisible characters. The byte limit
 applies to the name itself, so a doubled quote counts as one byte.
 
+If the masked SQL exceeds 52,000 characters, Gatekeeper skips the model
+and asks for approval. The selected model's own input limit can require
+approval sooner. Gatekeeper never truncates the statement to make it fit.
+See the [long read measurements](../packages/service/evals/LONG-READS.md).
+
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
-cannot preserve the statement structure, or the whole input cannot fit,
-the request stays manual. The same applies if the model is unavailable,
+cannot preserve the statement structure, the request stays manual.
+The same applies if the model is unavailable,
 its answer is incomplete or any of its five questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
 
