@@ -43,7 +43,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       },
     });
     async function check(
-      pem?: string,
+      pem?: string | null,
       password: string = secret,
       serverName = "",
       structure?: "opening" | "health",
@@ -75,16 +75,18 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
               port,
               user: "analyst",
               database: "ledger",
-              tls: "verify-full",
+              tls: pem === null ? "disable" : "verify-full",
             },
             ca: pem && { name: "root.pem", pem },
             password,
           }),
         );
         const [code] = await done;
-        const roots = await readFile(join(cwd, "roots.pem"), "utf8");
-        if (pem === undefined) expect(new X509Certificate(roots).ca).toBe(true);
-        else expect(roots).toBe(pem);
+        if (pem !== null) {
+          const roots = await readFile(join(cwd, "roots.pem"), "utf8");
+          if (pem === undefined) expect(new X509Certificate(roots).ca).toBe(true);
+          else expect(roots).toBe(pem);
+        }
         for (const hidden of [secret, "127.0.0.1", "analyst", "ledger"])
           expect((output + errors).includes(hidden)).toBe(false);
         if (code === 0) return JSON.parse(output);
@@ -106,7 +108,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       await first.closed;
       expect(await check(ca)).toBe("verification");
       expect(await check(otherCa)).toBe("untrusted");
-      expect(await check(ca, "")).toBe("unknown");
+      expect(await check(ca, "")).toBe("login");
       expect(await check(ca)).toBe("unknown");
       expect(await check(ca)).toBe("login");
       // Only a login failure asks for a profile change.
@@ -127,6 +129,8 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca)).toBe("unreachable");
       expect(await check()).toBe("untrusted");
       expect(server.connections[15].password).toBeUndefined();
+      expect(await check(ca, "", "", "health")).toBe("login");
+      expect(await check(null, "", "", "opening")).toBe("login");
     } finally {
       await server.close();
     }

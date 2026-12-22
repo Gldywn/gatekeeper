@@ -63,17 +63,18 @@
     if (!self.enabled) return;
     BOOL save = [self.identifier isEqual:@"save"];
     BOOL test = [self.identifier isEqual:@"test"];
+    BOOL tlsRetry = test && self.tag == 1;
     BOOL retry = [self.identifier isEqual:@"retry"];
     BOOL narrow = self.window.contentView.bounds.size.width <= 500;
     NSColor *(^color)(int) = ^NSColor *(int rgb) {
         return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
     };
-    [color(save ? 0xf0c040 : test ? 0x121415 : 0x17181c) setFill];
+    [color(save ? 0xf0c040 : tlsRetry ? 0x232025 : test ? 0x121415 : 0x17181c) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:save?5:0 yRadius:save?5:0] fill];
     NSString *label = self.accessibilityLabel;
     NSDictionary *style = @{
         NSFontAttributeName: [NSFont systemFontOfSize:narrow && !test && !save ? 11 : 12 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: color(save ? 0x241900 : test ? 0xe7eaee : retry ? 0xfcc748 : 0xa2a6b0)
+        NSForegroundColorAttributeName: color(save ? 0x241900 : tlsRetry ? 0xf4f3f1 : test ? 0xe7eaee : retry ? 0xfcc748 : 0xa2a6b0)
     };
     NSSize size = [label sizeWithAttributes:style];
     [label drawAtPoint:NSMakePoint(round(NSMidX(self.bounds)-size.width/2),

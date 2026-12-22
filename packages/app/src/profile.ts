@@ -19,6 +19,7 @@ import {
   layout,
   opening,
   type Reply,
+  type Route,
   startEditor,
   type TestResult,
 } from "./controls";
@@ -224,8 +225,9 @@ export function editProfile(
     update();
     field("password").focus();
   }
-  function failed({ cause, local }: ConnectionFailure) {
+  function failed({ cause, local }: ConnectionFailure, route?: Route) {
     update();
+    if (route?.hasOutput) opening(find(".before"), route);
     const alert = document.createElement("div");
     alert.className = "warning failure";
     alert.setAttribute("role", "alert");
@@ -421,8 +423,7 @@ export function editProfile(
     if (reply.phase.cause) {
       failedAttempt = reply.attempt;
       reset();
-      failed(reply.phase);
-      if (reply.hasOutput) opening(find(".before"), reply);
+      failed(reply.phase, reply);
       return;
     }
     testing = reply.attempt;
@@ -477,15 +478,7 @@ export function editProfile(
   void startEditor(session);
   save.onclick = () => submit("save");
   test.onclick = () => submit("test");
-  form.oninput = (event) => {
-    if (
-      event.target instanceof HTMLInputElement &&
-      ["host", "port", "user"].includes(event.target.name) &&
-      field("password")
-    )
-      field("password").value = "";
-    update();
-  };
+  form.oninput = update;
   update();
   field(profile || imported ? "name" : "url").focus();
 }

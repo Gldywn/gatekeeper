@@ -298,6 +298,9 @@ impl Client {
                 PGRES_POLLING_READING => libc::POLLIN,
                 PGRES_POLLING_WRITING => libc::POLLOUT,
                 _ => {
+                    if unsafe { pq::PQconnectionNeedsPassword(client.0) } != 0 {
+                        return Err(ConnectError::Local(Cause::Login));
+                    }
                     let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
                     return Err(ConnectError::startup(
                         fields,

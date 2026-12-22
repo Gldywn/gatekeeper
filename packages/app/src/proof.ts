@@ -179,8 +179,18 @@ async function proveRead(mode: unknown) {
       await press("ready");
       await click(".cell .plain");
       await wait(".command");
+      const tls = (await wait(".profile select")) as HTMLSelectElement;
+      tls.value = "verify-full";
+      tls.dispatchEvent(new Event("input", { bubbles: true }));
+      const password = (await wait('[name="password"]')) as HTMLInputElement;
+      const typed = crypto.randomUUID();
+      password.value = typed;
+      password.dispatchEvent(new Event("input", { bubbles: true }));
       await press("test-0");
+      await snap("NoTls", '.failure .retry[data-control="test"]');
+      await press("test-1");
       await snap("Tested", ".testresult");
+      if (tls.value !== "disable" || password.value !== typed) throw Error();
       await press("closed");
       await click(".profile .cancel");
       await press("sign");
@@ -208,7 +218,7 @@ async function proveRead(mode: unknown) {
       )
         throw Error();
       await press("closed");
-      if ((await press("launches")) !== "6") throw Error();
+      if ((await press("launches")) !== "7") throw Error();
       return await invoke("captureSample", "finish");
     }
     const model = mode === "model";
@@ -966,8 +976,9 @@ export async function prove() {
   await snapshot("capture39");
   get("dialog button").click();
   await new Promise((resolve) => setTimeout(resolve, 80));
-  set("user", "unavailable");
   set("password", canary);
+  set("user", "unavailable");
+  if (get<HTMLInputElement>('[name="password"]').value !== canary) return fail("snapshot");
   await click(".test", ".failure");
   await snapshot("capture37");
   get(".cancel").click();

@@ -22,9 +22,11 @@ and feature hints below.
   protected when the setting is missing.
 - Start with TLS mode set to verify-full, including on loopback. Show a failed
   test under the fields that can fix it. Only a refused login replaces Password
-  with the alert. Keep User editable. Offer “Turn off TLS and retry” only for a
-  local server without TLS, including a local tunnel. Keep typed and imported
-  passwords for that retry. Never downgrade automatically.
+  with the alert. Keep User editable. When Host, Port or User changes, keep
+  only a password typed in this form. Offer “Turn off TLS and retry” only
+  when the entered Host is local and the server has no TLS. This includes
+  local tunnels. Keep typed and imported passwords for that retry. Never
+  downgrade automatically.
 - Show the current execution mode in a menu beside the connection and all
   three options in Settings. A locked Read opens the reason. Confirm raises
   and require the database name for Destructive. Lower immediately.

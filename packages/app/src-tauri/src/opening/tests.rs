@@ -218,11 +218,28 @@ fn an_exited_leader_does_not_leave_its_listener_behind() {
 }
 
 #[test]
+fn pinning_to_loopback_does_not_make_a_host_eligible_for_tls_retry() {
+    let (root, mut conn) = fixture();
+    // The system resolves this shorthand to loopback, but it isn't a literal IP in the form.
+    conn.fields.host = "127.1".into();
+    let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
+    let attempt = Attempt::start(root, list, conn, |route| {
+        assert!(route.fields.local());
+        Err(Cause::NoTls)
+    });
+    wait(|| matches!(stage(&attempt), Stage::Failed(_)));
+    assert_eq!(
+        stage(&attempt),
+        Stage::Failed(Failure::Probe(Cause::NoTls, false))
+    );
+}
+
+#[test]
 fn verification_failure_and_listener_loss_never_relaunch() {
     let (root, conn) = fixture();
     let list = setup(&[("FIXTURE_KIND=route fixture", true)]);
     let attempt = Attempt::start(root.clone(), list.clone(), conn.clone(), |_| {
-        Err(Failure::Probe(Cause::Verification, true))
+        Err(Cause::Verification)
     });
     wait(|| matches!(stage(&attempt), Stage::Failed(_)));
     assert_eq!(

@@ -449,10 +449,7 @@ impl Attempt {
         let probes = Arc::new(Probes::default());
         let driver = probes.clone();
         let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
-            let local = route.fields.local();
-            driver
-                .test(route)
-                .map_err(|cause| Failure::Probe(cause, local))
+            driver.test(route)
         });
         attempt.probes = probes;
         attempt
@@ -463,7 +460,7 @@ impl Attempt {
         root: PathBuf,
         setup: Setup,
         conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Self {
         Self::spawn(root, setup, conn, false, probe)
     }
@@ -473,7 +470,7 @@ impl Attempt {
         setup: Setup,
         conn: Connection,
         disposable: bool,
-        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Self {
         let state = Arc::new(Mutex::new(Progress {
             stage: Stage::Running(1),
@@ -576,12 +573,14 @@ impl Run {
         root: &Path,
         setup: Setup,
         mut conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Result<(), Failure> {
         if !setup.valid() || !conn.fields.valid() {
             return Err(Failure::Connection);
         }
         let f = &conn.fields;
+        // A retry resolves the host again. Only the original host can justify offering it.
+        let local_host = f.local();
         let account = Account::resolve(root).map_err(|_| Failure::Command(1))?;
         account.args().map_err(|_| Failure::Unsupported)?;
         // A sign-in can make a previously unresolvable private name reachable.
@@ -681,7 +680,10 @@ impl Run {
             }
             thread::sleep(TICK);
         }
-        worker.join().map_err(|_| Failure::Connection)??;
+        worker
+            .join()
+            .map_err(|_| Failure::Connection)?
+            .map_err(|cause| Failure::Probe(cause, local_host))?;
         self.poll()?;
         {
             let mut state = self.state.lock().map_err(|_| Failure::Connection)?;
