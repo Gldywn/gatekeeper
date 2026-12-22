@@ -245,17 +245,22 @@ export function updater(screen: Screen) {
     if ((await screen.shell({ action: "updateOffer" })) === true) show();
   }
   async function check(): Promise<void> {
+    const id = crypto.randomUUID();
     let hide: (() => void) | undefined;
     let deferOffer = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancelled = new Promise<"cancelled">((resolve) => {
       timer = setTimeout(() => {
         deferOffer = screen.busy();
-        hide = screen.checking(() => resolve("cancelled"));
+        hide = screen.checking(() => {
+          resolve("cancelled");
+          // The dialog is gone either way, and the check has its own time limit.
+          void screen.shell({ action: "cancelUpdate", id }).catch(() => {});
+        });
       }, delay);
     });
     const result = screen
-      .shell({ action: "checkUpdate" })
+      .shell({ action: "checkUpdate", id })
       .then(async (state) => {
         // Keep the dialog up until the host hands over the offer.
         if (state === "available" && hide && !deferOffer)

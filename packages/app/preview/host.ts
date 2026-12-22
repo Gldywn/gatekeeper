@@ -82,6 +82,7 @@ const slow = new Set([
   "serviceAction",
 ]);
 let offer = false;
+let cancelled: unknown;
 const logsIn = new Set(["get", "count", "correct"]);
 // The host allows another start after a while.
 if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
@@ -380,7 +381,12 @@ function shell(body: Body): unknown {
     }
     case "updateState":
       return { misplaced: false };
+    case "cancelUpdate":
+      cancelled = body.id;
+      offer = false;
+      return true;
     case "checkUpdate":
+      if (body.id === cancelled) throw Error("cancelled");
       offer = scenario.update === "available";
       return scenario.update;
     case "copy":

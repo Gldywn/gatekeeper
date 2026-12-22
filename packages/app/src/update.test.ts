@@ -131,13 +131,16 @@ it("shows the failure when the queue cannot be read, and installs nothing on tha
 
 function screenFor(offers: boolean[], checks: unknown[] = []) {
   const calls: string[] = [];
+  const ids: string[] = [];
   let busy = false;
   let free: (() => void) | undefined;
   const pending: ((value: unknown) => void)[] = [];
   const screen: Screen = {
     async shell(body) {
-      const { action } = body as { action: string };
+      const { action, id } = body as { action: string; id?: string };
       calls.push(action);
+      if (id) ids.push(id);
+      if (action === "cancelUpdate") return true;
       if (action === "updateOffer") return offers.shift() ?? false;
       const reply = checks.shift();
       return reply === "deferred" ? new Promise((resolve) => pending.push(resolve)) : reply;
@@ -168,6 +171,7 @@ function screenFor(offers: boolean[], checks: unknown[] = []) {
   };
   const view = {
     cancel: () => {},
+    ids,
     calls,
     screen,
     setBusy: (value: boolean) => {
@@ -199,7 +203,17 @@ it("keeps quick checks quiet and ignores a late offer after Cancel", async () =>
     await updates.check();
     view.answer("available");
     await vi.runAllTimersAsync();
-    expect(view.calls).toEqual(["checkUpdate", "checking", "hidden", "checkUpdate", "current"]);
+    expect(view.calls).toEqual([
+      "checkUpdate",
+      "checking",
+      "cancelUpdate",
+      "hidden",
+      "checkUpdate",
+      "current",
+    ]);
+    const [first, stopped, next] = view.ids;
+    expect(stopped).toBe(first);
+    expect(next).not.toBe(first);
   } finally {
     vi.useRealTimers();
   }

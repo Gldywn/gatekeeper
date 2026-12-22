@@ -185,8 +185,16 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
             Some("updateOffer") if body == &serde_json::json!({"action":"updateOffer"}) => {
                 return Ok(update::offer(app));
             }
-            Some("checkUpdate") if body == &serde_json::json!({"action":"checkUpdate"}) => {
-                return update::check_now(app);
+            Some(action @ ("checkUpdate" | "cancelUpdate")) => {
+                let id = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
+                if body != &serde_json::json!({"action":action,"id":id}) {
+                    return Err(());
+                }
+                if action == "checkUpdate" {
+                    return update::check_now(app, id);
+                }
+                window.state::<update::Updates>().cancel(id);
+                return Ok(true.into());
             }
             Some("installUpdate") => {
                 let consent = body["confirmed"].as_bool().ok_or(())?;

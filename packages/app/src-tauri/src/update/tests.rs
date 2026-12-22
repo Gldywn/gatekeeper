@@ -2,7 +2,7 @@ use super::*;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char};
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use tauri_plugin_updater::Updater;
 
@@ -106,6 +106,8 @@ pub(crate) struct Release {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub(crate) requests: Arc<Mutex<Vec<String>>>,
     pub(crate) gate: Arc<Gate>,
+    // The connection of each manifest request.
+    manifests: Arc<Mutex<Vec<TcpStream>>>,
     trickle: Arc<std::sync::atomic::AtomicBool>,
     url: String,
 }
@@ -120,16 +122,18 @@ impl Release {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::<Mutex<Vec<String>>>::default();
         let gate = Arc::<Gate>::default();
+        let manifests = Arc::<Mutex<Vec<TcpStream>>>::default();
         let trickle = Arc::<std::sync::atomic::AtomicBool>::default();
         let server = (
             files.clone(),
             requests.clone(),
             gate.clone(),
+            manifests.clone(),
             trickle.clone(),
         );
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
-                let (served, asked, gate, trickle) = server.clone();
+                let (served, asked, gate, manifests, trickle) = server.clone();
                 std::thread::spawn(move || {
                     let mut request = Vec::new();
                     let mut byte = [0];
@@ -143,8 +147,11 @@ impl Release {
                         .nth(1)
                         .unwrap_or_default()
                         .to_owned();
-                    asked.lock().unwrap().push(path.clone());
                     let manifest = path == "/latest.json";
+                    if manifest {
+                        manifests.lock().unwrap().push(stream.try_clone().unwrap());
+                    }
+                    asked.lock().unwrap().push(path.clone());
                     if manifest {
                         gate.pass();
                     }
@@ -175,6 +182,7 @@ impl Release {
             files,
             requests,
             gate,
+            manifests,
             trickle,
             url,
         }
@@ -650,7 +658,123 @@ fn turns_off_where_it_cannot_install() {
     ] {
         let app = server.app();
         app.manage(Updates::new(on, misplaced));
-        assert_eq!(check_now(app.handle()), answer);
+        assert_eq!(check_now(app.handle(), Uuid::new_v4()), answer);
     }
     assert!(server.requests.lock().unwrap().is_empty());
+}
+
+// A release to find, and the app whose window asks for the checks.
+fn found() -> (Release, PathBuf, tauri::App<tauri::test::MockRuntime>) {
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = archive(&server.bundle("next"));
+    server.publish("1.4.1", &next, &server.sign(&next, "1.4.1"));
+    let app = server.app();
+    app.manage(Updates::new(true, false));
+    (server, installed, app)
+}
+
+fn asked(server: &Release, count: usize) {
+    crate::opening::tests::wait(|| server.requests.lock().unwrap().len() == count);
+}
+
+#[test]
+fn a_cancelled_check_closes_its_request_and_the_next_one_works() {
+    let (server, installed, app) = found();
+    let updates = app.state::<Updates>();
+    let [first, second] = [Uuid::new_v4(), Uuid::new_v4()];
+    server.gate.close();
+    std::thread::scope(|scope| {
+        let manual = |id| {
+            let (app, updater) = (app.handle(), server.updater(&installed));
+            scope.spawn(move || check_manually(app, id, Ok(updater)))
+        };
+        let stopped = manual(first);
+        asked(&server, 1);
+        updates.cancel(first);
+        // The endpoint has not answered yet.
+        assert_eq!(stopped.join().unwrap(), Err(()));
+        let mut request = server.manifests.lock().unwrap().remove(0);
+        request
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        assert!(matches!(request.read(&mut [0]), Ok(0)));
+        assert_eq!(updates.started(), 0);
+        assert!(!updates.take_offer() && updates.begin().is_err());
+        let next = manual(second);
+        asked(&server, 2);
+        // A late or repeated cancellation names a check that is over.
+        updates.cancel(first);
+        server.gate.open();
+        assert_eq!(next.join().unwrap(), Ok(true));
+    });
+    assert!(updates.take_offer());
+}
+
+#[test]
+fn cancelling_a_manual_check_leaves_the_automatic_one_alone() {
+    for manual_first in [true, false] {
+        let (server, installed, app) = found();
+        let updates = app.state::<Updates>();
+        let id = Uuid::new_v4();
+        let started = updates.started();
+        let updater = || Ok(server.updater(&installed));
+        let (one, other) = (updater(), updater());
+        let handle = app.handle();
+        server.gate.close();
+        std::thread::scope(|scope| {
+            let manual = || scope.spawn(|| check_manually(handle, id, one));
+            let automatic = || scope.spawn(|| super::check(&updates, started, other));
+            let (manual, automatic) = if manual_first {
+                let manual = manual();
+                asked(&server, 1);
+                (manual, automatic())
+            } else {
+                let automatic = automatic();
+                asked(&server, 1);
+                (manual(), automatic)
+            };
+            crate::opening::tests::wait(|| updates.slot.lock().unwrap().manual.is_some());
+            updates.cancel(id);
+            assert_eq!(manual.join().unwrap(), Err(()));
+            // Alone, it asks itself or goes on with the request it had.
+            asked(&server, if manual_first { 2 } else { 1 });
+            server.gate.open();
+            assert_eq!(automatic.join().unwrap(), Ok(true));
+        });
+        assert!(updates.take_offer());
+        assert!(!updates.take_offer());
+    }
+}
+
+#[test]
+fn cancelling_after_the_answer_withdraws_only_the_manual_offer() {
+    let (server, installed, app) = found();
+    let updates = app.state::<Updates>();
+    let updater = || Ok(server.updater(&installed));
+    let manual = |id| check_manually(app.handle(), id, updater());
+    let started = updates.started();
+    let id = Uuid::new_v4();
+    assert_eq!(manual(id), Ok(true));
+    updates.cancel(id);
+    assert!(!updates.take_offer());
+    // An automatic check that waited behind it still owes its own offer, from the same answer.
+    assert_eq!(super::check(&updates, started, updater()), Ok(true));
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    updates.cancel(id);
+    assert!(updates.take_offer());
+    // An automatic offer still waits for the window when a manual check comes and goes.
+    let started = updates.started();
+    assert_eq!(super::check(&updates, started, updater()), Ok(true));
+    let id = Uuid::new_v4();
+    assert_eq!(manual(id), Ok(true));
+    updates.cancel(id);
+    assert!(updates.take_offer());
+    // The cancellation can overtake the check it names.
+    let id = Uuid::new_v4();
+    updates.cancel(id);
+    let before = updates.started();
+    assert_eq!(manual(id), Err(()));
+    assert_eq!(updates.started(), before);
+    assert!(!updates.take_offer());
 }
