@@ -17,10 +17,11 @@ import {
   rowsReply,
   type Seen,
   startFake,
+  statementLimit,
 } from "./fake-peer.ts";
 import { createPgExecutor } from "./pg.ts";
 
-const PRELUDE = "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = 5000";
+const PRELUDE = `BEGIN TRANSACTION READ ONLY; ${statementLimit(5000)}`;
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -865,6 +866,14 @@ describe("attempts and deadlines", () => {
 });
 
 describe("timers and settled outcomes", () => {
+  it("sends no statement limit for Never", async () => {
+    const peer = await fake();
+    expect(await executor(peer.port).run(request("select 1", { timeoutMs: 0 }))).toMatchObject({
+      ok: true,
+    });
+    expect(peer.connections[0]!.simple).toEqual(["BEGIN TRANSACTION READ ONLY", "ROLLBACK"]);
+  });
+
   it("waits past the setup guard and dispatch deadline when auto-stop is off", async () => {
     const peer = await fake({
       onStatement: async (_sql, reply) => {

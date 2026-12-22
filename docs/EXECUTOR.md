@@ -111,8 +111,8 @@ flight per attempt at a time: a second call made meanwhile joins it and gets its
    instance, so an attempt runs at most once there; across instances, the host stays the
    single owner of an attempt.
 2. **A new session** per run, never reused, never pooled.
-3. **The transaction** opens with one fixed query, `BEGIN TRANSACTION READ ONLY; SET LOCAL
-   statement_timeout = <timeoutMs>`.
+3. **The transaction** opens with `BEGIN TRANSACTION READ ONLY`. A positive
+   `timeoutMs` sets a local limit only if the server allows more time.
 4. **One synchronous step** checks the stop mark, the closed state and the deadline, then
    hands the approved text to the driver through the extended protocol, unchanged. Nothing
    can slip in between the check and the hand-off.
@@ -212,7 +212,8 @@ host, not to this package.
 
 ## Stop and timeouts
 
-- **Server side:** `statement_timeout` from the run's `timeoutMs`. Zero disables it.
+- **Server side:** zero leaves `statement_timeout` untouched. A positive `timeoutMs`
+  can shorten the server's limit or set one if the server has none.
 - **Idle in the transaction:** every session starts with `idle_in_transaction_session_timeout`
   at 5 seconds. It bounds the time between two commands of a run: a link lost between them no
   longer leaves the transaction, its snapshot and its locks open on the server, and a host

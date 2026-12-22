@@ -372,9 +372,11 @@ export function createPgExecutor(config: ExecutorConfig): Executor {
       try {
         await session.connect();
         connected = true;
-        await session.query(
-          `BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = ${request.timeoutMs}`,
-        );
+        const { timeoutMs } = request;
+        const limit = timeoutMs
+          ? `; SELECT pg_catalog.set_config('statement_timeout', '${timeoutMs}', true) FROM pg_catalog.pg_settings WHERE pg_catalog.texteq(name, 'statement_timeout') AND (pg_catalog.int4eq(setting::int, 0) OR pg_catalog.int4gt(setting::int, ${timeoutMs}))`
+          : "";
+        await session.query(`BEGIN TRANSACTION READ ONLY${limit}`);
         if (serverVersion >= 14)
           await session.query("SET LOCAL client_connection_check_interval = 2000");
       } catch (error) {

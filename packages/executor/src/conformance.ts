@@ -242,10 +242,13 @@ export function conformance({ name, create, target, prepareCode = "55000" }: Con
         if (outcome.ok) expect([null, "2s"]).toContain(outcome.rows[0]![0]);
       });
 
-      it("disables the statement timeout for Never", async () => {
+      it("preserves the server's statement timeout for Never", async () => {
         expect(
-          await run("select current_setting('statement_timeout')", { timeoutMs: 0 }),
-        ).toMatchObject({ ok: true, rows: [["0"]] });
+          await run(
+            "select setting = reset_val from pg_catalog.pg_settings where name='statement_timeout'",
+            { timeoutMs: 0 },
+          ),
+        ).toMatchObject({ ok: true, rows: [["t"]] });
       });
 
       it("times a statement out on the server", async () => {

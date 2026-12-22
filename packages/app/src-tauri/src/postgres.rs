@@ -277,7 +277,13 @@ impl Client {
         } else {
             "BEGIN TRANSACTION READ ONLY"
         })?;
-        client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
+        if timeout > 0 {
+            // pg_settings reports milliseconds regardless of the role's display units.
+            client.query(
+                &format!("SELECT pg_catalog.set_config('statement_timeout', '{timeout}', true) FROM pg_catalog.pg_settings WHERE pg_catalog.texteq(name, 'statement_timeout') AND (pg_catalog.int4eq(setting::int, 0) OR pg_catalog.int4gt(setting::int, {timeout}))"),
+                PGRES_TUPLES_OK,
+            )?;
+        }
         if unsafe { pq::PQserverVersion(client.0) } >= 140000 {
             client.command("SET LOCAL client_connection_check_interval = 2000")?;
         }

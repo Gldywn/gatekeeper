@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
-import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
+import { backend, type FakeOptions, rowsReply, startFake, statementLimit } from "./fake-peer.ts";
 import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
 
 const target = (port: number) => ({
@@ -332,7 +332,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       expect(server.connections[0]?.parsed).toEqual([first.sql]);
       expect(server.connections[0]?.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
-        "SET LOCAL statement_timeout = 1000",
+        statementLimit(1000),
         guard,
         "ROLLBACK",
       ]);

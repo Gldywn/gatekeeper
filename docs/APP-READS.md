@@ -242,9 +242,10 @@ procedure or `DO` block. The explicit transaction also rules out `VACUUM` and
 `ALTER SYSTEM`.
 
 Auto-stop long queries in the connection's Settings applies to approved reads,
-changes and Auto mode. Never, the default, sets `statement_timeout` to zero and
-leaves the running statement without a client deadline. Choose 1, 5, 15 or
-30 minutes to limit new runs. Stop remains available until commit.
+changes and Auto mode. Never, the default, leaves PostgreSQL's `statement_timeout`
+untouched and sets no client deadline for the running statement. Choose 1, 5, 15 or
+30 minutes to limit new runs. A shorter database limit always applies.
+Stop remains available until commit.
 The app waits up to three seconds for a statement to answer after Stop and up to
 five seconds for confirmation of a commit. If the link stays silent, the app
 closes it and reports the outcome as unknown.

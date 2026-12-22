@@ -13,6 +13,9 @@ import { promisify } from "node:util";
 const SSL_REQUEST = 80877103;
 const CANCEL_REQUEST = 80877102;
 
+export const statementLimit = (ms: number) =>
+  `SELECT pg_catalog.set_config('statement_timeout', '${ms}', true) FROM pg_catalog.pg_settings WHERE pg_catalog.texteq(name, 'statement_timeout') AND (pg_catalog.int4eq(setting::int, 0) OR pg_catalog.int4gt(setting::int, ${ms}))`;
+
 const int16 = (value: number) => {
   const buffer = Buffer.alloc(2);
   buffer.writeInt16BE(value);
@@ -255,6 +258,8 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         const sql = next.body.toString("utf8", 0, next.body.length - 1);
         seen.messages.push(`Q:${sql}`);
         seen.simple.push(sql);
+        if (sql.startsWith("SELECT pg_catalog.set_config('statement_timeout'"))
+          reply.send(backend.rowDescription([["set_config", 25]]));
         await (options.onSimple ?? defaultSimple)(sql, reply, seen);
       } else if (next.type === "P") {
         const [, text] = next.body.toString("utf8").split("\u0000");
