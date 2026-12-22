@@ -111,10 +111,21 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
 fn review_notifications_use_the_system_sound_only_when_enabled() {
     unsafe extern "C" {
         fn review_sound(enabled: bool) -> *const std::ffi::c_void;
+        fn review_sound_blocked(status: isize, sound: isize) -> bool;
     }
     unsafe {
         assert!(review_sound(false).is_null());
         assert!(!review_sound(true).is_null());
+        // UNAuthorizationStatus and UNNotificationSetting from UserNotifications.
+        let (pending, denied, authorized, provisional) = (0, 1, 2, 3);
+        let (unsupported, disabled, enabled) = (0, 1, 2);
+        for sound in [unsupported, disabled, enabled] {
+            assert!(!review_sound_blocked(pending, sound));
+            assert!(review_sound_blocked(denied, sound));
+            for status in [authorized, provisional] {
+                assert_eq!(review_sound_blocked(status, sound), sound != enabled);
+            }
+        }
     }
 }
 

@@ -51,6 +51,11 @@ UNNotificationSound *review_sound(bool enabled) {
     return enabled ? UNNotificationSound.defaultSound : nil;
 }
 
+bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting sound) {
+    return status == UNAuthorizationStatusDenied ||
+        (status != UNAuthorizationStatusNotDetermined && sound != UNNotificationSettingEnabled);
+}
+
 @implementation GKDesktop
 - (void)perform:(NSMenuItem *)item {
     self.invoke((int)item.tag);
@@ -66,8 +71,7 @@ UNNotificationSound *review_sound(bool enabled) {
 // macOS won't repeat the first prompt for an existing banner-only grant.
 - (void)refreshSound:(NSNotification *)notification {
     [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
-        self.soundBlocked = settings.authorizationStatus == UNAuthorizationStatusDenied ||
-            (settings.authorizationStatus != UNAuthorizationStatusNotDetermined && settings.soundSetting == UNNotificationSettingDisabled);
+        self.soundBlocked = review_sound_blocked(settings.authorizationStatus, settings.soundSetting);
     }];
 }
 
