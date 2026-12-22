@@ -52,7 +52,8 @@ the transaction and the executor sends no second commit. `affectedRows` counts t
 an `INSERT`, `UPDATE`, `DELETE` or `MERGE` changed, never what a modifying CTE under an
 outer `SELECT`, a trigger or a cascade did.
 
-CI builds the example with `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example conformance`.
+The example needs the [service Node distribution](DEVELOPMENT.md#mac-app) for TLS roots,
+including on Linux. CI builds it with `cargo build --locked --manifest-path packages/app/src-tauri/Cargo.toml --example conformance`.
 On Linux, `GATEKEEPER_TEST_NATIVE=1` adds the libpq adapter to the same authenticated
 fixture as the reference suite. On macOS, the native test files exercise TLS,
 wire messages, result limits and cancellation against private loopback peers.

@@ -6,8 +6,14 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 plugin="$root/legacy/beekeeper-plugin"
 
-(cd "$plugin" && shasum -a 256 -c --quiet SHA256SUMS)
-version="$(jq -er .version "$plugin/manifest.json")"
+(
+  cd "$plugin"
+  shasum -a 256 -c --quiet SHA256SUMS
+  # A checksum list alone would let an extra file or link ship inside dist.
+  diff <(cut -d' ' -f3 SHA256SUMS) \
+    <(find . ! -type d ! -path ./SHA256SUMS ! -path ./README.md | sed 's|^\./||' | LC_ALL=C sort)
+)
+version="$(jq -er 'select(.id == "gatekeeper" and .version == "1.3.2") | .version' "$plugin/manifest.json")"
 out="$(cd "$1" && pwd)/gatekeeper-$version.zip"
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/plugin-zip.XXXXXX")"
@@ -17,4 +23,5 @@ cp "$root/LICENSE" "$stage/"
 
 rm -f "$out"
 (cd "$stage" && zip -qrX "$out" dist/ manifest.json LICENSE README.md)
-unzip -l "$out"
+unzip -tq "$out"
+unzip -p "$out" manifest.json | cmp - "$plugin/manifest.json"
