@@ -40,8 +40,9 @@ export type ChangeRequest = Omit<RunRequest, "access"> & { access: "write" | "de
 export function native(
   config: ExecutorConfig,
   lease?: number,
+  shortCommit = false,
 ): Executor & { probe(): Promise<boolean>; change(request: ChangeRequest): Promise<RunOutcome> } {
-  const child = spawn(binary, [], {
+  const child = spawn(binary, shortCommit ? ["--short-commit"] : [], {
     env: {
       TMPDIR: process.env.TMPDIR,
       PGHOST: "ignored.invalid",

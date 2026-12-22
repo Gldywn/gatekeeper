@@ -11,13 +11,17 @@ fn respond(id: Value, reply: Value) {
 }
 
 fn main() -> Result<(), ()> {
+    let mut executor = Executor::default();
     match std::env::args().nth(1).as_deref() {
         Some("--read") => return postgres::read::child(false),
         Some("--write") => return postgres::read::child(true),
         Some("--test-connection") => return postgres::probe(),
+        #[cfg(debug_assertions)]
+        Some("--short-commit") => {
+            executor.commit_wait_cap = Some(std::time::Duration::from_millis(200))
+        }
         _ => (),
     }
-    let mut executor = Executor::default();
     let probes = std::sync::Arc::new(Probes::default());
     let mut calls = Vec::new();
     for line in io::stdin().lock().lines() {

@@ -211,6 +211,8 @@ pub(crate) fn isolated_database(connection: &Connection) -> bool {
 
 #[derive(Default)]
 struct Stop {
+    #[cfg(debug_assertions)]
+    commit_wait_cap: Option<Duration>,
     closing: bool,
     done: bool,
     outcome: Option<Value>,
@@ -228,6 +230,8 @@ impl Stop {
 
 #[derive(Default)]
 pub struct Executor {
+    #[cfg(debug_assertions)]
+    pub commit_wait_cap: Option<Duration>,
     closed: bool,
     used: HashMap<String, Arc<Mutex<Stop>>>,
     workers: Vec<JoinHandle<()>>,
@@ -292,7 +296,11 @@ impl Executor {
         if !self.has_capacity() || self.used.contains_key(&run.attempt_id) {
             return reply(failure("refused", false, None));
         }
-        let stop = Arc::new(Mutex::new(Stop::default()));
+        let stop = Arc::new(Mutex::new(Stop {
+            #[cfg(debug_assertions)]
+            commit_wait_cap: self.commit_wait_cap,
+            ..Stop::default()
+        }));
         self.used.insert(run.attempt_id.clone(), stop.clone());
         self.workers.push(std::thread::spawn(move || {
             let value = execute(connection, run, &stop, handoff);
@@ -465,6 +473,15 @@ fn check_memory(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
+// Deferred constraints and triggers run under a fresh statement timeout at COMMIT.
+fn commit_wait(timeout_ms: u32) -> Duration {
+    if timeout_ms == 0 {
+        Duration::from_secs(600)
+    } else {
+        Duration::from_millis(u64::from(timeout_ms) + 1000).max(Duration::from_secs(31))
+    }
+}
+
 fn supervise(
     mut payload: Vec<u8>,
     request: Option<&Run>,
@@ -616,9 +633,10 @@ fn supervise(
                     if commit {
                         // From here a stop can no longer undo the change.
                         state.outcome = Some(json!({"kind":"committing"}));
-                        // COMMIT has its own reply deadline even for a statement without a limit.
-                        let guard = Instant::now() + Duration::from_secs(5);
-                        until = Some(running_deadline(run).map_or(guard, |end| end.min(guard)));
+                        let wait = commit_wait(run.timeout_ms);
+                        #[cfg(debug_assertions)]
+                        let wait = state.commit_wait_cap.map_or(wait, |cap| wait.min(cap));
+                        until = Some(Instant::now() + wait);
                     } else {
                         state.answer(json!({"kind":"sent"}));
                         until = stop_deadline(until);
@@ -664,6 +682,19 @@ fn supervise(
     let _ = fs::remove_file(dir.join("roots.pem"));
     let _ = fs::remove_dir(dir);
     result
+}
+
+#[test]
+fn commit_has_its_own_reply_deadline() {
+    for (limit, seconds) in [
+        (0, 600),
+        (100, 31),
+        (30_000, 31),
+        (60_000, 61),
+        (1_800_000, 1801),
+    ] {
+        assert_eq!(commit_wait(limit), Duration::from_secs(seconds));
+    }
 }
 
 #[test]

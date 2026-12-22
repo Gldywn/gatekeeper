@@ -251,9 +251,11 @@ changes and Auto mode. Never, the default, leaves PostgreSQL's `statement_timeou
 untouched and sets no client deadline for the running statement. Choose 1, 5, 15 or
 30 minutes to limit new runs. A shorter database limit always applies.
 Stop remains available until commit.
-The app waits up to three seconds for a statement to answer after Stop and up to
-five seconds for confirmation of a commit. If the link stays silent, the app
-closes it and reports the outcome as unknown.
+The app waits up to three seconds for a statement to answer after Stop.
+COMMIT can run deferred checks and triggers. For confirmation, the app waits
+up to the chosen limit plus one second, with a minimum of 31 seconds, or ten
+minutes with Never. If the link stays silent, the app closes it and reports
+the outcome as unknown.
 Approval and lease checks still apply before dispatch. The host renews the lease
 while the statement runs. A five-second idle transaction timeout applies between
 commands. After a read the app sends only `ROLLBACK` and closes the session.

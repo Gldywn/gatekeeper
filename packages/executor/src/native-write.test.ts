@@ -434,6 +434,25 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
     }
   });
 
+  it("quits without waiting for a silent commit", async () => {
+    const committing = Promise.withResolvers<void>();
+    const server = await peer({
+      onStatement: (_sql, reply) => reply.send(...updated(1)),
+      onCommit: () => committing.resolve(),
+    });
+    const exec = native(target(server.port));
+    try {
+      const result = exec.change(change({ timeoutMs: 0 }));
+      await committing.promise;
+      await exec.close();
+      expect(await result).toMatchObject({ ok: false, kind: "connection", dispatched: true });
+      await server.connections[0]?.closed;
+    } finally {
+      await server.close();
+      await exec.close();
+    }
+  });
+
   it.each([0, 100])(
     "bounds a silent commit with auto-stop %i",
     async (timeoutMs) => {
@@ -441,8 +460,9 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
         onStatement: (_sql, reply) => reply.send(...updated(1)),
         onCommit() {},
       });
+      const exec = native(target(server.port), undefined, true);
       try {
-        expect(await once(server.port, change({ timeoutMs }))).toMatchObject({
+        expect(await exec.change(change({ timeoutMs }))).toMatchObject({
           ok: false,
           kind: "timeout",
           dispatched: true,
@@ -450,6 +470,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
         await server.connections[0]?.closed;
       } finally {
         await server.close();
+        await exec.close();
       }
     },
     8000,
@@ -581,6 +602,28 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
       await observer.query(`ALTER ROLE ${login} RESET statement_timeout`);
     }
   }, 15000);
+
+  it.each([0, 30_000])(
+    "waits for a deferred trigger at commit with auto-stop %i",
+    async (timeoutMs) => {
+      await reset();
+      await observer.query(`
+      CREATE OR REPLACE FUNCTION ${schema}.slow_check() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_sleep(6); RETURN NEW; END $$;
+      CREATE CONSTRAINT TRIGGER slow_check AFTER UPDATE ON ${table}
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${schema}.slow_check()
+    `);
+      try {
+        expect(
+          await write(`UPDATE ${table} SET price = 12 WHERE id = 1`, { timeoutMs }),
+        ).toMatchObject({ ok: true, affectedRows: 1 });
+        expect(await prices()).toEqual([12, 10, 20]);
+      } finally {
+        await observer.query(`DROP TRIGGER slow_check ON ${table}`);
+      }
+    },
+    15_000,
+  );
 
   it("commits an update and counts changed and returned rows apart", async () => {
     await reset();
