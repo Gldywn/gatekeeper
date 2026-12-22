@@ -249,6 +249,7 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
         return;
       }
       const ranges = rangesFor(selected);
+      const { locale, timeZone } = new Intl.DateTimeFormat().resolvedOptions();
       const { queries, sessions } = (await invoke("auditCount", { ranges })) as {
         queries: number;
         sessions: number;
@@ -272,6 +273,8 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
               ranges,
               queries,
               format,
+              locale,
+              timeZone,
               stem: exportStem(name, selected),
             })
           )

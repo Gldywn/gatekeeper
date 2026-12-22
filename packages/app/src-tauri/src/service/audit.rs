@@ -41,6 +41,7 @@ impl Host {
             .ok_or(())?;
         let token = Uuid::new_v4();
         let mut input = json!({"kind":"file","format":format,"ranges":body["ranges"],
+            "locale":body["locale"],"timeZone":body["timeZone"],
             "queries":body["queries"],"token":token});
         let path = choose(&format!("{stem}.{format}"))?;
         let result = save(path, || {

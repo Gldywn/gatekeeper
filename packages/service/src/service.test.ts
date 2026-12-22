@@ -2588,7 +2588,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await audit({ kind: "count", ranges })).toEqual({ queries: 3, sessions: 2 });
     expect(await audit({ kind: "count", ranges: [[at(25), at(24)]] })).toBeNull();
     const token = randomUUID();
-    const file = { kind: "file", ranges, token, queries: 3 };
+    const file = { kind: "file", ranges, token, queries: 3, locale: "en-US", timeZone: "UTC" };
     expect(await audit({ ...file, format: "md", queries: 4 })).toBeNull();
     for (const format of ["md", "csv", "json"]) {
       let part = await audit({ ...file, format });
@@ -2620,10 +2620,46 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       }
     }
     await audit({ ...file, format: "json" });
+    expect(await audit({ kind: "stop", token })).toEqual({});
+    expect(await audit({ kind: "next", token })).toBeNull();
+    await audit({ ...file, format: "json" });
     await app.send({ command: "setProfiles", profiles: [warehouse] });
     expect(await audit({ kind: "next", token })).toBeNull();
     expect(await audit({ kind: "days" })).toBeNull();
     expect(await audit({ ...file, format: "csv" })).toBeNull();
+  });
+
+  it("separates failed and unconfirmed changes and uses the window's local midnight", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,destination_revision,
+       released,result_json)
+      VALUES (?,1,'s','UPDATE t SET x = 1','failed',?,3,'a','1',1,?)`);
+    const midnight = Date.UTC(2026, 9, 25, 4);
+    insert.run("lost", midnight - 1, JSON.stringify({ error: "execution_unknown" }));
+    insert.run("failed", midnight, JSON.stringify({ error: "statement timeout" }));
+    const file = {
+      kind: "file",
+      format: "md",
+      ranges: [[midnight - 1, midnight + 1]],
+      queries: 2,
+      token: randomUUID(),
+      timeZone: "America/New_York",
+      locale: "fr-FR",
+    };
+    let data = "";
+    for (
+      let part = await audit(file);
+      !part.done;
+      part = await audit({ kind: "next", token: file.token })
+    )
+      data += part.data;
+    expect(data).toContain("2 (1 Failed · 1 Unconfirmed)");
+    expect(data).toContain("## 24 oct. 2026");
+    expect(data).toContain("#### 23:59:59 · Unconfirmed");
+    expect(data).toContain("## 25 oct. 2026");
+    expect(data).toContain("#### 00:00:00 · Failed");
   });
 
   it("streams a file beyond the result export limit and keeps each control reply bounded", async () => {
@@ -2638,7 +2674,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         '{"sensitivity":{"pii":false,"value":false,"client":false}}' FROM seq`)
       .run(queries, `SELECT '${"𐐀".repeat(14500)}'`);
     const token = randomUUID();
-    let part = await audit({ kind: "file", format: "csv", queries, token, ranges: [[2, 3]] });
+    let part = await audit({
+      kind: "file",
+      format: "csv",
+      queries,
+      token,
+      ranges: [[2, 3]],
+      locale: "en-US",
+      timeZone: "UTC",
+    });
     let bytes = 0,
       lines = 0;
     while (!part.done) {

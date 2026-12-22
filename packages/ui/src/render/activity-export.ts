@@ -3,9 +3,9 @@ import { textSchema } from "../../../sql/src/output";
 import { escapeHiddenJson, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
 import { type SchemaContext, sensitivityOf } from "../../../sql/src/schema";
 import { csvFormulaGuard, csvQuote } from "../csv";
-import { activityLatency, capitalize, dayKey, outcomeMeta } from "../html";
+import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeMeta } from "../html";
 import { mdText as markdownText } from "../markdown";
-import { approvalLabel, autoOutcome, heldLocally } from "./auto";
+import { approvalLabel } from "./auto";
 
 const mdText = (text: string) => markdownText(visibleControls(text));
 
@@ -43,10 +43,11 @@ export function activityFlagLabels(flags: SensitivityRecord): string[] {
 // Keep only ordering and summary facts in memory. Fetch SQL as the writer consumes it.
 export type ActivityRef = Pick<
   ActivityEntry,
-  "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "declinedBy"
+  "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "declinedBy" | "error"
 >;
 type Load = (id: string) => ActivityEntry;
 type Flags = (entry: ActivityEntry) => string[];
+type Clock = { locale: string; timeZone: string };
 
 function recordedOrInferred(e: ActivityEntry): string[] {
   const found = entryFlags(e, null) ?? entryFlags(e, textSchema(e.sql, "postgresql"));
@@ -58,9 +59,10 @@ export function activityFile(
   entries: ActivityRef[],
   connection: string,
   load: Load,
+  clock: Clock,
   flags: Flags = recordedOrInferred,
 ): Generator<string> {
-  if (format === "md") return activityMarkdownDays(entries, connection, load, flags);
+  if (format === "md") return activityMarkdownDays(entries, connection, load, clock, flags);
   if (format === "csv") return activityCsv(entries, load, flags);
   return activityJson(entries, load, flags);
 }
@@ -79,12 +81,19 @@ function* activityMarkdownDays(
   entries: ActivityRef[],
   connectionName: string,
   load: Load,
+  { locale, timeZone }: Clock,
   flags: Flags,
 ) {
+  const date = new Intl.DateTimeFormat(locale, {
+    timeZone,
+    dateStyle: "medium",
+    calendar: "gregory",
+  });
+  const time = new Intl.DateTimeFormat(locale, { timeZone, timeStyle: "medium" });
   const oldestFirst = [...entries].reverse();
   const days = new Map<string, Map<string, ActivityRef[]>>();
   for (const e of oldestFirst) {
-    const day = dayKey(e.decidedAt ?? e.createdAt);
+    const day = date.format(e.decidedAt ?? e.createdAt);
     const sessions = days.get(day) ?? new Map<string, ActivityRef[]>();
     days.set(day, sessions);
     const list = sessions.get(e.sessionId) ?? [];
@@ -126,7 +135,7 @@ function* activityMarkdownDays(
       lines.push("");
       for (const ref of list) {
         const e = ref === list[0] ? first : load(ref.id);
-        lines.push(...entryMarkdown(e, flags(e)));
+        lines.push(...entryMarkdown(e, flags(e), time));
         yield lines.join("\n");
         lines.length = 1;
         lines[0] = "";
@@ -139,17 +148,22 @@ function* activityMarkdownDays(
 // The outcome word every export writes, as the trail shows it: a statement the gate refused to run
 // was not run, not declined.
 function statusLabel(e: ActivityRef): string {
+  if (e.state === "failed" && e.error?.trim() === EXECUTION_UNKNOWN) return "unconfirmed";
   return e.state === "rejected" && e.declinedBy === "gate" ? "not run" : outcomeMeta(e.state).label;
 }
 
 // One decision under its session: its time, outcome and intent, the facts recorded with it, then
 // its SQL fenced so no backtick run inside can close the block early.
-function entryMarkdown(e: ActivityEntry, entryFlags: string[]): string[] {
+function entryMarkdown(
+  e: ActivityEntry,
+  entryFlags: string[],
+  time: Intl.DateTimeFormat,
+): string[] {
   const ts = e.decidedAt ?? e.createdAt;
   const status = capitalize(statusLabel(e));
   const intent = e.intent?.trim();
   const lines = [
-    `#### ${new Date(ts).toLocaleTimeString()} · ${intent ? `${status} · ${mdText(capitalize(intent))}` : status}`,
+    `#### ${time.format(ts)} · ${intent ? `${status} · ${mdText(capitalize(intent))}` : status}`,
   ];
   if (entryFlags?.length) {
     lines.push(`- Flags: ${entryFlags.join(", ")}`);
@@ -160,14 +174,6 @@ function entryMarkdown(e: ActivityEntry, entryFlags: string[]): string[] {
   }
   lines.push(`- Request: ${mdText(e.id)}`);
   if (e.approval) lines.push(`- Approval: ${approvalLabel(e.approval)}`);
-  // A refused read keeps its evaluation outside any approval: it is written all the same.
-  const evaluation = e.approval?.evaluation ?? e.evaluation;
-  if (evaluation) lines.push(`- Evaluation: ${mdText(JSON.stringify(evaluation))}`);
-  if (e.autoHold || (evaluation && e.approval?.source !== "automatic"))
-    lines.push(
-      `- Auto mode: ${mdText(autoOutcome(evaluation, e.autoHold))}${heldLocally(evaluation, e.autoHold) ? " Nothing was sent to the evaluator." : ""}`,
-    );
-  if (e.autoHold) lines.push(`- Auto mode reason: ${mdText(e.autoHold.reason)}`);
   if (e.heavy) lines.push("- Load check: flagged heavy");
   if (e.state === "approved" && e.affectedRows != null) {
     lines.push(`- Rows changed: ${e.affectedRows}`);
@@ -272,8 +278,6 @@ function* activityJson(entries: ActivityRef[], load: Load, flags: Flags) {
       error: e.error?.trim() || null,
       sql: e.sql,
       ...(e.approval ? { approval: e.approval } : {}),
-      ...(e.evaluation ? { evaluation: e.evaluation } : {}),
-      ...(e.autoHold ? { autoHold: e.autoHold } : {}),
       ...(e.heavy ? { heavy: true } : {}),
     };
     yield (i === entries.length - 1 ? "\n" : ",\n") +

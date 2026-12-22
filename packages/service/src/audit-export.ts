@@ -21,6 +21,8 @@ export const auditInput = z.discriminatedUnion("kind", [
       kind: z.literal("file"),
       ranges,
       format: z.enum(["md", "csv", "json"]),
+      locale: z.string().min(1).max(128),
+      timeZone: z.string().min(1).max(128),
       queries: z.number().int().positive(),
       token,
     })
@@ -81,7 +83,9 @@ export function auditExport(ctx: StoreContext) {
     if (input.kind === "file") {
       const refs = ctx.db
         .prepare(`SELECT requests.id, created_at AS createdAt, decided_at AS decidedAt,
-        session_id AS sessionId, state, CASE WHEN state='rejected' THEN json_extract(policy_json,'$.declinedBy') END AS declinedBy
+        session_id AS sessionId, state,
+        CASE WHEN state='failed' AND json_valid(result_json) THEN json_extract(result_json,'$.error') END AS error,
+        CASE WHEN state='rejected' THEN json_extract(policy_json,'$.declinedBy') END AS declinedBy
         ${selection} ORDER BY decided_at DESC, requests.id DESC`)
         .all({ profileId, ranges: JSON.stringify(input.ranges) }) as ActivityRef[];
       if (refs.length !== input.queries) return null;
@@ -89,7 +93,7 @@ export function auditExport(ctx: StoreContext) {
         profileId,
         destinationRevision,
         token: input.token,
-        file: chunks(activityFile(input.format, refs, name, exportReader(ctx, profileId))),
+        file: chunks(activityFile(input.format, refs, name, exportReader(ctx, profileId), input)),
       };
     }
     if (

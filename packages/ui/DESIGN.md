@@ -345,8 +345,8 @@ operations use red. Keep the decision bar aligned with the SQL when it sticks to
   except when the load check is who declined it, and its request line carries the card's Heavy
   query badge. No reason or estimate: they never leave the plugin.
 - An Auto mode hold says where it happened and why, in its sentence, then "Waiting for your
-  review." (operator's direction B, 2026-11-13). The same sentence on the card, in the history
-  and in the Markdown export (`autoOutcome` in `render/auto.ts`). No reason chips.
+  review." (operator's direction B, 2026-11-13). The same sentence on the card and in the
+  history (`autoOutcome` in `render/auto.ts`). No reason chips.
   - Refused by its cutoffs: "jev-1.13.0 did not clear this read: it may reveal personal
     data." One fixed phrase per question went over, never a number on the card: "it may
     reveal personal data", "it may reveal a client company", "it may reveal access secrets",

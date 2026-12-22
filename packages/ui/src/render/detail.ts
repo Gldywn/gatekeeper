@@ -2,7 +2,14 @@ import type { RiskClass } from "../../../sql/src/classify";
 import { countsRows, statementReceipt } from "../../../sql/src/inspect";
 import { parseStopNote } from "../../../sql/src/stop";
 import { canEncrypt } from "../archive-availability";
-import { capitalize, escapeHtml, escapeName, formatCount, sessionDisplayName } from "../html";
+import {
+  capitalize,
+  EXECUTION_UNKNOWN,
+  escapeHtml,
+  escapeName,
+  formatCount,
+  sessionDisplayName,
+} from "../html";
 import {
   agentBadge,
   checkIcon,
@@ -27,10 +34,8 @@ import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from 
 
 // An agent cancellation is stored as an expiry; this note is what tells the two apart.
 export const CANCELLED_NOTE = "cancelled by the agent";
-// The rows ran but the broker never took the result; and the error the server's sweep records
-// when an execution lease lapses with no outcome. Both leave the outcome unconfirmed.
+// The rows ran but the broker never took the result.
 export const NOT_DELIVERED_NOTE = "result not delivered";
-export const EXECUTION_UNKNOWN = "execution_unknown";
 export const NO_ENCRYPTION =
   "This version of Beekeeper gives plugins no encryption, so rows can be neither kept nor opened here. Update Beekeeper to 6.2 or later.";
 

@@ -204,7 +204,8 @@ entries with `previousDestination`. For `audit`, `days` returns the latest
 decision time and query and session counts per local day. Both `count`
 and `file` take sorted, disjoint `ranges` of decision times in milliseconds
 with exclusive ends. The host supplies the expected `queries`, `format`
-(`md`, `csv` or `json`) and a fresh `token` on `file`. Concatenate each
+(`md`, `csv` or `json`), the window's `locale` and `timeZone` for Markdown,
+and a fresh `token` on `file`. Concatenate each
 `data` reply, requesting `next` with that token until `done` is true.
 Stop an interrupted export with `stop` and the token. Discard partial files.
 
