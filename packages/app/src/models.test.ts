@@ -33,6 +33,19 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   expect(viewFinding("public.<v>")).toContain("public.&lt;v&gt;");
 });
 
+it("announces Auto mode once and attributes only its own run", () => {
+  const model = { model: "test", name: "<Cloud>", automatic: true };
+  const pending = concernText(null, model, "judging");
+  expect(pending).toContain("Auto mode is evaluating this read with &lt;Cloud&gt;.");
+  expect(pending).toContain('aria-hidden="true"><span class="evaluating">Evaluating…');
+  expect(pending).not.toContain("Checking…");
+  expect(concernText(null, model)).not.toContain("Evaluating…");
+  expect(concernText(null, { ...model, automatic: false })).toContain(spinner);
+  const finding = { ...model, concerns: [] };
+  expect(concernText(finding, undefined, "approved")).toContain("Approved automatically");
+  expect(concernText(finding)).not.toContain("Approved automatically");
+});
+
 const cloud = {
   name: "Example Remote",
   id: "remote",

@@ -4,6 +4,7 @@ import "./style.css";
 import "./profile.css";
 import "./agents.css";
 import "./appearance.css";
+import "./swarm.css";
 import "./permissions.css";
 import "./identity.css";
 import "./remember.css";

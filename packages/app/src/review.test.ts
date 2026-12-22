@@ -8,11 +8,14 @@ import { positional } from "./result-row";
 import { formatted } from "./results";
 import {
   afterDecision,
+  autoChecks,
   holdApproval,
+  judging,
   localReviews,
   nextWaiting,
   type Review,
   reviewCard,
+  setApproval,
 } from "./review";
 
 registerEngines({ postgresql: pgEngine });
@@ -28,6 +31,84 @@ const row = (id: string, changes: Partial<Review> = {}): Review => ({
   createdAt: 1,
   expiresAt: Date.now() + 60_000,
   ...changes,
+});
+
+const checking = { model: "test", name: "Test", automatic: true };
+it("delays only the visible check, once for a batch, and forgets quick or cancelled reads", () => {
+  vi.useFakeTimers();
+  try {
+    const draw = vi.fn();
+    const checks = autoChecks(draw);
+    const rows = Array.from({ length: 5 }, (_, i) => row(String(i), { judging: checking }));
+    const first = rows[0]!;
+    checks.update(rows);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(159);
+    expect(checks.visible(first)).toBe(false);
+    checks.update([]);
+    vi.advanceTimersByTime(1);
+    expect(draw).not.toHaveBeenCalled();
+    checks.update(rows);
+    vi.advanceTimersByTime(160);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(rows.every(checks.visible)).toBe(true);
+    checks.update(rows.slice(1));
+    expect(checks.visible(first)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    checks.update([]);
+    expect(rows.some(checks.visible)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["model unavailable", { decision: { ...checking, concerns: null } }],
+  ["Auto mode disabled", { judging: { ...checking, automatic: false } }],
+  ["connection disabled without a verdict", { judging: undefined }],
+  ["permission hold", { decision: { ...checking, concerns: [] }, routineHold: "Review" }],
+] as const)("returns Approve on the first snapshot after %s", (_, changes) => {
+  const button = { disabled: false, toggleAttribute: vi.fn() } as unknown as HTMLButtonElement;
+  setApproval(button, row("a", { judging: checking }), false);
+  expect(button.disabled).toBe(true);
+  expect(button.toggleAttribute).toHaveBeenLastCalledWith("data-owned", true);
+  const next = row("a", changes as Partial<Review>);
+  setApproval(button, next, false);
+  expect(button.disabled).toBe(false);
+  expect(button.toggleAttribute).toHaveBeenLastCalledWith("data-owned", false);
+  setApproval(button, next, true);
+  expect(button.disabled).toBe(true);
+});
+
+it.each([
+  ["service stops", []],
+  ["agent cancels one read", [row("b")]],
+] as const)("drops the old approval hold when the %s", (_, remaining) => {
+  vi.useFakeTimers();
+  try {
+    const checks = autoChecks(vi.fn());
+    const previous = row("a", { judging: checking });
+    checks.update([previous]);
+    vi.advanceTimersByTime(160);
+    expect(checks.visible(previous)).toBe(true);
+    checks.update([...remaining]);
+    expect(checks.visible(previous)).toBe(false);
+    const next = remaining[0] ?? row("a", { reference: "new claim" });
+    const button = { disabled: true, toggleAttribute: vi.fn() } as unknown as HTMLButtonElement;
+    setApproval(button, next, false);
+    expect(button.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("ignores a stale judge on an expired, decided or running request", () => {
+  for (const change of [
+    { expiresAt: 1 },
+    { startedAt: 1 },
+    { decision: { ...checking, concerns: [] } },
+  ])
+    expect(judging(row("a", { judging: checking, ...change }))).toBeUndefined();
 });
 
 it("follows approval below, wrapping past expired and executing requests", () => {

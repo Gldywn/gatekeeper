@@ -14,6 +14,7 @@ import {
   recentRowHtml,
 } from "../../ui/src/render/inbox";
 import {
+  AUTO_EVALUATING,
   cardGate,
   denyField,
   LONG_RUN_MS,
@@ -37,7 +38,9 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
+import { delay } from "./readiness";
 import { positional, type Result } from "./result-row";
+import { swarm } from "./swarm";
 import { invitation } from "./usage";
 
 const engine = "postgresql";
@@ -155,6 +158,41 @@ function proposal(row: Review): Card {
       : undefined,
   };
 }
+export function judging(row: Review, now = Date.now()) {
+  return !row.startedAt && !row.decision && row.expiresAt > now ? row.judging : undefined;
+}
+
+// Only the drawing waits. Newly arrived checks share one reveal, even in a busy queue.
+export function autoChecks(redraw: () => void) {
+  let revealed = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    update(rows: Review[]) {
+      const current = new Set(rows.filter((r) => judging(r)?.automatic).map((r) => r.reference));
+      for (const ref of revealed) if (!current.has(ref)) revealed.delete(ref);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (current.size > revealed.size) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          revealed = current;
+          redraw();
+        }, delay);
+      }
+    },
+    visible: (row: Review) => revealed.has(row.reference) && !!judging(row)?.automatic,
+  };
+}
+
+export function setApproval(button: HTMLButtonElement, row: Review, blocked: boolean) {
+  const owned = !!judging(row)?.automatic;
+  button.toggleAttribute("data-owned", owned);
+  const disabled = owned || blocked || Date.now() >= row.expiresAt;
+  if (button.disabled !== disabled) button.disabled = disabled;
+}
+
 export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void) {
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
@@ -165,6 +203,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const pane = find("#detailBody");
   const queue = find("#queue");
   let modelHtml = "";
+  const checks = autoChecks(paint);
+  let updateApproval: ((current: Review) => void) | undefined;
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
   const initial = empty.innerHTML;
@@ -190,6 +230,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     generation++;
     release?.();
     release = undefined;
+    updateApproval = undefined;
     queue.replaceChildren();
     detail.replaceChildren();
     if (!pane.contains(back)) {
@@ -295,7 +336,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       badge.querySelector(".n")!.textContent = String(pending);
     }
     const key = JSON.stringify([
-      rows.map((r) => [r.reference, r.startedAt, r.waiting]),
+      rows.map((r) => [r.reference, r.startedAt, r.waiting, checks.visible(r) && r.judging?.name]),
       history.map((h) => h.id),
       trail.unavailable(),
       trail.empty(),
@@ -308,7 +349,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         ? (document.activeElement as HTMLElement)?.dataset.row
         : null;
       const open = rows
-        .map((r) => queueRowHtml(proposal(r), r.verdict ?? "read", selected === r.id))
+        .map((r) => {
+          const card = proposal(r);
+          if (checks.visible(r)) {
+            card.autoStatus = AUTO_EVALUATING;
+            card.autoModel = r.judging?.name;
+          }
+          return queueRowHtml(card, r.verdict ?? "read", selected === r.id);
+        })
         .join("");
       const recent = history.map((item) => recentRowHtml(item, selected === item.id)).join("");
       list.innerHTML =
@@ -337,6 +385,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.reference,
           protection,
           row.startedAt,
+          row.automatic,
           row.limitMs,
           row.stop,
           row.facts !== undefined,
@@ -377,10 +426,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         ? queue.querySelector<HTMLInputElement>("[data-deny-input]")
         : null;
     const now = Date.now();
-    const judging = (r: Review) =>
-      !r.startedAt && !r.decision && r.expiresAt > now ? r.judging : undefined;
-    const finding = row ? concernText(row.decision, judging(row)) : "";
-    if (next !== shown) {
+    const check = row && judging(row, now);
+    const evaluating = row && checks.visible(row);
+    const running = !!(row?.startedAt && row.automatic);
+    const beat = evaluating ? "judging" : running ? "approved" : undefined;
+    const finding = row ? concernText(row.decision, check, beat) : "";
+    const redraw = next !== shown;
+    const returning =
+      !!row?.decision &&
+      !running &&
+      queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
+    if (redraw) {
       // Refresh late findings without taking focus or losing a change request.
       const focused = draft === document.activeElement;
       const top = pane.scrollTop;
@@ -397,17 +453,30 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         find(".card .sql").scrollTop = sqlTop;
         pane.scrollTop = top;
       }
-    } else if (row && finding !== modelHtml) {
-      // Keep the SQL scroll, focus and decision controls intact when the verdict arrives.
-      find('.cs-auto[role="status"]').innerHTML = finding;
     }
+    if (row && (redraw || finding !== modelHtml)) {
+      // The verdict must not replace the SQL selection, a draft or the focused action.
+      const card = find("#queue .card");
+      const note = find('.cs-auto[role="status"]');
+      if (!redraw) note.innerHTML = finding;
+      if (beat || returning) card.dataset.beat = beat ?? "review";
+      else delete card.dataset.beat;
+      if (returning) note.insertAdjacentHTML("beforeend", swarm);
+      if (evaluating && !card.querySelector(".sql-trace"))
+        card
+          .querySelector(".sql")!
+          .insertAdjacentHTML("beforeend", '<span class="sql-trace" aria-hidden="true"></span>');
+      if (!evaluating) card.querySelector(".sql-trace")?.remove();
+    }
+    if (row) updateApproval?.(row);
     modelHtml = finding;
     for (const r of rows) {
       const left = r.expiresAt - now;
       const button = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"]`);
       const timer = button?.querySelector(".ix-side");
       const wait = button?.querySelector(".checking-read");
-      if (!judging(r)) wait?.remove();
+      const current = judging(r, now);
+      if (!current || current.automatic) wait?.remove();
       else if (!wait)
         button?.querySelector(".ix-mark")?.insertAdjacentHTML("beforeend", checkingRead);
       const duration = r.startedAt ? now - r.startedAt : left;
@@ -579,13 +648,16 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (stop) stop.onclick = () => void decide("stop");
     if (!approve) return;
     approve.disabled = true;
-    const updateApproval = () => {
-      approve.disabled = !!hold || !card.endSeen || busy || Date.now() >= card.expiresAt;
+    let current = row;
+    const syncApproval = () => setApproval(approve, current, !!hold || !card.endSeen || busy);
+    updateApproval = (latest) => {
+      current = latest;
+      syncApproval();
     };
     let hold = holdApproval(row, advanced, () => {
       hold = undefined;
       advanced = "";
-      updateApproval();
+      syncApproval();
     });
     const bar = find(".dbar");
     const cue = bar.querySelector<HTMLElement>(".nb-msg");
@@ -597,7 +669,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         find(".card .sql"),
         () => {
           card.endSeen = true;
-          updateApproval();
+          syncApproval();
           approve.removeAttribute("aria-describedby");
           if (cue) cue.style.visibility = "hidden";
         },
@@ -728,6 +800,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
       rows = localReviews(snapshot.reviews, profile);
+      checks.update(rows);
       history = recent.map((entry) => ({
         ...auditItem(entry, profile),
         sensitivity: entry.sensitivity,
@@ -747,6 +820,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     destroy() {
       dismiss();
       live = false;
+      checks.update([]);
       clear();
     },
   };

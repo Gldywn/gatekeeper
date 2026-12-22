@@ -14,6 +14,7 @@ import {
 } from "../../ui/src/icons";
 import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
+import { approved, evaluating } from "./swarm";
 
 export type Model = Omit<Adapter, "connect" | "defaults"> & {
   defaults: Scores | null;
@@ -55,11 +56,19 @@ const labels: Record<Concern, string> = {
 
 export const checkingRead = `<span class="checking-read">${spinner}<span class="sr-only">Checking…</span></span>`;
 
-export function concernText(finding?: Finding | null, judging?: Pick<Finding, "model" | "name">) {
+export function concernText(
+  finding?: Finding | null,
+  judging?: Pick<Finding, "model" | "name"> & { automatic?: boolean },
+  beat?: "judging" | "approved",
+) {
+  const automaticRun = beat === "approved";
   const model = finding ?? judging;
-  if (!model) return "";
-  const source = `<span class="source">${artwork(model.model).icon}${escapeName(model.name)}</span>`;
-  if (!finding) return `${source}${checkingRead}`;
+  if (!model) return automaticRun ? approved : "";
+  const automatic = !finding && judging?.automatic;
+  const source = `<span class="source"${automatic ? ' aria-hidden="true"' : ""}>${artwork(model.model).icon}${escapeName(model.name)}</span>`;
+  if (automaticRun) return source + approved;
+  if (automatic) return beat === "judging" ? source + evaluating(model.name) : source;
+  if (!finding) return source + checkingRead;
   const { concerns, reason } = finding;
   const both =
     concerns?.includes("personal_disclosure") && concerns.includes("organization_disclosure");

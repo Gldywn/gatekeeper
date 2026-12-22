@@ -50,34 +50,38 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
 }));
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
-export const delegated = new Set<string>();
 if (scenario.judging) {
   const model = models.available.find((m) => m.id === models.selected?.model)!;
   for (const row of pending
     .filter((r) => r.verdict === "read" && !r.startedAt)
     .slice(0, scenario.judging)) {
     const source = { model: model.id, name: model.name };
-    row.judging = { ...source, automatic: automatic.has(row.profileId) };
-    setTimeout(
-      () => {
-        if (row.startedAt || !pending.includes(row)) return;
-        row.judging = undefined;
-        row.decision = {
-          ...source,
-          concerns:
-            scenario.finding === "clear"
-              ? []
-              : scenario.finding === "error"
-                ? null
-                : ["personal_disclosure"],
-        };
-        if (scenario.swarm && row.decision.concerns?.length === 0 && automatic.has(row.profileId)) {
-          delegated.add(row.id);
-          settle({ action: "review", reference: row.reference, decision: "approve" });
-        }
-      },
-      scenario.wait + (scenario.swarm && row !== pending[0] ? 10000 : 0),
-    );
+    row.judging = { ...source, automatic: automatic.has(row.profileId) && !scenario.manual };
+    setTimeout(() => {
+      if (row.startedAt || !pending.includes(row)) return;
+      const delegated = row.judging?.automatic;
+      row.judging = undefined;
+      if (scenario.finding === "withdrawn") return;
+      if (scenario.finding === "stopped") {
+        pending = [];
+        return;
+      }
+      if (scenario.finding === "cancelled")
+        return settle({ reference: row.reference, action: "review", decision: "cancel" });
+      row.decision = {
+        ...source,
+        concerns:
+          scenario.finding === "clear"
+            ? []
+            : scenario.finding === "error"
+              ? null
+              : ["personal_disclosure"],
+      };
+      if (delegated && row.decision.concerns?.length === 0) {
+        row.automatic = true;
+        settle({ action: "review", reference: row.reference, decision: "approve" });
+      }
+    }, scenario.wait);
   }
 }
 const suggestions = proposals(directory);
@@ -133,9 +137,7 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: row.startedAt
-        ? { source: delegated.has(row.id) ? "automatic" : "human" }
-        : undefined,
+      approval: row.startedAt ? { source: row.automatic ? "automatic" : "human" } : undefined,
       reason: reason ?? null,
       error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
@@ -149,6 +151,7 @@ function settle(body: Body) {
       truncated: false,
     });
   };
+  if (decision === "cancel") return record("cancelled");
   if (decision === "reject") return record("rejected");
   if (decision === "stop" && row.startedAt) {
     const elapsed = Date.now() - row.startedAt;

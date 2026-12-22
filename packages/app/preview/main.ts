@@ -3,8 +3,6 @@ import "./host";
 import "../src/main";
 import { scenario } from "./fixtures";
 
-if (scenario.swarm) void import("./auto").then(({ preview }) => preview());
-
 const { view } = scenario;
 if (view) {
   const show = async () => {
