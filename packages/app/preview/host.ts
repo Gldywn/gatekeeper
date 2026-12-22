@@ -122,6 +122,11 @@ function settle(body: Body) {
   const flags = body.flags as Pick<Entry, "sensitivity"> | undefined;
   const row = pending.find((r) => r.reference === reference);
   if (!row) throw Error("unknown review");
+  if (decision === "takeOver") {
+    if (row.startedAt || row.verdict !== "read") return false;
+    if (row.judging) row.judging = { ...row.judging, automatic: false };
+    return true;
+  }
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
     const rows = state === "approved" ? result(row.sql) : null;
@@ -343,8 +348,7 @@ function shell(body: Body): unknown {
     case "review":
       if (body.decision === "confirm") return "confirmation";
       if (body.decision === "dismiss") return;
-      settle(body);
-      return true;
+      return settle(body) ?? true;
     case "settings": {
       const profile = directory.find((p) => p.editId === body.editId);
       if (!profile) throw Error("stale edit");

@@ -561,6 +561,89 @@ fn a_person_can_reject_but_not_approve_during_an_automatic_check() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn requesting_changes_keeps_the_finding_and_only_withdraws_that_read() {
+    let mut cold = Cold::new();
+    let first = cold.submit("SELECT 1");
+    let second = cold.submit("SELECT 2");
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
+    assert_eq!(cold.decide(first, "takeOver").unwrap(), true);
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(false));
+    assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
+    cold.release();
+    cold.until("other read never ran", |c| c.approvals == 1);
+    // The supervisor reserved the second read before the click reached the host.
+    assert_eq!(cold.decide(second, "takeOver").unwrap(), false);
+    assert_eq!(cold.view("SELECT 2").unwrap()["automatic"], true);
+    cold.until("missing verdict", |c| {
+        c.view("SELECT 1").unwrap()["decision"]["concerns"] == json!([])
+    });
+    assert!(cold.view("SELECT 1").unwrap()["startedAt"].is_null());
+    cold.decide(first, "approve").unwrap();
+    let reply = cold.host.reviews.mock_result(first);
+    let cards = cold.host.reviews.waiting();
+    let (_, bound, _) = cards.iter().find(|(r, _, _)| *r == first).unwrap();
+    assert_eq!(bound["source"], "human");
+    cold.host.dispatch(first, bound).unwrap();
+    reply
+        .send(json!({"ok":true,"fields":[],"rows":[],"truncated":false}))
+        .unwrap();
+    cold.step();
+    let page = cold
+        .host
+        .review_command(&json!({"action":"history","id":cold.profile}))
+        .unwrap();
+    let entry = page["page"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["sql"] == "SELECT 1")
+        .unwrap();
+    assert_eq!(entry["approval"], json!({"source":"human"}));
+    assert!(entry["autoHold"].is_null() && entry["evaluation"].is_null());
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_verdict_in_flight_at_takeover_remains_advisory() {
+    let mut cold = Cold::new();
+    cold.release();
+    cold.until("model not ready", |c| c.host.kev.settled());
+    let reference = cold.submit("SELECT 1");
+    // The service has the result but the supervisor cannot collect it while
+    // the host handles the request. Exercise that ordering without a sleep race.
+    let bound = cold.host.reviews.waiting().pop().unwrap().1;
+    let lease = json!({"requestId":bound["requestId"],"leaseId":bound["leaseId"],"attemptId":null});
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let reply = cold
+            .host
+            .service()
+            .unwrap()
+            .call(json!({
+                "command":"maintain","leases":[lease],"reviews":true
+            }))
+            .unwrap();
+        if reply["reviews"][0]["concerns"] == json!([]) {
+            break;
+        }
+        assert!(Instant::now() < until, "no service verdict");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
+    assert_eq!(cold.decide(reference, "takeOver").unwrap(), true);
+    cold.step();
+    assert_eq!(
+        cold.view("SELECT 1").unwrap()["decision"]["concerns"],
+        json!([])
+    );
+    assert_eq!(cold.approvals, 0);
+    cold.decide(reference, "reject").unwrap();
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn a_connection_lost_during_the_load_ends_the_delegation() {
     let mut cold = Cold::new();
     cold.submit("SELECT 1");

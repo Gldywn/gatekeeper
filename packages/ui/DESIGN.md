@@ -372,6 +372,9 @@ operations use red. Keep the decision bar aligned with the SQL when it sticks to
   An automatic run keeps the blue corners and shows “Approved automatically” with a small
   check. When a person needs to decide, restore the usual controls and show any finding
   in place. A check without automatic approval keeps the quiet rings.
+- Opening Request changes returns only that read to the person. Wait for the host to
+  confirm before focusing the field. The model still reports its finding. Escape closes
+  the field and the decision stays with the person.
 - The detection toggles (PII, client data) are display preferences for the
   requests still to decide, applied live. Settings shows each with a sample
   of what it surfaces, in that detection's own accent.

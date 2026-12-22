@@ -91,9 +91,10 @@ export class ModelReviews {
     this.checks.delete(lease);
   }
 
-  disarm(profileId: string) {
-    for (const check of this.checks.values())
-      if (check.profileId === profileId) check.automatic = undefined;
+  disarm(profileId: string, leaseId?: string) {
+    for (const [lease, check] of this.checks)
+      if (check.profileId === profileId && (leaseId === undefined || leaseId === lease))
+        check.automatic = undefined;
   }
 
   settings(input: z.infer<typeof modelCommand>["input"]) {

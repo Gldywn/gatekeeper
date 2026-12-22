@@ -10,6 +10,7 @@ import {
   afterDecision,
   approvalCue,
   autoChecks,
+  changeRequests,
   holdApproval,
   judging,
   localReviews,
@@ -97,6 +98,39 @@ it("explains the automatic hold and restores the scroll cue only for unread SQL"
 });
 
 const checking = { model: "test", name: "Test", automatic: true };
+it("waits for a confirmed takeover and ignores an older automatic snapshot", async () => {
+  const requests = changeRequests();
+  const first = row("a", { judging: checking });
+  const second = row("b", { judging: checking });
+  const invoke = vi.fn(async () => true);
+  const taken = requests.takeOver(first.reference, invoke);
+  expect(invoke).toHaveBeenCalledWith("review", {
+    decision: "takeOver",
+    reference: first.reference,
+  });
+  requests.apply([first, second]);
+  expect(judging(first)?.automatic).toBe(true);
+  expect(await taken).toBe(true);
+  for (const snapshot of [first, row("a", { judging: checking })]) {
+    requests.apply([snapshot, second]);
+    expect(judging(snapshot)).toEqual({ ...checking, automatic: false });
+    expect(judging(second)?.automatic).toBe(true);
+  }
+  const verdict = row("a", { decision: { ...checking, concerns: ["personal_disclosure"] } });
+  requests.apply([verdict]);
+  expect(verdict.decision?.concerns).toEqual(["personal_disclosure"]);
+});
+
+it("keeps the editor closed if the run won or the host did not confirm", async () => {
+  const requests = changeRequests();
+  const waiting = row("a", { judging: checking });
+  for (const invoke of [async () => false, async () => null, () => Promise.reject(Error())]) {
+    expect(await requests.takeOver(waiting.reference, invoke)).toBe(false);
+    requests.apply([waiting]);
+    expect(judging(waiting)?.automatic).toBe(true);
+  }
+});
+
 it("delays only the visible check, once for a batch, and forgets quick or cancelled reads", () => {
   vi.useFakeTimers();
   try {

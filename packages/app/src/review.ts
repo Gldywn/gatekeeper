@@ -227,6 +227,29 @@ export function approvalCue(
   else if (!cue.hidden) sql.setAttribute("aria-describedby", cue.id);
 }
 
+// A snapshot requested before the host's reply can arrive after it. The same
+// reference never goes back to Auto mode, even when the draft closes.
+export function changeRequests() {
+  const manual = new Set<string>();
+  return {
+    async takeOver(reference: string, invoke: (action: string, args: object) => Promise<unknown>) {
+      const confirmed = await invoke("review", { decision: "takeOver", reference }).catch(
+        () => false,
+      );
+      if (confirmed !== true) return false;
+      manual.add(reference);
+      return true;
+    },
+    apply(rows: Review[]) {
+      for (const reference of manual) {
+        const row = rows.find((r) => r.reference === reference);
+        if (!row || row.startedAt || row.decision) manual.delete(reference);
+        else if (row.judging?.automatic) row.judging = { ...row.judging, automatic: false };
+      }
+    },
+  };
+}
+
 export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void) {
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
@@ -238,6 +261,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const queue = find("#queue");
   let modelHtml = "";
   const checks = autoChecks(paint);
+  const changes = changeRequests();
+  let openDraft: (() => void) | undefined;
   let updateApproval: ((current: Review) => void) | undefined;
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
@@ -265,6 +290,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     release?.();
     release = undefined;
     updateApproval = undefined;
+    openDraft = undefined;
     queue.replaceChildren();
     detail.replaceChildren();
     if (!pane.contains(back)) {
@@ -739,7 +765,25 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           previous.selectionDirection ?? undefined,
         );
     };
-    revise.onclick = () => edit();
+    openDraft = () => {
+      if (revise.isConnected && !busy && !frame.inert) edit();
+    };
+    let requesting = false;
+    revise.onclick = async () => {
+      if (row.verdict !== "read") return edit();
+      if (requesting) return;
+      requesting = true;
+      const confirmed = await changes.takeOver(reference, invoke);
+      requesting = false;
+      if (!live || !queue.isConnected) return;
+      if (confirmed) {
+        changes.apply(rows);
+        paint();
+        if (rows.some((r) => r.reference === reference && r.id === selected && !r.startedAt))
+          openDraft?.();
+      }
+      refresh();
+    };
     if (draft) edit(draft);
   }
   async function showResult(item: HistItem, entry: Entry) {
@@ -827,6 +871,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
       rows = localReviews(snapshot.reviews, profile);
+      changes.apply(rows);
       checks.update(rows);
       history = recent.map((entry) => ({
         ...auditItem(entry, profile),

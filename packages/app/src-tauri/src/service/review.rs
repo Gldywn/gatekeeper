@@ -869,6 +869,20 @@ impl Host {
         if *body != expected {
             return Err(());
         }
+        if decision == "takeOver" {
+            let card = self.reviews.cards.get(&reference).ok_or(())?;
+            if card.result.is_some() || card.view["verdict"] != "read" {
+                return Ok(json!(false));
+            }
+            self.check(card)?;
+            // The supervisor takes the same lock. A verdict delivered during this call can
+            // still inform the person, but it can no longer reserve the read.
+            if self.review_call(card.bound.clone(), "takeOver")? != json!({}) {
+                return Err(());
+            }
+            self.reviews.cards.get_mut(&reference).ok_or(())?.activation = None;
+            return Ok(json!(true));
+        }
         let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
         if decision == "stop" {
             if card.stop.is_none() && card.result.is_some() {
