@@ -190,7 +190,7 @@ impl Client {
             )
         };
         // Empty libpq parameters can consult per-user files even with an empty environment.
-        let params: [(&CStr, &str); 19] = [
+        let params: &[(&CStr, &str)] = &[
             (c"host", &host),
             (c"hostaddr", &address),
             (c"port", &port),
@@ -208,6 +208,10 @@ impl Client {
             (c"gssencmode", "disable"),
             (c"application_name", "gatekeeper"),
             (c"connect_timeout", "5"),
+            // Detect a lost route even when a long statement produces no rows.
+            (c"keepalives_idle", "15"),
+            (c"keepalives_interval", "5"),
+            (c"keepalives_count", "3"),
             (c"replication", "false"),
             (
                 c"options",
@@ -273,7 +277,26 @@ impl Client {
         } else {
             "BEGIN TRANSACTION READ ONLY"
         })?;
-        client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
+        if timeout > 0 {
+            // current_setting includes the unit and works without access to pg_settings.
+            client.query(
+                &format!("SELECT pg_catalog.set_config('statement_timeout', '{timeout}', true) FROM pg_catalog.current_setting('statement_timeout') AS configured(v) WHERE pg_catalog.texteq(v, '0') OR pg_catalog.interval_gt(v::pg_catalog.interval, '{timeout}ms')"),
+                PGRES_TUPLES_OK,
+            )?;
+        }
+        if unsafe { pq::PQserverVersion(client.0) } >= 140000 {
+            // Some platforms reject this setting. Keep it local even behind a pooler.
+            match client.command(
+                "SAVEPOINT gatekeeper_check; SET LOCAL client_connection_check_interval = 2000; RELEASE SAVEPOINT gatekeeper_check",
+            ) {
+                Err(ConnectError::Failure(Some(code))) if !code.starts_with("08") => {
+                    client.command(
+                        "ROLLBACK TO SAVEPOINT gatekeeper_check; RELEASE SAVEPOINT gatekeeper_check",
+                    )?;
+                }
+                result => result?,
+            }
+        }
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;
             unsafe {

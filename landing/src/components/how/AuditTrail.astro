@@ -6,15 +6,14 @@
       <ul>
         <li>Each entry keeps the SQL, the intent and the outcome.</li>
         <li>Automatic approvals are recorded with the evaluator's answers.</li>
-        <li>Open a saved result to export its rows as CSV or JSON.</li>
+        <li>A period exports as Markdown, CSV or JSON, without result rows.</li>
       </ul>
     </div>
     <div class="shot g-frame">
-      <div class="replay">
-        <img src="/review/audit.webp" width="560" height="568" loading="lazy" alt="The Audit Trail groups past queries by day and agent session." />
-        <div class="result">
-          <img src="/review/result.webp" width="560" height="568" loading="lazy" alt="The first query returned 39 rows. Its Export menu offers CSV and JSON." />
-          <img src="/review/export.webp" width="560" height="568" loading="lazy" alt="" />
+      <div class="replay" data-loop>
+        <img src="/review/audit.webp" width="576" height="584" loading="lazy" alt="The Audit Trail groups queries by day and session. The export button is at the top right." />
+        <div class="export">
+          <img src="/review/export.webp" width="536" height="506" loading="lazy" alt="Export the Audit Trail shows 21 queries from 8 sessions. Last 7 days and Markdown are selected. CSV and JSON are also available." />
         </div>
       </div>
     </div>
@@ -32,17 +31,26 @@
   .shot { min-width: 0; }
   .replay { position: relative; border-radius: 12px; overflow: hidden; }
   .replay img { width: 100%; height: auto; display: block; }
-  .result, .result img + img { position: absolute; inset: 0; opacity: 0; }
+  .export { position: absolute; inset: 0; opacity: 0; display: grid; align-items: center; padding-inline: 3.47%; background: #08090db3; }
+  .export img { border-radius: 3.5%; box-shadow: 0 12px 32px #0008; }
   @media (prefers-reduced-motion: no-preference) {
-    .replay::before { content: ""; position: absolute; inset: 25% 1.5% 65%; border-radius: 8px; background: #ffce7417; box-shadow: inset 0 0 0 1px #ffce7433; animation: press 9s linear infinite; }
-    .result { animation: dlg 9s var(--ease-out) infinite, card 9s var(--ease-out) infinite; }
-    .result img + img { animation: menu 9s var(--ease-out) infinite; }
-    .result, .result img + img, .replay::before { animation-play-state: var(--gk-play, running); }
+    .replay::before {
+      content: "";
+      position: absolute;
+      top: calc(100% * 9 / 584);
+      right: calc(100% * 18 / 576);
+      width: calc(100% * 28 / 576);
+      aspect-ratio: 1;
+      background: url("/review/audit-press.webp") center / cover;
+      opacity: 0;
+      animation: press 9s linear infinite;
+    }
+    .export { animation: dlg 9s var(--ease-out) infinite; }
+    .export img { animation: card 9s var(--ease-out) infinite; }
   }
-  @keyframes press { 0%, 9%, 15%, 100% { opacity: 0; scale: 1; } 11%, 13% { opacity: 1; scale: .98; } }
+  @keyframes press { 0%, 9%, 15%, 100% { opacity: 0; scale: 1; } 11%, 13% { opacity: 1; scale: .88; } }
   @keyframes dlg { 0%, 14%, 76%, 100% { opacity: 0; } 17%, 72% { opacity: 1; } }
   @keyframes card { 0%, 14% { translate: 0 10px; } 19%, 100% { translate: 0 0; } }
-  @keyframes menu { 0%, 32%, 69%, 100% { opacity: 0; } 35%, 65% { opacity: 1; } }
   @media (max-width: 900px) {
     .trail { grid-template-columns: minmax(0, 1fr); }
   }

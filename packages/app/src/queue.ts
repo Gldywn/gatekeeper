@@ -2,6 +2,7 @@ import {
   botIcon,
   checkIcon,
   chevronLeft,
+  downloadIcon,
   gearIcon,
   harnessIcon,
   historyIcon,
@@ -95,7 +96,7 @@ export function queue(version: string, profile?: { name: string; database: strin
         <div class="pane-head"><div class="pane-tabs" role="tablist">
           <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">${tray}Queue<span class="n" id="queueCount"></span></button>
           <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAudit" tabindex="-1" ${profile ? "" : "disabled"}>${historyIcon}Audit Trail</button>
-        </div></div>
+        </div><button type="button" class="detail-close" data-export-open aria-haspopup="dialog" aria-label="Export the Audit Trail" title="Export the Audit Trail" hidden>${downloadIcon}</button></div>
         <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "", vignette)}</div>
         <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
@@ -104,7 +105,7 @@ export function queue(version: string, profile?: { name: string; database: strin
     <footer class="status-bar">
       <span class="ver-dock ${chip.cls}">${chip.html}</span>
       <div class="cta-cluster">
-        <button type="button" class="cta-fab star twinkle" disabled aria-label="Star Gatekeeper on GitHub">${starGlyph}</button>
+        <button type="button" class="cta-fab star twinkle" aria-label="Star Gatekeeper on GitHub">${starGlyph}<span class="cta-lbl">Star on GitHub</span></button>
         <button type="button" class="cta-fab fb" aria-haspopup="dialog" aria-label="Give feedback">${feedbackGlyph}<span class="cta-lbl">Give feedback</span><strong hidden></strong></button>
       </div>
     </footer>`;

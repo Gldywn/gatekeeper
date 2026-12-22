@@ -63,7 +63,7 @@ impl Host {
             owner,
             &self.profiles,
             &mut busy,
-            self.local[crate::laya::ID].clone(),
+            self.kev.clone(),
         )
         .is_ok()
             || !busy
@@ -112,6 +112,8 @@ impl Host {
     // waiting requests when `keep` asks the service to hold rather than decline them.
     fn drain(&mut self, keep: bool) -> Result<Option<Value>, ()> {
         if self.service.is_none() {
+            // A download goes on without the service, and must not start the model after it.
+            self.kev.stop();
             return Ok(None);
         }
         let mut command = json!({"command":"drain"});
@@ -144,6 +146,7 @@ impl Host {
             return Err(());
         }
         self.pending = None;
+        self.kev.stop();
         self.reviews.reset();
         self.access.reset();
         self.service.take();

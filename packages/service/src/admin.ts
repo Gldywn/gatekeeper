@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
+import { auditExport, auditInput } from "./audit-export.js";
 import { BROKER_HOST, LEASE_MS } from "./config.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
@@ -19,6 +20,7 @@ import {
   decide,
   drain,
   interruptOpenings,
+  lastCovered,
   listGrants,
   opening,
   setProfiles,
@@ -116,6 +118,7 @@ const command = z.discriminatedUnion("command", [
   collected,
   maintain,
   review,
+  z.object({ command: z.literal("audit"), ...destination, input: auditInput }).strict(),
   z
     .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
     .strict(),
@@ -157,13 +160,17 @@ export function nativeHost(
 ) {
   const identity = owner.parse(launch);
   const agents = new Map<string, z.infer<typeof agent>>();
+  // Only this control stream witnessed these handoffs. A fresh service cannot adopt them.
+  const sent = new Map<string, { leaseId: string; attemptId: string; holder: string }>();
   const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
   let accepting = true;
   let deadline = 0;
   let monotonic = 0;
+  let wakeUntil = 0;
   function heartbeat() {
+    wakeUntil = 0;
     deadline = ctx.now() + LEASE_MS;
     monotonic = performance.now() + LEASE_MS;
     return { deadline };
@@ -172,6 +179,18 @@ export function nativeHost(
     if (deadline && (ctx.now() >= deadline || performance.now() >= monotonic)) deadline = -1;
     return deadline > 0 && control.readable && control.writable;
   }
+  // The timer can sweep before the first heartbeat on wake. Give this stream one
+  // renewal interval to reattach, without ever reopening a terminal request.
+  ctx.beforeLeaseSweep = (now) => {
+    if (!sent.size || ready() || !control.readable || !control.writable) return;
+    wakeUntil ||= now + LEASE_MS;
+    if (now >= wakeUntil) return;
+    const resume = ctx.db.prepare(`UPDATE requests SET lease_expires_at=max(lease_expires_at,@until)
+      WHERE id=@id AND state='executing' AND lease_holder=@holder AND lease_id=@leaseId
+      AND attempt_id=@attemptId AND json_extract(policy_json,'$.handedOff')=1
+      AND EXISTS (SELECT 1 FROM current_targets WHERE request_id=@id AND allowed)`);
+    for (const [id, binding] of sent) resume.run({ id, ...binding, until: wakeUntil });
+  };
   function parse(line: string) {
     const packet = message.parse(JSON.parse(line));
     if (
@@ -224,8 +243,8 @@ export function nativeHost(
       return result;
     });
   }
-  // A reattach on the same stream must not adopt a reservation from before sleep.
-  const reviewer = () => digest(JSON.stringify([identity, ownerLease]));
+  const reviewer = (id?: string) =>
+    (id && sent.get(id)?.holder) || digest(JSON.stringify([identity, ownerLease]));
   function stopAdmission(preparing?: string, keep = false) {
     accepting = false;
     try {
@@ -249,6 +268,7 @@ export function nativeHost(
     update,
     parser,
     reviewer,
+    sent,
   };
 }
 
@@ -261,6 +281,7 @@ export async function serveAdmin(
 ) {
   let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
   const models = new ModelReviews();
+  const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
     if (input.command === "attach") {
       models.clear();
@@ -275,7 +296,10 @@ export async function serveAdmin(
       case "permissions":
         return host.update(() => editPermissions(ctx, input.input));
       case "attention":
-        return host.update(() => attention(ctx, models, new Set(input.ready)));
+        return {
+          ...host.update(() => attention(ctx, models, new Set(input.ready))),
+          active: lastCovered(ctx, (id) => sessions.registrationFor(id)),
+        };
       case "drain": {
         const status = host.stopAdmission(input.preparing, input.keepPending);
         if ("drained" in status) await sessions.disconnect();
@@ -359,11 +383,13 @@ export async function serveAdmin(
         return host.update(() => collect(ctx, input.checking));
       case "collected":
         return host.update(() => complete(ctx, input));
+      case "audit":
+        return audit(input, input.input);
       case "archive": {
         if (
           !ctx.db
             .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
-          AND r.destination_revision=p.destination_revision JOIN results k ON k.request_id=r.id
+          JOIN results k ON k.request_id=r.id
           WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
             .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
         )
@@ -378,13 +404,18 @@ export async function serveAdmin(
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated FROM requests
-            WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?`)
-            .get(entry.id, input.profileId, input.destinationRevision) as
-            | { sentCount: number | null; truncated: number | null }
+            json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
+            FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+            .get(input.destinationRevision, entry.id, input.profileId) as
+            | { sentCount: number | null; truncated: number | null; previous: number }
             | undefined;
           if (!meta) throw Error();
-          const item = { ...entry, sentCount: meta.sentCount, truncated: meta.truncated === 1 };
+          const item = {
+            ...entry,
+            sentCount: meta.sentCount,
+            truncated: meta.truncated === 1,
+            ...(meta.previous && { previousDestination: true }),
+          };
           remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
           page.push(item);
@@ -392,13 +423,27 @@ export async function serveAdmin(
         return { page, more: entries.length > page.length };
       }
       case "maintain": {
-        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer(), input.leases));
+        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer, input.leases));
+        input.leases.forEach(({ requestId, attemptId, leaseId }, i) => {
+          const entry = host.sent.get(requestId);
+          if (!deadlines[i] && entry?.attemptId === attemptId && entry.leaseId === leaseId)
+            host.sent.delete(requestId);
+        });
         const active = new Set(input.leases.filter((_, i) => deadlines[i]).map((l) => l.leaseId));
         const reviews = models.snapshot(active);
         return input.reviews ? { deadlines, reviews } : deadlines;
       }
       case "review": {
-        const reply = host.update(() => decideReview(ctx, host.reviewer(), input.action, models));
+        const { action } = input;
+        const holder = host.reviewer(action.requestId);
+        const reply = host.update(() => decideReview(ctx, holder, action, models));
+        if (action.kind === "dispatch")
+          host.sent.set(action.requestId, {
+            leaseId: action.leaseId,
+            attemptId: action.attemptId,
+            holder,
+          });
+        if (action.kind === "resolve") host.sent.delete(action.requestId);
         if (input.action.kind !== "auto" && input.action.kind !== "evaluate")
           models.drop(input.action.leaseId);
         return reply;

@@ -22,6 +22,7 @@ import {
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
 import { assessment, type TableFacts } from "./assessment";
+import { openExport } from "./audit-export";
 import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import { columnSource, concernText, type Finding, routineFinding, viewFinding } from "./models";
@@ -41,6 +42,7 @@ export type Review = Pick<
   profileId: string;
   destinationRevision: string;
   startedAt?: number;
+  limitMs?: number;
   waiting?: boolean;
   facts?: TableFacts[] | null;
   decision?: Finding | null;
@@ -125,7 +127,7 @@ function proposal(row: Review): Card {
           attemptId: row.reference,
           startedAt,
           ended: false,
-          limitMs: 0,
+          limitMs: row.limitMs ?? 0,
           stop: stop
             ? {
                 by: "operator",
@@ -162,6 +164,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     history: HistItem[] = [];
   let release: (() => void) | undefined;
   const trail = historyList(audit, profile, () => selected);
+  const exportButton = find<HTMLButtonElement>("[data-export-open]");
+  exportButton.onclick = () => openExport(exportButton, profile);
   let generation = 0;
   let protection: string | false = false;
   let failed: string | undefined;
@@ -267,6 +271,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
   };
   function paint() {
+    exportButton.hidden = audit.hidden || trail.empty() || trail.unavailable();
     if (prompt && (rows.length || selected || !audit.hidden)) dismiss();
     const pending = rows.filter((r) => !r.startedAt).length;
     find("#queueCount").textContent = pending ? String(pending) : "";
@@ -311,12 +316,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
-    const item = entry && auditItem(entry, profile);
+    // The current database name may be wrong for a decision from before an edit.
+    const item = entry && auditItem(entry, entry.previousDestination ? null : profile);
     const next = row
       ? JSON.stringify([
           row.reference,
           protection,
           row.startedAt,
+          row.limitMs,
           row.stop,
           row.facts !== undefined,
           row.decision,
@@ -384,8 +391,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (row === r) {
         const time = queue.querySelector<HTMLElement>(".lease,.run-clock");
         if (time) time.textContent = value;
+        const countdown = queue.querySelector(".autostop-clock");
+        if (countdown && r.limitMs) countdown.textContent = clock(r.limitMs - duration);
         if (r.startedAt) time?.closest(".card")?.classList.toggle("long", duration >= LONG_RUN_MS);
-        if (left <= 0) {
+        if (!r.startedAt && left <= 0) {
           queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
           document.querySelector<HTMLDialogElement>("dialog[open]:has(.run-sql)")?.close();
         }
@@ -480,12 +489,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       for (const b of controls) b.disabled = true;
       try {
         const flags =
-          decision === "approve"
-            ? {
-                sensitivity: sensitivity(card, row.permissions),
-                heavy: card.loadResult?.heavy === true,
-              }
-            : undefined;
+          decision === "reject"
+            ? { heavy: card.loadResult?.heavy === true }
+            : decision === "approve"
+              ? {
+                  sensitivity: sensitivity(card, row.permissions),
+                  heavy: card.loadResult?.heavy === true,
+                }
+              : undefined;
         let token: unknown;
         if (decision === "approve" && unread) {
           token = await invoke("review", { decision: "confirm", reference });
@@ -514,8 +525,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           }
           decision = "run";
         }
-        await invoke("review", { decision, reference, token, reason, flags });
+        const reply = await invoke("review", { decision, reference, token, reason, flags });
         if (!live || !queue.isConnected || decision === "stop") return;
+        if (reply === "waiting") {
+          if (opening === generation) {
+            shown = "";
+            paint();
+          }
+          return;
+        }
         advance(nextWaiting(rows, row, selected));
       } catch {
         if (selected === row.id && queue.isConnected) {
@@ -596,12 +614,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   }
   async function showResult(item: HistItem, entry: Entry) {
     const opening = generation;
-    const data =
-      item.status === "approved" && entry.kept
-        ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(
-            () => null,
-          )) as Result | null)
-        : null;
+    const kept = entry.kept
+      ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
+          | Result
+          | { note: string }
+          | null)
+      : null;
+    if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
+    const data = item.status === "approved" && kept && "rows" in kept ? kept : null;
     // Keep Tabulator out of the initial window until there are rows to display.
     const grid = data?.rows.length
       ? await import("./results").catch((error) => {

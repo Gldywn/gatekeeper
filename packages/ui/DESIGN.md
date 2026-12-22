@@ -345,8 +345,8 @@ operations use red. Keep the decision bar aligned with the SQL when it sticks to
   except when the load check is who declined it, and its request line carries the card's Heavy
   query badge. No reason or estimate: they never leave the plugin.
 - An Auto mode hold says where it happened and why, in its sentence, then "Waiting for your
-  review." (operator's direction B, 2026-11-13). The same sentence on the card, in the history
-  and in the Markdown export (`autoOutcome` in `render/auto.ts`). No reason chips.
+  review." (operator's direction B, 2026-11-13). The same sentence on the card and in the
+  history (`autoOutcome` in `render/auto.ts`). No reason chips.
   - Refused by its cutoffs: "jev-1.13.0 did not clear this read: it may reveal personal
     data." One fixed phrase per question went over, never a number on the card: "it may
     reveal personal data", "it may reveal a client company", "it may reveal access secrets",
@@ -519,12 +519,13 @@ marks the end on a card. In the capped run confirm both corners stay on the fram
 
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves
-("Export 31 queries"). It reads the trail only as far as the period needs, and states the scope
-as facts only once every day in it has been read; until then the line above the action says
-how far reading got. Choose days lists whole days in the trail's anatomy, month by month; a
-ticked month means the calendar month, days not read yet included. Its radios and checkboxes
-are neutral (a muted fill): picking is not a decision, so no colour stands for it. One sentence
-says what the file holds and that result rows never are.
+("Export 31 queries"). The service counts queries and distinct sessions for the period
+independently of the days loaded in the list. Choose days lists whole days in the trail's
+anatomy, month by month. A tick selects the whole month. A dash means some of its days
+are selected. Period radios and day checkboxes use a muted fill. The format uses the
+app's segmented control. The scope stays beside the actions, or above them at narrow
+widths. The note says what the file holds and excludes result rows.
+Cancel, Close and Escape stop a write and leave the destination untouched.
 
 **SQL formatting** is for display only: SET, RETURNING and each top-level AND or OR of a
 condition start a line; subqueries and parenthesised groups stay on one. It moves only the
@@ -561,14 +562,24 @@ the exports get no direction mark. Without a cut the display can trust, each run
 beyond ASCII is its own isolate instead: nothing moves across an ASCII character, though a value
 of several right-to-left words then reads word by word.
 
+## Query settings
+
+Place Auto-stop long queries under Execution mode for each connection. Count
+down beside Running. Show database errors in Message in the request detail.
+In Settings > General, place Alert sound below Gatekeeper service and above Usage
+statistics. Center the version in muted text below the last card.
+When macOS blocks notifications or sound, show a warning in the
+card. Show the switch off and disabled until permission returns. Preserve
+the person's choice.
+
 ## Empty states
 
 The app asks about usage statistics once, after the person closes a successful read
 they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
 space below the recent rows on a narrow window. Never focus either choice. A new request
 dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
-Keep the switch off until the person opts in. In Settings, place the card below Version
-in Service, even while stopped. Both places open What we send. Explain the daily ping
+Keep the switch off until the person opts in. In Settings > General, place the card below
+Alert sound, even while stopped. Both places open What we send. Explain the daily ping
 and link to its command there alone. Give each optional event one help button.
 
 A Beekeeper installation that was already paired can show one app invitation
@@ -627,6 +638,10 @@ and never waits on an animation.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
   leaving. Under reduced motion it is a still badge from the start.
+- A wait of more than about half a second shows `.spin`, the running query’s mark, beside the
+  text or control it concerns, or a progress bar. It adds no sentence and moves nothing, stands
+  still under reduced motion and is hidden from screen readers. A wait that can also end at
+  once adds `.late`, which holds the mark back 160ms.
 - A layout tier change never retriggers an entrance.
 
 ## Anti-slop

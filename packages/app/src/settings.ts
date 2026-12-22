@@ -11,6 +11,7 @@ export type Settings = {
   color?: Color;
   schemaAccess: boolean;
   recentlyResolved: number;
+  autoStopMinutes?: number;
 };
 
 // Each save rotates the edit id, so every view keeps the saved copy in the shared profile.
@@ -36,6 +37,7 @@ export function settingsHtml(profile: Profile) {
  <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${identity(profile)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
  <section class="set-group">${section(`${keyIcon}Permissions`)}
  ${row("Execution mode", modeDescription, '<span class="quick inline"></span>', "execution")}
+ ${row("Auto-stop long queries", "Ask the database to cancel an approved query once it has run this long on this connection.", `<select class="set-select" data-setting="autoStopMinutes" aria-label="Auto-stop long queries after">${[0, 1, 5, 15, 30].map((n) => `<option value="${n}"${n === (s.autoStopMinutes ?? 0) ? " selected" : ""}>${n ? `${n} min` : "Never"}</option>`).join("")}</select>`)}
  <button type="button" class="set-row model-link" data-permissions><span class="set-name">Tables and columns</span><span class="set-control">Edit permissions${chevronRight}</span></button>
  <button type="button" class="set-row model-link" data-model><span class="set-name">Decision model</span><span class="model-name" data-recipient></span><span class="set-control">Configure${chevronRight}</span></button>
  ${row(`Auto mode${helpAuto}`, "Run eligible reads without your approval and return their results to your agents.", switchInput("automatic", "Auto mode", false))}
@@ -151,7 +153,7 @@ export function preferences(
       }
     };
   }
-  void getModels(bar)
+  void getModels()
     .then((value) => {
       catalog = value;
       if (state) update(state);

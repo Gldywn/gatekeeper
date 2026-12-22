@@ -475,6 +475,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const message = await answer;
       expect(message.isError).toBe(true);
       expect(JSON.stringify(message)).not.toContain("canary");
+      if (cause === "off")
+        expect(JSON.stringify(message)).toMatch(/Schema access is off.*Settings/);
+      else expect(JSON.stringify(message)).toContain("Database unavailable.");
     },
   );
 
@@ -633,6 +636,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(row.planned).toBeUndefined();
     expect(drop).toHaveBeenCalledWith(row.leaseId);
     expect(await app.send({ command: "heartbeat" })).not.toBeNull();
+  });
+
+  it("adds SQL hints only to declines with a Heavy warning", async () => {
+    const app = await labeled(root(), [billing]);
+    const sql = "DELETE FROM contacts";
+    for (const heavy of [false, true]) {
+      const { requestId } = await call(app.client, propose, {
+        ...proposal,
+        sql,
+        idempotency_key: randomUUID(),
+      });
+      if (!heavy) await app.answer("allow");
+      const { leaseId, generation, registrationId } = await app.claim(billing);
+      const action = {
+        kind: "reject",
+        source: "human",
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        profileId: billing.profileId,
+        destinationRevision: billing.destinationRevision,
+        sql,
+        heavy,
+        reason: "Narrow it",
+      };
+      expect(await app.send({ command: "review", action })).toEqual({});
+      expect((await call(app.client, read, { request_id: requestId })).terminal.reason).toBe(
+        heavy ? "Narrow it. The DELETE has no WHERE clause." : "Narrow it",
+      );
+    }
   });
 
   it("remembers distinct uncorrected rejections per destination and resets dismissed proposals", async () => {
@@ -1586,6 +1620,32 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
+  it("reports the last action of an agent Auto mode covers, never a heartbeat or a stranger", async () => {
+    const app = await labeled();
+    let now = Date.now();
+    app.ctx.now = () => now;
+    const target = { profileId: "a", destinationRevision: "1" };
+    const mode = { command: "autoMode", ...target, revision: randomUUID() };
+    const active = async () => (await app.send({ command: "attention" })).active;
+    await app.send({ ...mode, activation: randomUUID() });
+    await call(app.client, propose, proposal);
+    expect(await active()).toBeNull();
+    await app.answer("allow");
+    expect(await active()).toBe(now);
+    const acted = now;
+    now += 11_000;
+    app.ctx.db.prepare("UPDATE sessions SET last_seen=?").run(now);
+    expect(await active()).toBe(acted);
+    await app.client.callTool(label);
+    expect(await active()).toBe(now);
+    now += 1000;
+    const other = await connect(app, app.accesses.register("relay").secret);
+    await other.client.callTool(label);
+    expect(await active()).toBe(now - 1000);
+    await app.send({ ...mode, activation: null });
+    expect(await active()).toBeNull();
+  });
+
   it("counts a write immediately when an armed connection cannot claim proposals", async () => {
     const app = await labeled();
     const target = { profileId: "a", destinationRevision: "1" };
@@ -1593,7 +1653,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.send({ command: "autoMode", ...target, revision: randomUUID(), activation });
     await call(app.client, propose, { ...proposal, sql: "DELETE FROM lab.orders WHERE id=3" });
     await app.answer("allow");
-    expect(await app.send({ command: "attention", ready: [randomUUID()] })).toEqual({
+    expect(await app.send({ command: "attention", ready: [randomUUID()] })).toMatchObject({
       count: 1,
       alert: true,
     });
@@ -1617,13 +1677,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       await app.send(mode);
       await call(app.client, propose, proposal);
       await app.answer("allow");
-      expect(await app.send(status)).toEqual(silent);
+      expect(await app.send(status)).toMatchObject(silent);
       const { requestId, leaseId, generation, registrationId } = await app.send({
         command: "claim",
         ...target,
         model,
       });
-      expect(await app.send(status)).toEqual(silent);
+      expect(await app.send(status)).toMatchObject(silent);
       if (reason === "withdrawn") {
         expect(
           await app.send({ command: "model", input: { kind: "drop", leases: [leaseId] } }),
@@ -1644,14 +1704,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             },
           }),
         ).toEqual({ started: true, automatic: true });
-      expect(await app.send(status)).toEqual({ count: 1, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
-      expect(await app.send(status)).toEqual({ count: 1, alert: false });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: false });
       app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
       app.ctx.db
         .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
         .run(app.ctx.ttl + 1000);
-      expect(await app.send(status)).toEqual({ count: 2, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 2, alert: true });
       expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
     },
   );
@@ -1664,13 +1724,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const status = { command: "attention" };
     const silent = { count: 0, alert: false };
     await call(app.client, propose, proposal);
-    expect(await app.send(status)).toEqual(silent);
+    expect(await app.send(status)).toMatchObject(silent);
     await app.answer("allow");
     const first = await app.claim(billing);
-    expect(await app.send(status)).toEqual({ count: 1, alert: true });
+    expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
     for (let i = 0; i < 3; i++)
       await call(app.client, propose, { ...proposal, idempotency_key: `more${i}` });
-    expect(await app.send(status)).toEqual({ count: 4, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 4, alert: false });
     expect(
       await app.send({
         command: "review",
@@ -1687,7 +1747,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         },
       }),
     ).toHaveProperty("bound");
-    expect(await app.send(status)).toEqual({ count: 3, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 3, alert: false });
     const day = Math.floor(now / 86_400_000);
     expect(await app.send({ command: "usage", day })).toEqual({
       requests: 4,
@@ -1705,20 +1765,20 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     await app.close();
     const next = await start(dir, undefined, [billing]);
-    expect(await next.send(status)).toEqual({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
     const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
     next.ctx.db
       .prepare("UPDATE requests SET created_at=created_at-?,expires_at=expires_at-?")
       .run(pastHalf - now, pastHalf - now);
-    expect(await next.send(status)).toEqual({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
     next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
-    expect(await next.send(status)).toEqual({ count: 3, alert: true });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: true });
     await next.close();
     const relaunch = await start(dir, undefined, [billing]);
     relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
-    expect(await relaunch.send(status)).toEqual({ count: 3, alert: false });
+    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: false });
     await relaunch.answer("withdraw");
-    expect(await relaunch.send(status)).toEqual(silent);
+    expect(await relaunch.send(status)).toMatchObject(silent);
   });
 
   it("holds a drain while requests wait, until the person agrees to decline them", async () => {
@@ -1820,6 +1880,46 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await call(client, read, { request_id: requestId })).state).toBe("rejected");
   });
 
+  it("renews running work beyond the proposal expiry and returns it after repeated waits", async () => {
+    const app = await labeled();
+    const { ctx, client, send } = app;
+    const { requestId } = await call(client, propose, proposal);
+    await app.answer("allow");
+    const { leaseId, generation, registrationId, sql } = await app.claim(billing);
+    const act = (action: object) => send({ command: "review", action });
+    const { bound } = await act({
+      ...scopeOf(billing),
+      kind: "approve",
+      source: "human",
+      requestId,
+      leaseId,
+      generation,
+      registrationId,
+      sql,
+    });
+    expect(await act({ ...bound, kind: "dispatch" })).toBeTruthy();
+    let now = ctx.now();
+    ctx.now = () => now;
+    const leases = [{ requestId, leaseId, attemptId: bound.attemptId }];
+    for (let i = 0; i < 50; i++) {
+      now += 20_000;
+      expect(await send({ command: "heartbeat" })).toBeTruthy();
+      expect((await send({ command: "maintain", leases }))[0]).toBeGreaterThan(now);
+    }
+    expect(await call(client, read, { request_id: requestId, wait_ms: 1 })).toMatchObject({
+      state: "executing",
+    });
+    const outcome = {
+      status: "approved",
+      fields: [{ name: "n", typeOid: 23 }],
+      rows: [["42"]],
+      rowCount: 1,
+      truncated: false,
+    };
+    expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+    expect((await call(client, read, { request_id: requestId })).terminal).toMatchObject(outcome);
+  });
+
   it.each(["expiry", "withdrawal", "database"])(
     "settles a known failure after %s",
     async (cause) => {
@@ -1854,7 +1954,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         error: "The query failed at execution.",
         sqlstate: "42703",
       };
-      expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+      const archive = cause === "database" ? randomBytes(96).toString("base64") : undefined;
+      expect(await act({ ...bound, kind: "resolve", outcome, archive })).toEqual({});
+      if (archive) {
+        const scope = { profileId, destinationRevision };
+        expect(await send({ command: "archive", ...scope, requestId })).toBe(archive);
+        expect((await send({ command: "history", ...scope })).page[0].kept).toBe(true);
+        expect(JSON.stringify(await call(client, read, { request_id: requestId }))).not.toContain(
+          archive,
+        );
+        expect(JSON.stringify(await call(client, poll))).not.toContain(archive);
+        expect(JSON.stringify(get(ctx, requestId))).not.toContain(archive);
+      }
       expect(get(ctx, requestId)?.state).toBe("failed");
       expect(await app.claim(billing)).toBeNull();
       const ticket = await call(client, read, { request_id: requestId });
@@ -2389,7 +2500,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await ask()).toMatchObject({ readOnly: true, mode: "read" });
   });
 
-  it.each(["sleep", "disconnect"])("fences each review stage across %s", async (event) => {
+  const interruptions = ["sleep", "swept", "abandoned", "withdrawn", "disconnect"];
+  it.each(interruptions)("fences each review stage across %s", async (event) => {
     const dir = root();
     const app = await labeled(dir);
     async function reserve(stage: string) {
@@ -2428,7 +2540,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             action: {
               ...bound,
               kind: "resolve",
-              outcome: { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false },
+              outcome: {
+                status: "approved",
+                rows: [],
+                fields: [],
+                rowCount: 0,
+                truncated: false,
+              },
             },
           }),
         ).toEqual({});
@@ -2439,12 +2557,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const setup = await reserve("setup");
     const sent = await reserve("sent");
     const recorded = await reserve("recorded");
-    app.ctx.db.exec(
-      "UPDATE requests SET lease_expires_at = lease_expires_at + 60000 WHERE state = 'executing'",
-    );
     let active: App = app;
-    if (event === "sleep") {
-      vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
+    if (event !== "disconnect") {
+      if (event === "withdrawn") await app.answer("withdraw");
+      const clock = vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 1_000_000);
+      if (event === "swept" || event === "abandoned") requests.sweep(app.ctx);
+      if (event === "abandoned") clock.mockReturnValue(app.ctx.now() + 31_000);
       expect(
         await app.send({ command: "attach", profiles: [billing], operations: supported() }),
       ).not.toBeNull();
@@ -2456,13 +2574,26 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const act = (action: object) => active.send({ command: "review", action });
     expect(await act(waiting)).toBeNull();
     expect(await act({ ...setup, kind: "dispatch" })).toBeNull();
-    expect(
-      await act({ ...sent, kind: "resolve", outcome: { status: "failed", error: "stale" } }),
-    ).toBeNull();
-    expect((await active.claim(billing)).requestId).toBe(waiting.requestId);
+    const outcome = { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false };
+    const receipt = { ...sent, kind: "resolve", outcome };
+    expect(await act({ ...receipt, sql: "SELECT 2" })).toBeNull();
+    expect(await act({ ...receipt, attemptId: randomUUID() })).toBeNull();
+    expect(await act({ ...receipt, leaseId: randomUUID() })).toBeNull();
+    expect(await act({ ...receipt, requestId: recorded.requestId })).toBeNull();
+    expect(await act({ ...sent, kind: "dispatch" })).toBeNull();
+    const resumed = event === "sleep" || event === "swept";
+    const { requestId, leaseId, attemptId } = sent;
+    const renew = () =>
+      active.send({ command: "maintain", leases: [{ requestId, leaseId, attemptId }] });
+    expect(await renew()).toEqual([resumed ? expect.any(Number) : null]);
+    expect(await act(receipt)).toEqual(resumed ? {} : null);
+    expect(await act(receipt)).toBeNull();
+    expect(await renew()).toEqual([null]);
+    if (event === "disconnect")
+      expect((await active.claim(billing)).requestId).toBe(waiting.requestId);
     active.ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'executing'");
     expect(await active.claim(billing)).toBeNull();
-    for (const row of [setup, sent])
+    for (const row of resumed ? [setup] : [setup, sent])
       expect(get(active.ctx, row.requestId)?.result).toEqual({ error: "execution_unknown" });
     expect(get(active.ctx, recorded.requestId)?.state).toBe("approved");
   });
@@ -2544,6 +2675,204 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       });
     }
   });
+
+  it("keeps a failed receipt across edits for its profile alone and out of every export", async () => {
+    const { ctx, send, client, answer } = await labeled(root(), [billing, warehouse]);
+    const { requestId } = await call(client, propose, proposal);
+    await answer("allow");
+    const lease = claimNext(ctx, "native", 30_000, billing)!.leaseId!;
+    const payload = Buffer.from("Key (email)=(private@example.test) already exists.");
+    const at = resolve(ctx, requestId, lease, {
+      status: "failed",
+      error: "The query failed at execution.",
+      archive: payload,
+    }).decidedAt!;
+    const edited = { ...billing, destinationRevision: "2" };
+    expect(await send({ command: "setProfiles", profiles: [edited, warehouse] })).toEqual({});
+    const archive = (profile: Profile) =>
+      send({ command: "archive", ...scopeOf(profile), requestId });
+    expect(await archive(edited)).toBe(payload.toString("base64"));
+    expect(await archive(warehouse)).toBeNull();
+    expect(await archive(billing)).toBeNull();
+    const scope = scopeOf(edited);
+    expect((await send({ command: "history", ...scope })).page[0]).toMatchObject({
+      id: requestId,
+      state: "failed",
+      previousDestination: true,
+      kept: true,
+    });
+    const audit = (input: object) => send({ command: "audit", ...scope, input });
+    for (const format of ["md", "csv", "json"]) {
+      const token = randomUUID();
+      let part = await audit({
+        kind: "file",
+        format,
+        token,
+        ranges: [[at, at + 1]],
+        queries: 1,
+        locale: "en-US",
+        timeZone: "UTC",
+      });
+      let data = "";
+      while (!part.done) {
+        data += part.data;
+        part = await audit({ kind: "next", token });
+      }
+      expect(data).toContain(proposal.sql);
+      expect(data).not.toContain("private");
+      expect(data).not.toContain(payload.toString("base64"));
+    }
+  });
+
+  it("exports the saved profile across revisions, only released decisions on selected days", async () => {
+    const app = await start(root(), undefined, [billing, warehouse]);
+    const audit = (input: object, profile = billing) =>
+      app.send({ command: "audit", ...scopeOf(profile), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,intent,state,decided_at,expires_at,profile_id,destination_revision,
+       released,policy_json,result_json)
+      VALUES (?,1,?,?,'=A2','approved',?,3,?,?,?,?,
+        '{"rows":[["private row"]],"fields":["private field"],"rowCount":1}')`);
+    const at = (day: number) => new Date(2026, 9, day).getTime();
+    const sql = "SELECT email FROM customers -- note\r WHERE active\u200b";
+    const policy = JSON.stringify({
+      approval: { source: "automatic", decision: { key: "private key" } },
+    });
+    insert.run("old", "one", sql, at(24), "a", "old", 1, policy);
+    insert.run("gap", "two", sql, at(25), "a", "1", 1, policy);
+    insert.run(
+      "new",
+      "one",
+      sql,
+      at(26),
+      "a",
+      "1",
+      1,
+      JSON.stringify({ sensitivity: { pii: false, value: true, client: false } }),
+    );
+    insert.run("tie", "three", sql, at(26), "a", "1", 1, policy);
+    insert.run("other", "four", sql, at(26), "b", "1", 1, policy);
+    insert.run("waiting", "five", sql, at(26), "a", "1", 0, policy);
+    insert.run("pending", "six", sql, null, "a", "1", 1, policy);
+    expect(await audit({ kind: "days" })).toEqual([
+      { ts: at(26), queries: 2, sessions: 2 },
+      { ts: at(25), queries: 1, sessions: 1 },
+      { ts: at(24), queries: 1, sessions: 1 },
+    ]);
+    const ranges = [
+      [at(24), at(25)],
+      [at(26), at(27)],
+    ];
+    expect(await audit({ kind: "count", ranges })).toEqual({ queries: 3, sessions: 2 });
+    expect(await audit({ kind: "count", ranges: [[at(25), at(24)]] })).toBeNull();
+    const token = randomUUID();
+    const file = { kind: "file", ranges, token, queries: 3, locale: "en-US", timeZone: "UTC" };
+    expect(await audit({ ...file, format: "md", queries: 4 })).toBeNull();
+    for (const format of ["md", "csv", "json"]) {
+      let part = await audit({ ...file, format });
+      expect(await audit({ kind: "next", token }, warehouse)).toBeNull();
+      let data = "";
+      while (!part.done) {
+        data += part.data;
+        part = await audit({ kind: "next", token });
+      }
+      expect(data).not.toMatch(/private|pending|waiting|other/);
+      if (format === "json") {
+        const rows = JSON.parse(data);
+        expect(rows.map((row: { request_id: string }) => row.request_id)).toEqual([
+          "old",
+          "new",
+          "tie",
+        ]);
+        expect(rows[0]).toMatchObject({ sql, approval: { source: "automatic" }, rows_returned: 1 });
+        expect(rows[0].flags).toEqual(["PII"]);
+        expect(rows[1].flags).toEqual(["sensitive value"]);
+      } else {
+        expect(data).toContain("-- note\r\n WHERE active[U+200B]");
+        expect(data).toContain("sensitive value");
+        if (format === "csv") expect(data).toContain(",'=A2,");
+        else {
+          expect(data).toContain("- Sessions: 2");
+          expect(data).not.toContain("Evaluation: null");
+        }
+      }
+    }
+    await audit({ ...file, format: "json" });
+    expect(await audit({ kind: "stop", token })).toEqual({});
+    expect(await audit({ kind: "next", token })).toBeNull();
+    await audit({ ...file, format: "json" });
+    await app.send({ command: "setProfiles", profiles: [warehouse] });
+    expect(await audit({ kind: "next", token })).toBeNull();
+    expect(await audit({ kind: "days" })).toBeNull();
+    expect(await audit({ ...file, format: "csv" })).toBeNull();
+  });
+
+  it("separates failed and unconfirmed changes and uses the window's local midnight", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,destination_revision,
+       released,result_json)
+      VALUES (?,1,'s','UPDATE t SET x = 1','failed',?,3,'a','1',1,?)`);
+    const midnight = Date.UTC(2026, 9, 25, 4);
+    insert.run("lost", midnight - 1, JSON.stringify({ error: "execution_unknown" }));
+    insert.run("failed", midnight, JSON.stringify({ error: "statement timeout" }));
+    const file = {
+      kind: "file",
+      format: "md",
+      ranges: [[midnight - 1, midnight + 1]],
+      queries: 2,
+      token: randomUUID(),
+      timeZone: "America/New_York",
+      locale: "fr-FR",
+    };
+    let data = "";
+    for (
+      let part = await audit(file);
+      !part.done;
+      part = await audit({ kind: "next", token: file.token })
+    )
+      data += part.data;
+    expect(data).toContain("2 (1 Failed · 1 Unconfirmed)");
+    expect(data).toContain("## 24 oct. 2026");
+    expect(data).toContain("#### 23:59:59 · Unconfirmed");
+    expect(data).toContain("## 25 oct. 2026");
+    expect(data).toContain("#### 00:00:00 · Failed");
+  });
+
+  it("streams a file beyond the result export limit and keeps each control reply bounded", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const queries = 1200;
+    app.ctx.db
+      .prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+      INSERT INTO requests (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,
+        destination_revision,released,policy_json)
+      SELECT 'q'||i,1,'session',?,'approved',2,3,'a','1',1,
+        '{"sensitivity":{"pii":false,"value":false,"client":false}}' FROM seq`)
+      .run(queries, `SELECT '${"𐐀".repeat(14500)}'`);
+    const token = randomUUID();
+    let part = await audit({
+      kind: "file",
+      format: "csv",
+      queries,
+      token,
+      ranges: [[2, 3]],
+      locale: "en-US",
+      timeZone: "UTC",
+    });
+    let bytes = 0,
+      lines = 0;
+    while (!part.done) {
+      expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThan(1024 * 1024);
+      expect(part.data.isWellFormed()).toBe(true);
+      bytes += Buffer.byteLength(part.data);
+      lines += part.data.split("\n").length - 1;
+      part = await audit({ kind: "next", token });
+    }
+    expect(bytes).toBeGreaterThan(64 * 1024 * 1024);
+    expect(lines).toBe(queries + 1);
+  }, 30000);
 
   it("pages a grant inventory larger than the native line limit", async () => {
     const profiles = Array.from({ length: 225 }, (_, i) => ({
@@ -2815,6 +3144,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await replace([billing])).toEqual({});
     expect(get(ctx, second.requestId)?.state).toBe("rejected");
     expect(await grants()).toEqual([]);
+    // Only the second request had a grant. Its decision survives the edit for the person.
+    const history = { command: "history", ...scopeOf(billing) };
+    expect((await send(history)).page).toMatchObject([
+      { id: second.requestId, previousDestination: true },
+    ]);
+    expect(await send({ ...history, ...scopeOf(revision) })).toBeNull();
+    expect(await replace([])).toEqual({});
+    expect(await send(history)).toBeNull();
   });
 
   it("remembers closing or enabling Schema access per profile across restart", async () => {
@@ -2871,7 +3208,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(4);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(5);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,

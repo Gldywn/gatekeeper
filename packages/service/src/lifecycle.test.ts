@@ -439,7 +439,18 @@ class Run {
       operations: operations(),
     });
     if (!reply?.ownerLease) broken(this.phase, "attach refused", reply);
-    for (const q of this.reqs) if (q.state === "leased") q.lease!.until = 0;
+    for (const q of this.reqs) {
+      if (q.state === "leased") q.lease!.until = 0;
+      if (
+        !fresh &&
+        q.lease?.reviewer === this.reviewer &&
+        q.attempt?.dispatched &&
+        this.liveAllowed(q)
+      ) {
+        q.lease.reviewer++;
+        q.lease.until = Math.max(q.lease.until, this.now + LEASE_MS);
+      }
+    }
     this.settle();
     for (const d of Object.values(this.dests)) {
       if (d.present) {
@@ -1365,10 +1376,7 @@ class Run {
     });
     if (!dest.present) return this.refuse(reply, () => {}, "history of a removed profile");
     const entries = this.reqs
-      .filter(
-        (q) =>
-          q.released && q.decidedAt !== undefined && q.dest === d && q.revision === dest.revision,
-      )
+      .filter((q) => q.released && q.decidedAt !== undefined && q.dest === d)
       .sort((x, y) => y.decidedAt! - x.decidedAt! || (x.id < y.id ? 1 : -1))
       .slice(0, 20);
     const counts = (q: Request) => {
@@ -1446,6 +1454,11 @@ class Run {
       const until = Math.max(...open.map((q) => Math.max(q.expiresAt, q.lease?.until ?? 0))) + 1;
       vi.setSystemTime(Math.max(until, this.now));
       await this.wake();
+      // Keep the host awake but withhold renewals until all resumed attempts expire.
+      if (open.some((q) => q.state === "executing")) {
+        await this.time({ op: "tick", ms: LEASE_MS - 1 });
+        await this.time({ op: "tick", ms: 2 });
+      }
       await this.time({ op: "sweep" });
     }
     await this.check();

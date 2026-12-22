@@ -652,7 +652,7 @@ describe("migration", () => {
       const created = objects(ctx);
       migrate(ctx.db);
       expect(objects(ctx)).toEqual(created);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(4);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(5);
       expect(created.filter((o) => o.type === "table").map((o) => o.name)).toEqual([
         "alerts",
         "audit",
@@ -691,7 +691,7 @@ describe("migration", () => {
       older(ctx, 1);
       const { request } = submit(ctx, { sessionId: "s", sql: "DELETE FROM t" });
       migrate(ctx.db);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(4);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(5);
       expect(ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get()).toBe(0);
       expect(ctx.db.prepare("SELECT sql, verdict, access, armed_mode FROM requests").get()).toEqual(
         { sql: "DELETE FROM t", verdict: null, access: null, armed_mode: null },
@@ -710,7 +710,7 @@ describe("migration", () => {
         VALUES ('agent', 'bug', 'Title', 'Description')`);
       const { request } = submit(ctx, { sessionId: "s", sql: "UPDATE t SET v = 1" });
       migrate(ctx.db);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(4);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(5);
       expect(ctx.db.prepare("SELECT title FROM feedback_drafts").pluck().all()).toEqual(["Title"]);
       expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").get()).toEqual({
         verdict: null,
@@ -726,7 +726,7 @@ describe("migration", () => {
   it("refuses a store from before schema versions or from a newer version, unchanged", () => {
     for (const [setup, version] of [
       ["CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)", 0],
-      ["PRAGMA user_version = 5", 5],
+      ["PRAGMA user_version = 6", 6],
       ["PRAGMA user_version = 99", 99],
     ] as const) {
       const ctx = createContext();

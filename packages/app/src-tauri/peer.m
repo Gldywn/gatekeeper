@@ -28,19 +28,47 @@ static NSDictionary *own_signature(void) {
 }
 
 // Without a team, as in an ad hoc build, only the identifier is required.
-static SecRequirementRef identity_requirement(NSString *identity, NSString *team) {
+static NSString *identity_rule(NSString *identity, NSString *team) {
     NSString *rule = [NSString stringWithFormat:@"identifier \"%@\"", identity];
-    if (team) {
-        if (!team.length ||
-            [team rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
-            return NULL;
-        rule = [rule stringByAppendingFormat:@" and anchor apple generic and "
-            @"certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
-            @"certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%@\"", team];
-    }
+    if (!team) return rule;
+    if (!team.length ||
+        [team rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound)
+        return nil;
+    return [rule stringByAppendingFormat:@" and anchor apple generic and "
+        @"certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+        @"certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%@\"", team];
+}
+
+static SecRequirementRef requirement_from(NSString *rule) {
     SecRequirementRef requirement = NULL;
-    SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &requirement);
+    if (rule) SecRequirementCreateWithString((__bridge CFStringRef)rule, 0, &requirement);
     return requirement;
+}
+
+static SecRequirementRef identity_requirement(NSString *identity, NSString *team) {
+    return requirement_from(identity_rule(identity, team));
+}
+
+// The pinned code hash alone fixes every sealed file. The team rule also refuses a pin
+// that names code this app's owner did not sign.
+static SecRequirementRef helper_requirement(const char *cdhash) {
+    NSDictionary *own = own_signature();
+    NSString *team = own[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
+    NSString *identifier = own[(__bridge NSString *)kSecCodeInfoIdentifier];
+    NSString *hash = [NSString stringWithUTF8String:cdhash];
+    NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+    if (hash.length != 40 || [hash rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound) return NULL;
+    NSString *rule = [NSString stringWithFormat:@"cdhash H\"%@\"", hash];
+#ifdef ADHOC_HELPER
+    // Only debug builds contain this. check-bundle.mjs looks for the text in a release.
+    if (own && !team) {
+        static const char mark[] __attribute__((used)) = "ad hoc helper accepted";
+        return requirement_from(rule);
+    }
+#endif
+    NSString *signer = team && identifier ?
+        identity_rule([identifier stringByAppendingString:@".kev"], team) : nil;
+    return signer ? requirement_from([rule stringByAppendingFormat:@" and %@", signer]) : NULL;
 }
 
 // In a Developer ID build, require the app's team and its own identifier plus suffix.
@@ -54,27 +82,61 @@ static bool team_requirement(NSString *suffix, SecRequirementRef *requirement) {
     return own && (!team || *requirement);
 }
 
+static OSStatus check_bundle(const char *path, SecRequirementRef requirement) {
+    SecStaticCodeRef bundle = NULL;
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &bundle);
+    if (!status) status = SecStaticCodeCheckValidity(bundle, kSecCSCheckAllArchitectures |
+        kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSNoNetworkAccess, requirement);
+    if (bundle) CFRelease(bundle);
+    return status;
+}
+
 OSStatus check_helper(const char *path, const char *identity, const char *teamID) {
     @autoreleasepool {
-        SecStaticCodeRef helper = NULL;
         SecRequirementRef requirement = identity_requirement([NSString stringWithUTF8String:identity],
             teamID ? [NSString stringWithUTF8String:teamID] : nil);
         if (!requirement) return errSecParam;
-        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
-        OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &helper);
-        if (!status) status = SecStaticCodeCheckValidity(helper, kSecCSCheckAllArchitectures |
-            kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSNoNetworkAccess, requirement);
+        OSStatus status = check_bundle(path, requirement);
         CFRelease(requirement);
-        if (helper) CFRelease(helper);
         return status;
     }
 }
 
-bool helper_signature(const char *path, const char *identity, bool fixture) {
-    if (fixture) return check_helper(path, identity, NULL) == errSecSuccess;
+bool helper_valid(const char *path, const char *cdhash) {
     @autoreleasepool {
-        const char *teamID = [own_signature()[(__bridge NSString *)kSecCodeInfoTeamIdentifier] UTF8String];
-        return teamID && check_helper(path, identity, teamID) == errSecSuccess;
+        SecRequirementRef requirement = helper_requirement(cdhash);
+        bool valid = requirement && check_bundle(path, requirement) == errSecSuccess;
+        if (requirement) CFRelease(requirement);
+        return valid;
+    }
+}
+
+// The caller owns this child and has not reaped it, so its PID cannot name another process.
+bool helper_running(pid_t pid, const char *cdhash) {
+    @autoreleasepool {
+        NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(pid)};
+        SecRequirementRef requirement = helper_requirement(cdhash);
+        SecCodeRef code = NULL;
+        bool valid = requirement &&
+            SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, 0, &code) == errSecSuccess &&
+            SecCodeCheckValidity(code, 0, requirement) == errSecSuccess;
+        if (code) CFRelease(code);
+        if (requirement) CFRelease(requirement);
+        return valid;
+    }
+}
+
+// The folder shared with the sandboxed helper, named like the group sign.sh gives both.
+bool model_container(char *path, size_t size) {
+    @autoreleasepool {
+        NSDictionary *own = own_signature();
+        NSString *team = own[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
+        NSString *identifier = own[(__bridge NSString *)kSecCodeInfoIdentifier];
+        if (!team || !identifier) return false;
+        NSURL *url = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:
+            [NSString stringWithFormat:@"%@.%@.models", team, identifier]];
+        return [url getFileSystemRepresentation:path maxLength:size];
     }
 }
 
@@ -124,6 +186,19 @@ bool update_signature(const char *path) {
 
 bool should_notify(uint64_t count, bool granted, bool focused) {
     return count && granted && !focused;
+}
+
+void *begin_query_activity(void) {
+    @autoreleasepool {
+        return (__bridge_retained void *)[NSProcessInfo.processInfo
+            beginActivityWithOptions:NSActivityUserInitiated reason:@"Running"];
+    }
+}
+
+void end_query_activity(void *token) {
+    @autoreleasepool {
+        [NSProcessInfo.processInfo endActivity:(__bridge_transfer id)token];
+    }
 }
 #ifndef PROOF
 #import "desktop.h"
@@ -305,21 +380,39 @@ void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof) {
     [web evaluateJavaScript:source inFrame:nil inContentWorld:world completionHandler:nil];
 }
 
-int save_result(const char *format, const void *bytes, size_t count) {
-    __block int result = -1;
+static NSURL *save_url(NSString *name, int *result) {
+    __block NSURL *url = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSSavePanel *panel = [NSSavePanel savePanel];
-        NSString *extension = [NSString stringWithUTF8String:format];
-        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:extension]];
-        panel.nameFieldStringValue = [@"gatekeeper-result" stringByAppendingPathExtension:extension];
+        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:name.pathExtension]];
+        panel.nameFieldStringValue = name;
         if ([panel runModal] == NSModalResponseCancel) {
-            result = 0;
-        } else if (panel.URL.isFileURL &&
-                   [[NSData dataWithBytes:bytes length:count] writeToURL:panel.URL options:NSDataWritingAtomic error:nil]) {
-            result = 1;
+            *result = 0;
+        } else if (panel.URL.isFileURL) {
+            url = panel.URL;
         }
     });
-    return result;
+    return url;
+}
+
+int save_result(const char *format, const void *bytes, size_t count) {
+    @autoreleasepool {
+        int result = -1;
+        NSString *extension = [NSString stringWithUTF8String:format];
+        NSURL *url = save_url([@"gatekeeper-result" stringByAppendingPathExtension:extension], &result);
+        if (url && [[NSData dataWithBytes:bytes length:count] writeToURL:url options:NSDataWritingAtomic error:nil])
+            return 1;
+        return result;
+    }
+}
+
+int audit_path(const char *name, char **path) {
+    @autoreleasepool {
+        int result = -1;
+        NSURL *url = save_url([NSString stringWithUTF8String:name], &result);
+        if (url.fileSystemRepresentation && (*path = strdup(url.fileSystemRepresentation))) return 1;
+        return result;
+    }
 }
 
 void system_version(size_t *major, size_t *minor, size_t *patch) {

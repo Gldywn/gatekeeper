@@ -48,7 +48,7 @@ without blocking updates or database connections.
 
 After you close a successful result you approved, Gatekeeper asks once when
 the queue is empty. Choose **Turn on** to share statistics. You can change
-your choice in **Settings > Service > Usage statistics** at any time.
+your choice in **Settings > General > Usage statistics** at any time.
 **What we send** describes both kinds of requests.
 
 Each event is a separate HTTPS POST to `https://usage.trygatekeeper.dev/v1/events`.

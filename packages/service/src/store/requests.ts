@@ -326,7 +326,7 @@ export function resolve(
       throw new StoreError("LEASE_CONFLICT", `Request ${id} changed concurrently`);
     }
     // In the decision's own transaction, so a decided request never loses rows it was sent with.
-    if (outcome.status === "approved" && outcome.archive) {
+    if (outcome.status !== "rejected" && outcome.archive) {
       ctx.db
         .prepare("INSERT INTO results (request_id, payload, created_at) VALUES (?, ?, ?)")
         .run(id, outcome.archive, now);
@@ -414,6 +414,7 @@ export function listSessionRequests(
 // Expired leases return to pending; a lease that expired mid-execution fails
 // as execution_unknown, because the query may already have run.
 export function sweepLeases(ctx: StoreContext, now = ctx.now()): void {
+  ctx.beforeLeaseSweep?.(now);
   const reoffered = ctx.db
     .prepare(
       "UPDATE requests SET state = 'pending', lease_id = NULL, lease_expires_at = NULL, lease_holder = NULL WHERE state = 'leased' AND lease_expires_at < ? RETURNING id",

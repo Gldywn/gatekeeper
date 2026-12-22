@@ -65,9 +65,9 @@ async function proveRead(mode: unknown) {
   const resultCell = "[data-result-grid] .tabulator-cell:not(.tabulator-row-header)";
   let lastSelector = "";
   let clickedRow = "";
-  const wait = async (selector: string) => {
+  const wait = async (selector: string, limit = 12000) => {
     lastSelector = selector;
-    const deadline = Date.now() + 12000;
+    const deadline = Date.now() + limit;
     while (Date.now() < deadline) {
       const node = document.querySelector<HTMLElement>(selector);
       if (node) return node;
@@ -211,15 +211,9 @@ async function proveRead(mode: unknown) {
       if ((await press("launches")) !== "6") throw Error();
       return await invoke("captureSample", "finish");
     }
-    const local = mode === "laya";
-    const model = local || mode === "model";
-    if (
-      mode === "installer" ||
-      mode === "life" ||
-      mode === "desktop" ||
-      mode === "accept" ||
-      model
-    ) {
+    const model = mode === "model";
+    const kev = mode === "kev" || mode === "kev-offline";
+    if (kev || mode === "life" || mode === "desktop" || mode === "accept" || model) {
       check = "lifecycle";
       const click = async (selector: string) => {
         await focus();
@@ -235,19 +229,43 @@ async function proveRead(mode: unknown) {
         await invoke(`capture${name}`);
       };
       const agree = 'dialog[open] [value="yes"]';
-      if (mode === "installer") {
+      if (kev) {
         check = "settings";
+        const entry = '[data-open="kev-4b-139fdd94-1001bb4d-mlx-bf16-r1"]';
+        const step = (step: string) =>
+          window.__TAURI__.core.invoke("shell", { action: "captureKev", step });
+        // A digest of 9 GB and the first load take a while. The page shows each state itself.
+        const load = 10 * 60_000;
+        const select = async () => {
+          await click(".model .use:enabled");
+          await wait(".model .using");
+        };
         settings();
         await click(".tabs .models:enabled");
-        await click('[data-open="kev-4b-fixture-r1"]');
+        await click(entry);
+        if (mode === "kev-offline") {
+          await wait(".model .using", load);
+          await snap("Restored", ".model .using");
+          await step("scored");
+          await step("restored");
+          return await invoke("captureSample", "finish");
+        }
         await snap("02", ".model .download");
+        await step("untouched");
         await click(".model .download");
-        await snap("03", ".model .file-weight");
-        await wait(".model .use:disabled");
-        if (document.querySelector(".model .cutoffs, .model .using")) throw Error();
-        await click(".model .remove");
+        await snap("03", ".model .track, .model .remove");
+        await wait(".model .use:enabled", load);
+        await snap("04", ".model .file-weight");
+        await select();
+        await snap("Model", ".model .using");
+        await step("scored");
+        await click(".model .remove:enabled");
         await click(agree);
-        await snap("04", ".model .download");
+        await snap("Removed", ".model .download");
+        await step("removed");
+        await click(".model .download");
+        await wait(".model .use:enabled", load);
+        await select();
         return await invoke("captureSample", "finish");
       }
       if (mode === "accept" || model) {
@@ -272,39 +290,29 @@ async function proveRead(mode: unknown) {
         };
         if (model) {
           check = "settings";
-          if (local) await snap("02", ".cell");
           await click(".gear:not([data-control])");
           await click("[data-model]");
-          const entry = local
-            ? '[data-open="laya-multilingual-573da8e67f7c"]'
-            : ".library [data-open]";
+          const entry = ".library [data-open]";
           await click(entry);
-          if (local) {
-            await wait(".model .use:enabled");
-            if (document.querySelector('.model input[type="password"]')) throw Error();
-          } else {
-            const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
-            secret.value = crypto.randomUUID();
-            secret.dispatchEvent(new Event("input"));
-            await click(".flow .test:enabled");
-            await wait('.model [role="status"]:not(:empty)');
-            await checkAgent('.model [role="status"]', "Connected");
-            await click(".model .test:enabled");
-          }
+          const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
+          secret.value = crypto.randomUUID();
+          secret.dispatchEvent(new Event("input"));
+          await click(".flow .test:enabled");
+          await wait('.model [role="status"]:not(:empty)');
+          await checkAgent('.model [role="status"]', "Connected");
+          await click(".model .test:enabled");
           await click(".model .use:enabled");
           await wait(".model .using");
           const disclosure = (await wait(".model .privacy")).textContent;
-          if (!local) {
-            await click(".model .edit");
-            const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
-            for (const input of inputs) {
-              input.value = "50";
-              input.dispatchEvent(new Event("input"));
-            }
-            await click(".cutoffs .save:enabled");
-            await click(agree);
-            await wait(".model .edit");
+          await click(".model .edit");
+          const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
+          for (const input of inputs) {
+            input.value = "50";
+            input.dispatchEvent(new Event("input"));
           }
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
           await click(".model .close");
           await click(".gear:not([data-control])");
           await snap("25", '[data-setting="automatic"]:enabled');
@@ -331,35 +339,22 @@ async function proveRead(mode: unknown) {
           check = "acceptance";
           const reads = await run("auto");
           const read = reads[0];
-          if (local) {
-            await click(`#listQueue .pend${row(read)}`);
-            const card = `[data-card="${CSS.escape(read)}"]`;
-            await snap("Check", `${card} .cs-auto:not(.fn) .finding`);
-            await checkAgent(`${card} .cs-auto:not(.fn) .source`, "Laya");
-            await click(`${card} [data-approve]:enabled`);
-          }
           await wait(`#listQueue .done${row(read)}`);
-          const held = (local ? await run("second") : reads)[1];
+          const held = reads[1];
           await click(`#listQueue .pend${row(held)}`);
           await snap("24", ".cs-auto:not(.fn) .finding");
           await run("delivered");
           await click(".gear:not([data-control])");
           await click("[data-model]");
           await click(entry);
-          await snap("Model", local ? ".model .remove" : ".model .replace");
+          await snap("Model", ".model .replace");
           if (document.querySelector<HTMLElement>('.flow [role="alert"]')?.offsetHeight)
             throw Error();
-          if (local) {
-            await click(".model .remove");
-            await click(agree);
-            await wait(".model .download");
-          } else {
-            await click(".model .edit");
-            await click(".model .reset");
-            await click(".cutoffs .save:enabled");
-            await click(agree);
-            await wait(".model .edit");
-          }
+          await click(".model .edit");
+          await click(".model .reset");
+          await click(".cutoffs .save:enabled");
+          await click(agree);
+          await wait(".model .edit");
           await click(".model .close");
           await wait(".cell");
           if (((await invoke("accesses")) as { automatic: string[] }).automatic.length)
@@ -564,12 +559,17 @@ async function proveRead(mode: unknown) {
     (await wait(".invitation .choices button")).click();
     await wait("#inbox:not(:has(.invitation))");
     (await wait('[aria-controls="listAudit"]')).click();
-    const entry = await wait("#listAudit [data-row]");
+    await wait("#listAudit [data-row]");
     await checkAgent("#listAudit .act-sess-name", "Codex CLI");
     await sleep(450);
     await focus();
     await invoke("captureHistory");
-    entry.click();
+    await click("[data-export-open]:not([hidden])");
+    await click('.audit-export [value="json"]');
+    await focus();
+    await click(".audit-export .btn:enabled");
+    await wait("body:not(:has(.audit-export[open]))");
+    (await wait("#listAudit [data-row]")).click();
     await wait(resultCell);
     check = "export";
     await focus();

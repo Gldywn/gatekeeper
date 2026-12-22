@@ -12,7 +12,13 @@ import { positional, type Result, rowFields, rowReader, rowTarget } from "./resu
 
 export function formatted(format: string, data: Result, table = positional(data)) {
   const labels = data.fields.map((f) => f.name);
-  if (format === "csv") return resultCsv(table, labels);
+  if (format === "csv") {
+    // PostgreSQL int2, int4, int8, numeric, float4 and float8 arrive as text.
+    const numeric = data.fields.map(({ typeOid }) =>
+      [21, 23, 20, 1700, 700, 701].includes(typeOid),
+    );
+    return resultCsv(table, labels, numeric);
+  }
   if (format === "md") return resultMarkdown(table, labels);
   const { fields, rows, truncated, rowCount, affectedRows } = data;
   return `${JSON.stringify({ fields, rows, truncated, rowCount, affectedRows })}\n`;

@@ -25,13 +25,14 @@ import {
   concernsFor,
   evaluate,
   type Input,
+  planInputs,
   policy,
   type Scores,
   selectModel,
 } from "./decision.js";
 import { gemini, geminiId } from "./gemini.js";
 import { jev, jevAdapter, jevId } from "./jev.js";
-import { layaId } from "./laya.js";
+import { kevId } from "./kev.js";
 import { ModelReviews } from "./models.js";
 import { postgresInput, postgresRoutines } from "./postgres-input.js";
 
@@ -124,12 +125,17 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
           insufficient_context: 0.327763,
         },
       }),
+      expect.objectContaining({
+        id: kevId,
+        location: "local",
+        credential: null,
+        disclosure: "none",
+        defaults: null,
+      }),
     ],
   });
   const settings = { kind: "test", model: jevId, key } as const;
   expect(checks.settings({ ...settings, model: "unknown" })).toBeNull();
-  expect(checks.settings({ ...settings, model: layaId })).toBeNull();
-  expect(checks.settings({ ...settings, model: layaId, key: "" })).toBeNull();
   expect(requests).toHaveLength(0);
   metadata = JSON.stringify({ models: [{ name: "other" }] });
   const first = checks.settings(settings) as { token: string };
@@ -562,6 +568,26 @@ it("checks the fresh holdout twice at fixed cutoffs and reports masked JSON sepa
   expect(requests).toHaveLength(201);
 }, 20_000);
 
+it("limits masked SQL before asking even a larger model to measure it", async () => {
+  const ids = Array.from({ length: 6634 }, (_, i) => i).join(",");
+  const query = (table: string) => postgresInput(`SELECT id FROM ${table} WHERE id IN (${ids})`)!;
+  const model = gemini(key, vi.fn());
+  const limit = query("orders");
+  expect(limit).toHaveLength(52_000);
+  expect(await planInputs(model, limit)).toHaveLength(1);
+
+  const over = query("parcels");
+  expect(over).toHaveLength(52_001);
+  const measure = vi.spyOn(model, "measure");
+  const predict = vi.spyOn(model, "predict");
+  expect(await evaluate(model, over, deadline(), signal())).toEqual({
+    status: "unavailable",
+    reason: "size",
+  });
+  expect(measure).not.toHaveBeenCalled();
+  expect(predict).not.toHaveBeenCalled();
+});
+
 it("checks each question plus state and the whole batch before the first call", async () => {
   const model = await local();
   const sql = sample()!;
@@ -754,7 +780,8 @@ it("fails closed on oversized, stale, filtered, partial or late Gemini responses
   expect(requests.some((r) => r.url === "/redirect")).toBe(false);
   status = 200;
   const count = requests.length;
-  const wide = postgresInput(`SELECT "${"a".repeat(model.maxInput)}"`)!;
+  const columns = Array(Math.ceil(model.maxInput / 63)).fill("a".repeat(63));
+  const wide = postgresInput(`SELECT ${columns.join(",")}`)!;
   expect(wide).toBeTruthy();
   expect(await evaluate(model, wide, deadline(), signal())).toEqual({
     status: "unavailable",

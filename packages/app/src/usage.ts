@@ -145,7 +145,7 @@ export function usageCard(enabled: boolean, failed: boolean) {
       <div class="lined"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="${events[0][4]}"/></svg>
         <div><div class="usage-label"><b id="usage-title">${title}</b>${link}</div>
         <small id="usage-summary">Share anonymous app statistics without sending anything about your databases.</small>${failed ? failure.replace(" hidden", "") : ""}</div>
-        ${switchInput("statistics", title, enabled)}
+        ${switchInput("statistics", title, enabled, { describedBy: "usage-summary" })}
       </div>
     </section>`;
 }
@@ -153,10 +153,12 @@ export function usageCard(enabled: boolean, failed: boolean) {
 const setUsage = (enabled: boolean) =>
   window.__TAURI__.core.invoke("shell", { action: "setUsage", enabled });
 
-export function usageSettings(main: HTMLElement, change: (op: Promise<unknown>) => void) {
+export function usageSettings(
+  main: HTMLElement,
+  change: (toggle: HTMLInputElement, op: Promise<unknown>) => void,
+) {
   const toggle = main.querySelector<HTMLInputElement>(".usage .switch")!;
-  toggle.setAttribute("aria-describedby", "usage-summary");
-  toggle.onchange = () => change(setUsage(toggle.checked));
+  toggle.onchange = () => change(toggle, setUsage(toggle.checked));
   main.querySelector<HTMLButtonElement>(".more-data")!.onclick = details;
 }
 

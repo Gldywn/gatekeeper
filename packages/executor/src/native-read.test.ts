@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
-import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
+import { backend, type FakeOptions, rowsReply, startFake, statementLimit } from "./fake-peer.ts";
 import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
+import { createPgExecutor } from "./pg.ts";
 
 const target = (port: number) => ({
   host: "127.0.0.1",
@@ -124,6 +125,16 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     expect(await state()).toEqual(before);
     expect(result).toMatchObject({ ok: false, kind: "database", dispatched: true, code });
   });
+  it("returns a long read with Never after the dispatch deadline", async () => {
+    const outcome = await executor.run(
+      request({
+        sql: "SELECT current_setting('statement_timeout'), pg_sleep(125), 42",
+        timeoutMs: 0,
+      }),
+    );
+    expect(outcome).toMatchObject({ ok: true, rows: [["0", "", "42"]] });
+  }, 145_000);
+
   it("applies both timeouts in a read-only transaction", async () => {
     expect(
       await read(`SELECT current_setting('transaction_read_only'),
@@ -281,6 +292,64 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
   });
 });
 
+for (const name of ["reference", "native"]) {
+  describe.runIf(name === "reference" || process.env.GATEKEEPER_TEST_NATIVE === "1")(
+    `${name} connection checks`,
+    () => {
+      it.each([
+        ["16.0", "accepted", true],
+        ["14.1", "22023", true],
+        ["16.0", "42704", true],
+        ["16.0", "08P01", false],
+        ["16.0", "lost", false],
+      ] as const)("handles the interval on %s (%s)", async (serverVersion, code, usable) => {
+        const setting =
+          "SAVEPOINT gatekeeper_check; SET LOCAL client_connection_check_interval = 2000; RELEASE SAVEPOINT gatekeeper_check";
+        const recovery =
+          "ROLLBACK TO SAVEPOINT gatekeeper_check; RELEASE SAVEPOINT gatekeeper_check";
+        const server = await peer({
+          serverVersion,
+          onSimple(sql, reply) {
+            if (sql === setting && code !== "accepted") {
+              if (code === "lost") return reply.destroy();
+              return reply.send(
+                backend.commandComplete("SAVEPOINT"),
+                backend.error(code, "refused"),
+                backend.ready("E"),
+              );
+            }
+            reply.send(
+              ...sql.split(";").map(() => backend.commandComplete("OK")),
+              backend.ready(sql === "ROLLBACK" ? "I" : "T"),
+            );
+          },
+        });
+        const config = target(server.port);
+        const app = name === "native" ? native(config) : undefined;
+        const exec = app ?? createPgExecutor(config);
+        try {
+          if (app) expect(await app.probe()).toBe(usable);
+          const result = await exec.run(request());
+          expect(result).toMatchObject(
+            usable
+              ? { ok: true, rows: [["1"]] }
+              : { ok: false, kind: "connection", dispatched: false },
+          );
+          for (const seen of server.connections) {
+            expect(seen.simple.filter((sql) => sql.includes("gatekeeper_check"))).toEqual(
+              usable && code !== "accepted" ? [setting, recovery] : [setting],
+            );
+            if (!usable) expect(seen.parsed).toEqual([]);
+          }
+        } finally {
+          await exec.close();
+          await server.close();
+        }
+      });
+    },
+  );
+}
+
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => {
   it("does not dispatch when PostgreSQL rejects the cursor", async () => {
     const server = await peer({}, true);
@@ -304,15 +373,11 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       ["c", 25],
     ];
     const row = ["9007199254740993", "  é ", "", null];
+    const results = [[row], [row, row], [row, row], [["x".repeat(200000), "", "", null]]];
     const server = await peer({
-      onStatement(_sql, reply, seen) {
-        const rows =
-          seen.index === 0
-            ? [row]
-            : seen.index === 3
-              ? [["x".repeat(200000), "", "", null]]
-              : [row, row];
-        reply.send(...rowsReply(columns, rows));
+      finishCancel: true,
+      onStatement(_sql, reply) {
+        reply.send(...rowsReply(columns, results.shift()!));
       },
     });
     try {
@@ -326,7 +391,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       expect(server.connections[0]?.parsed).toEqual([first.sql]);
       expect(server.connections[0]?.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
-        "SET LOCAL statement_timeout = 1000",
+        statementLimit(1000),
         guard,
         "ROLLBACK",
       ]);
@@ -402,7 +467,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
     });
     const exec = native(target(server.port));
     try {
-      const req = request({ timeoutMs: 10000 });
+      const req = request({ timeoutMs: 0 });
       const result = exec.run(req);
       await started.promise;
       expect(await exec.run(req)).toMatchObject({ kind: "refused", dispatched: false });
@@ -467,6 +532,31 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await server.close();
     }
   });
+  it.each(["close", "cap"])("cancels the backend before %s ends a read", async (reason) => {
+    const started = Promise.withResolvers<void>();
+    const server = await peer({
+      finishCancel: true,
+      onStatement(_sql, reply) {
+        started.resolve();
+        if (reason === "cap") reply.send(...rowsReply([["n", 23]], [["1"], ["2"]]).slice(0, -2));
+      },
+    });
+    const exec = native(target(server.port));
+    try {
+      const result = exec.run(request({ timeoutMs: 0, maxRows: 1 }));
+      await started.promise;
+      if (reason === "close") await exec.close();
+      expect(await result).toMatchObject(
+        reason === "close"
+          ? { kind: "connection", dispatched: true }
+          : { truncated: true, rows: [["1"]] },
+      );
+      expect(server.connections[1]?.cancel).toEqual({ processID: 4242, secretKey: 1234 });
+    } finally {
+      await exec.close();
+      await server.close();
+    }
+  });
   it("reports a hang after dispatch as uncertain and reaps the process", async () => {
     const server = await peer({ onStatement() {} });
     try {
@@ -522,28 +612,24 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await server.close();
     }
   });
-  it("allows another stop and keeps the original timer after a failed cancellation", async () => {
+  it("ends an unconfirmed stop even without auto-stop", async () => {
     const started = Promise.withResolvers<void>();
-    let answer: () => void = () => {};
     const server = await peer({
-      onStatement(_sql, reply) {
-        answer = () => reply.send(...rowsReply([["n", 23]], [["1"]]));
+      onStatement() {
         started.resolve();
       },
     });
     const exec = native(target(server.port));
     try {
-      const req = request({ timeoutMs: 8000 });
+      const req = request({ timeoutMs: 0 });
       const result = exec.run(req);
       await started.promise;
       expect(await exec.cancel(req)).toMatchObject({ kind: "error" });
-      expect(await exec.cancel(req)).toMatchObject({ kind: "error" });
-      expect(server.connections.filter((s) => s.cancel)).toHaveLength(2);
-      answer();
-      expect(await result).toMatchObject({ ok: true, rows: [["1"]] });
+      expect(await result).toMatchObject({ kind: "connection", dispatched: true });
+      await server.connections[0].closed;
     } finally {
       await exec.close();
       await server.close();
     }
-  }, 12000);
+  }, 6000);
 });

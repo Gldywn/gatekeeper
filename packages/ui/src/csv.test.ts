@@ -19,6 +19,12 @@ describe("csvFormulaGuard", () => {
       expect(csvFormulaGuard(v), v).toBe(v);
     }
   });
+
+  it("neutralises every formula after a semicolon, including leading whitespace", () => {
+    expect(csvFormulaGuard("x;=1+1;y; +1;\t@x;-5;z")).toBe("x;'=1+1;y;' +1;'\t@x;'-5;z");
+    expect(csvFormulaGuard('x;"=1+1;y; " "+1;z')).toBe(`x;'"=1+1;y;' " "+1;z`);
+    expect(csvFormulaGuard("name;plain;cost=1")).toBe("name;plain;cost=1");
+  });
 });
 
 describe("csvQuote", () => {

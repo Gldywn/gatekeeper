@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -117,28 +117,33 @@ for (const name of ["codex", "claude-code", "opencode"]) {
     module.svg.replace(/ style="[^"]*"/g, "").replace("<svg ", '<svg width="64" height="64" '),
   );
 }
-// The debug proof embeds the ZIP and its manifest together. It has no remote fixture URL.
+// The folder tests install from, laid out like the one kev:proof prepares.
 if (debug) {
-  const cwd = process.env.OUT_DIR;
-  const bundle = "Fixture.app";
+  const cwd = resolve(out, "kev-build");
+  const folder = resolve(out, "kev");
+  const bundle = "GatekeeperKev.app";
   const contents = `${bundle}/Contents`;
-  const binary = `${contents}/MacOS/fixture`;
-  const plist = `${contents}/Info.plist`;
+  const binary = `${contents}/MacOS/gatekeeper-kev`;
   mkdirSync(resolve(cwd, contents, "MacOS"), { recursive: true });
-  writeFileSync(
-    resolve(cwd, plist),
-    `<plist version="1.0"><dict>
-    <key>CFBundleExecutable</key><string>fixture</string>
+  mkdirSync(folder, { recursive: true });
+  const plist = Buffer.from(`<plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>gatekeeper-kev</string>
     <key>CFBundleIdentifier</key><string>dev.trygatekeeper.fixture</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-  </dict></plist>`,
-  );
-  execFileSync("xcrun", ["clang", resolve("installer-fixture.c"), "-o", binary], { cwd });
+  </dict></plist>`);
+  writeFileSync(resolve(cwd, contents, "Info.plist"), plist);
+  execFileSync("xcrun", ["clang", resolve("kev-fixture.c"), "-o", binary], { cwd });
   execFileSync("/usr/bin/codesign", ["--force", "-s", "-", "--timestamp=none", bundle], { cwd });
-  const members = [binary, plist, `${contents}/_CodeSignature/CodeResources`];
-  const archive = execFileSync("/usr/bin/zip", ["-qDX", "-", ...members], { cwd });
-  const pin = (name, data) => [name, data.length, createHash("sha256").update(data).digest("hex")];
-  const files = members.map((name) => pin(name, readFileSync(resolve(cwd, name))));
-  writeFileSync(resolve(cwd, "fixture.zip"), archive);
-  writeFileSync(resolve(cwd, "fixture.json"), JSON.stringify([pin("fixture.zip", archive), files]));
+  const info = spawnSync("/usr/bin/codesign", ["-dvvv", bundle], { cwd, encoding: "utf8" });
+  const cdhash = info.stderr.match(/^CDHash=(.+)$/m)[1];
+  const archive = execFileSync("/usr/bin/zip", ["-qrDX", "-", bundle], { cwd });
+  const digest = (data) => createHash("sha256").update(data).digest("hex");
+  const pin = { size: archive.length, sha256: digest(archive), cdhash, bytes: 1 << 20 };
+  writeFileSync(resolve(folder, "GatekeeperKev.zip"), archive);
+  writeFileSync(resolve(folder, "pin.json"), JSON.stringify(pin));
+  const files = ["config.json", "head.pt"].map((path) => {
+    writeFileSync(resolve(folder, path), "abc");
+    return { path, url: "", size: 3, sha256: digest("abc") };
+  });
+  writeFileSync(resolve(folder, "models.json"), JSON.stringify({ files }));
 }

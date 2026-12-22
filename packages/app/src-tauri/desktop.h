@@ -7,9 +7,9 @@ void usage_command(void) {
     });
 }
 
-void release_notes(void) {
+void open_repository(bool releases) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Gldywn/gatekeeper/releases"]];
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:releases ? @"https://github.com/Gldywn/gatekeeper/releases" : @"https://github.com/Gldywn/gatekeeper"]];
     });
 }
 
@@ -30,11 +30,31 @@ static NSString *const reviewId = @"gatekeeper.review";
 @property NSMenuItem *count;
 @property void (*invoke)(int);
 @property BOOL requesting;
+@property BOOL soundBlocked;
 @property NSUInteger waiting;
 @property BOOL updates;
 @end
 
 static GKDesktop *desktop;
+static NSString *const muteKey = @"muteReviewSound";
+
+bool alert_sound(bool *blocked) {
+    if (blocked) *blocked = desktop.soundBlocked;
+    return ![NSUserDefaults.standardUserDefaults boolForKey:muteKey];
+}
+
+void set_alert_sound(bool enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:muteKey];
+}
+
+UNNotificationSound *review_sound(bool enabled) {
+    return enabled ? UNNotificationSound.defaultSound : nil;
+}
+
+bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting sound) {
+    return status == UNAuthorizationStatusDenied ||
+        (status != UNAuthorizationStatusNotDetermined && sound != UNNotificationSettingEnabled);
+}
 
 @implementation GKDesktop
 - (void)perform:(NSMenuItem *)item {
@@ -46,6 +66,13 @@ static GKDesktop *desktop;
     item.target = self;
     item.tag = tag;
     return item;
+}
+
+// macOS won't repeat the first prompt for an existing banner-only grant.
+- (void)refreshSound:(NSNotification *)notification {
+    [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+        self.soundBlocked = review_sound_blocked(settings.authorizationStatus, settings.soundSetting);
+    }];
 }
 
 - (void)install {
@@ -84,6 +111,8 @@ static GKDesktop *desktop;
     self.item.button.imagePosition = NSImageLeft;
     self.item.menu = tray;
     UNUserNotificationCenter.currentNotificationCenter.delegate = self;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshSound:) name:NSApplicationDidBecomeActiveNotification object:nil];
+    [self refreshSound:nil];
 }
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
@@ -99,13 +128,15 @@ static GKDesktop *desktop;
     if (self.requesting || NSApp.keyWindow.isVisible || !self.waiting) return;
     self.requesting = YES;
     UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
-    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound) completionHandler:^(BOOL granted, NSError *error) {
+        [self refreshSound:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.requesting = NO;
             if (!should_notify(self.waiting, granted && !error, NSApp.keyWindow.isVisible)) return;
             UNMutableNotificationContent *content = [UNMutableNotificationContent new];
             content.title = @"Gatekeeper";
             content.body = reminder;
+            content.sound = review_sound(alert_sound(NULL));
             [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:reviewId content:content trigger:nil] withCompletionHandler:nil];
         });
     }];

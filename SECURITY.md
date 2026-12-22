@@ -125,6 +125,9 @@ off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
+control or invisible characters, the app sends nothing to the model.
+The read requires human approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header
@@ -137,39 +140,64 @@ including limited retention for abuse monitoring. The paid data terms also
 apply to unpaid use in the EEA, Switzerland and the UK. Clients offered to
 users in those regions require paid services.
 
-The app does not register local models. Only an explicit download can
-contact a model repository. The native catalog pins each repository revision,
-file name, size and SHA-256 digest. Hugging Face redirects must use HTTPS on
-`huggingface.co` or a subdomain of `hf.co`. A separate helper ZIP can only come
-from this project's GitHub releases and redirect to `release-assets.githubusercontent.com`
-over HTTPS. The installer verifies the archive before unpacking. Only the
-listed regular files are written. It verifies all files and the bundle signature
-before publishing a generation and again before loading. A helper must have
-the pinned identifier and a Developer ID signature from the app's team.
-Only the embedded test fixture accepts ad hoc signing. It is never executed.
+Kev-4B is the app's one local model. A build that pins no published helper cannot download or
+run it. Without calibrated cutoffs nobody can select it, and it judges no read. Only an
+explicit download can contact a model repository. The app pins the URL, size and SHA-256
+digest of each model file. Hugging Face redirects must use HTTPS on `huggingface.co` or a
+subdomain of `hf.co`. The helper ZIP can only come from this project's GitHub releases and
+redirect to `release-assets.githubusercontent.com` over HTTPS. The app unpacks it only if its
+digest matches. Before publishing an installation and before every start, the app checks the
+helper's whole bundle against a pinned code hash, its identifier and a Developer ID signature
+from the app's team. Debug builds accept an ad hoc helper with the pinned hash. Release builds
+do not contain that code, the local test sources or the test cutoffs, and `check-bundle.mjs`
+fails if they appear.
 
-The Kev helper, which the app does not start yet, is signed to run in the App Sandbox with no
-network entitlement. It shares one application group with the app, prefixed with the signing
-team. The group holds model files, but the helper can write there, so the app must treat
-everything in it as untrusted: check each file's digest before loading, follow no link and
-reject unexpected entries. macOS starts the helper's executables only from code signed as the
+The Kev helper is signed to run in the App Sandbox with no network entitlement. Its launcher
+refuses child processes before Python starts, with a limit the process cannot raise again, so
+nothing is left of a helper the app has stopped. The launcher also ends the process when the app
+is gone, even if Python is stuck.
+
+It shares one application group with the app, prefixed with the signing team. The group holds
+the model files, but the helper can write there, so the app treats everything in it as
+untrusted. A download is written, unpacked and checked in the app's own folder. One rename then
+moves the finished models into the group. It works on a single volume only, and fails otherwise.
+A removal renames them back before it deletes anything. A rename follows no link, so the app
+never writes or deletes through a name the helper controls. It takes back only what its own
+folder says it installed, and leaves anything else in the group alone. When it reads the group,
+it refuses links and pipes in place of files and any unexpected entry, and digests every file
+before the first load of each launch and again whenever a file's identity or change time
+differs. The record of what is installed and the helper itself stay in the
+app's own folder. The app checks the running process against the pinned hash before sending it
+anything. macOS starts the helper's executables only from code signed as the
 app its bundle identifier names (`dev.trygatekeeper.desktop` for the released helper) with a
 Developer ID of the same team, so no other program can run a copied launcher with
 other Python code under this signature. A child of the app itself, such as a Before connecting
 command, still satisfies that rule. Only someone who can already set those commands can use
 it. The app passes the helper one end of a private socket on descriptor 3.
 `kev:check --signed` proves on a signed build that the helper answers over that socket and
-reads the group, that it cannot read the host's files, connect, send or listen, and that macOS
-refuses to start it from another parent. The App Sandbox still lets a process ask the system
-to open a URL in another app, which the check does not cover.
+reads the group, and that macOS refuses to start it from another parent. It also proves that the
+helper cannot read or change an ordinary file of the host, start a process, connect, send or
+listen, reach a Unix socket like the app's, or read the secret of a Keychain item like the app's
+without a prompt. The host makes that socket and that item for the check and removes them.
+
+The App Sandbox leaves some things open to every process in it, and no entitlement of ours closes
+them. A sandboxed process can ask the system to open a URL in another app. Apple's sandbox
+profile also lets it read and write in `~/Library/Keychains`. So hostile code in the pinned
+helper could list the names of Keychain items, though not their secrets, and damage or delete the
+login keychain. The check never writes there.
 
 One atomic record names both directories. Missing or invalid files never
-trigger a transfer. Activation requires a separate choice after initialization.
-The test service and calibration example exercise Laya's Core ML adapter. The private service
-uses an inherited socket for the five local questions. No network request
-is involved in scoring. A question and its SQL must fit in 1,024 tokens
-including the option markers and special tokens. The app checks all five
-lengths before predicting and never truncates the input.
+trigger a transfer. Activation requires a separate choice after initialization, and
+changed files need that choice again. Listing the models starts nothing. Only a download, a press on
+Use, a read to check or an agent that Auto mode covers does. A request made before the model is
+deselected or removed cannot start it afterwards.
+
+Scoring needs no network request. The service sends the five questions and the masked SQL
+through the app, which owns the helper process. The app counts the tokens first. A read longer
+than 2,048 tokens with its question goes to a person, because a longer one could outlast its
+review. The input is never truncated. A lost, slow or invalid answer also leaves the read to a
+person. The process ends after five idle minutes, under critical memory pressure, and when the
+model is deselected or removed.
 
 Updates come only through this repository's GitHub Releases. A Developer ID build reads
 `latest.json` from the latest release at launch, once a day and on Check for Updates….
@@ -187,8 +215,8 @@ the installer. A stolen release key alone cannot ship code. Checks require a tea
 in the running app's signature, even in development. Proof builds and copies on read-only
 volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It sets
-a statement timeout and sends one statement through the extended query
+The driver checks its signed parent and uses a fresh connection. It applies the connection’s
+auto-stop setting and sends one statement through the extended query
 protocol. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost
@@ -204,6 +232,11 @@ key in its own Keychain item and authenticates the request ID. The service store
 copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
+
+An Audit Trail export includes the statements, intent, session information
+and outcomes from the selected days, including earlier destinations of the
+same saved connection. It includes counts but no result rows. SQL and free
+text can themselves contain sensitive data. Check the file before sharing it.
 
 ## Network
 
@@ -222,7 +255,7 @@ The app makes the following outbound requests.
 | The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
-| This repository's GitHub Releases | Update checks and installation. The app can also open the releases page and usage instructions in your browser on request. |
+| This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |
 | `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
 | `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a Developer ID build. |
 

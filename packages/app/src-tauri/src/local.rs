@@ -1,99 +1,166 @@
 use crate::launch::private;
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::{CString, c_char, c_void},
+    ffi::{CStr, CString, OsStr, c_char, c_int, c_void},
     fs::{self, File},
-    io::{self, ErrorKind::InvalidData, Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    io::{self, ErrorKind::InvalidData},
+    os::fd::AsRawFd,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
+    time::Duration,
 };
 use uuid::Uuid;
 
-pub(crate) type Pin = (&'static str, u64, &'static str);
-pub(crate) struct Repository {
-    pub name: &'static str,
-    pub revision: &'static str,
-    pub files: &'static [Pin],
+const BUNDLE: &str = "GatekeeperKev.app";
+const ARCHIVE: &str = "GatekeeperKev.zip";
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct Pin {
+    path: String,
+    url: String,
+    size: u64,
+    sha256: String,
 }
 
-#[derive(Clone)]
-struct Helper {
-    archive: Pin,
-    bundle: &'static str,
-    executable: &'static str,
-    identity: &'static str,
-    files: Vec<Pin>,
+// What kev:archive writes about the signed helper. A release adds the URL.
+#[derive(Clone, Deserialize)]
+struct Runtime {
+    #[serde(default)]
+    url: String,
+    size: u64,
+    sha256: String,
+    cdhash: String,
+    bytes: u64,
 }
 
 #[derive(Clone)]
 pub(crate) struct Manifest {
     pub id: &'static str,
-    pub repositories: &'static [Repository],
-    helper: Option<Helper>,
+    files: Vec<Pin>,
+    // Without a published helper this build can neither download nor run the model.
+    runtime: Option<Runtime>,
 }
 
-pub(crate) static LAYA: Manifest = Manifest {
-    id: crate::laya::ID,
-    repositories: &[crate::laya::REPOSITORY],
-    helper: None,
-};
-
-#[cfg(all(debug_assertions, any(test, feature = "proof")))]
-pub(crate) static FIXTURE: std::sync::LazyLock<Manifest> = std::sync::LazyLock::new(|| {
-    let (archive, files) =
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/fixture.json"))).unwrap();
-    const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+pub(crate) static KEV: LazyLock<Manifest> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Models {
+        files: Vec<Pin>,
+    }
+    let models = include_str!("../../kev/models.json").to_owned();
+    let release = include_str!("../../kev/release.json").to_owned();
+    #[cfg(any(test, feature = "proof"))]
+    let (models, release) = (
+        source::read("models.json", models),
+        source::read("pin.json", release),
+    );
     Manifest {
-        id: "kev-4b-fixture-r1",
-        repositories: &[
-            Repository {
-                name: "fixture/base",
-                revision: "1111111111111111111111111111111111111111",
-                files: &[("base/config.json", 3, HASH)],
-            },
-            Repository {
-                name: "fixture/adapter",
-                revision: "2222222222222222222222222222222222222222",
-                files: &[("adapter/head", 3, HASH)],
-            },
-        ],
-        helper: Some(Helper {
-            archive,
-            files,
-            bundle: "Fixture.app",
-            executable: "Fixture.app/Contents/MacOS/fixture",
-            identity: "dev.trygatekeeper.fixture",
-        }),
+        id: "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1",
+        files: serde_json::from_str::<Models>(&models).unwrap().files,
+        runtime: serde_json::from_str(&release).unwrap(),
     }
 });
 
-pub(crate) fn catalog() -> impl Iterator<Item = &'static Manifest> {
-    [
-        &LAYA,
-        #[cfg(all(debug_assertions, any(test, feature = "proof")))]
-        &*FIXTURE,
-    ]
-    .into_iter()
+// Tests install the tiny fixture the build writes, kev:proof the folder it prepares.
+// A file missing there comes from its pinned URL.
+#[cfg(any(test, feature = "proof"))]
+mod source {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn folder() -> PathBuf {
+        std::env::var_os("GATEKEEPER_TEST_KEV")
+            .map_or_else(|| concat!(env!("OUT_DIR"), "/kev").into(), PathBuf::from)
+    }
+
+    pub fn read(name: &str, pinned: String) -> String {
+        fs::read_to_string(folder().join(name)).unwrap_or(pinned)
+    }
+
+    pub fn copy(name: &str, dest: &Path) -> io::Result<bool> {
+        let file = folder().join(name);
+        if !file.try_exists()? {
+            return Ok(false);
+        }
+        fs::copy(file, dest)?;
+        fs::set_permissions(dest, fs::Permissions::from_mode(0o600))?;
+        Ok(true)
+    }
+}
+
+// The sandboxed helper can also write to the folder that holds the models. Everything else stays
+// in the app's own folder, and models enter or leave the shared one with a single rename.
+pub(crate) struct Store {
+    root: PathBuf,
+    models: PathBuf,
+}
+
+impl Store {
+    pub fn new(root: &Path) -> Self {
+        let group = KEV.supported().then(container).flatten();
+        Self {
+            root: root.to_owned(),
+            models: group.unwrap_or_else(|| root.to_owned()),
+        }
+    }
+}
+
+fn container() -> Option<PathBuf> {
+    let mut path = [0; libc::PATH_MAX as usize];
+    // An ad hoc build has no team, so it has no group either.
+    unsafe { model_container(path.as_mut_ptr(), path.len()) }
+        .then(|| OsStr::from_bytes(unsafe { CStr::from_ptr(path.as_ptr()) }.to_bytes()).into())
 }
 
 unsafe extern "C" {
     fn gatekeeper_download(
         source: *const c_char,
-        path: *const c_char,
+        file: c_int,
         size: u64,
         release: bool,
         context: *const c_void,
         progress: extern "C" fn(*const c_void, u64) -> bool,
     ) -> bool;
     fn gatekeeper_verify(
-        path: *const c_char,
+        file: c_int,
         hash: *const c_char,
         context: *const c_void,
         active: extern "C" fn(*const c_void) -> bool,
     ) -> bool;
-    fn helper_signature(path: *const c_char, identity: *const c_char, fixture: bool) -> bool;
+    fn model_container(path: *mut c_char, size: usize) -> bool;
+    fn helper_valid(path: *const c_char, cdhash: *const c_char) -> bool;
+    fn helper_running(pid: i32, cdhash: *const c_char) -> bool;
+    fn system_version(major: *mut usize, minor: *mut usize, patch: *mut usize);
+}
+
+pub(crate) fn sysctl<T: Default>(name: &CStr) -> Option<T> {
+    let mut value = T::default();
+    let mut size = size_of::<T>();
+    let status = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (status == 0 && size == size_of::<T>()).then_some(value)
+}
+
+// Loading peaks at 15.5 GB and scoring keeps 9.4 GB, next to what the Mac already runs.
+pub(crate) const MEMORY_GB: u64 = 24;
+fn fits(memory: u64) -> bool {
+    memory >= MEMORY_GB << 30
+}
+
+// The fixture needs no memory, and the machines that run the tests can have little.
+pub(crate) fn enough_memory() -> bool {
+    cfg!(test) || sysctl(c"hw.memsize").is_some_and(fits)
 }
 
 #[derive(Default)]
@@ -122,14 +189,38 @@ extern "C" fn active(ptr: *const c_void) -> bool {
     ptr.is_null() || unsafe { &*ptr.cast::<Download>() }.check().is_ok()
 }
 
-fn verify(path: &Path, pin: Pin, download: Option<&Download>) -> io::Result<()> {
-    let file = CString::new(path.as_os_str().as_encoded_bytes())?;
-    let expected = CString::new(pin.2)?;
+fn c_path(path: &Path) -> io::Result<CString> {
+    Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
+}
+
+// The helper can put a link or a pipe under any name in the shared folder. Neither may lead
+// this open elsewhere or make it wait.
+fn open(path: &Path) -> io::Result<File> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+fn verify(path: &Path, sha256: &str, download: Option<&Download>) -> io::Result<()> {
+    let file = open(path)?;
+    let expected = CString::new(sha256)?;
     let context = download.map_or(std::ptr::null(), std::ptr::from_ref);
-    if !unsafe { gatekeeper_verify(file.as_ptr(), expected.as_ptr(), context.cast(), active) } {
+    let same = file.metadata()?.is_file()
+        && unsafe {
+            gatekeeper_verify(file.as_raw_fd(), expected.as_ptr(), context.cast(), active)
+        };
+    if !same {
         return Err(InvalidData.into());
     }
     Ok(())
+}
+
+fn absent(result: io::Result<()>) -> io::Result<()> {
+    result.or_else(|e| match e.kind() {
+        io::ErrorKind::NotFound => Ok(()),
+        _ => Err(e),
+    })
 }
 
 fn make_dir(path: &Path) -> io::Result<()> {
@@ -144,53 +235,46 @@ fn check_dir(path: &Path) -> io::Result<()> {
     private(&dir, 0o700)
 }
 
-fn create(path: &Path, executable: bool) -> io::Result<File> {
-    fs::create_dir_all(path.parent().ok_or(InvalidData)?)?;
+fn create(path: &Path) -> io::Result<File> {
     File::options()
         .write(true)
         .create_new(true)
-        .mode(if executable { 0o700 } else { 0o600 })
+        .mode(0o600)
         .open(path)
 }
 
 impl Progress<'_> {
-    fn transfer(
-        &mut self,
-        source: &str,
-        dest: &Path,
-        pin: Pin,
-        release: bool,
-        fixture: bool,
-    ) -> io::Result<()> {
+    fn transfer(&mut self, pin: &Pin, dest: &Path, release: bool) -> io::Result<()> {
         self.download.check()?;
-        if pin.0.split('/').any(|p| matches!(p, "" | "." | "..")) {
-            return Err(InvalidData.into());
-        }
-        let file = create(dest, false)?;
-        if fixture {
-            #[cfg(all(debug_assertions, any(test, feature = "proof")))]
-            (&file).write_all(if release {
-                include_bytes!(concat!(env!("OUT_DIR"), "/fixture.zip"))
-            } else {
-                b"abc"
-            })?;
-            #[cfg(not(all(debug_assertions, any(test, feature = "proof"))))]
-            return Err(InvalidData.into());
+        #[cfg(any(test, feature = "proof"))]
+        let copied = source::copy(&pin.path, dest)?;
+        #[cfg(not(any(test, feature = "proof")))]
+        let copied = false;
+        let file = if copied {
+            File::open(dest)?
         } else {
-            let url = CString::new(format!("{source}/{}", pin.0))?;
-            let path = CString::new(dest.as_os_str().as_encoded_bytes())?;
+            let file = create(dest)?;
+            let url = CString::new(pin.url.as_str())?;
             let ptr = std::ptr::from_ref(self).cast();
             if !unsafe {
-                gatekeeper_download(url.as_ptr(), path.as_ptr(), pin.1, release, ptr, received)
+                gatekeeper_download(
+                    url.as_ptr(),
+                    file.as_raw_fd(),
+                    pin.size,
+                    release,
+                    ptr,
+                    received,
+                )
             } {
                 return Err(InvalidData.into());
             }
-        }
-        if file.metadata()?.len() != pin.1 {
+            file
+        };
+        if file.metadata()?.len() != pin.size {
             return Err(InvalidData.into());
         }
         file.sync_all()?;
-        self.offset += pin.1;
+        self.offset += pin.size;
         if !received(std::ptr::from_ref(self).cast(), 0) {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -198,75 +282,40 @@ impl Progress<'_> {
     }
 }
 
-impl Helper {
-    fn validate(&self, root: &Path, fixture: bool) -> io::Result<()> {
-        let path = CString::new(root.join(self.bundle).as_os_str().as_encoded_bytes())?;
-        let id = CString::new(self.identity)?;
-        if !unsafe { helper_signature(path.as_ptr(), id.as_ptr(), fixture) } {
-            return Err(InvalidData.into());
+impl Runtime {
+    fn archive(&self) -> Pin {
+        Pin {
+            path: ARCHIVE.into(),
+            url: self.url.clone(),
+            size: self.size,
+            sha256: self.sha256.clone(),
         }
-        Ok(())
     }
 
     fn unpack(&self, archive: &Path, target: &Path, task: &Download) -> io::Result<()> {
-        verify(archive, self.archive, Some(task))?;
-        // Never let archive paths, links or mode bits select a destination. The
-        // signed manifest pins the order, size and digest of every regular file.
-        for mode in ["-Z1", "-p"] {
-            task.check()?;
-            let mut child = Command::new("/usr/bin/unzip")
-                .env_clear()
-                .current_dir(archive.parent().ok_or(InvalidData)?)
-                .arg(mode)
-                .arg(archive.file_name().ok_or(InvalidData)?)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?;
-            let mut input = child.stdout.take().unwrap();
-            let result: io::Result<()> = (|| {
-                let mut buffer = vec![0; 128 * 1024];
-                for &(name, size, _) in &self.files {
-                    if !Path::new(name).starts_with(self.bundle)
-                        || name.split('/').any(|p| matches!(p, "" | "." | ".."))
-                    {
-                        return Err(InvalidData.into());
-                    }
-                    if mode == "-Z1" {
-                        let expected = format!("{name}\n");
-                        let mut line = vec![0; expected.len()];
-                        input.read_exact(&mut line)?;
-                        if line != expected.as_bytes() {
-                            return Err(InvalidData.into());
-                        }
-                    } else {
-                        let mut out = create(&target.join(name), name == self.executable)?;
-                        let mut rest = size;
-                        while rest != 0 {
-                            task.check()?;
-                            let chunk = rest.min(buffer.len() as u64) as usize;
-                            input.read_exact(&mut buffer[..chunk])?;
-                            out.write_all(&buffer[..chunk])?;
-                            rest -= chunk as u64;
-                        }
-                        out.sync_all()?;
-                    }
-                }
-                if input.read(&mut buffer[..1])? != 0 {
-                    return Err(InvalidData.into());
-                }
-                Ok(())
-            })();
-            if result.is_err() {
+        // The pinned digest makes this the exact archive that was signed, so its own
+        // paths and modes can be trusted.
+        verify(archive, &self.sha256, Some(task))?;
+        let mut child = Command::new("/usr/bin/ditto")
+            .env_clear()
+            .current_dir("/")
+            .args(["-x", "-k"])
+            .args([archive, target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return status.success().then_some(()).ok_or(InvalidData.into());
+            }
+            if let Err(cancelled) = task.check() {
                 let _ = child.kill();
+                child.wait()?;
+                return Err(cancelled);
             }
-            let status = child.wait()?;
-            result?;
-            if !status.success() {
-                return Err(InvalidData.into());
-            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        Ok(())
     }
 }
 
@@ -275,7 +324,7 @@ impl Helper {
 pub(crate) struct Generation {
     pub id: Uuid,
     model: u64,
-    helper: Option<u64>,
+    helper: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -284,74 +333,32 @@ pub(crate) struct Snapshot {
     stamps: Vec<(u64, i64, i64)>,
 }
 
-fn inspect(root: &Path, pins: &[Pin], stamps: &mut Vec<(u64, i64, i64)>) -> io::Result<()> {
-    fn walk(
-        root: &Path,
-        dir: &Path,
-        pins: &[Pin],
-        stamps: &mut Vec<(u64, i64, i64)>,
-    ) -> io::Result<()> {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            let relative = path.strip_prefix(root).unwrap();
-            let info = path.symlink_metadata()?;
-            if info.is_dir() && pins.iter().any(|p| Path::new(p.0).starts_with(relative)) {
-                walk(root, &path, pins, stamps)?;
-            } else if info.is_file()
-                && info.nlink() == 1
-                && pins
-                    .iter()
-                    .any(|p| relative == Path::new(p.0) && info.len() == p.1)
-            {
-                stamps.push((info.ino(), info.ctime(), info.ctime_nsec()));
-            } else {
-                return Err(InvalidData.into());
-            }
-        }
-        Ok(())
-    }
-    let count = stamps.len();
-    walk(root, root, pins, stamps)?;
-    if stamps.len() - count != pins.len() {
-        return Err(InvalidData.into());
-    }
-    Ok(())
-}
-
 impl Manifest {
+    pub fn supported(&self) -> bool {
+        let (mut major, mut minor, mut patch) = (0, 0, 0);
+        unsafe { system_version(&mut major, &mut minor, &mut patch) };
+        // The helper's Metal libraries start at macOS 14. The app itself runs on 13.
+        self.runtime.is_some() && major >= 14
+    }
+
     pub fn bytes(&self) -> u64 {
-        self.repositories
-            .iter()
-            .flat_map(|repo| repo.files)
-            .map(|p| p.1)
-            .sum::<u64>()
-            + self.helper.as_ref().map_or(0, |h| h.archive.1)
+        self.files.iter().map(|p| p.size).sum::<u64>() + self.runtime.as_ref().map_or(0, |r| r.size)
     }
 
-    pub fn fixture(&self) -> bool {
-        #[cfg(all(debug_assertions, any(test, feature = "proof")))]
-        if self.id == FIXTURE.id {
-            return true;
-        }
-        false
+    // The app's own folder. It holds the helper, the record that makes an installation current
+    // and, during a download, every unfinished file.
+    fn dir(&self, store: &Store) -> PathBuf {
+        store.root.join(format!("{}.helper", self.id))
     }
 
-    fn dirs(&self, root: &Path) -> Vec<PathBuf> {
-        let mut paths = vec![root.join(self.id)];
-        if self.helper.is_some() {
-            paths.push(root.join(format!("{}.helper", self.id)));
-        }
-        paths
+    pub fn installed(&self, store: &Store) -> io::Result<bool> {
+        self.dir(store).join("active").try_exists()
     }
 
-    fn record(&self, root: &Path) -> io::Result<Generation> {
-        let dir = root.join(self.id);
+    fn record(&self, store: &Store) -> io::Result<Generation> {
+        let dir = self.dir(store);
         check_dir(&dir)?;
-        let file = File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(dir.join("active"))?;
+        let file = open(&dir.join("active"))?;
         private(&file, 0o600)?;
         if file.metadata()?.len() > 512 {
             return Err(InvalidData.into());
@@ -359,68 +366,96 @@ impl Manifest {
         Ok(serde_json::from_reader(file)?)
     }
 
-    fn snapshot(&self, root: &Path, id: Uuid) -> io::Result<Snapshot> {
+    // The models in the shared folder, then the helper in the app's own.
+    pub fn folders(&self, store: &Store, id: Uuid) -> [PathBuf; 2] {
+        [
+            store.models.join(format!("{}.{id}", self.id)),
+            self.dir(store).join(id.to_string()),
+        ]
+    }
+
+    fn snapshot(&self, store: &Store, id: Uuid) -> io::Result<Snapshot> {
+        check_dir(&self.dir(store))?;
+        let [models, helper] = self.folders(store, id);
+        check_dir(&models)?;
+        check_dir(&helper)?;
         let mut stamps = Vec::new();
-        let dirs = self.dirs(root);
-        let mut inodes = Vec::new();
-        for dir in &dirs {
-            check_dir(dir)?;
-            let path = dir.join(id.to_string());
-            check_dir(&path)?;
-            inodes.push(path.symlink_metadata()?.ino());
+        for entry in fs::read_dir(&models)? {
+            let entry = entry?;
+            let info = entry.metadata()?;
+            let name = entry.file_name();
+            let pinned = |p: &Pin| name == *p.path && info.len() == p.size;
+            if !info.is_file() || info.nlink() != 1 || !self.files.iter().any(pinned) {
+                return Err(InvalidData.into());
+            }
+            stamps.push((info.ino(), info.ctime(), info.ctime_nsec()));
         }
-        let pins: Vec<_> = self
-            .repositories
-            .iter()
-            .flat_map(|repo| repo.files)
-            .copied()
-            .collect();
-        inspect(&dirs[0].join(id.to_string()), &pins, &mut stamps)?;
-        if let Some(helper) = &self.helper {
-            inspect(&dirs[1].join(id.to_string()), &helper.files, &mut stamps)?;
+        let bundle: Vec<_> = fs::read_dir(&helper)?.collect::<io::Result<_>>()?;
+        if stamps.len() != self.files.len()
+            || bundle.len() != 1
+            || bundle[0].file_name() != BUNDLE
+            || !bundle[0].file_type()?.is_dir()
+        {
+            return Err(InvalidData.into());
         }
         stamps.sort_unstable();
         Ok(Snapshot {
             generation: Generation {
                 id,
-                model: inodes[0],
-                helper: inodes.get(1).copied(),
+                model: models.symlink_metadata()?.ino(),
+                helper: helper.symlink_metadata()?.ino(),
             },
             stamps,
         })
     }
 
-    pub fn current(&self, root: &Path) -> io::Result<Snapshot> {
-        let record = self.record(root)?;
-        let snapshot = self.snapshot(root, record.id)?;
+    pub fn current(&self, store: &Store) -> io::Result<Snapshot> {
+        let record = self.record(store)?;
+        let snapshot = self.snapshot(store, record.id)?;
         if snapshot.generation != record {
             return Err(InvalidData.into());
         }
         Ok(snapshot)
     }
 
-    pub fn path(&self, root: &Path, snapshot: &Snapshot) -> PathBuf {
-        root.join(self.id).join(snapshot.generation.id.to_string())
+    pub fn bundle(&self, store: &Store, id: Uuid) -> PathBuf {
+        self.folders(store, id)[1].join(BUNDLE)
     }
 
-    pub fn verify(
-        &self,
-        root: &Path,
-        snapshot: &Snapshot,
-        task: Option<&Download>,
-    ) -> io::Result<()> {
-        let path = self.path(root, snapshot);
-        for &pin in self.repositories.iter().flat_map(|repo| repo.files) {
-            verify(&path.join(pin.0), pin, task)?;
+    fn code_hash(&self) -> io::Result<CString> {
+        let runtime = self.runtime.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+        Ok(CString::new(runtime.cdhash.as_str())?)
+    }
+
+    // The code hash seals every file of the bundle, so one check covers them all.
+    pub fn verify_helper(&self, store: &Store, id: Uuid) -> io::Result<()> {
+        let path = c_path(&self.bundle(store, id))?;
+        let hash = self.code_hash()?;
+        if !unsafe { helper_valid(path.as_ptr(), hash.as_ptr()) } {
+            return Err(InvalidData.into());
         }
-        if let Some(helper) = &self.helper {
-            let dir = self.dirs(root)[1].join(snapshot.generation.id.to_string());
-            for &pin in &helper.files {
-                verify(&dir.join(pin.0), pin, task)?;
-            }
-            helper.validate(&dir, self.fixture())?;
+        Ok(())
+    }
+
+    pub fn verify_process(&self, pid: i32) -> io::Result<()> {
+        let hash = self.code_hash()?;
+        if !unsafe { helper_running(pid, hash.as_ptr()) } {
+            return Err(InvalidData.into());
         }
-        if &self.snapshot(root, snapshot.generation.id)? != snapshot {
+        Ok(())
+    }
+
+    fn verify_files(&self, dir: &Path, task: Option<&Download>) -> io::Result<()> {
+        for pin in &self.files {
+            verify(&dir.join(&pin.path), &pin.sha256, task)?;
+        }
+        Ok(())
+    }
+
+    pub fn verify_models(&self, store: &Store, snapshot: &Snapshot) -> io::Result<()> {
+        let id = snapshot.generation.id;
+        self.verify_files(&self.folders(store, id)[0], None)?;
+        if &self.snapshot(store, id)? != snapshot {
             return Err(InvalidData.into());
         }
         Ok(())
@@ -428,83 +463,84 @@ impl Manifest {
 
     // Only the launch-lock owner collects unreferenced generations, never a
     // reader. An unreadable record is not evidence that a generation is unused.
-    pub fn cleanup(&self, root: &Path) -> io::Result<()> {
-        self.collect(root, |dir| File::open(dir)?.sync_all())
+    pub fn cleanup(&self, store: &Store) -> io::Result<()> {
+        self.collect(store, |dir| File::open(dir)?.sync_all())
     }
 
-    fn collect(&self, root: &Path, sync: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
-        let keep = match self.record(root) {
+    fn collect(&self, store: &Store, sync: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        let dir = self.dir(store);
+        let keep = match self.record(store) {
             Ok(record) => {
                 // Both generations must survive until the active rename is durable.
-                sync(&root.join(self.id))?;
-                record.id.to_string()
+                sync(&dir)?;
+                Some(record.id)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        for dir in self.dirs(root) {
-            if !dir.try_exists()? {
+        if !dir.try_exists()? {
+            return Ok(());
+        }
+        check_dir(&dir)?;
+        absent(fs::remove_file(dir.join("active.new")))?;
+        let partial = dir.join("partial");
+        absent(fs::remove_dir_all(&partial))?;
+        make_dir(&partial)?;
+        // The names in the app's own folder tell what it made. The shared one is never listed.
+        for entry in fs::read_dir(&dir)?.collect::<io::Result<Vec<_>>>()? {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| Uuid::try_parse(n).ok()) else {
+                continue;
+            };
+            if name != *id.to_string() || keep == Some(id) {
                 continue;
             }
-            check_dir(&dir)?;
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else { continue };
-                if name == "active.new" || name == "helper.zip" {
-                    fs::remove_file(entry.path())?;
-                } else if name == "partial"
-                    || (name != keep
-                        && Uuid::try_parse(name).is_ok_and(|id| id.to_string() == name))
-                {
-                    fs::remove_dir_all(entry.path())?;
-                }
-            }
+            // A rename follows no link. It takes the models out of the helper's reach before
+            // anything is deleted, and before the name that says the app made them.
+            let [models, helper] = self.folders(store, id);
+            absent(fs::rename(models, partial.join(format!("{id}.models"))))?;
+            fs::rename(helper, partial.join(name))?;
         }
-        Ok(())
+        fs::remove_dir_all(partial)
     }
 
-    pub fn remove(&self, root: &Path) -> io::Result<()> {
-        let dir = root.join(self.id);
+    pub fn remove(&self, store: &Store) -> io::Result<()> {
+        let dir = self.dir(store);
         check_dir(&dir)?;
-        match fs::remove_file(dir.join("active")) {
-            Ok(()) => File::open(&dir)?.sync_all()?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
-        }
-        self.cleanup(root)?;
-        for dir in self.dirs(root).into_iter().rev() {
-            if dir.try_exists()? {
-                fs::remove_dir(dir)?;
-            }
-        }
-        Ok(())
+        absent(fs::remove_file(dir.join("active")))?;
+        File::open(&dir)?.sync_all()?;
+        self.cleanup(store)?;
+        fs::remove_dir(dir)
     }
 
-    fn prepare(&self, root: &Path) -> io::Result<Vec<PathBuf>> {
-        self.cleanup(root)?;
-        let dirs = self.dirs(root);
-        for dir in &dirs {
-            if !dir.try_exists()? {
-                make_dir(dir)?;
-            }
-            check_dir(dir)?;
+    fn prepare(&self, store: &Store) -> io::Result<(&Runtime, PathBuf)> {
+        let runtime = self.runtime.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+        if !enough_memory() {
+            return Err(io::ErrorKind::Unsupported.into());
         }
-        let helper = self
-            .helper
-            .as_ref()
-            .map_or(0, |h| h.files.iter().map(|p| p.1).sum::<u64>());
-        let shared = dirs.len() == 1 || dirs[0].metadata()?.dev() == dirs[1].metadata()?.dev();
-        space(&dirs[0], self.bytes() + if shared { helper } else { 0 })?;
-        if !shared {
-            space(&dirs[1], helper)?;
+        // The person removes an installation before downloading another one.
+        if self.installed(store)? {
+            return Err(io::ErrorKind::AlreadyExists.into());
         }
-        Ok(dirs)
+        self.cleanup(store)?;
+        let dir = self.dir(store);
+        if !dir.try_exists()? {
+            make_dir(&dir)?;
+        }
+        check_dir(&dir)?;
+        // One rename moves the finished models. Copying them instead would write in the shared
+        // folder.
+        if dir.metadata()?.dev() != store.models.metadata()?.dev() {
+            return Err(io::ErrorKind::CrossesDevices.into());
+        }
+        let models = self.files.iter().map(|p| p.size).sum::<u64>();
+        space(&dir, models + runtime.size + runtime.bytes)?;
+        Ok((runtime, dir))
     }
 }
 
 fn space(dir: &Path, needed: u64) -> io::Result<()> {
-    let path = CString::new(dir.as_os_str().as_encoded_bytes())?;
+    let path = c_path(dir)?;
     let mut stats = std::mem::MaybeUninit::uninit();
     if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -530,68 +566,38 @@ impl Download {
         Ok(())
     }
 
-    pub fn install(&self, root: &Path) -> io::Result<()> {
-        self.fetch(root, &LAYA).map(drop)
-    }
-
-    pub(crate) fn fetch(&self, root: &Path, manifest: &Manifest) -> io::Result<Snapshot> {
+    pub(crate) fn fetch(&self, store: &Store, manifest: &Manifest) -> io::Result<Snapshot> {
         self.check()?;
-        let dirs = manifest.prepare(root)?;
+        let (runtime, dir) = manifest.prepare(store)?;
         let result = (|| {
             let mut state = Progress {
                 download: self,
                 offset: 0,
             };
-            let staging = dirs[0].join("partial");
-            make_dir(&staging)?;
-            for repo in manifest.repositories {
-                let source = format!(
-                    "https://huggingface.co/{}/resolve/{}",
-                    repo.name, repo.revision
-                );
-                for &pin in repo.files {
-                    state.transfer(
-                        &source,
-                        &staging.join(pin.0),
-                        pin,
-                        false,
-                        manifest.fixture(),
-                    )?;
-                }
+            let partial = dir.join("partial");
+            let [models, helper] = ["models", "helper"].map(|name| partial.join(name));
+            for dir in [&partial, &models, &helper] {
+                make_dir(dir)?;
             }
-            if let Some(helper) = &manifest.helper {
-                let archive = dirs[0].join("helper.zip");
-                state.transfer(
-                    "https://github.com/Gldywn/gatekeeper/releases/download",
-                    &archive,
-                    helper.archive,
-                    true,
-                    manifest.fixture(),
-                )?;
-                let target = dirs[1].join("partial");
-                make_dir(&target)?;
-                helper.unpack(&archive, &target, self)?;
-                fs::remove_file(archive)?;
+            for pin in &manifest.files {
+                state.transfer(pin, &models.join(&pin.path), false)?;
             }
+            let archive = partial.join(ARCHIVE);
+            state.transfer(&runtime.archive(), &archive, true)?;
+            runtime.unpack(&archive, &helper, self)?;
+            manifest.verify_files(&models, Some(self))?;
             let id = Uuid::new_v4();
-            for dir in &dirs {
-                self.check()?;
-                fs::rename(dir.join("partial"), dir.join(id.to_string()))?;
-                File::open(dir)?.sync_all()?;
-            }
-            let snapshot = manifest.snapshot(root, id)?;
-            manifest.verify(root, &snapshot, Some(self))?;
+            let [shared, own] = manifest.folders(store, id);
+            // The app's own folder comes first: its name lets a later launch collect the other.
+            fs::rename(helper, own)?;
+            File::open(&dir)?.sync_all()?;
+            manifest.verify_helper(store, id)?;
             self.check()?;
-            // A first install can retry initialization offline. Never replace
-            // an existing installation with one that cannot initialize.
-            if dirs[0].join("active").try_exists()? {
-                manifest.initialize(root, &snapshot)?;
-                if manifest.snapshot(root, id)? != snapshot {
-                    return Err(InvalidData.into());
-                }
-            }
-            let draft = dirs[0].join("active.new");
-            let mut record = create(&draft, false)?;
+            fs::rename(models, shared)?;
+            File::open(&store.models)?.sync_all()?;
+            let snapshot = manifest.snapshot(store, id)?;
+            let draft = dir.join("active.new");
+            let mut record = create(&draft)?;
             serde_json::to_writer(&mut record, &snapshot.generation)?;
             record.sync_all()?;
             let mut progress = self.progress.lock().unwrap();
@@ -599,36 +605,15 @@ impl Download {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             // Only this rename makes both directories visible to readers.
-            fs::rename(draft, dirs[0].join("active"))?;
+            fs::rename(draft, dir.join("active"))?;
             *progress = None;
             Ok(snapshot)
         })();
         // Publication is final. Failed collection is retried at the next launch.
-        let _ = manifest.cleanup(root);
+        let _ = manifest.cleanup(store);
         result
     }
 }
 
 #[cfg(test)]
-pub(crate) fn invalid_bundle(root: &Path) -> PathBuf {
-    let dir = &LAYA.prepare(root).unwrap()[0];
-    let id = Uuid::new_v4();
-    let folder = dir.join(id.to_string());
-    make_dir(&folder).unwrap();
-    for &(name, bytes, _) in crate::laya::REPOSITORY.files {
-        create(&folder.join(name), false)
-            .unwrap()
-            .set_len(bytes)
-            .unwrap();
-    }
-    let snapshot = LAYA.snapshot(root, id).unwrap();
-    serde_json::to_writer(
-        create(&dir.join("active"), false).unwrap(),
-        &snapshot.generation,
-    )
-    .unwrap();
-    folder
-}
-
-#[cfg(all(test, debug_assertions))]
 mod tests;

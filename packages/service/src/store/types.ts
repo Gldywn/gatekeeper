@@ -22,7 +22,7 @@ export class StoreError extends Error {
   }
 }
 
-// A saved profile at one revision: what a grant, a claim and the history are bound to.
+// Grants and claims bind to one revision of a saved profile.
 export interface Destination {
   profileId: string;
   destinationRevision: string;
@@ -87,7 +87,7 @@ export type Outcome =
       // The reason starts with words a person typed (recorded for a person's decline only).
       reasonTyped?: boolean;
     }
-  | { status: "failed"; error: string };
+  | { status: "failed"; error: string; archive?: Buffer };
 
 export interface SessionMeta {
   sessionId: string;

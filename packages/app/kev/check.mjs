@@ -1,9 +1,12 @@
 // Proves the built helper is relocatable and isolated: installed the way the app's installer
 // does into a path with spaces, with the original set aside, it runs with an empty environment,
-// refuses arguments and ignores hostile Python files and settings.
-import { execFileSync, spawnSync } from "node:child_process";
+// refuses arguments, ignores hostile Python files and settings, starts no process and leaves
+// with its parent.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,14 +18,23 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { BUILD, KEV, matches } from "./inputs.mjs";
+import { setTimeout as wait } from "node:timers/promises";
+import { KEV, MODELS, matches, ROOT } from "./inputs.mjs";
+import { OUT } from "./variant.mjs";
 
-const mode = process.argv.slice(2).join(" ");
-if (mode !== "" && mode !== "--signed") throw Error("usage: kev:check [--signed]");
+const modes = process.argv.slice(2).filter((arg) => arg !== "--proof");
 // Signed: install from the ZIP and start the helper from a host signed as the app, to prove
 // the sandbox, the model group, the private socket and the launch constraint.
-const signed = mode === "--signed";
-const OUT = join(BUILD, "out");
+const signed = modes[0] === "--signed";
+// Probes: the same host and probes with nothing signed, so nothing confines the helper. They must
+// then succeed, or a refusal in the signed run would prove nothing. Only the Keychain refuses both.
+const probes = modes[0] === "--probes";
+const hosted = signed || probes;
+// Model: also run the real scorer on the files kev:prepare --models fetched. Only an ad hoc or
+// unsigned helper can start here, since a signed one accepts no parent but the app.
+const model = modes[0] === "--model";
+if (modes.length > Number(hosted || model))
+  throw Error("usage: kev:check [--proof] [--signed | --probes | --model]");
 const APP = join(OUT, "GatekeeperKev.app");
 const AWAY = `${APP}.away`;
 if (!existsSync(APP)) throw Error("no helper to check; run kev:build");
@@ -34,6 +46,9 @@ if (signed && !(team && process.env.GATEKEEPER_SIGNING_IDENTITY))
   throw Error(
     "--signed needs a Developer ID helper from sign.sh and kev:archive, and its identity",
   );
+
+if (probes && team)
+  throw Error("--probes needs an ad hoc helper: a signed one starts only from the app");
 
 const root = mkdtempSync(join(tmpdir(), "kev check "));
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
@@ -88,11 +103,24 @@ const home = join(root, "empty home");
 mkdirSync(home);
 
 const parent = inventory.identifier.replace(/\.kev$/, "");
-const group = `${team}.${parent}.models`;
+const group = signed ? `${team}.${parent}.models` : join(root, "plain group");
 const hostFile = join(root, "host file");
 const hosts = {};
+const compile = (name) => {
+  hosts[name] = join(root, `host ${name}`);
+  const clang = ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-fobjc-arc"];
+  const frameworks = ["-framework", "Foundation", "-framework", "Security"];
+  const files = [...frameworks, join(KEV, "host.m"), "-o", hosts[name]];
+  execFileSync("/usr/bin/xcrun", [...clang, ...files], {
+    env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() },
+  });
+};
+if (hosted) writeFileSync(hostFile, "host data\n");
+if (probes) {
+  mkdirSync(group, { mode: 0o700 });
+  compile("app");
+}
 if (signed) {
-  writeFileSync(hostFile, "host data\n");
   // The installer's own check: the bundle as extracted, its nested code, the app's team.
   const requirement =
     `identifier "${inventory.identifier}" and anchor apple generic` +
@@ -108,15 +136,11 @@ if (signed) {
 </dict></plist>
 `,
   );
-  const tools = { env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir() } };
   for (const [name, identifier] of [
     ["app", parent],
     ["other", `${parent}.other`],
   ]) {
-    hosts[name] = join(root, `host ${name}`);
-    const clang = ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-fobjc-arc"];
-    const files = ["-framework", "Foundation", join(KEV, "host.m"), "-o", hosts[name]];
-    execFileSync("/usr/bin/xcrun", [...clang, ...files], tools);
+    compile(name);
     execFileSync("/usr/bin/codesign", [
       "--force",
       "--sign",
@@ -136,17 +160,37 @@ if (signed) {
   }
 }
 
-// Signed, the host prints its own report after the helper's output.
-const helper = (args, env, cwd = root, host = hosts.app) => {
-  const options = { env, cwd, encoding: "utf8", timeout: 300_000 };
-  if (!signed) return spawnSync(executable, args, options);
-  const r = spawnSync(host, [executable, group, hostFile, ...args], options);
-  const lines = r.stdout.split("\n").filter(Boolean);
+// The scorer needs model files, so the checks below run their own script in its place. Only
+// the seal protects this file, which is why the app verifies it before every start.
+const entry = join(moved, "Contents/Resources/gatekeeper_kev.py");
+const scorer = readFileSync(entry);
+copyFileSync(join(KEV, "check.py"), entry);
+if (signed) {
+  // The copy keeps the sandbox, runtime and launch constraint it was verified with above.
+  const kept = "--preserve-metadata=identifier,entitlements,flags,runtime,launch-constraints";
+  const identity = process.env.GATEKEEPER_SIGNING_IDENTITY;
+  const sign = ["--force", "--sign", identity, "--timestamp=none", kept, moved];
+  execFileSync("/usr/bin/codesign", sign);
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", "--deep", moved]);
+}
+
+// The host starts without HOME, through which macOS finds the person's keychain. A prefix marks
+// what only the helper gets.
+const start = ({ HOME, ...env }) => ({ ...env, KEV_CHILD_HOME: HOME });
+// The host prints its own report after the helper's output.
+const split = (output) => {
+  const lines = output.split("\n").filter(Boolean);
   let outcome = null;
   try {
     outcome = JSON.parse(lines.pop());
   } catch {}
-  const stdout = lines.length ? `${lines.join("\n")}\n` : "";
+  return { outcome, stdout: lines.length ? `${lines.join("\n")}\n` : "" };
+};
+const helper = (args, env, cwd = root, host = hosts.app) => {
+  const options = { env: hosted ? start(env) : env, cwd, encoding: "utf8", timeout: 300_000 };
+  if (!hosted) return spawnSync(executable, args, options);
+  const r = spawnSync(host, [executable, group, hostFile, ...args], options);
+  const { outcome, stdout } = split(r.stdout);
   return { status: outcome?.exit, signal: outcome?.signal, stdout, stderr: r.stderr, outcome };
 };
 const results = [];
@@ -166,33 +210,96 @@ try {
   );
   if (report) console.log(JSON.stringify({ ...report, path: report.path.length }));
   expect("writes nothing in HOME", readdirSync(home).length === 0, readdirSync(home).join("\n"));
+  // The limit refuses with EAGAIN. A sandbox can refuse first, with an error of its own.
+  expect(
+    "cannot start a child process",
+    report?.children.length === 2 &&
+      report.children.every((v) => v === "EAGAIN" || (signed && v === "EPERM")),
+    JSON.stringify(report?.children),
+  );
 
-  if (signed) {
+  if (hosted) {
     const s = report?.sandbox ?? {};
-    const detail = JSON.stringify(s);
+    const detail = JSON.stringify({ helper: s, host: clean.outcome });
     const denied = (v) => v === "EPERM" || v === "EACCES";
-    const trim = (p) => p?.replace(/\/+$/, "");
     let echoed = null;
     try {
       echoed = JSON.parse(clean.outcome.reply).nonce;
     } catch {}
-    expect("the host reaches the model group and loopback", clean.outcome?.loopback === true, "");
-    expect("the helper answers on its private socket", echoed === clean.outcome?.nonce, "");
-    expect("the helper runs in the app sandbox", s.sandboxed === true, detail);
+    // Each refusal counts only because the host itself can do the same thing.
+    const { loopback, socket, keychain } = clean.outcome ?? {};
+    expect(
+      "the host reaches the model group, both sockets and its Keychain item",
+      loopback === true && socket === true && keychain === 0,
+      detail,
+    );
+    expect("the helper answers on its private socket", echoed === clean.outcome?.nonce, detail);
     expect("the helper reads the model group", s.group === true, detail);
-    expect("the helper cannot read the host's files", denied(s.host_file), detail);
+    const attempts = {
+      "read the host's files": [s.host_file],
+      "change the host's files or add one": [s.create, s.change],
+      "reach the app's Unix sockets": [s.unix],
+      "connect, send or listen": [s.connect, s.send, s.listen],
+    };
+    for (const [what, got] of Object.entries(attempts))
+      if (signed) expect(`the helper cannot ${what}`, got.every(denied), detail);
+      else
+        expect(
+          `a free helper can ${what}`,
+          got.every((v) => v === "allowed"),
+          detail,
+        );
+    // Either the item is found and its secret refused, with prompts off (-25308 or -25293), or the
+    // keychain file is out of reach and nothing is found (-25300). Any other number is a failure.
+    const k = s.keychain ?? {};
+    const refused = k.item === 0 && [-25308, -25293].includes(k.secret);
+    const hidden = denied(k.file) && k.item === -25300 && k.secret === -25300;
     expect(
-      "the helper cannot connect, send or listen",
-      denied(s.connect) && denied(s.send) && denied(s.listen),
+      "the helper cannot read the app's Keychain item",
+      keychain === 0 && k.prompts === false && (refused || hidden),
       detail,
     );
-    expect(
-      "temporary files go to the container's folder",
-      typeof s.temporary === "string" && trim(s.temporary) === trim(s.tmpdir) && s.tmpdir !== "/",
-      detail,
-    );
-    expect("no OpenMP shared memory warning", !clean.stderr.includes("Can't set size"), "");
+    if (signed) {
+      const trim = (p) => p?.replace(/\/+$/, "");
+      expect("the helper runs in the app sandbox", s.sandboxed === true, detail);
+      expect(
+        "the host's files are as they were",
+        !existsSync(`${hostFile}.new`) && readFileSync(hostFile, "utf8") === "host data\n",
+        detail,
+      );
+      expect(
+        "temporary files go to the container's folder",
+        typeof s.temporary === "string" && trim(s.temporary) === trim(s.tmpdir) && s.tmpdir !== "/",
+        detail,
+      );
+      expect("no OpenMP shared memory warning", !clean.stderr.includes("Can't set size"), "");
+    }
     if (clean.stderr) console.log(`helper stderr:\n${clean.stderr}`);
+
+    // Ctrl-C, while the helper still imports its libraries, which takes it several seconds.
+    const interrupted = spawn(hosts.app, [executable, group, hostFile], {
+      env: start({ PATH: "/usr/bin:/bin", HOME: home }),
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    });
+    let output = "";
+    interrupted.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    const ended = once(interrupted, "close");
+    await wait(1500);
+    interrupted.kill("SIGINT");
+    await ended;
+    const { outcome } = split(output);
+    expect(
+      "the host removes its item, socket and file, even when interrupted",
+      clean.outcome?.clean === true &&
+        outcome?.signal === 9 &&
+        outcome.keychain === 0 &&
+        outcome.clean === true,
+      JSON.stringify([clean.outcome, outcome]),
+    );
   }
 
   for (const args of [["-c", "print(1)"], ["--version"], [join(hostile, "os.py")]]) {
@@ -240,6 +347,41 @@ try {
       other.signal === 9 && other.stdout === "",
       `exit ${other.status}, signal ${other.signal}, spawn ${other.outcome?.spawn}\n${other.stderr}`,
     );
+  }
+
+  if (!signed) {
+    // The app can crash while native code holds Python for good. `time` stands in for the app: it
+    // starts the helper and is killed.
+    const stuck =
+      "import ctypes, os\nprint(os.getpid(), flush=True)\nctypes.PyDLL(None).sleep(600)\n";
+    writeFileSync(entry, stuck);
+    const app = spawn("/usr/bin/time", [executable], {
+      env: {},
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const pid = Number(await Promise.race([once(app.stdout, "data"), once(app, "close")]));
+    const alive = () => {
+      try {
+        return pid > 1 && process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const started = alive();
+    app.kill("SIGKILL");
+    for (let i = 0; i < 50 && alive(); i++) await wait(100);
+    expect("leaves with its parent, even stuck in native code", started && !alive(), `pid ${pid}`);
+    if (alive()) process.kill(pid, "SIGKILL");
+  }
+
+  if (model) {
+    writeFileSync(entry, scorer);
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "evals/kev-run.ts", executable, MODELS],
+      { cwd: join(ROOT, "packages/service"), stdio: "inherit", timeout: 600_000 },
+    );
+    expect("scores the five questions within the limit, from local files", run.status === 0, "");
   }
 } finally {
   renameSync(AWAY, APP);

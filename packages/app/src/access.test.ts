@@ -30,6 +30,36 @@ it("keeps login approval, stopped, startup failure and SQLite contention distinc
   expect(serviceSheet("running", "<script>")).not.toContain("<script>");
 });
 
+it("keeps the installed version below all General settings", () => {
+  const normal = serviceSheet("running", "1.2.3");
+  expect(normal).toMatch(
+    /General.*Gatekeeper service.*Alert sound.*Usage statistics.*Version 1\.2\.3/s,
+  );
+  expect(normal).toContain('aria-label="Alert sound" checked');
+});
+
+it.each([true, false])(
+  "explains a blocked sound switch without changing the saved choice (%s)",
+  (enabled) => {
+    const sound = { enabled, blocked: true };
+    const render = () => serviceSheet("running", "1", false, false, { sound });
+    const toggle = (html: string) => html.match(/<input [^>]*data-setting="alertSound"[^>]*>/)?.[0];
+    const muted = render();
+    expect(muted).toContain('class="warning" role="alert"');
+    expect(muted).toContain(
+      'id="sound-summary">Allow notifications and sounds for Gatekeeper in System Settings > Notifications.',
+    );
+    expect(toggle(muted)).toContain('aria-describedby="sound-summary"');
+    expect(toggle(muted)).toContain("disabled");
+    expect(toggle(muted)).not.toContain("checked");
+    sound.blocked = false;
+    const allowed = render();
+    expect(allowed).not.toContain('role="alert"');
+    expect(toggle(allowed)).not.toContain("disabled");
+    expect(toggle(allowed)?.includes("checked")).toBe(enabled);
+  },
+);
+
 const agent: Agent = {
   id: "a",
   name: "Codex CLI 2",

@@ -67,6 +67,9 @@ impl Host {
             && let Some(id) = profile
         {
             if self.profiles.setup(id) != setup.as_ref() {
+                if self.reviews.running_on(id) {
+                    return Ok(Response::Done(json!({"running":true})));
+                }
                 let registry = self.profiles.registry();
                 let (access, pending) = if registry.disabled {
                     let affected = !registry.registrations.is_empty()
@@ -97,7 +100,9 @@ impl Host {
                 }
             }
         }
-        let reply = self.profiles.prepare_editor(body, setup.clone())?;
+        let reply = self
+            .profiles
+            .prepare_editor(body, setup.clone(), |id| self.reviews.running_on(id))?;
         match self.publish(body, reply)? {
             Response::Probe(conn) => {
                 let Some(setup) = setup else {

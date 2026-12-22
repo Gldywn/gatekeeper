@@ -35,8 +35,9 @@ only touch `landing/` or `legacy/` do not.
 `pnpm run bundle` in `packages/app` builds the app unsigned, then
 `packages/app/scripts/sign.sh` signs it inside out: the SQLite addon, the service,
 the relay, then the bundle, which signs the main executable. Each gets its own
-identifier, derived from the bundle identifier, and only the service gets an
-entitlement, `com.apple.security.cs.allow-jit`, for V8 and WebAssembly. No binary
+identifier, derived from the bundle identifier. The service gets
+`com.apple.security.cs.allow-jit`, for V8 and WebAssembly. In a Developer ID build the main
+executable gets the group of model files it shares with the Kev helper. No binary
 may disable library validation. The script never signs with `--deep`, and it fails
 on unexpected nested code, a missing or extra entitlement, or a missing hardened
 runtime.
@@ -53,7 +54,8 @@ the read driver against the team in the app's own signature. Ad hoc builds compa
 hashes only.
 
 Before distribution, run `node packages/app/src-tauri/check-bundle.mjs --signed`
-on the signed app. It verifies every signature and entitlement, then starts the
+on the signed app. It verifies every signature and entitlement, checks that no test code is
+in the release, then starts the
 hardened service to load SQLite and the PostgreSQL grammar together. Stop the
 release on any failure.
 
@@ -75,11 +77,10 @@ every executable and adds three things nothing else in the bundle gets:
 
 The app is the helper's bundle identifier without `.kev`. The release copy,
 `dev.trygatekeeper.desktop.kev`, trusts only `dev.trygatekeeper.desktop` and uses the group
-`<team>.dev.trygatekeeper.desktop.models`. A proof copy for the signed proof app is meant to be
-the same unsigned build with `dev.trygatekeeper.proof.kev` in its `Info.plist`, so that it
-trusts only `dev.trygatekeeper.proof` and has its own group and container, its unsigned
-files differing from the release copy's in `Info.plist` alone. The build does not produce
-that copy yet.
+`<team>.dev.trygatekeeper.desktop.models`. `kev:build --proof` makes the copy for the proof app:
+the same files with `dev.trygatekeeper.proof.kev` in `Info.plist`, so that it trusts only
+`dev.trygatekeeper.proof` and has its own group and container. `sign.sh` gives a Developer ID
+build of the app the matching group.
 
 An ad hoc helper gets none of these: a sandboxed ad hoc run would create the helper's container
 for a signature no release carries, and library validation stops hardened ad hoc code.
@@ -88,6 +89,10 @@ After signing, `kev:archive` runs `sign.sh --verify`, then rewrites the inventor
 signed bundle and writes the ZIP in that order. `kev:check --signed` proves the boundary on
 this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
 publishing its ZIP: it verifies that bundle the same way before pinning it.
+
+`packages/app/kev/release.json` names the published helper. While it holds `null`, the app lists
+Kev-4B as Unavailable. After publishing the ZIP, copy the `pin.json` that `kev:archive` wrote
+and add the `url` of the release asset.
 
 The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
 packages that load them. `syspolicy_check notary-submission` warns once for each of them that

@@ -74,7 +74,7 @@ impl Run {
             || run.sql.len() > 1_048_576
             || run.sql.contains('\0')
             || run.deadline <= now()
-            || !(1..=i32::MAX as u32).contains(&run.timeout_ms)
+            || run.timeout_ms > i32::MAX as u32
             || !(1..=if change { MAX_ROWS } else { 100_000 }).contains(&run.max_rows)
             || !(1..=8_388_608).contains(&run.max_bytes)
         {
@@ -211,6 +211,8 @@ pub(crate) fn isolated_database(connection: &Connection) -> bool {
 
 #[derive(Default)]
 struct Stop {
+    #[cfg(debug_assertions)]
+    commit_wait_cap: Option<Duration>,
     closing: bool,
     done: bool,
     outcome: Option<Value>,
@@ -228,6 +230,8 @@ impl Stop {
 
 #[derive(Default)]
 pub struct Executor {
+    #[cfg(debug_assertions)]
+    pub commit_wait_cap: Option<Duration>,
     closed: bool,
     used: HashMap<String, Arc<Mutex<Stop>>>,
     workers: Vec<JoinHandle<()>>,
@@ -237,6 +241,19 @@ pub struct Executor {
 pub type Handoff = Box<dyn FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()> + Send>;
 
 impl Executor {
+    #[cfg(test)]
+    pub(crate) fn hold_slots(&mut self) -> Vec<mpsc::Sender<()>> {
+        (0..16)
+            .map(|_| {
+                let (hold, wait) = mpsc::channel();
+                self.workers.push(std::thread::spawn(move || {
+                    let _ = wait.recv();
+                }));
+                hold
+            })
+            .collect()
+    }
+
     pub fn run(
         &mut self,
         connection: Connection,
@@ -261,6 +278,11 @@ impl Executor {
         self.start(connection, Run::parse_change(body, lease), handoff, reply);
     }
 
+    pub(crate) fn has_capacity(&mut self) -> bool {
+        self.workers.retain(|w| !w.is_finished());
+        !self.closed && self.workers.len() < 16
+    }
+
     fn start(
         &mut self,
         connection: Connection,
@@ -271,11 +293,14 @@ impl Executor {
         let Ok(run) = run else {
             return reply(failure("refused", false, None));
         };
-        self.workers.retain(|w| !w.is_finished());
-        if self.closed || self.used.contains_key(&run.attempt_id) || self.workers.len() >= 16 {
+        if !self.has_capacity() || self.used.contains_key(&run.attempt_id) {
             return reply(failure("refused", false, None));
         }
-        let stop = Arc::new(Mutex::new(Stop::default()));
+        let stop = Arc::new(Mutex::new(Stop {
+            #[cfg(debug_assertions)]
+            commit_wait_cap: self.commit_wait_cap,
+            ..Stop::default()
+        }));
         self.used.insert(run.attempt_id.clone(), stop.clone());
         self.workers.push(std::thread::spawn(move || {
             let value = execute(connection, run, &stop, handoff);
@@ -316,6 +341,12 @@ impl Executor {
         rx
     }
 
+    pub(crate) fn interrupt(&self, id: &str) {
+        if let Some(stop) = self.used.get(id) {
+            stop.lock().unwrap_or_else(PoisonError::into_inner).closing = true;
+        }
+    }
+
     pub fn close(&mut self) {
         self.closed = true;
         for stop in self.used.values() {
@@ -334,12 +365,43 @@ impl Drop for Executor {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct QueryActivity(*mut std::ffi::c_void);
+
+#[cfg(target_os = "macos")]
+impl QueryActivity {
+    fn begin() -> Self {
+        unsafe extern "C" {
+            fn begin_query_activity() -> *mut std::ffi::c_void;
+        }
+        Self(unsafe { begin_query_activity() })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for QueryActivity {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn end_query_activity(token: *mut std::ffi::c_void);
+        }
+        unsafe { end_query_activity(self.0) };
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn running_query_holds_a_system_activity() {
+    assert!(!QueryActivity::begin().0.is_null());
+}
+
 fn execute(
     connection: Connection,
     request: Run,
     stop: &Mutex<Stop>,
     handoff: Option<Handoff>,
 ) -> Value {
+    #[cfg(target_os = "macos")]
+    let _activity = QueryActivity::begin();
     let job = Job {
         connection,
         request,
@@ -350,7 +412,9 @@ fn execute(
     let mut dispatched = false;
     supervise(payload, Some(&job.request), &mut dispatched, stop, handoff).unwrap_or_else(|e| {
         let state = stop.lock().unwrap();
-        let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent");
+        // The host can reject the handoff because Stop arrived while it held the lock.
+        let sent = state.outcome.as_ref().is_some_and(|v| v["kind"] == "sent")
+            || (!dispatched && !state.waiting.is_empty());
         failure(
             if state.closing {
                 "connection"
@@ -409,6 +473,15 @@ fn check_memory(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
+// PostgreSQL disables statement_timeout during COMMIT. Only this deadline bounds the wait.
+fn commit_wait(timeout_ms: u32) -> Duration {
+    if timeout_ms == 0 {
+        Duration::from_secs(600)
+    } else {
+        Duration::from_millis(u64::from(timeout_ms) + 1000).max(Duration::from_secs(31))
+    }
+}
+
 fn supervise(
     mut payload: Vec<u8>,
     request: Option<&Run>,
@@ -436,7 +509,16 @@ fn supervise(
     let result = (|| {
         let mut child = cmd.spawn()?;
         drop(cmd);
-        let mut until = Instant::now() + Duration::from_secs(12);
+        let mut until = Some(Instant::now() + Duration::from_secs(12));
+        let running_deadline = |run: &Run| {
+            (run.timeout_ms > 0)
+                .then(|| Instant::now() + Duration::from_millis(u64::from(run.timeout_ms) + 1000))
+        };
+        let stop_deadline = |until: Option<Instant>| {
+            let grace = Instant::now() + Duration::from_secs(3);
+            Some(until.map_or(grace, |end| end.min(grace)))
+        };
+        let mut decided = false;
         let value = (|| {
             payload.push(b'\n');
             pipe.write_all(&payload)?;
@@ -449,11 +531,13 @@ fn supervise(
             // Any stop request before the commit decision rolls a change back, even one whose
             // cancel could not be sent: the person asked for no change.
             let mut asked = false;
-            let mut decided = false;
             loop {
-                if Instant::now() >= until
+                if until.is_some_and(|end| Instant::now() >= end)
                     || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
                 {
+                    if asked {
+                        return Err(io::ErrorKind::BrokenPipe.into());
+                    }
                     return Err(io::ErrorKind::TimedOut.into());
                 }
                 check_memory(child.id())?;
@@ -468,6 +552,7 @@ fn supervise(
                             return Err(io::ErrorKind::Interrupted.into());
                         }
                         pipe.write_all(b"S")?;
+                        until = stop_deadline(until);
                         stopping = true;
                         asked = true;
                     }
@@ -491,7 +576,6 @@ fn supervise(
                 if stopping && (out.starts_with(b"sent\n") || out.starts_with(b"error\n")) {
                     let result = if out[0] == b's' {
                         out.drain(..5);
-                        until = until.min(Instant::now() + Duration::from_secs(3));
                         json!({"kind":"sent"})
                     } else {
                         out.drain(..6);
@@ -517,8 +601,7 @@ fn supervise(
                             return Err(io::ErrorKind::TimedOut.into());
                         }
                         *dispatched = true;
-                        until = Instant::now()
-                            + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                        until = running_deadline(run);
                         pipe.write_all(b"R")?;
                         pipe.set_read_timeout(Some(Duration::from_secs(1)))?;
                         let mut ack = [0];
@@ -543,15 +626,20 @@ fn supervise(
                     if state.closing {
                         return Err(io::ErrorKind::Interrupted.into());
                     }
-                    let commit = !asked && state.waiting.is_empty();
+                    // A change can finish draining after the server stopped timing it.
+                    let expired =
+                        until.is_some_and(|end| Instant::now() + Duration::from_secs(1) >= end);
+                    let commit = !expired && !asked && state.waiting.is_empty();
                     if commit {
                         // From here a stop can no longer undo the change.
                         state.outcome = Some(json!({"kind":"committing"}));
-                        until = Instant::now()
-                            + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                        let wait = commit_wait(run.timeout_ms);
+                        #[cfg(debug_assertions)]
+                        let wait = state.commit_wait_cap.map_or(wait, |cap| wait.min(cap));
+                        until = Some(Instant::now() + wait);
                     } else {
                         state.answer(json!({"kind":"sent"}));
-                        until = until.min(Instant::now() + Duration::from_secs(3));
+                        until = stop_deadline(until);
                     }
                     pipe.write_all(if commit { b"C" } else { b"A" })?;
                     decided = true;
@@ -567,8 +655,17 @@ fn supervise(
             serde_json::from_slice(&out).map_err(io::Error::other)
         })();
         drop(pipe);
-        if value.is_ok() {
-            let grace = Instant::now() + Duration::from_millis(500);
+        // EOF asks the child to cancel the backend. Give its bounded cancel time to finish.
+        let interrupt = *dispatched
+            && !decided
+            && value.as_ref().is_err_and(|e| {
+                matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::TimedOut
+                )
+            });
+        if value.is_ok() || interrupt {
+            let grace = Instant::now() + Duration::from_millis(if interrupt { 2250 } else { 500 });
             while Instant::now() < grace && child.try_wait()?.is_none() {
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -588,6 +685,19 @@ fn supervise(
 }
 
 #[test]
+fn commit_has_its_own_reply_deadline() {
+    for (limit, seconds) in [
+        (0, 600),
+        (100, 31),
+        (30_000, 31),
+        (60_000, 61),
+        (1_800_000, 1801),
+    ] {
+        assert_eq!(commit_wait(limit), Duration::from_secs(seconds));
+    }
+}
+
+#[test]
 fn rejects_malformed_runs_and_expired_leases() {
     let run = json!({"attemptId":"a","sql":" select 1 ","access":"read","timeoutMs":3000,"deadline":now()+60_000,"maxRows":1,"maxBytes":1});
     assert_eq!(Run::parse(&run, u64::MAX).unwrap().sql, " select 1 ");
@@ -597,7 +707,7 @@ fn rejects_malformed_runs_and_expired_leases() {
         ("access", json!("write")),
         ("attemptId", json!("")),
         ("deadline", json!(-1)),
-        ("timeoutMs", json!(0)),
+        ("timeoutMs", json!(-1)),
         ("maxRows", json!(1.1)),
         ("maxBytes", json!(0)),
     ] {

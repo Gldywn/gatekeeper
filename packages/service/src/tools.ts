@@ -8,6 +8,7 @@ import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./meta
 import { proposalFields, proposePermissions } from "./permissions.js";
 import { responseSignal } from "./protocol.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
+import { schemaOff } from "./schema-payload.js";
 import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedbackSchema, proposeFeedback } from "./store/feedback.js";
 import { cancel, getForSession, settleQueue } from "./store/requests.js";
@@ -327,6 +328,7 @@ export function registerTools(
       if (!authorized()) return fail("Session unavailable.");
       if (typeof meta.metadata === "string") {
         const answer = finishMetadata(ctx, meta.metadata, sessionId, registrationId);
+        if (answer?.end === "schemaOff" && authorized()) return fail(schemaOff);
         if (answer?.end === "failed")
           return fail("The connection failed. The request was not sent.");
         if (answer?.end === "cancelled")

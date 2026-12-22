@@ -7,7 +7,7 @@ mod proof;
 
 use gatekeeper_app::{
     launch::Launch,
-    service::{Exit, Host},
+    service::{AuditSave, Exit, Host},
 };
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -108,23 +108,27 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
                 | "mode"
                 | "dismissSchema"
                 | "export"
+                | "exportAudit"
                 | "copy"
                 | "feedback"
                 | "openIssue"
                 | "settings"
                 | "save"
                 | "setUsage"
+                | "setAlertSound"
                 | "usageCommand"
                 | "serviceAction"
                 | "quit"
                 | "saveModel"
                 | "testModel"
                 | "downloadModel"
+                | "checkModel"
                 | "cancelDownload"
                 | "removeModel"
                 | "autoMode"
                 | "permissions"
                 | "releaseNotes"
+                | "repository"
                 | "installUpdate"
         )
     ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
@@ -137,6 +141,18 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
     ) {
         return editor::layout(&window, body);
     }
+    if let Some(enabled) = body["enabled"].as_bool()
+        && body == &serde_json::json!({"action":"setAlertSound","enabled":enabled})
+    {
+        #[cfg(not(feature = "proof"))]
+        unsafe {
+            unsafe extern "C" {
+                fn set_alert_sound(enabled: bool);
+            }
+            set_alert_sound(enabled);
+        }
+        return Ok(enabled.into());
+    }
     if body == &serde_json::json!({"action":"usageCommand"}) {
         #[cfg(not(feature = "proof"))]
         unsafe {
@@ -147,13 +163,14 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         }
         return Ok(true.into());
     }
-    if body == &serde_json::json!({"action":"releaseNotes"}) {
+    let repository = body == &serde_json::json!({"action":"repository"});
+    if repository || body == &serde_json::json!({"action":"releaseNotes"}) {
         #[cfg(not(feature = "proof"))]
         unsafe {
             unsafe extern "C" {
-                fn release_notes();
+                fn open_repository(releases: bool);
             }
-            release_notes();
+            open_repository(!repository);
         }
         return Ok(true.into());
     }
@@ -191,6 +208,35 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
             window.app_handle().exit(0);
         }
         return Ok(true.into());
+    }
+    if matches!(
+        body["action"].as_str(),
+        Some("exportAudit" | "cancelAudit" | "auditDays" | "auditCount")
+    ) {
+        return window.state::<AuditSave>().run(&host, body, |name| {
+            #[cfg(feature = "proof")]
+            return proof::audit_path(&window, name);
+            #[cfg(not(feature = "proof"))]
+            {
+                use std::ffi::{CStr, CString, OsStr};
+                use std::os::unix::ffi::OsStrExt;
+                unsafe extern "C" {
+                    fn audit_path(name: *const libc::c_char, path: *mut *mut libc::c_char) -> i32;
+                }
+                let name = CString::new(name).map_err(|_| ())?;
+                let mut path = std::ptr::null_mut();
+                match unsafe { audit_path(name.as_ptr(), &mut path) } {
+                    0 => Ok(None),
+                    1 if !path.is_null() => {
+                        let dest = OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes())
+                            .to_owned();
+                        unsafe { libc::free(path.cast()) };
+                        Ok(Some(dest.into()))
+                    }
+                    _ => Err(()),
+                }
+            }
+        });
     }
     if matches!(body["action"].as_str(), Some("export" | "copy")) {
         let data = body["data"]
@@ -242,7 +288,19 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         }
         (host.handle(body)?, host.probes.clone())
     };
-    Ok(response.finish(|connection| probes.test(connection)))
+    let result = response.finish(|connection| probes.test(connection));
+    #[cfg(not(feature = "proof"))]
+    if body == &serde_json::json!({"action":"service"}) {
+        unsafe extern "C" {
+            fn alert_sound(blocked: *mut bool) -> bool;
+        }
+        let mut blocked = false;
+        let enabled = unsafe { alert_sound(&mut blocked) };
+        let mut status = result;
+        status["sound"] = serde_json::json!({"enabled":enabled,"blocked":blocked});
+        return Ok(status);
+    }
+    Ok(result)
 }
 
 #[test]
@@ -471,6 +529,7 @@ fn main() {
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
                     gatekeeper_app::usage::schedule(root, app.package_info().version.to_string());
+                    app.manage(AuditSave::default());
                     app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

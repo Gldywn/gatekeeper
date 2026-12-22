@@ -1,6 +1,6 @@
 import { escapeName } from "../../ui/src/html";
 import { chevronDown, terminalIcon, xCircleIcon } from "../../ui/src/icons";
-import type { Directory, Profile } from "./profile";
+import type { Profile, SaveResult } from "./profile";
 
 export type Route = {
   id: string;
@@ -10,7 +10,7 @@ export type Route = {
   hasOutput: boolean;
 };
 type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
-export type Reply = Route | Directory | { connected: true } | { error: true };
+export type Reply = Route | SaveResult | { connected: true } | { error: true };
 type Editor = {
   form: HTMLElement;
   session: string;
