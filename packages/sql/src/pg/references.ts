@@ -17,7 +17,27 @@ type Item = {
   natural?: boolean;
   usingAlias?: string;
 };
-type Field = { scope: Scope; name?: string; qualifier?: string; schema?: string; output?: boolean };
+type Field = {
+  scope: Scope;
+  name?: string;
+  qualifier?: string;
+  schema?: string;
+  output?: boolean;
+  group?: boolean;
+};
+
+// PostgreSQL expands a trailing star and ignores any alias on it.
+function starred(value: unknown) {
+  if (!node(value)) return false;
+  const last = list(
+    node(value.ColumnRef)
+      ? value.ColumnRef.fields
+      : node(value.A_Indirection)
+        ? value.A_Indirection.indirection
+        : null,
+  ).at(-1);
+  return node(last) && node(last.A_Star);
+}
 
 function renamed(outputs: Outputs, names: string[]) {
   return outputs && [...names, ...outputs.slice(names.length)];
@@ -30,12 +50,12 @@ export function references(statement: Node, unbound: Set<Node>) {
   let blocks = 0;
   let keys = 0;
   let unresolved = false;
-  const read =
+  let read =
     node(statement.SelectStmt) &&
     !statement.SelectStmt.intoClause &&
     !statement.SelectStmt.lockingClause;
 
-  function expr(value: unknown, scope: Scope, ctes: Ctes, output = false): void {
+  function expr(value: unknown, scope: Scope, ctes: Ctes, alias?: "output" | "group"): void {
     if (Array.isArray(value)) {
       for (const part of value) expr(part, scope, ctes);
       return;
@@ -58,7 +78,7 @@ export function references(statement: Node, unbound: Set<Node>) {
         name: names[parts.length - 1],
         qualifier: names[parts.length - 2],
         schema: names[parts.length - 3],
-        output: output || undefined,
+        ...(alias && { [alias]: true }),
       });
       return;
     }
@@ -103,16 +123,35 @@ export function references(statement: Node, unbound: Set<Node>) {
   }
 
   function query(value: unknown, outer: Scope, ctes: Ctes): Outputs {
-    if (!node(value) || !node(value.SelectStmt)) throw new Incomplete();
-    return select(value.SelectStmt, outer, ctes);
+    const wrapped = only(value);
+    if (!wrapped) throw new Incomplete();
+    if (wrapped[0] === "SelectStmt") return select(wrapped[1], outer, ctes);
+    // RETURNING names are not inferred. Keep the write's sources for the card.
+    unresolved ||= blocks > 0;
+    read = false;
+    const { relation, fromClause, usingClause, withClause, ...rest } = wrapped[1];
+    const visible = withScope(withClause, ctes, null, (cte, scope) =>
+      query(cte.ctequery, outer, scope),
+    );
+    const local: number[] = [];
+    if (relation) local.push(from({ RangeVar: relation }, [], outer, new Map()));
+    for (const item of [...list(fromClause), ...list(usingClause)])
+      local.push(from(item, [...local], outer, visible));
+    expr(rest, [local, ...outer], visible);
+    unresolved ||= !!withClause || blocks > 1;
+    return null;
   }
 
   function select(s: Node, outer: Scope, inherited: Ctes): Outputs {
     if (++blocks > MAX_BLOCKS || outer.length > MAX_DEPTH) throw new Incomplete();
-    const { withClause, fromClause, larg, rarg, sortClause, distinctClause, ...rest } = s;
-    const ctes = withScope(withClause, inherited, null, (cte, visible) =>
-      renamed(query(cte.ctequery, outer, visible), strings(cte.aliascolnames)),
-    );
+    const { withClause, fromClause, larg, rarg, sortClause, distinctClause, groupClause, ...rest } =
+      s;
+    const ctes = withScope(withClause, inherited, null, (cte, visible) => {
+      const outputs = query(cte.ctequery, outer, visible);
+      return cte.search_clause || cte.cycle_clause
+        ? null
+        : renamed(outputs, strings(cte.aliascolnames));
+    });
     const local: number[] = [];
     for (const value of list(fromClause)) local.push(from(value, [...local], outer, ctes));
     const scope = [local, ...outer];
@@ -122,26 +161,41 @@ export function references(statement: Node, unbound: Set<Node>) {
     );
     // ORDER BY and DISTINCT ON prefer output aliases. Keep a namesake input
     // for enforcement, never for learning a correction.
-    const aliases = new Set(targets.map((t) => t.name).filter(Boolean));
+    const aliases = new Set(
+      targets
+        .filter((t) => !starred(t.val))
+        .map((t) => t.name)
+        .filter(Boolean),
+    );
+    const groups = list(groupClause);
     for (const value of [
+      ...groups,
       ...list(sortClause).map((v) => (node(v) && node(v.SortBy) ? v.SortBy.node : v)),
       ...list(distinctClause),
     ]) {
       const parts = node(value) && node(value.ColumnRef) ? strings(value.ColumnRef.fields) : [];
       // A set operation can only sort by an output name or position.
-      expr(value, scope, ctes, parts.length === 1 && (node(larg) || aliases.has(parts[0])));
+      const alias = parts.length === 1 && !starred(value) && (node(larg) || aliases.has(parts[0]));
+      // GROUP BY looks for a local input before a result alias, never an outer input.
+      if (alias && groups.includes(value)) expr(value, [local], ctes, "group");
+      else expr(value, scope, ctes, alias ? "output" : undefined);
     }
     if (node(larg) && node(rarg)) {
       const outputs = select(larg, outer, ctes);
       select(rarg, outer, ctes);
       return outputs;
     }
-    const row = list(s.valuesLists)[0];
-    if (node(row) && node(row.List)) return list(row.List.items).map((_, i) => `column${i + 1}`);
+    const values = list(s.valuesLists);
+    if (values.length) {
+      const rows = values.map((row) => (node(row) && node(row.List) ? list(row.List.items) : []));
+      if (rows.some((row) => row.some(starred))) return null;
+      return rows[0].map((_, i) => `column${i + 1}`);
+    }
     // A star or an implicit expression name can hide an outer column.
     // The catalog binder treats that output list as unknown.
     const outputs: string[] = [];
     for (const t of targets) {
+      if (starred(t.val)) return null;
       if (typeof t.name === "string") outputs.push(t.name);
       else {
         const parts = node(t.val) && node(t.val.ColumnRef) ? list(t.val.ColumnRef.fields) : [];
@@ -153,23 +207,7 @@ export function references(statement: Node, unbound: Set<Node>) {
     return outputs;
   }
 
-  if (read) query(statement, [], new Map());
-  else {
-    // Writes can display hits, but never offer corrections or run automatically.
-    const wrapped = only(statement);
-    if (!wrapped) throw new Incomplete();
-    const { relation, fromClause, usingClause, withClause, ...rest } = wrapped[1];
-    const ctes = new Map<string, Outputs>();
-    const local: number[] = [];
-    for (const value of [
-      ...(relation ? [{ RangeVar: relation }] : []),
-      ...list(fromClause),
-      ...list(usingClause),
-    ])
-      local.push(from(value, [...local], [], ctes));
-    expr(rest, [local], ctes);
-    unresolved = !!withClause || blocks > 1;
-  }
+  query(statement, [], new Map());
   if (sources.length > 16 || fields.length + keys > 256 || items.length > 256)
     throw new Incomplete();
   return { sources, items, fields, read, unresolved };

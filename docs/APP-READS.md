@@ -193,13 +193,15 @@ Sometimes the app can identify every table but cannot tell which column
 a name refers to. For example, a function in `FROM` can supply a column
 with the same name as an outer column. Any mark on any of the tables
 or their dependencies then requires review, even on a different column.
-If none has a mark, the permission check passes without offering corrections.
-The model, routine and view checks still apply.
+The card lists the marks that may apply. It offers no corrections while
+the columns are uncertain. If none of these tables has a mark, the read
+passes the permission check. The model, routine and view checks still apply.
 
 An unknown relation, unsupported syntax or a failed catalog check always
 requires review. The same applies past the lookup limits of 16 table
 occurrences, 256 column references, 256 sources and joins, 64 query blocks,
-eight outer scopes or 32,768 candidate targets including dependencies. A person
+eight outer scopes or 32,768 targets including dependencies. For a partition
+read, each partition counts only the columns the statement uses. A person
 can still approve the original statement once. Rules follow exact schema,
 table and column names. Review them after renaming or replacing database
 objects. Renaming a saved connection preserves its rules. Changing its

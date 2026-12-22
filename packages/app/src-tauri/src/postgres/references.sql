@@ -37,20 +37,16 @@
       AND (d.refobjsubid=0 OR a.attnum=d.refobjsubid)
     WHERE w.ev_class=t.oid AND w.ev_type='1'
   ) link
-), candidates AS (
-  SELECT t.oid,k.col,t.origin FROM touched t JOIN sources s ON s.source_id=t.origin
-  CROSS JOIN LATERAL unnest(s.columns || ARRAY[NULL::text]) k(col)
-  UNION ALL
-  SELECT oid,col,NULL FROM touched WHERE origin IS NULL
 ), resolved AS (
-  SELECT oid,col,array_agg(origin) FILTER (WHERE origin IS NOT NULL) AS origins,
-    bool_or(origin IS NULL) AS dependency FROM candidates GROUP BY oid,col
+  SELECT oid,array_agg(DISTINCT origin) FILTER (WHERE origin IS NOT NULL) AS origins,
+    array_agg(DISTINCT col) FILTER (WHERE origin IS NULL) AS dependencies
+  FROM touched GROUP BY oid
 ), targets AS (
-  SELECT n.nspname AS schema,c.relname AS "table",t.col AS "column",
-    a.attnum IS NOT NULL AS editable, t.origins, t.dependency
+  -- A wide partition tree can have many more columns than the statement uses.
+  SELECT n.nspname AS schema,c.relname AS "table",t.origins,t.dependencies,
+    ARRAY(SELECT a.attname FROM readable_columns a WHERE a.attrelid=r.oid) AS editable
   FROM resolved t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
   LEFT JOIN readable r ON r.oid=c.oid
-  LEFT JOIN readable_columns a ON a.attrelid=r.oid AND a.attname::text=t.col
   LIMIT 32769
 )
 SELECT json_build_object(

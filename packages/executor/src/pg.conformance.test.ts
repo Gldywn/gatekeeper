@@ -23,6 +23,13 @@ conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");
   conformance({ name: "libpq", create: native, target, prepareCode: "0A000" });
+  const expanded = [
+    "SELECT (SELECT phone FROM (SELECT p.* AS phone FROM products p) s LIMIT 1) FROM users LIMIT 2",
+    "SELECT (SELECT phone FROM (SELECT (p).* AS phone FROM products p) s LIMIT 1) FROM users LIMIT 2",
+    "SELECT count(*) FROM orders o, LATERAL (VALUES (o.*)) v(a,b,phone) NATURAL JOIN users",
+    "WITH RECURSIVE t AS (SELECT 1 AS id UNION ALL SELECT id+1 FROM t WHERE id<3) CYCLE id SET phone TO '1' DEFAULT '0' USING path SELECT count(*) FROM t NATURAL JOIN users",
+    "WITH RECURSIVE t AS (SELECT 1 AS id UNION ALL SELECT id+1 FROM t WHERE id<3) SEARCH DEPTH FIRST BY id SET seq SELECT (SELECT phone FROM t LIMIT 1) FROM users",
+  ];
   it("covers the column dependencies PostgreSQL records for nested reads", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
@@ -32,6 +39,10 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     try {
       await db.query("BEGIN");
       for (const sql of [
+        ...expanded,
+        "SELECT p.* AS u FROM products p, users u ORDER BY u",
+        "SELECT lower(phone) AS p, count(*) FROM users GROUP BY p",
+        "SELECT 1 AS phone, count(*) FROM users GROUP BY phone",
         "SELECT id,total FROM orders WHERE user_id IN (SELECT id FROM users WHERE phone IS NOT NULL)",
         "SELECT (SELECT (SELECT u.phone FROM products LIMIT 1)) FROM users u",
         "SELECT (SELECT phone FROM products LIMIT 1) FROM users",
@@ -93,6 +104,17 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         const columns = rows.filter((r) => r.column !== null);
         const marks = columns.map((r) => ({ ...r, property: "personal_data", value: true }));
         const { permissions } = nativeStructure(target, { plan, marks });
+        if (expanded.includes(sql)) {
+          expect(columns, sql).toContainEqual({
+            schema: "public",
+            table: "users",
+            column: "phone",
+          });
+          expect(permissions, sql).toMatchObject({ unresolved: true, columns: [] });
+          for (const column of columns)
+            expect(permissions.hits, sql).toContainEqual({ ...column, property: "personal_data" });
+          continue;
+        }
         expect(permissions.unresolved, sql).toBe(false);
         for (const column of columns) {
           expect(permissions.columns, sql).toContainEqual(column);
@@ -110,14 +132,44 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await db.end();
     }
   }, 30000);
-  it("holds protected references before dispatch and honors independent column exceptions", async () => {
+  it("counts only used columns across wide partitions", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const db = new pg.Client(target);
+    const schema = `wide_${crypto.randomUUID().replaceAll("-", "")}`;
+    const fields = Array.from({ length: 89 }, (_, i) => `c${i + 1} int`).join(",");
+    await db.connect();
+    try {
+      await db.query(`CREATE SCHEMA ${schema};
+        CREATE TABLE ${schema}.events (id int,${fields}) PARTITION BY LIST(id);
+        DO $partitions$ BEGIN FOR i IN 1..400 LOOP
+          EXECUTE format('CREATE TABLE ${schema}.p%s PARTITION OF ${schema}.events FOR VALUES IN (%s)',i,i);
+        END LOOP; END $partitions$`);
+      const plan = postgresPermissions(`SELECT id,c1 FROM ${schema}.events WHERE c2>5`);
+      const mark = { schema, table: "p400", column: "c2", property: "client_data" };
+      const check = (marks: object[]) => nativeStructure(target, { plan, marks }).permissions;
+      expect(check([])).toMatchObject({
+        unresolved: false,
+        hits: [],
+        columns: expect.arrayContaining([{ schema, table: "events", column: "c2" }]),
+      });
+      expect(check([{ ...mark, value: true }])).toMatchObject({ unresolved: false, hits: [mark] });
+    } finally {
+      await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      await db.end();
+    }
+  }, 30000);
+  it("holds protected references before dispatch and honors independent column exceptions", async () => {
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions, postgresRoutines } = await import(
+      "../../service/src/postgres-input.ts"
+    );
     expect(await loadPgParser()).toBe(true);
     const executor = native(target);
     const table = { schema: "public", table: "users", property: "always_ask", value: true };
     const phone = { ...table, column: "phone" };
-    const auto = (sql: string, marks: object[] = [phone], runner = executor) => {
+    const auto = (sql: string, marks: object[] = [phone], runner = executor, routines = false) => {
       const request = {
         attemptId: crypto.randomUUID(),
         access: "read" as const,
@@ -127,11 +179,41 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         maxRows: 10,
         maxBytes: 1000,
         permissionCheck: { plan: postgresPermissions(sql), marks },
+        ...(routines && { routineCheck: postgresRoutines(sql) }),
       };
       return runner.run(request);
     };
     const held = { ok: false, dispatched: false, kind: "permissions" };
     try {
+      const personal = { ...phone, property: "personal_data" };
+      for (const sql of [...expanded, "SELECT p.* AS u FROM products p, users u ORDER BY u"]) {
+        expect(await auto(sql, [personal], executor, true), sql).toMatchObject({
+          ...held,
+          permissions: { hits: [{ table: "users", column: "phone", property: "personal_data" }] },
+        });
+      }
+      for (const sql of [
+        "SELECT count(*) FROM users NATURAL JOIN (SELECT * FROM products) p",
+        "UPDATE orders SET status = (SELECT phone FROM users LIMIT 1) WHERE user_id IN (SELECT id FROM users)",
+        "WITH gone AS (DELETE FROM users WHERE phone IS NULL RETURNING id) SELECT count(*) FROM gone",
+      ]) {
+        const plan = postgresPermissions(sql);
+        expect(nativeStructure(target, { plan, marks: [personal] }).permissions, sql).toMatchObject(
+          {
+            unresolved: true,
+            columns: [],
+            hits: [{ table: "users", column: "phone", property: "personal_data" }],
+          },
+        );
+        expect(nativeStructure(target, { plan, marks: [] }).permissions, sql).toEqual({
+          unresolved: !sql.startsWith("SELECT"),
+          columns: [],
+          hits: [],
+        });
+      }
+      expect(
+        await auto("SELECT date_trunc('day', created_at) AS day, count(*) FROM users GROUP BY day"),
+      ).toMatchObject({ ok: true });
       for (const sql of [
         "SELECT id FROM users WHERE phone IS NOT NULL",
         "SELECT u.id FROM public.users u JOIN users v ON u.phone=v.email",

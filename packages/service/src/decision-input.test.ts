@@ -184,6 +184,32 @@ it("keeps references with the FROM items visible in their clause", () => {
   expect(postgresPermissions("SELECT FROM (")).toBeNull();
 });
 
+it("only trusts exact derived column lists", () => {
+  const outputs = (query: string) =>
+    postgresPermissions(`SELECT * FROM (${query}) s`)?.items.at(-1)?.outputs;
+  for (const target of [
+    "p.* AS phone",
+    "(p).* AS phone",
+    "lower(sku)",
+    "sku::text",
+    "CASE WHEN true THEN sku END",
+    "ROW(sku)",
+    "1+1",
+  ]) {
+    expect(outputs(`SELECT ${target} FROM products p`), target).toBeNull();
+  }
+  expect(outputs("SELECT p.* FROM products p UNION ALL SELECT * FROM products")).toBeNull();
+  expect(outputs("SELECT lower(sku) AS a FROM products UNION ALL SELECT phone FROM users")).toEqual(
+    ["a"],
+  );
+  expect(outputs("VALUES (1,2), (3,4)")).toEqual(["column1", "column2"]);
+  const write = postgresPermissions(
+    "WITH gone AS (DELETE FROM users RETURNING phone AS x) SELECT x FROM gone",
+  );
+  expect(write).toMatchObject({ read: false, unresolved: true });
+  expect(write?.items.at(-1)?.outputs).toBeNull();
+});
+
 it("checks each complete model input in the adapter's own units", async () => {
   const budget = { maxInput: 4, measure: (input: string) => Buffer.byteLength(input) };
   expect(await fits(budget, ["éé"])).toBe(true);

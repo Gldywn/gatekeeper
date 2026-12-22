@@ -30,6 +30,7 @@ struct Field<'a> {
     schema: Option<&'a str>,
     scope: Vec<Vec<usize>>,
     output: Option<bool>,
+    group: Option<bool>,
 }
 
 // A merged key has already counted both inputs, and a derived output has
@@ -179,7 +180,7 @@ fn bind<'a>(
                 continue 'field;
             }
         }
-        if !direct {
+        if !direct || f.group == Some(true) {
             continue;
         }
         if f.qualifier.is_some() {
@@ -200,59 +201,78 @@ fn bind<'a>(
     Some(uses)
 }
 
+#[derive(Deserialize)]
+struct Table<'a> {
+    schema: &'a str,
+    table: &'a str,
+    origins: Option<Vec<usize>>,
+    dependencies: Option<Vec<Option<&'a str>>>,
+    editable: BTreeSet<&'a str>,
+}
+
 pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Result<(), ()> {
-    if resolved["unresolved"] != false || plan["unresolved"] != false {
-        return Err(());
-    }
-    let sources = Vec::<Source>::deserialize(&resolved["sources"]).map_err(|_| ())?;
-    if sources.len() != plan["sources"].as_array().ok_or(())?.len() {
-        return Err(());
-    }
-    let targets = resolved["targets"].as_array().ok_or(())?;
-    if targets.len() > 32768 {
+    let tables = Vec::<Table>::deserialize(&resolved["targets"]).map_err(|_| ())?;
+    if tables.len() > 32768 {
         return Err(());
     }
     let items = Vec::<Item>::deserialize(&plan["items"]).map_err(|_| ())?;
     let fields = Vec::<Field>::deserialize(&plan["fields"]).map_err(|_| ())?;
-    let Some(uses) = bind(items, fields, &sources) else {
-        // Only here do we know the complete relation closure and the local settings.
-        let tables: BTreeSet<_> = targets
-            .iter()
-            .map(|t| (t["schema"].as_str(), t["table"].as_str()))
-            .collect();
-        let hold = plan["read"] != true
-            || marks.as_array().ok_or(())?.iter().any(|m| {
-                m["value"] == true && tables.contains(&(m["schema"].as_str(), m["table"].as_str()))
-            });
-        resolved["unresolved"] = Value::Bool(hold);
-        resolved["targets"] = Value::Array(vec![]);
+    let incomplete = resolved["unresolved"] != false || plan["unresolved"] != false;
+    let sources = resolved["sources"].as_array().ok_or(())?;
+    if sources.len() != plan["sources"].as_array().ok_or(())?.len() {
+        return Err(());
+    }
+    let uses = if incomplete {
+        None
+    } else {
+        let sources = Vec::<Source>::deserialize(&resolved["sources"]).map_err(|_| ())?;
+        bind(items, fields, &sources).map(|uses| (uses, sources))
+    };
+    let Some((uses, sources)) = uses else {
+        // Only the catalog knows the full relation closure. Keep its positive
+        // marks for the card without claiming that the query reads each one.
+        let names: BTreeSet<_> = tables.iter().map(|t| (t.schema, t.table)).collect();
+        let mut marked = vec![];
+        for m in marks.as_array().ok_or(())? {
+            if m["value"] == true
+                && names.contains(&(
+                    m["schema"].as_str().ok_or(())?,
+                    m["table"].as_str().ok_or(())?,
+                ))
+            {
+                marked.push(m.clone());
+            }
+        }
+        resolved["unresolved"] =
+            Value::Bool(incomplete || plan["read"] != true || !marked.is_empty());
+        resolved["targets"] = Value::Array(marked);
         return Ok(());
     };
     let mut selected = vec![];
-    for t in targets {
-        let mut keep = t["dependency"] == true;
-        let mut direct = false;
-        let mut editable = keep;
-        for origin in t["origins"].as_array().into_iter().flatten() {
-            let i = origin.as_u64().ok_or(())? as usize;
+    for t in tables {
+        // Merge repeated sources by real column, retaining direct uses even
+        // when the same column is also reached through a view or partition.
+        let mut columns = BTreeMap::new();
+        for col in t.dependencies.into_iter().flatten() {
+            columns.insert(col, (false, true));
+        }
+        for i in t.origins.into_iter().flatten() {
             let used = uses.get(i).ok_or(())?;
-            if let Some(name) = t["column"].as_str() {
-                if let Some(&actual) = used.get(name) {
-                    keep = true;
-                    editable |= actual;
-                    direct |= actual
-                        && t["schema"] == sources[i].nspname
-                        && t["table"] == sources[i].name;
-                }
-            } else {
-                keep |= !used.values().any(|actual| *actual);
+            if !used.values().any(|actual| *actual) {
+                columns.insert(None, (false, false));
+            }
+            for (&name, &actual) in used {
+                let (direct, referenced) = columns.entry(Some(name)).or_default();
+                *direct |= actual && t.schema == sources[i].nspname && t.table == sources[i].name;
+                *referenced |= actual;
             }
         }
-        if keep {
-            let mut target = t.clone();
-            target["direct"] = Value::Bool(direct);
-            target["editable"] = Value::Bool(editable && t["editable"] == true);
-            selected.push(target);
+        if selected.len() + columns.len() > 32768 {
+            return Err(());
+        }
+        for (column, (direct, referenced)) in columns {
+            let editable = referenced && column.is_some_and(|c| t.editable.contains(c));
+            selected.push(serde_json::json!({"schema":t.schema,"table":t.table,"column":column,"direct":direct,"editable":editable}));
         }
     }
     resolved["targets"] = Value::Array(selected);
