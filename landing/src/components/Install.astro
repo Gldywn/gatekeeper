@@ -22,7 +22,7 @@ const downloadProps = macReleased
       <Filaments id="install-gold" />
       <h2 class="headline" id="install-title">Install Gatekeeper <em>in a minute.</em></h2>
       <p class="lede">Manage connections, agents, and approvals in one native app.</p>
-      <div class="circuit" aria-hidden="true">
+      <div class="circuit" aria-hidden="true" data-loop>
         <svg viewBox="0 0 480 136" fill="none" stroke="currentColor">
           <g id="traces">
             {traces.map((d) => <path d={d} />)}
@@ -53,7 +53,7 @@ const downloadProps = macReleased
     </div>
   </div>
   <section id="windows" aria-labelledby="windows-title">
-    <div class="panes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="panes" aria-hidden="true">{[0, 1, 2, 3].map((i) => <i style={`--order:${i}`}></i>)}</div>
     <div class="windows-copy">
       <span class="soon">Coming soon</span>
       <h3 id="windows-title">Gatekeeper for Windows</h3>

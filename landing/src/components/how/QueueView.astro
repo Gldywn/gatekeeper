@@ -12,6 +12,9 @@ import ui from "../../../../packages/ui/src/style.css?url";
       .mac { display:contents; --font-ui:var(--g-sans); --font-mono:var(--g-mono); --honey:#ffd17d; --ink:#f4f3f1; --sub:#aeafb9; --hair:#ffffff12; }
       .pane { border-radius:var(--r); padding-block:6px; }
       *,*::before,*::after { animation-play-state:var(--gk-play,running)!important; }
+      @media print, (prefers-reduced-motion: reduce) {
+        *,*::before,*::after { animation:none!important; }
+      }
     </style>
     <div class="mac"><slot /></div>
   </template>

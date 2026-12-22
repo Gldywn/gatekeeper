@@ -318,21 +318,39 @@ void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof) {
     [web evaluateJavaScript:source inFrame:nil inContentWorld:world completionHandler:nil];
 }
 
-int save_result(const char *format, const void *bytes, size_t count) {
-    __block int result = -1;
+static NSURL *save_url(NSString *name, int *result) {
+    __block NSURL *url = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSSavePanel *panel = [NSSavePanel savePanel];
-        NSString *extension = [NSString stringWithUTF8String:format];
-        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:extension]];
-        panel.nameFieldStringValue = [@"gatekeeper-result" stringByAppendingPathExtension:extension];
+        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:name.pathExtension]];
+        panel.nameFieldStringValue = name;
         if ([panel runModal] == NSModalResponseCancel) {
-            result = 0;
-        } else if (panel.URL.isFileURL &&
-                   [[NSData dataWithBytes:bytes length:count] writeToURL:panel.URL options:NSDataWritingAtomic error:nil]) {
-            result = 1;
+            *result = 0;
+        } else if (panel.URL.isFileURL) {
+            url = panel.URL;
         }
     });
-    return result;
+    return url;
+}
+
+int save_result(const char *format, const void *bytes, size_t count) {
+    @autoreleasepool {
+        int result = -1;
+        NSString *extension = [NSString stringWithUTF8String:format];
+        NSURL *url = save_url([@"gatekeeper-result" stringByAppendingPathExtension:extension], &result);
+        if (url && [[NSData dataWithBytes:bytes length:count] writeToURL:url options:NSDataWritingAtomic error:nil])
+            return 1;
+        return result;
+    }
+}
+
+int audit_path(const char *name, char **path) {
+    @autoreleasepool {
+        int result = -1;
+        NSURL *url = save_url([NSString stringWithUTF8String:name], &result);
+        if (url.fileSystemRepresentation && (*path = strdup(url.fileSystemRepresentation))) return 1;
+        return result;
+    }
 }
 
 void system_version(size_t *major, size_t *minor, size_t *patch) {

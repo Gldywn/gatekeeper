@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
+import { auditExport, auditInput } from "./audit-export.js";
 import { BROKER_HOST, LEASE_MS } from "./config.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
@@ -116,6 +117,7 @@ const command = z.discriminatedUnion("command", [
   collected,
   maintain,
   review,
+  z.object({ command: z.literal("audit"), ...destination, input: auditInput }).strict(),
   z
     .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
     .strict(),
@@ -278,6 +280,7 @@ export async function serveAdmin(
 ) {
   let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
   const models = new ModelReviews();
+  const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
     if (input.command === "attach") {
       models.clear();
@@ -376,11 +379,13 @@ export async function serveAdmin(
         return host.update(() => collect(ctx, input.checking));
       case "collected":
         return host.update(() => complete(ctx, input));
+      case "audit":
+        return audit(input, input.input);
       case "archive": {
         if (
           !ctx.db
             .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
-          AND r.destination_revision=p.destination_revision JOIN results k ON k.request_id=r.id
+          JOIN results k ON k.request_id=r.id
           WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
             .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
         )
@@ -395,13 +400,18 @@ export async function serveAdmin(
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated FROM requests
-            WHERE id=? AND released=1 AND profile_id=? AND destination_revision=?`)
-            .get(entry.id, input.profileId, input.destinationRevision) as
-            | { sentCount: number | null; truncated: number | null }
+            json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
+            FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+            .get(input.destinationRevision, entry.id, input.profileId) as
+            | { sentCount: number | null; truncated: number | null; previous: number }
             | undefined;
           if (!meta) throw Error();
-          const item = { ...entry, sentCount: meta.sentCount, truncated: meta.truncated === 1 };
+          const item = {
+            ...entry,
+            sentCount: meta.sentCount,
+            truncated: meta.truncated === 1,
+            ...(meta.previous && { previousDestination: true }),
+          };
           remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
           page.push(item);

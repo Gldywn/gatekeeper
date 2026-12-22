@@ -107,13 +107,13 @@ describe("kept results", () => {
     });
   });
 
-  it("serves the rows to the request's own released destination only", () => {
+  it("keeps released rows across edits of the same saved profile only", () => {
     const scoped = approve(SEALED);
     const alpha = { profileId: "alpha", destinationRevision: "1" };
     ctx.db.prepare("UPDATE requests SET profile_id = 'alpha' WHERE id = ?").run(scoped);
     expect(readArchive(ctx, scoped, alpha)).toEqual(SEALED);
     expect(readArchive(ctx, scoped, { ...alpha, profileId: "beta" })).toBeNull();
-    expect(readArchive(ctx, scoped, { ...alpha, destinationRevision: "2" })).toBeNull();
+    expect(readArchive(ctx, scoped, { ...alpha, destinationRevision: "2" })).toEqual(SEALED);
     ctx.db.prepare("UPDATE requests SET released = 0 WHERE id = ?").run(scoped);
     expect(readArchive(ctx, scoped, alpha)).toBeNull();
   });

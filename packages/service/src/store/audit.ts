@@ -63,7 +63,90 @@ export interface ActivityCursor {
   id: string;
 }
 
-/** A destination's released, decided requests, newest first, with scalar outcome facts and never
+export const ACTIVITY_SCOPE = "decided_at IS NOT NULL AND released = 1 AND profile_id = @profileId";
+
+const ACTIVITY_COLUMNS = `SELECT r.id, r.created_at, r.decided_at, r.session_id, r.sql, r.intent, r.state, r.policy_json,
+           r.verdict, r.access, r.armed_mode,
+           s.harness, s.project, s.session_label,
+           EXISTS (SELECT 1 FROM results k WHERE k.request_id = r.id) AS kept,
+           r.row_count, r.affected_rows,
+           CASE WHEN r.row_count IS NULL AND json_valid(r.result_json) THEN json_extract(r.result_json,
+             '$.reason', '$.error', '$.rowCount', '$.affectedRows') END AS facts,
+           CASE WHEN r.row_count IS NULL AND json_valid(r.result_json)
+             THEN CASE json_type(r.result_json, '$.rows')
+               WHEN 'array' THEN json_array_length(r.result_json, '$.rows') END END AS rows_length`;
+
+interface ActivityRow {
+  id: string;
+  created_at: number;
+  decided_at: number | null;
+  session_id: string;
+  sql: string;
+  intent: string | null;
+  state: RequestState;
+  row_count: number | null;
+  affected_rows: number | null;
+  facts: string | null;
+  rows_length: number | null;
+  policy_json: string | null;
+  harness: string | null;
+  project: string | null;
+  session_label: string | null;
+  kept: number;
+  verdict: string | null;
+  access: string | null;
+  armed_mode: string | null;
+}
+
+function activity(row: ActivityRow): ActivityEntry {
+  // A result decided by this version carries its counts in columns; only older or unapproved
+  // decisions, whose result_json is small or purged, are read through it.
+  const facts =
+    row.state === "approved" && row.row_count !== null
+      ? {
+          reason: null,
+          error: null,
+          rowCount: knownCount(row.row_count),
+          affectedRows: knownCount(row.affected_rows),
+        }
+      : outcomeFacts(row.state, row.facts, row.rows_length);
+  const policy = row.policy_json ? JSON.parse(row.policy_json) : undefined;
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    decidedAt: row.decided_at,
+    sessionId: row.session_id,
+    harness: row.harness,
+    project: row.project,
+    sessionLabel: row.session_label,
+    sql: row.sql,
+    intent: row.intent,
+    state: row.state,
+    reason: facts.reason,
+    error: facts.error,
+    rowCount: facts.rowCount,
+    affectedRows: facts.affectedRows,
+    approval: policy?.approval,
+    evaluation: policy?.evaluation,
+    // Any token holder can write it: a malformed one reads as not recorded.
+    autoHold: autoHoldRecord.safeParse(policy?.autoHold).data,
+    // A malformed stored record reads as not recorded, never as an all-clear.
+    sensitivity: sensitivityRecord.safeParse(policy?.sensitivity).data,
+    kept: (row.state === "approved" || row.state === "failed") && row.kept === 1,
+    declinedBy:
+      row.state === "rejected" ? declinedBy.safeParse(policy?.declinedBy).data : undefined,
+    ...(row.state === "rejected" && policy?.declinedBy === "human" && policy?.reasonTyped === true
+      ? { reasonTyped: true }
+      : {}),
+    ...(policy?.heavy === true ? { heavy: true as const } : {}),
+    // Null on a request from before these were recorded: unknown, never reclassified.
+    verdict: row.verdict,
+    access: row.access,
+    armedMode: row.armed_mode,
+  };
+}
+
+/** A saved profile's released, decided requests, newest first, with scalar outcome facts and never
  *  the rows: Recently resolved reads this every few seconds, so counts come from their columns. */
 export function listActivity(
   ctx: StoreContext,
@@ -78,101 +161,45 @@ export function listActivity(
     .prepare(
       `WITH recent AS (
          SELECT id, decided_at FROM requests
-         WHERE decided_at IS NOT NULL AND released = 1 AND profile_id = @profileId
-           AND destination_revision = @destinationRevision ${older}
+         WHERE ${ACTIVITY_SCOPE}
+           ${older}
          ORDER BY decided_at DESC, id DESC LIMIT @limit
        )
-       SELECT r.id, r.created_at, r.decided_at, r.session_id, r.sql, r.intent, r.state, r.policy_json,
-           r.verdict, r.access, r.armed_mode,
-           s.harness, s.project, s.session_label,
-           EXISTS (SELECT 1 FROM results k WHERE k.request_id = r.id) AS kept,
-           r.row_count, r.affected_rows,
-           CASE WHEN r.row_count IS NULL AND json_valid(r.result_json) THEN json_extract(r.result_json,
-             '$.reason', '$.error', '$.rowCount', '$.affectedRows') END AS facts,
-           CASE WHEN r.row_count IS NULL AND json_valid(r.result_json)
-             THEN CASE json_type(r.result_json, '$.rows')
-               WHEN 'array' THEN json_array_length(r.result_json, '$.rows') END END AS rows_length
+       ${ACTIVITY_COLUMNS}
          FROM recent JOIN requests r ON r.id = recent.id
          LEFT JOIN sessions s ON s.session_id = r.session_id
          ORDER BY r.decided_at DESC, r.id DESC`,
     )
     .all({
       profileId: destination.profileId,
-      destinationRevision: destination.destinationRevision,
       limit,
       ...(before ? { beforeAt: before.decidedAt, beforeId: before.id } : {}),
-    }) as {
-    id: string;
-    created_at: number;
-    decided_at: number | null;
-    session_id: string;
-    sql: string;
-    intent: string | null;
-    state: RequestState;
-    row_count: number | null;
-    affected_rows: number | null;
-    facts: string | null;
-    rows_length: number | null;
-    policy_json: string | null;
-    harness: string | null;
-    project: string | null;
-    session_label: string | null;
-    kept: number;
-    verdict: string | null;
-    access: string | null;
-    armed_mode: string | null;
-  }[];
-  return rows.map((row) => {
-    // A result decided by this version carries its counts in columns; only older or unapproved
-    // decisions, whose result_json is small or purged, are read through it.
-    const facts =
-      row.state === "approved" && row.row_count !== null
-        ? {
-            reason: null,
-            error: null,
-            rowCount: knownCount(row.row_count),
-            affectedRows: knownCount(row.affected_rows),
-          }
-        : outcomeFacts(row.state, row.facts, row.rows_length);
-    const policy = row.policy_json ? JSON.parse(row.policy_json) : undefined;
+    }) as ActivityRow[];
+  return rows.map(activity);
+}
+
+// Exports share the list's scalar outcome projection. A model decision in the stored
+// policy can also hold private reservation details, so only export the attribution.
+export function exportReader(ctx: StoreContext, profileId: string) {
+  const read = ctx.db.prepare(`${ACTIVITY_COLUMNS}
+    FROM requests r LEFT JOIN sessions s ON s.session_id = r.session_id
+    WHERE r.id = @id AND ${ACTIVITY_SCOPE}`);
+  return (id: string): import("@gatekeeper/shared").ActivityEntry => {
+    const row = read.get({ profileId, id }) as ActivityRow | undefined;
+    if (!row) throw Error();
+    const { verdict: _verdict, evaluation: _evaluation, approval, ...entry } = activity(row);
     return {
-      id: row.id,
-      createdAt: row.created_at,
-      decidedAt: row.decided_at,
-      sessionId: row.session_id,
-      harness: row.harness,
-      project: row.project,
-      sessionLabel: row.session_label,
-      sql: row.sql,
-      intent: row.intent,
-      state: row.state,
-      reason: facts.reason,
-      error: facts.error,
-      rowCount: facts.rowCount,
-      affectedRows: facts.affectedRows,
-      approval: policy?.approval,
-      evaluation: policy?.evaluation,
-      // Any token holder can write it: a malformed one reads as not recorded.
-      autoHold: autoHoldRecord.safeParse(policy?.autoHold).data,
-      // A malformed stored record reads as not recorded, never as an all-clear.
-      sensitivity: sensitivityRecord.safeParse(policy?.sensitivity).data,
-      kept: (row.state === "approved" || row.state === "failed") && row.kept === 1,
-      declinedBy:
-        row.state === "rejected" ? declinedBy.safeParse(policy?.declinedBy).data : undefined,
-      ...(row.state === "rejected" && policy?.declinedBy === "human" && policy?.reasonTyped === true
-        ? { reasonTyped: true }
-        : {}),
-      ...(policy?.heavy === true ? { heavy: true as const } : {}),
-      // Null on a request from before these were recorded: unknown, never reclassified.
-      verdict: row.verdict,
-      access: row.access,
-      armedMode: row.armed_mode,
+      ...entry,
+      approval:
+        approval?.source === "automatic" || approval?.source === "human"
+          ? { source: approval.source, ...(approval.confirmed === true && { confirmed: true }) }
+          : undefined,
     };
-  });
+  };
 }
 
 /** The sealed result or database message, under the same scope as the activity view.
- *  Null when none were kept or the request belongs to another destination. */
+ *  Null when none were kept or the request belongs to another profile. */
 export function readArchive(
   ctx: StoreContext,
   requestId: string,
@@ -182,10 +209,8 @@ export function readArchive(
     .prepare(
       `SELECT k.payload FROM results k JOIN requests r ON r.id = k.request_id
          WHERE k.request_id = ? AND r.state IN ('approved','failed') AND r.released = 1
-           AND r.profile_id = ? AND r.destination_revision = ?`,
+           AND r.profile_id = ?`,
     )
-    .get(requestId, destination.profileId, destination.destinationRevision) as
-    | { payload: Buffer }
-    | undefined;
+    .get(requestId, destination.profileId) as { payload: Buffer } | undefined;
   return row?.payload ?? null;
 }

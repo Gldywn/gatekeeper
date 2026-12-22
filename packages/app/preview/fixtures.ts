@@ -29,6 +29,7 @@ export const scenario = {
   agents: num("agents", 2),
   queue: num("queue", invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
+  audit: params.get("audit"),
   // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
   autoStopMinutes: num("autoStopMinutes", 0),
@@ -410,9 +411,11 @@ export function history(list: Profile[]): Entry[] {
   if (!first) return [];
   return Array.from({ length: scenario.history }, (_, i) => {
     const [key, intent, state, reason] = DECIDED[i % DECIDED.length];
-    const s = session(invoices ? i : i + 1);
+    const s = session(scenario.audit ? Math.floor(i / 2) % 8 : invoices ? i : i + 1);
     // Two a day for the latest ones, then spread over the past weeks.
-    const decidedAt = NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
+    const decidedAt = scenario.audit
+      ? auditTime(i)
+      : NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
     const sql = scenario.usage === "columns" && i === 0 ? "SELECT 1, 2 AS total, 3" : SQL[key];
     const rows = state === "approved" ? result(sql) : null;
     const receipt =
@@ -464,6 +467,14 @@ export function history(list: Profile[]): Entry[] {
         : {}),
     };
   });
+}
+
+function auditTime(i: number) {
+  const date = new Date(NOW);
+  date.setDate(date.getDate() - Math.floor(i / 3) - (scenario.audit === "empty" ? 9 : 0));
+  const midnight = date.setHours(0, 0, 0, 0);
+  const latest = Math.min(NOW, date.setHours(16, 25));
+  return latest - (i % 3) * Math.min(47 * MIN, Math.floor((latest - midnight) / 3));
 }
 
 const TEXT = 25;

@@ -22,7 +22,7 @@ export class StoreError extends Error {
   }
 }
 
-// A saved profile at one revision: what a grant, a claim and the history are bound to.
+// Grants and claims bind to one revision of a saved profile.
 export interface Destination {
   profileId: string;
   destinationRevision: string;

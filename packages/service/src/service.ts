@@ -221,8 +221,8 @@ export async function startAppService(options: {
     // Only once migrate accepted the file: the switch rewrites its header.
     store.db.pragma("journal_mode = WAL");
 
-    registerEngines({ postgresql: pgEngine });
     const parser = await loadPgParser();
+    registerEngines({ postgresql: pgEngine });
     const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
     app = appSessions(store, version, host);
     const { sessions, resume } = app;

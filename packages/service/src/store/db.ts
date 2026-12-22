@@ -244,6 +244,10 @@ const MIGRATIONS = [
   ALTER TABLE requests ADD COLUMN access TEXT;
   ALTER TABLE requests ADD COLUMN armed_mode TEXT;`,
   `CREATE TABLE schema_hint_closed (profile_id TEXT PRIMARY KEY);`,
+  // The person's timeline spans revisions. Keep the cursor and day counts on one index.
+  `DROP INDEX idx_requests_activity;
+   CREATE INDEX idx_requests_activity ON requests(profile_id, decided_at DESC, id DESC, session_id)
+     WHERE decided_at IS NOT NULL AND released = 1;`,
 ];
 
 export class UnsupportedSchema extends Error {

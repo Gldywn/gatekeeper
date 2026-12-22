@@ -1,4 +1,5 @@
 mod access;
+mod audit;
 mod automatic;
 mod editor;
 mod lifecycle;
@@ -13,6 +14,7 @@ use crate::{
     executor::Probes,
     profiles::{Profiles, Response},
 };
+pub use audit::AuditSave;
 pub use lifecycle::Exit;
 use process::Process;
 use serde::{Deserialize, Serialize};

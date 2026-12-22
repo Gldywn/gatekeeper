@@ -90,7 +90,7 @@ const examples = [
       </article>
     ))}
   </div>
-  <div class="examples">
+  <div class="examples" data-loop>
     <div class="film"><Filaments id="case-gold" /></div>
     {examples.map(({ kind, icon, description, row }, i) => (
       <article class={row.verdict} style={`--i:${i}`}>
