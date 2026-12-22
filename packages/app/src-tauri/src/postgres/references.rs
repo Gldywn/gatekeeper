@@ -222,7 +222,7 @@ pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Resu
     if sources.len() != plan["sources"].as_array().ok_or(())?.len() {
         return Err(());
     }
-    let uses = if incomplete {
+    let uses = if incomplete || plan["tablesOnly"] == true {
         None
     } else {
         let sources = Vec::<Source>::deserialize(&resolved["sources"]).map_err(|_| ())?;
@@ -243,8 +243,7 @@ pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Resu
                 marked.push(m.clone());
             }
         }
-        resolved["unresolved"] =
-            Value::Bool(incomplete || plan["read"] != true || !marked.is_empty());
+        resolved["unresolved"] = Value::Bool(incomplete || !marked.is_empty());
         resolved["targets"] = Value::Array(marked);
         return Ok(());
     };

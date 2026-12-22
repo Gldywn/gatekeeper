@@ -132,6 +132,44 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await db.end();
     }
   }, 30000);
+  it("shows possible marks even when binding stops and keeps those statements on hold", async () => {
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
+    expect(await loadPgParser()).toBe(true);
+    const phone = { schema: "public", table: "users", column: "phone", property: "personal_data" };
+    const check = (sql: string, marks: object[]) =>
+      nativeStructure(target, { plan: postgresPermissions(sql), marks }).permissions;
+    for (const sql of [
+      `SELECT phone FROM ${target.database}.public.users`,
+      "SELECT phone FROM users FOR UPDATE OF users",
+      "SELECT phone FROM users FOR SHARE OF users",
+      Array(34).fill("SELECT phone FROM users").join(" UNION ALL "),
+      `${"SELECT (".repeat(9)}SELECT phone FROM users LIMIT 1${")".repeat(9)}`,
+    ]) {
+      expect(check(sql, [{ ...phone, value: true }]), sql).toEqual({
+        unresolved: true,
+        columns: [],
+        hits: [phone],
+      });
+      expect(check(sql, []), sql).toEqual({ unresolved: true, columns: [], hits: [] });
+    }
+    // status is a whole source row, even though the INSERT target has a status column.
+    expect(
+      check("INSERT INTO orders(status) SELECT to_jsonb(status)::text FROM users status", [
+        { ...phone, value: true },
+      ]),
+    ).toEqual({ unresolved: false, columns: [], hits: [phone] });
+    const write =
+      "UPDATE orders SET status='x' WHERE id IN (SELECT order_id FROM order_items) AND user_id IN (SELECT 1)";
+    const status = { ...phone, table: "orders", column: "status" };
+    expect(check(write, [{ ...status, value: true }])).toEqual({
+      unresolved: true,
+      columns: [],
+      hits: [status],
+    });
+    expect(check(write, [])).toEqual({ unresolved: false, columns: [], hits: [] });
+    expect(check(write.replace("order_items", "missing"), []).unresolved).toBe(true);
+  });
   it("counts only used columns across wide partitions", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
@@ -196,6 +234,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "SELECT count(*) FROM users NATURAL JOIN (SELECT * FROM products) p",
         "UPDATE orders SET status = (SELECT phone FROM users LIMIT 1) WHERE user_id IN (SELECT id FROM users)",
         "WITH gone AS (DELETE FROM users WHERE phone IS NULL RETURNING id) SELECT count(*) FROM gone",
+        "WITH v AS (SELECT 1 AS id) INSERT INTO users(email,full_name) SELECT 'a','b' FROM v",
       ]) {
         const plan = postgresPermissions(sql);
         expect(nativeStructure(target, { plan, marks: [personal] }).permissions, sql).toMatchObject(
@@ -206,7 +245,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           },
         );
         expect(nativeStructure(target, { plan, marks: [] }).permissions, sql).toEqual({
-          unresolved: !sql.startsWith("SELECT"),
+          unresolved: false,
           columns: [],
           hits: [],
         });

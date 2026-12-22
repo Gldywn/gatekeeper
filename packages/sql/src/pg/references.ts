@@ -49,7 +49,7 @@ export function references(statement: Node, unbound: Set<Node>) {
   const fields: Field[] = [];
   let blocks = 0;
   let keys = 0;
-  let unresolved = false;
+  let tablesOnly = false;
   let read =
     node(statement.SelectStmt) &&
     !statement.SelectStmt.intoClause &&
@@ -127,9 +127,9 @@ export function references(statement: Node, unbound: Set<Node>) {
     if (!wrapped) throw new Incomplete();
     if (wrapped[0] === "SelectStmt") return select(wrapped[1], outer, ctes);
     // RETURNING names are not inferred. Keep the write's sources for the card.
-    unresolved ||= blocks > 0;
+    tablesOnly ||= blocks > 0;
     read = false;
-    const { relation, fromClause, usingClause, withClause, ...rest } = wrapped[1];
+    const { relation, fromClause, usingClause, withClause, selectStmt, ...rest } = wrapped[1];
     const visible = withScope(withClause, ctes, null, (cte, scope) =>
       query(cte.ctequery, outer, scope),
     );
@@ -137,8 +137,10 @@ export function references(statement: Node, unbound: Set<Node>) {
     if (relation) local.push(from({ RangeVar: relation }, [], outer, new Map()));
     for (const item of [...list(fromClause), ...list(usingClause)])
       local.push(from(item, [...local], outer, visible));
+    // INSERT's source SELECT cannot see the target row, but RETURNING can.
+    expr(selectStmt, outer, visible);
     expr(rest, [local, ...outer], visible);
-    unresolved ||= !!withClause || blocks > 1;
+    tablesOnly ||= !!withClause || blocks > 1;
     return null;
   }
 
@@ -210,5 +212,12 @@ export function references(statement: Node, unbound: Set<Node>) {
   query(statement, [], new Map());
   if (sources.length > 16 || fields.length + keys > 256 || items.length > 256)
     throw new Incomplete();
-  return { sources, items, fields, read, unresolved };
+  return {
+    sources,
+    items,
+    fields,
+    read,
+    unresolved: false,
+    ...(tablesOnly ? { tablesOnly: true } : {}),
+  };
 }

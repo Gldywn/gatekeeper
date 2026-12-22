@@ -144,10 +144,13 @@ export function postgresPermissions(sql: string) {
   try {
     // The full grammar walk must agree that no relation or column was skipped.
     const plan = references(parsed.statement, parsed.unbound);
-    return parsed.unbound.size ? null : plan;
+    if (!parsed.unbound.size) return plan;
   } catch {
-    return null;
+    // The grammar walk still has the relation names for the review card.
   }
+  const sources = parsed.refs.filter((ref) => ref.kind === "relation");
+  if (sources.length > 16) return null;
+  return { sources, items: [], fields: [], read: false, unresolved: true };
 }
 
 // Node tags in the raw tree. Unrecognised nodes can hide a call (for

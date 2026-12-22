@@ -184,6 +184,25 @@ it("keeps references with the FROM items visible in their clause", () => {
   expect(postgresPermissions("SELECT FROM (")).toBeNull();
 });
 
+it("keeps only grammar relations when binding stops", () => {
+  expect(postgresPermissions("SELECT phone FROM mydb.public.users")).toMatchObject({
+    sources: [{ schema: "public", name: "users" }],
+    items: [],
+    fields: [],
+    read: false,
+    unresolved: true,
+  });
+  const insert = postgresPermissions(
+    "INSERT INTO backups(users) SELECT to_jsonb(users) FROM users RETURNING users",
+  );
+  expect(insert?.fields).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "users", scope: [[1]] }),
+      expect.objectContaining({ name: "users", scope: [[0]] }),
+    ]),
+  );
+});
+
 it("only trusts exact derived column lists", () => {
   const outputs = (query: string) =>
     postgresPermissions(`SELECT * FROM (${query}) s`)?.items.at(-1)?.outputs;
@@ -206,7 +225,7 @@ it("only trusts exact derived column lists", () => {
   const write = postgresPermissions(
     "WITH gone AS (DELETE FROM users RETURNING phone AS x) SELECT x FROM gone",
   );
-  expect(write).toMatchObject({ read: false, unresolved: true });
+  expect(write).toMatchObject({ read: false, unresolved: false, tablesOnly: true });
   expect(write?.items.at(-1)?.outputs).toBeNull();
 });
 
