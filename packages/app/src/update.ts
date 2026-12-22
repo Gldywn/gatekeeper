@@ -228,6 +228,7 @@ export type Screen = {
 export function updater(screen: Screen) {
   let waiting = false;
   let checking: Promise<void> | undefined;
+  let stopping: Promise<unknown> | undefined;
   function later(then: () => void) {
     if (waiting) return;
     waiting = true;
@@ -245,25 +246,31 @@ export function updater(screen: Screen) {
     if ((await screen.shell({ action: "updateOffer" })) === true) show();
   }
   async function check(): Promise<void> {
+    // The host refuses a second check until it has stopped the first.
+    if (stopping) await stopping;
     const id = crypto.randomUUID();
     let hide: (() => void) | undefined;
     let deferOffer = false;
+    let found = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancelled = new Promise<"cancelled">((resolve) => {
       timer = setTimeout(() => {
         deferOffer = screen.busy();
         hide = screen.checking(() => {
+          // Too late to cancel: the offer to come can be an automatic one, shown only once.
+          if (found) return;
           resolve("cancelled");
           // The dialog is gone either way, and the check has its own time limit.
-          void screen.shell({ action: "cancelUpdate", id }).catch(() => {});
+          stopping = screen.shell({ action: "cancelUpdate", id }).catch(() => {});
         });
       }, delay);
     });
     const result = screen
       .shell({ action: "checkUpdate", id })
       .then(async (state) => {
+        found = state === "available";
         // Keep the dialog up until the host hands over the offer.
-        if (state === "available" && hide && !deferOffer)
+        if (found && hide && !deferOffer)
           return (await screen.shell({ action: "updateOffer" })) === true ? "offer" : "cancelled";
         return state;
       })

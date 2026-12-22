@@ -1,5 +1,6 @@
 use super::*;
 use crate::executor::{Executor, Handoff, now};
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::io;
 use std::sync::{
@@ -723,6 +724,8 @@ impl Host {
     // the state that decides whether a verdict counts and is never stored, so the verdict and
     // every invalidation end it in the same snapshot.
     pub(super) fn judging(&self, grants: &[Value]) -> Vec<Option<Value>> {
+        // For a local model this reads its files, so one snapshot asks at most once.
+        let current = LazyCell::new(|| self.model_revision());
         let source = |card: &Card| {
             let running = card.model.is_some()
                 && card.result.is_none()
@@ -735,7 +738,7 @@ impl Host {
                 let mut source = card.judge.clone();
                 // Auto mode covers the read itself, not only its connection: it was submitted
                 // under the current activation, and nothing has withdrawn it since.
-                source["automatic"] = json!(self.delegated(card));
+                source["automatic"] = json!(self.delegated_under(card, || *current));
                 source
             })
         };
@@ -743,11 +746,19 @@ impl Host {
     }
 
     fn delegated(&self, card: &Card) -> bool {
+        self.delegated_under(card, || self.model_revision())
+    }
+
+    fn model_revision(&self) -> Option<Uuid> {
+        self.model_for().map(|m| m.revision)
+    }
+
+    fn delegated_under(&self, card: &Card, current: impl FnOnce() -> Option<Uuid>) -> bool {
         self.armed.get(&card.profile).is_some_and(|mode| {
             Some(mode.token) == card.activation
                 && mode.destination == card.revision
                 && Some(mode.model) == card.model
-                && self.model_for().is_some_and(|m| m.revision == mode.model)
+                && current() == Some(mode.model)
                 && self.access.ready().any(|id| id == card.profile)
         })
     }

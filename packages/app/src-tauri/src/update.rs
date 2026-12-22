@@ -6,9 +6,9 @@ use std::ffi::CString;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
-use tauri::async_runtime::{JoinHandle, block_on, spawn};
+use tauri::async_runtime::{JoinHandle, block_on, channel, spawn};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::{Error, Update, Updater, UpdaterBuilder, UpdaterExt};
 use uuid::Uuid;
@@ -186,6 +186,7 @@ struct Slot {
     offer: bool,
     // The manual check behind the last result, until an automatic check shares that result.
     raised: Option<Uuid>,
+    // The manual check that runs. Only its holder may publish a manual result.
     manual: Option<(Uuid, JoinHandle<()>)>,
     cancelled: Option<Uuid>,
     installing: bool,
@@ -223,29 +224,30 @@ impl Updates {
         self.slot.lock().map_or(0, |slot| slot.checks)
     }
 
-    // The window runs one manual check at a time, so the latest one is the only one to stop.
-    fn follow(&self, id: Uuid, task: JoinHandle<()>) {
+    // One manual check at a time, and none that was cancelled before it got here.
+    fn reserve(&self, id: Uuid, start: impl FnOnce(u64) -> JoinHandle<()>) -> Result<(), ()> {
+        let mut slot = self.slot.lock().map_err(|_| ())?;
+        if slot.manual.is_some() || slot.cancelled == Some(id) {
+            return Err(());
+        }
+        slot.manual = Some((id, start(slot.checks)));
+        Ok(())
+    }
+
+    fn release(&self, id: Uuid) {
         if let Ok(mut slot) = self.slot.lock() {
-            if slot.cancelled == Some(id) {
-                task.abort();
-            } else {
-                slot.manual = Some((id, task));
-            }
+            slot.manual.take_if(|(running, _)| *running == id);
         }
     }
 
-    // Dropping the task closes its connection. The mark covers a check that has not started
-    // yet, or that is past its request, and the slot lock orders it with the result.
+    // Dropping the task closes its connection, and the slot lock orders this with the result.
     pub fn cancel(&self, id: Uuid) {
         let Ok(mut slot) = self.slot.lock() else {
             return;
         };
         slot.cancelled = Some(id);
-        if let Some((running, task)) = &slot.manual
-            && *running == id
-        {
+        if let Some((_, task)) = slot.manual.take_if(|(running, _)| *running == id) {
             task.abort();
-            slot.manual = None;
         }
         if slot.raised == Some(id) {
             slot.offer = false;
@@ -314,19 +316,17 @@ async fn run_check(
         let mut slot = updates.slot.lock().map_err(|_| ())?;
         // The check that ended meanwhile already raised its offer, so it shows once.
         if slot.checks != started {
-            if slot.raised.is_some() {
-                // Cancelling that check withdrew the offer, which this one still owes.
-                if slot.cancelled == slot.raised {
-                    slot.offer = slot.found.is_some();
-                }
-                slot.raised = manual;
+            // Unless it was cancelled, which withdrew the offer this one still owes.
+            let raised = slot.raised.take();
+            if raised.is_some() && raised == slot.cancelled {
+                slot.offer = slot.found.is_some();
             }
             return Ok(slot.found.is_some());
         }
     }
     let found = updater?.check().await.map_err(|e| log("check", e))?;
     let mut slot = updates.slot.lock().map_err(|_| ())?;
-    if manual.is_some() && slot.cancelled == manual {
+    if manual.is_some() && slot.manual.as_ref().map(|(id, _)| *id) != manual {
         return Err(());
     }
     slot.checks += 1;
@@ -393,7 +393,7 @@ pub fn schedule<R: Runtime>(app: AppHandle<R>) {
 }
 
 // Check for Updates… is the only check that answers when nothing is new.
-pub fn check_now<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<Value, ()> {
+pub async fn check_now<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<Value, ()> {
     let updates = app.state::<Updates>();
     if updates.on && updates.misplaced {
         return Ok(json!("misplaced"));
@@ -401,28 +401,30 @@ pub fn check_now<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<Value, ()> 
     if !updates.on() {
         return Err(());
     }
-    let found = check_manually(app, id, updater(app))?;
+    let found = check_manually(app, id, updater(app)).await?;
     Ok(json!(if found { "available" } else { "current" }))
 }
 
-// Its own task, so that `Updates::cancel` can end it wherever it waits.
-fn check_manually<R: Runtime>(
+// Its own task, so that `Updates::cancel` can end it wherever it waits. The command awaits it
+// without holding a runtime worker, which the cancellation needs.
+async fn check_manually<R: Runtime>(
     app: &AppHandle<R>,
     id: Uuid,
     updater: Result<Updater, ()>,
 ) -> Result<bool, ()> {
-    let started = app.state::<Updates>().started();
-    let app = app.clone();
-    off_runtime(move || {
-        let (answer, result) = mpsc::channel();
-        let host = app.clone();
-        let task = spawn(async move {
+    let updates = app.state::<Updates>();
+    let (answer, mut result) = channel(1);
+    let host = app.clone();
+    updates.reserve(id, |started| {
+        spawn(async move {
             let updates = host.state::<Updates>();
-            let _ = answer.send(run_check(&updates, Some(id), started, updater).await);
-        });
-        app.state::<Updates>().follow(id, task);
-        result.recv().map_err(|_| ())?
-    })?
+            let found = run_check(&updates, Some(id), started, updater).await;
+            let _ = answer.send(found).await;
+        })
+    })?;
+    let found = result.recv().await;
+    updates.release(id);
+    found.ok_or(())?
 }
 
 pub fn state<R: Runtime>(app: &AppHandle<R>) -> Value {

@@ -75,13 +75,26 @@ fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Resu
         .ok_or(())
 }
 
-#[tauri::command(async)]
-fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Value, ()> {
+#[tauri::command]
+async fn shell(window: WebviewWindow, request: Request<'_>) -> Result<Value, ()> {
     let body = local_request(
         window.label(),
         window.url().map_err(|_| ())?.as_str(),
         request.body(),
     )?;
+    // The only command that awaits its answer. The others run to their end here.
+    #[cfg(not(feature = "proof"))]
+    if body["action"] == "checkUpdate" {
+        let id = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
+        if body != &serde_json::json!({"action":"checkUpdate","id":id}) {
+            return Err(());
+        }
+        return gatekeeper_app::update::check_now(window.app_handle(), id).await;
+    }
+    run(window, body)
+}
+
+fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     if body == &serde_json::json!({"action": "version"}) {
         // An occluded snapshot window may stop receiving animation frames.
         #[cfg(feature = "proof")]
@@ -185,13 +198,10 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
             Some("updateOffer") if body == &serde_json::json!({"action":"updateOffer"}) => {
                 return Ok(update::offer(app));
             }
-            Some(action @ ("checkUpdate" | "cancelUpdate")) => {
+            Some("cancelUpdate") => {
                 let id = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
-                if body != &serde_json::json!({"action":action,"id":id}) {
+                if body != &serde_json::json!({"action":"cancelUpdate","id":id}) {
                     return Err(());
-                }
-                if action == "checkUpdate" {
-                    return update::check_now(app, id);
                 }
                 window.state::<update::Updates>().cancel(id);
                 return Ok(true.into());
