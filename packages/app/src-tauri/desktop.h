@@ -57,6 +57,12 @@ bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting so
 }
 
 @implementation GKDesktop
+// An external termination can reach applicationWillTerminate without Tauri's
+// ExitRequested. Only request the menu action, never confirm it for the user.
+- (void)requestQuit:(NSNotification *)notification {
+    self.invoke(6);
+}
+
 - (void)perform:(NSMenuItem *)item {
     self.invoke((int)item.tag);
 }
@@ -76,6 +82,9 @@ bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting so
 }
 
 - (void)install {
+    [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(requestQuit:)
+        name:@"dev.trygatekeeper.desktop.requestQuit" object:@(NSProcessInfo.processInfo.processIdentifier).stringValue
+        suspensionBehavior:NSNotificationSuspensionBehaviorDrop];
     NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
     [app removeAllItems];
     [app addItem:[self item:@"About Gatekeeper" key:@"" tag:1]];

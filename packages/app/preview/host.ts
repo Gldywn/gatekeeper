@@ -136,7 +136,7 @@ function settle(body: Body) {
 function shell(body: Body): unknown {
   switch (body.action) {
     case "version":
-      return version;
+      return scenario.local ? { version: "0.1.0", commit: "986e960" } : { version, commit: null };
     case "systemVersion":
       return "15.6";
     case "feedback": {

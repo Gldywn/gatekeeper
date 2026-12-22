@@ -86,7 +86,10 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         // An occluded snapshot window may stop receiving animation frames.
         #[cfg(feature = "proof")]
         window.set_focus().map_err(|_| ())?;
-        return Ok(window.package_info().version.to_string().into());
+        return Ok(serde_json::json!({
+            "version": window.package_info().version.to_string(),
+            "commit": gatekeeper_app::LOCAL_COMMIT,
+        }));
     }
     #[cfg(feature = "proof")]
     if body["action"]

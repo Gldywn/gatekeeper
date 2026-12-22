@@ -1,21 +1,31 @@
 #!/bin/bash
-# Build, sign and notarize the release disk image. --local stops before notarization: macOS
-# opens that image on the Mac that built it, because nothing marked it as downloaded.
+# --local builds a disk image for this Mac. --install puts the signed app straight
+# into Applications. Neither local mode submits anything for notarization.
 set -Eeuo pipefail
 
 cd "$(dirname "$0")/../../.."
-: "${GATEKEEPER_SIGNING_IDENTITY:?Choose a Developer ID Application identity}"
 mode=$*
-if [[ $GATEKEEPER_SIGNING_IDENTITY == - || ! $mode =~ ^(--upload|--local)?$ ]]; then
-  echo "Release requires Developer ID signing. Usage: release.sh [--upload | --local]" >&2
+if [[ $mode == --install ]]; then
+  exec </dev/null
+  export CARGO_NET_OFFLINE=true
+  source packages/app/scripts/install.sh
+  choose_identity
+fi
+: "${GATEKEEPER_SIGNING_IDENTITY:?Choose a Developer ID Application identity}"
+if [[ $GATEKEEPER_SIGNING_IDENTITY == - || ! $mode =~ ^(--upload|--local|--install)?$ ]]; then
+  echo "Release requires Developer ID signing. Usage: release.sh [--upload | --local | --install]" >&2
   exit 1
 fi
-if [[ $mode != --local ]]; then
+unset GATEKEEPER_LOCAL_COMMIT
+revision=$(git rev-parse HEAD)
+export GATEKEEPER_REVISION=$revision
+if [[ $mode == --local || $mode == --install ]]; then
+  export GATEKEEPER_LOCAL_COMMIT=${revision:0:7}
+else
   : "${GATEKEEPER_NOTARY_PROFILE:?Choose a notarytool keychain profile}"
 fi
 profile=${GATEKEEPER_NOTARY_PROFILE:-}
 unset GATEKEEPER_NOTARY_PROFILE
-revision=$(git rev-parse HEAD)
 check_source() {
   local changes
   changes=$(git status --porcelain --untracked-files=normal)
@@ -29,10 +39,13 @@ if ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml; then
   echo "The installed dependencies must match pnpm-lock.yaml." >&2
   exit 1
 fi
+if [[ $mode == --install ]]; then
+  check_installed
+fi
 mkdir -p .orch
 name=release
 image=Gatekeeper.dmg
-if [[ $mode == --local ]]; then
+if [[ -n ${GATEKEEPER_LOCAL_COMMIT:-} ]]; then
   name=local
   image="Gatekeeper-local-${revision:0:7}-not-notarized.dmg"
 fi
@@ -41,6 +54,12 @@ echo "Release log: $run/release.log"
 exec 3>&1 >"$run/release.log"
 trap 'echo "Release failed at line $LINENO. See $run/release.log" >&2' ERR
 app="$run/Gatekeeper.app"
+if [[ $mode == --install ]]; then
+  # Stage on the destination volume so even a checkout on another disk can swap atomically.
+  stage=$(mktemp -d "$applications/.gatekeeper.XXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+  app="$stage/Gatekeeper.app"
+fi
 dmg="$run/$image"
 
 notarize() {
@@ -74,7 +93,7 @@ assess() {
 echo "$revision"
 sw_vers
 xcodebuild -version
-if [[ $mode != --local ]]; then
+if [[ -z ${GATEKEEPER_LOCAL_COMMIT:-} ]]; then
   xcrun notarytool --version
 fi
 rustc --version
@@ -91,6 +110,10 @@ check_source
 # Keep the release separate from subsequent builds while Apple processes the submission.
 ditto packages/app/src-tauri/target/release/bundle/macos/Gatekeeper.app "$app"
 codesign --verify --strict --deep --verbose=2 "$app" 2>&1
+if [[ $mode == --install ]]; then
+  install_app
+  exit
+fi
 if [[ $mode != --local ]]; then
   # This local check can give a generic rejection even when strict verification passes.
   # Apple must still accept the submission and the stapled app must pass distribution.

@@ -67,6 +67,23 @@ After a release build, run
 from the workspace root to check the native connection probe against a temporary
 loopback peer with generated certificates.
 
+### Install the current commit on this Mac
+
+Run `pnpm run app:install` at the root of a clean checkout with matching dependencies,
+cached Cargo crates, Xcode, `jq` and exactly one valid Developer ID Application identity.
+Signing requests timestamps from Apple. The build stays on this Mac. There is no
+disk image or notarization.
+
+The command skips an installed copy at the same commit. Otherwise it builds and
+verifies the app, asks Gatekeeper to quit, replaces `/Applications/Gatekeeper.app`
+atomically and opens it. If the app stays open, quit it when ready and run the
+command again. An older copy may need this once. Only a copy from the same team
+can be replaced. Keep the installed commit in your checkout’s history. The history
+database cannot go backwards.
+
+Settings > General and About show the short commit beside the version. Local
+builds send no usage data and still check for newer published versions.
+
 ### Fixture preview
 
 The homepage runs `story=invoices`, so changes to its fixtures affect the public demo.

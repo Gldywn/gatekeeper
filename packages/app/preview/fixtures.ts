@@ -23,6 +23,7 @@ const num = (key: string, fallback: number) => {
 };
 
 export const scenario = {
+  local: params.get("local") === "1",
   view: params.get("view"),
   invoices,
   // 0 opens on the first connection screen.

@@ -20,5 +20,9 @@ profile=release
 for arg in "$@"; do
   if [[ $arg == --debug ]]; then profile=debug; fi
 done
+app="src-tauri/target/$profile/bundle/macos/Gatekeeper.app"
+if [[ -n ${GATEKEEPER_REVISION:-} ]]; then
+  plutil -insert GatekeeperRevision -string "$GATEKEEPER_REVISION" "$app/Contents/Info.plist"
+fi
 # Tauri would sign every executable with the same entitlements.
-bash scripts/sign.sh "src-tauri/target/$profile/bundle/macos/Gatekeeper.app"
+bash scripts/sign.sh "$app"

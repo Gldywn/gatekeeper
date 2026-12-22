@@ -120,8 +120,9 @@ contacts Apple only for the signature timestamps, builds no plugin files and ref
 
 macOS requires notarization only for files marked with the `com.apple.quarantine` attribute,
 which browsers and AirDrop add. Never share this image: another Mac would block it. The app
-itself behaves like a release. It uses the same data and Keychain items, checks for
-updates and sends the [daily ping](USAGE-DATA.md#daily-ping).
+uses the same data and Keychain items and checks for updates. Like a
+[local install](DEVELOPMENT.md#install-the-current-commit-on-this-mac), it shows
+the commit beside its version and sends no [usage data](USAGE-DATA.md).
 
 ## PostgreSQL TLS roots
 
