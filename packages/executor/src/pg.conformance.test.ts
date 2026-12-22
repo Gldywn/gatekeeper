@@ -311,6 +311,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     try {
       for (const [sql, name] of [
         ["SELECT pg_sleep(0)", "pg_sleep"],
+        ["SELECT pg_terminate_backend(0)", "pg_terminate_backend"],
+        ["SELECT pg_read_file('x')", "pg_read_file"],
         ["SELECT pg_relation_size('users')", "pg_relation_size"],
         ["SELECT generate_series(1, 2)", "generate_series"],
         ["SELECT query_to_xml('select phone from users', true, true, '')", "query_to_xml"],
@@ -392,6 +394,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   });
 }
 
+// A server version that marks one of these SQL-text or relation-name
+// executors parallel safe must fail here.
 describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
   const executor = target && createPgExecutor(target);
   afterAll(() => executor?.close());
@@ -415,30 +419,6 @@ describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
     expect(rows.filter(([, marking]) => marking === "s").map(([routine]) => routine)).toEqual([
       "ts_rewrite(tsquery,tsquery,tsquery)",
     ]);
-  });
-
-  it("marks every overload of the action built-ins volatile", async () => {
-    expect(
-      await executor!.run({
-        attemptId: `volatility-${Date.now()}`,
-        sql: `SELECT proname, bool_and(provolatile = 'v') FROM pg_catalog.pg_proc
-          WHERE pronamespace = 'pg_catalog'::regnamespace
-            AND proname IN ('pg_terminate_backend', 'pg_sleep', 'pg_read_file')
-          GROUP BY proname ORDER BY proname`,
-        access: "read",
-        deadline: Date.now() + 60_000,
-        timeoutMs: 10_000,
-        maxRows: 100,
-        maxBytes: 100_000,
-      }),
-    ).toMatchObject({
-      ok: true,
-      rows: [
-        ["pg_read_file", "t"],
-        ["pg_sleep", "t"],
-        ["pg_terminate_backend", "t"],
-      ],
-    });
   });
 
   it("keeps a row value out of every built-in Auto mode holds", async () => {

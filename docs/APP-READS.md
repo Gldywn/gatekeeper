@@ -117,17 +117,20 @@ A set-returning function such as `generate_series` or `jsonb_array_elements`
 requires review even when the result would fit in one row.
 
 The driver checks column types for custom I/O and casts added between
-built-in types. A missing routine, a possible
-user overload, unknown call syntax or a failed check requires manual review.
+built-in types. A missing routine, a possible user overload, unknown call
+syntax or a failed check requires manual review.
 An unrelated overload with the same number of arguments can cause a hold.
 For example, `age(now())` waits for review because `age(xid)` is not
-parallel safe. So do some harmless built-ins that read session state,
-such as `random()`, `current_schema()` and `pg_backend_pid()`. So can an
-expression such as `BETWEEN` when the raw grammar does not identify the
+parallel safe. On PostgreSQL 13 and 14, `AT TIME ZONE` also waits because
+one two-argument overload of `timezone` is volatile. The PostgreSQL project
+[no longer supports those versions](https://www.postgresql.org/support/versioning/).
+Some harmless built-ins that read session state also wait,
+such as `random()`, `current_schema()` and `pg_backend_pid()`. An expression
+such as `BETWEEN` can require review when the raw grammar does not identify the
 underlying operators. The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
-These markings were verified on PostgreSQL 16. Tests check the parallel
-markings and the volatility of `pg_terminate_backend`, `pg_sleep` and `pg_read_file`.
+Tests on PostgreSQL 16 check the parallel markings and confirm that
+`pg_terminate_backend`, `pg_sleep` and `pg_read_file` require review.
 
 Auto mode holds every read that names a view, since the checks cannot see
 what its definition runs. The card shows the view under Views. A
@@ -300,10 +303,13 @@ or run a program even in a read-only transaction. Reading a
 can run external code or contact another server.
 
 A row security policy, an index or a constraint can call a function absent
-from the submitted SQL. Always ask and the two data marks cannot guarantee a
+from the submitted SQL. A type named in a masked argument can also run
+user code during conversion. Always ask and the two data marks cannot guarantee a
 pause for data that such code reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
 interpret arguments as queries or relation names. Auto mode holds them for
-review because none is parallel safe. The catalog checks cannot bound the
+review because none is parallel safe. Some stable built-ins that read server
+settings or file metadata, such as `current_setting` and `pg_tablespace_location`,
+still depend on the model. The catalog checks cannot bound the
 work of a join or the number of rows a table scan reads.
 
 Result limits do not bound database work or protect sensitive columns.

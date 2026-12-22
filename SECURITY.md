@@ -88,17 +88,20 @@ model decision and catalog evidence for direct calls in the execution
 session. It never plans the proposed SQL to obtain that evidence. An
 unverified direct call or a model concern requires human approval. Every
 direct call must also resolve only to parallel-safe built-ins that are
-neither volatile nor set-returning. This holds built-ins that interpret
-masked arguments as SQL or relation names,
-which PostgreSQL 16 marks restricted or unsafe, and a test pins those
-markings. A read that names a view also waits for review, since the checks
+neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
+interpret masked arguments as SQL or relation names as parallel restricted
+or unsafe. A test pins those markings.
+A read that names a view also waits for review, since the checks
 cannot see what its definition runs. A materialized view is stored data and
 passes. Row security policies, foreign tables, operator classes and the
 expressions of indexes, constraints, extended statistics and partition keys
 can still conceal calls, and a read they hide can escape Always ask or a data
-mark. For direct references the driver checks names in the same session
-before automatic dispatch. An unresolved
-reference or a matching permission requires human review. The service
+mark. A type named in a masked argument can also run user code during
+conversion. Some stable built-ins that read server settings or file metadata,
+such as `current_setting` and `pg_tablespace_location`, still depend on the model.
+For direct references the driver checks names in the same session
+before automatic dispatch. An unresolved reference or a matching permission
+requires human review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.
