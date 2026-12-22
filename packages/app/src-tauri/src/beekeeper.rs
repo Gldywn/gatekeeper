@@ -13,6 +13,7 @@ use std::{
     path::Path,
     ptr::{null, null_mut},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 
 #[cfg(test)]
@@ -33,19 +34,20 @@ const QUERY: &CStr = c"SELECT
   substr(CAST(defaultDatabase AS BLOB), 1, 1025),
   substr(CAST(username AS BLOB), 1, 1025),
   substr(CAST(labelColor AS BLOB), 1, 1025),
-  CASE WHEN port IS NULL THEN 5432 WHEN typeof(port) = 'integer' THEN port ELSE 0 END,
+  CASE WHEN typeof(port) = 'integer' THEN port ELSE 0 END,
   sshEnabled IS NOT 0,
   readOnlyMode IS NOT 0,
   ssl IS NOT 0,
   coalesce(sslCaFile, '') <> '',
   coalesce(sslCertFile, '') <> '' OR coalesce(sslKeyFile, '') <> '',
-  socketPathEnabled IS NOT 0
-    OR CASE WHEN json_valid(iamAuthOptions)
-      THEN coalesce(json_extract(iamAuthOptions, '$.iamAuthenticationEnabled'), 0) IS NOT 0
-      ELSE 1 END
-    OR CASE WHEN json_valid(azureAuthOptions)
-      THEN coalesce(json_extract(azureAuthOptions, '$.azureAuthEnabled'), 0) IS NOT 0
-      ELSE 1 END
+  CASE WHEN json_valid(iamAuthOptions)
+    THEN coalesce(json_extract(iamAuthOptions, '$.iamAuthenticationEnabled'), 0) IS NOT 0
+    ELSE coalesce(iamAuthOptions, '') <> '' END,
+  CASE WHEN json_valid(azureAuthOptions)
+    THEN coalesce(json_extract(azureAuthOptions, '$.azureAuthEnabled'), 0) IS NOT 0
+    ELSE coalesce(azureAuthOptions, '') <> '' END,
+  socketPathEnabled IS NOT 0,
+  port IS NULL
   FROM saved_connection WHERE workspaceId = -1 ORDER BY rowid LIMIT ?1";
 
 const OK: c_int = 0;
@@ -53,6 +55,7 @@ const ERROR: c_int = 1;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 const OPEN_READONLY: c_int = 1;
+const ENABLE_VIEW: c_int = 1015;
 
 #[link(name = "sqlite3")]
 unsafe extern "C" {
@@ -62,6 +65,13 @@ unsafe extern "C" {
         flags: c_int,
         vfs: *const c_char,
     ) -> c_int;
+    fn sqlite3_db_config(db: *mut c_void, option: c_int, ...) -> c_int;
+    fn sqlite3_progress_handler(
+        db: *mut c_void,
+        steps: c_int,
+        stop: extern "C" fn(*mut c_void) -> c_int,
+        context: *mut c_void,
+    );
     fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
     fn sqlite3_prepare_v2(
         db: *mut c_void,
@@ -80,6 +90,17 @@ unsafe extern "C" {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Unsupported {
+    Aws,
+    Azure,
+    Socket,
+    Redshift,
+    CockroachDb,
+    Greengage,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Candidate {
     name: String,
@@ -92,7 +113,7 @@ struct Candidate {
     read_only: bool,
     ca_certificate: bool,
     client_certificate: bool,
-    supported: bool,
+    unsupported: Option<Unsupported>,
 }
 
 #[derive(Default, Serialize)]
@@ -115,13 +136,14 @@ pub fn available(path: &Path) -> bool {
 }
 
 pub fn list(path: &Path) -> Value {
-    match read(path) {
+    // Taken before any wait, so calls that queue up share the limit.
+    match read(path, Instant::now() + Duration::from_secs(3)) {
         Ok(list) => json!(list),
         Err(failure) => json!({"error":failure}),
     }
 }
 
-fn read(path: &Path) -> Result<List, Failure> {
+fn read(path: &Path, deadline: Instant) -> Result<List, Failure> {
     // Closing any descriptor on a file drops every lock this process holds on
     // it, so a second header check must not overlap an open query.
     static ONE: Mutex<()> = Mutex::new(());
@@ -148,8 +170,10 @@ fn read(path: &Path) -> Result<List, Failure> {
     let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| Failure::Unreadable)?;
     let (mut db, mut statement) = (null_mut(), null_mut());
     unsafe {
-        let list = if sqlite3_open_v2(path.as_ptr(), &mut db, OPEN_READONLY, null()) == OK {
-            query(db, &mut statement)
+        let list = if sqlite3_open_v2(path.as_ptr(), &mut db, OPEN_READONLY, null()) == OK
+            && sqlite3_db_config(db, ENABLE_VIEW, 0, null_mut::<c_int>()) == OK
+        {
+            query(db, &mut statement, &deadline)
         } else {
             Err(Failure::Unreadable)
         };
@@ -160,13 +184,24 @@ fn read(path: &Path) -> Result<List, Failure> {
     }
 }
 
-unsafe fn query(db: *mut c_void, statement: &mut *mut c_void) -> Result<List, Failure> {
+extern "C" fn expired(deadline: *mut c_void) -> c_int {
+    (Instant::now() >= unsafe { *deadline.cast::<Instant>() }).into()
+}
+
+unsafe fn query(
+    db: *mut c_void,
+    statement: &mut *mut c_void,
+    deadline: &Instant,
+) -> Result<List, Failure> {
     let mut list = List::default();
     unsafe {
         sqlite3_busy_timeout(db, 1000);
+        // As often as SQLite allows: one step on a huge value can take a second.
+        let context = std::ptr::from_ref(deadline).cast_mut().cast();
+        sqlite3_progress_handler(db, 1, expired, context);
         match sqlite3_prepare_v2(db, QUERY.as_ptr(), -1, statement, null_mut()) & 0xff {
             OK => (),
-            // A missing table or column.
+            // A missing table or column, or a view.
             ERROR => return Err(Failure::UnknownFormat),
             _ => return Err(Failure::Unreadable),
         }
@@ -210,9 +245,14 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     };
     let number = |column| unsafe { sqlite3_column_int64(row, column) };
     let flag = |column| number(column) != 0;
-    let supported = match text(0).as_str() {
-        "postgresql" | "postgres" | "psql" => !flag(12),
-        "redshift" | "cockroachdb" | "greengage" => false,
+    let unsupported = match text(0).as_str() {
+        "postgresql" | "postgres" | "psql" if flag(12) => Some(Unsupported::Aws),
+        "postgresql" | "postgres" | "psql" if flag(13) => Some(Unsupported::Azure),
+        "postgresql" | "postgres" | "psql" if flag(14) => Some(Unsupported::Socket),
+        "postgresql" | "postgres" | "psql" => None,
+        "redshift" => Some(Unsupported::Redshift),
+        "cockroachdb" => Some(Unsupported::CockroachDb),
+        "greengage" => Some(Unsupported::Greengage),
         _ => return None,
     };
     if flag(7) {
@@ -230,7 +270,12 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     Some(Candidate {
         name,
         host,
-        port: u16::try_from(number(6)).ok().filter(|port| *port > 0),
+        port: if flag(15) && unsupported.is_none() {
+            // What Beekeeper Studio uses when none is saved. Others differ.
+            Some(5432)
+        } else {
+            u16::try_from(number(6)).ok().filter(|port| *port > 0)
+        },
         database: text(3),
         user: text(4),
         tls: if tls { Tls::VerifyFull } else { Tls::Disable },
@@ -246,6 +291,6 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
         // Its files count only while TLS is on.
         ca_certificate: tls && flag(10),
         client_certificate: tls && flag(11),
-        supported,
+        unsupported,
     })
 }

@@ -45,7 +45,7 @@ const TABLE: &str = "CREATE TABLE saved_connection (
   labelColor varchar DEFAULT 'default', readOnlyMode boolean NOT NULL DEFAULT 0,
   sshEnabled boolean NOT NULL DEFAULT 0, socketPathEnabled boolean NOT NULL DEFAULT 0,
   ssl boolean NOT NULL DEFAULT 0, sslCaFile varchar, sslCertFile varchar, sslKeyFile varchar,
-  iamAuthOptions text NOT NULL DEFAULT '{}', azureAuthOptions text NOT NULL DEFAULT '{}',
+  iamAuthOptions text DEFAULT '{}', azureAuthOptions text DEFAULT '{}',
   password varchar DEFAULT 'sealed', url varchar DEFAULT 'sealed',
   sshPassword varchar DEFAULT 'sealed', sshKeyfilePassword varchar DEFAULT 'sealed',
   sshBastionPassword varchar DEFAULT 'sealed', sshBastionKeyfilePassword varchar DEFAULT 'sealed');";
@@ -128,7 +128,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
     assert!(!reply.to_string().contains("sealed"));
     let row = json!({"name":"Billing","host":"db.example.com","port":5432,"database":"ledger",
         "user":"analyst","tls":"disable","color":"Graphite","readOnly":false,
-        "caCertificate":false,"clientCertificate":false,"supported":true});
+        "caCertificate":false,"clientCertificate":false,"unsupported":null});
     let mut key = row.clone();
     key["tls"] = json!("verify-full");
     key["clientCertificate"] = json!(true);
@@ -138,7 +138,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
             row,
             {"name":"équipe EU","host":"10.0.0.1","port":6432,"database":"ledger eu",
                 "user":"a@b","tls":"verify-full","color":"Sky","readOnly":true,
-                "caCertificate":true,"clientCertificate":true,"supported":true},
+                "caCertificate":true,"clientCertificate":true,"unsupported":null},
             key,
             row,
         ],"leftOut":false,"truncated":false})
@@ -203,37 +203,111 @@ fn other_engines_and_tunnels_only_count_as_left_out() {
 }
 
 #[test]
-fn logins_and_engines_the_app_cannot_use_are_marked() {
-    for (column, value, supported) in [
-        ("connectionType", "'redshift'", false),
-        ("connectionType", "'cockroachdb'", false),
-        ("connectionType", "'greengage'", false),
-        ("connectionType", "'postgres'", true),
-        ("socketPathEnabled", "1", false),
-        (
-            "iamAuthOptions",
-            r#"'{"iamAuthenticationEnabled":true,"secretAccessKey":"sealed"}'"#,
-            false,
-        ),
-        (
-            "iamAuthOptions",
-            r#"'{"iamAuthenticationEnabled":false,"authType":"iam_key"}'"#,
-            true,
-        ),
-        ("azureAuthOptions", r#"'{"azureAuthEnabled":true}'"#, false),
-        ("azureAuthOptions", "'{not json'", false),
-        ("azureAuthOptions", "x'00ff'", false),
+fn logins_and_engines_the_app_cannot_use_are_named() {
+    for (column, value, unsupported) in [
+        ("connectionType", "'redshift'", json!("redshift")),
+        ("connectionType", "'cockroachdb'", json!("cockroachdb")),
+        ("connectionType", "'greengage'", json!("greengage")),
+        ("connectionType", "'postgres'", Value::Null),
+        ("socketPathEnabled", "1", json!("socket")),
     ] {
         let path = database(&format!(
-            "INSERT INTO saved_connection ({column}) VALUES ({value});"
+            "INSERT INTO saved_connection ({column}, port) VALUES ({value}, NULL);"
         ));
-        let reply = list(&path);
-        assert_eq!(
-            reply["connections"][0]["supported"], supported,
-            "{column} {value}"
-        );
-        assert!(!reply.to_string().contains("sealed"));
+        let row = &list(&path)["connections"][0];
+        assert_eq!(row["unsupported"], unsupported, "{column} {value}");
+        // Only a row the person can import gets PostgreSQL's usual port.
+        let port = unsupported.is_null().then_some(5432);
+        assert_eq!(row["port"], json!(port), "{column} {value}");
     }
+}
+
+#[test]
+fn a_cloud_login_counts_only_when_it_is_on_or_unclear() {
+    for (column, key, name) in [
+        ("iamAuthOptions", "iamAuthenticationEnabled", "aws"),
+        ("azureAuthOptions", "azureAuthEnabled", "azure"),
+    ] {
+        for (value, on) in [
+            ("NULL".to_owned(), false),
+            ("''".to_owned(), false),
+            ("'{}'".to_owned(), false),
+            ("'null'".to_owned(), false),
+            (format!(r#"'{{"{key}":null}}'"#), false),
+            (format!(r#"'{{"{key}":false,"authType":"x"}}'"#), false),
+            (
+                format!(r#"'{{"{key}":true,"secretAccessKey":"sealed"}}'"#),
+                true,
+            ),
+            ("'{not json'".to_owned(), true),
+            ("' '".to_owned(), true),
+            ("x'00ff'".to_owned(), true),
+        ] {
+            let path = database(&format!(
+                "INSERT INTO saved_connection ({column}) VALUES ({value});"
+            ));
+            let reply = list(&path);
+            assert_eq!(
+                reply["connections"][0]["unsupported"],
+                json!(on.then_some(name)),
+                "{column} {value}"
+            );
+            assert!(!reply.to_string().contains("sealed"));
+        }
+    }
+}
+
+#[test]
+fn a_view_is_not_the_format_we_know() {
+    let path = database(
+        "ALTER TABLE saved_connection RENAME TO other;
+        CREATE VIEW saved_connection AS SELECT id AS rowid, * FROM other;",
+    );
+    assert_eq!(list(&path), json!({"error":"unknownFormat"}));
+}
+
+#[test]
+fn the_deadline_stops_a_query_that_never_ends() {
+    // The counter never passes the filter, so only the deadline ends this scan.
+    let path = file();
+    let mut columns = "0 AS rowid".to_owned();
+    for name in NEEDED {
+        columns += &format!(", i AS {name}");
+    }
+    run(
+        &path,
+        &format!(
+            "CREATE VIEW saved_connection AS WITH RECURSIVE
+            n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT {columns} FROM n;"
+        ),
+    );
+    let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+    let start = Instant::now();
+    let (mut db, mut statement) = (null_mut(), null_mut());
+    // Past the reader's own refusal of views, which would hide the endless scan.
+    let result = unsafe {
+        assert_eq!(
+            sqlite3_open_v2(name.as_ptr(), &mut db, OPEN_READONLY, null()),
+            OK
+        );
+        let result = query(db, &mut statement, &(start + Duration::from_millis(200)));
+        sqlite3_finalize(statement);
+        sqlite3_close(db);
+        result
+    };
+    assert!(matches!(result, Err(Failure::Unreadable)));
+    let spent = start.elapsed();
+    assert!(spent >= Duration::from_millis(200) && spent < Duration::from_secs(2));
+}
+
+#[test]
+fn a_call_that_waited_past_its_deadline_reads_nothing() {
+    let path = database("INSERT INTO saved_connection DEFAULT VALUES;");
+    assert!(matches!(
+        read(&path, Instant::now()),
+        Err(Failure::Unreadable)
+    ));
+    assert_eq!(list(&path)["connections"][0]["name"], "Billing");
 }
 
 #[test]

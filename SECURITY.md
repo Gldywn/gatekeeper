@@ -41,6 +41,8 @@ opens nothing. If the person asks for the list, the app reads that file once,
 read-only, and closes it before showing anything. It takes the name, address,
 user, color and protection of each saved connection. Settings that can hold a
 certificate path or a cloud key only give a yes or no.
+If Beekeeper Studio changes how it writes the file at that very moment, SQLite
+can still update a temporary file beside it.
 It never asks for a password, a stored URL or an SSH secret, and never opens the
 key file or a certificate. SQLite reads whole pages, so secrets stored there can
 pass through the app's memory. Connections through an SSH tunnel and other
