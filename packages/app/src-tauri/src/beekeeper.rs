@@ -34,7 +34,7 @@ const QUERY: &CStr = c"SELECT
   substr(CAST(defaultDatabase AS BLOB), 1, 1025),
   substr(CAST(username AS BLOB), 1, 1025),
   substr(CAST(labelColor AS BLOB), 1, 1025),
-  CASE WHEN typeof(port) = 'integer' THEN port ELSE 0 END,
+  CASE WHEN port IS NULL THEN 5432 WHEN typeof(port) = 'integer' THEN port ELSE 0 END,
   sshEnabled IS NOT 0,
   readOnlyMode IS NOT 0,
   ssl IS NOT 0,
@@ -46,8 +46,7 @@ const QUERY: &CStr = c"SELECT
   CASE WHEN json_valid(azureAuthOptions)
     THEN coalesce(json_extract(azureAuthOptions, '$.azureAuthEnabled'), 0) IS NOT 0
     ELSE coalesce(azureAuthOptions, '') <> '' END,
-  socketPathEnabled IS NOT 0,
-  port IS NULL
+  socketPathEnabled IS NOT 0
   FROM saved_connection WHERE workspaceId = -1 ORDER BY rowid LIMIT ?1";
 
 const OK: c_int = 0;
@@ -90,17 +89,6 @@ unsafe extern "C" {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Unsupported {
-    Aws,
-    Azure,
-    Socket,
-    Redshift,
-    CockroachDb,
-    Greengage,
-}
-
-#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Candidate {
     name: String,
@@ -113,7 +101,6 @@ struct Candidate {
     read_only: bool,
     ca_certificate: bool,
     client_certificate: bool,
-    unsupported: Option<Unsupported>,
 }
 
 #[derive(Default, Serialize)]
@@ -225,7 +212,6 @@ unsafe fn query(
     Ok(list)
 }
 
-// None for a tunnel or another database type.
 unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     let text = |column| unsafe {
         let start = sqlite3_column_blob(row, column).cast::<u8>();
@@ -245,17 +231,12 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     };
     let number = |column| unsafe { sqlite3_column_int64(row, column) };
     let flag = |column| number(column) != 0;
-    let unsupported = match text(0).as_str() {
-        "postgresql" | "postgres" | "psql" if flag(12) => Some(Unsupported::Aws),
-        "postgresql" | "postgres" | "psql" if flag(13) => Some(Unsupported::Azure),
-        "postgresql" | "postgres" | "psql" if flag(14) => Some(Unsupported::Socket),
-        "postgresql" | "postgres" | "psql" => None,
-        "redshift" => Some(Unsupported::Redshift),
-        "cockroachdb" => Some(Unsupported::CockroachDb),
-        "greengage" => Some(Unsupported::Greengage),
-        _ => return None,
-    };
-    if flag(7) {
+    if !matches!(text(0).as_str(), "postgresql" | "postgres" | "psql")
+        || flag(7)
+        || flag(12)
+        || flag(13)
+        || flag(14)
+    {
         return None;
     }
     let mut name = text(1).trim().to_owned();
@@ -270,12 +251,7 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     Some(Candidate {
         name,
         host,
-        port: if flag(15) && unsupported.is_none() {
-            // What Beekeeper Studio uses when none is saved. Others differ.
-            Some(5432)
-        } else {
-            u16::try_from(number(6)).ok().filter(|port| *port > 0)
-        },
+        port: u16::try_from(number(6)).ok().filter(|port| *port > 0),
         database: text(3),
         user: text(4),
         tls: if tls { Tls::VerifyFull } else { Tls::Disable },
@@ -291,6 +267,5 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
         // Its files count only while TLS is on.
         ca_certificate: tls && flag(10),
         client_certificate: tls && flag(11),
-        unsupported,
     })
 }

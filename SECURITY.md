@@ -45,8 +45,9 @@ If Beekeeper Studio changes how it writes the file at that very moment, SQLite
 can still update a temporary file beside it.
 It never asks for a password, a stored URL or an SSH secret, and never opens the
 key file or a certificate. SQLite reads whole pages, so secrets stored there can
-pass through the app's memory. Connections through an SSH tunnel and other
-database types are left out. The app checks each value like typed text. Nothing
+pass through the app's memory. Only PostgreSQL connections over TCP without an
+SSH tunnel or cloud login are offered. The form keeps the saved read-only
+setting. The app checks each value like typed text. Nothing
 is saved, tested or sent to agents until the person does it in the form.
 
 Only use commands you trust. When a granted request needs a closed

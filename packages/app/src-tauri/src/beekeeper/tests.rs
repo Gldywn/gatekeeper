@@ -128,7 +128,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
     assert!(!reply.to_string().contains("sealed"));
     let row = json!({"name":"Billing","host":"db.example.com","port":5432,"database":"ledger",
         "user":"analyst","tls":"disable","color":"Graphite","readOnly":false,
-        "caCertificate":false,"clientCertificate":false,"unsupported":null});
+        "caCertificate":false,"clientCertificate":false});
     let mut key = row.clone();
     key["tls"] = json!("verify-full");
     key["clientCertificate"] = json!(true);
@@ -138,7 +138,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
             row,
             {"name":"équipe EU","host":"10.0.0.1","port":6432,"database":"ledger eu",
                 "user":"a@b","tls":"verify-full","color":"Sky","readOnly":true,
-                "caCertificate":true,"clientCertificate":true,"unsupported":null},
+                "caCertificate":true,"clientCertificate":true},
             key,
             row,
         ],"leftOut":false,"truncated":false})
@@ -185,13 +185,14 @@ fn colors_become_one_of_ours() {
 }
 
 #[test]
-fn other_engines_and_tunnels_only_count_as_left_out() {
+fn other_engines_tunnels_and_sockets_only_count_as_left_out() {
     let nothing = |left_out| json!({"connections":[],"leftOut":left_out,"truncated":false});
     assert_eq!(list(&database("")), nothing(false));
     for sql in [
         "INSERT INTO saved_connection (connectionType) VALUES ('mysql'), ('sqlite'), (NULL);",
         "INSERT INTO saved_connection (sshEnabled) VALUES (1);",
-        "INSERT INTO saved_connection (sshEnabled, connectionType) VALUES (1, 'redshift');",
+        "INSERT INTO saved_connection (connectionType) VALUES ('redshift'), ('cockroachdb'), ('greengage');",
+        "INSERT INTO saved_connection (socketPathEnabled) VALUES (1);",
         // An unclear flag is read as the careful answer.
         "INSERT INTO saved_connection (sshEnabled) VALUES ('yes');",
     ] {
@@ -203,30 +204,10 @@ fn other_engines_and_tunnels_only_count_as_left_out() {
 }
 
 #[test]
-fn logins_and_engines_the_app_cannot_use_are_named() {
-    for (column, value, unsupported) in [
-        ("connectionType", "'redshift'", json!("redshift")),
-        ("connectionType", "'cockroachdb'", json!("cockroachdb")),
-        ("connectionType", "'greengage'", json!("greengage")),
-        ("connectionType", "'postgres'", Value::Null),
-        ("socketPathEnabled", "1", json!("socket")),
-    ] {
-        let path = database(&format!(
-            "INSERT INTO saved_connection ({column}, port) VALUES ({value}, NULL);"
-        ));
-        let row = &list(&path)["connections"][0];
-        assert_eq!(row["unsupported"], unsupported, "{column} {value}");
-        // Only a row the person can import gets PostgreSQL's usual port.
-        let port = unsupported.is_null().then_some(5432);
-        assert_eq!(row["port"], json!(port), "{column} {value}");
-    }
-}
-
-#[test]
-fn a_cloud_login_counts_only_when_it_is_on_or_unclear() {
-    for (column, key, name) in [
-        ("iamAuthOptions", "iamAuthenticationEnabled", "aws"),
-        ("azureAuthOptions", "azureAuthEnabled", "azure"),
+fn a_cloud_login_is_left_out_when_it_is_on_or_unclear() {
+    for (column, key) in [
+        ("iamAuthOptions", "iamAuthenticationEnabled"),
+        ("azureAuthOptions", "azureAuthEnabled"),
     ] {
         for (value, on) in [
             ("NULL".to_owned(), false),
@@ -247,11 +228,8 @@ fn a_cloud_login_counts_only_when_it_is_on_or_unclear() {
                 "INSERT INTO saved_connection ({column}) VALUES ({value});"
             ));
             let reply = list(&path);
-            assert_eq!(
-                reply["connections"][0]["unsupported"],
-                json!(on.then_some(name)),
-                "{column} {value}"
-            );
+            assert_eq!(reply["leftOut"], on, "{column} {value}");
+            assert_eq!(reply["connections"].as_array().unwrap().is_empty(), on);
             assert!(!reply.to_string().contains("sealed"));
         }
     }
