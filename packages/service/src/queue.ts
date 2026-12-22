@@ -443,7 +443,11 @@ export function visible(ctx: StoreContext, request: GatekeeperRequest, registrat
       .get(request.id, registrationId)
   )
     return request;
-  return { ...request, state: "rejected" as const, result: unavailable };
+  return {
+    ...request,
+    state: "rejected" as const,
+    result: { gatekeeperWarnings: [unavailable.reason] },
+  };
 }
 
 export function pollSession(ctx: StoreContext, sessionId: string) {

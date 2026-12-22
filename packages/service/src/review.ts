@@ -235,7 +235,8 @@ export function decideReview(
         {
           status: "rejected",
           reason: agentMessage(action.reason, hints),
-          reasonTyped: !!action.reason,
+          typedReason: action.reason?.trim() || undefined,
+          gatekeeperWarnings: hints.length ? hints : undefined,
           declinedBy: action.source,
         },
         undefined,

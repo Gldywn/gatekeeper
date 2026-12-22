@@ -45,7 +45,7 @@ const SQL: Record<Kind | "blocked", string> = {
   blocked: "SELECT 1; SELECT 2",
 };
 const RANK: Record<Mode, number> = { read: 0, write: 1, destructive: 2 };
-const UNAVAILABLE = "Database unavailable.";
+const UNAVAILABLE = { status: "rejected", gatekeeperWarnings: ["Database unavailable."] };
 const NOT_SENT = "The connection failed. The request was not sent.";
 const CANCELLED = "The request was cancelled before it was sent.";
 const thresholds = Object.fromEntries(concerns.map((id) => [id, 0.5]));
@@ -395,7 +395,7 @@ class Run {
     this.settle();
     for (const q of this.reqs)
       if ((q.state === "pending" || q.state === "leased") && !this.live(q))
-        this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+        this.finish(q, "rejected", UNAVAILABLE);
   }
 
   private discard() {
@@ -636,7 +636,7 @@ class Run {
     this.reqs.push(q);
     const dest = Object.values(this.dests).find((d) => d.present && d.name === target);
     if (!dest) {
-      this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+      this.finish(q, "rejected", UNAVAILABLE);
       return true;
     }
     this.discard();
@@ -654,7 +654,7 @@ class Run {
 
   private visible(q: Request) {
     if (q.state !== "expired" && q.state !== "cancelled" && !this.live(q))
-      return { state: "rejected", terminal: { status: "rejected", reason: UNAVAILABLE } };
+      return { state: "rejected", terminal: UNAVAILABLE };
     return { state: q.state, terminal: this.ticket(q) };
   }
 
@@ -1178,7 +1178,7 @@ class Run {
       });
       if (live) this.settle();
       this.dropCheck(bound.leaseId, "decided");
-      if (!live) this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+      if (!live) this.finish(q, "rejected", UNAVAILABLE);
       return true;
     }
     const rows = outcome.rows as unknown[][] | undefined;
@@ -1436,8 +1436,7 @@ class Run {
       }
       same("model", "drain", reply, { drained: true });
       for (const q of this.reqs)
-        if (q.state === "pending" || q.state === "leased")
-          this.finish(q, "rejected", { status: "rejected", reason: UNAVAILABLE });
+        if (q.state === "pending" || q.state === "leased") this.finish(q, "rejected", UNAVAILABLE);
       this.grants = this.grants.filter((g) => g.allowed);
     }
     await this.stop();

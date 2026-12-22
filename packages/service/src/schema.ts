@@ -6,6 +6,8 @@ export interface SchemaColumn {
   name: string;
   type: string;
   primaryKey: boolean;
+  required?: true;
+  automatic?: true;
 }
 
 export interface SchemaForeignKey {
@@ -67,6 +69,8 @@ function column(input: unknown): SchemaColumn {
     name: str(c.name),
     type: str(c.type),
     primaryKey: c.primaryKey === true,
+    ...(c.required === true && { required: true }),
+    ...(c.automatic === true && { automatic: true }),
   };
 }
 

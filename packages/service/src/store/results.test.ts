@@ -170,7 +170,7 @@ describe("who declined", () => {
       status: "rejected",
       reason: "Narrow it. The query reads a table without a WHERE clause.",
       declinedBy: "human",
-      reasonTyped: true,
+      typedReason: "Narrow it",
     });
     const listed = (id: string) => listActivity(ctx, HOME).find((e) => e.id === id);
     expect(listed(typed.id)).toMatchObject({ declinedBy: "human", reasonTyped: true });
@@ -186,8 +186,22 @@ describe("who declined", () => {
       status: "rejected",
       reason: "Rejected automatically by the load check.",
       declinedBy: "load",
-      reasonTyped: true,
+      typedReason: "No",
     });
     expect(listed(load.id)?.reasonTyped).toBeUndefined();
+    expect(toTicket(get(ctx, load.id)!, 0).terminal).toEqual({ status: "rejected" });
+  });
+
+  it("keeps older combined text in history without attributing it to the person", () => {
+    const { id, leaseId } = claim();
+    const reason = "Narrow it. The DELETE has no WHERE clause.";
+    resolve(ctx, id, leaseId, { status: "rejected", reason, declinedBy: "human" });
+    for (const reasonTyped of [undefined, true]) {
+      ctx.db
+        .prepare("UPDATE requests SET policy_json=? WHERE id=?")
+        .run(JSON.stringify({ declinedBy: "human", heavy: true, reasonTyped }), id);
+      expect(listActivity(ctx, HOME)[0].reason).toBe(reason);
+      expect(toTicket(get(ctx, id)!, 0).terminal).toEqual({ status: "rejected" });
+    }
   });
 });
