@@ -11,7 +11,8 @@
     "kev:prepare": "node kev/prepare.mjs",
     "kev:build": "node kev/build.mjs",
     "kev:archive": "node kev/archive.mjs",
-    "kev:check": "node kev/check.mjs"
+    "kev:check": "node kev/check.mjs",
+    "kev:proof": "node kev/proof.mjs --proof"
   },
   "devDependencies": {
     "@gatekeeper/shared": "workspace:*",

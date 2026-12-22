@@ -1,9 +1,9 @@
 pub mod connection;
 pub mod executor;
 #[cfg(target_os = "macos")]
-pub mod launch;
+mod installation;
 #[cfg(target_os = "macos")]
-pub mod laya;
+pub mod launch;
 #[cfg(target_os = "macos")]
 mod local;
 #[cfg(target_os = "macos")]

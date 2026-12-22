@@ -1,10 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { spinner } from "./appearance";
 import {
   type Catalog,
   concernText,
   disclosure,
   fields,
-  getModels,
   library,
   type Model,
   routineFinding,
@@ -69,9 +69,9 @@ const catalog: Catalog = {
   },
 };
 
-it("keeps Laya and OpenAI Decisions out of the keyboard path until registered", () => {
+it("keeps OpenAI Decisions out of the keyboard path and an empty local list readable", () => {
   const list = library({ ...catalog, available: [cloud] });
-  expect(list).toContain("<b>Laya</b><small>Coming soon</small>");
+  expect(list).toContain('<div class="bunch">Unavailable</div>');
   expect(list).toContain("<b>OpenAI Decisions</b><small>Coming soon</small>");
   expect(list.match(/data-open/g)).toHaveLength(1);
 });
@@ -123,17 +123,17 @@ it("shows only the opened model's saved key and cutoffs", () => {
 });
 
 it("keeps local setup separate from activation and uses the pinned byte count", () => {
-  const file: Model = { ...local, name: "Laya", state: "download", downloadBytes: 683041327 };
+  const file: Model = { ...local, name: "Kev-4B", state: "download", downloadBytes: 683041327 };
   const missing = fields(catalog, file);
   expect(missing).toContain("683 MB");
   expect(missing).toContain("Download");
-  expect(missing).toContain("disabled>Use Laya");
+  expect(missing).toContain("disabled>Use Kev-4B");
   const broken: Model = { ...file, state: "unavailable", failed: true };
   expect(library({ ...catalog, available: [broken] })).toContain("data-open=");
   const repair = fields(catalog, broken);
   expect(repair).toContain("Unavailable");
   expect(repair).toContain("Remove file");
-  expect(repair).toContain("disabled>Use Laya");
+  expect(repair).toContain("disabled>Use Kev-4B");
   expect(missing).not.toContain("API key");
   const progress = fields(catalog, { ...file, received: 246000000 });
   expect(progress).toContain("246 of 683 MB");
@@ -149,60 +149,46 @@ it("keeps local setup separate from activation and uses the pinned byte count", 
   const retrying = fields(catalog, { ...ready, failed: true });
   expect(retrying).toContain("Unavailable");
   expect(retrying).not.toContain("Ready");
-  expect(retrying).toContain("disabled>Use Laya");
+  expect(retrying).toContain("disabled>Use Kev-4B");
   expect(fields(catalog, ready)).toContain("Remove file");
-  expect(fields(catalog, ready)).not.toContain("disabled>Use Laya");
+  expect(fields(catalog, ready)).not.toContain("disabled>Use Kev-4B");
   const current = {
     ...catalog,
     selected: { ...catalog.selected!, model: ready.id, hasKey: false },
   };
   expect(fields(current, ready)).toContain("In use");
-  expect(fields(current, ready)).not.toContain("Use Laya");
+  expect(fields(current, ready)).not.toContain("Use Kev-4B");
+  // A failed start says so next to the file. The choice and its cutoffs stay in view.
+  const down = fields(current, { ...ready, failed: true });
+  expect(down).toContain("In use");
+  expect(down).toContain("Unavailable");
+  expect(down).toContain("Cutoffs");
   const list = library({ ...current, available: [{ ...file, state: "unavailable" }] });
   expect(list).not.toContain("In use");
   expect(list).not.toContain("data-open");
 });
 
-it("includes the archive in the exact GB total and keeps unqualified downloads inactive", () => {
+it("rounds large sizes, shows a check in progress and keeps unqualified downloads inactive", () => {
   const file: Model = { ...local, name: "Kev-4B", defaults: null, downloadBytes: 9467906416 };
   const progress = fields(catalog, { ...file, state: "download", received: 5329398712 });
-  expect(progress).toContain("5.32 of 9.467906416 GB");
+  expect(progress).toContain("5.33 of 9.47 GB");
   expect(progress).toContain('max="9467906416" value="5329398712"');
+  expect(progress).not.toContain(spinner);
+  const received = fields(catalog, { ...file, state: "download", received: 9467906416 });
+  expect(received).toContain(`${spinner}Checking…`);
   const ready = fields(catalog, file);
   expect(ready).toContain("Ready");
+  expect(ready).not.toContain(spinner);
   expect(ready).toContain("disabled>Use Kev-4B");
   expect(ready).not.toContain("Cutoffs");
-  expect(fields(catalog, { ...local, checking: true, state: "unavailable" })).toContain(
-    "disabled>Use Lab Offline",
-  );
+  const checking = fields(catalog, { ...local, checking: true });
+  expect(checking).toContain("disabled>Use Lab Offline");
+  expect(checking).toContain(`${spinner}Checking…`);
 });
 
-it("refreshes the selected model after verification until the view closes", async () => {
-  const selected = { ...catalog.selected!, model: local.id, hasKey: false };
-  const checking = {
-    ...catalog,
-    available: [{ ...local, state: "unavailable", checking: true }],
-    hasSelection: true,
-    selected: { ...selected, inUse: false },
-  };
-  const ready = { ...catalog, selected, hasSelection: true };
-  const invoke = vi.fn().mockResolvedValueOnce(checking).mockResolvedValueOnce(ready);
-  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
-  vi.useFakeTimers();
-  try {
-    const view = { isConnected: true };
-    const pending = getModels(view);
-    await vi.advanceTimersByTimeAsync(250);
-    expect(await pending).toBe(ready);
-    invoke.mockResolvedValueOnce(checking);
-    const closed = getModels(view);
-    await vi.advanceTimersByTimeAsync(1);
-    view.isConnected = false;
-    await vi.advanceTimersByTimeAsync(250);
-    await closed;
-    expect(invoke).toHaveBeenCalledTimes(3);
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
+it("says why a Mac with too little memory cannot open a local model", () => {
+  const small: Model = { ...local, name: "Kev-4B", state: "unavailable", memory: 24 };
+  const list = library({ ...catalog, available: [cloud, small] });
+  expect(list).toContain("<b>Kev-4B</b><small>Needs 24 GB of memory</small>");
+  expect(list.match(/data-open/g)).toHaveLength(1);
 });

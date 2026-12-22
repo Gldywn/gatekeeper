@@ -12,7 +12,7 @@ import {
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
-import { heading, refreshIcon } from "./appearance";
+import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
 
 export type Model = Omit<Adapter, "connect" | "defaults"> & {
@@ -20,6 +20,8 @@ export type Model = Omit<Adapter, "connect" | "defaults"> & {
   received?: number;
   failed?: boolean;
   checking?: boolean;
+  // The GB of memory this model needs, on a Mac that has less.
+  memory?: number;
 };
 export type Catalog = {
   available: Model[];
@@ -92,18 +94,7 @@ export function tabs(
 }
 
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
-const checkingSelection = (catalog: Catalog) =>
-  catalog.available.some((item) => item.checking && item.id === catalog.selected?.model);
-
-export async function getModels(view?: Pick<Element, "isConnected">): Promise<Catalog> {
-  const read = () => invoke({ action: "models" }) as Promise<Catalog>;
-  let catalog = await read();
-  while (view?.isConnected && checkingSelection(catalog)) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    if (view.isConnected) catalog = await read();
-  }
-  return catalog;
-}
+export const getModels = () => invoke({ action: "models" }) as Promise<Catalog>;
 const savedFor = (catalog: Catalog, model: Model) =>
   catalog.selected?.model === model.id
     ? catalog.selected
@@ -120,7 +111,6 @@ export const glyph = (d: string) =>
   '"/></svg>';
 const cube = glyph("M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5");
 const cloud = glyph("M6 19a5 5 0 0 1-1-9.9A7 7 0 0 1 18.6 10 4.6 4.6 0 0 1 18 19Z");
-const wave = glyph("M3 11v3m4.5-8v13M12 3v18m4.5-14v10M21 10v4");
 export const rowIcons = [
   "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.5 21v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2",
   "M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3m-3 4h3m-3 4h3",
@@ -143,8 +133,6 @@ function artwork(id: string) {
       return { icon: jev, kind: "typesafe" };
     case "gemini-decision-2":
       return { icon: gem, kind: "gem" };
-    case "laya-multilingual-573da8e67f7c":
-      return { icon: wave, kind: "laya" };
     default:
       return { icon: cube, kind: "" };
   }
@@ -174,7 +162,7 @@ export function library(catalog: Catalog) {
       .map((model) => {
         const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
-          return `<div class="lined soon">${label}<small>Unavailable</small></div>`;
+          return `<div class="lined soon">${label}<small>${model.memory ? `Needs ${model.memory} GB of memory` : "Unavailable"}</small></div>`;
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? inUseLabel : ""}${chevronRight}</button>`;
       })
       .join("");
@@ -182,7 +170,7 @@ export function library(catalog: Catalog) {
  <div class="flowbody">${tabs("models", !!catalog.policy)}
  <div class="assurance">${shieldCheckIcon}<p><span>The decision model checks every read for personal and client data.</span><br>When Auto mode is on, it also decides which reads can run without your approval.</p></div>
  <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
- <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || soon(wave, "laya", "Laya")}</div></section>
+ <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || "Unavailable"}</div></section>
  </div></section>`;
 }
 
@@ -191,26 +179,32 @@ const percent = (value: number) => Number((value * 100).toFixed(10));
 type Edit = "key" | "cutoffs" | undefined;
 
 function fileSize(total: number, received?: number) {
-  const gb = total >= 1_000_000_000 || total < 1_000_000;
-  const size = gb ? `${total / 1_000_000_000} GB` : `${Math.round(total / 1_000_000)} MB`;
-  if (received === undefined) return size;
-  const progress = gb ? Math.floor(received / 10_000_000) / 100 : Math.round(received / 1_000_000);
-  return `${progress} of ${size}`;
+  const gb = total >= 1_000_000_000;
+  const amount = (bytes: number) =>
+    gb ? (bytes / 1_000_000_000).toFixed(2) : String(Math.round(bytes / 1_000_000));
+  const size = `${amount(total)} ${gb ? "GB" : "MB"}`;
+  return received === undefined ? size : `${amount(received)} of ${size}`;
+}
+// A failed start. The files stay good, and the host allows another one after a while.
+const stalled = (model: Model) => model.state === "available" && !!model.failed;
+// The bar is full while the downloaded files are checked, so the text takes over.
+function fileText(model: Model) {
+  const { received, state, failed } = model;
+  const total = model.downloadBytes!;
+  const checking = model.checking || received === total;
+  const status = checking ? `${spinner}Checking…` : state === "available" && !failed ? "Ready" : "";
+  const size = fileSize(total, checking ? undefined : received);
+  return status ? `${status}<span class="file-weight">${size}</span>` : size;
 }
 function fileControl(model: Model) {
   const progress = model.received;
-  const size = fileSize(model.downloadBytes!, progress);
-  const text =
-    model.state === "available" && !model.failed
-      ? `Ready<span class="file-weight">${size}</span>`
-      : size;
   const button =
     model.state !== "download"
       ? '<button class="link destructive remove">Remove file</button>'
       : progress !== undefined
         ? '<button class="plain stop">Cancel download</button>'
         : `<button class="plain download">${downloadIcon}Download</button>`;
-  return `<div class="resource"><div class="resource-name">${mac}<div><b>Model file</b><small>${text}</small>${model.failed ? '<span role="alert" class="danger">Unavailable</span>' : ""}</div></div><div class="commands">${button}</div></div>
+  return `<div class="resource"><div class="resource-name">${mac}<div><b>Model file</b><small>${fileText(model)}</small>${model.failed ? '<span role="alert" class="danger">Unavailable</span>' : ""}</div></div><div class="commands">${button}</div></div>
   ${progress === undefined ? "" : `<div class="track"><progress aria-label="Download" max="${model.downloadBytes}" value="${progress}"></progress></div>`}`;
 }
 
@@ -290,7 +284,13 @@ export async function models(
   let catalog: Catalog = await getModels().catch(() => ({ available: [], policy: "" }));
   if (main.firstElementChild !== initial) return;
   let model: Model;
+  // "Use" on a local model waits until it has proved that it starts. This is what the person
+  // chose, and against which selection.
+  let chosen: string | undefined;
+  const choice = () =>
+    JSON.stringify([model.id, savedFor(catalog, model)?.revision, catalog.selected?.revision]);
   function overview() {
+    chosen = undefined;
     main.innerHTML = library(catalog);
     find(".service").onclick = service;
     find(".agents").onclick = agents;
@@ -303,23 +303,10 @@ export async function models(
         detail();
       };
     (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus();
-    if (checkingSelection(catalog)) {
-      const view = find(".library");
-      void getModels(view)
-        .then((next) => {
-          if (!view.isConnected) return;
-          if (!next.available.length) return;
-          catalog = next;
-          if (next.selected?.inUse)
-            buttons
-              .find((button) => button.dataset.open === next.selected?.model)
-              ?.querySelector("b")
-              ?.insertAdjacentHTML("afterend", inUseLabel);
-        })
-        .catch(() => {});
-    }
   }
-  function detail(edit?: Edit) {
+  function detail(edit?: Edit): Promise<void> | undefined {
+    // A new edit replaces the pending choice, even while the catalog is being read again.
+    if (edit) chosen = undefined;
     main.innerHTML = fields(catalog, model, edit);
     find(".close").onclick = close;
     find(".back").onclick = overview;
@@ -342,14 +329,18 @@ export async function models(
           activate,
           thresholds,
         })) as Catalog;
-        detail();
+        // A menu command can have replaced the page by now.
+        if (error.isConnected) detail();
       } catch {
+        if (!error.isConnected) return;
         (edit === "cutoffs" ? find(".cutoffs") : find(".setup-group")).after(error);
         error.hidden = false;
       } finally {
         main.inert = false;
       }
     }
+    let use = () => save(undefined, true);
+    let finish = (): Promise<void> | undefined => undefined;
     if (!inUse)
       find(".use").onclick = async () => {
         if (
@@ -362,13 +353,27 @@ export async function models(
           ))
         )
           return;
-        await save(undefined, true);
+        await use();
       };
     const secret = find<HTMLInputElement>('input[type="password"]');
     if (model.location === "local") {
       const resource = find(".resource");
+      const row = find(".resource small");
+      let said = fileText(model);
+      let acting = false;
+      const say = (text: string) => {
+        // Writing the same text again would restart its mark.
+        if (acting || text === said) return;
+        row.innerHTML = said = text;
+      };
       const refresh = async (action: string) => {
-        if (action !== "models") main.inert = true;
+        if (action !== "models") {
+          main.inert = true;
+          // The process has to leave and the files to go. Nothing else on the page shows it.
+          if (action === "removeModel" || action === "cancelDownload")
+            row.insertAdjacentHTML("beforeend", lateSpinner);
+          acting = true;
+        }
         try {
           const next = (await (action === "models"
             ? getModels()
@@ -382,7 +387,7 @@ export async function models(
           if (!next.available.length) {
             // A transfer can finish while the child is restarting. Keep the
             // detail open until the catalog can report the outcome.
-            find(".resource small").textContent = "Unavailable";
+            say("Unavailable");
             if (model.received !== undefined) {
               find(".track").hidden = true;
               find(".stop").disabled = true;
@@ -391,6 +396,12 @@ export async function models(
             return;
           }
           if (!item) throw Error();
+          // Nothing redraws under an open question, or while a failed start stays failed.
+          if (
+            action === "models" &&
+            (document.querySelector("dialog[open]") || (stalled(model) && stalled(item)))
+          )
+            return void poll(1500);
           catalog = next;
           model = item;
           if (action === "models" && model.checking && find(".remove")) {
@@ -399,15 +410,18 @@ export async function models(
             find(".track").hidden = false;
             find(".stop").disabled = false;
             find<HTMLProgressElement>("progress").value = model.received;
-            find(".resource small").textContent = fileSize(model.downloadBytes!, model.received);
+            say(fileText(model));
             poll();
-          } else detail();
+          } else await detail();
         } catch {
           if (!resource.isConnected) return;
           if (action === "models") {
             poll(1500);
             return;
           }
+          chosen = undefined;
+          acting = false;
+          row.querySelector(".late")?.remove();
           resource.after(error);
           error.hidden = false;
         } finally {
@@ -418,6 +432,24 @@ export async function models(
         setTimeout(() => {
           if (resource.isConnected) void refresh("models");
         }, delay);
+      use = () => {
+        chosen = choice();
+        return refresh("checkModel");
+      };
+      finish = () => {
+        if (!chosen || model.checking) return;
+        const current = model.state === "available" && !model.failed && choice() === chosen;
+        if (current && !document.hasFocus()) {
+          // The host refuses a choice from a window in the background.
+          const back = () => {
+            if (chosen && resource.isConnected) void refresh("models");
+          };
+          window.addEventListener("focus", back, { once: true });
+          return;
+        }
+        chosen = undefined;
+        if (current) return save(undefined, true);
+      };
       if (model.checking) {
         find(".remove").disabled = true;
         poll();
@@ -426,7 +458,7 @@ export async function models(
         poll();
       } else if (model.state === "download")
         find(".download").onclick = () => refresh("downloadModel");
-      else
+      else {
         find(".remove").onclick = async () => {
           if (
             await confirmChange(
@@ -437,6 +469,8 @@ export async function models(
           )
             await refresh("removeModel");
         };
+        if (stalled(model)) poll(1500);
+      }
     } else {
       const test = find(".test");
       const status = find("[role=status]");
@@ -470,10 +504,15 @@ export async function models(
         const token = ++attempt;
         const current = () => test.isConnected && attempt === token;
         status.replaceChildren();
+        // A saved key has no status line until the answer. Beside its name, the mark moves nothing.
+        status.className = secret ? "busy" : "";
+        const line = secret ? status : find(".resource b");
+        line.insertAdjacentHTML("beforeend", lateSpinner);
         const connected = await testConnection({ ...args, key: secret?.value }, current).catch(
           () => false,
         );
         if (!current()) return;
+        line.querySelector(".late")?.remove();
         test.disabled = false;
         status.className = connected ? "passed" : "danger";
         status.innerHTML = connected ? `${checkIcon}Connected` : `${rowIcons[2]}Connection failed`;
@@ -548,6 +587,7 @@ export async function models(
     } else if (find(".edit")) find(".edit").onclick = () => detail("cutoffs");
     update();
     (secret ?? inputs[0] ?? find(".back")).focus();
+    return finish();
   }
   overview();
 }

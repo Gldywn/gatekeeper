@@ -153,7 +153,7 @@ export function preferences(
       }
     };
   }
-  void getModels(bar)
+  void getModels()
     .then((value) => {
       catalog = value;
       if (state) update(state);

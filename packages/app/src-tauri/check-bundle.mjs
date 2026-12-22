@@ -41,6 +41,19 @@ for (const file of readdirSync(contents, { recursive: true })) {
   }
 }
 
+// Local helper sources, ad hoc helpers and cutoffs that flag everything belong to tests only.
+// Each neighbour that every build has proves that the search can find such text.
+const main = readFileSync(join(contents, "MacOS", plist("CFBundleExecutable")));
+const code = readFileSync(service);
+for (const [bytes, present, absent] of [
+  [main, "kev-4b-139fdd94", "GATEKEEPER_TEST_KEV"],
+  [main, 'cdhash H"%@"', "ad hoc helper accepted"],
+  [code, "personal_disclosure: 0.57,", "personal_disclosure: 0,"],
+]) {
+  assert(bytes.includes(present), `Missing ${present}`);
+  assert(!bytes.includes(absent), `Test code in the release: ${absent}`);
+}
+
 const version = plist("CFBundleShortVersionString");
 const root = mkdtempSync("/private/tmp/gk-");
 const cache = mkdtempSync(join(root, "cache-"));

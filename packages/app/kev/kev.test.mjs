@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { checkPin, licenceFiles, licenceIds, provenance, sbomCrates } from "./crates.mjs";
 import { inputs, KEV } from "./inputs.mjs";
 import { derive, marker, pick } from "./lock.mjs";
@@ -11,6 +11,15 @@ import { entries } from "./tar.mjs";
 
 const manifest = JSON.parse(readFileSync(join(KEV, "helper.json"), "utf8"));
 const models = JSON.parse(readFileSync(join(KEV, "models.json"), "utf8"));
+const folders = [];
+const temporary = (prefix) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  folders.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of folders.splice(0)) rmSync(dir, { recursive: true });
+});
 const wheel = (file) => ({ url: `https://files.pythonhosted.org/packages/aa/${file}` });
 
 describe("helper manifest", () => {
@@ -78,6 +87,48 @@ describe("helper manifest", () => {
   });
 });
 
+describe("published helper", () => {
+  const base = "https://github.com/Gldywn/gatekeeper/releases/download/";
+  const hex = (value, length) => new RegExp(`^[0-9a-f]{${length}}$`).test(value);
+  // The app takes whatever this file names, so the file itself may only name a release of ours.
+  const publishable = (release) =>
+    release === null ||
+    (Object.keys(release).sort().join() === "bytes,cdhash,sha256,size,url" &&
+      new URL(release.url).href === release.url &&
+      release.url.startsWith(base) &&
+      /^[\w.-]+\/GatekeeperKev\.zip$/.test(release.url.slice(base.length)) &&
+      hex(release.sha256, 64) &&
+      hex(release.cdhash, 40) &&
+      [release.size, release.bytes].every((n) => Number.isSafeInteger(n) && n > 0));
+
+  it("is absent, or fully pinned to a release of this project", () => {
+    expect(publishable(JSON.parse(readFileSync(join(KEV, "release.json"), "utf8")))).toBe(true);
+  });
+
+  it("is refused from anywhere else or with a partial pin", () => {
+    const good = {
+      url: `${base}v2.0.0/GatekeeperKev.zip`,
+      size: 1,
+      sha256: "a".repeat(64),
+      cdhash: "b".repeat(40),
+      bytes: 2,
+    };
+    expect(publishable(good)).toBe(true);
+    for (const url of [
+      "https://example.com/GatekeeperKev.zip",
+      "http://github.com/Gldywn/gatekeeper/releases/download/v2.0.0/GatekeeperKev.zip",
+      "https://github.com/other/gatekeeper/releases/download/v2.0.0/GatekeeperKev.zip",
+      `${base}v2.0.0/../../../../../other/GatekeeperKev.zip`,
+      `${base}v2.0.0/Other.zip`,
+    ])
+      expect(publishable({ ...good, url })).toBe(false);
+    for (const pin of [{ sha256: "" }, { cdhash: "a".repeat(64) }, { size: 0 }, { bytes: "2" }])
+      expect(publishable({ ...good, ...pin })).toBe(false);
+    const { cdhash: _, ...partial } = good;
+    expect(publishable(partial)).toBe(false);
+  });
+});
+
 describe("wheel derivation", () => {
   it("evaluates the lock's markers for CPython 3.13 on Apple Silicon", () => {
     expect(marker("platform_machine == 'arm64' and sys_platform == 'darwin'")).toBe(true);
@@ -109,7 +160,7 @@ describe("wheel derivation", () => {
 
 describe("tar reader", () => {
   it("reads files, long names and links from a .tar.zst", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kev-tar-"));
+    const dir = temporary("kev-tar-");
     const long = `python/licenses/${"x".repeat(120)}.txt`;
     mkdirSync(join(dir, "src/python/licenses"), { recursive: true });
     writeFileSync(join(dir, "src", long), "notice");
@@ -182,7 +233,7 @@ describe("crate notices", () => {
   });
 
   it("reads a crate archive, which is a .tar.gz", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kev-crate-"));
+    const dir = temporary("kev-crate-");
     mkdirSync(join(dir, "src/serde-1.0.0"), { recursive: true });
     writeFileSync(join(dir, "src/serde-1.0.0/LICENSE-MIT"), "mit");
     execFileSync("tar", ["-cf", join(dir, "a.tar"), "-C", join(dir, "src"), "serde-1.0.0"]);

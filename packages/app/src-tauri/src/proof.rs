@@ -9,6 +9,7 @@ use std::{env, fs::File, io::Write, path::PathBuf, sync::mpsc, time::Duration};
 use tauri::{App, Manager, WebviewWindow};
 mod acceptance;
 pub mod commands;
+mod kev;
 
 struct Run {
     tickets: std::sync::Mutex<Vec<String>>,
@@ -125,7 +126,10 @@ pub fn setup(
     let handle = app.handle().clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(
-            if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some()
+            if env::var("GATEKEEPER_TEST_MODEL").is_ok_and(|mode| mode.starts_with("kev")) {
+                // Two installations with their digests, two loads and the scorer checks.
+                1500
+            } else if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some()
                 || env::var_os("GATEKEEPER_TEST_COMMANDS").is_some()
             {
                 155
@@ -152,7 +156,6 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if env::var_os("GATEKEEPER_TEST_ACCEPT").is_some() {
         if body == &serde_json::json!({"action":"captureRead"}) {
             return Ok(match env::var("GATEKEEPER_TEST_MODEL").as_deref() {
-                Ok("laya") => "laya",
                 Ok(_) => "model",
                 Err(_) => "accept",
             }
@@ -164,26 +167,30 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
             return acceptance::exercise(&window, stage);
         }
     }
+    if let Some(step) = body["step"].as_str()
+        && body == &serde_json::json!({"action":"captureKev","step":step})
+    {
+        return kev::exercise(&window, step);
+    }
     if body == &serde_json::json!({"action":"captureFocus"}) {
         window.app_handle().show().map_err(|_| ())?;
         window.set_focus().map_err(|_| ())?;
         return Ok(String::new());
     }
     if body == &serde_json::json!({"action":"captureRead"}) {
-        return Ok(
-            if env::var("GATEKEEPER_TEST_MODEL").as_deref() == Ok("installer") {
-                "installer"
-            } else if env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
-                "desktop"
-            } else if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
-                "life"
-            } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
-                "review"
-            } else {
-                ""
-            }
-            .into(),
-        );
+        let mode = env::var("GATEKEEPER_TEST_MODEL").unwrap_or_default();
+        return Ok(if mode.starts_with("kev") {
+            &mode
+        } else if env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
+            "desktop"
+        } else if env::var_os("GATEKEEPER_TEST_LIFE").is_some() {
+            "life"
+        } else if env::var_os("GATEKEEPER_TEST_PG_PORT").is_some() {
+            "review"
+        } else {
+            ""
+        }
+        .into());
     }
     // Keep diagnostics finite. Never forward arbitrary web content to the terminal.
     if let Some(

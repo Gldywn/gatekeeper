@@ -1621,6 +1621,32 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await again.grants())[0].allowed).toBe(1);
   });
 
+  it("reports the last action of an agent Auto mode covers, never a heartbeat or a stranger", async () => {
+    const app = await labeled();
+    let now = Date.now();
+    app.ctx.now = () => now;
+    const target = { profileId: "a", destinationRevision: "1" };
+    const mode = { command: "autoMode", ...target, revision: randomUUID() };
+    const active = async () => (await app.send({ command: "attention" })).active;
+    await app.send({ ...mode, activation: randomUUID() });
+    await call(app.client, propose, proposal);
+    expect(await active()).toBeNull();
+    await app.answer("allow");
+    expect(await active()).toBe(now);
+    const acted = now;
+    now += 11_000;
+    app.ctx.db.prepare("UPDATE sessions SET last_seen=?").run(now);
+    expect(await active()).toBe(acted);
+    await app.client.callTool(label);
+    expect(await active()).toBe(now);
+    now += 1000;
+    const other = await connect(app, app.accesses.register("relay").secret);
+    await other.client.callTool(label);
+    expect(await active()).toBe(now - 1000);
+    await app.send({ ...mode, activation: null });
+    expect(await active()).toBeNull();
+  });
+
   it("counts a write immediately when an armed connection cannot claim proposals", async () => {
     const app = await labeled();
     const target = { profileId: "a", destinationRevision: "1" };
@@ -1628,7 +1654,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.send({ command: "autoMode", ...target, revision: randomUUID(), activation });
     await call(app.client, propose, { ...proposal, sql: "DELETE FROM lab.orders WHERE id=3" });
     await app.answer("allow");
-    expect(await app.send({ command: "attention", ready: [randomUUID()] })).toEqual({
+    expect(await app.send({ command: "attention", ready: [randomUUID()] })).toMatchObject({
       count: 1,
       alert: true,
     });
@@ -1652,13 +1678,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       await app.send(mode);
       await call(app.client, propose, proposal);
       await app.answer("allow");
-      expect(await app.send(status)).toEqual(silent);
+      expect(await app.send(status)).toMatchObject(silent);
       const { requestId, leaseId, generation, registrationId } = await app.send({
         command: "claim",
         ...target,
         model,
       });
-      expect(await app.send(status)).toEqual(silent);
+      expect(await app.send(status)).toMatchObject(silent);
       if (reason === "withdrawn") {
         expect(
           await app.send({ command: "model", input: { kind: "drop", leases: [leaseId] } }),
@@ -1679,14 +1705,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             },
           }),
         ).toEqual({ started: true, automatic: true });
-      expect(await app.send(status)).toEqual({ count: 1, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
-      expect(await app.send(status)).toEqual({ count: 1, alert: false });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: false });
       app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
       app.ctx.db
         .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
         .run(app.ctx.ttl + 1000);
-      expect(await app.send(status)).toEqual({ count: 2, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 2, alert: true });
       expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
     },
   );
@@ -1699,13 +1725,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const status = { command: "attention" };
     const silent = { count: 0, alert: false };
     await call(app.client, propose, proposal);
-    expect(await app.send(status)).toEqual(silent);
+    expect(await app.send(status)).toMatchObject(silent);
     await app.answer("allow");
     const first = await app.claim(billing);
-    expect(await app.send(status)).toEqual({ count: 1, alert: true });
+    expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
     for (let i = 0; i < 3; i++)
       await call(app.client, propose, { ...proposal, idempotency_key: `more${i}` });
-    expect(await app.send(status)).toEqual({ count: 4, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 4, alert: false });
     expect(
       await app.send({
         command: "review",
@@ -1722,7 +1748,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         },
       }),
     ).toHaveProperty("bound");
-    expect(await app.send(status)).toEqual({ count: 3, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 3, alert: false });
     const day = Math.floor(now / 86_400_000);
     expect(await app.send({ command: "usage", day })).toEqual({
       requests: 4,
@@ -1740,20 +1766,20 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     await app.close();
     const next = await start(dir, undefined, [billing]);
-    expect(await next.send(status)).toEqual({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
     const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
     next.ctx.db
       .prepare("UPDATE requests SET created_at=created_at-?,expires_at=expires_at-?")
       .run(pastHalf - now, pastHalf - now);
-    expect(await next.send(status)).toEqual({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
     next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
-    expect(await next.send(status)).toEqual({ count: 3, alert: true });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: true });
     await next.close();
     const relaunch = await start(dir, undefined, [billing]);
     relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
-    expect(await relaunch.send(status)).toEqual({ count: 3, alert: false });
+    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: false });
     await relaunch.answer("withdraw");
-    expect(await relaunch.send(status)).toEqual(silent);
+    expect(await relaunch.send(status)).toMatchObject(silent);
   });
 
   it("holds a drain while requests wait, until the person agrees to decline them", async () => {

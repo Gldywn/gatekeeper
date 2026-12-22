@@ -179,7 +179,7 @@ again. No command, output or driver credential crosses the service channel.
 | --- | --- | --- |
 | `attach` | `profiles`, `operations` | `owner`, `ownerLease`, `operations`, `deadline` (epoch ms) |
 | `heartbeat` | None | `deadline` |
-| `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert` |
+| `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert`, `active` or `null` |
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
@@ -248,6 +248,11 @@ Use `mute` on rejection to suppress a recommendation. History actions
 The model credential travels only over the inherited stream and to the
 selected provider. The service keeps it in memory. A claim can plan a check
 once. Send `evaluate` with the original binding. Table annotations are independent.
+A passing check can approve a read for 30 seconds from the claim. For the local
+model those 30 seconds start at `evaluate`, because the host first waits for the
+model to load on the same lease. An `evaluate` more than 60 seconds after the claim
+only informs the person. `active` in the `attention` reply is when an agent that
+Auto mode covers last connected or called a tool. The host starts loading on it.
 Before requesting automatic dispatch, the native driver must check
 `routineCheck` and resolve the claim's `permissionPlan` against the
 reservation's `marks` on the execution connection. If either check fails,
