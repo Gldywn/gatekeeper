@@ -21,7 +21,10 @@ if (view) {
       }
       throw Error("Missing fixture control");
     }
-    if (view === "test") {
+    if (view === "add" || view === "import") {
+      if (scenario.profiles) await click(".add button");
+      if (view === "import") await click(".import-offers button");
+    } else if (view === "test") {
       await click("main .btn");
       const fields = {
         name: "Books",

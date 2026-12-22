@@ -2,8 +2,9 @@ import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
+import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
-import type { Profile } from "../src/profile";
+import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 
@@ -27,6 +28,7 @@ export const scenario = {
   manual: params.has("manual"),
   view: params.get("view") ?? (automaticRead ? "pending" : null),
   local: params.get("local") === "1",
+  imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
@@ -70,6 +72,65 @@ export const scenario = {
   // 1 gives the oldest read a column to adjust, and one recommendation to review.
   marks: num("marks", 0),
 };
+
+export function importList(view: string): ImportList {
+  if (view === "unreadable") return { error: "unreadable" };
+  if (view === "unknown") return { error: "unknownFormat" };
+  return {
+    connections: candidates(view),
+    leftOut: ["standard", "mixed", "empty", "partial"].includes(view),
+    truncated: view === "limited" || view === "partial",
+  };
+}
+
+function candidates(view: string): Candidate[] {
+  const row = (
+    name: string,
+    color: Candidate["color"],
+    changes?: Partial<Candidate>,
+  ): Candidate => {
+    const database = name.toLowerCase().replaceAll(" ", "_");
+    return {
+      name,
+      color,
+      host: `${database.replaceAll("_", "-")}.example.com`,
+      port: 5432,
+      database,
+      user: "analyst",
+      tls: "verify-full",
+      readOnly: true,
+      caCertificate: false,
+      clientCertificate: false,
+      ...changes,
+    };
+  };
+  const first = row("Atlas", "Sky");
+  if (view === "one") return [first];
+  if (view === "many" || view === "limited" || view === "partial") {
+    const colors = ["Sky", "Mint", "Honey", "Iris", "Rose", "Graphite"] as const;
+    if (view !== "many")
+      return Array.from({ length: view === "limited" ? 500 : 493 }, (_, i) =>
+        row(`Store ${i + 1}`, colors[i % colors.length]),
+      );
+    return ["Atlas", "Books", "Catalog", "Events", "Ledger", "Orders", "Search", "Store"].flatMap(
+      (name, i) =>
+        ["", "Dev", "QA", "Stage", "Test"].map((env, j) =>
+          row(`${name} ${env}`.trim(), colors[(i + j) % colors.length]),
+        ),
+    );
+  }
+  if (view === "mixed")
+    return [
+      first,
+      row("Orders", "Mint", { database: "", readOnly: false }),
+      row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
+      row("Archive", "Iris", { caCertificate: true, clientCertificate: true }),
+      row("Local", "Graphite", { host: "localhost", tls: "disable" }),
+    ];
+  if (view === "empty" || view === "blank") return [];
+  if (view === "incomplete") return [row("Atlas", "Sky", { port: null }), row("Atlas", "Iris")];
+  return [first, row("Orders", "Mint", { readOnly: false }), row("Ledger", "Honey")];
+}
 
 export function feedbackDrafts(): FeedbackDraft[] {
   const paragraph =

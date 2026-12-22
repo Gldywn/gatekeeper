@@ -1,13 +1,14 @@
 import { version } from "../../../package.json";
 import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
-import type { Profile } from "../src/profile";
+import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
 import {
   agents,
   catalog,
   feedbackDrafts,
   history,
+  importList,
   MIN,
   profiles,
   proposals,
@@ -211,6 +212,10 @@ function shell(body: Body): unknown {
       return true;
     case "profiles":
       return directory;
+    case "importOffer":
+      return !!scenario.imports;
+    case "importList":
+      return importList(scenario.imports ?? "empty");
     case "accesses": {
       for (const row of pending) {
         if (row.startedAt && row.limitMs && Date.now() - row.startedAt >= row.limitMs)
@@ -438,6 +443,30 @@ function shell(body: Body): unknown {
       return cause && !(cause === "noTls" && tls === "disable")
         ? { connected: false, cause, local: host === "localhost" }
         : { connected: true };
+    }
+    case "save": {
+      const current = directory.find((profile) => profile.editId === body.editId);
+      const profileId = current?.profileId ?? crypto.randomUUID();
+      const fields = body.fields as Profile;
+      const profile: Profile = {
+        ...fields,
+        name: savedName(fields.name),
+        profileId,
+        editId: profileId,
+        destinationRevision: profileId,
+        settings: {
+          color: body.color as Profile["settings"]["color"],
+          schemaAccess: false,
+          recentlyResolved: 20,
+        },
+        hasPassword: !!body.password,
+        caName: null,
+        readOnly: !!body.readOnly,
+      };
+      directory = current
+        ? directory.map((p) => (p === current ? profile : p))
+        : [...directory, profile];
+      return { profiles: directory, profileId };
     }
     case "layout":
     case "repository":

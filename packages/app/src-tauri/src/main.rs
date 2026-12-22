@@ -1,4 +1,4 @@
-use gatekeeper_app::{postgres, profiles, profiles::OpenError};
+use gatekeeper_app::{beekeeper, postgres, profiles, profiles::OpenError};
 mod desktop;
 mod editor;
 mod feedback;
@@ -75,6 +75,15 @@ fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Resu
         .ok_or(())
 }
 
+// The person's own file. A test or proof build never gets its path.
+fn saved_connections(window: &WebviewWindow) -> Result<std::path::PathBuf, ()> {
+    if cfg!(any(test, feature = "proof")) {
+        return Err(());
+    }
+    let data = window.path().data_dir().map_err(|_| ())?;
+    Ok(data.join("beekeeper-studio/app.db"))
+}
+
 #[tauri::command]
 async fn shell(window: WebviewWindow, request: Request<'_>) -> Result<Value, ()> {
     let body = local_request(
@@ -125,6 +134,7 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
                 | "dismissSchema"
                 | "export"
                 | "exportAudit"
+                | "importList"
                 | "copy"
                 | "feedback"
                 | "openIssue"
@@ -156,6 +166,15 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
     ) {
         return editor::layout(&window, body);
+    }
+    if body == &serde_json::json!({"action":"importOffer"}) {
+        return Ok(saved_connections(&window)
+            .is_ok_and(|path| beekeeper::available(&path))
+            .into());
+    }
+    // Without the host lock, since another app can make this wait.
+    if body == &serde_json::json!({"action":"importList"}) {
+        return Ok(beekeeper::list(&saved_connections(&window)?));
     }
     if let Some(enabled) = body["enabled"].as_bool()
         && body == &serde_json::json!({"action":"setAlertSound","enabled":enabled})
