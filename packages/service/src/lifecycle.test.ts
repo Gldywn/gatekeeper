@@ -851,7 +851,8 @@ class Run {
       q.kind === "read" && q.activation && dest.auto?.activation === q.activation
         ? { ...dest.auto }
         : undefined;
-    const planned = q.kind === "read" && !q.checked ? true : undefined;
+    const planned =
+      q.kind === "read" && !q.checked ? { model: jevId, name: "TypeSafe Jev" } : undefined;
     const until = Math.min(now + LEASE_MS, q.expiresAt);
     const card: Card = {
       requestId: reply.requestId,

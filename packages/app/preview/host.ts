@@ -57,7 +57,7 @@ if (scenario.judging) {
     .filter((r) => r.verdict === "read" && !r.startedAt)
     .slice(0, scenario.judging)) {
     const source = { model: model.id, name: model.name };
-    row.judging = source;
+    row.judging = { ...source, automatic: automatic.has(row.profileId) };
     setTimeout(
       () => {
         if (row.startedAt || !pending.includes(row)) return;
@@ -90,6 +90,7 @@ const slow = new Set([
   "serviceAction",
 ]);
 let offer = false;
+let cancelled: unknown;
 const logsIn = new Set(["get", "count", "correct"]);
 // The host allows another start after a while.
 if (scenario.kev === "stalled") setTimeout(() => (kev.failed = false), 30_000);
@@ -310,6 +311,9 @@ function shell(body: Body): unknown {
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
       else automatic.delete(String(body.profileId));
+      // A new activation covers later reads only.
+      for (const r of pending)
+        if (r.judging && r.profileId === body.profileId) r.judging.automatic = false;
       return !!body.enabled;
     case "dismissSchema":
     case "mode":
@@ -387,7 +391,12 @@ function shell(body: Body): unknown {
     }
     case "updateState":
       return { misplaced: false };
+    case "cancelUpdate":
+      cancelled = body.id;
+      offer = false;
+      return true;
     case "checkUpdate":
+      if (body.id === cancelled) throw Error("cancelled");
       offer = scenario.update === "available";
       return scenario.update;
     case "copy":

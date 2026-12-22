@@ -1157,7 +1157,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const check = async (text = sql) => {
       const { requestId, leaseId, generation, registrationId, automatic, planned } = await claim();
       expect(automatic).toEqual({ revision, activation });
-      expect(planned).toBe(true);
+      expect(planned).toEqual({ model: "jev-1.13.0", name: "TypeSafe Jev" });
       const evaluation = {
         requestId,
         leaseId,
@@ -1473,7 +1473,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(
       await app.send({ command: "attach", profiles: [billing], operations: supported() }),
     ).not.toBeNull();
-    expect(await app.send(claim)).toMatchObject({ requestId: stale.requestId, planned: true });
+    expect(await app.send(claim)).toMatchObject({
+      requestId: stale.requestId,
+      planned: { model: model.model },
+    });
   });
 
   it("does not restart an interrupted setup for an old ticket after reattach", async () => {

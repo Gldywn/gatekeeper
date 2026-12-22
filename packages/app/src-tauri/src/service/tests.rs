@@ -339,6 +339,13 @@ fn a_busy_model_never_delays_the_service() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn received(host: &mut Host, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
+    let list = json!({"action":"accesses"});
+    let reply = host.handle(&list).unwrap().finish(|_| panic!());
+    let rows = reply["reviews"].as_array().unwrap();
+    rows.iter().find(|r| wanted(r)).cloned()
+}
+
 // One agent reads under Auto mode with Kev selected, installed and out of memory. The
 // cutoffs let every canned score pass, so only the rules can hold a read.
 struct Cold {
@@ -422,6 +429,17 @@ impl Cold {
         cards.into_iter().find(|v| v["sql"] == sql).cloned()
     }
 
+    // What the page receives for this read, which never carries a check and its verdict at once.
+    fn judging(&mut self, sql: &str) -> Value {
+        let row = received(&mut self.host, |r| r["sql"] == sql).unwrap_or_default();
+        assert!(row["judging"].is_null() || row["decision"].is_null());
+        row["judging"].clone()
+    }
+
+    fn judge(automatic: bool) -> Value {
+        json!({"model":KEV.id,"name":"Kev-4B","automatic":automatic})
+    }
+
     fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done(self) {
@@ -468,14 +486,28 @@ fn a_read_waits_for_the_load_then_auto_mode_approves_it_once() {
     let view = cold.view("SELECT 1").unwrap();
     assert!(view["decision"].is_null() && view["startedAt"].is_null());
     assert_eq!(cold.approvals, 0);
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
     cold.release();
-    cold.until("never approved", |c| c.approvals == 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cold.approvals == 0 {
+        assert!(Instant::now() < deadline, "never approved");
+        cold.step();
+        // The check shows until the very snapshot that brings its verdict.
+        let verdict = !cold.view("SELECT 1").unwrap()["decision"].is_null();
+        let shown = if verdict {
+            Value::Null
+        } else {
+            Cold::judge(true)
+        };
+        assert_eq!(cold.judging("SELECT 1"), shown);
+    }
     // No database answers. The unsent read returns to the person with its finding, once.
     cold.until("never returned", |c| {
         c.view("SELECT 1").is_none_or(|v| v["automatic"].is_null())
     });
     cold.pass(Duration::from_millis(500));
     assert_eq!(cold.approvals, 1);
+    assert!(cold.judging("SELECT 1").is_null());
     cold.end();
 }
 
@@ -486,6 +518,7 @@ fn a_failed_load_leaves_the_waiting_read_to_a_person() {
     fs::write(cold.root.join("fail-init"), []).unwrap();
     let read = cold.submit("SELECT 1");
     cold.pass(Duration::from_millis(300));
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
     cold.release();
     cold.until("no outcome", |c| {
         !c.view("SELECT 1").unwrap()["decision"].is_null()
@@ -493,6 +526,7 @@ fn a_failed_load_leaves_the_waiting_read_to_a_person() {
     let decision = &cold.view("SELECT 1").unwrap()["decision"];
     assert!(decision["concerns"].is_null());
     assert_eq!(decision["reason"], "provider");
+    assert!(cold.judging("SELECT 1").is_null());
     // The next read does not wait for another attempt.
     cold.submit("SELECT 2");
     cold.until("no outcome", |c| {
@@ -511,8 +545,10 @@ fn a_person_can_decide_during_the_load_and_that_decision_stands() {
     let rejected = cold.submit("SELECT 1");
     let approved = cold.submit("SELECT 2");
     cold.pass(Duration::from_millis(300));
+    assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
     cold.decide(rejected, "reject").unwrap();
     cold.decide(approved, "approve").unwrap();
+    assert!(cold.judging("SELECT 2").is_null());
     assert!(cold.decide(approved, "approve").is_err());
     let source = |c: &Cold| {
         let waiting = c.host.reviews.waiting();
@@ -526,6 +562,7 @@ fn a_person_can_decide_during_the_load_and_that_decision_stands() {
         cold.step();
         assert!(source(&cold).is_none_or(|s| s == "human"));
         assert!(cold.view("SELECT 1").is_none());
+        assert!(cold.judging("SELECT 2").is_null());
     }
     assert_eq!(cold.approvals, 0);
     cold.end();
@@ -541,6 +578,8 @@ fn a_connection_lost_during_the_load_ends_the_delegation() {
         cold.host.finish_probe(cold.profile, Err(()));
     }
     assert!(!cold.host.access.ready().any(|id| id == cold.profile));
+    // The model goes on, for the person alone.
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(false));
     cold.release();
     cold.pass(Duration::from_secs(2));
     assert_eq!(cold.approvals, 0);
@@ -553,6 +592,7 @@ fn a_load_past_the_wait_never_approves_by_itself() {
     let mut cold = Cold::new();
     cold.submit("SELECT 1");
     cold.pass(review::LOAD_WAIT + Duration::from_millis(500));
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(false));
     cold.release();
     cold.until("no outcome", |c| {
         !c.view("SELECT 1").unwrap()["decision"].is_null()
@@ -577,6 +617,7 @@ fn a_read_left_by_a_slow_load_restarts_nothing_after_a_switch_or_a_removal() {
         // The review has begun by now, and its first question waits for the model.
         cold.pass(review::LOAD_WAIT + Duration::from_millis(500));
         assert_eq!(starts(&cold.root), before + 1);
+        assert_eq!(cold.judging("SELECT 1"), Cold::judge(false));
         let list = json!({"action":"models"});
         let catalog = cold.host.model_command(&list).unwrap();
         let request = if action == "switch" {
@@ -587,13 +628,178 @@ fn a_read_left_by_a_slow_load_restarts_nothing_after_a_switch_or_a_removal() {
                 "revision":catalog["selected"]["revision"]})
         };
         cold.host.model_command(&request).unwrap();
+        assert!(cold.judging("SELECT 1").is_null(), "{action}");
         cold.release();
         cold.pass(Duration::from_secs(3));
         assert_eq!(starts(&cold.root), before + 1, "{action}");
         assert!(cold.host.kev.pid().is_none());
         assert_eq!(cold.approvals, 0);
+        assert!(cold.judging("SELECT 1").is_null(), "{action}");
         cold.end();
     }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn whatever_ends_a_check_during_the_load_ends_what_the_page_shows() {
+    for end in ["edit", "withdraw", "revoke", "expiry", "sleep", "restart"] {
+        let mut cold = Cold::new();
+        cold.submit("SELECT 1");
+        assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
+        match end {
+            "edit" => {
+                let edit = cold.host.profiles.edit_id(cold.profile);
+                let body = json!({"action":"save","editId":edit,"fields":{"name":"Billing",
+                    "host":"127.0.0.1","port":1,"database":"other","user":"analyst","tls":"disable"},
+                    "password":Uuid::new_v4(),"readOnly":true,"confirmed":true});
+                let saved = cold.host.handle(&body).unwrap().finish(|_| panic!());
+                assert!(saved["warning"].is_null(), "{saved}");
+            }
+            "withdraw" => {
+                let id = cold.host.grants().unwrap()[0]["generation"].clone();
+                let reply = cold.host.handle(&json!({"action":"withdraw","id":id}));
+                // The reply to the withdrawal is itself a snapshot.
+                let reply = reply.unwrap().finish(|_| panic!());
+                let rows = reply["reviews"].as_array().unwrap();
+                assert!(rows.iter().all(|r| r["judging"].is_null()));
+            }
+            "revoke" => {
+                let id = cold.host.profiles.registry().registrations[&cold.reference].id;
+                cold.host
+                    .handle(&json!({"action":"revoke","id":id}))
+                    .unwrap();
+            }
+            "expiry" => cold.host.reviews.lapse(false),
+            "sleep" => cold.host.reviews.lapse(true),
+            _ => cold.host.restart().unwrap(),
+        }
+        assert!(cold.judging("SELECT 1").is_null(), "{end}");
+        cold.release();
+        cold.end();
+    }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn turning_auto_mode_off_and_on_never_covers_a_read_already_waiting() {
+    let mut cold = Cold::new();
+    cold.submit("SELECT 1");
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
+    let revision = cold.host.profiles.revision(cold.profile).unwrap();
+    for enabled in [false, true] {
+        let model = cold.host.profiles.registry().selection.as_ref();
+        let model = model.unwrap().revision;
+        let change = json!({"action":"autoMode","profileId":cold.profile,"enabled":enabled,
+            "destinationRevision":revision,"revision":model});
+        cold.host.handle(&change).unwrap();
+        // The check itself does not depend on Auto mode.
+        assert_eq!(cold.judging("SELECT 1"), Cold::judge(false));
+    }
+    cold.submit("SELECT 2");
+    assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
+    cold.release();
+    cold.until("no outcome", |c| {
+        !c.view("SELECT 1").unwrap()["decision"].is_null()
+    });
+    cold.until("never approved", |c| c.approvals == 1);
+    assert!(
+        cold.view("SELECT 1").unwrap()["automatic"].is_null(),
+        "only the later read runs by itself"
+    );
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
+    let mut cold = Cold::new();
+    cold.release();
+    let failed = |kind: &str| json!({"ok":false,"dispatched":false,"kind":kind});
+    let mut permissions = failed("permissions");
+    let hit =
+        json!({"schema":"public","table":"contacts","column":"email","property":"personal_data"});
+    permissions["permissions"] = json!({"unresolved":false,"columns":[],"hits":[hit]});
+    let mut routines = failed("routines");
+    routines["finding"] = json!("public.total isn’t built into PostgreSQL. Review required.");
+    let mut views = failed("views");
+    views["finding"] = json!("Auto mode can’t check public.monthly. Review required.");
+    // The reason each hold gives, and what the person then decides.
+    let returns = [
+        (permissions, Some("/permissions/hits/0"), "approve"),
+        (routines, Some("/routineHold"), "reject"),
+        (views, Some("/viewHold"), "reject"),
+        (failed("connection"), None, "reject"),
+    ];
+    let row = |c: &mut Cold, sql: &str| received(&mut c.host, |r| r["sql"] == sql);
+    // Approves the read by itself, then stands in for the execution connection.
+    let run = |c: &mut Cold, sql: &str| {
+        let reference = c.submit(sql);
+        let approvals = c.approvals + 1;
+        c.until("never approved", |c| c.approvals == approvals);
+        let reply = c.host.reviews.mock_result(reference);
+        let running = row(c, sql).unwrap();
+        assert_eq!(running["automatic"], true);
+        assert!(running["startedAt"].is_u64() && running["judging"].is_null());
+        assert_eq!(running["decision"]["concerns"], json!([]));
+        (reference, reply)
+    };
+    let recorded = |c: &mut Cold, sql: &str| {
+        let history = json!({"action":"history","id":c.profile});
+        let page = c.host.review_command(&history).unwrap()["page"].take();
+        let entry = page.as_array().unwrap().iter().find(|e| e["sql"] == sql);
+        let entry = entry.unwrap();
+        (entry["state"].clone(), entry["approval"]["source"].clone())
+    };
+    let done = json!({"ok":true,"fields":[],"rows":[],"truncated":false});
+    let dispatch = |c: &mut Cold, reference: Uuid| {
+        let cards = c.host.reviews.waiting();
+        let (_, bound, _) = cards.iter().find(|(r, _, _)| *r == reference).unwrap();
+        c.host.dispatch(reference, bound).unwrap();
+    };
+    let (reference, reply) = run(&mut cold, "SELECT 10");
+    dispatch(&mut cold, reference);
+    reply.send(done.clone()).unwrap();
+    cold.step();
+    // The first snapshot without the card already finds its record.
+    assert!(row(&mut cold, "SELECT 10").is_none());
+    assert_eq!(
+        recorded(&mut cold, "SELECT 10"),
+        (json!("approved"), json!("automatic"))
+    );
+    for (i, (held, reason, decision)) in returns.into_iter().enumerate() {
+        let sql = format!("SELECT {}", i + 20);
+        let (reference, reply) = run(&mut cold, &sql);
+        let expected = held["finding"].clone();
+        reply.send(held).unwrap();
+        cold.step();
+        let back = row(&mut cold, &sql).unwrap();
+        assert!(back["automatic"].is_null() && back["startedAt"].is_null());
+        assert!(back["judging"].is_null());
+        assert_eq!(back["decision"]["concerns"], json!([]));
+        match reason {
+            Some("/permissions/hits/0") => {
+                assert_eq!(back["permissions"]["hits"], json!([hit]));
+            }
+            Some(path) => assert_eq!(back.pointer(path), Some(&expected)),
+            None => assert!(back["routineHold"].is_null() && back["viewHold"].is_null()),
+        }
+        cold.decide(reference, decision).unwrap();
+        if decision == "approve" {
+            let reply = cold.host.reviews.mock_result(reference);
+            let clicked = row(&mut cold, &sql).unwrap();
+            assert!(clicked["startedAt"].is_u64() && clicked["automatic"].is_null());
+            dispatch(&mut cold, reference);
+            reply.send(done.clone()).unwrap();
+            cold.step();
+            let human = (json!("approved"), json!("human"));
+            assert_eq!(recorded(&mut cold, &sql), human);
+        } else {
+            // The withdrawn approval stays on the record, so the source alone proves no run.
+            let declined = (json!("rejected"), json!("automatic"));
+            assert_eq!(recorded(&mut cold, &sql), declined);
+        }
+    }
+    cold.end();
 }
 
 #[test]
@@ -660,6 +866,37 @@ fn a_cloud_review_starts_at_its_own_claim() {
     let mut calls = host.service.as_ref().unwrap().calls.clone();
     calls.retain(|call| call == "claim" || call == "evaluate");
     assert_eq!(calls, ["claim", "evaluate", "claim", "evaluate"]);
+    // Each connection has its own check, and a change to one ends only that one.
+    let ids: Vec<_> = host.profiles.targets().as_array().unwrap().to_vec();
+    let row = |host: &mut Host, target: &Value| {
+        received(host, |r| r["profileId"] == target["profileId"]).unwrap()
+    };
+    let cloud = &catalog["available"][0];
+    let judge = json!({"model":cloud["id"],"name":cloud["name"],"automatic":false});
+    for target in &ids {
+        assert_eq!(row(&mut host, target)["judging"], judge);
+    }
+    let edit = serde_json::from_value(ids[0]["profileId"].clone()).unwrap();
+    let edit = host.profiles.edit_id(edit);
+    let body = json!({"action":"save","editId":edit,"fields":{"name":ids[0]["name"],
+        "host":"127.0.0.1","port":1,"database":"other","user":"analyst","tls":"disable"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":true});
+    host.handle(&body).unwrap();
+    assert!(row(&mut host, &ids[0])["judging"].is_null());
+    assert_eq!(row(&mut host, &ids[1])["judging"], judge);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let other = row(&mut host, &ids[1]);
+        if !other["decision"].is_null() {
+            assert!(other["judging"].is_null());
+            break;
+        }
+        assert_eq!(other["judging"], judge);
+        assert!(Instant::now() < deadline, "no outcome");
+        host.reviews.renew_now();
+        host.update_reviews().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }

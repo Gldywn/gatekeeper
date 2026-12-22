@@ -216,7 +216,8 @@ export type Screen = {
   // A dialog, an inert view or an editor with unsaved changes is on screen.
   busy: () => boolean;
   whenFree: (then: () => void) => void;
-  checking: (cancel: () => void) => (() => void) | undefined;
+  // `cancel` tells whether it stopped the check. Otherwise the dialog stays.
+  checking: (cancel: () => boolean) => (() => void) | undefined;
   offer: (checked?: boolean) => Promise<void>;
   current: () => Promise<unknown>;
   failed: (checked: boolean) => Promise<boolean>;
@@ -228,6 +229,7 @@ export type Screen = {
 export function updater(screen: Screen) {
   let waiting = false;
   let checking: Promise<void> | undefined;
+  let stopping: Promise<unknown> | undefined;
   function later(then: () => void) {
     if (waiting) return;
     waiting = true;
@@ -245,20 +247,32 @@ export function updater(screen: Screen) {
     if ((await screen.shell({ action: "updateOffer" })) === true) show();
   }
   async function check(): Promise<void> {
+    // The host refuses a second check until it has stopped the first.
+    if (stopping) await stopping;
+    const id = crypto.randomUUID();
     let hide: (() => void) | undefined;
     let deferOffer = false;
+    let found = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancelled = new Promise<"cancelled">((resolve) => {
       timer = setTimeout(() => {
         deferOffer = screen.busy();
-        hide = screen.checking(() => resolve("cancelled"));
+        hide = screen.checking(() => {
+          // Too late to cancel: the offer to come can be an automatic one, shown only once.
+          if (found) return false;
+          resolve("cancelled");
+          // The dialog is gone either way, and the check has its own time limit.
+          stopping = screen.shell({ action: "cancelUpdate", id }).catch(() => {});
+          return true;
+        });
       }, delay);
     });
     const result = screen
-      .shell({ action: "checkUpdate" })
+      .shell({ action: "checkUpdate", id })
       .then(async (state) => {
+        found = state === "available";
         // Keep the dialog up until the host hands over the offer.
-        if (state === "available" && hide && !deferOffer)
+        if (found && hide && !deferOffer)
           return (await screen.shell({ action: "updateOffer" })) === true ? "offer" : "cancelled";
         return state;
       })
@@ -305,8 +319,10 @@ export function screen(main: HTMLElement, version: string): Screen {
       dialog.setAttribute("aria-labelledby", "checking");
       dialog.innerHTML = `${relief}<img alt="" src="${logo}"><h2 id="checking">${spinner}Checking for updates…</h2><p></p><form method="dialog"><button>Cancel</button></form>`;
       dialog.querySelector("p")!.textContent = `Version ${version}`;
-      dialog.oncancel = cancel;
-      dialog.onsubmit = cancel;
+      // Escape and Cancel close the dialog by themselves, which would look like a cancellation.
+      dialog.oncancel = dialog.onsubmit = (event: Event) => {
+        if (!cancel()) event.preventDefault();
+      };
       document.body.append(dialog);
       dialog.showModal();
       return () => {

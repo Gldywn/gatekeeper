@@ -181,7 +181,8 @@ export class ModelReviews {
       });
     };
     this.checks.set(row.leaseId, check);
-    return true;
+    // The host names the model on the waiting read before any verdict arrives.
+    return { model: model.id, name: adapter.name };
   }
 
   inspect(lease: string) {
