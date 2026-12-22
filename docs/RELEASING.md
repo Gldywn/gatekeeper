@@ -164,9 +164,9 @@ signed bundle and writes the ZIP in that order. `kev:check --signed` proves the 
 this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
 publishing its ZIP: it verifies that bundle the same way before pinning it.
 
-`packages/app/kev/release.json` names the published helper. While it holds `null`, the app lists
-Kev-4B as Unavailable. After publishing the ZIP, copy the `pin.json` that `kev:archive` wrote
-and add the `url` of the release asset.
+`packages/app/kev/release.json` names the published helper. It currently holds `null`, so the app
+shows Coming soon for the local model. After publishing the ZIP, copy the `pin.json` that
+`kev:archive` wrote and add the `url` of the release asset.
 
 The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
 packages that load them. `syspolicy_check notary-submission` warns once for each of them that

@@ -15,7 +15,6 @@ const destinations = new Map<string, string>([
   [`${repo}/blob/main/LICENSE`, "license"],
   [`${repo}/blob/main/SECURITY.md`, "security"],
   ["https://docs.typesafe.ai/models", "typesafe"],
-  ["https://github.com/jaredpalmer/kev", "kev"],
 ]);
 
 function send(name: string, data?: Record<string, string>) {

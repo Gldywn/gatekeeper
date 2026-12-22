@@ -55,7 +55,7 @@ const downloadProps = macReleased
   <section id="windows" aria-labelledby="windows-title">
     <div class="panes" aria-hidden="true">{[0, 1, 2, 3].map((i) => <i style={`--order:${i}`}></i>)}</div>
     <div class="windows-copy">
-      <span class="soon">Coming soon</span>
+      <span class="coming-soon">Coming soon</span>
       <h3 id="windows-title">Gatekeeper for Windows</h3>
     </div>
     <WindowsWaitlist />
@@ -169,7 +169,6 @@ const downloadProps = macReleased
   #windows::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg, #b2d8ff18 1px, transparent 1px),linear-gradient(#b2d8ff18 1px, transparent 1px); background-size:32px 32px; mask-image:linear-gradient(90deg,black,transparent 36%,transparent 64%,#0007); transform:skewX(-18deg) scale(1.1); }
   .windows-copy { flex: 1; text-align: left; }
   #windows h3 { margin: 9px 0 0; font-size: clamp(20px, 2.15vw, 28px); font-weight: 560; letter-spacing: -.038em; }
-  #windows .soon { color: #b7dcff; background: #87c6ff12; border: 1px solid #97caff3b; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 500; }
   .panes { width: 38px; aspect-ratio: 1; display: grid; grid-template-columns: repeat(2,1fr); gap: 2px; filter: drop-shadow(0 4px 14px #5cabff55); }
   .panes i { background: linear-gradient(140deg, #b8e3ff, #589bf1); box-shadow: inset 0 1px #ffffff90; }
   .panes i:nth-child(2), .panes i:nth-child(3) { opacity: .8; }

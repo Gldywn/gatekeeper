@@ -140,8 +140,8 @@ including limited retention for abuse monitoring. The paid data terms also
 apply to unpaid use in the EEA, Switzerland and the UK. Clients offered to
 users in those regions require paid services.
 
-Kev-4B is the app's one local model. A build that pins no published helper cannot download or
-run it. Without calibrated cutoffs nobody can select it, and it judges no read. Only an
+The app ships without a local decision model. It cannot download or run Kev-4B because no
+helper is pinned. Kev-4B has no calibrated cutoffs and cannot be selected. Only an
 explicit download can contact a model repository. The app pins the URL, size and SHA-256
 digest of each model file. Hugging Face redirects must use HTTPS on `huggingface.co` or a
 subdomain of `hf.co`. The helper ZIP can only come from this project's GitHub releases and

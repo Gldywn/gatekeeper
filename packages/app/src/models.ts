@@ -1,5 +1,6 @@
 import jev from "../../../landing/src/assets/typesafe-mark.svg?raw";
 import type { Adapter, Concern, Scores } from "../../service/src/decision";
+import { localModelName } from "../../shared/src/local-model";
 import { escapeName } from "../../ui/src/html";
 import {
   botIcon,
@@ -12,6 +13,7 @@ import {
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
+import release from "../kev/release.json";
 import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
 
@@ -160,6 +162,9 @@ export function library(catalog: Catalog) {
     catalog.available
       .filter((model) => model.location === location)
       .map((model) => {
+        // Proof builds supply their own helper and report its download size.
+        if (location === "local" && release === null && model.downloadBytes === null)
+          return soon(cube, "", localModelName);
         const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
           return `<div class="lined soon">${label}<small>${model.memory ? `Needs ${model.memory} GB of memory` : "Unavailable"}</small></div>`;

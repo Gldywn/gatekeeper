@@ -77,15 +77,7 @@ risks triggered the action question. The set uses synthetic SQL. Future
 reads can still be misclassified. Raising a cutoff can let a risky read through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
-Kev-4B runs on the Mac and sends nothing. It is listed as Unavailable until its helper is
-published, and cannot be selected until its own cutoffs are calibrated. It needs macOS 14 and
-24 GB of memory.
-
-Use Kev-4B first checks that the model starts. Listing the models or opening its page loads
-nothing. The model leaves memory after five idle minutes. It loads again as soon as an agent that
-Auto mode covers connects or calls a tool, and when a read arrives. A read waits for the load
-up to 60 seconds, and its review starts when the model is ready. The person can approve or
-reject it during the wait. If the load fails or takes longer, the read stays with the person.
+Gatekeeper Local is coming soon. No local decision model is available yet.
 
 For a passing evaluation, the PostgreSQL driver checks direct calls in the
 same read-only session immediately before dispatch. It binds names from the

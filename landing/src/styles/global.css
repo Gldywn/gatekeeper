@@ -77,6 +77,15 @@ p {
 ::selection {
   background: color-mix(in oklch, var(--amber) 35%, transparent);
 }
+.coming-soon {
+  color: #b7dcff;
+  background: #87c6ff12;
+  border: 1px solid #97caff3b;
+  border-radius: 99px;
+  padding: 4px 11px;
+  font-size: 13px;
+  font-weight: 500;
+}
 .sr-only {
   position: absolute;
   width: 1px;
