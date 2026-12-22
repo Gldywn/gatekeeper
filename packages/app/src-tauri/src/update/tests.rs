@@ -340,6 +340,8 @@ fn installs_only_a_greater_version_signed_for_it() {
     let installed = server.bundle("installed");
     let next = archive(&server.bundle("next"));
     let updater = server.updater(&installed);
+    // Until the first app release, the latest release has no update manifest.
+    assert!(tauri::async_runtime::block_on(updater.check()).is_err());
     for version in ["1.4.0", "1.3.9"] {
         server.publish(version, &next, &server.sign(&next, version));
         assert!(check(&updater).is_none());
