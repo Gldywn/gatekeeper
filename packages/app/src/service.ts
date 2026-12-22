@@ -1,27 +1,33 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
-import { heading, refreshIcon } from "./appearance";
+import { mention } from "../../ui/src/render/connection";
+import { type Color, heading, refreshIcon } from "./appearance";
 import { tabs } from "./models";
-import { confirmChange } from "./profile";
+import { confirmChange, type Message } from "./profile";
+import { usageCard, usageSettings } from "./usage";
 
 type Service = {
   state: "running" | "stopped" | "busy" | "permission" | "login" | "unavailable";
   downloading?: boolean;
+  usage?: boolean;
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
+export type Running = { running: string; color?: Color };
 // A running read holds both a service restart and an update.
 export const waitForQuery = (
-  name: string,
+  { running: name, color }: Running,
   ask: (
-    heading: string,
+    heading: Message,
     body: string,
     action: string,
     cancel: string,
   ) => Promise<boolean> = confirmChange,
 ) =>
   ask(
-    `A query is running on ${name}`,
+    color
+      ? { html: `A query is running on${mention({ name, settings: { color } })}` }
+      : `A query is running on ${name}`,
     "Wait for it to finish before restarting Gatekeeper.",
     "OK",
     "",
@@ -34,6 +40,8 @@ export function serviceSheet(
   version: string,
   failed = false,
   downloading = false,
+  usage = false,
+  usageFailed = false,
 ) {
   const permission = state === "permission";
   const active = canManageAgents(state);
@@ -55,7 +63,8 @@ export function serviceSheet(
   <div class="bunch"><div class="lined">${shieldCheckIcon}<div><b>Gatekeeper service</b><small>${state === "running" ? `<span class="good">${checkIcon}${status}</span>` : `<span class="risk">${status}</span>`}</small></div>
   <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
   <div class="lined"><b>Version</b><small>${escapeName(version)}</small></div></div>
-  ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}</div>
+  ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}
+  ${usageCard(usage, usageFailed)}</div>
 </section>`;
 }
 
@@ -71,6 +80,7 @@ export function service(
   let last = "",
     live = true,
     busy = false,
+    usageFailed = false,
     failed = false,
     reading = false;
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;
@@ -103,9 +113,9 @@ export function service(
       const reply = (await window.__TAURI__.core.invoke("shell", {
         action: "serviceAction",
         operation,
-      })) as Service & { running?: string };
+      })) as Service | Running;
       failed = false;
-      if (reply.running) await waitForQuery(reply.running);
+      if ("running" in reply) await waitForQuery(reply);
     } catch {
       failed = true;
     } finally {
@@ -118,17 +128,35 @@ export function service(
     if (!live || busy || reading) return;
     reading = true;
     try {
-      const { state, downloading } = await serviceStatus().catch(
+      const { state, downloading, usage } = await serviceStatus().catch(
         (): Service => ({ state: "unavailable" }),
       );
       if (!live || busy) return;
-      const html = serviceSheet(state, version, failed, downloading);
+      const html = serviceSheet(state, version, failed, downloading, usage, usageFailed);
       if (html === last && !focus) return;
       const index = Array.from(main.querySelectorAll("button")).indexOf(
         document.activeElement as HTMLButtonElement,
       );
       last = html;
+      const switchFocused = document.activeElement?.matches(".usage .switch");
       main.innerHTML = html;
+      usageSettings(main, async (save) => {
+        busy = true;
+        const toggle = main.querySelector<HTMLInputElement>(".usage .switch")!;
+        toggle.disabled = true;
+        try {
+          await save;
+          usageFailed = false;
+        } catch {
+          usageFailed = true;
+        } finally {
+          toggle.disabled = false;
+          toggle.focus();
+          busy = false;
+          last = "";
+          void refresh();
+        }
+      });
       find(".close").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
       find(".models").onclick = () => exit(models);
@@ -136,7 +164,12 @@ export function service(
       find(".control").onclick = () =>
         act(state === "permission" ? "permission" : state === "running" ? "restart" : "retry");
       if (find(".danger")) find(".danger").onclick = () => act("disable");
-      (focus ? find(".control") : main.querySelectorAll("button")[index])?.focus();
+      (focus
+        ? find(".control")
+        : switchFocused
+          ? find(".usage .switch")
+          : main.querySelectorAll("button")[index]
+      )?.focus();
       if (restart && canManageAgents(state)) void act("restart");
       restart = false;
     } finally {

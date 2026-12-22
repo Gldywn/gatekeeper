@@ -23,7 +23,7 @@ pub fn probe() -> Result<(), ()> {
         connection: conn,
         structure,
     } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
-    let mut client = match Client::connect(&conn, 5000) {
+    let mut client = match Client::connect(&conn, 5000, false) {
         Ok(client) => client,
         // A rejected login requires a profile change, not automatic retries.
         Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
@@ -33,6 +33,26 @@ pub fn probe() -> Result<(), ()> {
         Err(_) => return Err(()),
     };
     let value = match structure {
+        serde_json::Value::String(ref mode) if mode == "health" => {
+            // transaction_read_only also reflects our own BEGIN READ ONLY on a primary.
+            let rows = client
+                .query("SELECT pg_catalog.pg_is_in_recovery()", PGRES_TUPLES_OK)
+                .map_err(|_| ())?;
+            let protected = unsafe {
+                if pq::PQntuples(rows.0) != 1
+                    || pq::PQnfields(rows.0) != 1
+                    || pq::PQgetisnull(rows.0, 0, 0) != 0
+                {
+                    return Err(());
+                }
+                match CStr::from_ptr(pq::PQgetvalue(rows.0, 0, 0)).to_bytes() {
+                    b"t" => true,
+                    b"f" => false,
+                    _ => return Err(()),
+                }
+            };
+            serde_json::json!({"readOnly":protected})
+        }
         serde_json::Value::String(ref mode) if mode == "opening" => serde_json::Value::Bool(true),
         serde_json::Value::Object(_) if structure.get("catalog").is_some() => {
             structure::tables(&mut client, &structure["catalog"])?
@@ -128,7 +148,7 @@ fn sqlstate(code: &str) -> Option<String> {
 }
 
 impl Client {
-    fn connect(config: &Connection, timeout: u32) -> Result<Self, ConnectError> {
+    fn connect(config: &Connection, timeout: u32, writable: bool) -> Result<Self, ConnectError> {
         let fields = &config.fields;
         if !fields.valid() {
             return Err(().into());
@@ -247,7 +267,12 @@ impl Client {
         {
             return Err(().into());
         }
-        client.command("BEGIN TRANSACTION READ ONLY")?;
+        // Only a change the service bound to write or destructive leaves the startup default.
+        client.command(if writable {
+            "BEGIN TRANSACTION READ WRITE"
+        } else {
+            "BEGIN TRANSACTION READ ONLY"
+        })?;
         client.command(&format!("SET LOCAL statement_timeout = {timeout}"))?;
         if config.pinned {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;

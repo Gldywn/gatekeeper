@@ -2,16 +2,19 @@ import {
   botIcon,
   checkIcon,
   chevronLeft,
+  downloadIcon,
   gearIcon,
   harnessIcon,
   historyIcon,
-  schemaIcon,
   terminalIcon,
   xIcon,
 } from "../../ui/src/icons";
-import { connTag, emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
+import { autoIcon } from "../../ui/src/render/auto";
+import { mention } from "../../ui/src/render/connection";
+import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
 import { versionDockHtml } from "../../ui/src/render/version";
 import { relief } from "./appearance";
+import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
 export const tray =
@@ -57,14 +60,14 @@ export const sidebar = `<aside aria-labelledby="connections"><strong id="connect
     </button></div>
   </aside>`;
 
-function instructions(name: string) {
+function instructions(profile: { name: string }) {
   const help = stepsHtml("Nothing to review yet", [
     [botIcon, "An agent proposes SQL", "through the Gatekeeper MCP server it is configured with."],
     [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
     [
       terminalIcon,
       "It runs once approved",
-      `on ${connTag(name)} and the result goes back to the agent.`,
+      `on${mention(profile, " ")}and the result goes back to the agent.`,
     ],
   ]);
   return `<section class="pane pane-detail" aria-label="Selected"><div class="pane-body" id="detailBody">
@@ -81,10 +84,8 @@ export function queue(version: string, profile?: { name: string; database: strin
   return `
     <div class="app-top">
       <div class="bar"><span class="hive-wrap" aria-hidden="true">${relief}</span>
-        ${profile ? `<span class="conn-chip">${identity(profile)}</span>` : ""}
+        ${profile ? `<span class="conn-chip"><button type="button" class="inspect" aria-expanded="false">${identity(profile)}<svg class="disclosure" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.4 3.5-3.4"/></svg></button></span><div class="quick"></div><div class="auto-tools"><label class="auto-name" for="instant">Auto mode</label>${helpAuto}<button id="instant" class="auto-action rocker" role="switch" aria-label="Auto mode" aria-checked="false" disabled><span class="auto-value">Off</span><span class="slider"><span class="spark">${autoIcon}</span></span></button></div>` : ""}
         <span class="bar-right">
-          <span class="sa-hint-wrap"><button type="button" class="sa-hint" aria-label="Schema access" ${profile ? "" : "disabled"}>${schemaIcon}<span class="sa-dot"></span><span class="sa-check">${checkIcon}</span></button></span>
-          <span class="dsep"></span>
           <button type="button" class="gear" aria-label="Settings" ${profile ? "" : "disabled"}>${gearIcon}</button>
         </span>
       </div>
@@ -95,17 +96,17 @@ export function queue(version: string, profile?: { name: string; database: strin
         <div class="pane-head"><div class="pane-tabs" role="tablist">
           <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">${tray}Queue<span class="n" id="queueCount"></span></button>
           <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAudit" tabindex="-1" ${profile ? "" : "disabled"}>${historyIcon}Audit Trail</button>
-        </div></div>
+        </div><button type="button" class="detail-close" data-export-open aria-haspopup="dialog" aria-label="Export the Audit Trail" title="Export the Audit Trail" hidden>${downloadIcon}</button></div>
         <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "", vignette)}</div>
         <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
-      ${profile ? instructions(profile.name) : ""}
+      ${profile ? instructions(profile) : ""}
     </div></div>
     <footer class="status-bar">
       <span class="ver-dock ${chip.cls}">${chip.html}</span>
       <div class="cta-cluster">
         <button type="button" class="cta-fab star twinkle" disabled aria-label="Star Gatekeeper on GitHub">${starGlyph}</button>
-        <button type="button" class="cta-fab fb" disabled aria-label="Request a feature">${feedbackGlyph}</button>
+        <button type="button" class="cta-fab fb" aria-haspopup="dialog" aria-label="Give feedback">${feedbackGlyph}<span class="cta-lbl">Give feedback</span><strong hidden></strong></button>
       </div>
     </footer>`;
 }

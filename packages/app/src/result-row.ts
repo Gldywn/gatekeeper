@@ -7,7 +7,24 @@ import {
   xCircleIcon,
   xIcon,
 } from "../../ui/src/icons";
-import type { Result } from "./results";
+
+export type Result = {
+  fields: { name: string; typeOid: number }[];
+  rows: (string | null)[][];
+  truncated: boolean;
+  rowCount: number | null;
+  affectedRows?: number;
+};
+
+export function positional(data: Result) {
+  return {
+    fields: data.fields.map((_, i) => ({ name: `c${i}` })),
+    rows: data.rows.map((cells) => Object.fromEntries(cells.map((cell, i) => [`c${i}`, cell]))),
+    truncated: data.truncated,
+    rowCount: data.rowCount,
+    ...(data.affectedRows != null && { affectedRows: data.affectedRows }),
+  };
+}
 
 export function rowTarget<T>(order: T[], current: T, step: number, size: number) {
   const position = order.indexOf(current);
@@ -17,7 +34,11 @@ export function rowTarget<T>(order: T[], current: T, step: number, size: number)
   return { row: order[index], page: Math.floor(index / size) + 1 };
 }
 
-export function rowFields(fields: Result["fields"], keys: string[], row: Record<string, unknown>) {
+export function rowFields(
+  fields: (Result["fields"][number] & { unnamed?: boolean })[],
+  keys: string[],
+  row: Record<string, unknown>,
+) {
   return keys.map((key) => {
     const field = fields[Number(key.slice(1))];
     const value = row[key] as string | null;
@@ -100,10 +121,11 @@ export function rowReader(
     prev.disabled = index === 0;
     next.disabled = index === total - 1;
     list.replaceChildren();
-    for (const { key, name, typeOid, value, label } of fields) {
+    for (const { key, name, typeOid, value, label, unnamed } of fields) {
       const line = document.createElement("div");
       const term = document.createElement("dt");
       term.textContent = name;
+      if (unnamed) term.className = "unnamed";
       term.id = `row-${key}`;
       const content = document.createElement("dd");
       line.append(term, content);

@@ -1,6 +1,3 @@
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   connectionScopeKey,
@@ -8,20 +5,6 @@ import {
   sanitizeConnection,
   scopeFieldsValid,
 } from "./connection.js";
-import { getConnection, setConnection } from "./store/connection.js";
-import { createContext, migrate } from "./store/db.js";
-import type { StoreOptions } from "./store/types.js";
-
-// The connection snapshot the store keeps, read and written through its own module.
-function connectionStore(options: StoreOptions) {
-  const ctx = createContext(options);
-  migrate(ctx.db);
-  return {
-    setConnection: (input: Record<string, unknown>) => setConnection(ctx, input),
-    getConnection: () => getConnection(ctx),
-    close: () => ctx.db.close(),
-  };
-}
 
 describe("connectionScopeKey", () => {
   it("joins name, engine, and database into one debuggable, non-hashed key", () => {
@@ -104,22 +87,21 @@ describe("connectionScopeKey", () => {
 });
 
 describe("connection snapshot", () => {
-  it("is null until the plugin reports", () => {
-    expect(connectionStore({ now: () => 1000 }).getConnection()).toBeNull();
-  });
-
   it("captures only the whitelisted fields with a timestamp", () => {
-    const store = connectionStore({ now: () => 1000 });
-    store.setConnection({
-      connectionName: "prod",
-      databaseType: "postgresql",
-      databaseName: "app",
-      schema: "public",
-      readOnly: true,
-      // an unexpected field (e.g. a credential) must be dropped
-      password: "secret",
-    });
-    expect(store.getConnection()).toEqual({
+    expect(
+      sanitizeConnection(
+        {
+          connectionName: "prod",
+          databaseType: "postgresql",
+          databaseName: "app",
+          schema: "public",
+          readOnly: true,
+          // an unexpected field (e.g. a credential) must be dropped
+          password: "secret",
+        },
+        1000,
+      ),
+    ).toEqual({
       connectionName: "prod",
       databaseType: "postgresql",
       databaseName: "app",
@@ -131,17 +113,14 @@ describe("connection snapshot", () => {
   });
 
   it("captures the armed access mode, defaulting to read", () => {
-    const store = connectionStore({ now: () => 1000 });
-    store.setConnection({ databaseName: "app", mode: "destructive" });
-    expect(store.getConnection()?.mode).toBe("destructive");
-    store.setConnection({ databaseName: "app", mode: "bogus" });
-    expect(store.getConnection()?.mode).toBe("read");
+    expect(sanitizeConnection({ databaseName: "app", mode: "destructive" }, 1000).mode).toBe(
+      "destructive",
+    );
+    expect(sanitizeConnection({ databaseName: "app", mode: "bogus" }, 1000).mode).toBe("read");
   });
 
   it("coerces missing or wrong-typed fields safely", () => {
-    const store = connectionStore({ now: () => 5 });
-    store.setConnection({ databaseType: 123, readOnly: "yes" });
-    expect(store.getConnection()).toEqual({
+    expect(sanitizeConnection({ databaseType: 123, readOnly: "yes" }, 5)).toEqual({
       connectionName: "",
       databaseType: "",
       databaseName: "",
@@ -150,24 +129,5 @@ describe("connection snapshot", () => {
       mode: "read",
       capturedAt: 5,
     });
-  });
-
-  it("is visible across processes (two connections, one file)", () => {
-    const path = join(tmpdir(), `gk-conn-${Math.random().toString(36).slice(2)}.db`);
-    const writer = connectionStore({ path, now: () => 42 });
-    const reader = connectionStore({ path, now: () => 99 });
-    try {
-      writer.setConnection({ databaseType: "mysql", databaseName: "shop", readOnly: true });
-      const seen = reader.getConnection();
-      expect(seen?.databaseType).toBe("mysql");
-      expect(seen?.databaseName).toBe("shop");
-      expect(seen?.capturedAt).toBe(42);
-    } finally {
-      writer.close();
-      reader.close();
-      for (const suffix of ["", "-wal", "-shm"]) {
-        rmSync(`${path}${suffix}`, { force: true });
-      }
-    }
   });
 });

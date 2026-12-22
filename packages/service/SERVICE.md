@@ -1,6 +1,6 @@
 # Standalone service
 
-The Mac app starts `gatekeeper-service` beside its own executable with a private
+The app starts `gatekeeper-service` beside its own executable with a private
 duplex socket on descriptor 3. Its fixed entry point is `child.ts`.
 The first frame supplies the launch identity, private directories, app
 version and Ed25519 seed. The host checks the
@@ -29,6 +29,13 @@ or its contents. The service checks ownership and mode bits only.
 
 `stateDir/app.sqlite` holds the queue and registration digests on one exclusive
 SQLite connection. `socketDir/relay.sock` accepts authenticated relay streams.
+`PRAGMA user_version` counts the schema steps applied to the file. Startup
+applies the missing steps in one transaction. It refuses a file from an unknown
+version, including one created before versions. It reads the version from the
+file header before SQLite opens the file, so the refused file and its folder stay
+unchanged. The exception is a file a crash left with a journal or WAL frames whose
+newer state is the unsupported one: SQLite recovers it before the refusal, and
+keeps its data.
 Startup waits for migration, the first sweep and the private listener. A busy
 store or socket fails startup immediately. Wait for the previous child to exit
 before relaunching. Control EOF alone does not mean shutdown has finished.
@@ -39,22 +46,56 @@ Each stream gets a new MCP session. Call `set_session_label` before proposing SQ
 A restart preserves registrations and drops unreferenced sessions. Sessions
 referenced by history keep their attribution and cannot reconnect.
 
+## Feedback
+
+`propose_feedback` takes exactly `kind` (`Bug report`, `Feature idea` or `Feedback`),
+a single-line `title` and a `description`. Both texts are required. The limits are
+200 and 8,000 UTF-16 code units respectively. The service refuses leading or
+trailing whitespace and hidden characters, including formatting characters
+used in some emoji sequences. Use single spaces in the title. The description
+allows indentation and at most one blank line between paragraphs.
+No connection or grant is involved.
+Each registration can propose three drafts in a rolling 24 hours across sessions.
+The only reply field is `status`, one of `pending_review`, `invalid` or `rate_limited`.
+Repeating an accepted proposal during those 24 hours returns `pending_review`
+without adding a draft or using another slot, even after edits or removal.
+There is no MCP operation to read a draft or check what happened to it.
+
 ## Targeted requests
 
 `submit_query` takes the exact saved name in `target` (up to 200 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
+When PostgreSQL's grammar is available, the service checks statement
+boundaries at submission. Several statements, or one whose boundaries depend
+on a server setting, get the same refusal as an empty statement.
+Without the grammar, several statements can reach review as one unknown
+request. Even after confirmation, PostgreSQL's extended protocol rejects
+the request before any statement runs.
+
 Each new request returns a pending ticket. Missing, ambiguous and declined
 destinations get the same rejection on follow-up. No tool lists profiles or
 uses the currently displayed database.
 
 The reservation and its `request_targets` row commit together. The row records
 the installation, registration, original name, profile ID, destination revision
-and generation for a match. A retry in the same session must match the SQL,
+and generation for a match. The request keeps the same profile ID and revision,
+and whether a grant released it. Only a released request can be claimed, and
+only for its own destination. A retry in the same session must match the SQL,
 name and stored binding. It never looks up the name again.
-Never resubmit automatically after losing a reply.
+Only the user can arm a mode. The agent cannot supply an execution class.
+If a reply is lost or `poll_results` reports failure, look up the original
+ticket with `get_query_result` while authorized. On `execution_unknown`,
+stop and ask the user to check the Audit Trail and the database. A lost
+grant can hide a result without undoing a commit. An `idempotency_key` is
+scoped to one session. Never resubmit after uncertainty or a reconnect.
 
 The host runs the proposed SQL. A grant releases proposals for review. On a
 connection with Auto mode enabled, eligible reads can run immediately.
+Every change needs its own approval. Only INSERT and UPDATE classified as
+writes fit Write mode. Other changes, including CREATE, require Destructive.
+The user confirms an unparsed statement separately in the current mode.
+When the grammar is unavailable, every statement is unknown. Each needs
+both clicks. Auto mode approves nothing and the model receives no SQL.
 The 32 open requests per session and 15-minute lifetime include permission waits.
 `poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
 already waiting in the session, further calls return immediately. Disconnecting
@@ -67,7 +108,9 @@ five-character PostgreSQL `sqlstate`. Server messages stay private.
 
 Use the exact saved name as `target` with `get_connection_info`
 or `get_schema`. Each can request access before the first query.
-The first returns the database, engine, default schema and read mode.
+The first returns the database, engine and default schema, with the saved
+protection (`readOnly`) and the connection's current `mode` as they are at
+delivery. Both describe the app's controls, never database privileges.
 The second also requires Schema access for this destination. Filter with
 an optional schema and up to 100 unqualified table names. Each call times
 out after 25 seconds without stopping an authorized opening, so another
@@ -106,7 +149,8 @@ until settlement or expiry.
 
 Each profile supplies `profileId`, `destinationRevision` and `name`
 (nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
-(off by default). IDs must be unique. The native
+(off by default) and `readOnly` (on when omitted). Changing only `readOnly`
+keeps the revision. IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
 Omitting a profile or changing its revision deletes its grants, pending
 permission proposals and saved permission settings. Change the revision on
@@ -137,18 +181,33 @@ again. No command, output or driver credential crosses the service channel.
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
 | `autoMode` | Destination, `revision` of the model settings and `activation` (null to disarm) | `{}` |
+| `mode` | Destination, `mode` (`read`, `write` or `destructive`) and optional `expected` generation | `mode` and a new `generation`, or `null` on a stale generation, an unknown profile or a raise on a protected one |
+| `dismissSchema` | Destination | `{}` after dismissal, `null` for a stale destination |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
-| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps |
+| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps, plus `drafts` and per-profile `modes` with `generation` and schema suggestion `offer` |
+| `feedback` | `input.action` of `list` (optional `after`), `get`, `save` or `discard` by draft ID | `page` of summaries and `more`, one draft, or `{}` after a change |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `parser` availability, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
+| `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
 | `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or `null` |
+
+These three commands require the current destination and include released
+decisions from earlier revisions of the saved profile. History marks those
+entries with `previousDestination`. For `audit`, `days` returns the latest
+decision time and query and session counts per local day. Both `count`
+and `file` take sorted, disjoint `ranges` of decision times in milliseconds
+with exclusive ends. The host supplies the expected `queries`, `format`
+(`md`, `csv` or `json`), the window's `locale` and `timeZone` for Markdown,
+and a fresh `token` on `file`. Concatenate each
+`data` reply, requesting `next` with that token until `done` is true.
+Stop an interrupted export with `stop` and the token. Discard partial files.
 
 Resolution carries at most 8 MiB of ordered fields and array rows, plus an
 optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
@@ -198,7 +257,32 @@ lease IDs to release individual checks. Changing model settings requires
 
 The service checks the original SQL, live grant and approval inside the
 reservation transaction. Automatic approval also requires an active delegation
-with a passing decision on that lease. Keep the returned binding intact through
+with a passing decision on that lease.
+
+The classifier's verdict (`read`, `write`, `destructive`, `unknown` or
+`blocked`) is computed again at claim and at reservation, never taken from the
+host. Only a read can be evaluated, approved automatically, held for Auto mode
+or counted by Remember mode. Each connection starts in Read. `mode` raises it
+on a profile saved with `readOnly: false`, or lowers it. The mode lives in
+memory: a restart, every `attach`, an `opening` with `end`, a destination change
+and any protection change return the connection to Read. Every change and
+reset, Read included, gets a new `generation`.
+
+| Verdict | Approval and mode | Bound `access` |
+| --- | --- | --- |
+| `read` | `approve` in any mode, or `auto` | `read` |
+| `write` | `approve` in Write or Destructive | `write` |
+| `destructive` | `approve` in Destructive | `destructive` |
+| `unknown` | `approve` with `confirmed: true` | the current mode |
+| `blocked` | none | none |
+
+A change and every unknown statement need the approval to name
+the current `modeGeneration`. The binding carries the verdict, the bound access
+and that generation, and dispatch is refused once that generation is no longer current. A sent attempt still settles.
+An approved resolution may include `affectedRows`, never for `read` access.
+The request keeps its verdict, bound access and armed mode for history, and the
+approval of an unknown statement records its confirmation. A withdrawal clears
+the confirmation, bound access and armed mode. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
 The optional approval flags record the sensitivity and load indicators shown
 at the time of approval. They do not determine the verdict or authorize SQL.
@@ -220,8 +304,8 @@ When `allowed` and `pending` are both 1 the native host can open the
 profile on demand, even after relaunch. No foreground selection is required.
 Roster inactivity, disconnect and registration renewal preserve grants.
 
-Withdrawal, deletion or a changed revision rejects unsent work and invalidates
-the cached schema. `policy_json.targetRejection` keeps the cause of an access
+Withdrawal, deletion or a changed revision rejects unsent work and prevents
+delivery of metadata for the old grant. `policy_json.targetRejection` keeps the cause of an access
 refusal for local history. Agents get the same refusal for all targets.
 A sent attempt can still settle for history. Agent reads,
 polls and retries check the original generation at transport handoff. A new

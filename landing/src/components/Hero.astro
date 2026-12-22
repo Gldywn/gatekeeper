@@ -1,8 +1,9 @@
 ---
 import Filaments from "./Filaments.astro";
-import PluginView from "./plugin/PluginView.astro";
+import QueueRow from "./how/QueueRow.astro";
+import QueueView from "./how/QueueView.astro";
 
-// The background is the plugin's own Queue rows (inbox.ts markup, its stylesheet in a shadow
+// The background uses the shared Queue rows (inbox.ts markup, its stylesheet in a shadow
 // root): pending proposals with their clock, decided ones with their glyph and one fact. The
 // write waiting for approval stays lit because writes always wait for a human.
 type Agent = "cc" | "cx" | "oc";
@@ -29,7 +30,7 @@ type Card = {
   depth?: "far" | "deep" | "lit";
   write?: boolean;
 } & (
-  | { kind: "pend"; left: string; low?: boolean; evaluating?: boolean }
+  | { kind: "pend"; left: string; evaluating?: boolean }
   | {
       kind: "done";
       age: string;
@@ -142,7 +143,6 @@ const cards: Card[] = [
   {
     kind: "pend",
     write: true,
-    low: true,
     title: "Extend two trials by a week",
     agent: "cc",
     who: "billing-api",
@@ -211,8 +211,6 @@ const cards: Card[] = [
   },
 ];
 
-const GLYPH = { auto: "#bolt", approved: "#check", rejected: "#xc" };
-
 // Half the first line in Geist plus clearance for the card's float.
 const BESIDE_H1 = "var(--h1) * 4.74 + 18px";
 const spot = (k: string, side: Card["side"], s?: Spot) => {
@@ -236,12 +234,14 @@ const spot = (k: string, side: Card["side"], s?: Spot) => {
 // buttons. A row's top is a share of the hero's height, so the rows close up with the copy on a
 // shorter hero. Each card floats on its own path, never in lockstep.
 const place = (c: Card, i: number) => {
+  // Alternate sides at each height and close on the write awaiting approval.
+  const entrance = c.depth === "lit" ? 800 : 200 + (i % 6) * 90 + (c.side === "r" ? 45 : 0);
   const floor = c.e > 320 ? `355px, ${BESIDE_H1}` : "208px";
   const inner = `max(${floor}, min(${c.e}px, 50% - var(--row-width) - 24px))`;
   const left = c.side === "l" ? `calc(50% - ${inner} - var(--row-width))` : `calc(50% + ${inner})`;
   return (
     `--l:${left};--t:${+((c.y / 656) * 100).toFixed(2)}%;${spot("t", c.side, c.t)}${spot("p", c.side, c.p)}` +
-    `--dx:${10 + ((i * 5) % 6)}px;--dy:${6 + ((i * 3) % 5)}px;` +
+    `--in:${entrance}ms;--dx:${10 + ((i * 5) % 6)}px;--dy:${6 + ((i * 3) % 5)}px;` +
     `--tx:${9 + ((i * 7) % 5)}s;--ty:${6 + ((i * 3) % 4)}s;--px:-${((i * 13) % 90) / 10}s;--py:-${((i * 9) % 60) / 10}s`
   );
 };
@@ -249,7 +249,8 @@ const place = (c: Card, i: number) => {
 // The page's reduced-motion rule cannot cross the shadow boundary, so the root carries its own.
 // Apply opacity immediately when a card moves behind the copy on a smaller screen.
 const float = `:host{position:absolute;inset:0;container-type:size}
-.fc{--row-width:304px;--o:.72;position:absolute;width:var(--row-width);left:var(--l);top:var(--t);opacity:var(--o);animation:fx var(--tx) var(--ease-in-out) var(--px) infinite alternate,fy var(--ty) var(--ease-in-out) var(--py) infinite alternate}
+.fc{--row-width:304px;--o:.72;position:absolute;width:var(--row-width);left:var(--l);top:var(--t);opacity:var(--o);animation:fx var(--tx) var(--ease-in-out) var(--px) infinite alternate,fy var(--ty) var(--ease-in-out) var(--py) infinite alternate,var(--gk-arrive,none) 700ms var(--ease-out) var(--in) backwards}
+@keyframes fc-in{from{opacity:0;scale:.9}}
 .pane.fc{border-color:var(--edge-strong);box-shadow:inset 0 1px var(--hi),var(--elev-2)}
 .fc.far{--o:.55;scale:.92}
 .fc.deep{--o:.38;scale:.85}
@@ -263,40 +264,28 @@ const float = `:host{position:absolute;inset:0;container-type:size}
 ---
 <section class="hero" id="top">
   <Filaments id="hero-gold" />
-  <div class="float" aria-hidden="true">
-    <PluginView>
+  <div class="float" aria-hidden="true" data-loop>
+    <QueueView>
       <style is:inline set:html={float}></style>
       {cards.map((c, i) => (
         <div class:list={["pane", "fc", c.depth, { t: c.t, p: c.p, tall: c.p?.tall }]} style={place(c, i)}>
-          {c.kind === "pend" ? (
-            <div class="ix-row pend" aria-current={c.depth === "lit" ? "true" : undefined}>
-              <span class="ix-mark"><span class:list={["ix-dot", { eval: c.evaluating }]}></span></span>
-              <span class="ix-main"><span class="ix-title">{c.title}</span><span class="ix-meta"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href={`#${c.agent}`} /></svg></span><span class="ix-who">{c.who}</span></span></span>
-              <span class="ix-end">{c.write && <span class="ix-risk write"><svg viewBox="0 0 24 24"><use href="#pen" /></svg></span>}<span class:list={["ix-side", { low: c.low }]}>{c.left}</span></span>
-            </div>
-          ) : (
-            <div class="ix-row done">
-              <span class="ix-mark"><span class:list={["hstate", c.glyph]}><svg viewBox="0 0 24 24"><use href={GLYPH[c.glyph]} /></svg></span></span>
-              <span class="ix-title">{c.title}</span>
-              <span class="ix-top">{c.write && <span class="ix-risk write"><svg viewBox="0 0 24 24"><use href="#pen" /></svg></span>}{c.flag && <span class="act-flags"><span class:list={["act-flag", c.flag]}>{c.flag === "pii" ? "PII" : "Client"}</span></span>}<span class="hage">{c.age}</span></span>
-              <span class="ix-meta"><span class="harness-badge"><svg viewBox="0 0 24 24"><use href={`#${c.agent}`} /></svg></span><span class="ix-who">{c.who}</span></span>
-              <span class="ix-fact">{c.fact}</span>
-            </div>
-          )}
+          <QueueRow title={c.title} who={c.who} badge={c.agent} verdict={c.write ? "write" : "read"} selected={c.depth === "lit"}
+            {...c.kind === "pend"
+              ? { state: c.evaluating ? "eval" : "pend", time: c.left }
+              : { state: c.glyph, time: c.age, fact: c.fact, pii: c.flag === "pii", client: c.flag === "client" }} />
         </div>
       ))}
-    </PluginView>
+    </QueueView>
   </div>
   <div class="w hero-in">
     <a class="new" href="#auto-mode"><span class="auto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 3-9 11h7l-1 7 10-12h-7z"/></svg>Auto mode</span>Now available<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
     <h1>The <em>database harness</em> <span>for AI agents.</span></h1>
     <p class="sub">Stop <em>gambling</em> with your production database.</p>
-    <p class="lead">Agents propose SQL over MCP and approved queries run on your Beekeeper Studio connection. With Auto mode on, eligible reads run without a click and writes always wait for you. The agent never holds your database credentials.</p>
+    <p class="lead">Agents propose SQL over MCP and the Gatekeeper desktop app runs approved queries on your connection. With Auto mode on, eligible reads run without a click and writes always wait for you. The agent never holds your database credentials.</p>
     <div class="cta">
       <a class="btn amber" href="/install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>Install Gatekeeper</a>
       <a class="btn ghost" href="https://github.com/Gldywn/gatekeeper" target="_blank" rel="noopener"><svg class="star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>Star on GitHub</a>
     </div>
-    <p class="req">Requires Beekeeper Studio 5.4 or later</p>
   </div>
 </section>
 
@@ -330,7 +319,6 @@ const float = `:host{position:absolute;inset:0;container-type:size}
   .lead { margin-top: 14px; max-width: 58ch; font-size: 17px; line-height: 1.55; color: var(--muted); text-wrap: balance; }
   .cta { margin-top: 30px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
   .btn .star { color: var(--g-gold); }
-  .req { margin-top: 14px; font-size: 13px; color: var(--faint); }
   @media (width < 1024px) {
     .hero { --h1: clamp(2.5rem, 7vw, 4rem); padding-block: 112px 128px; }
     .float { inset: 0; }
@@ -345,7 +333,7 @@ const float = `:host{position:absolute;inset:0;container-type:size}
     .btn { padding: 14px 12px; font-size: 14px; gap: 6px; }
     .hero :global(.filaments) { height: 32%; bottom: -7%; }
   }
-  @media (width < 370px) {
+  @media (width < 390px) {
     .cta { width: 100%; }
     .btn { width: 100%; }
   }

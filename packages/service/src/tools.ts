@@ -9,6 +9,7 @@ import { proposalFields, proposePermissions } from "./permissions.js";
 import { responseSignal } from "./protocol.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
 import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { feedbackSchema, proposeFeedback } from "./store/feedback.js";
 import { cancel, getForSession, settleQueue } from "./store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "./store/sessions.js";
 import { type GatekeeperRequest, StoreError } from "./store/types.js";
@@ -16,16 +17,18 @@ import { toTicket } from "./ticket.js";
 
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
-  "A request can stay pending while Gatekeeper opens its connection. Keep waiting. When the connection fails, the request was not sent. Tell the person and do not propose it again until they ask. " +
+  "A request can stay pending while Gatekeeper opens its connection. Keep waiting. If opening fails before dispatch, tell the user and do not propose it again until they ask. " +
   "Use submit_query with the exact saved database name as target. If the name is missing or the database is unavailable, ask the user. Never guess. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
-  "If a reply is lost, ask the user to check the Audit Trail before proposing the query again.";
+  "For a failed poll entry or a lost reply, look up the original request_id with get_query_result while authorized. " +
+  "Never repeat a change after uncertainty or reconnect. On execution_unknown, stop and ask the user to check the Audit Trail and the database.";
 
 // SQLite text must round-trip exactly, including on an idempotent retry.
 function exact(value: string) {
   return !value.includes("\0") && toUSVString(value) === value;
 }
 
+const single = "Provide one SQL statement.";
 const request_id = z.string().min(1).refine(exact);
 const target = z
   .string()
@@ -76,7 +79,7 @@ async function wait(
   const statement = ctx.db
     .prepare(`SELECT id FROM requests WHERE session_id = ? AND state IN ${OPEN_STATES}
       AND EXISTS (SELECT 1 FROM current_targets WHERE request_id = requests.id)
-      AND (state != 'pending' OR expires_at >= ?)`)
+      AND (state != 'pending' OR expires_at > ?)`)
     .pluck();
   const open = () => new Set(statement.all(sessionId, ctx.now()));
   let current = open();
@@ -133,6 +136,7 @@ export function registerTools(
         if (error.code === "IDEMPOTENCY_MISMATCH")
           return fail("This idempotency_key was already used for a different query.");
         if (error.code === "INVALID_STATE") return fail("This query cannot be cancelled.");
+        if (error.code === "BLOCKED") return fail(single);
       } else if (!signal?.aborted && !responseSignal.getStore()?.aborted) {
         console.error("[gatekeeper] tool call failed");
       }
@@ -170,7 +174,7 @@ export function registerTools(
     "submit_query",
     {
       description:
-        "Propose one read on the target database. Auto mode may run eligible reads immediately. Pass the returned requestId as request_id to get_query_result or cancel_query.",
+        "Propose one SQL statement on the target database. Auto mode may run eligible reads immediately. Every change needs individual approval. The user must confirm unparsed SQL. Only the user can arm a mode. Pass the returned requestId as request_id to get_query_result or cancel_query.",
       inputSchema: z
         .object({
           target,
@@ -207,7 +211,7 @@ export function registerTools(
               tokens[0].v === ";" ||
               tokens.slice(0, -1).some(({ v }) => v === ";")))
         )
-          return "Provide one SQL statement.";
+          return single;
         const { request, created } = submitTargeted(ctx, registrationId, authorized, {
           sessionId,
           target,
@@ -231,7 +235,7 @@ export function registerTools(
     "get_query_result",
     {
       description:
-        "Read a submitted query by request_id. Approved rows are available for 10 minutes.",
+        "Read a submitted query by request_id. affectedRows counts changes and rowCount counts returned rows. Approved rows are available for 10 minutes.",
       inputSchema: { request_id, wait_ms },
     },
     ({ request_id, wait_ms }, { signal }) =>
@@ -271,6 +275,15 @@ export function registerTools(
     if (id && ctx.db.open) forget(ctx, id);
     return fail("Database unavailable.");
   }
+  server.registerTool(
+    "propose_feedback",
+    {
+      description:
+        "Draft a bug report, feature idea or feedback about Gatekeeper for the person to review. Use plain text without hidden or formatting characters, including those in some emoji sequences. Avoid padding. Use single spaces in the title and at most one blank line between paragraphs. Never include connection names, SQL, results or anything about the person's databases. Leave out personal data and secrets. Do not report vulnerabilities here. Only the person can publish on GitHub.",
+      inputSchema: feedbackSchema,
+    },
+    (input) => call(() => proposeFeedback(ctx, registrationId, getSession(ctx, sessionId), input)),
+  );
   server.registerTool(
     "propose_permissions",
     {
@@ -320,6 +333,9 @@ export function registerTools(
           return fail("The request was cancelled before it was sent.");
         return answer && authorized() ? encode(answer) : fail("Database unavailable.");
       }
+      if (!meta.poll && typeof meta.ticket !== "string") return result;
+      // The reply reads the queue at handoff, when a proposal past its deadline has expired.
+      queueTransaction(ctx, () => settleQueue(ctx));
       if (meta.poll) return encode(pollSession(ctx, sessionId));
       if (typeof meta.ticket !== "string") return result;
       const request = getForSession(ctx, meta.ticket, sessionId);

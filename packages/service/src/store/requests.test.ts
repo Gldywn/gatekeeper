@@ -2,7 +2,6 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { connectionScopeKey } from "../connection.js";
 import { handOffAlerts, remindAlerts } from "./alerts.js";
 import { listActivity, readAudit } from "./audit.js";
 import { createContext, migrate } from "./db.js";
@@ -18,22 +17,34 @@ import {
   withdrawExecution,
 } from "./requests.js";
 import { getSession, heartbeatSession, setSessionLabel, upsertSession } from "./sessions.js";
-import { StoreError, type StoreOptions } from "./types.js";
+import { type Destination, StoreError, type StoreOptions } from "./types.js";
 
 // The queue's state machine (lease, single attempt, execution_unknown, idempotency, sweep),
-// driven through the store's own functions. These cases come from the npm server's store
-// suite, where they ran through its facade.
+// driven through the store's own functions. Each proposal is released to HOME, as a grant
+// would release it, unless the case moves it to another destination.
+const HOME: Destination = { profileId: "home", destinationRevision: "1" };
+
 function queue(options: StoreOptions) {
   const ctx = createContext(options);
   migrate(ctx.db);
+  const release = (id: string, destination: Destination) =>
+    ctx.db
+      .prepare(
+        "UPDATE requests SET profile_id = ?, destination_revision = ?, released = 1 WHERE id = ?",
+      )
+      .run(destination.profileId, destination.destinationRevision, id);
   return {
     ctx,
-    submit: (input: Parameters<typeof submit>[1]) => submit(ctx, input).request,
+    submit: (input: Parameters<typeof submit>[1]) => {
+      const { request } = submit(ctx, input);
+      release(request.id, HOME);
+      return request;
+    },
     get: (id: string) => get(ctx, id),
     getForSession: (id: string, sessionId: string) => getForSession(ctx, id, sessionId),
     cancel: (id: string, sessionId: string) => cancel(ctx, id, sessionId),
-    claimNext: (hostId: string, leaseMs: number, connection: string | null = null) =>
-      claimNext(ctx, hostId, leaseMs, connection),
+    claimNext: (hostId: string, leaseMs: number, destination = HOME) =>
+      claimNext(ctx, hostId, leaseMs, destination),
     markExecuting: (
       ...args: Parameters<typeof markExecuting> extends [unknown, ...infer R] ? R : never
     ) => markExecuting(ctx, ...args),
@@ -42,19 +53,16 @@ function queue(options: StoreOptions) {
       resolve(ctx, ...args),
     sweep: () => sweep(ctx),
     readAudit: (requestId?: string) => readAudit(ctx, requestId),
-    listActivity: (connection: string | null) => listActivity(ctx, connection, 200),
+    listActivity: (destination = HOME) => listActivity(ctx, destination, 200),
     upsertSession: (input: Parameters<typeof upsertSession>[1]) => upsertSession(ctx, input),
     setSessionLabel: (sessionId: string, label: string) => setSessionLabel(ctx, sessionId, label),
     getSession: (sessionId: string) => getSession(ctx, sessionId),
-    // The app stamps the connection on the row itself once it routes a proposal.
-    scope: (id: string, connection: string) =>
-      ctx.db.prepare("UPDATE requests SET connection = ? WHERE id = ?").run(connection, id),
+    scope: release,
     close: () => ctx.db.close(),
   };
 }
 
-const scopeOf = (name: string) =>
-  connectionScopeKey({ connectionName: name, databaseType: "postgresql", databaseName: name });
+const scopeOf = (name: string): Destination => ({ profileId: name, destinationRevision: "1" });
 
 function makeStore(overrides: StoreOptions = {}) {
   const clock = { t: 1000 };
@@ -175,7 +183,7 @@ describe("lease recovery", () => {
     clock.t += LEASE + 1;
     const reclaimed = store.claimNext("plugin-b", LEASE);
     expect(reclaimed?.id).toBe(req.id);
-    expect(reclaimed?.pluginId).toBe("plugin-b");
+    expect(reclaimed?.leaseHolder).toBe("plugin-b");
   });
 
   it("never offers a stale card, even when the claim itself releases its lease", () => {
@@ -271,7 +279,7 @@ describe("audit trail", () => {
     store.markExecuting(claimed.id, claimed.leaseId!, undefined, undefined, true);
     clock.t += LEASE + 1;
     store.sweep();
-    const entry = store.listActivity(null).find((e) => e.id === req.id);
+    const entry = store.listActivity().find((e) => e.id === req.id);
     expect(entry).toMatchObject({ state: "failed", heavy: true });
   });
 
@@ -375,7 +383,7 @@ describe("result retention", () => {
     clock.t += 200;
     store.sweep();
     expect(store.get(request.id)?.result).toEqual({ purged: true, rowCount: 1 });
-    expect(store.listActivity(null)[0].approval).toEqual(approval);
+    expect(store.listActivity()[0].approval).toEqual(approval);
   });
 
   it("retains a local hold with human approval after result-row purging", () => {
@@ -394,7 +402,7 @@ describe("result retention", () => {
     clock.t += 200;
     store.sweep();
     expect(store.get(request.id)?.result).toEqual({ purged: true, rowCount: 1 });
-    expect(store.listActivity(null)[0]).toMatchObject({ approval: { source: "human" }, autoHold });
+    expect(store.listActivity()[0]).toMatchObject({ approval: { source: "human" }, autoHold });
   });
 });
 
@@ -415,7 +423,7 @@ describe("retention", () => {
     expect(store.getSession("orphan")).toBeNull();
     clock.t += 365 * 24 * 60 * 60_000;
     store.sweep();
-    expect(store.listActivity(null)[0]).toMatchObject({
+    expect(store.listActivity()[0]).toMatchObject({
       id: req.id,
       state: "rejected",
       reason: "no",
@@ -436,7 +444,7 @@ describe("retention", () => {
 });
 
 describe("listActivity", () => {
-  it("returns terminal requests newest-first, connection-scoped, with no row data", () => {
+  it("returns terminal requests newest-first, destination-scoped, with no row data", () => {
     const { store, clock } = makeStore();
     const prod = scopeOf("prod");
     store.upsertSession({ sessionId: "s1", harness: "claude-code", project: "gatekeeper" });
@@ -472,15 +480,22 @@ describe("listActivity", () => {
     // A still-pending request is not terminal and must not appear.
     store.scope(store.submit({ sessionId: "s1", sql: "SELECT 1" }).id, prod);
 
-    // A terminal request on another connection must not appear.
+    // A terminal request on another destination must not appear.
     const other = scopeOf("other");
     const elsewhere = store.submit({ sessionId: "s1", sql: "SELECT 9" });
     store.scope(elsewhere.id, other);
     const ce = store.claimNext("p", LEASE, other)!;
     store.resolve(ce.id, ce.leaseId!, { status: "rejected", reason: "no" });
 
+    // Nor a request declined while it waited for a grant, which never released it.
+    const waited = store.submit({ sessionId: "s1", sql: "SELECT 8" });
+    store.scope(waited.id, prod);
+    store.ctx.db
+      .prepare("UPDATE requests SET released = 0, state = 'rejected', decided_at = ? WHERE id = ?")
+      .run(clock.t, waited.id);
+
     const activity = store.listActivity(prod);
-    // Newest-first; the pending and the other-connection entries are excluded.
+    // Newest-first; the pending and the other-destination entries are excluded.
     expect(activity.map((e) => e.id)).toEqual([failed.id, rejected.id, approved.id]);
     expect(activity.map((e) => e.id)).not.toContain(elsewhere.id);
 
@@ -545,7 +560,7 @@ describe("sensitivity record", () => {
       undefined,
       schema,
     );
-    expect(store.listActivity(null)[0].sensitivity).toEqual(sql);
+    expect(store.listActivity()[0].sensitivity).toEqual(sql);
   });
 
   it("records a rejection's flags", () => {
@@ -553,7 +568,7 @@ describe("sensitivity record", () => {
     store.submit({ sessionId: "s1", sql: "SELECT email FROM users" });
     const c = store.claimNext("p", LEASE)!;
     store.resolve(c.id, c.leaseId!, { status: "rejected", reason: "no" }, undefined, schema);
-    expect(store.listActivity(null)[0].sensitivity).toEqual(schema);
+    expect(store.listActivity()[0].sensitivity).toEqual(schema);
   });
 
   it.each([
@@ -566,7 +581,7 @@ describe("sensitivity record", () => {
     store.markExecuting(c.id, c.leaseId!, undefined, sql);
     store.withdrawExecution(c.id, c.leaseId!);
     store.resolve(c.id, c.leaseId!, { status: "rejected", reason: "no" }, undefined, record);
-    expect(store.listActivity(null)[0].sensitivity).toEqual(record);
+    expect(store.listActivity()[0].sensitivity).toEqual(record);
   });
 
   it("drops a withdrawn attempt's record when the next attempt carries none", () => {
@@ -577,7 +592,7 @@ describe("sensitivity record", () => {
     store.withdrawExecution(c.id, c.leaseId!);
     store.markExecuting(c.id, c.leaseId!);
     store.resolve(c.id, c.leaseId!, { status: "approved", rows: [], fields: [] });
-    expect(store.listActivity(null)[0].sensitivity).toBeUndefined();
+    expect(store.listActivity()[0].sensitivity).toBeUndefined();
   });
 });
 
@@ -612,13 +627,118 @@ describe("desktop alerts", () => {
 });
 
 describe("migration", () => {
-  it("fails at startup when a column cannot be added, instead of running without it", () => {
+  const objects = (ctx: ReturnType<typeof createContext>) =>
+    ctx.db
+      .prepare("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all() as { type: string; name: string }[];
+
+  it("fails at startup when a step cannot apply, instead of running without it", () => {
     const ctx = createContext();
     try {
       ctx.db.exec("CREATE VIEW alerts AS SELECT 1 AS id, 0 AS last_alert_at");
       expect(() => migrate(ctx.db)).toThrow(/view/i);
+      // The failed step leaves neither part of the schema nor a version behind.
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(0);
+      expect(objects(ctx)).toEqual([{ type: "view", name: "alerts" }]);
     } finally {
       ctx.db.close();
+    }
+  });
+
+  it("creates only the service's own tables, once, and records the version", () => {
+    const ctx = createContext();
+    try {
+      migrate(ctx.db);
+      const created = objects(ctx);
+      migrate(ctx.db);
+      expect(objects(ctx)).toEqual(created);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(5);
+      expect(created.filter((o) => o.type === "table").map((o) => o.name)).toEqual([
+        "alerts",
+        "audit",
+        "feedback_drafts",
+        "feedback_receipts",
+        "grants",
+        "permission_proposals",
+        "permissions",
+        "recommendations",
+        "registrations",
+        "request_targets",
+        "requests",
+        "results",
+        "schema_hint_closed",
+        "sessions",
+      ]);
+      expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").all()).toEqual([]);
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  // An older store, as a released version left it: without the decision facts, and at version 1
+  // also without the feedback tables.
+  const older = (ctx: ReturnType<typeof createContext>, version: 1 | 2) => {
+    migrate(ctx.db);
+    ctx.db.exec(`DROP TABLE schema_hint_closed; ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
+      ALTER TABLE requests DROP COLUMN armed_mode`);
+    if (version === 1) ctx.db.exec("DROP TABLE feedback_drafts; DROP TABLE feedback_receipts");
+    ctx.db.pragma(`user_version = ${version}`);
+  };
+
+  it("upgrades a version 1 store with a pending request through all later steps", () => {
+    const ctx = createContext();
+    try {
+      older(ctx, 1);
+      const { request } = submit(ctx, { sessionId: "s", sql: "DELETE FROM t" });
+      migrate(ctx.db);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(5);
+      expect(ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get()).toBe(0);
+      expect(ctx.db.prepare("SELECT sql, verdict, access, armed_mode FROM requests").get()).toEqual(
+        { sql: "DELETE FROM t", verdict: null, access: null, armed_mode: null },
+      );
+      expect(get(ctx, request.id)?.state).toBe("pending");
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("adds the decision facts to a version 2 store and keeps its feedback drafts", () => {
+    const ctx = createContext();
+    try {
+      older(ctx, 2);
+      ctx.db.exec(`INSERT INTO feedback_drafts (agent, kind, title, description)
+        VALUES ('agent', 'bug', 'Title', 'Description')`);
+      const { request } = submit(ctx, { sessionId: "s", sql: "UPDATE t SET v = 1" });
+      migrate(ctx.db);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(5);
+      expect(ctx.db.prepare("SELECT title FROM feedback_drafts").pluck().all()).toEqual(["Title"]);
+      expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").get()).toEqual({
+        verdict: null,
+        access: null,
+        armed_mode: null,
+      });
+      expect(get(ctx, request.id)?.state).toBe("pending");
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("refuses a store from before schema versions or from a newer version, unchanged", () => {
+    for (const [setup, version] of [
+      ["CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)", 0],
+      ["PRAGMA user_version = 6", 6],
+      ["PRAGMA user_version = 99", 99],
+    ] as const) {
+      const ctx = createContext();
+      try {
+        ctx.db.exec(setup);
+        const before = objects(ctx);
+        expect(() => migrate(ctx.db)).toThrow(`Unsupported queue schema version ${version}.`);
+        expect(objects(ctx)).toEqual(before);
+        expect(ctx.db.pragma("user_version", { simple: true })).toBe(version);
+      } finally {
+        ctx.db.close();
+      }
     }
   });
 });

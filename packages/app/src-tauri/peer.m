@@ -101,6 +101,18 @@ bool update_team(void) {
     }
 }
 
+bool usage_release(void) {
+    @autoreleasepool {
+        SecRequirementRef requirement = NULL;
+        if (!team_requirement(@"", &requirement) || !requirement) return false;
+        SecCodeRef code = NULL;
+        bool valid = !SecCodeCopySelf(0, &code) && !SecCodeCheckValidity(code, 0, requirement);
+        if (code) CFRelease(code);
+        CFRelease(requirement);
+        return valid;
+    }
+}
+
 bool update_signature(const char *path) {
     @autoreleasepool {
         NSDictionary *own = own_signature();
@@ -259,21 +271,80 @@ bool relay_peer(int fd, const char *path) {
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "editor.h"
 
-int save_result(const char *format, const void *bytes, size_t count) {
-    __block int result = -1;
+// The page cannot post to this content world or synthesize a trusted click.
+@interface GKGesture : NSObject <WKScriptMessageHandler>
+@property void (*accept)(const void *,size_t);
+@end
+@implementation GKGesture
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    WKWebView *web = message.webView;
+    if (!message.frameInfo.mainFrame || ![web.URL.absoluteString isEqual:@"tauri://localhost/"] ||
+        !web.window.keyWindow || !web.window.visible || ![message.body isKindOfClass:NSString.class]) return;
+    NSData *data = [message.body dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length || data.length > 2048) return;
+    self.accept(data.bytes, data.length);
+}
+@end
+
+void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof) {
+    WKWebView *web = (__bridge WKWebView *)ptr;
+    WKContentWorld *world = [WKContentWorld worldWithName:@"GatekeeperActions"];
+    WKUserContentController *controller = web.configuration.userContentController;
+    GKGesture *handler = [GKGesture new];
+    handler.accept = accept;
+    [controller addScriptMessageHandler:handler contentWorld:world name:@"gesture"];
+    NSString *source = [NSString stringWithFormat:
+        @"if (!window.bound) { window.bound = true; addEventListener('click', e => {"
+         "if ((!e.isTrusted && !%@) || e.detail > 1) return;"
+         "const el = e.target.closest('button[data-gesture],input[data-gesture]');"
+         "if (el && !el.disabled && !el.closest('[inert]') && el.getClientRects().length)"
+         "window.webkit.messageHandlers.gesture.postMessage(el.dataset.gesture);"
+         "},true); }", proof ? @"true" : @"false"];
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:source
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
+    [web evaluateJavaScript:source inFrame:nil inContentWorld:world completionHandler:nil];
+}
+
+static NSURL *save_url(NSString *name, int *result) {
+    __block NSURL *url = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSSavePanel *panel = [NSSavePanel savePanel];
-        NSString *extension = [NSString stringWithUTF8String:format];
-        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:extension]];
-        panel.nameFieldStringValue = [@"gatekeeper-result" stringByAppendingPathExtension:extension];
+        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:name.pathExtension]];
+        panel.nameFieldStringValue = name;
         if ([panel runModal] == NSModalResponseCancel) {
-            result = 0;
-        } else if (panel.URL.isFileURL &&
-                   [[NSData dataWithBytes:bytes length:count] writeToURL:panel.URL options:NSDataWritingAtomic error:nil]) {
-            result = 1;
+            *result = 0;
+        } else if (panel.URL.isFileURL) {
+            url = panel.URL;
         }
     });
-    return result;
+    return url;
+}
+
+int save_result(const char *format, const void *bytes, size_t count) {
+    @autoreleasepool {
+        int result = -1;
+        NSString *extension = [NSString stringWithUTF8String:format];
+        NSURL *url = save_url([@"gatekeeper-result" stringByAppendingPathExtension:extension], &result);
+        if (url && [[NSData dataWithBytes:bytes length:count] writeToURL:url options:NSDataWritingAtomic error:nil])
+            return 1;
+        return result;
+    }
+}
+
+int audit_path(const char *name, char **path) {
+    @autoreleasepool {
+        int result = -1;
+        NSURL *url = save_url([NSString stringWithUTF8String:name], &result);
+        if (url.fileSystemRepresentation && (*path = strdup(url.fileSystemRepresentation))) return 1;
+        return result;
+    }
+}
+
+void system_version(size_t *major, size_t *minor, size_t *patch) {
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    *major = version.majorVersion;
+    *minor = version.minorVersion;
+    *patch = version.patchVersion;
 }
 
 bool copy_result(const void *bytes, size_t count) {
@@ -295,7 +366,59 @@ bool copy_result(const void *bytes, size_t count) {
     }
 }
 
-bool ask_access(const char *question, const void *svg, size_t length, const char *capture) {
+static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *question) {
+    NSColor *tone = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
+                                      blue:(rgb & 255) / 255.0 alpha:1];
+    NSString *initial = [name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString;
+    NSImage *mark = [NSImage imageWithSize:NSMakeSize(16, 18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        [path moveToPoint:NSMakePoint(8, 0.5)];
+        [path lineToPoint:NSMakePoint(15.5, 4.7)];
+        [path lineToPoint:NSMakePoint(15.5, 13.3)];
+        [path lineToPoint:NSMakePoint(8, 17.5)];
+        [path lineToPoint:NSMakePoint(0.5, 13.3)];
+        [path lineToPoint:NSMakePoint(0.5, 4.7)];
+        [path closePath];
+        path.lineJoinStyle = NSLineJoinStyleRound;
+        [[tone colorWithAlphaComponent:0.15] setFill];
+        [[tone colorWithAlphaComponent:0.85] setStroke];
+        [path fill];
+        [path stroke];
+        NSDictionary *style = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:9], NSForegroundColorAttributeName: tone };
+        NSSize size = [initial sizeWithAttributes:style];
+        [initial drawAtPoint:NSMakePoint((16 - size.width) / 2, (18 - size.height) / 2) withAttributes:style];
+        return YES;
+    }];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:name
+        attributes:@{NSForegroundColorAttributeName:tone}];
+    [text addAttribute:NSKernAttributeName value:@3 range:[name rangeOfComposedCharacterSequenceAtIndex:name.length - 1]];
+    [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"?"
+        attributes:@{NSForegroundColorAttributeName:NSColor.labelColor}]];
+    NSTextField *label = [NSTextField wrappingLabelWithString:@""];
+    [text addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:15] range:NSMakeRange(0, text.length)];
+    label.attributedStringValue = text;
+    label.lineBreakMode = NSLineBreakByCharWrapping;
+    label.maximumNumberOfLines = 0;
+    NSSize size = [label.cell cellSizeForBounds:NSMakeRect(0, 0, 230, CGFLOAT_MAX)];
+    CGFloat width = MIN(230, ceil(size.width));
+    CGFloat height = MAX(18, ceil(size.height));
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 252, height)];
+    CGFloat x = floor((252 - width - 19) / 2);
+    NSImageView *image = [NSImageView imageViewWithImage:mark];
+    image.frame = NSMakeRect(x, height - 18, 16, 18);
+    label.frame = NSMakeRect(x + 19, 0, width, height);
+    [view addSubview:image];
+    [view addSubview:label];
+    // The mark and the visual line break must not split the spoken question.
+    view.accessibilityElement = YES;
+    view.accessibilityRole = NSAccessibilityStaticTextRole;
+    view.accessibilityLabel = question;
+    view.accessibilityChildren = @[];
+    return view;
+}
+
+bool ask_access(const char *question, const char *connection, uint32_t rgb,
+                const void *svg, size_t length, const char *capture) {
     __block bool allowed = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSAlert *alert = [[NSAlert alloc] init];
@@ -306,12 +429,18 @@ bool ask_access(const char *question, const void *svg, size_t length, const char
             alert.icon = icon;
         }
         alert.messageText = [NSString stringWithUTF8String:question];
+        NSString *name = [NSString stringWithUTF8String:connection];
+        NSString *sentence = [NSString stringWithFormat:@"%@ %@?", alert.messageText, name];
+        alert.accessoryView = connection_accessory(name, rgb, sentence);
         NSButton *decline = [alert addButtonWithTitle:@"Decline"];
         [alert addButtonWithTitle:@"Allow"];
         decline.keyEquivalent = @"\e";
         #ifdef PROOF
         NSString *file = [NSString stringWithUTF8String:capture];
         NSTimer *timer = [NSTimer timerWithTimeInterval:0.4 repeats:NO block:^(NSTimer *sender) {
+            NSCAssert([alert.accessoryView.accessibilityLabel isEqualToString:sentence] &&
+                      alert.accessoryView.isAccessibilityElement && [decline.keyEquivalent isEqualToString:@"\e"],
+                      @"Expected the complete access question and the Decline shortcut");
             NSView *view = alert.window.contentView;
             NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
             [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];

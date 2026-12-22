@@ -50,6 +50,73 @@ const copied = (html: string) =>
   );
 
 describe("render/detail", () => {
+  it("shows a committed change and the returned rows independently in either view", () => {
+    for (const source of ["audit", "hist"] as const) {
+      for (const [affectedRows, rowCount] of [
+        [2, 0],
+        [0, 0],
+        [2, 2],
+      ]) {
+        const changed = {
+          ...item,
+          verdict: "write" as const,
+          sql: `UPDATE invoices SET active = false${rowCount ? " RETURNING id" : ""}`,
+          result: { ...result, rows: rowCount ? result.rows : [], rowCount, affectedRows },
+        };
+        expect(text(fact(detailHtml(changed, source, pg)) ?? "")).toBe(
+          `UPDATE on invoices completed, affecting ${affectedRows} rows and returning ${rowCount} rows.`,
+        );
+      }
+      const index = detailHtml(
+        {
+          ...item,
+          sql: "CREATE INDEX offers_end ON offers(ends_at)",
+          verdict: "destructive",
+          result: { ...result, rows: [], rowCount: 0 },
+        },
+        source,
+        pg,
+      );
+      expect(text(fact(index) ?? "")).toBe("CREATE INDEX completed.");
+      const messages = {
+        unknown: "Check the database before trying again.",
+        missing: "These rows are not available.",
+        sentCount: 2,
+      };
+      const cut = detailHtml(
+        {
+          ...item,
+          verdict: "write",
+          sql: "UPDATE invoices SET paid=true RETURNING id",
+          result: { ...result, affectedRows: 9, rowCount: 9, truncated: true },
+        },
+        source,
+        pg,
+        false,
+        false,
+        messages,
+      );
+      expect(cut).toContain("Only the first 2 rows were sent to the agent.");
+      expect(cut.indexOf("Only the first")).toBeLessThan(cut.indexOf("detail-grid"));
+      const uncertain = detailHtml(
+        {
+          ...item,
+          verdict: "write",
+          status: "failed",
+          note: "execution_unknown",
+          result: undefined,
+        },
+        source,
+        pg,
+        true,
+        false,
+        messages,
+      );
+      expect(uncertain).toContain("Execution outcome unknown");
+      expect(uncertain).toContain(messages.unknown);
+      expect(uncertain).not.toMatch(/retry|data-flyout-fmt/i);
+    }
+  });
   it("leads with the outcome and who decided, then the receipt, the rows and the request", () => {
     const html = detailHtml(item, "hist", pg);
     expect(html).toContain('<div class="dt-status ok"><span class="dt-st">');

@@ -67,6 +67,7 @@ pub(super) struct Reviews {
     pub host: Weak<Mutex<Host>>,
     executor: Executor,
     cards: BTreeMap<Uuid, Card>,
+    confirmation: Option<(Uuid, Uuid)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
     next: Option<Instant>,
 }
@@ -111,7 +112,8 @@ impl Card {
                         .is_some_and(|a| a.contains(&change["property"]))
                 })
         };
-        if self.profile != profile
+        if self.view["verdict"].as_str().is_some_and(|v| v != "read")
+            || self.profile != profile
             || self.result.is_some()
             || self.view["permissionRevision"] != input["revision"]
             || self.view["permissions"]["refreshing"] == true
@@ -219,7 +221,10 @@ impl Card {
 
     fn observe(&self, action: &mut Value, approval: bool) {
         let check = &self.view["permissions"];
-        if self.corrected || check["unresolved"] != false {
+        if self.view["verdict"].as_str().is_some_and(|v| v != "read")
+            || self.corrected
+            || check["unresolved"] != false
+        {
             return;
         }
         let Some(columns) = check["columns"].as_array().filter(|c| !c.is_empty()) else {
@@ -268,6 +273,7 @@ impl Card {
         let binding = self.bound.as_object_mut().ok_or(())?;
         binding.remove("attemptId");
         binding.remove("access");
+        binding.remove("verdict");
         let view = self.view.as_object_mut().ok_or(())?;
         view.remove("startedAt");
         view.remove("automatic");
@@ -327,6 +333,21 @@ impl Reviews {
             },
         );
         reviews
+    }
+
+    /// Each card's reference, binding and whether an executor job holds it.
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> Vec<(Uuid, Value, bool)> {
+        let cards = self.cards.iter();
+        cards
+            .map(|(r, c)| (*r, c.bound.clone(), c.result.is_some()))
+            .collect()
+    }
+
+    // The next update renews leases and claims at once.
+    #[cfg(test)]
+    pub(super) fn renew_now(&mut self) {
+        self.next = None;
     }
 
     pub(super) fn running(&self) -> Option<Uuid> {
@@ -394,12 +415,38 @@ impl Reviews {
         }
     }
 
+    pub(super) fn refresh_mode(&mut self, profile: Uuid, mode: &Value, generation: &Value) {
+        let stale: Vec<_> = self
+            .cards
+            .iter()
+            .filter_map(|(id, c)| {
+                (c.profile == profile
+                    && c.result.is_none()
+                    && c.view["verdict"] != "read"
+                    && c.view["modeGeneration"] != *generation)
+                    .then_some(*id)
+            })
+            .collect();
+        for old in stale {
+            if self.confirmation.is_some_and(|(id, _)| id == old) {
+                self.confirmation = None;
+            }
+            let mut card = self.cards.remove(&old).unwrap();
+            let reference = Uuid::new_v4();
+            card.view["reference"] = json!(reference);
+            card.view["mode"] = mode.clone();
+            card.view["modeGeneration"] = generation.clone();
+            self.cards.insert(reference, card);
+        }
+    }
+
     pub(super) fn retire(&mut self, id: Uuid) {
         self.cards
             .retain(|_, card| card.profile != id || card.result.is_some());
     }
 
     pub fn reset(&mut self) {
+        self.confirmation = None;
         self.cards.clear();
         self.executor = Executor::default();
     }
@@ -434,9 +481,11 @@ impl Reviews {
     }
 }
 
-fn capped(mut result: Value) -> Result<Value, ()> {
+fn capped(result: Value) -> Result<Value, ()> {
     if result["ok"] != true {
+        // Only PostgreSQL's confirmed rollback makes a failure without SQLSTATE certain.
         let uncertain = result["dispatched"] == true
+            && result["rolledBack"] != true
             && (result["kind"] == "connection" || result["code"].is_null());
         let error = if uncertain {
             "execution_unknown"
@@ -455,30 +504,7 @@ fn capped(mut result: Value) -> Result<Value, ()> {
         }
         return Ok(outcome);
     }
-    let rows = std::mem::take(&mut result["rows"]);
-    let rows = rows.as_array().ok_or(())?;
-    let total = (result["truncated"] != true).then_some(rows.len());
-    let mut outcome = json!({
-        "status": "approved", "fields": result["fields"], "rows": [],
-        "truncated": result["truncated"], "rowCount": total,
-    });
-    let mut size = serde_json::to_vec(&outcome).map_err(|_| ())?.len();
-    if size > MAX_BYTES {
-        return Err(());
-    }
-    let mut keep = 0;
-    for row in rows.iter().take(10000) {
-        size += serde_json::to_vec(row).map_err(|_| ())?.len() + usize::from(keep > 0);
-        if size > MAX_BYTES {
-            break;
-        }
-        keep += 1;
-    }
-    if keep < rows.len() {
-        outcome["truncated"] = json!(true);
-    }
-    outcome["rows"] = Value::Array(rows[..keep].to_vec());
-    Ok(outcome)
+    crate::executor::receipt(result, MAX_BYTES).ok_or(())
 }
 
 impl Host {
@@ -555,9 +581,13 @@ impl Host {
         Ok(input)
     }
 
-    fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
+    pub(super) fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
-        if card.bound != *bound || card.stop.is_some() {
+        if card.bound != *bound
+            || card.stop.is_some()
+            || !self.access.ready().any(|id| id == card.profile)
+            || (bound["access"] != "read" && !self.can_write(card.profile, card.revision))
+        {
             return Err(());
         }
         self.check(card)?;
@@ -598,7 +628,18 @@ impl Host {
         let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;
         let decision = body["decision"].as_str().ok_or(())?;
         let mut expected = json!({"action":"review","reference":reference,"decision":decision});
-        if decision == "approve"
+        if decision == "run" || decision == "dismiss" {
+            let token: Uuid = serde_json::from_value(body["token"].clone()).map_err(|_| ())?;
+            if self.reviews.confirmation != Some((reference, token)) {
+                return Err(());
+            }
+            self.reviews.confirmation = None;
+            if decision == "dismiss" {
+                return Ok(Value::Null);
+            }
+            expected["token"] = json!(token);
+        }
+        if matches!(decision, "approve" | "run")
             && let Some(flags) = body.get("flags")
         {
             let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
@@ -634,7 +675,12 @@ impl Host {
             }
             return Ok(Value::Null);
         }
-        if !matches!(decision, "reject" | "approve") || card.result.is_some() {
+        if decision == "confirm" && card.result.is_none() && card.view["verdict"] == "unknown" {
+            let token = Uuid::new_v4();
+            self.reviews.confirmation = Some((reference, token));
+            return Ok(json!(token));
+        }
+        if !matches!(decision, "reject" | "approve" | "run") || card.result.is_some() {
             return Err(());
         }
         if decision == "reject" {
@@ -648,6 +694,9 @@ impl Host {
             return (self.review_call(action, "reject")? == json!({}))
                 .then_some(Value::Null)
                 .ok_or(());
+        }
+        if (decision == "run") != (card.view["verdict"] == "unknown") {
+            return Err(());
         }
         self.approve_card(reference, body.get("flags"), false)
     }
@@ -672,6 +721,30 @@ impl Host {
             return Err(());
         }
         let mut approval = card.bound.clone();
+        let access = match card.view["verdict"].as_str() {
+            Some("read") => "read",
+            Some("unknown") if !automatic => {
+                approval["confirmed"] = json!(true);
+                card.view["mode"].as_str().ok_or(())?
+            }
+            Some("write")
+                if !automatic
+                    && matches!(card.view["mode"].as_str(), Some("write" | "destructive")) =>
+            {
+                "write"
+            }
+            Some("destructive") if !automatic && card.view["mode"] == "destructive" => {
+                "destructive"
+            }
+            _ => return Err(()),
+        }
+        .to_owned();
+        if access != "read" && !self.can_write(card.profile, card.revision) {
+            return Err(());
+        }
+        if card.view["verdict"] != "read" {
+            approval["modeGeneration"] = card.view["modeGeneration"].clone();
+        }
         if automatic {
             approval["source"] = json!("automatic");
         } else {
@@ -687,7 +760,12 @@ impl Host {
             card.reserve_automatic();
         }
         card.bound["attemptId"] = json!(attempt);
-        card.bound["access"] = json!("read");
+        card.bound["access"] = json!(access);
+        if card.view["verdict"] != "read" {
+            card.bound["modeGeneration"] = card.view["modeGeneration"].clone();
+        }
+        // The reservation must agree with the verdict the card was claimed under.
+        card.bound["verdict"] = card.view["verdict"].clone();
         if reply["bound"] != card.bound {
             return Err(());
         }
@@ -695,7 +773,7 @@ impl Host {
             .check(&card)
             .unwrap_or_default()
             .min(reply["deadline"].as_u64().ok_or(())?);
-        let mut job = json!({"attemptId":attempt,"access":"read","sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
+        let mut job = json!({"attemptId":attempt,"access":access,"sql":card.bound["sql"],"timeoutMs":30000,"maxRows":10000,"maxBytes":MAX_BYTES,"deadline":deadline});
         if automatic {
             // A missing plan must never turn an automatic job into a manual one.
             job["routineCheck"] = reply
@@ -733,11 +811,15 @@ impl Host {
         card.result = Some(rx);
         card.view["startedAt"] = json!(now());
         self.reviews.cards.insert(reference, card);
-        self.reviews
-            .executor
-            .run(conn, &job, deadline, Some(handoff), move |value| {
-                let _ = tx.send(value);
-            });
+        let reply = move |value| {
+            let _ = tx.send(value);
+        };
+        let executor = &mut self.reviews.executor;
+        if access == "read" {
+            executor.run(conn, &job, deadline, Some(handoff), reply);
+        } else {
+            executor.run_change(conn, &job, deadline, Some(handoff), reply);
+        }
         Ok(Value::Null)
     }
 
@@ -771,6 +853,13 @@ impl Host {
         self.reviews.collect_checks();
         let mut finished = vec![];
         for (reference, card) in &mut self.reviews.cards {
+            if card.result.is_some()
+                && card.bound["attemptId"]
+                    .as_str()
+                    .is_some_and(|id| self.reviews.executor.committing(id))
+            {
+                card.view["stop"] = json!("committing");
+            }
             if let Some(Ok(stop)) = card.stop.as_ref().map(Receiver::try_recv) {
                 card.view["stop"] = stop["kind"].clone();
                 if stop["kind"] == "error" {
@@ -921,15 +1010,16 @@ impl Host {
                 .find(|r| json!(r.id) == reply["registrationId"])
                 .ok_or(())?;
             let view = json!({
+                "mode":reply["mode"],"modeGeneration":reply["modeGeneration"],
                 "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
-                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"],
+                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
                 "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
                 "sessionId":reply["sessionId"], "session":{
                     "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
                     "project":agent.name(), "harness":agent.client, "harnessVersion":null,
                 }
             });
-            let model = model.filter(|_| reply["planned"] == true);
+            let model = model.filter(|_| reply["planned"] == true && reply["verdict"] == "read");
             self.reviews.cards.insert(
                 reference,
                 Card {
@@ -1041,6 +1131,36 @@ fn corrections_keep_the_review_and_disarm_only_this_request() {
     let mut action = json!({});
     card.observe(&mut action, false);
     assert_eq!(action, json!({}));
+}
+
+#[test]
+fn a_mode_change_invalidates_only_that_profiles_waiting_changes_and_confirmation() {
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(a);
+    reviews.cards.append(&mut Reviews::with_read(b).cards);
+    for card in reviews.cards.values_mut() {
+        card.result = None;
+        card.view = json!({"verdict":"unknown","mode":"read","modeGeneration":"old"});
+    }
+    let reference = |reviews: &Reviews, profile| {
+        *reviews
+            .cards
+            .iter()
+            .find(|(_, c)| c.profile == profile)
+            .unwrap()
+            .0
+    };
+    let first = reference(&reviews, a);
+    let second = reference(&reviews, b);
+    reviews.confirmation = Some((first, Uuid::new_v4()));
+    reviews.refresh_mode(b, &json!("write"), &json!("new"));
+    assert_ne!(reference(&reviews, b), second);
+    assert_eq!(reference(&reviews, a), first);
+    assert_eq!(reviews.confirmation.unwrap().0, first);
+    reviews.refresh_mode(a, &json!("read"), &json!("new"));
+    assert_ne!(reference(&reviews, a), first);
+    assert!(reviews.confirmation.is_none());
 }
 
 #[test]
@@ -1345,7 +1465,7 @@ fn withdrawn_auto_attempt_keeps_only_the_human_binding() {
     card.model = Some(Uuid::new_v4());
     card.stop = Some(mpsc::channel().1);
     card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
-        "source":"automatic","access":"read","attemptId":"old"});
+        "source":"automatic","access":"read","verdict":"read","attemptId":"old"});
     card.view = json!({"id":"one","decision":{"concerns":[]},"automatic":true,
         "startedAt":1,"stop":"pending"});
     card.return_to_review(&json!({"kind":"routines","finding":"Review required."}))
@@ -1378,6 +1498,30 @@ fn distinguishes_unsent_failures_from_lost_results() {
         failed("database", true, Some("42703".into()))["sqlstate"],
         "42703"
     );
+    let mut rolled = crate::executor::failure("cancelled", true, None);
+    assert_eq!(
+        capped(rolled.clone()).unwrap()["error"],
+        "execution_unknown"
+    );
+    rolled["rolledBack"] = json!(true);
+    assert_eq!(
+        capped(rolled).unwrap(),
+        json!({"status":"failed","error":"Stop requested"})
+    );
+}
+
+#[test]
+fn keeps_a_change_receipt_past_the_cut() {
+    let change = json!({"ok":true,"fields":[{"name":"id","typeOid":23}],"rows":[["1"]],
+        "truncated":true,"rowCount":3,"affectedRows":3});
+    assert_eq!(
+        capped(change).unwrap(),
+        json!({"status":"approved","fields":[{"name":"id","typeOid":23}],"rows":[["1"]],
+            "truncated":true,"rowCount":3,"affectedRows":3})
+    );
+    let silent =
+        json!({"ok":true,"fields":[],"rows":[],"truncated":false,"rowCount":0,"affectedRows":2});
+    assert_eq!(capped(silent).unwrap()["affectedRows"], 2);
 }
 
 #[test]

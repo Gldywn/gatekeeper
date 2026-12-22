@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
+import { auditExport, auditInput } from "./audit-export.js";
 import { BROKER_HOST, LEASE_MS } from "./config.js";
 import type { listenHttp } from "./http.js";
 import { collect, collected, complete } from "./metadata.js";
@@ -12,20 +13,22 @@ import { editPermissions, permissionCommand, rules } from "./permissions.js";
 import { lines } from "./private.js";
 import { MAX_INPUT } from "./protocol.js";
 import {
+  armMode,
   attention,
   claim,
+  currentMode,
   decide,
   drain,
   interruptOpenings,
   listGrants,
   opening,
-  profileScope,
   setProfiles,
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 import { listActivity, readArchive } from "./store/audit.js";
 import { digest, queueTransaction, type StoreContext } from "./store/db.js";
+import { feedback, feedbackCommand } from "./store/feedback.js";
 import { settleQueue } from "./store/requests.js";
 
 const registrationId = z.string().uuid().toLowerCase();
@@ -39,7 +42,14 @@ const value = z
 const destination = { profileId: value, destinationRevision: value };
 const agent = z.object({ harness: value, project: value }).strict();
 const profiles = z.array(
-  z.object({ ...destination, name: value, schemaAccess: z.boolean().optional() }).strict(),
+  z
+    .object({
+      ...destination,
+      name: value,
+      schemaAccess: z.boolean().optional(),
+      readOnly: z.boolean().optional(),
+    })
+    .strict(),
 );
 const command = z.discriminatedUnion("command", [
   z
@@ -51,6 +61,7 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("heartbeat") }).strict(),
+  z.object({ command: z.literal("usage"), day: z.number().int().nonnegative() }).strict(),
   modelCommand,
   permissionCommand,
   z
@@ -59,6 +70,14 @@ const command = z.discriminatedUnion("command", [
       ...destination,
       activation: id.nullable(),
       revision: id,
+    })
+    .strict(),
+  z
+    .object({
+      command: z.literal("mode"),
+      expected: id.optional(),
+      ...destination,
+      mode: z.enum(["read", "write", "destructive"]),
     })
     .strict(),
   z.object({ command: z.literal("attention"), ready: z.array(id).default([]) }).strict(),
@@ -98,6 +117,7 @@ const command = z.discriminatedUnion("command", [
   collected,
   maintain,
   review,
+  z.object({ command: z.literal("audit"), ...destination, input: auditInput }).strict(),
   z
     .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
     .strict(),
@@ -117,6 +137,8 @@ const command = z.discriminatedUnion("command", [
     .strict(),
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("roster") }).strict(),
+  z.object({ command: z.literal("dismissSchema"), ...destination }).strict(),
+  feedbackCommand,
   z.object({ command: z.literal("renew"), registrationId }).strict(),
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
   z.object({ command: z.literal("setIdentity"), cert: z.string(), key: z.string() }).strict(),
@@ -175,6 +197,8 @@ export function nativeHost(
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
+      // A new owner, or the same one after its lease lapsed, starts every connection in Read.
+      ctx.db.exec("DELETE FROM modes");
       settleQueue(ctx);
       setProfiles(ctx, identity.installationId, input.profiles);
       ctx.db.exec("DELETE FROM metadata");
@@ -239,6 +263,7 @@ export async function serveAdmin(
 ) {
   let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
   const models = new ModelReviews();
+  const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
     if (input.command === "attach") {
       models.clear();
@@ -246,6 +271,9 @@ export async function serveAdmin(
     }
     if (!host.ready()) return null;
     const { ctx, identity } = host;
+    const hasProfile = ctx.db.prepare(
+      "SELECT 1 FROM profiles WHERE profile_id=? AND destination_revision=?",
+    );
     switch (input.command) {
       case "permissions":
         return host.update(() => editPermissions(ctx, input.input));
@@ -258,19 +286,47 @@ export async function serveAdmin(
       }
       case "heartbeat":
         return host.heartbeat();
+      case "usage": {
+        const start = input.day * 86_400_000;
+        return ctx.db
+          .prepare(`SELECT count(*) AS requests,
+          count(*) FILTER (WHERE json_extract(policy_json, '$.approval.source') = 'automatic') AS automatic,
+          count(*) FILTER (WHERE state = 'rejected' AND json_extract(policy_json, '$.declinedBy') = 'human') AS denied,
+          EXISTS(SELECT 1 FROM requests) AS requested,
+          EXISTS(SELECT 1 FROM requests WHERE json_extract(policy_json, '$.approval.source') = 'human'
+            OR json_extract(policy_json, '$.declinedBy') = 'human') AS decided
+          FROM requests WHERE created_at >= ? AND created_at < ?`)
+          .get(start, start + 86_400_000);
+      }
       case "model":
         if (input.input.kind === "clear") ctx.db.exec("DELETE FROM auto_modes");
         return models.settings(input.input);
       case "autoMode":
         return host.update(() => {
-          const scope = profileScope(input);
-          if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
+          const destination = [input.profileId, input.destinationRevision];
+          if (!hasProfile.get(...destination)) return null;
           models.disarm(input.profileId);
           if (input.activation)
             ctx.db
-              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?)")
-              .run(scope, input.activation, input.revision);
-          else ctx.db.prepare("DELETE FROM auto_modes WHERE scope=?").run(scope);
+              .prepare("INSERT OR REPLACE INTO auto_modes VALUES(?,?,?,?)")
+              .run(...destination, input.activation, input.revision);
+          else
+            ctx.db
+              .prepare("DELETE FROM auto_modes WHERE profile_id=? AND destination_revision=?")
+              .run(...destination);
+          return {};
+        });
+      case "mode":
+        return host.update(() => {
+          if (input.expected && currentMode(ctx, input)?.generation !== input.expected) return null;
+          return armMode(ctx, input, input.mode);
+        });
+      case "dismissSchema":
+        return host.update(() => {
+          if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+          ctx.db
+            .prepare("INSERT OR IGNORE INTO schema_hint_closed VALUES (?)")
+            .run(input.profileId);
           return {};
         });
       case "setProfiles":
@@ -286,7 +342,7 @@ export async function serveAdmin(
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
           if (!row) return null;
-          const reply = { ...row, ...rules(ctx, profileScope(input)) };
+          const reply = { ...row, ...rules(ctx, input), parser: host.parser };
           // SQL, intent, relations and marks fit the host frame even when
           // escaped. The derived plan can repeat identifiers from the SQL.
           if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
@@ -306,32 +362,39 @@ export async function serveAdmin(
         return host.update(() => collect(ctx, input.checking));
       case "collected":
         return host.update(() => complete(ctx, input));
+      case "audit":
+        return audit(input, input.input);
       case "archive": {
-        const scope = profileScope(input);
         if (
           !ctx.db
-            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON p.scope=r.connection
-          JOIN results k ON k.request_id=r.id WHERE p.scope=? AND r.id=? AND length(k.payload)<=?`)
-            .get(scope, input.requestId, 9 * 1024 * 1024)
+            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
+          JOIN results k ON k.request_id=r.id
+          WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
+            .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
         )
           return null;
-        return readArchive(ctx, input.requestId, scope)?.toString("base64") ?? null;
+        return readArchive(ctx, input.requestId, input)?.toString("base64") ?? null;
       }
       case "history": {
-        const scope = profileScope(input);
-        if (!ctx.db.prepare("SELECT 1 FROM profiles WHERE scope=?").get(scope)) return null;
-        const entries = listActivity(ctx, scope, 21, input.before);
+        if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+        const entries = listActivity(ctx, input, 21, input.before);
         let remaining = 1024 * 1024 - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated FROM requests WHERE id=? AND connection=?`)
-            .get(entry.id, scope) as
-            | { sentCount: number | null; truncated: number | null }
+            json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
+            FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+            .get(input.destinationRevision, entry.id, input.profileId) as
+            | { sentCount: number | null; truncated: number | null; previous: number }
             | undefined;
           if (!meta) throw Error();
-          const item = { ...entry, sentCount: meta.sentCount, truncated: meta.truncated === 1 };
+          const item = {
+            ...entry,
+            sentCount: meta.sentCount,
+            truncated: meta.truncated === 1,
+            ...(meta.previous && { previousDestination: true }),
+          };
           remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
           page.push(item);
@@ -357,6 +420,8 @@ export async function serveAdmin(
       }
       case "list":
         return { accesses: accesses.list() };
+      case "feedback":
+        return host.update(() => feedback(ctx, input.input));
       case "roster": {
         const rows = ctx.db
           .prepare(`SELECT session_id,substr(harness_version,1,80) AS version,substr(session_label,1,200) AS label,
@@ -364,6 +429,11 @@ export async function serveAdmin(
           AND COALESCE(last_active,created_at)>=? ORDER BY created_at`)
           .all(ctx.now() - ctx.rosterIdleTtl) as { session_id: string }[];
         return {
+          modes: ctx.db
+            .prepare(`SELECT profile_id AS profileId, destination_revision AS destinationRevision,
+            mode, generation, profile_id NOT IN (SELECT profile_id FROM schema_hint_closed) AS offer FROM modes`)
+            .all(),
+          drafts: ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get(),
           sessions: rows.flatMap(({ session_id, ...row }) => {
             const registrationId = sessions.registrationFor(session_id);
             if (!registrationId) return [];

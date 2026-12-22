@@ -1,37 +1,102 @@
+import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
 import type { Catalog } from "../src/models";
 import type { Profile } from "../src/profile";
-import type { Result } from "../src/results";
+import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 
-// Synthetic data for the preview only: invented projects, tables and addresses on
-// example.com, so nothing here can be mistaken for a real database or a real person.
+// The homepage runs story=invoices, so changes to its fixtures affect the public demo.
+// Use invented projects, tables and addresses on example.com.
 
-const params = new URLSearchParams(location.search);
+export const invoiceDemo = "story=invoices&view=pending&profiles=2";
+const params = new URLSearchParams(
+  typeof document === "undefined"
+    ? invoiceDemo
+    : (document.body.dataset.fixtures ?? location.search),
+);
+const invoices = params.get("story") === "invoices";
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
 };
 
 export const scenario = {
+  view: params.get("view"),
+  invoices,
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
-  queue: num("queue", 3),
-  history: num("history", 12),
+  queue: num("queue", invoices ? 1 : 3),
+  history: num("history", invoices ? 5 : 12),
+  audit: params.get("audit"),
   // 1 shows the oldest pending read already running.
   running: num("running", 0),
   // How long an approved read runs before its result comes back.
   delay: num("delay", 800),
   auto: num("auto", 0),
+  mode:
+    params.get("mode") === "destructive"
+      ? ("destructive" as const)
+      : params.get("mode") === "write"
+        ? ("write" as const)
+        : ("read" as const),
+  lock: params.get("lock"),
+  health: params.get("health"),
+  changes: params.get("changes"),
+  sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
+  usage: params.get("usage"),
+  drafts: num("drafts", 0),
+  feedback: params.get("feedback"),
 };
 
+export function feedbackDrafts(): FeedbackDraft[] {
+  const paragraph =
+    "When I return to the list in Audit Trail, I lose my place. I have to scroll through the same entries again to compare two decisions.\n\nTo reproduce it, narrow the window until the list and the details appear one at a time. Open Audit Trail and scroll down to an earlier day. Open an entry and choose Back to the list.\n\n";
+  const long =
+    paragraph.repeat(scenario.feedback === "overflow" ? 6 : 1) +
+    "The first entry for today appears at the top. I expected to see the entry I had just closed, with the next one still below it.\n\nIt also happens if I go back with Escape. When I widen the window enough to see both panes, the list stays where I left it.";
+  const rows: FeedbackDraft[] = [
+    {
+      id: 1,
+      agent: "analytics",
+      harness: "codex-cli",
+      kind: "Bug report",
+      title: "Audit Trail loses my place when I go back",
+      description:
+        scenario.feedback === "long" || scenario.feedback === "overflow"
+          ? long
+          : "In a narrow window, I opened an older entry in Audit Trail and chose Back to the list.\n\nThe list jumped to the top. I expected to return to the entry I had just closed.",
+      includeVersions: true,
+    },
+    {
+      id: 2,
+      agent: "billing-api",
+      harness: "claude-code",
+      kind: "Feature idea",
+      title: "Filter Audit Trail by agent",
+      description:
+        "I often compare decisions from one agent. A filter next to the date would let me see just that agent’s requests without changing connections.",
+      includeVersions: true,
+    },
+    {
+      id: 3,
+      agent: "",
+      harness: "codex-cli",
+      kind: "Feedback",
+      title: "The new connection colors help",
+      description: "I can tell my connections apart even with the sidebar closed.",
+      includeVersions: true,
+    },
+  ];
+  return rows.slice(0, scenario.drafts);
+}
+
 export const NOW = Date.now();
-const MIN = 60_000;
+export const MIN = 60_000;
 const DAY = 86_400_000;
 
 const CONNECTIONS = [
@@ -48,11 +113,11 @@ export function profiles(): Profile[] {
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
-    settings: { color: c.color, schemaAccess: i === 0, recentlyResolved: 20 },
+    settings: { color: c.color, schemaAccess: i === 0 && !!scenario.sharing, recentlyResolved: 20 },
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
-    readOnly: true,
+    readOnly: scenario.lock === "profile",
     hasPassword: true,
     caName: null,
   }));
@@ -114,12 +179,21 @@ export function agents(list: Profile[]): Agent[] {
   });
 }
 
+const ids = params.has("long") ? Array.from({ length: 100 }, (_, i) => 101 + i).join(", ") : "";
+
 export const SQL = {
+  check: `SELECT id, invoice_number, amount_eur, billing_email
+FROM invoices
+WHERE invoice_number IN ('INV-1042', 'INV-1081')`,
+  void: `UPDATE invoices
+SET status = 'void'
+WHERE id IN (411, 518) AND status = 'open'
+RETURNING id, status`,
   plans: `SELECT p.name AS plan, SUM(i.amount_eur) AS revenue_eur
 FROM invoices i
 JOIN subscriptions s ON s.id = i.subscription_id
 JOIN plans p ON p.id = s.plan_id
-WHERE i.issued_at >= '2026-07-01' AND i.issued_at < '2026-10-01'
+WHERE i.issued_at >= '2026-07-01' AND i.issued_at < '2026-10-01'${ids ? ` AND i.id IN (${ids})` : ""}
 GROUP BY p.name
 ORDER BY revenue_eur DESC`,
   unpaid: `SELECT i.invoice_number, i.amount_eur, i.issued_at
@@ -160,24 +234,122 @@ const PENDING: [keyof typeof SQL, string][] = [
   ["notes", "read the latest support notes"],
 ];
 
+const update = {
+  intent: "Update spring prices",
+  sql: `UPDATE items SET price = 12.00 WHERE id IN (${ids || "101, 102"})`,
+};
+const returning = { ...update, sql: `${update.sql} RETURNING id, price;` };
+const del = {
+  intent: "Remove expired offers",
+  sql: `DELETE FROM offers WHERE ends_at < CURRENT_DATE${ids ? ` AND id IN (${ids})` : ""};`,
+};
+const next = {
+  intent: "Set the summer discount",
+  sql: "UPDATE offers SET discount = 0.15 WHERE id = 351;",
+};
+const unknown = {
+  intent: "Update the first two prices",
+  sql: "UPDATE items\nSET price = 12.00\nORDER BY id LIMIT 2;",
+};
+const changes = [
+  { ...returning, verdict: "write" as const },
+  { ...del, verdict: "destructive" as const },
+  { ...unknown, verdict: "unknown" as const },
+  { ...next, verdict: "write" as const },
+];
+const receipts: [{ sql: string; intent: string }, number | null, number | null, string?][] = [
+  [returning, 2, 2],
+  [{ ...update, sql: `${update.sql};` }, 2, 0],
+  [
+    { intent: "Retire the winter offer", sql: "UPDATE offers SET active = false WHERE id = 82;" },
+    0,
+    0,
+  ],
+  [
+    { intent: "Index offer dates", sql: "CREATE INDEX offers_end ON offers (ends_at);" },
+    null,
+    null,
+  ],
+  [
+    {
+      intent: "Reprice the full catalog",
+      sql: "UPDATE items SET price = 12.00 RETURNING id, price;",
+    },
+    12500,
+    12500,
+  ],
+  [
+    { intent: "Adjust the sale price", sql: "UPDATE items SET price = 9.00 WHERE id = 184;" },
+    null,
+    null,
+    "The query failed at execution.",
+  ],
+  [
+    {
+      intent: "Reprice featured items",
+      sql: "UPDATE items SET price = 18.00 WHERE featured RETURNING id, price;",
+    },
+    3,
+    3,
+  ],
+  [
+    {
+      intent: "Extend the flash sale",
+      sql: "UPDATE offers SET ends_at = CURRENT_DATE + 2 WHERE id = 443;",
+    },
+    null,
+    null,
+    "execution_unknown",
+  ],
+];
+const paid: (typeof receipts)[number] = [
+  {
+    sql: "UPDATE invoices SET status = 'paid' WHERE id IN (304, 316, 323)",
+    intent: "Mark three invoices as paid",
+  },
+  3,
+  0,
+];
+
 export function reviews(list: Profile[]): Review[] {
   const [first, second] = list;
   if (!first) return [];
   const rows: Review[] = Array.from({ length: scenario.queue }, (_, i) => {
-    const [key, intent] = PENDING[i % PENDING.length];
+    const [key, intent] =
+      invoices && i === 0
+        ? (["check", "Check two duplicate invoices"] as const)
+        : PENDING[i % PENDING.length];
     const s = session(i);
     return {
       id: `req_${(0xd05e7a1b3c96 + i * 104729).toString(16)}`,
       reference: `ref-${i + 1}`,
       profileId: first.profileId,
       destinationRevision: first.destinationRevision,
-      sql: SQL[key],
-      intent,
+      ...(scenario.changes
+        ? changes[
+            (i + (scenario.changes === "unknown" ? 2 : scenario.changes === "delete" ? 1 : 0)) %
+              changes.length
+          ]
+        : { sql: SQL[key], intent, verdict: "read" as const }),
       createdAt: NOW - (25 - i * 4) * 1000,
       expiresAt: NOW + (4.5 + i * 0.1) * MIN,
       sessionId: s.sessionId,
       session: s,
       facts: null,
+      ...(scenario.changes && scenario.changes !== "unknown" && i === 0
+        ? {
+            permissions: {
+              hits: [
+                {
+                  schema: "public",
+                  table: scenario.changes === "delete" ? "offers" : "items",
+                  property: "client_data" as const,
+                },
+              ],
+              unresolved: false,
+            },
+          }
+        : {}),
       decision: null,
     };
   });
@@ -190,10 +362,27 @@ export function reviews(list: Profile[]): Review[] {
       profileId: second.profileId,
       destinationRevision: second.destinationRevision,
       sql: SQL.active,
+      verdict: "read",
       intent: "weekly active customers since August",
+      ...(invoices && { session: session(1), sessionId: session(1).sessionId }),
       startedAt: undefined,
     });
   return rows;
+}
+
+export function voidDuplicates(read: Review): Review {
+  const now = Date.now();
+  return {
+    ...read,
+    reference: "ref-void",
+    id: "req_ae3229dc4f01",
+    createdAt: now,
+    expiresAt: now + 5 * MIN,
+    startedAt: undefined,
+    sql: SQL.void,
+    intent: "Void two duplicate invoices",
+    verdict: "write",
+  };
 }
 
 const DECIDED: [keyof typeof SQL, string, Entry["state"], string | null][] = [
@@ -210,10 +399,18 @@ export function history(list: Profile[]): Entry[] {
   if (!first) return [];
   return Array.from({ length: scenario.history }, (_, i) => {
     const [key, intent, state, reason] = DECIDED[i % DECIDED.length];
-    const s = session(i + 1);
+    const s = session(scenario.audit ? Math.floor(i / 2) % 8 : invoices ? i : i + 1);
     // Two a day for the latest ones, then spread over the past weeks.
-    const decidedAt = NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
-    const rows = state === "approved" ? result(SQL[key]) : null;
+    const decidedAt = scenario.audit
+      ? auditTime(i)
+      : NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
+    const sql = scenario.usage === "columns" && i === 0 ? "SELECT 1, 2 AS total, 3" : SQL[key];
+    const rows = state === "approved" ? result(sql) : null;
+    const receipt =
+      invoices && i === 0
+        ? paid
+        : scenario.changes &&
+          receipts[(i + (scenario.changes === "uncertain" ? 7 : 0)) % receipts.length];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -222,9 +419,10 @@ export function history(list: Profile[]): Entry[] {
       harness: s.harness,
       project: s.project,
       sessionLabel: s.sessionLabel,
-      sql: SQL[key],
-      intent,
+      sql,
+      intent: sql === SQL[key] ? intent : "Check three values",
       state,
+      approval: state === "approved" ? { source: "human" as const } : undefined,
       reason,
       error: null,
       rowCount: rows?.rowCount ?? null,
@@ -234,8 +432,33 @@ export function history(list: Profile[]): Entry[] {
       reasonTyped: state === "rejected" ? true : undefined,
       sentCount: rows?.rows.length ?? null,
       truncated: false,
+      ...(receipt
+        ? {
+            ...receipt[0],
+            verdict: receipt[0].sql.startsWith("CREATE")
+              ? ("destructive" as const)
+              : ("write" as const),
+            state: receipt[3] ? ("failed" as const) : ("approved" as const),
+            approval: { source: "human" as const },
+            error: receipt[3] ?? null,
+            reason: null,
+            affectedRows: receipt[1],
+            rowCount: receipt[2],
+            kept: !!receipt[2] && receipt[2] !== 3,
+            truncated: receipt[2] === 12500,
+            sentCount: Math.min(10000, receipt[2] ?? 0),
+          }
+        : {}),
     };
   });
+}
+
+function auditTime(i: number) {
+  const date = new Date(NOW);
+  date.setDate(date.getDate() - Math.floor(i / 3) - (scenario.audit === "empty" ? 9 : 0));
+  const midnight = date.setHours(0, 0, 0, 0);
+  const latest = Math.min(NOW, date.setHours(16, 25));
+  return latest - (i % 3) * Math.min(47 * MIN, Math.floor((latest - midnight) / 3));
 }
 
 const TEXT = 25;
@@ -289,6 +512,60 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
+  if (sql === SQL.check)
+    return table(
+      [
+        ["id", INT],
+        ["invoice_number", TEXT],
+        ["amount_eur", NUMERIC],
+        ["billing_email", TEXT],
+      ],
+      [
+        ["410", "INV-1042", "89.00", "piper@example.com"],
+        ["411", "INV-1042", "89.00", "piper@example.com"],
+        ["517", "INV-1081", "149.00", "jules@example.com"],
+        ["518", "INV-1081", "149.00", "jules@example.com"],
+      ],
+    );
+  if (sql === SQL.void)
+    return {
+      ...table(
+        [
+          ["id", INT],
+          ["status", TEXT],
+        ],
+        [
+          ["411", "void"],
+          ["518", "void"],
+        ],
+      ),
+      affectedRows: 2,
+    };
+  const receipt = receipts.find(([query]) => query.sql === sql);
+  if (receipt) {
+    const count = receipt[2] ?? 0;
+    return {
+      ...table(
+        [
+          ["id", 23],
+          ["price", NUMERIC],
+        ],
+        Array.from({ length: Math.min(10000, count) }, (_, i) => [String(101 + i), "12.00"]),
+      ),
+      rowCount: receipt[2],
+      affectedRows: receipt[1] ?? undefined,
+      truncated: count > 10000,
+    };
+  }
+  if (sql === "SELECT 1, 2 AS total, 3")
+    return table(
+      [
+        ["?column?", INT],
+        ["total", INT],
+        ["?column?", INT],
+      ],
+      [["1", "2", "3"]],
+    );
   if (sql === SQL.dup)
     return table(
       [
@@ -349,6 +626,14 @@ const cloud = {
 export function catalog(): Catalog {
   return {
     policy: "sql-v6",
+    selected: {
+      model: "jev-1.13.0",
+      revision: "example",
+      inUse: true,
+      hasKey: true,
+      thresholds: null,
+      needsUpdate: false,
+    },
     available: [
       {
         ...cloud,
@@ -388,7 +673,15 @@ export const TABLES = [
   {
     schema: "public",
     table: "invoices",
-    columns: ["id", "invoice_number", "customer_id", "amount_eur", "status", "issued_at"],
+    columns: [
+      "id",
+      "invoice_number",
+      "customer_id",
+      "amount_eur",
+      ...(invoices ? ["billing_email"] : []),
+      "status",
+      "issued_at",
+    ],
   },
   { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
 ];

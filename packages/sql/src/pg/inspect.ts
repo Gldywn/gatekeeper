@@ -47,6 +47,32 @@ function stmtsOf(read: PgText): Node[] {
   return (read.tree.stmts ?? []).map((s) => (s.stmt ?? {}) as Node);
 }
 
+// PostgreSQL also accepts "?column?" as a real name. Only replace a default
+// label when each target lines up with one field and cannot inherit a name.
+export function unnamedPg(sql: string, names: string[]) {
+  const unnamed = new Set<number>();
+  if (!names.includes("?column?")) return unnamed;
+  const read = text(sql);
+  if (!read) return unnamed;
+  const statements = stmtsOf(read);
+  const select = statements[0]?.SelectStmt;
+  if (statements.length !== 1 || !isNode(select)) return unnamed;
+  const targets = select.targetList;
+  if (!Array.isArray(targets) || targets.length !== names.length) return unnamed;
+  let expanded = false;
+  walk(targets, (_, key) => {
+    if (key === "A_Star") expanded = true;
+  });
+  if (!expanded)
+    targets.forEach((item, index) => {
+      const target = isNode(item) ? item.ResTarget : null;
+      if (names[index] !== "?column?" || !isNode(target) || target.name || !isNode(target.val))
+        return;
+      if (target.val.A_Const || target.val.A_Expr) unnamed.add(index);
+    });
+  return unnamed;
+}
+
 function strings(list: unknown): string[] {
   return Array.isArray(list)
     ? list.flatMap((item) => {
@@ -324,6 +350,7 @@ export function receiptPg(sql: string): Receipt | null {
   const stmts = read ? stmtsOf(read) : [];
   if (stmts.length !== 1) return null;
   const [kind, body] = Object.entries(stmts[0])[0] ?? [];
+  if (kind === "IndexStmt") return { op: "CREATE INDEX", tables: [] };
   const op = RECEIPT[kind];
   if (!op || !isNode(body) || body.withClause) return null;
   const ops = tableOpsPg(sql);

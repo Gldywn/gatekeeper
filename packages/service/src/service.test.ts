@@ -13,6 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as grammar from "../../sql/src/pg/parse.js";
 import { operations as supported } from "./admin.js";
 import { BROKER_HOST } from "./config.js";
 import { concerns, policy } from "./decision.js";
@@ -23,7 +24,7 @@ import { forget, requestMetadata } from "./metadata.js";
 import { ModelReviews } from "./models.js";
 import * as postgres from "./postgres-input.js";
 import { lines } from "./private.js";
-import { decide, type Profile, profileScope, submitTargeted } from "./queue.js";
+import { currentMode, decide, type Profile, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
@@ -104,6 +105,10 @@ async function start(
 }
 
 const billing = { name: "Billing", profileId: "a", destinationRevision: "1" };
+const scopeOf = ({ profileId, destinationRevision }: Profile) => ({
+  profileId,
+  destinationRevision,
+});
 const warehouse = { name: "Warehouse", profileId: "b", destinationRevision: "1" };
 const proposal = {
   target: billing.name,
@@ -149,6 +154,7 @@ async function checkTools(client: Client) {
     poll,
     read,
     cancel,
+    "propose_feedback",
     "propose_permissions",
     "get_connection_info",
     "get_schema",
@@ -185,17 +191,23 @@ async function connect(app: App, secret: string) {
 
 function seed(ctx: StoreContext, name: string) {
   const { request } = submit(ctx, { sessionId: name, sql: `SELECT '${name}'` });
-  const lease = claimNext(ctx, name, 30_000)!.leaseId!;
+  const destination = { profileId: name, destinationRevision: "1" };
+  ctx.db
+    .prepare(
+      "UPDATE requests SET profile_id = ?, destination_revision = ?, released = 1 WHERE id = ?",
+    )
+    .run(name, "1", request.id);
+  const lease = claimNext(ctx, name, 30_000, destination)!.leaseId!;
   markExecuting(ctx, request.id, lease);
   resolve(ctx, request.id, lease, { status: "approved", rows: [name], fields: [] });
-  ctx.db.prepare("INSERT OR REPLACE INTO alerts (id, auto_scope) VALUES (1, ?)").run(name);
+  ctx.db.exec("INSERT OR REPLACE INTO alerts (id, last_alert_at) VALUES (1, 1234)");
   return request.id;
 }
 
 function canaries(db: Database.Database) {
   return {
     requests: db.prepare("SELECT id, sql, result_json FROM requests").all(),
-    alerts: db.prepare("SELECT auto_scope FROM alerts").pluck().all(),
+    alerts: db.prepare("SELECT last_alert_at FROM alerts").pluck().all(),
   };
 }
 
@@ -214,6 +226,135 @@ afterEach(async () => {
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
+  it("only accepts complete feedback drafts and never echoes rejected data", async () => {
+    const app = await start(root());
+    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const name = "propose_feedback";
+    const tool = (await client.listTools()).tools.find((t) => t.name === name);
+    expect(tool?.inputSchema).toMatchObject({
+      required: ["kind", "title", "description"],
+      additionalProperties: false,
+      properties: {
+        kind: { enum: ["Bug report", "Feature idea", "Feedback"] },
+        title: { maxLength: 200 },
+        description: { maxLength: 8000 },
+      },
+    });
+    const valid = { kind: "Feedback", title: "Shortcuts", description: "Make the keys visible." };
+    for (const args of [
+      {},
+      { ...valid, kind: "private" },
+      { ...valid, extra: "private" },
+      { ...valid, title: 42 },
+      { ...valid, title: " " },
+      { ...valid, title: " Shortcuts" },
+      { ...valid, title: "Shortcuts " },
+      { ...valid, title: "Two  spaces" },
+      { ...valid, title: `Crash on start${" ".repeat(170)}More text` },
+      { ...valid, description: "\tIndented" },
+      { ...valid, description: "Trailing line\n" },
+      { ...valid, description: `Looks fine.${"\n".repeat(400)}More text` },
+      { ...valid, description: "First\r\n \r\n\t\r\nLast" },
+      { ...valid, description: "First\r\r\rLast" },
+      { ...valid, title: "first\nsecond" },
+      ...["\r", "\t", "\u0085", "\v", "\u2028", "\u202e"].map((ch) => ({
+        ...valid,
+        title: `first${ch}second`,
+      })),
+      ...[
+        "\u{e0061}",
+        "\u200b",
+        "\u200c",
+        "\u200d",
+        "\u2060",
+        "\u202e",
+        "\ufe0f",
+        "\u{e0100}",
+        "\u001b[2J",
+      ].map((ch) => ({ ...valid, description: valid.description + ch })),
+      { ...valid, description: "\0" },
+      { ...valid, description: "\ud800" },
+      { ...valid, title: "a".repeat(201) },
+      { ...valid, description: "b".repeat(8001) },
+    ]) {
+      expect(await call(client, name, args)).toEqual({ status: "invalid" });
+    }
+    expect((await app.send({ command: "roster" })).drafts).toBe(0);
+    expect(await call(client, name, { ...valid, description: "First\r\n\r\n  Indented" })).toEqual({
+      status: "pending_review",
+    });
+    expect(
+      await call(client, name, { ...valid, title: "a".repeat(200), description: "b".repeat(8000) }),
+    ).toEqual({ status: "pending_review" });
+  });
+
+  it("keeps feedback across restarts and counts original proposals across sessions even after discard", async () => {
+    const dir = root();
+    const first = await start(dir);
+    const { secret } = await first.send({
+      command: "register",
+      channel: "relay",
+      agent: { harness: "codex-cli", project: "analytics" },
+    });
+    const name = "propose_feedback";
+    const draft = { kind: "Bug report", title: "Audit Trail", description: "The list jumps." };
+    const pending = { status: "pending_review" };
+    const { client } = await connect(first, secret);
+    const now = first.ctx.now();
+    first.ctx.now = () => now;
+    expect(await call(client, name, draft)).toEqual(pending);
+    await first.close();
+    const app = await start(dir);
+    app.ctx.now = () => now;
+    const next = (await connect(app, secret)).client;
+    const other = (await connect(app, secret)).client;
+    const review = (input: object) => app.send({ command: "feedback", input });
+    const { page } = await review({ action: "list" });
+    const author = { agent: "analytics", harness: "codex-cli" };
+    expect(page[0]).toMatchObject(author);
+    const { id } = page[0];
+    const get = { action: "get", id };
+    expect(await review(get)).toEqual({
+      id,
+      ...draft,
+      ...author,
+      includeVersions: true,
+    });
+    const edit = { ...draft, id, description: "Edited\u00a0text", includeVersions: false };
+    for (const field of ["title", "description"]) {
+      for (const blank of ["", " \t "])
+        expect(await review({ action: "save", ...edit, [field]: blank })).toBeNull();
+    }
+    expect(await review(get)).toMatchObject(draft);
+    expect(await review({ action: "save", ...edit })).toEqual({});
+    expect(await call(next, name, draft)).toEqual(pending);
+    expect(await review(get)).toEqual({ ...edit, ...author });
+    expect(await review({ action: "discard", id })).toEqual({});
+    expect(await review(get)).toBeNull();
+    expect(await call(other, name, draft)).toEqual(pending);
+    expect(await review({ action: "list" })).toEqual({ page: [], more: false });
+    for (const kind of ["Feature idea", "Feedback"])
+      expect(await call(next, name, { ...draft, kind })).toEqual(pending);
+    expect(await call(other, name, { ...draft, title: "Another" })).toEqual({
+      status: "rate_limited",
+    });
+    const independent = (await connect(app, app.accesses.register("relay").secret)).client;
+    expect(await call(independent, name, draft)).toEqual(pending);
+    const receipts = app.ctx.db.prepare("SELECT count(*) FROM feedback_receipts").pluck();
+    app.ctx.now = () => now + 86_400_000 - 1;
+    await app.send({ command: "attach", profiles: [], operations: supported() });
+    requests.sweep(app.ctx);
+    expect(receipts.get()).toBe(4);
+    expect(await call(other, name, draft)).toEqual(pending);
+    expect((await app.send({ command: "roster" })).drafts).toBe(3);
+    app.ctx.now = () => now + 86_400_000;
+    requests.sweep(app.ctx);
+    expect(receipts.get()).toBe(0);
+    expect(await call(other, name, draft)).toEqual(pending);
+    expect((await app.send({ command: "roster" })).drafts).toBe(4);
+    expect(await app.grants()).toEqual([]);
+  });
+
   it("only scans the catalog for a schema caller and queues late arrivals", async () => {
     const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }]);
     const { client } = await connect(app, app.accesses.register("relay").secret);
@@ -299,7 +440,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(roster.sessions.map((s: { targets: string[] }) => s.targets)).toEqual(
       Array(2).fill([(await app.grants())[0].generation]),
     );
-    expect(app.ctx.db.prepare("SELECT * FROM db_schema").all()).toEqual([]);
     expect(app.ctx.db.prepare("SELECT * FROM requests").all()).toEqual([]);
   });
 
@@ -364,6 +504,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       { ...proposal, profileId: "a" },
     ])
       await invalid(args);
+    // Its statement boundaries depend on a server setting, so no mode could ever approve it.
+    const ambiguous = { ...proposal, sql: "SELECT 'a\\', 'b'" };
+    expect((await client.callTool({ name: propose, arguments: ambiguous })).content).toEqual([
+      { type: "text", text: "Provide one SQL statement." },
+    ]);
     expect(await call(client, poll)).toEqual({ results: [], pending: 0 });
     for (const target of ["billing", "Billing ", "Warehouse", "Billing"]) {
       const input = { ...proposal, target, idempotency_key: target };
@@ -386,10 +531,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         targetRejection: target === billing.name ? "decline" : "unmatched",
       });
     }
-    expect(app.ctx.db.prepare("SELECT id FROM requests WHERE connection IS NULL").all()).toEqual(
-      [],
-    );
-    expect(app.ctx.db.prepare("SELECT * FROM connection").all()).toEqual([]);
+    expect(app.ctx.db.prepare("SELECT id FROM requests WHERE released = 1").all()).toEqual([]);
   });
 
   it("keeps the original registration and revision through name reuse, parallel claims and restart", async () => {
@@ -412,8 +554,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect((await a.client.callTool({ name: propose, arguments: input })).isError).toBe(true);
     for (const name of [cancel, read])
       expect((await b.client.callTool({ name, arguments: { request_id: id } })).isError).toBe(true);
-    const claim = (profile: Profile) => claimNext(ctx, "native", 30_000, profileScope(profile));
-    expect(claimNext(ctx, "native", 30_000)).toBeNull();
+    const claim = (profile: Profile) => claimNext(ctx, "native", 30_000, profile);
     expect(claim(billing)).toBeNull();
     const edited = { ...billing, destinationRevision: "2" };
     profiles[0] = { ...billing, profileId: "replacement" };
@@ -528,8 +669,17 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     };
     const act = (action: object) => app.send({ command: "review", action });
     const reject = async () => expect(await act(await request())).toEqual({});
-    const first = await request();
     const change = { ...column, property: "personal_data", value: true };
+    // A change or an unknown never teaches Remember mode and accepts no correction.
+    for (const sql of ["UPDATE contacts SET email = 'x'", "SELEKT email FROM contacts"]) {
+      const unread = await request(sql);
+      const { requestId, leaseId } = unread;
+      const correction = { kind: "correct", requestId, leaseId, changes: [change], revision: null };
+      expect(await invoke(correction)).toBeNull();
+      expect(await act(unread)).toEqual({});
+    }
+    expect(await memory()).toEqual([]);
+    const first = await request();
     const correct = {
       kind: "correct",
       requestId: first.requestId,
@@ -687,6 +837,43 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toEqual({ revision: null, marks: [], hasMemory: false });
   });
 
+  it("keeps table settings per destination through withdrawal, regrant and revocation, and drops them on a new revision", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const invoke = (input: object) => app.send({ command: "permissions", input });
+    const get = (at = target) => invoke({ kind: "get", ...at });
+    const empty = { revision: null, marks: [], hasMemory: false };
+    await call(app.client, propose, proposal);
+    expect(await app.answer("allow")).toEqual({});
+    const change = { schema: "public", table: "contacts", property: "always_ask", value: true };
+    const saved = await invoke({ kind: "save", ...target, revision: null, changes: [change] });
+    expect(saved).toEqual({ revision: expect.any(String), marks: [change], hasMemory: false });
+    const applied = { revision: saved.revision, marks: [change] };
+    expect(await app.claim(billing)).toMatchObject(applied);
+    expect(await app.answer("withdraw")).toEqual({});
+    expect(await get()).toEqual(saved);
+    await call(app.client, propose, { ...proposal, idempotency_key: "regrant" });
+    expect(await app.answer("allow")).toEqual({});
+    expect(await get()).toEqual(saved);
+    expect(await app.claim(billing)).toMatchObject(applied);
+    expect(
+      app.ctx.db.prepare("SELECT profile_id, destination_revision FROM permissions").all(),
+    ).toEqual([{ profile_id: "a", destination_revision: "1" }]);
+    expect(await app.send({ command: "revoke", registrationId: app.registrationId })).toEqual({});
+    expect(await get()).toEqual(saved);
+    expect(
+      await app.send({
+        command: "setProfiles",
+        profiles: [{ ...billing, destinationRevision: "2" }],
+      }),
+    ).toEqual({});
+    expect(await get()).toBeNull();
+    expect(await get({ ...target, destinationRevision: "2" })).toEqual(empty);
+    expect(app.ctx.db.prepare("SELECT * FROM permissions").all()).toEqual([]);
+    expect(await app.send({ command: "setProfiles", profiles: [billing] })).toEqual({});
+    expect(await get()).toEqual(empty);
+  });
+
   it("keeps a retried proposal pending only once for a grant", async () => {
     const app = await labeled();
     await call(app.client, propose, proposal);
@@ -760,6 +947,123 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await call(app.client, name, args("b", true))).toEqual({ ok: true });
     for (const value of [true, false])
       expect((await app.client.callTool({ name, arguments: args("e", value) })).isError).toBe(true);
+  });
+
+  it("expires a waiting proposal at its deadline, never showing it refused first", async () => {
+    const app = await labeled();
+    const { ctx, client } = app;
+    const { requestId } = await call(client, propose, proposal);
+    const deadline = ctx.now();
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(deadline);
+    ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(deadline, requestId);
+    // Listing the prompts drops each one that no live proposal waits on.
+    expect(await app.grants()).toEqual([]);
+    expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
+    clock.mockReturnValue(deadline + 1);
+    expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
+  });
+
+  it("shows a retry expired when a schema request prunes its prompt before the reply", async () => {
+    const app = await labeled();
+    const { ctx, client } = app;
+    const { requestId } = await call(client, propose, proposal);
+    const deadline = ctx.now() + 1;
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(deadline - 1);
+    ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(deadline, requestId);
+    const original = requests.submit;
+    vi.spyOn(requests, "submit").mockImplementationOnce((store, input) => {
+      const result = original(store, input);
+      // The deadline passes and a schema request binds the target before the reply goes out.
+      queueMicrotask(() => {
+        clock.mockReturnValue(deadline);
+        requestMetadata(ctx, input.sessionId, app.registrationId, billing.name);
+      });
+      return result;
+    });
+    expect(await call(client, propose, proposal)).toMatchObject({ requestId, state: "expired" });
+    expect(await call(client, read, { request_id: requestId })).toMatchObject({ state: "expired" });
+  });
+
+  it("expires overdue work before a revoked access refuses what was still live", async () => {
+    const app = await labeled();
+    const { ctx, client } = app;
+    const overdue = await call(client, propose, proposal);
+    const live = await call(client, propose, { ...proposal, idempotency_key: "live" });
+    const now = ctx.now();
+    vi.spyOn(ctx, "now").mockReturnValue(now);
+    ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(now, overdue.requestId);
+    app.accesses.revoke(app.registrationId);
+    expect(get(ctx, overdue.requestId)?.state).toBe("expired");
+    expect(get(ctx, live.requestId)?.state).toBe("rejected");
+  });
+
+  it("ends a review lease by the proposal's expiry after a withdrawal, not a failure", async () => {
+    const app = await labeled();
+    const { ctx, client, send } = app;
+    const now = ctx.now();
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(now);
+    const act = (action: object) => send({ command: "review", action });
+    let allowed = false;
+    // An approved read whose proposal expires one second from now, with the approval's window.
+    const approved = async (key: string) => {
+      clock.mockReturnValue(now);
+      const { requestId } = await call(client, propose, { ...proposal, idempotency_key: key });
+      ctx.db.prepare("UPDATE requests SET expires_at = ? WHERE id = ?").run(now + 1000, requestId);
+      if (!allowed) await app.answer("allow");
+      allowed = true;
+      const card = await app.claim(billing);
+      expect(card).toMatchObject({ requestId, leaseExpiresAt: now + 1000 });
+      const { leaseId, generation, registrationId, sql, profileId, destinationRevision } = card;
+      const { bound } = await act({
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        profileId,
+        destinationRevision,
+        source: "human",
+        kind: "approve",
+      });
+      expect(get(ctx, requestId)?.leaseExpiresAt).toBe(now + 30_000);
+      return { requestId, bound };
+    };
+    const early = await approved("early");
+    expect(await act({ ...early.bound, kind: "withdraw" })).toEqual({});
+    expect(get(ctx, early.requestId)).toMatchObject({
+      state: "leased",
+      leaseExpiresAt: now + 1000,
+    });
+    clock.mockReturnValue(now + 1001);
+    expect(await call(client, read, { request_id: early.requestId })).toMatchObject({
+      state: "expired",
+    });
+    const late = await approved("late");
+    clock.mockReturnValue(now + 2000);
+    expect(await act({ ...late.bound, kind: "withdraw" })).toEqual({});
+    expect(get(ctx, late.requestId)?.state).toBe("expired");
+    const failed = await approved("failed");
+    clock.mockReturnValue(now + 2000);
+    const outcome = { status: "failed", error: "Stop requested" };
+    expect(await act({ ...failed.bound, kind: "resolve", outcome })).toEqual({});
+    expect(get(ctx, failed.requestId)?.state).toBe("failed");
+    // Once access is gone, the agent reads a refusal, and a withdrawn attempt stays refused,
+    // even when the approval's lease lapses while the withdrawal runs.
+    const unheld = await approved("unheld");
+    clock.mockReturnValue(now + 15_000);
+    expect(await send({ command: "heartbeat" })).not.toBeNull();
+    clock.mockReturnValue(now + 29_999);
+    await app.answer("withdraw");
+    const refused = { state: "rejected" };
+    expect(await call(client, read, { request_id: unheld.requestId })).toMatchObject(refused);
+    const original = requests.withdrawExecution;
+    vi.spyOn(requests, "withdrawExecution").mockImplementationOnce((...args) => {
+      original(...args);
+      clock.mockReturnValue(now + 30_001);
+    });
+    expect(await act({ ...unheld.bound, kind: "withdraw" })).toEqual({});
+    expect(get(ctx, unheld.requestId)?.state).toBe("rejected");
+    expect(await call(client, read, { request_id: unheld.requestId })).toMatchObject(refused);
   });
 
   it("binds automatic decisions to future proposals, grants, the original read and the active model", async () => {
@@ -890,9 +1194,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(JSON.stringify(get(app.ctx, first.requestId)?.policy)).not.toContain(key);
     for (const text of [
-      "DELETE FROM lab.orders",
       "SELECT * FROM lab.orders",
-      "SELECT status FROM lab.orders FOR UPDATE",
       "SELECT status FROM lab.orders",
       "SELECT a.status FROM lab.orders a JOIN lab.orders b ON a.id=b.id",
       "SELECT count(*) FROM lab.orders",
@@ -902,10 +1204,27 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(approved.bound).toMatchObject({ access: "read", sql: text });
       expect(approved.routineCheck).toBeInstanceOf(Array);
     }
+    // Neither a change, a locking read nor an unparsed statement reaches the model or Auto mode.
+    for (const [text, verdict] of [
+      ["DELETE FROM lab.orders", "destructive"],
+      ["SELECT status FROM lab.orders FOR UPDATE", "write"],
+      ["SELEKT status FROM lab.orders", "unknown"],
+    ]) {
+      await submit(app.client, text);
+      const claimed = await claim();
+      expect(claimed).toMatchObject({ sql: text, verdict });
+      expect(claimed.automatic).toBeUndefined();
+      expect(claimed.planned).toBeUndefined();
+      const { requestId, leaseId, generation, registrationId } = claimed;
+      const action = { requestId, leaseId, generation, registrationId, ...target, sql: text };
+      expect(await act({ ...action, kind: "evaluate", source: "human" })).toBeNull();
+      expect(await act({ ...action, kind: "auto", source: "automatic" })).toBeNull();
+      expect(await act({ ...action, kind: "reject", source: "human" })).toEqual({});
+    }
     const unknown = 'SELECT id FROM lab.orders WHERE status = "Dupont"';
     await submit(app.client, unknown);
     expect((await act(await check(unknown))).bound.sql).toEqual(unknown);
-    expect(bodies).toHaveLength(8);
+    expect(bodies).toHaveLength(6);
     expect(bodies.at(-1)).toContain("Dupont");
     const literal = "SELECT email FROM lab.orders WHERE status='a;b'";
     await submit(app.client, literal);
@@ -1271,18 +1590,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("counts a write immediately when an armed connection cannot claim proposals", async () => {
     const app = await labeled();
     const target = { profileId: "a", destinationRevision: "1" };
-    await app.send({
-      command: "autoMode",
-      ...target,
-      revision: randomUUID(),
-      activation: randomUUID(),
-    });
+    const activation = randomUUID();
+    await app.send({ command: "autoMode", ...target, revision: randomUUID(), activation });
     await call(app.client, propose, { ...proposal, sql: "DELETE FROM lab.orders WHERE id=3" });
     await app.answer("allow");
     expect(await app.send({ command: "attention", ready: [randomUUID()] })).toEqual({
       count: 1,
       alert: true,
     });
+    // A connection ready for Auto mode holds back only the read, never a change or an unknown.
+    for (const sql of ["UPDATE lab.orders SET status='x'", "SELEKT 1", "SELECT 2"])
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: sql });
+    expect((await app.send({ command: "attention", ready: [activation] })).count).toBe(3);
   });
 
   it.each(["unavailable", "withdrawn"])(
@@ -1370,6 +1689,21 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       }),
     ).toHaveProperty("bound");
     expect(await app.send(status)).toEqual({ count: 3, alert: false });
+    const day = Math.floor(now / 86_400_000);
+    expect(await app.send({ command: "usage", day })).toEqual({
+      requests: 4,
+      automatic: 0,
+      denied: 0,
+      requested: 1,
+      decided: 1,
+    });
+    expect(await app.send({ command: "usage", day: day - 1 })).toEqual({
+      requests: 0,
+      automatic: 0,
+      denied: 0,
+      requested: 1,
+      decided: 1,
+    });
     await app.close();
     const next = await start(dir, undefined, [billing]);
     expect(await next.send(status)).toEqual({ count: 3, alert: false });
@@ -1473,7 +1807,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await act({ ...next.bound, kind: "dispatch" })).toBeNull();
     expect(await act({ ...next.bound, kind: "withdraw" })).toBeNull();
     await app.answer("withdraw", generation);
-    expect(await send({ command: "drain" })).toEqual({ running: "Billing" });
+    expect(await send({ command: "drain" })).toEqual({
+      running: "Billing",
+      profileId: "a",
+      destinationRevision: "1",
+    });
     expect(await act(result)).toBeNull();
     expect(await act({ ...result, ...next.bound })).toEqual({});
     expect(await act({ ...result, ...next.bound })).toBeNull();
@@ -1536,20 +1874,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     },
   );
 
-  it("leaves SQL enforcement to the read-only backend, refuses a stale review and never reoffers an uncertain dispatch", async () => {
+  it("classifies at reservation, refuses a stale review and never reoffers an uncertain dispatch", async () => {
     const app = await labeled();
     const { send, ctx } = app;
     const act = (action: object) => send({ command: "review", action });
     const sessionId = ctx.db.prepare("SELECT session_id FROM sessions").pluck().get() as string;
-    for (const sql of ["SELECT '", "DELETE FROM invoices", "SELECT 1; SELECT 2", "SELECT 1"]) {
+    // The stored policy is not authority: only the classifier decides what a reservation binds.
+    const offer = (sql: string) =>
       submitTargeted(ctx, app.registrationId, () => true, {
         sessionId,
         target: billing.name,
         sql,
         policy: { class: "read", ok: true },
       });
+    expect(() => offer("SELECT 1; SELECT 2")).toThrow("BLOCKED");
+    expect(ctx.db.prepare("SELECT count(*) FROM requests").pluck().get()).toBe(0);
+    for (const [sql, verdict] of [
+      ["SELECT '", "unknown"],
+      ["DELETE FROM invoices", "destructive"],
+      ["CREATE TABLE extra (id int)", "destructive"],
+      ["CREATE INDEX extra_id ON extra (id)", "destructive"],
+      ["INSERT INTO invoices VALUES (1)", "write"],
+      ["WITH gone AS (DELETE FROM invoices RETURNING id) SELECT id FROM gone", "destructive"],
+      ["SELECT 'DELETE FROM invoices; DROP TABLE invoices'", "read"],
+    ]) {
+      offer(sql);
       if (!(await app.grants())[0].allowed) await app.answer("allow");
-      const { requestId, leaseId, generation, registrationId } = await app.claim(billing);
+      // As for a ticket submitted before verdicts were recorded: the claim classifies it again.
+      ctx.db.exec("UPDATE requests SET verdict = NULL");
+      const claimed = await app.claim(billing);
+      expect(claimed.verdict).toBe(verdict);
+      const { requestId, leaseId, generation, registrationId } = claimed;
       const approve = {
         kind: "approve",
         requestId,
@@ -1561,22 +1916,58 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         destinationRevision: "1",
         source: "human",
       };
+      if (verdict === "read") {
+        // The card showed another verdict than the reservation finds: a stale decision.
+        const shown = ctx.db.prepare("UPDATE requests SET verdict=? WHERE id=?");
+        shown.run("write", requestId);
+        expect(await act(approve)).toBeNull();
+        shown.run("read", requestId);
+      }
       const answer = await act(approve);
-      if (sql !== "SELECT 1") {
-        expect(answer.bound).toMatchObject({ sql, source: "human", access: "read" });
-        expect(await act({ ...answer.bound, kind: "dispatch" })).toBeTruthy();
+      if (verdict !== "read") {
+        // A clear refusal that leaves the card under its lease, still open to a decision.
+        expect(answer).toBeNull();
+        expect(get(ctx, requestId)).toMatchObject({ state: "leased", leaseId, attemptId: null });
+        const lease = { requestId, leaseId, attemptId: null };
+        expect((await send({ command: "maintain", leases: [lease] }))[0]).toBeGreaterThan(
+          ctx.now(),
+        );
+        expect(
+          ctx.db.prepare("SELECT access FROM requests WHERE id=?").pluck().get(requestId),
+        ).toBeNull();
+      }
+      if (verdict === "unknown") {
+        // A confirmation names the generation of the mode it was given in, Read's included.
+        const { modeGeneration } = claimed;
+        expect(modeGeneration).toEqual(expect.any(String));
+        expect(await act({ ...approve, confirmed: true })).toBeNull();
+        const confirmed = await act({ ...approve, confirmed: true, modeGeneration });
+        expect(confirmed.bound).toEqual({
+          ...approve,
+          kind: undefined,
+          attemptId: expect.any(String),
+          verdict: "unknown",
+          access: "read",
+          modeGeneration,
+        });
+        expect(await act({ ...confirmed.bound, kind: "dispatch" })).toBeTruthy();
         expect(
           await act({
-            ...answer.bound,
+            ...confirmed.bound,
             kind: "resolve",
             outcome: {
               status: "failed",
               error: "The query failed at execution.",
-              sqlstate: sql.startsWith("DELETE") ? "25006" : "42601",
+              sqlstate: "42601",
             },
           }),
         ).toEqual({});
         expect(get(ctx, requestId)?.state).toBe("failed");
+        continue;
+      }
+      if (verdict !== "read") {
+        expect(await act({ ...approve, kind: "reject" })).toEqual({});
+        expect(get(ctx, requestId)).toMatchObject({ state: "rejected", leaseId: null });
         continue;
       }
       const { bound } = answer;
@@ -1591,6 +1982,412 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await app.claim(billing)).toBeNull();
       expect(get(ctx, requestId)?.result).toEqual({ error: "execution_unknown" });
     }
+  });
+
+  it("binds each class to the armed mode, its generation and the saved protection", async () => {
+    const open = { ...billing, readOnly: false };
+    const app = await labeled(root(), [open, warehouse]);
+    const { send, ctx, client } = app;
+    const act = (action: object) => send({ command: "review", action });
+    const arm = (mode: string, profile: Profile = open) =>
+      send({
+        command: "mode",
+        profileId: profile.profileId,
+        destinationRevision: profile.destinationRevision,
+        mode,
+      });
+    // A profile whose protection the host leaves out stays protected. Read stays available.
+    expect(await arm("write", warehouse)).toBeNull();
+    expect(await arm("read", warehouse)).toEqual({ mode: "read", generation: expect.any(String) });
+    expect(await arm("write", { ...open, destinationRevision: "2" })).toBeNull();
+    const stale = await arm("read");
+    const fresh = await arm("read");
+    const raise = { command: "mode", ...scopeOf(open), mode: "write" };
+    expect(await send({ ...raise, expected: stale.generation })).toBeNull();
+    expect(await send({ ...raise, expected: fresh.generation })).toMatchObject({ mode: "write" });
+    let allowed = false;
+    const card = async (sql: string) => {
+      await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      if (!allowed) await app.answer("allow");
+      allowed = true;
+      const { requestId, leaseId, generation, registrationId } = await app.claim(open);
+      return {
+        kind: "approve",
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        profileId: "a",
+        destinationRevision: "1",
+        source: "human",
+      };
+    };
+    const facts = (id: string) =>
+      ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests WHERE id=?").get(id);
+    const cases = [
+      ["SELECT 1", "read", { read: "read", write: "read", destructive: "read" }],
+      [
+        "UPDATE invoices SET paid = true",
+        "write",
+        { read: null, write: "write", destructive: "write" },
+      ],
+      [
+        "DELETE FROM invoices",
+        "destructive",
+        { read: null, write: null, destructive: "destructive" },
+      ],
+      ["SELEKT 1", "unknown", { read: "read", write: "write", destructive: "destructive" }],
+    ] as const;
+    for (const mode of ["read", "write", "destructive"] as const) {
+      const armed = await arm(mode);
+      expect(armed).toEqual({ mode, generation: expect.any(String) });
+      const modeGeneration = armed.generation;
+      for (const [sql, verdict, expected] of cases) {
+        const approve = await card(sql);
+        const access = expected[mode];
+        const decision = { ...approve, modeGeneration };
+        if (verdict === "unknown") {
+          // The first click only opens the confirmation.
+          expect(await act(decision)).toBeNull();
+          Object.assign(decision, { confirmed: true });
+        }
+        if (access === null) {
+          expect(await act(decision)).toBeNull();
+          expect(await act({ ...approve, kind: "reject" })).toEqual({});
+          continue;
+        }
+        if (verdict !== "read")
+          expect(await act({ ...decision, modeGeneration: randomUUID() })).toBeNull();
+        const { bound } = await act(decision);
+        expect(bound).toEqual({
+          ...approve,
+          kind: undefined,
+          attemptId: expect.any(String),
+          verdict,
+          access,
+          ...(verdict !== "read" && { modeGeneration }),
+        });
+        // The verdict is part of the binding: changed or left out, it names no reservation.
+        const { verdict: _shown, ...unclassed } = bound;
+        const other = verdict === "read" ? "write" : "read";
+        const stale = { status: "failed", error: "stale" };
+        for (const step of [
+          { kind: "dispatch" },
+          { kind: "withdraw" },
+          { kind: "resolve", outcome: stale },
+        ]) {
+          expect(await act({ ...bound, verdict: other, ...step })).toBeNull();
+          expect(await act({ ...unclassed, ...step })).toBeNull();
+        }
+        expect(facts(approve.requestId)).toEqual({ verdict, access, armed_mode: mode });
+        if (access !== "read")
+          expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
+        expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+        // A withdrawn attempt ran nothing, so history keeps no binding for it.
+        expect(get(ctx, approve.requestId)?.policy).not.toHaveProperty("approval.confirmed");
+        expect(facts(approve.requestId)).toEqual({ verdict, access: null, armed_mode: null });
+        expect(await act({ ...approve, kind: "reject" })).toEqual({});
+      }
+    }
+    // Lowering, rearming or protecting the connection keeps an approved change unsent.
+    const update = "UPDATE invoices SET paid = true";
+    const unsent = {
+      status: "failed",
+      error: "The connection check failed or approval authority changed before execution.",
+    };
+    for (const change of ["lower", "rearm", "protect"]) {
+      const { generation: modeGeneration } = await arm("write");
+      const approve = await card(update);
+      const { bound } = await act({ ...approve, modeGeneration });
+      if (change !== "protect") await arm("read");
+      if (change === "rearm") expect((await arm("write")).generation).not.toBe(modeGeneration);
+      if (change === "protect")
+        expect(
+          await send({
+            command: "setProfiles",
+            profiles: [{ ...open, readOnly: true }, warehouse],
+          }),
+        ).toEqual({});
+      expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+      expect(await act({ ...bound, kind: "resolve", outcome: unsent })).toEqual({});
+      expect(get(ctx, approve.requestId)?.state).toBe("failed");
+      expect(facts(approve.requestId)).toEqual({
+        verdict: "write",
+        access: null,
+        armed_mode: null,
+      });
+    }
+    expect(await arm("write")).toBeNull();
+    expect((await app.grants())[0].allowed).toBe(1);
+    // Turning protection off again starts in Read, with the grant kept.
+    expect(await send({ command: "setProfiles", profiles: [open, warehouse] })).toEqual({});
+    expect(currentMode(ctx, open)?.mode).toBe("read");
+    const { generation: modeGeneration } = await arm("write");
+    const approve = await card(update);
+    const { bound } = await act({ ...approve, modeGeneration });
+    expect(await act({ ...bound, kind: "dispatch" })).toMatchObject({ attemptId: bound.attemptId });
+    expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+    // Once sent, the change settles for history whatever the mode does next.
+    await arm("read");
+    const receipt = {
+      status: "approved",
+      rows: [],
+      fields: [],
+      truncated: false,
+      rowCount: 0,
+      affectedRows: 2,
+    };
+    expect(await act({ ...bound, kind: "resolve", outcome: receipt })).toEqual({});
+    const { status, ...counts } = receipt;
+    expect((await call(client, read, { request_id: approve.requestId })).terminal).toEqual({
+      status,
+      ...counts,
+    });
+    ctx.db
+      .prepare("UPDATE requests SET decided_at = decided_at - ? WHERE id = ?")
+      .run(ctx.resultTtl, approve.requestId);
+    expect((await call(client, read, { request_id: approve.requestId })).terminal).toEqual({
+      status,
+      purged: true,
+      rows: [],
+      fields: [],
+      rowCount: 0,
+      affectedRows: 2,
+    });
+    const history = { command: "history", profileId: "a", destinationRevision: "1" };
+    const { page } = await send(history);
+    expect(page.find((e: { id: string }) => e.id === approve.requestId)).toMatchObject({
+      id: approve.requestId,
+      verdict: "write",
+      access: "write",
+      armedMode: "write",
+      rowCount: 0,
+      affectedRows: 2,
+    });
+    // A read is rolled back, so it cannot report changed rows.
+    const select = await card("SELECT 1");
+    const { bound: reading } = await act(select);
+    expect(await act({ ...reading, kind: "dispatch" })).toBeTruthy();
+    expect(await act({ ...reading, kind: "resolve", outcome: receipt })).toBeNull();
+    const { affectedRows, ...rows } = receipt;
+    expect(await act({ ...reading, kind: "resolve", outcome: rows })).toEqual({});
+    // A host that lost its lease attaches again to a connection back in Read.
+    const { generation: armed } = await arm("destructive");
+    vi.spyOn(ctx, "now").mockReturnValue(ctx.now() + 31_000);
+    const profiles = [open, warehouse];
+    expect(await send({ command: "attach", profiles, operations: supported() })).not.toBeNull();
+    expect(currentMode(ctx, open)).toEqual({ mode: "read", generation: expect.any(String) });
+    expect(currentMode(ctx, open)?.generation).not.toBe(armed);
+  });
+
+  it("requires confirmation for every statement when the grammar cannot load", async () => {
+    vi.spyOn(grammar, "loadPgParser").mockResolvedValue(false);
+    vi.spyOn(grammar, "readPg").mockReturnValue(null);
+    const plan = vi.spyOn(ModelReviews.prototype, "plan");
+    const open = { ...billing, readOnly: false };
+    const app = await labeled(root(), [open]);
+    const target = scopeOf(open);
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), policy, revision, thresholds: null };
+    const act = (action: object) => app.send({ command: "review", action });
+    expect(
+      await app.send({ command: "autoMode", ...target, activation: randomUUID(), revision }),
+    ).toEqual({});
+    for (const [mode, sql] of [
+      ["read", "SELECT 1"],
+      ["write", "UPDATE invoices SET paid=true"],
+    ]) {
+      await app.send({ command: "mode", ...target, mode });
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      if (mode === "read") await app.answer("allow");
+      const row = await app.send({ command: "claim", ...target, model });
+      expect(row).toMatchObject({ parser: false, verdict: "unknown", mode });
+      expect(row.automatic).toBeUndefined();
+      expect(plan).not.toHaveBeenCalled();
+      const { requestId, leaseId, generation, registrationId, modeGeneration } = row;
+      const action = { requestId, leaseId, generation, registrationId, ...target, sql };
+      expect(await act({ ...action, kind: "auto", source: "automatic" })).toBeNull();
+      expect(await act({ ...action, kind: "evaluate", source: "human" })).toBeNull();
+      const approval = { ...action, kind: "approve", source: "human", modeGeneration };
+      expect(await act(approval)).toBeNull();
+      const { bound } = await act({ ...approval, confirmed: true });
+      expect(bound).toMatchObject({ verdict: "unknown", access: mode, modeGeneration });
+      expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
+      expect(await act({ ...action, kind: "reject", source: "human" })).toEqual({});
+    }
+  });
+
+  it("binds every unknown statement to the generation it was confirmed under", async () => {
+    const open = { ...billing, readOnly: false };
+    const dir = root();
+    const app = await labeled(dir, [open, warehouse]);
+    const { send, ctx, client } = app;
+    const act = (action: object) => send({ command: "review", action });
+    const arm = (mode: string) => send({ command: "mode", ...scopeOf(open), mode });
+    const allowed = new Set<string>();
+    const card = async (sql: string, profile: Profile = open) => {
+      const target = profile.name;
+      await call(client, propose, { ...proposal, target, sql, idempotency_key: randomUUID() });
+      if (!allowed.has(target)) {
+        const prompt = (await app.grants()).find((g) => !g.allowed)!;
+        await app.answer("allow", prompt.generation);
+        allowed.add(target);
+      }
+      const claimed = await app.claim(profile);
+      const { requestId, leaseId, generation, registrationId, modeGeneration } = claimed;
+      const approve = {
+        kind: "approve",
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+        sql,
+        ...scopeOf(profile),
+        source: "human",
+      };
+      return { approve, modeGeneration, mode: claimed.mode };
+    };
+    const unsent = {
+      status: "failed",
+      error: "The connection check failed or approval authority changed before execution.",
+    };
+    // Confirmed in Read, then the mode rises before dispatch: the old confirmation stays unsent.
+    let { approve, modeGeneration } = await card("SELEKT 1");
+    const reserved = await act({ ...approve, confirmed: true, modeGeneration });
+    expect(reserved.bound).toMatchObject({ access: "read", modeGeneration });
+    const { generation: write } = await arm("write");
+    expect(await act({ ...reserved.bound, kind: "dispatch" })).toBeNull();
+    // A newer generation swapped into the returned binding is not that binding.
+    expect(await act({ ...reserved.bound, modeGeneration: write, kind: "dispatch" })).toBeNull();
+    expect(await act({ ...reserved.bound, kind: "resolve", outcome: unsent })).toEqual({});
+    // Opened in Read, the mode rises and falls back: the first Read's confirmation has expired.
+    await arm("read");
+    ({ approve, modeGeneration } = await card("SELEKT 2"));
+    await arm("write");
+    const { generation: reread } = await arm("read");
+    expect(reread).not.toBe(modeGeneration);
+    expect(await act({ ...approve, confirmed: true, modeGeneration })).toBeNull();
+    const again = await act({ ...approve, confirmed: true, modeGeneration: reread });
+    expect(again.bound).toMatchObject({ access: "read", modeGeneration: reread });
+    expect(await act({ ...again.bound, kind: "dispatch" })).toBeTruthy();
+    // A protected connection has a Read generation too, and protection changes rotate it.
+    const locked = await card("SELEKT 3", warehouse);
+    expect(locked).toMatchObject({ mode: "read", modeGeneration: expect.any(String) });
+    expect(await act({ ...locked.approve, confirmed: true })).toBeNull();
+    const confirmed = { ...locked.approve, confirmed: true, modeGeneration: locked.modeGeneration };
+    const { bound } = await act(confirmed);
+    expect(bound).toMatchObject({ access: "read", modeGeneration: locked.modeGeneration });
+    const relaxed = [open, { ...warehouse, readOnly: false }];
+    expect(await send({ command: "setProfiles", profiles: relaxed })).toEqual({});
+    expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+    // An ordinary read is bound without a generation and dispatches whatever the mode does.
+    const read = await card("SELECT 1");
+    const { bound: reading } = await act(read.approve);
+    expect(reading).not.toHaveProperty("modeGeneration");
+    await arm("destructive");
+    await arm("read");
+    expect(await act({ ...reading, kind: "dispatch" })).toBeTruthy();
+    expect(ctx.db.prepare("SELECT count(*) FROM modes").pluck().get()).toBe(2);
+    // The approval records the confirmation, and history keeps what was decided after a restart.
+    const receipt = { status: "approved", rows: [], fields: [], truncated: false, rowCount: 0 };
+    expect(await act({ ...again.bound, kind: "resolve", outcome: receipt })).toEqual({});
+    const recorded = again.bound.requestId;
+    expect(get(ctx, recorded)?.policy).toMatchObject({
+      approval: { source: "human", confirmed: true },
+    });
+    await app.close();
+    const next = await start(dir, undefined, [open, warehouse]);
+    // History reads the recorded verdict, never a later classification of the same SQL.
+    next.ctx.db.prepare("UPDATE requests SET verdict = 'destructive' WHERE id = ?").run(recorded);
+    const history = { command: "history", ...scopeOf(open) };
+    const { page } = await next.send(history);
+    expect(page.find((e: { id: string }) => e.id === recorded)).toMatchObject({
+      verdict: "destructive",
+      access: "read",
+      armedMode: "read",
+      approval: { source: "human", confirmed: true },
+    });
+  });
+
+  it.each(["cancelled", "failed"])(
+    "returns a connection to Read when its opening ends %s",
+    async (end) => {
+      const open = { ...billing, readOnly: false };
+      const other = { ...warehouse, readOnly: false };
+      const app = await labeled(root(), [open, other]);
+      const { send, ctx, client } = app;
+      const act = (action: object) => send({ command: "review", action });
+      const arm = (mode: string, profile: Profile = open) =>
+        send({ command: "mode", ...scopeOf(profile), mode });
+      const finish = () => send({ command: "opening", ...scopeOf(open), end });
+      let allowed = false;
+      const reserve = async () => {
+        const sql = "UPDATE invoices SET paid = true";
+        await call(client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+        if (!allowed) await app.answer("allow");
+        allowed = true;
+        const claimed = await app.claim(open);
+        const { generation: modeGeneration } = await arm("write");
+        const { requestId, leaseId, generation, registrationId } = claimed;
+        const approve = { requestId, leaseId, generation, registrationId, sql, ...scopeOf(open) };
+        const { bound } = await act({
+          ...approve,
+          kind: "approve",
+          source: "human",
+          modeGeneration,
+        });
+        return { claimed, bound };
+      };
+      await arm("destructive", other);
+      // With nothing waiting, the connection still returns to Read under a new generation.
+      const { generation: before } = await arm("write");
+      expect(await finish()).toEqual({});
+      expect(currentMode(ctx, open)).toEqual({ mode: "read", generation: expect.any(String) });
+      expect(currentMode(ctx, open)?.generation).not.toBe(before);
+      // The next request reopens in Read. Its reservation, made before the end, stays unsent.
+      const unsent = await reserve();
+      expect(unsent.claimed).toMatchObject({ mode: "read" });
+      expect(await finish()).toEqual({});
+      expect(await act({ ...unsent.bound, kind: "dispatch" })).toBeNull();
+      const refused = {
+        status: "failed",
+        error: "The connection check failed or approval authority changed before execution.",
+      };
+      expect(await act({ ...unsent.bound, kind: "resolve", outcome: refused })).toEqual({});
+      expect(get(ctx, unsent.bound.requestId)?.state).toBe("failed");
+      // A sent attempt still settles for history after the end.
+      const sent = await reserve();
+      expect(await act({ ...sent.bound, kind: "dispatch" })).toBeTruthy();
+      expect(await finish()).toEqual({});
+      const receipt = { status: "approved", rows: [], fields: [], truncated: false, rowCount: 0 };
+      expect(await act({ ...sent.bound, kind: "resolve", outcome: receipt })).toEqual({});
+      expect(get(ctx, sent.bound.requestId)?.state).toBe("approved");
+      expect(currentMode(ctx, other)?.mode).toBe("destructive");
+    },
+  );
+
+  it("reports the saved protection and the current mode in connection information", async () => {
+    const open = { ...billing, readOnly: false };
+    const app = await start(root(), undefined, [open]);
+    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const scope = { profileId: "a", destinationRevision: "1" };
+    const ask = async () => {
+      const info = call(client, "get_connection_info", { target: billing.name });
+      await vi.waitFor(() =>
+        expect(app.ctx.db.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(1),
+      );
+      if (!(await app.grants())[0].allowed) await app.answer("allow");
+      const { batch } = await app.send({ command: "collect" });
+      const result = { databaseName: "ledger", schema: "public", capturedAt: app.ctx.now() };
+      expect(await app.send({ command: "collected", batch, ...scope, result })).toEqual({});
+      return info;
+    };
+    expect(await ask()).toMatchObject({ readOnly: false, mode: "read" });
+    await app.send({ command: "mode", ...scope, mode: "destructive" });
+    expect(await ask()).toMatchObject({ readOnly: false, mode: "destructive" });
+    await app.send({ command: "setProfiles", profiles: [billing] });
+    expect(await ask()).toMatchObject({ readOnly: true, mode: "read" });
   });
 
   it.each(["sleep", "disconnect"])("fences each review stage across %s", async (event) => {
@@ -1748,6 +2545,156 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       });
     }
   });
+
+  it("exports the saved profile across revisions, only released decisions on selected days", async () => {
+    const app = await start(root(), undefined, [billing, warehouse]);
+    const audit = (input: object, profile = billing) =>
+      app.send({ command: "audit", ...scopeOf(profile), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,intent,state,decided_at,expires_at,profile_id,destination_revision,
+       released,policy_json,result_json)
+      VALUES (?,1,?,?,'=A2','approved',?,3,?,?,?,?,
+        '{"rows":[["private row"]],"fields":["private field"],"rowCount":1}')`);
+    const at = (day: number) => new Date(2026, 9, day).getTime();
+    const sql = "SELECT email FROM customers -- note\r WHERE active\u200b";
+    const policy = JSON.stringify({
+      approval: { source: "automatic", decision: { key: "private key" } },
+    });
+    insert.run("old", "one", sql, at(24), "a", "old", 1, policy);
+    insert.run("gap", "two", sql, at(25), "a", "1", 1, policy);
+    insert.run(
+      "new",
+      "one",
+      sql,
+      at(26),
+      "a",
+      "1",
+      1,
+      JSON.stringify({ sensitivity: { pii: false, value: true, client: false } }),
+    );
+    insert.run("tie", "three", sql, at(26), "a", "1", 1, policy);
+    insert.run("other", "four", sql, at(26), "b", "1", 1, policy);
+    insert.run("waiting", "five", sql, at(26), "a", "1", 0, policy);
+    insert.run("pending", "six", sql, null, "a", "1", 1, policy);
+    expect(await audit({ kind: "days" })).toEqual([
+      { ts: at(26), queries: 2, sessions: 2 },
+      { ts: at(25), queries: 1, sessions: 1 },
+      { ts: at(24), queries: 1, sessions: 1 },
+    ]);
+    const ranges = [
+      [at(24), at(25)],
+      [at(26), at(27)],
+    ];
+    expect(await audit({ kind: "count", ranges })).toEqual({ queries: 3, sessions: 2 });
+    expect(await audit({ kind: "count", ranges: [[at(25), at(24)]] })).toBeNull();
+    const token = randomUUID();
+    const file = { kind: "file", ranges, token, queries: 3, locale: "en-US", timeZone: "UTC" };
+    expect(await audit({ ...file, format: "md", queries: 4 })).toBeNull();
+    for (const format of ["md", "csv", "json"]) {
+      let part = await audit({ ...file, format });
+      expect(await audit({ kind: "next", token }, warehouse)).toBeNull();
+      let data = "";
+      while (!part.done) {
+        data += part.data;
+        part = await audit({ kind: "next", token });
+      }
+      expect(data).not.toMatch(/private|pending|waiting|other/);
+      if (format === "json") {
+        const rows = JSON.parse(data);
+        expect(rows.map((row: { request_id: string }) => row.request_id)).toEqual([
+          "old",
+          "new",
+          "tie",
+        ]);
+        expect(rows[0]).toMatchObject({ sql, approval: { source: "automatic" }, rows_returned: 1 });
+        expect(rows[0].flags).toEqual(["PII"]);
+        expect(rows[1].flags).toEqual(["sensitive value"]);
+      } else {
+        expect(data).toContain("-- note\r\n WHERE active[U+200B]");
+        expect(data).toContain("sensitive value");
+        if (format === "csv") expect(data).toContain(",'=A2,");
+        else {
+          expect(data).toContain("- Sessions: 2");
+          expect(data).not.toContain("Evaluation: null");
+        }
+      }
+    }
+    await audit({ ...file, format: "json" });
+    expect(await audit({ kind: "stop", token })).toEqual({});
+    expect(await audit({ kind: "next", token })).toBeNull();
+    await audit({ ...file, format: "json" });
+    await app.send({ command: "setProfiles", profiles: [warehouse] });
+    expect(await audit({ kind: "next", token })).toBeNull();
+    expect(await audit({ kind: "days" })).toBeNull();
+    expect(await audit({ ...file, format: "csv" })).toBeNull();
+  });
+
+  it("separates failed and unconfirmed changes and uses the window's local midnight", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const insert = app.ctx.db.prepare(`INSERT INTO requests
+      (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,destination_revision,
+       released,result_json)
+      VALUES (?,1,'s','UPDATE t SET x = 1','failed',?,3,'a','1',1,?)`);
+    const midnight = Date.UTC(2026, 9, 25, 4);
+    insert.run("lost", midnight - 1, JSON.stringify({ error: "execution_unknown" }));
+    insert.run("failed", midnight, JSON.stringify({ error: "statement timeout" }));
+    const file = {
+      kind: "file",
+      format: "md",
+      ranges: [[midnight - 1, midnight + 1]],
+      queries: 2,
+      token: randomUUID(),
+      timeZone: "America/New_York",
+      locale: "fr-FR",
+    };
+    let data = "";
+    for (
+      let part = await audit(file);
+      !part.done;
+      part = await audit({ kind: "next", token: file.token })
+    )
+      data += part.data;
+    expect(data).toContain("2 (1 Failed · 1 Unconfirmed)");
+    expect(data).toContain("## 24 oct. 2026");
+    expect(data).toContain("#### 23:59:59 · Unconfirmed");
+    expect(data).toContain("## 25 oct. 2026");
+    expect(data).toContain("#### 00:00:00 · Failed");
+  });
+
+  it("streams a file beyond the result export limit and keeps each control reply bounded", async () => {
+    const app = await start(root(), undefined, [billing]);
+    const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
+    const queries = 1200;
+    app.ctx.db
+      .prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+      INSERT INTO requests (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,
+        destination_revision,released,policy_json)
+      SELECT 'q'||i,1,'session',?,'approved',2,3,'a','1',1,
+        '{"sensitivity":{"pii":false,"value":false,"client":false}}' FROM seq`)
+      .run(queries, `SELECT '${"𐐀".repeat(14500)}'`);
+    const token = randomUUID();
+    let part = await audit({
+      kind: "file",
+      format: "csv",
+      queries,
+      token,
+      ranges: [[2, 3]],
+      locale: "en-US",
+      timeZone: "UTC",
+    });
+    let bytes = 0,
+      lines = 0;
+    while (!part.done) {
+      expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThan(1024 * 1024);
+      expect(part.data.isWellFormed()).toBe(true);
+      bytes += Buffer.byteLength(part.data);
+      lines += part.data.split("\n").length - 1;
+      part = await audit({ kind: "next", token });
+    }
+    expect(bytes).toBeGreaterThan(64 * 1024 * 1024);
+    expect(lines).toBe(queries + 1);
+  }, 30000);
 
   it("pages a grant inventory larger than the native line limit", async () => {
     const profiles = Array.from({ length: 225 }, (_, i) => ({
@@ -1907,9 +2854,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const result = call(client, read, { request_id: sent.requestId, wait_ms: 25000 });
     const status = call(client, poll, { wait_ms: 25000 });
     await vi.waitFor(() => expect(ctx.waiters.size).toBe(2));
-    ctx.db.exec("INSERT INTO db_schema VALUES (1, '{}')");
     expect(await answer("withdraw", generation)).toEqual({});
-    expect(ctx.db.prepare("SELECT * FROM db_schema").all()).toEqual([]);
     expect(await result).toMatchObject({ state: "rejected" });
     expect(await status).toMatchObject({
       pending: 0,
@@ -1973,7 +2918,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       idempotency_key: "other",
     });
     ctx.db.exec("UPDATE sessions SET last_active = 0");
-    expect(listSessions(ctx, null)).toEqual([]);
+    expect(listSessions(ctx)).toEqual([]);
     const renewed = await app.send({ command: "renew", registrationId });
     app.peer.end();
     await vi.waitFor(() => expect(ctx.db.open).toBe(false));
@@ -2021,9 +2966,37 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await replace([billing])).toEqual({});
     expect(get(ctx, second.requestId)?.state).toBe("rejected");
     expect(await grants()).toEqual([]);
+    // Only the second request had a grant. Its decision survives the edit for the person.
+    const history = { command: "history", ...scopeOf(billing) };
+    expect((await send(history)).page).toMatchObject([
+      { id: second.requestId, previousDestination: true },
+    ]);
+    expect(await send({ ...history, ...scopeOf(revision) })).toBeNull();
+    expect(await replace([])).toEqual({});
+    expect(await send(history)).toBeNull();
   });
 
-  it("retains attribution without adopting a pre-grant fixture on migration", async () => {
+  it("remembers closing or enabling Schema access per profile across restart", async () => {
+    const dir = root();
+    const other = { ...billing, profileId: "other", name: "Other", schemaAccess: true };
+    const app = await start(dir, undefined, [{ ...billing, schemaAccess: false }, other]);
+    const offers = async (server: typeof app) =>
+      (await server.send({ command: "roster" })).modes.filter((m: { offer: number }) => m.offer);
+    expect(await offers(app)).toMatchObject([{ profileId: billing.profileId }]);
+    expect(
+      await app.send({
+        command: "dismissSchema",
+        profileId: billing.profileId,
+        destinationRevision: billing.destinationRevision,
+      }),
+    ).toEqual({});
+    expect(await offers(app)).toEqual([]);
+    await app.close();
+    const next = await start(dir, undefined, [billing, { ...other, schemaAccess: false }]);
+    expect(await offers(next)).toEqual([]);
+  });
+
+  it("refuses an app.sqlite its migrations did not write and leaves the file as it was", async () => {
     const dir = root();
     const app = await start(dir, undefined, [billing]);
     const access = app.accesses.register("relay");
@@ -2031,21 +3004,66 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     const { requestId } = await call(client, propose, proposal);
     await app.close();
-    const db = new Database(join(dir, "app.sqlite"));
-    try {
-      db.exec(`DROP TABLE grants;
-        DROP INDEX idx_target_generation;
-        ALTER TABLE request_targets DROP COLUMN installation_id;
-        ALTER TABLE request_targets DROP COLUMN generation`);
-    } finally {
-      db.close();
+    const path = join(dir, "app.sqlite");
+    const stamp = (version: number) => {
+      const db = new Database(path);
+      try {
+        db.pragma(`user_version = ${version}`);
+      } finally {
+        db.close();
+      }
+    };
+    // Tables at version 0 come from before schema versions, a higher version from a newer app.
+    for (const version of [0, 99]) {
+      stamp(version);
+      const before = fs.readFileSync(path);
+      await expect(startAppService(options(dir))).rejects.toThrow(
+        `Unsupported queue schema version ${version}.`,
+      );
+      expect(fs.readFileSync(path).equals(before)).toBe(true);
     }
+    // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
+    const previous = new Database(path);
+    previous.exec(`DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
+      ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
+      ALTER TABLE requests DROP COLUMN armed_mode`);
+    previous.close();
+    stamp(1);
     const next = await start(dir, undefined, [billing]);
-    expect(await next.grants()).toEqual([]);
-    expect(get(next.ctx, requestId)?.state).toBe("rejected");
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(5);
+    expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
     );
+  });
+
+  it("refuses a file from before versions or from a newer app, leaving its bytes and folder as they were", async () => {
+    const before = "CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)";
+    const newer = "CREATE TABLE requests (id TEXT PRIMARY KEY); PRAGMA user_version = 99";
+    for (const [journal, setup, version] of [
+      ["delete", before, 0],
+      ["wal", before, 0],
+      ["delete", newer, 99],
+      ["wal", newer, 99],
+    ] as const) {
+      const dir = root();
+      const path = join(dir, "app.sqlite");
+      const db = new Database(path);
+      try {
+        db.pragma(`journal_mode = ${journal}`);
+        db.exec(setup);
+      } finally {
+        db.close();
+      }
+      fs.chmodSync(path, 0o600);
+      const bytes = fs.readFileSync(path);
+      expect(fs.readdirSync(dir)).toEqual(["app.sqlite"]);
+      await expect(startAppService(options(dir))).rejects.toThrow(
+        `Unsupported queue schema version ${version}.`,
+      );
+      expect(fs.readdirSync(dir)).toEqual(["app.sqlite"]);
+      expect(fs.readFileSync(path).equals(bytes)).toBe(true);
+    }
   });
 
   it("rolls back the reservation, audit and decision signal together", async () => {
@@ -2144,7 +3162,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { ctx, client, answer } = await labeled();
     const { requestId } = await call(client, propose, proposal);
     expect(await answer("allow")).toEqual({});
-    const lease = claimNext(ctx, "native", 30_000, profileScope(billing))!.leaseId!;
+    const lease = claimNext(ctx, "native", 30_000, billing)!.leaseId!;
     const rows = Array(1000).fill({ values: Array(3000).fill(0) });
     const { decidedAt } = resolve(ctx, requestId, lease, {
       status: "approved",
@@ -2243,7 +3261,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       });
       await client.connect(transport);
       await checkTools(client);
-      const [{ sessionId }] = listSessions(ctx, null);
+      const [{ sessionId }] = listSessions(ctx);
       const renewed = await send({ command: "renew", registrationId });
       expect((await fetch(url, { headers })).status).toBe(401);
       headers.authorization = `Bearer ${renewed.secret}`;
@@ -2318,7 +3336,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       sessionLabel: label.arguments.label,
       leftAt: null,
     });
-    expect(app.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
     await client.close();
     expect(app.sessions.registrationFor(sessionId)).toBeUndefined();
     expect(getSession(app.ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
@@ -2330,7 +3347,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(fresh.sessionId).not.toBe(sessionId);
     expect(next.sessions.registrationFor(fresh.sessionId)).toBe(access.registrationId);
     expect(getSession(next.ctx, fresh.sessionId)?.sessionLabel).toBeNull();
-    expect(next.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
   });
 
   it("registers presence once and checks the session binding on each call", async () => {
@@ -2369,11 +3385,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const access = first.accesses.register("relay");
     const id = seed(first.ctx, "app");
     const own = canaries(first.ctx.db);
-    expect(own.alerts).toEqual(["app"]);
+    expect(own.alerts).toEqual([1234]);
     for (const launch of [1, 2]) {
       const app = launch === 1 ? first : await start(dir);
       expect(app.accesses.authenticate("relay", access.secret)).toBe(access.registrationId);
-      expect(app.ctx.db.prepare("SELECT * FROM pairing").all()).toEqual([]);
       expect(get(app.ctx, id)?.result).toMatchObject({ rows: ["app"] });
       expect(canaries(app.ctx.db)).toEqual(own);
       await app.close();

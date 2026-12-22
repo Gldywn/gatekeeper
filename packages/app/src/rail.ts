@@ -1,6 +1,7 @@
 import { escapeName } from "../../ui/src/html";
-import { dbCylinderIcon, pencilIcon } from "../../ui/src/icons";
+import { pencilIcon, trashIcon } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
+import { connectionName } from "../../ui/src/render/connection";
 
 import type { Color } from "./appearance";
 export type Connection = {
@@ -9,7 +10,7 @@ export type Connection = {
   name: string;
   connected?: boolean;
   pending?: number;
-  write?: boolean;
+  mode?: import("@gatekeeper/shared").AccessMode;
   auto?: boolean;
 };
 
@@ -53,17 +54,20 @@ export function labeled<T extends Connection>(rows: T[]) {
 
 export function cells(rows: Connection[], selected?: string) {
   return labeled(rows)
-    .map(({ profileId, name, connected, pending, write, auto, settings, label }, i) => {
-      const mode = write
-        ? `<span class="write">${pencilIcon}<span>Write</span></span>`
-        : "<span>Read-only</span>";
+    .map(({ profileId, name, connected, pending, mode: active, auto, settings, label }, i) => {
+      const mode =
+        active === "destructive"
+          ? `<span class="write severe">${trashIcon}<span>Destructive</span></span>`
+          : active === "write"
+            ? `<span class="write">${pencilIcon}<span>Write</span></span>`
+            : "<span>Read</span>";
       return `<div class="cell" data-color="${settings?.color ?? "Graphite"}" data-profile="${escapeName(profileId)}">
       <button class="select" type="button"${selected === profileId ? ' aria-current="true"' : ""}>
       <span class="mark" aria-hidden="true">${escapeName(label)}</span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
       <b id="name-${i}">${escapeName(name)}</b>
-      <span class="modes">${mode}${auto ? `<span class="auto">${autoIcon}<span>Auto mode</span></span>` : ""}</span>
+      <span class="modes">${mode}</span><span class="read-status${auto ? " on" : ""}">${autoIcon}<span>Auto mode</span><em>${auto ? "On" : "Off"}</em></span>
       </button>
       <button class="plain" type="button" aria-label="Edit connection" aria-describedby="name-${i}">${pencilIcon}</button>
     </div>`;
@@ -72,7 +76,6 @@ export function cells(rows: Connection[], selected?: string) {
 }
 
 type Identity = Pick<Connection, "name" | "settings"> & { database: string; label?: string };
-export function identity({ name, database, settings, label }: Identity) {
-  const letters = label ?? Array.from(name.toUpperCase())[0] ?? "";
-  return `<span class="destination"><span class="mini-cell" aria-hidden="true" data-color="${settings?.color ?? "Graphite"}"><svg viewBox="0 0 36 40"><path d="M15 1.8q3-1.6 6 0l11 6.1q3 1.7 3 5.2v13.8q0 3.5-3 5.2l-11 6.1q-3 1.6-6 0l-11-6.1q-3-1.7-3-5.2V13.1q0-3.5 3-5.2Z"/></svg><span>${escapeName(letters)}</span></span><span class="name-text"><b class="chip-name" title="${escapeName(name)}">${escapeName(name)}</b><span class="technical" aria-label="Database">${dbCylinderIcon}<code title="${escapeName(database)}">${escapeName(database)}</code></span></span></span>`;
+export function identity(profile: Identity) {
+  return connectionName(profile, profile.database);
 }

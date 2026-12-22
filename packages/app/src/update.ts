@@ -1,9 +1,9 @@
 import { externalLinkIcon, xCircleIcon } from "../../ui/src/icons";
 import { relief } from "./appearance";
-import { confirmChange } from "./profile";
+import { confirmChange, type Message } from "./profile";
 import { delay, seal } from "./readiness";
 import type { Snapshot } from "./review";
-import { waitForQuery } from "./service";
+import { type Running, waitForQuery } from "./service";
 
 export const causes = {
   download: "The update couldn’t be downloaded.",
@@ -12,11 +12,11 @@ export const causes = {
 } as const;
 
 type Cause = keyof typeof causes;
-type Reply = true | { running: string } | { pending: number } | { failed: Cause };
+type Reply = true | Running | { pending: number } | { failed: Cause };
 export type Ui = {
   shell: (body: object) => Promise<unknown>;
   ask: (
-    heading: string,
+    heading: Message,
     body: string | readonly string[],
     action: string,
     cancel?: string,
@@ -114,7 +114,7 @@ export async function installUpdate(ui: Ui): Promise<void> {
       confirmed = true;
       continue;
     }
-    if (reply && "running" in reply) return void (await waitForQuery(reply.running, ui.ask));
+    if (reply && "running" in reply) return void (await waitForQuery(reply, ui.ask));
     if (await ui.failed(reply && "failed" in reply ? reply.failed : "install"))
       return installUpdate(ui);
     return;

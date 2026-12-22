@@ -1,6 +1,6 @@
 import type { AccessMode } from "@gatekeeper/shared";
-import { type RiskVerdict, rank } from "../risk";
-import { readPg } from "./parse";
+import { type RiskVerdict, rank } from "../risk.js";
+import { readPg } from "./parse.js";
 
 type Node = Record<string, unknown>;
 

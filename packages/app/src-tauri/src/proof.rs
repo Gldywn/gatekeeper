@@ -18,8 +18,19 @@ struct Run {
     cancelled: std::sync::atomic::AtomicBool,
 }
 
+pub fn audit_path(window: &WebviewWindow, name: &str) -> Result<Option<PathBuf>, ()> {
+    if !name.starts_with("gatekeeper-audit-trail-billing-") || !name.ends_with(".json") {
+        return Err(());
+    }
+    Ok(Some(
+        window
+            .state::<Run>()
+            .root
+            .join(format!("audit-{}.json", std::process::id())),
+    ))
+}
+
 pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()> {
-    use std::os::unix::fs::OpenOptionsExt;
     let run = window.state::<Run>();
     // The test chooser cancels once, then supplies a path inside its own root.
     if !run
@@ -28,16 +39,7 @@ pub fn save(window: &WebviewWindow, format: &str, data: &str) -> Result<bool, ()
     {
         return Ok(false);
     }
-    let path = run
-        .root
-        .join(format!("result-{}.{format}", std::process::id()));
-    File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut f| f.write_all(data.as_bytes()))
-        .map_err(|_| ())?;
+    write_capture(window, "result", format, data.as_bytes())?;
     Ok(true)
 }
 
@@ -189,7 +191,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "timing" | "escape" | "focus" | "snapshot" | "read" | "next" | "scroll"
         | "draft" | "retry draft" | "start" | "move" | "reject" | "history" | "export"
         | "settings" | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"
-        | "hide" | "about" | "quit" | "acceptance"),
+        | "hide" | "about" | "quit" | "acceptance" | "arm" | "change" | "receipt"
+        | "disconnect"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -200,9 +203,10 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
-        | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish"
-        | "targets" | "sentinels" | "permission" | "busy" | "about" | "quit" | "hide"
-        | "reopen" | "settings" | "login" | "restart"),
+        | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish" | "create"
+        | "update" | "receipt" | "again" | "feedback" | "targets" | "sentinels"
+        | "permission" | "busy" | "about" | "quit" | "hide" | "reopen" | "settings"
+        | "login" | "restart"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -211,6 +215,13 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
             let _ = sample(&window, "close");
             window.app_handle().exit(1);
             return Err(());
+        }
+        if matches!(client, "create" | "update" | "again") {
+            let run = window.state::<Run>();
+            let tickets = run.tickets.lock().map_err(|_| ())?;
+            let count = if client == "again" { 2 } else { 1 };
+            let first = tickets.len().checked_sub(count).ok_or(())?;
+            return serde_json::to_string(&tickets[first..]).map_err(|_| ());
         }
         return Ok(String::new());
     }
@@ -254,10 +265,20 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         "41"
     } else if body == &serde_json::json!({"action":"captureContext"}) {
         "context"
+    } else if let (Some(selector), Some(row)) =
+        (body["selector"].as_str(), body["clickedRow"].as_str())
+        && selector.len() <= 512
+        && row.len() <= 128
+        && body
+            == &serde_json::json!({"action":"captureIssue","selector":selector,"clickedRow":row})
+    {
+        // Keep webview diagnostics beside the private snapshot, off the terminal.
+        write_capture(&window, "Issue", "json", body.to_string().as_bytes())?;
+        "Issue"
     } else if let Some(
         id @ ("03" | "04" | "08" | "05" | "05a" | "32" | "33" | "34" | "35" | "36" | "37" | "39"
         | "TLS" | "07" | "50" | "51" | "12" | "15" | "16" | "17" | "18" | "19" | "38" | "43"
-        | "09" | "10" | "11" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
+        | "09" | "10" | "11" | "Usage" | "History" | "29" | "20" | "21" | "22" | "23" | "25"
         | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
         | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
         | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"
@@ -307,18 +328,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         .recv_timeout(Duration::from_secs(10))
         .map_err(|_| ())?
         .ok_or(())?;
-    let path = window
-        .state::<Run>()
-        .root
-        .join(format!("{name}-{}.tiff", std::process::id()));
-    use std::os::unix::fs::OpenOptionsExt;
-    File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut file| file.write_all(&data))
-        .map_err(|_| ())?;
+    write_capture(&window, name, "tiff", &data)?;
     println!(
         "captured {name} focused={}",
         window.is_focused().map_err(|_| ())?
@@ -341,6 +351,26 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         window.app_handle().exit(0);
     }
     Ok(String::new())
+}
+
+fn write_capture(
+    window: &WebviewWindow,
+    name: &str,
+    extension: &str,
+    data: &[u8],
+) -> Result<(), ()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = window
+        .state::<Run>()
+        .root
+        .join(format!("{name}-{}.{extension}", std::process::id()));
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(data))
+        .map_err(|_| ())
 }
 
 fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
@@ -420,6 +450,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         return Ok(());
     }
     if client == "exports" {
+        let audit = run.root.join(format!("audit-{}.json", std::process::id()));
+        let timeline: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(audit).map_err(|_| ())?).map_err(|_| ())?;
+        if timeline[0]["sql"] != "SELECT 1"
+            || timeline[0]["rows_returned"] != 1
+            || timeline[0].get("rows").is_some()
+            || timeline[0].get("fields").is_some()
+        {
+            return Err(());
+        }
+        println!("verified Audit Trail JSON with counts only");
         let result = run.root.join(format!("result-{}", std::process::id()));
         let csv = std::fs::read_to_string(result.with_extension("csv")).map_err(|_| ())?;
         let bytes = std::fs::read(result.with_extension("json")).map_err(|_| ())?;
@@ -448,7 +489,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     }
     if matches!(
         client,
-        "metadata" | "verify" | "queue" | "decisions" | "targets" | "sentinels"
+        "metadata"
+            | "verify"
+            | "queue"
+            | "decisions"
+            | "targets"
+            | "sentinels"
+            | "feedback"
+            | "create"
+            | "update"
+            | "receipt"
+            | "again"
     ) {
         let child = samples.last_mut().ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
@@ -486,6 +537,52 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             )
             .map_err(|_| ())
         };
+        if matches!(client, "create" | "update" | "again" | "receipt") {
+            let mut ids = run.tickets.lock().map_err(|_| ())?;
+            if client == "receipt" {
+                let ticket = call(
+                    87,
+                    json!({"name":"get_query_result","arguments":{"request_id":ids.last().ok_or(())?}}),
+                )?;
+                let result = &ticket["terminal"];
+                if result["affectedRows"] != 1
+                    || result["rowCount"] != 1
+                    || result["rows"][0][0] != "2"
+                {
+                    return Err(());
+                }
+                println!("verified committed update through relay");
+                return Ok(());
+            }
+            // Set up the disposable table through the very same approval boundary.
+            let update = "UPDATE public.proof_items SET id = id + 1 RETURNING id";
+            let statements = match client {
+                "create" => vec!["CREATE TABLE public.proof_items AS SELECT 1 AS id"],
+                "update" => vec![update],
+                _ => vec![update, "DELETE FROM public.proof_items"],
+            };
+            for sql in statements {
+                let ticket = call(
+                    81 + ids.len() as i32,
+                    json!({"name":"submit_query","arguments":{
+                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                )?;
+                ids.push(ticket["requestId"].as_str().ok_or(())?.to_owned());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            return Ok(());
+        }
+        if client == "feedback" {
+            let result = call(
+                80,
+                json!({"name":"propose_feedback","arguments":{
+                    "kind":"Bug report","title":"Audit Trail","description":"The list jumps."
+                }}),
+            )?;
+            return (result == json!({"status":"pending_review"}))
+                .then_some(())
+                .ok_or(());
+        }
         if client == "metadata" {
             let request = json!({"name":"get_connection_info","arguments":{"target":"Billing"}});
             let start = std::time::Instant::now();

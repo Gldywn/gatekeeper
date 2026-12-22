@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="prisms" viewBox="-160 -58 320 112" aria-hidden="true">
+<defs>
+ <linearGradient id="glassy" x2="0.35" y2="1"><stop stop-color="#ffe29a"/><stop offset="1" stop-color="#eaa236"/></linearGradient>
+ <linearGradient id="shadow" x2=".28" y2="1"><stop stop-color="#e69426"/><stop offset="1" stop-color="#924411"/></linearGradient>
+ <linearGradient id="lid" x1="0.1" y1="0.1" x2=".8" y2=".6"><stop stop-color="#fff9cd"/><stop offset="1" stop-color="#ffc253"/></linearGradient>
+ <radialGradient id="aura"><stop stop-color="#e39626" stop-opacity=".17"/><stop offset="1" stop-color="#e39626" stop-opacity="0"/></radialGradient>
+ <path id="glint" d="M0 -6 Q.6 -.7 5 0 Q.7 .6 0 6 Q-.6 .7 -5 0 Q-.6 -.6 0 -6" fill="#ffdb86"/>
+ <path id="hex" d="M-1.6 -14.2q1.6 -.9 3.2 0L11.3 -8.6q1.5 .8 1.5 2.7V5.9q0 1.9 -1.5 2.7l-9.7 5.6q-1.6 .9 -3.2 0l-9.7 -5.6q-1.5 -.8 -1.5 -2.7V-5.9q0 -1.9 1.5 -2.7Z" stroke="currentColor" fill="currentColor" stroke-opacity=".14" fill-opacity=".034"/>
+ <g id="fleck" color="#c6c6d6">
+   <use href="#hex" x="59" y="7" color="#f0bd68"/>
+   <use href="#hex" x="88" y="7" opacity=".8"/>
+   <use href="#hex" x="73.5" y="-18" opacity=".94"/>
+   <use href="#hex" x="73.5" y="32" opacity=".52"/>
+   <use href="#hex" x="102.5" y="32" opacity=".24"/>
+   <use href="#hex" x="102.5" y="-18" opacity=".5"/>
+   <use href="#hex" x="117" y="7" opacity=".38"/>
+   <use href="#hex" x="146" y="7" opacity=".1"/>
+ </g>
+ <g id="top">
+  <path d="M0 8 -12 1.4Q-14 0 -12 -1.4L-2 -7q2 -1.1 4 0L12 -1.4Q14 0 12 1.4Z" fill="url(#lid)" stroke="#ffdf92" stroke-width=".8"/>
+  <path d="M0 8 -12 1.4Q-14 0 -12 -1.4L-2 -7 5 4.9Z" fill="#fffde1" opacity=".5"/>
+  <path d="M-12 1.4 0 8 12 1.4" stroke="#fff1b6" stroke-width="1" fill="none"/>
+ </g>
+</defs>
+<ellipse fill="url(#aura)" rx="122" ry="55"/>
+<use href="#fleck"/><use href="#fleck" transform="scale(-1 1)"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+ <g transform="translate(-28 0)">
+  <path d="M-13 0 0 7.7V29L-11 23Q-13 22 -13 20Z" fill="url(#glassy)"/>
+  <path d="M13 0 0 7.7V29L11 23Q13 22 13 20Z" fill="url(#shadow)"/>
+  <path d="M-13 0 0 7.7V29Z" fill="#fff1b8" opacity=".26"/>
+  <use href="#top"/>
+ </g>
+ <g transform="translate(28 -15)">
+  <path d="M-13 0 0 7.7V44L-11 38Q-13 37 -13 35Z" fill="url(#glassy)"/>
+  <path d="M13 0 0 7.7V44L11 38Q13 37 13 35Z" fill="url(#shadow)"/>
+  <path d="M13 0 0 7.7V44Z" fill="#ffbb39" opacity=".4"/>
+  <path d="M-13 0 0 7.7V28Z" fill="#fff1b8" opacity=".25"/>
+  <use href="#top"/>
+ </g>
+ <g transform="translate(0 -32)">
+  <path d="M-13 0 0 7.7V71L-11 65Q-13 64 -13 61Z" fill="url(#glassy)"/>
+  <path d="M13 0 0 7.7V71L11 65Q13 64 13 61Z" fill="url(#shadow)"/>
+  <path d="M13 0 0 7.7V54Z" fill="#ffbb39" opacity=".35"/>
+  <path d="M-13 0 0 7.7V42Z" fill="#fff1b8" opacity=".38"/>
+  <path d="M0 71 -13 40V26L0 56Z" fill="#ffdf89" opacity=".46"/>
+  <path d="M0 7.7V70" stroke="#ffc559" stroke-width="1.2"/>
+  <use href="#top"/>
+ </g>
+</g>
+<use href="#glint" x="-35" y="-24"/><use href="#glint" x="52" y="-28" transform="scale(.56)"/><use href="#glint" x="67" y="-28" transform="scale(.73)"/>
+</svg>

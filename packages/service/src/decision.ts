@@ -47,11 +47,15 @@ export type Adapter = {
   connect: (key: string) => DecisionModel & { check?: (signal: AbortSignal) => Promise<boolean> };
 };
 
+// Fits the largest reconciliation page tested, 1,000 rows of six fields.
+const maxMaskedCharacters = 52_000;
+
 export async function planInputs(
   model: DecisionModel,
   sql: ModelSql,
   signal = AbortSignal.timeout(12_000),
 ): Promise<Input[] | null> {
+  if (sql.length > maxMaskedCharacters) return null;
   const singles = concerns.map((id) => ({ sql, policy, ids: [id] }));
   const maxInput = model.batch ? model.maxQuestion : Math.min(model.maxQuestion, model.maxInput);
   if (!(await fits({ maxInput, measure: model.measure }, singles, signal))) return null;

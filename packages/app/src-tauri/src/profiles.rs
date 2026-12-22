@@ -77,6 +77,7 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
+    #[serde(default = "protected")]
     read_only: bool,
     #[serde(default)]
     settings: Settings,
@@ -85,7 +86,7 @@ struct Preference {
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
-enum Color {
+pub(crate) enum Color {
     #[default]
     Graphite,
     Honey,
@@ -93,6 +94,19 @@ enum Color {
     Mint,
     Sky,
     Iris,
+}
+
+impl Color {
+    pub(crate) fn rgb(self) -> u32 {
+        match self {
+            Self::Graphite => 0xbdbfca,
+            Self::Honey => 0xf6c56f,
+            Self::Rose => 0xff968c,
+            Self::Mint => 0x83d7b8,
+            Self::Sky => 0x8fc6ff,
+            Self::Iris => 0xc3a7ff,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -277,6 +291,10 @@ impl Connection {
     }
 }
 
+fn protected() -> bool {
+    true
+}
+
 impl Directory {
     fn summaries(&self) -> Result<Vec<Value>, ()> {
         if self.profiles.len() != self.preferences.len() {
@@ -435,6 +453,10 @@ impl Profiles {
         self.directory.profiles.get(&id)?.setup.as_ref()
     }
 
+    pub(crate) fn has_connections(&self) -> bool {
+        !self.directory.profiles.is_empty()
+    }
+
     pub(crate) fn configured(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.directory
             .profiles
@@ -449,6 +471,22 @@ impl Profiles {
             .map(|p| p.destination_revision)
     }
 
+    pub(crate) fn color(&self, id: Uuid) -> Option<Color> {
+        self.directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.settings.color)
+    }
+
+    pub(crate) fn read_only(&self, id: Uuid) -> bool {
+        self.directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)
+            .is_none_or(|p| p.read_only)
+    }
+
     pub(crate) fn shares_schema(&self, id: Uuid) -> bool {
         self.directory
             .preferences
@@ -458,7 +496,7 @@ impl Profiles {
 
     pub(crate) fn targets(&self) -> Value {
         Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
-            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id)
+            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id),"readOnly":self.read_only(*id)
         })).collect())
     }
 

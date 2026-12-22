@@ -38,6 +38,8 @@ describe("render/resultexport", () => {
     };
     // The string gains a leading ', the negative number does not.
     expect(resultCsv(r)).toContain("'=SUM(A1:A2),-5");
+    r.rows[0].expr = "x;=1+1;y";
+    expect(resultCsv(r, ["a;@b", "n"])).toBe("\uFEFFa;'@b,n\r\nx;'=1+1;y,-5\r\n");
   });
 
   it("maps a missing cell to blank in CSV and null in JSON", () => {

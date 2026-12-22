@@ -1,5 +1,6 @@
 import { escapeName } from "../../ui/src/html";
-import { agentBadge, alertTriangleIcon, botIcon, chevronRight } from "../../ui/src/icons";
+import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
+import { mention } from "../../ui/src/render/connection";
 import { heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
@@ -149,8 +150,12 @@ export function accesses(
     busy = true;
     try {
       const accepted = await confirmChange(
-        profile ? `Revoke access to ${profile.name}?` : `Revoke ${agent.name}?`,
-        profile ? `${agent.name}\n${profile.host}/${profile.database}` : "",
+        profile ? { html: `Revoke access to${mention(profile, "?")}` } : `Revoke ${agent.name}?`,
+        profile
+          ? {
+              html: `${escapeName(agent.name)}\n${escapeName(profile.host)}/<code class="database">${escapeName(profile.database)}</code>`,
+            }
+          : "",
         "Revoke",
       );
       if (!accepted || !live) return;
@@ -241,22 +246,7 @@ export function presence(
   const route = roster.routes?.find(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,
   );
-  const disconnect = main.querySelector<HTMLButtonElement>(".bar-right [data-control=disconnect]");
-  if (route?.phase.state === "ready") {
-    main.querySelector(".context")?.remove();
-    if (disconnect?.dataset.attempt !== route.attempt) {
-      disconnect?.remove();
-      main
-        .querySelector(".bar-right")
-        ?.insertAdjacentHTML(
-          "afterbegin",
-          `<button type="button" class="gear" data-control="disconnect" aria-label="Disconnect" title="Disconnect" data-attempt="${escapeName(route.attempt)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg></button>`,
-        );
-    }
-    return;
-  }
-  disconnect?.remove();
-  if (profile && route) {
+  if (profile && route && route.phase.state !== "ready") {
     main.querySelector(".context:not(.opening)")?.remove();
     const bar = opening(main.querySelector(".gk")!, route, profile, edit);
     const cancel = bar?.querySelector<HTMLButtonElement>(".stop-setup");
@@ -268,21 +258,5 @@ export function presence(
         });
     return;
   }
-  main.querySelector(".opening")?.remove();
-  const lost = roster.lost.find((p) => p.id === profile?.profileId);
-  if (!lost) {
-    main.querySelector(".context")?.remove();
-    return;
-  }
-  if (!main.querySelector(".context")) {
-    main
-      .querySelector(".bar")!
-      .insertAdjacentHTML(
-        "afterend",
-        `<div class="context">${alertTriangleIcon}Connection lost.<span role="timer"></span><button type="button" class="plain">Edit connection</button></div>`,
-      );
-    main.querySelector<HTMLButtonElement>(".context button")!.onclick = edit;
-  }
-  main.querySelector('[role="timer"]')!.textContent =
-    lost.seconds === null ? "" : lost.seconds ? `Retrying in ${lost.seconds} s` : "Retrying…";
+  main.querySelector(".context")?.remove();
 }

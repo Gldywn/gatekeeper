@@ -1,12 +1,13 @@
 use gatekeeper_app::{postgres, profiles, profiles::OpenError};
 mod desktop;
 mod editor;
+mod feedback;
 #[cfg(feature = "proof")]
 mod proof;
 
 use gatekeeper_app::{
     launch::Launch,
-    service::{Exit, Host},
+    service::{AuditSave, Exit, Host},
 };
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -27,6 +28,51 @@ fn local_request<'a>(
         InvokeBody::Json(body) if label == "main" && url == LOCAL => Ok(body),
         _ => Err(()),
     }
+}
+
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+static GESTURE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+
+extern "C" fn record_gesture(data: *const u8, len: usize) {
+    if data.is_null() || len == 0 {
+        return;
+    }
+    if let Ok(mut pending) = GESTURE.lock() {
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        *pending = serde_json::from_slice(bytes)
+            .ok()
+            .map(|value| (Instant::now(), value));
+    }
+}
+
+fn needs_gesture(body: &Value, protected: bool) -> bool {
+    match body["action"].as_str() {
+        Some("mode" | "autoMode" | "connect") => true,
+        Some("review") => matches!(
+            body["decision"].as_str(),
+            Some("approve" | "confirm" | "run")
+        ),
+        Some("save") => protected && body["readOnly"] == false,
+        _ => false,
+    }
+}
+
+fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Result<(), ()> {
+    let (at, action) = pending.take().ok_or(())?;
+    // Never pass credentials or the rest of the draft through the gesture channel.
+    let mut expected = if body["action"] == "save" {
+        serde_json::json!({"action":"save","editId":body["editId"],"readOnly":body["readOnly"]})
+    } else {
+        body.clone()
+    };
+    if expected["action"] == "review" {
+        expected.as_object_mut().ok_or(())?.remove("flags");
+    }
+    (at.elapsed() <= Duration::from_secs(1) && expected == action)
+        .then_some(())
+        .ok_or(())
 }
 
 #[tauri::command(async)]
@@ -50,13 +96,26 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         return proof::capture(window, body).map(Into::into);
     }
     let host = window.state::<Arc<Mutex<Host>>>();
+    if body == &serde_json::json!({"action":"systemVersion"}) {
+        return Ok(feedback::system_version().into());
+    }
     if matches!(
         body["action"].as_str(),
         Some(
             "review"
+                | "connect"
+                | "disconnect"
+                | "mode"
+                | "dismissSchema"
                 | "export"
+                | "exportAudit"
                 | "copy"
+                | "feedback"
+                | "openIssue"
                 | "settings"
+                | "save"
+                | "setUsage"
+                | "usageCommand"
                 | "serviceAction"
                 | "quit"
                 | "saveModel"
@@ -78,6 +137,16 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
     ) {
         return editor::layout(&window, body);
+    }
+    if body == &serde_json::json!({"action":"usageCommand"}) {
+        #[cfg(not(feature = "proof"))]
+        unsafe {
+            unsafe extern "C" {
+                fn usage_command();
+            }
+            usage_command();
+        }
+        return Ok(true.into());
     }
     if body == &serde_json::json!({"action":"releaseNotes"}) {
         #[cfg(not(feature = "proof"))]
@@ -124,6 +193,35 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
         }
         return Ok(true.into());
     }
+    if matches!(
+        body["action"].as_str(),
+        Some("exportAudit" | "cancelAudit" | "auditDays" | "auditCount")
+    ) {
+        return window.state::<AuditSave>().run(&host, body, |name| {
+            #[cfg(feature = "proof")]
+            return proof::audit_path(&window, name);
+            #[cfg(not(feature = "proof"))]
+            {
+                use std::ffi::{CStr, CString, OsStr};
+                use std::os::unix::ffi::OsStrExt;
+                unsafe extern "C" {
+                    fn audit_path(name: *const libc::c_char, path: *mut *mut libc::c_char) -> i32;
+                }
+                let name = CString::new(name).map_err(|_| ())?;
+                let mut path = std::ptr::null_mut();
+                match unsafe { audit_path(name.as_ptr(), &mut path) } {
+                    0 => Ok(None),
+                    1 if !path.is_null() => {
+                        let dest = OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes())
+                            .to_owned();
+                        unsafe { libc::free(path.cast()) };
+                        Ok(Some(dest.into()))
+                    }
+                    _ => Err(()),
+                }
+            }
+        });
+    }
     if matches!(body["action"].as_str(), Some("export" | "copy")) {
         let data = body["data"]
             .as_str()
@@ -156,15 +254,77 @@ fn shell(window: WebviewWindow, request: Request<'_>) -> Result<serde_json::Valu
             };
         }
     }
+    if body["action"] == "openIssue" {
+        return feedback::open(&host, body);
+    }
     if body["action"] == "permissions" {
         return Host::permissions(&host, &body["input"]);
     }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
         let mut host = Host::for_form(&host, body["action"] == "test")?;
+        let protected = body["action"] == "save"
+            && !body["editId"].is_null()
+            && host
+                .protected_edit(serde_json::from_value(body["editId"].clone()).map_err(|_| ())?)?;
+        if needs_gesture(body, protected) {
+            consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        }
         (host.handle(body)?, host.probes.clone())
     };
     Ok(response.finish(|connection| probes.test(connection)))
+}
+
+#[test]
+fn gestures_cover_mode_changes_and_each_approval_step() {
+    use serde_json::json;
+    for action in ["mode", "autoMode", "connect"] {
+        assert!(needs_gesture(&json!({"action":action}), false));
+    }
+    for decision in ["approve", "confirm", "run"] {
+        assert!(needs_gesture(
+            &json!({"action":"review","decision":decision}),
+            false
+        ));
+    }
+    for decision in ["reject", "dismiss", "stop"] {
+        assert!(!needs_gesture(
+            &json!({"action":"review","decision":decision}),
+            true
+        ));
+    }
+    assert!(!needs_gesture(&json!({"action":"disconnect"}), true));
+}
+
+#[test]
+fn removing_protection_needs_a_click_for_this_edit() {
+    use serde_json::json;
+    let save = json!({"action":"save","editId":"one","readOnly":false,"fields":{}});
+    assert!(needs_gesture(&save, true));
+    assert!(!needs_gesture(&save, false));
+    assert!(!needs_gesture(
+        &json!({"action":"save","readOnly":true}),
+        true
+    ));
+    assert!(consume_gesture(&save, &mut None).is_err());
+    for edit in ["two", "one"] {
+        let click = json!({"action":"save","editId":edit,"readOnly":false});
+        let mut pending = Some((Instant::now(), click));
+        assert_eq!(consume_gesture(&save, &mut pending).is_ok(), edit == "one");
+    }
+}
+
+#[test]
+fn a_gesture_is_short_lived_and_single_use_for_exactly_one_action() {
+    let action = serde_json::json!({"action":"review","reference":"one","decision":"approve"});
+    let mut gesture = Some((Instant::now(), action.clone()));
+    assert!(consume_gesture(&serde_json::json!({"action":"mode"}), &mut gesture).is_err());
+    assert!(consume_gesture(&action, &mut gesture).is_err());
+    gesture = Some((Instant::now() - Duration::from_secs(2), action.clone()));
+    assert!(consume_gesture(&action, &mut gesture).is_err());
+    gesture = Some((Instant::now(), action.clone()));
+    assert!(consume_gesture(&action, &mut gesture).is_ok());
+    assert!(consume_gesture(&action, &mut gesture).is_err());
 }
 
 #[test]
@@ -284,8 +444,13 @@ fn main() {
             1
         });
     }
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read")) {
-        std::process::exit(if postgres::read::from_host().is_ok() {
+    let arg = std::env::args_os().nth(1);
+    if let Some(change) = match arg.as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--read") => Some(false),
+        Some("--write") => Some(true),
+        _ => None,
+    } {
+        std::process::exit(if postgres::read::from_host(change).is_ok() {
             0
         } else {
             1
@@ -329,12 +494,14 @@ fn main() {
                         "gatekeeper-service"
                     });
                     let host = Arc::new(Mutex::new(
-                        Host::start(root, launch, profiles, relay, entry)
+                        Host::start(root.clone(), launch, profiles, relay, entry)
                             .map_err(|_| std::io::Error::other("service unavailable"))?,
                     ));
                     #[cfg(feature = "proof")]
                     proof::seed(&host)
                         .map_err(|_| std::io::Error::other("invalid proof settings"))?;
+                    gatekeeper_app::usage::schedule(root, app.package_info().version.to_string());
+                    app.manage(AuditSave::default());
                     app.manage(host)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -347,7 +514,7 @@ fn main() {
                 gatekeeper_app::update::enabled(app.handle()),
                 gatekeeper_app::update::misplaced(&std::env::current_exe()?),
             ));
-            WebviewWindowBuilder::from_config(app, &config)?
+            let window = WebviewWindowBuilder::from_config(app, &config)?
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(15., 17.))
@@ -357,6 +524,16 @@ fn main() {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|_, _| false)
                 .build()?;
+            window.with_webview(|web| unsafe {
+                unsafe extern "C" {
+                    fn bind_gestures(
+                        ptr: *mut std::ffi::c_void,
+                        accept: extern "C" fn(*const u8, usize),
+                        proof: bool,
+                    );
+                }
+                bind_gestures(web.inner().cast(), record_gesture, cfg!(feature = "proof"));
+            })?;
             Ok(())
         })
         .build(tauri::generate_context!())

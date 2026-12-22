@@ -5,16 +5,18 @@ import { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Database from "better-sqlite3";
+import { registerEngines } from "../../sql/src/engine.js";
+import { pgEngine } from "../../sql/src/pg/engine.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import * as config from "./config.js";
 import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
-import { expireMetadata, invalidate, migrateTargets } from "./queue.js";
+import { createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
-import { migrate, queueTransaction, type StoreContext } from "./store/db.js";
+import { checkStoreFile, migrate, queueTransaction, type StoreContext } from "./store/db.js";
 import { sweep } from "./store/requests.js";
 import { heartbeatSession, markSessionLeft, upsertSession } from "./store/sessions.js";
 import { instructions, registerTools } from "./tools.js";
@@ -177,9 +179,11 @@ export async function startAppService(options: {
       requirePrivateDir(dir);
     }
 
+    const path = databasePath(stateDir);
+    checkStoreFile(path);
     // createContext can throw during a pragma before returning the handle we must close.
     const store: StoreContext = {
-      db: new Database(databasePath(stateDir)),
+      db: new Database(path),
       now: Date.now,
       waiters: new Set(),
       decisionPending: false,
@@ -196,7 +200,6 @@ export async function startAppService(options: {
     store.db.pragma("locking_mode = EXCLUSIVE");
     store.db.pragma("foreign_keys = ON");
     store.db.pragma("secure_delete = ON");
-    store.db.pragma("journal_mode = WAL");
     const accesses = queueTransaction(store, () => {
       store.db.pragma(`busy_timeout = ${timeout}`);
       migrate(store.db);
@@ -206,7 +209,7 @@ export async function startAppService(options: {
           invalidate(store, "revoke");
         }),
       );
-      migrateTargets(store);
+      createTemporaryTables(store);
       // Only history needs attribution after a restart.
       store.db.exec(
         "DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM requests WHERE requests.session_id = sessions.session_id)",
@@ -215,8 +218,11 @@ export async function startAppService(options: {
       sweep(store);
       return registry;
     });
+    // Only once migrate accepted the file: the switch rewrites its header.
+    store.db.pragma("journal_mode = WAL");
 
     const parser = await loadPgParser();
+    registerEngines({ postgresql: pgEngine });
     const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
     app = appSessions(store, version, host);
     const { sessions, resume } = app;

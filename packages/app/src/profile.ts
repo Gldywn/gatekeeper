@@ -1,4 +1,4 @@
-import logo from "../../ui/src/assets/gatekeeper-logo.svg";
+import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { escapeHtml, escapeName } from "../../ui/src/html";
 import {
   alertTriangleIcon,
@@ -9,6 +9,7 @@ import {
   trashIcon,
   xCircleIcon,
 } from "../../ui/src/icons";
+import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
 import { brand, type Color, palette, selector } from "./appearance";
 import { commandRows, layout, opening, type Reply, startEditor } from "./controls";
@@ -84,7 +85,7 @@ export function sheet(profile?: Profile, imported?: Imported) {
       </div>
       ${input("serverName", "Server name", "Optional", fields?.serverName)}
       <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
-      <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", profile?.readOnly ?? true)}</div>
+      <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", profile ? profile.readOnly !== false : false)}</div>
       <div class="result" role="status"></div>
     </div>
     <footer><button type="button" class="plain test">Test connection</button>
@@ -95,18 +96,23 @@ export function sheet(profile?: Profile, imported?: Imported) {
 
 const connected = `<section class="testresult"><div>${checkIcon}Connected</div></section>`;
 
+export type Message = string | { html: string };
+const messageHtml = (text: Message) => (typeof text === "string" ? escapeName(text) : text.html);
+
 export function confirmChange(
-  heading: string,
-  body: string | DocumentFragment,
+  heading: Message,
+  body: Message | DocumentFragment,
   action: string,
   cancel = "Cancel",
+  gesture?: string,
 ) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
   dialog.setAttribute("aria-labelledby", "question");
-  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${escapeName(heading)}</h2>
-    ${typeof body === "string" && body ? `<p>${escapeName(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Enable Auto mode" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
-  if (typeof body !== "string") dialog.querySelector("form")!.before(body);
+  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${messageHtml(heading)}</h2>
+    ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+  if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
+  if (gesture) dialog.querySelector<HTMLButtonElement>("[value=yes]")!.dataset.gesture = gesture;
   document.body.append(dialog);
   return new Promise<boolean>((resolve) => {
     dialog.onclose = () => {
@@ -182,6 +188,13 @@ export function editProfile(
     password.classList.remove("failed");
     test.disabled = !valid || !complete || !!testing;
     save.disabled = test.disabled || !field("name").value.trim();
+    if (profile && profile.readOnly !== false && !find<HTMLInputElement>(".switch").checked) {
+      save.dataset.gesture = JSON.stringify({
+        action: "save",
+        editId: profile.editId,
+        readOnly: false,
+      });
+    } else delete save.dataset.gesture;
     if (native) void layout();
   }
 
@@ -245,7 +258,7 @@ export function editProfile(
         if (
           await confirmChange(
             "Delete the saved password?",
-            `This removes the password for ${profile.name} from Keychain.`,
+            { html: `This removes the password for${mention(profile, " ")}from Keychain.` },
             "Delete",
           )
         )
@@ -254,7 +267,7 @@ export function editProfile(
     find(".remove").onclick = async () => {
       if (
         await confirmChange(
-          `Remove ${profile.name}?`,
+          { html: `Remove${mention(profile, "?")}` },
           "This removes the connection and its saved password from this Mac.",
           "Remove",
         )
@@ -307,6 +320,7 @@ export function editProfile(
               `Someone who guesses it could connect as ${request.fields.user} and access the same data.`,
               "Use anyway",
               "Go back",
+              action === "save" ? save.dataset.gesture : undefined,
             )
           )
             submit(action, true);

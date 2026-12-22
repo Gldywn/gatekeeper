@@ -171,6 +171,11 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
             )
         };
         let reply = reply.finish(|conn| probes.test(conn));
+        if reply["connected"] == false
+            && let Ok(mut host) = host.lock()
+        {
+            host.failure(gatekeeper_app::usage::Failure::ConnectionTest);
+        }
         if reply["weak"] != true && reply["warning"].is_null() {
             return Ok(reply);
         }

@@ -379,6 +379,7 @@ impl Host {
                 }
                 let result = self.download.take().ok_or(())?.worker.join();
                 if !matches!(result, Ok(Ok(()))) {
+                    self.failure(crate::usage::Failure::ModelDownload);
                     item["failed"] = json!(true);
                 }
             }
@@ -402,6 +403,7 @@ impl Host {
                             item["state"] = json!("unavailable");
                         }
                         _ => {
+                            self.failure(crate::usage::Failure::ModelCheck);
                             item["failed"] = json!(true);
                             item["state"] = json!("unavailable");
                         }
@@ -419,6 +421,7 @@ impl Host {
                     item["state"] = json!("download");
                 }
                 Err(_) => {
+                    self.failure(crate::usage::Failure::ModelCheck);
                     item["state"] = json!("unavailable");
                     item["failed"] = json!(true);
                 }
@@ -430,7 +433,11 @@ impl Host {
     pub(super) fn model_command(&mut self, body: &Value) -> Result<Value, ()> {
         let command = Command::deserialize(body).map_err(|_| ())?;
         if let Command::ModelStatus { token } = command {
-            return self.model_call(json!({"kind":"status","token":token}));
+            let status = self.model_call(json!({"kind":"status","token":token}))?;
+            if status["connected"] == false {
+                self.failure(crate::usage::Failure::ModelCheck);
+            }
+            return Ok(status);
         }
         // The transfer belongs to the host. Even a stopped or unresponsive
         // child must not prevent cancellation.

@@ -936,6 +936,7 @@ describe("statementReceipt", () => {
     ["DELETE FROM sessions WHERE last_seen < now()", "DELETE", ["sessions"]],
     ["DROP TABLE tmp_imports", "DROP", ["tmp_imports"]],
     ["TRUNCATE sessions", "TRUNCATE", ["sessions"]],
+    ["CREATE INDEX ON sessions (id)", "CREATE INDEX", []],
   ])("names %s as one operation on its tables", (sql, op, tables) => {
     expect(statementReceipt(sql, "postgresql")).toEqual({
       op,

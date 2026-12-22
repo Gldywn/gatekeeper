@@ -10,11 +10,11 @@ import privacy from "./privacy.js?raw";
 // previews say exactly what the page says.
 const title = "Gatekeeper: The database harness for AI agents";
 const description =
-  "Agents propose SQL over MCP and approved queries run on your Beekeeper Studio connection. With Auto mode on, eligible reads run without a click and writes always wait for you. The agent never holds your database credentials.";
-const site = "https://trygatekeeper.dev";
+  "Agents propose SQL over MCP and the Gatekeeper desktop app runs approved queries on your connection. With Auto mode on, eligible reads run without a click and writes always wait for you. The agent never holds your database credentials.";
+const site = "https://www.trygatekeeper.dev";
 const ogImage = `${site}/og.png`;
 const ogAlt =
-  "The Gatekeeper headline, The database harness for AI agents, among query cards from the plugin.";
+  "The Gatekeeper headline, The database harness for AI agents, surrounded by queries in the Queue.";
 ---
 <!doctype html>
 <html lang="en">
@@ -47,8 +47,11 @@ const ogAlt =
     <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon-256.png" />
 
-    <!-- Decorative loops run only once this flag is set: without JavaScript the page stays still. -->
-    <script is:inline>document.documentElement.setAttribute("data-js", "");</script>
+    <script is:inline>
+      document.documentElement.setAttribute("data-js", "");
+      if (location.pathname === "/" && !location.hash && !history.state?.y)
+        document.documentElement.setAttribute("data-intro", "");
+    </script>
 
     <!-- A failed chunk request must never leave the adapters without their privacy hooks. -->
     <script is:inline data-paths={Object.keys(sections).join(" ")} set:html={privacy}></script>

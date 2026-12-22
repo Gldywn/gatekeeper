@@ -1,8 +1,8 @@
 import { checkIcon, xIcon } from "../../ui/src/icons";
 import { brand } from "./appearance";
-import mysql from "./assets/mysql.svg";
-import postgresql from "./assets/postgresql.svg";
-import sqlite from "./assets/sqlite.svg";
+import mysql from "./assets/mysql.svg?url";
+import postgresql from "./assets/postgresql.svg?url";
+import sqlite from "./assets/sqlite.svg?url";
 
 function engine(name: string, logo: string, selected = false) {
   return `<div class="engine"><img alt="" src="${logo}"><b>${name}</b>${selected ? checkIcon : "<span>Coming soon</span>"}</div>`;

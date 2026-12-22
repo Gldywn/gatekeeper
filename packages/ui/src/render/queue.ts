@@ -5,7 +5,7 @@ import { highlight, isolateRuns } from "../../../sql/src/highlight";
 import { analyzeTableOps } from "../../../sql/src/inspect";
 import type { Line, LoadResult, Segment } from "../../../sql/src/load";
 import { permits, type RiskMode } from "../../../sql/src/mode";
-import { visibleControls } from "../../../sql/src/sanitize";
+import { hasHidden, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
 import type { SchemaContext } from "../../../sql/src/schema";
 import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
 import {
@@ -63,7 +63,14 @@ export function cardGate(
   mode: RiskMode,
   connReadOnly: boolean,
 ): CardGate {
-  const v = classifyQuery(sql, databaseType);
+  return verdictGate(classifyQuery(sql, databaseType), mode, connReadOnly);
+}
+
+export function verdictGate(
+  v: { class: RiskClass; blocked: boolean },
+  mode: RiskMode,
+  connReadOnly: boolean,
+): CardGate {
   const cls = v.class;
   // An unknown statement's Approve opens the confirmation that permits it once, in every mode.
   const approvable = permits(v, mode, true);
@@ -100,7 +107,7 @@ export function sqlBody(
   databaseType: string | undefined,
   marks?: SchemaContext | null,
 ): string {
-  const hidden = visibleControls(sql) !== sql;
+  const hidden = hasHidden(sql);
   const engine = databaseType ? engineFor(databaseType) : null;
   const scan = verbatim ? null : (engine?.scan ?? null);
   // A cut refused on the text as sent refuses its layout too. Only the scanner's tokens carry its
@@ -195,33 +202,6 @@ export function requestTitle(
     ? highlight(shown, null, false)
     : isolateRuns(escapeHtml(shown.map((t) => t.v).join("")));
   return `<bdi dir="ltr">${html}${more ? "..." : ""}</bdi>`;
-}
-
-// Display only: two or more blank lines in a row become one marked line, so padding cannot push
-// what runs out of the visible box. A single blank line and a final line break stay as written,
-// and every line keeps its own break: CRLF, LF, or a lone CR, which sqlBody shows as a break.
-export function markBlankRuns(text: string): string {
-  // Lines at even indexes, each followed by its break.
-  const parts = text.split(/(\r\n?|\n)/);
-  if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
-  let out = "";
-  let blank: string[] = [];
-  const flush = () => {
-    const end = blank[blank.length - 1]?.replace(/^[^\r\n]*/, "");
-    out += blank.length > 1 ? `[${blank.length} blank lines]${end}` : blank.join("");
-    blank = [];
-  };
-  for (let i = 0; i < parts.length; i += 2) {
-    const line = parts[i] + (parts[i + 1] ?? "");
-    if (parts[i].trim()) {
-      flush();
-      out += line;
-    } else {
-      blank.push(line);
-    }
-  }
-  flush();
-  return out;
 }
 
 // Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would
@@ -353,11 +333,11 @@ export function renderCard(
   return `
       <div class="card ${cardClassFor(gate)}${run ? runClass(run) : ""}" data-card="${card.id}">
         <div class="top">
-          ${riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
+          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
         </div>
         ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
-        ${unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
+        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
         ${sqlBlock}
         <div class="cs-auto">${autoNote(card)}</div>${executionNote(card)}<div class="dbar">${bar}</div>
       </div>`;
@@ -616,8 +596,9 @@ export function runClass(run: RunState, now = Date.now()): string {
 export function runningActions(id: string, run: RunState, now = Date.now()): string {
   const elapsed = now - run.startedAt;
   const stop = run.stop;
+  const committing = stop?.state === "committing";
   const stopping = stop?.state === "pending" || stop?.state === "sent";
-  const button = `<button class="btn stop" type="button" data-stop="${id}"${run.unavailable || stopping ? " disabled" : ""}><span class="sq" aria-hidden="true"></span>${stopping ? "Stopping&hellip;" : "Stop"}</button>`;
+  const button = `<button class="btn stop" type="button" data-stop="${id}"${run.unavailable || stopping || committing ? " disabled" : ""}><span class="sq" aria-hidden="true"></span>${stopping ? "Stopping&hellip;" : "Stop"}</button>`;
   const control = run.unavailable
     ? `<span class="approve-slot">${button}<span class="approve-pop warn" role="tooltip">${ALERT_ICON}${escapeHtml(run.unavailable)}</span></span>`
     : button;
@@ -628,5 +609,5 @@ export function runningActions(id: string, run: RunState, now = Date.now()): str
   const error = stop?.error
     ? `<div class="cs-unparsed stop-error" role="status">${xCircleIcon}<span class="stop-msg"><span>${stop.by === "limit" ? "Auto-stop could not be confirmed." : "Stop could not be confirmed."}</span><span class="stop-raw">${escapeHtml(stop.error)}</span></span></div>`
     : "";
-  return `<div class="actions">${control}<span class="run"><span class="spin"></span>Running<span class="clock run-clock">${clock(elapsed)}</span></span>${limit}</div>${error}`;
+  return `<div class="actions">${control}<span class="run"><span class="spin"></span>${committing ? "Saving changes…" : "Running"}<span class="clock run-clock">${clock(elapsed)}</span></span>${limit}</div>${error}`;
 }

@@ -1,19 +1,39 @@
 ---
-// Six everyday situations, each with the query it comes down to as the plugin's own Queue row.
-// Below them, more situations keep fading in and out, so the list reads as one that never ends.
+import Filaments from "./Filaments.astro";
 import QueueRow from "./how/QueueRow.astro";
-import PluginView from "./plugin/PluginView.astro";
+import QueueView from "./how/QueueView.astro";
 
-type Row = Parameters<typeof QueueRow>[0];
-type Case = { kind: string; t: string; row: Row };
+const reads = [
+  {
+    kind: "An order question",
+    icon: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
+    description: "Check one order's status and contact.",
+  },
+  {
+    kind: "A product review",
+    icon: "M4 20V10m8 10V4m8 16v-7",
+    description: "See how often the new export is used.",
+  },
+  {
+    kind: "A migration check",
+    icon: "M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4",
+    description: "Find orphan rows before the foreign key.",
+  },
+  {
+    kind: "A payout to reconcile",
+    icon: "M2 9h20L12 3 2 9zm3 3v5m5-5v5m4-5v5m5-5v5M3 20h18",
+    description: "Match a bank payout to its transactions.",
+  },
+];
 
-const cases: (Case & { icon: string })[] = [
+const examples = [
   {
     kind: "An import failed",
     icon: "M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
-    t: "Find the failed jobs before a retry.",
+    description: "Find the failed jobs before a retry.",
     row: {
       state: "approved",
+      verdict: "read",
       title: "Failed import jobs since 09:00",
       who: "ops",
       badge: "cx",
@@ -22,290 +42,150 @@ const cases: (Case & { icon: string })[] = [
     },
   },
   {
-    kind: "An order question",
-    icon: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
-    t: "Check one order's status and contact.",
-    row: {
-      state: "approved",
-      title: "Order status and email",
-      who: "support",
-      badge: "cc",
-      fact: "1 row",
-      pii: true,
-      time: "1m ago",
-    },
-  },
-  {
-    kind: "A product review",
-    icon: "M4 20V10m8 10V4m8 16v-7",
-    t: "See how often the new export is used.",
-    row: {
-      state: "auto",
-      title: "Exports per day this week",
-      who: "product",
-      badge: "oc",
-      fact: "4 rows",
-      time: "15s ago",
-    },
-  },
-  {
-    kind: "A migration check",
-    icon: "M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4",
-    t: "Find orphan rows before the foreign key.",
-    row: {
-      state: "approved",
-      title: "Orders without a customer",
-      who: "web-app",
-      badge: "cx",
-      fact: "0 rows",
-      time: "6m ago",
-    },
-  },
-  {
-    kind: "A payout to reconcile",
-    icon: "M2 9h20L12 3 2 9zm3 3v5m5-5v5m4-5v5m5-5v5M3 20h18",
-    t: "Match a bank payout to its transactions.",
-    row: {
-      state: "auto",
-      title: "Transactions in one payout",
-      who: "finance",
-      badge: "oc",
-      fact: "36 rows",
-      time: "40s ago",
-    },
-  },
-  {
-    kind: "A stock recount",
-    icon: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
-    t: "Read the correction before it runs.",
+    kind: "A partial retry",
+    icon: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
+    description: "Retry only the jobs with no delivery receipt.",
     row: {
       state: "pend",
-      title: "Correct two stock counts",
-      who: "inventory",
-      badge: "cc",
-      time: "4:12",
-      write: true,
+      title: "Requeue 8 failed jobs",
+      who: "worker",
+      badge: "cx",
+      time: "3:40",
+      verdict: "write",
     },
   },
-];
-
-// Three slots of four; each slot shows one situation at a time.
-const more: Case[][] = [
-  [
-    {
-      kind: "A bug report",
-      t: "See the exact record behind the bug.",
-      row: {
-        state: "auto",
-        title: "Webhook attempts for order 9312",
-        who: "web-app",
-        badge: "cc",
-        fact: "4 rows",
-        time: "30s ago",
-      },
+  {
+    kind: "Expired invites",
+    icon: "M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7",
+    description: "Delete expired invites that nobody accepted.",
+    row: {
+      state: "pend",
+      title: "Delete 23 expired invites",
+      who: "accounts",
+      badge: "oc",
+      time: "4:28",
+      verdict: "destructive",
     },
-    {
-      kind: "A stuck queue",
-      t: "Find the jobs that stopped moving.",
-      row: {
-        state: "approved",
-        title: "Jobs waiting over an hour",
-        who: "worker",
-        badge: "cx",
-        fact: "23 rows",
-        time: "1m ago",
-      },
-    },
-    {
-      kind: "A security review",
-      t: "List this week's new admins.",
-      row: {
-        state: "approved",
-        title: "Admins added this week",
-        who: "platform",
-        badge: "cc",
-        fact: "5 rows",
-        pii: true,
-        time: "6m ago",
-      },
-    },
-    {
-      kind: "A spike in declines",
-      t: "See why cards were declined today.",
-      row: {
-        state: "auto",
-        title: "Card declines by reason",
-        who: "payments",
-        badge: "cx",
-        fact: "7 rows",
-        time: "20s ago",
-      },
-    },
-  ],
-  [
-    {
-      kind: "A weekly number",
-      t: "Today's figures, not last week's export.",
-      row: {
-        state: "auto",
-        title: "Revenue by plan this month",
-        who: "growth",
-        badge: "oc",
-        fact: "4 rows",
-        time: "12s ago",
-      },
-    },
-    {
-      kind: "A refund backlog",
-      t: "See which refunds are still pending.",
-      row: {
-        state: "approved",
-        title: "Refunds still pending",
-        who: "support",
-        badge: "cc",
-        fact: "9 rows",
-        time: "3m ago",
-      },
-    },
-    {
-      kind: "A duplicate account",
-      t: "Spot accounts that share an email.",
-      row: {
-        state: "approved",
-        title: "Accounts sharing an email",
-        who: "support",
-        badge: "cc",
-        fact: "2 rows",
-        pii: true,
-        time: "2m ago",
-      },
-    },
-    {
-      kind: "A trial review",
-      t: "See which trials end this week.",
-      row: {
-        state: "auto",
-        title: "Trials ending this week, by plan",
-        who: "growth",
-        badge: "oc",
-        fact: "3 rows",
-        time: "25s ago",
-      },
-    },
-  ],
-  [
-    {
-      kind: "An unfamiliar schema",
-      t: "Let the agent learn the tables first.",
-      row: {
-        state: "approved",
-        title: "Columns in the orders table",
-        who: "web-app",
-        badge: "cc",
-        fact: "18 rows",
-        time: "5m ago",
-      },
-    },
-    {
-      kind: "A cleanup",
-      t: "Read the UPDATE before tickets close.",
-      row: {
-        state: "pend",
-        title: "Close 14 stale tickets",
-        who: "support",
-        badge: "cc",
-        time: "3:40",
-        write: true,
-      },
-    },
-    {
-      kind: "A late shipment",
-      t: "Find the shipments running late.",
-      row: {
-        state: "approved",
-        title: "Shipments marked delayed",
-        who: "ops",
-        badge: "cx",
-        fact: "27 rows",
-        time: "4m ago",
-      },
-    },
-    {
-      kind: "A churn question",
-      t: "See why customers left this month.",
-      row: {
-        state: "auto",
-        title: "Cancellations by reason this month",
-        who: "growth",
-        badge: "oc",
-        fact: "6 rows",
-        time: "35s ago",
-      },
-    },
-  ],
-];
-
-// Each situation holds 5 s and fades out before the next one fades in. Reduced motion keeps the
-// first of each slot, still, under the fade.
-const moreCss = `
-.slot{display:grid}
-.it{grid-area:1/1;display:grid;grid-template-rows:auto 1fr auto;gap:12px;opacity:0;animation:cyc 20s var(--ease-in-out) infinite;animation-delay:calc(var(--i) * 5s - var(--o))}
-.kind{font:500 11.5px/1 var(--g-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--amber)}
-.t{margin:0 0 8px;font:600 clamp(1.15rem,1.7vw,1.4rem)/1.18 var(--g-sans);letter-spacing:-.03em;color:var(--text);text-wrap:balance}
-@keyframes cyc{0%{opacity:0;translate:0 10px}4%{opacity:1;translate:0 0}20%{opacity:1;translate:0 0}24%{opacity:0;translate:0 -10px}100%{opacity:0}}
-@media (prefers-reduced-motion:reduce){.it{animation:none}.it:first-child{opacity:1}}`;
+  },
+] satisfies {
+  kind: string;
+  icon: string;
+  description: string;
+  row: Parameters<typeof QueueRow>[0];
+}[];
 ---
 <section class="w section" id="where-it-fits">
   <div class="section-head">
     <span class="eyebrow">Where it fits</span>
     <h2 class="headline"><em>For anyone</em> nervous about an agent near a database.</h2>
   </div>
-  <div class="cases">
-    {cases.map((c) => (
+  <div class="reads">
+    {reads.map(({ kind, icon, description }) => (
       <article>
-        <span class="kind"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={c.icon}/></svg>{c.kind}</span>
-        <h3>{c.t}</h3>
-        <PluginView>
-          <div class="pane"><QueueRow {...c.row} /></div>
-        </PluginView>
+        <h3>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon}/></svg>
+          {kind}
+        </h3>
+        <p>{description}</p>
       </article>
     ))}
   </div>
-  <div class="more" aria-hidden="true">
-    {more.map((slot, s) => (
-      <div class="cell" style={`--o:${s * 1.7}s`}>
-        <PluginView>
-          <style is:inline set:html={moreCss}></style>
-          <div class="slot">
-            {slot.map((c, i) => (
-              <div class="it" style={`--i:${i}`}>
-                <span class="kind">{c.kind}</span>
-                <span class="t">{c.t}</span>
-                <div class="pane"><QueueRow {...c.row} /></div>
-              </div>
-            ))}
-          </div>
-        </PluginView>
-      </div>
+  <div class="examples" data-loop>
+    <div class="film"><Filaments id="case-gold" /></div>
+    {examples.map(({ kind, icon, description, row }, i) => (
+      <article class={row.verdict} style={`--i:${i}`}>
+        <h3>
+          <span class="stamp">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon}/></svg>
+          </span>
+          {kind}
+        </h3>
+        <p>{description}</p>
+        <div class="sample" role="img" aria-label={row.fact ? `${row.title}, ${row.fact}` : row.title}>
+          <QueueView><div class="pane"><QueueRow {...row} /></div></QueueView>
+        </div>
+      </article>
     ))}
   </div>
 </section>
 
 <style>
+  #where-it-fits { width: min(90%, 1300px); max-width: none; padding-inline: 0; }
   .headline { max-width: 22ch; }
-  .cases, .more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-  article, .cell { padding: clamp(18px, 1.8vw, 26px); border-radius: 16px; background: linear-gradient(140deg, #15161a, #0d0e12); border: 1px solid var(--g-line); }
-  article { display: grid; grid-template-rows: auto 1fr auto; gap: 16px; transition: border-color var(--dur); }
-  article:hover { border-color: #ffce7459; }
-  .more { margin-top: 14px; mask-image: linear-gradient(180deg, #000c 35%, transparent 94%); }
-  .kind { display: flex; align-items: center; gap: 10px; font: 500 12px / 1 var(--g-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--g-gold); }
-  h3 { margin: 0 0 8px; font-size: clamp(1.15rem, 1.7vw, 1.4rem); line-height: 1.2; font-weight: 550; letter-spacing: -0.03em; text-wrap: balance; }
-  @media (max-width: 1000px) {
-    .cases, .more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .cell:nth-child(3) { display: none; }
+  .reads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(24px, 3.2vw, 48px); }
+  article { display: grid; align-content: start; gap: 10px; min-width: 0; }
+  h3 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: clamp(16px, 1.3vw, 19px); line-height: 1.25; font-weight: 550; letter-spacing: -.025em; }
+  .reads svg { color: var(--g-gold); flex: none; }
+  .reads p { max-width: 22ch; font-size: 16px; line-height: 1.45; letter-spacing: -.012em; font-weight: 420; color: var(--muted); text-wrap: balance; }
+  .examples { display: grid; position: relative; isolation: isolate; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 62px; gap: 22px; }
+  .film { position: absolute; inset: 0; border-radius: 24px; overflow: hidden; z-index: -1; }
+  .film :global(.filaments) { opacity: .46; bottom: -13%; height: 100%; }
+  .read { --accent: var(--ok); }
+  .write { --accent: var(--g-gold); }
+  .destructive { --accent: var(--danger); }
+  .examples article {
+    padding: 32px 26px 26px;
+    grid-template-rows: auto auto 1fr;
+    justify-items: center;
+    gap: 20px;
+    text-align: center;
+    border-radius: 22px;
+    background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%), #101114ab;
+    box-shadow: inset 0 0 0 1px var(--g-line);
   }
-  @media (max-width: 640px) {
-    .cases, .more { grid-template-columns: minmax(0, 1fr); }
-    .cell:nth-child(n + 2) { display: none; }
+  .examples h3 { font-size: 16px; color: var(--accent); gap: 12px; }
+  .stamp {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    aspect-ratio: 1;
+    border-radius: 11px;
+    transform: rotate(-6deg);
+    background: color-mix(in srgb, var(--accent) 10%, #151413);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 28%, transparent);
+  }
+  .examples p { font-size: clamp(22px, 1.9vw, 28px); font-weight: 520; line-height: 1.15; letter-spacing: -.035em; max-width: 20ch; text-wrap: balance; min-height: 2lh; align-content: center; }
+  .sample {
+    --gk-play: paused;
+    display: grid;
+    align-items: center;
+    container-type: inline-size;
+    position: relative;
+    margin-top: 6px;
+    width: min(100%, 350px);
+    min-width: 0;
+    border-radius: 16px;
+    background: #17181d;
+    box-shadow: 0 6px 20px #0005, inset 0 0 0 1px #ffffff13;
+  }
+  .sample :global(.pv) { zoom: min(1, 100cqw / 310px); }
+  @media (prefers-reduced-motion: no-preference) {
+    .sample::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      opacity: 0;
+      box-shadow: inset 0 0 0 1px var(--accent), 0 0 20px color-mix(in srgb, var(--accent) 15%, transparent);
+      animation: focus-request 10.8s calc(var(--i) * 3.6s - 1s) ease-in-out infinite;
+    }
+    @keyframes focus-request { 0%, 33%, 100% { opacity: 0; } 11%, 21% { opacity: .82; } }
+  }
+  @media (max-width: 1100px) {
+    .reads { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 38px; }
+    .examples { gap: 14px; }
+    .examples article { padding-inline: 16px; }
+  }
+  @media (max-width: 900px) {
+    #where-it-fits { width: min(90%, 560px); }
+    .examples { grid-template-columns: minmax(0, 1fr); margin-top: 42px; gap: 16px; }
+    .examples article { gap: 16px; padding: 24px 20px; }
+    .film { display: none; }
+  }
+  @media (max-width: 560px) {
+    .reads { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    .reads article { gap: 5px; }
+    .reads h3 { font-size: 17px; gap: 14px; }
+    .reads p { max-width: none; padding-left: 36px; font-size: 15px; }
   }
 </style>

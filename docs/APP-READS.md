@@ -1,9 +1,41 @@
-# PostgreSQL reads in the Mac app
+# PostgreSQL reads
 
 PostgreSQL refuses ordinary writes to persistent local tables inside the app's
-transaction. Manual approval and Auto mode use this same restriction. For example, a
+read transaction. Manual approval and Auto mode use this same restriction. For example, a
 function called by an approved `SELECT` cannot delete a row in that transaction.
 This protection works without a separate role.
+
+## When the app can change data
+
+Every connection starts in Read. Read-only connection blocks higher modes.
+It starts off on a new profile and defaults to on for a profile missing the
+setting. Enabling or disabling protection resets the mode. The PostgreSQL
+adapter also blocks a raise on a server in recovery. A missing or lost check
+prevents a raise. After a successful check, the first three failures are
+warnings. A fourth in a row marks the connection lost.
+
+Write allows individually approved INSERT and UPDATE statements. Destructive
+also allows other changes, including DELETE and CREATE. Raising the mode
+requires confirmation. Destructive also requires typing the database name.
+The mode stays armed across approvals. Disconnect, loss of the connection or
+a new destination returns it to Read. Disconnect preserves Auto mode.
+
+A recognized read always uses the read transaction described below.
+An unparsed statement needs Approve and then Run statement. It uses the
+current mode. In Write or Destructive it can change or delete data. A change
+and an unparsed statement never go to the model. If the grammar cannot load,
+every statement needs both clicks, even a read. Auto mode approves nothing.
+
+A writable attempt runs once under the saved User in a fresh READ WRITE
+transaction. The driver prepares the capped result before asking the parent
+to commit. Stop can race with completion and becomes unavailable at commit.
+Success requires a confirmed COMMIT. If the outcome is unknown, check the
+database before trying again. An archive failure cannot undo a commit.
+
+For example, an UPDATE matching two rows can affect two rows and return
+none. With RETURNING it can also return two. The receipt distinguishes
+these counts even when the displayed rows are truncated. A missing count
+on CREATE INDEX says nothing about how many rows the index covers.
 
 ## Auto mode
 
@@ -18,9 +50,19 @@ replaces literals with parameters and parses the result again. This includes
 JSON keys and paths, limits, and every entry in a list. A provider can see
 aliases, routine names and even unknown identifiers. Text in double quotes
 is an identifier in PostgreSQL. Do not use double quotes for private values.
+Gatekeeper keeps the original spelling of names, including case and quotes.
+It skips the model and asks for approval if a name uses Unicode escape syntax,
+exceeds 63 bytes or contains control or invisible characters. The byte limit
+applies to the name itself, so a doubled quote counts as one byte.
+
+If the masked SQL exceeds 52,000 characters, Gatekeeper skips the model
+and asks for approval. The selected model's own input limit can require
+approval sooner. Gatekeeper never truncates the statement to make it fit.
+See the [long read measurements](../packages/service/evals/LONG-READS.md).
+
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
-cannot preserve the statement structure, or the whole input cannot fit,
-the request stays manual. The same applies if the model is unavailable,
+cannot preserve the statement structure, the request stays manual.
+The same applies if the model is unavailable,
 its answer is incomplete or any of its five questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
 
@@ -191,7 +233,7 @@ tunnel open across requests. The app never reuses the database session. Use a
 direct connection or a proxy that preserves this isolation and the startup
 options. Transaction pooling alone cannot guarantee either.
 
-The app starts a [read-only transaction](https://www.postgresql.org/docs/current/sql-set-transaction.html).
+For a read the app starts a [read-only transaction](https://www.postgresql.org/docs/current/sql-set-transaction.html).
 Before dispatch it opens a `WITH HOLD` cursor on a constant. That query takes a
 snapshot, so PostgreSQL will refuse a switch to read-write. The cursor also makes
 PostgreSQL refuse

@@ -1,10 +1,25 @@
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
+void usage_command(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Gldywn/gatekeeper/blob/main/docs/USAGE-DATA.md#stop-the-daily-ping"]];
+    });
+}
+
 void release_notes(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Gldywn/gatekeeper/releases"]];
     });
+}
+
+bool open_issue(const char *link) {
+    __block BOOL opened = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:link]];
+        if (url) opened = [NSWorkspace.sharedWorkspace openURL:url];
+    });
+    return opened;
 }
 
 static NSString *const reminder = @"A query is waiting for your approval";

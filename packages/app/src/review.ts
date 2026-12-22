@@ -1,3 +1,5 @@
+import type { AccessMode } from "@gatekeeper/shared";
+import type { RiskClass } from "../../sql/src/risk";
 import { recordedSensitivity } from "../../sql/src/schema";
 import { capitalize, clock, escapeHtml } from "../../ui/src/html";
 import { agentBadge, checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
@@ -11,16 +13,25 @@ import {
   queueRowHtml,
   recentRowHtml,
 } from "../../ui/src/render/inbox";
-import { denyField, renderCard } from "../../ui/src/render/queue";
+import {
+  cardGate,
+  denyField,
+  LONG_RUN_MS,
+  renderCard,
+  verdictGate,
+} from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
 import { assessment, type TableFacts } from "./assessment";
+import { openExport } from "./audit-export";
 import { corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import { columnSource, concernText, type Finding, routineFinding, viewFinding } from "./models";
+import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
-import { positional, type Result, showGrid } from "./results";
+import { positional, type Result } from "./result-row";
+import { invitation } from "./usage";
 
 const engine = "postgresql";
 export type Review = Pick<
@@ -37,9 +48,17 @@ export type Review = Pick<
   routineHold?: string;
   viewHold?: string;
   permissions?: PermissionFinding;
-  stop?: "pending" | "sent" | "error";
+  stop?: "pending" | "sent" | "error" | "committing";
+  mode?: AccessMode;
+  verdict?: RiskClass;
 };
-type Snapshot = { reviews: Review[]; ready: string[]; automatic?: string[] };
+type Snapshot = {
+  modes?: ConnectionMode[];
+  lost?: { id: string; seconds: number | null }[];
+  reviews: Review[];
+  ready: string[];
+  automatic?: string[];
+};
 export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,
@@ -54,20 +73,22 @@ export function localReviews(
 function parts(items: string[], kind: "meta" | "dt-sub" = "meta") {
   return `<div class="${kind} parts">${items.map((s, i) => (i === 0 && kind === "meta" ? `<code>${s}</code>` : `<span>${s}</span>`)).join("")}</div>`;
 }
-export function reviewCard(card: Card) {
-  return renderCard(
-    card,
-    engine,
-    new Map(),
-    {
-      cls: "read",
-      approveEnabled: false,
-      approveLabel: "Approve",
-      note: SCROLL_NOTE,
-    },
-    false,
-    parts,
-  );
+export function reviewCard(
+  card: Card,
+  row?: Pick<Review, "verdict" | "mode">,
+  protectedConnection: boolean | string = false,
+) {
+  const mode = row?.mode ?? "read";
+  const gate = row?.verdict
+    ? verdictGate({ class: row.verdict, blocked: false }, mode, !!protectedConnection)
+    : cardGate(card.sql, engine, mode, !!protectedConnection);
+  if (!gate.approveEnabled && typeof protectedConnection === "string")
+    gate.note = protectedConnection;
+  if (gate.approveEnabled) {
+    gate.approveEnabled = false;
+    gate.note = SCROLL_NOTE;
+  }
+  return renderCard(card, engine, new Map(), gate, false, parts);
 }
 export function nextWaiting(rows: Review[], current: Review, selected: string) {
   const i = rows.findIndex((r) => r.reference === current.reference);
@@ -80,6 +101,18 @@ export function afterDecision(rows: Review[], current: Review | undefined, state
   if (!current || (state !== "approved" && state !== "rejected")) return;
   const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
   return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
+}
+// Auto-advance can put another Approve under the pointer after a first click.
+export function holdApproval(row: Review, advanced: string, resume: () => void) {
+  if (row.id !== advanced || row.verdict === "read") return;
+  let timer: ReturnType<typeof setTimeout>;
+  const frame = requestAnimationFrame(() => {
+    timer = setTimeout(resume, 800);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
 }
 function proposal(row: Review): Card {
   const { startedAt, stop } = row;
@@ -123,13 +156,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
+    advanced = "",
     shown = "",
     previous = "";
   let rows: Review[] = [],
     history: HistItem[] = [];
   let release: (() => void) | undefined;
   const trail = historyList(audit, profile, () => selected);
+  const exportButton = find<HTMLButtonElement>("[data-export-open]");
+  exportButton.onclick = () => openExport(exportButton, profile);
   let generation = 0;
+  let protection: string | false = false;
   let failed: string | undefined;
   let live = true;
   const invoke = (action: string, args: object) =>
@@ -146,17 +183,70 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     pane.scrollTop = 0;
   }
+  let prompt: HTMLElement | undefined;
+  let resize: ResizeObserver | undefined;
+  let visible: IntersectionObserver | undefined;
+  function dismiss() {
+    visible?.disconnect();
+    resize?.disconnect();
+    prompt?.remove();
+    prompt = undefined;
+    empty.classList.remove("with-prompt");
+    list.classList.remove("with-prompt");
+  }
+  function place() {
+    if (!prompt) return;
+    const narrow = !pane.offsetWidth;
+    const parent = narrow ? list : empty;
+    if (prompt.parentElement !== parent) parent.append(prompt);
+    list.classList.toggle("with-prompt", narrow);
+    empty.classList.toggle("with-prompt", !narrow);
+  }
   function exit() {
     const id = selected;
+    const entry = trail.find(id);
     selected = "";
     paint();
     (
       (audit.hidden ? list : audit).querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`) ??
       find('.pane-tab[aria-selected="true"]')
     ).focus();
+    if (
+      audit.hidden &&
+      !rows.length &&
+      entry?.state === "approved" &&
+      entry.approval?.source === "human"
+    ) {
+      const closed = generation;
+      void invoke("offerUsage", {})
+        .then((offer) => {
+          if (
+            !offer ||
+            !live ||
+            generation !== closed ||
+            rows.length ||
+            selected ||
+            !audit.hidden ||
+            !panel.isConnected
+          )
+            return;
+          prompt = invitation(dismiss);
+          resize = new ResizeObserver(place);
+          resize.observe(frame);
+          place();
+          visible = new IntersectionObserver((entries, observer) => {
+            if (!entries.some((entry) => entry.target === prompt && entry.isIntersecting)) return;
+            observer.disconnect();
+            void invoke("usageShown", {}).catch(() => {});
+          });
+          visible.observe(prompt);
+        })
+        .catch(() => {});
+    }
   }
   back.onclick = close.onclick = exit;
   function tab(history: boolean) {
+    dismiss();
     audit.hidden = !history;
     list.hidden = history;
     for (const [button, active] of [
@@ -180,6 +270,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
   };
   function paint() {
+    exportButton.hidden = audit.hidden || trail.empty() || trail.unavailable();
+    if (prompt && (rows.length || selected || !audit.hidden)) dismiss();
     const pending = rows.filter((r) => !r.startedAt).length;
     find("#queueCount").textContent = pending ? String(pending) : "";
     const badge = find("[data-results-queue]");
@@ -200,7 +292,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const focus = list.contains(document.activeElement)
         ? (document.activeElement as HTMLElement)?.dataset.row
         : null;
-      const open = rows.map((r) => queueRowHtml(proposal(r), "read", selected === r.id)).join("");
+      const open = rows
+        .map((r) => queueRowHtml(proposal(r), r.verdict ?? "read", selected === r.id))
+        .join("");
       const recent = history.map((item) => recentRowHtml(item, selected === item.id)).join("");
       list.innerHTML =
         open || recent
@@ -221,10 +315,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
-    const item = entry && auditItem(entry, profile.name);
+    // The current database name may be wrong for a decision from before an edit.
+    const item = entry && auditItem(entry, entry.previousDestination ? null : profile);
     const next = row
       ? JSON.stringify([
           row.reference,
+          protection,
           row.startedAt,
           row.stop,
           row.facts !== undefined,
@@ -238,12 +334,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     empty.hidden = !!next;
     const noDecisions = !audit.hidden && trail.empty();
     find(".inbox-panes").classList.toggle("no-decisions", noDecisions);
-    if (!next) {
+    if (!next && !prompt) {
       const agents = panel.querySelectorAll(".agent-chip").length;
       const waiting =
         !audit.hidden || pending
           ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
-              connection: profile.name,
+              connection: profile,
               agents,
               active: false,
               auditEmpty: noDecisions,
@@ -258,6 +354,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         audit.hidden && !!rows.length && rows.every((r) => r.waiting),
       );
     }
+    if (prompt) place();
     const draft =
       row &&
       !row.startedAt &&
@@ -282,15 +379,21 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         pane.scrollTop = top;
       }
     }
+    const now = Date.now();
     for (const r of rows) {
-      const left = r.expiresAt - Date.now();
+      const left = r.expiresAt - now;
       const timer = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"] .ix-side`);
-      const value = clock(r.startedAt ? Date.now() - r.startedAt : left);
+      const duration = r.startedAt ? now - r.startedAt : left;
+      const value = clock(duration);
       if (timer) timer.textContent = value;
       if (row === r) {
         const time = queue.querySelector<HTMLElement>(".lease,.run-clock");
         if (time) time.textContent = value;
-        if (left <= 0) queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
+        if (r.startedAt) time?.closest(".card")?.classList.toggle("long", duration >= LONG_RUN_MS);
+        if (left <= 0) {
+          queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
+          document.querySelector<HTMLDialogElement>("dialog[open]:has(.run-sql)")?.close();
+        }
       }
     }
   }
@@ -314,6 +417,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       focus === document.body ||
       pane.contains(focus) ||
       (focus as HTMLElement | null)?.dataset.row === selected;
+    advanced = next.id;
     selected = next.id;
     paint();
     if (follow && !document.querySelector("dialog[open]")) {
@@ -328,11 +432,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
     Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
-    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card)}`;
+    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card, row, protection)}`;
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
     const columns =
-      !row.startedAt && !row.permissions?.unresolved ? row.permissions?.columns : undefined;
+      row.verdict === "read" && !row.startedAt && !row.permissions?.unresolved
+        ? row.permissions?.columns
+        : undefined;
     if (legend.childElementCount || columns?.length)
       legend.insertAdjacentHTML("afterbegin", columnSource);
     const personal = legend.querySelector(".lg.pii .sw");
@@ -348,6 +454,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");
+    const reference = row.reference;
+    const unread = row.verdict === "unknown";
+    let confirmation: HTMLDialogElement | undefined;
+    if (approve)
+      approve.dataset.gesture = JSON.stringify({
+        action: "review",
+        decision: unread ? "confirm" : "approve",
+        reference,
+      });
     let busy = false;
     async function decide(decision: string, reason?: string) {
       if (
@@ -360,7 +475,11 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         frame.inert
       )
         return;
-      if (decision === "approve" && (!card.endSeen || Date.now() >= row.expiresAt)) return;
+      if (
+        decision === "approve" &&
+        (approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
+      )
+        return;
       busy = true;
       const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
       for (const b of controls) b.disabled = true;
@@ -372,7 +491,35 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
                 heavy: card.loadResult?.heavy === true,
               }
             : undefined;
-        await invoke("review", { decision, reference: row.reference, reason, flags });
+        let token: unknown;
+        if (decision === "approve" && unread) {
+          token = await invoke("review", { decision: "confirm", reference });
+          if (typeof token !== "string" || !live || opening !== generation || !queue.isConnected)
+            return;
+          const modal = confirmRun(profile, row.mode ?? "read", row.sql, {
+            action: "review",
+            decision: "run",
+            reference,
+            token,
+          });
+          confirmation = modal.dialog;
+          if (
+            !(await modal.answer) ||
+            !live ||
+            opening !== generation ||
+            !queue.isConnected ||
+            Date.now() >= row.expiresAt
+          ) {
+            await invoke("review", { decision: "dismiss", reference, token }).catch(() => {});
+            if (live && opening === generation) {
+              shown = "";
+              paint();
+            }
+            return;
+          }
+          decision = "run";
+        }
+        await invoke("review", { decision, reference, token, reason, flags });
         if (!live || !queue.isConnected || decision === "stop") return;
         advance(nextWaiting(rows, row, selected));
       } catch {
@@ -388,22 +535,35 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (stop) stop.onclick = () => void decide("stop");
     if (!approve) return;
     approve.disabled = true;
+    const updateApproval = () => {
+      approve.disabled = !!hold || !card.endSeen || busy || Date.now() >= card.expiresAt;
+    };
+    let hold = holdApproval(row, advanced, () => {
+      hold = undefined;
+      advanced = "";
+      updateApproval();
+    });
     const bar = find(".dbar");
     const cue = bar.querySelector<HTMLElement>(".nb-msg");
-    const releaseCue = overflowCue(
-      find(".sql-frame"),
-      find(".card .sql"),
-      () => {
-        card.endSeen = true;
-        approve.disabled = busy || Date.now() >= card.expiresAt;
-        approve.removeAttribute("aria-describedby");
-        if (cue) cue.style.visibility = "hidden";
-      },
-      { pane, bar, note: cue, request: card },
-    );
+    const indicator = queue.querySelector<HTMLElement>(".sql-frame");
+    const releaseCue =
+      indicator &&
+      overflowCue(
+        indicator,
+        find(".card .sql"),
+        () => {
+          card.endSeen = true;
+          updateApproval();
+          approve.removeAttribute("aria-describedby");
+          if (cue) cue.style.visibility = "hidden";
+        },
+        { pane, bar, note: cue, request: card },
+      );
     release = () => {
+      hold?.();
       correcting?.release();
-      releaseCue();
+      confirmation?.close();
+      releaseCue?.();
     };
     approve.onclick = (e) => {
       if (e.detail <= 1) void decide("approve");
@@ -447,17 +607,37 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
             () => null,
           )) as Result | null)
         : null;
+    // Keep Tabulator out of the initial window until there are rows to display.
+    const grid = data?.rows.length
+      ? await import("./results").catch((error) => {
+          console.error("Could not load the result grid", error);
+          return null;
+        })
+      : null;
     if (!live || opening !== generation || !detail.isConnected) return;
     const table = data && positional(data);
-    if (table) item.result = table;
+    if (table) item.result = { ...item.result, ...table, rows: grid ? table.rows : [] };
     else if (entry.truncated && entry.sentCount !== null)
-      item.result = { fields: [], rows: [], rowCount: entry.rowCount ?? null, truncated: true };
-    detail.innerHTML = detailHtml(item, audit.hidden ? "hist" : "audit", engine, false, false, {
-      unknown: "Check the database before trying again.",
-      missing: "These rows are not available.",
-      sentCount: entry.sentCount,
-      parts,
-    });
+      item.result = {
+        ...item.result,
+        fields: [],
+        rows: [],
+        rowCount: entry.rowCount ?? null,
+        truncated: true,
+      };
+    detail.innerHTML = detailHtml(
+      item,
+      audit.hidden ? "hist" : "audit",
+      engine,
+      !grid || !table?.rows.length,
+      false,
+      {
+        unknown: "Check the database before trying again.",
+        missing: "These rows are not available.",
+        sentCount: entry.sentCount,
+        parts,
+      },
+    );
     const title = document.createElement("h2");
     title.className = "request-title";
     const intent = find(".rq-intent");
@@ -472,8 +652,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       toggle.setAttribute("aria-expanded", String(!block.hidden));
       find(".rq-label").textContent = block.hidden ? "Show request" : "Hide request";
     };
-    if (!data || !table?.rows.length) return;
-    release = showGrid(pane, item, data, table, () => tab(false));
+    if (!grid || !data || !table?.rows.length) return;
+    release = grid.showGrid(pane, item, data, table, () => tab(false));
   }
   pane.onclick = async (event) => {
     if (!(event.target instanceof Element)) return;
@@ -496,20 +676,30 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
       forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
+      protection =
+        connectionProtection(
+          profile,
+          snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
+        )?.text ?? false;
       rows = localReviews(snapshot.reviews, profile);
       history = recent.map((entry) => ({
-        ...auditItem(entry, profile.name),
+        ...auditItem(entry, profile),
         sensitivity: entry.sensitivity,
       }));
       if (advance(afterDecision(rows, current, trail.find(selected)?.state))) return;
       paint();
     },
     escape() {
+      if (prompt) {
+        dismiss();
+        return true;
+      }
       if (!selected) return false;
       exit();
       return true;
     },
     destroy() {
+      dismiss();
       live = false;
       clear();
     },

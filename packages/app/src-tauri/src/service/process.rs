@@ -5,12 +5,14 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 23] = [
+const OPERATIONS: [&str; 28] = [
     "attach",
     "heartbeat",
+    "usage",
     "model",
     "permissions",
     "autoMode",
+    "mode",
     "attention",
     "drain",
     "setProfiles",
@@ -22,11 +24,14 @@ const OPERATIONS: [&str; 23] = [
     "collected",
     "maintain",
     "review",
+    "audit",
     "archive",
     "history",
     "register",
     "list",
     "roster",
+    "dismissSchema",
+    "feedback",
     "renew",
     "revoke",
 ];
@@ -207,7 +212,13 @@ impl Process {
             .exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
             "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))
         else {
-            *busy = service.stop() == Some(75);
+            let status = service.stop();
+            *busy = status == Some(75);
+            // Every launch fails the same way until someone moves the file, and the child's
+            // stderr is discarded.
+            if status == Some(65) {
+                eprintln!("service start failed: app.sqlite comes from another app version");
+            }
             #[cfg(test)]
             if let Some(status) = service.child.status {
                 eprintln!(
@@ -230,6 +241,9 @@ impl Process {
             .is_some_and(|key| key != service.key)
         {
             return Err(());
+        }
+        if ready["parser"] == false {
+            eprintln!("SQL grammar unavailable. Every statement needs manual confirmation.");
         }
         service.attach(profiles)?;
         #[cfg(feature = "proof")]

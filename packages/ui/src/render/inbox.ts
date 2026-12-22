@@ -4,6 +4,7 @@ import { countsRows } from "../../../sql/src/inspect";
 import {
   capitalize,
   clock,
+  EXECUTION_UNKNOWN,
   escapeHtml,
   formatCount,
   relAge,
@@ -15,7 +16,6 @@ import {
   botIcon,
   checkIcon,
   clockIcon,
-  dbCylinderIcon,
   gaugeIcon,
   harnessIcon,
   helpCircleIcon,
@@ -27,9 +27,17 @@ import {
   trashIcon,
   xCircleIcon,
 } from "../icons";
-import type { ActivityEntry, Card, HistItem, Presence, SessionRoster } from "../types";
+import type {
+  ActivityEntry,
+  Card,
+  ConnectionName,
+  HistItem,
+  Presence,
+  SessionRoster,
+} from "../types";
 import { autoIcon } from "./auto";
-import { CANCELLED_NOTE, EXECUTION_UNKNOWN, NOT_DELIVERED_NOTE } from "./detail";
+import { mention } from "./connection";
+import { CANCELLED_NOTE, NOT_DELIVERED_NOTE } from "./detail";
 import { AUTO_EVALUATING, busyLabel, evalNote, requestTitle, UNKNOWN_WORD } from "./queue";
 import { rosterRow } from "./roster";
 import { statusIcon } from "./status";
@@ -103,21 +111,25 @@ function unconfirmed(item: HistItem): boolean {
   return item.note === EXECUTION_UNKNOWN || item.outcome === NOT_DELIVERED_NOTE;
 }
 
-// The one fact a decided row states, from a closed vocabulary: the outcome before any count,
-// the affected count before the returned one. The note stays whole for the detail.
+export function recordedClass(item: HistItem, databaseType: string): RiskClass {
+  if (item.verdict === undefined) return classifyQuery(item.sql, databaseType).class;
+  return !item.verdict || item.verdict === "blocked" ? "unknown" : item.verdict;
+}
+
+// A change reports the affected count first. The detail keeps the full receipt.
 export function rowFact(item: HistItem, databaseType: string): string {
   if (item.status === "rejected") return item.declinedBy === "gate" ? "Not run" : "Declined";
   if (item.status === "failed") return unconfirmed(item) ? "Unconfirmed" : "Failed";
   if (item.status === "expired") return item.note === CANCELLED_NOTE ? "Cancelled" : "Expired";
   const r = item.result;
-  if (r?.affectedRows != null && countsRows(item.sql, databaseType)) {
+  if (
+    r?.affectedRows != null &&
+    (item.verdict !== undefined || countsRows(item.sql, databaseType))
+  ) {
     return `${formatCount(r.affectedRows)} affected`;
   }
   // A write's empty result set says nothing about what it did.
-  if (
-    r?.rowCount != null &&
-    (classifyQuery(item.sql, databaseType).class === "read" || r.rowCount > 0)
-  ) {
+  if (r?.rowCount != null && (recordedClass(item, databaseType) === "read" || r.rowCount > 0)) {
     return `${formatCount(r.rowCount)} ${r.rowCount === 1 ? "row" : "rows"}`;
   }
   return "Completed";
@@ -196,7 +208,7 @@ export function doneRowHtml(
   grouped = false,
 ): string {
   const title = requestTitle(item, databaseType);
-  const cls = classifyQuery(item.sql, databaseType).class;
+  const cls = recordedClass(item, databaseType);
   // The class, load and sensitivity marks only where the query ran (or may have): a declined,
   // expired, cancelled, blocked or failed one touched nothing worth marking. The detail keeps all.
   const ran = item.status === "approved" || unconfirmed(item);
@@ -235,7 +247,7 @@ export function groupHeadHtml(label: string, count: number, hot = false): string
 
 // The server's record of a decision, shaped for Recently resolved, the Audit Trail and the shared
 // detail. No rows: /activity serves only the counts and whether the sealed rows were kept.
-export function auditItem(e: ActivityEntry, connection: string | null): HistItem {
+export function auditItem(e: ActivityEntry, connection: HistItem["connection"]): HistItem {
   const status =
     e.state === "approved" || e.state === "rejected" || e.state === "failed" ? e.state : "expired";
   // The row's one fact: what an approved write changed, else what the query returned, never a
@@ -257,6 +269,7 @@ export function auditItem(e: ActivityEntry, connection: string | null): HistItem
   const counted = e.state === "approved" && (e.rowCount != null || e.affectedRows != null);
   return {
     id: e.id,
+    verdict: e.verdict,
     status,
     note,
     sql: e.sql,
@@ -326,18 +339,20 @@ export function agentsStripHtml(rows: { s: SessionRoster; p: Presence }[], live:
     </span>`;
 }
 
-// The connection as the header names it: its cylinder and its name, set apart in a sentence.
-export function connTag(name: string): string {
-  return name
-    ? `<span class="em-conn">${dbCylinderIcon}${escapeHtml(name)}</span>`
-    : "this connection";
+function connTag(connection: string | ConnectionName, trailing = false): string {
+  return connection
+    ? mention(
+        typeof connection === "string" ? { name: connection } : connection,
+        trailing ? " " : "",
+      )
+    : ` this connection${trailing ? " " : ""}`;
 }
 
 // An empty list is one composition on the header's honeycomb; its group heads arrive with the
 // first row. With decisions below it, an empty Pending approval keeps its head over a smaller one.
 export function emptyListHtml(
   list: "queue" | "pending" | "audit",
-  connection: string,
+  connection: ConnectionName | string,
   illustration?: (icon: string) => string,
 ): string {
   const [icon, title, sub] =
@@ -345,7 +360,7 @@ export function emptyListHtml(
       ? [
           historyIcon,
           "Audit Trail is empty",
-          `Every decision on ${connTag(connection)} is kept here.`,
+          `Every decision on${connTag(connection, true)}is kept here.`,
         ]
       : [clockIcon, "Queue is empty", "Proposals waiting for your review<br>show up here."];
   return `<div class="em-hive-wrap${list === "pending" ? " compact" : ""}">
@@ -377,7 +392,7 @@ export interface PaneEmptyContext {
   active: boolean;
   // The Audit Trail loaded and holds no decision for this connection.
   auditEmpty: boolean;
-  connection: string;
+  connection: ConnectionName | string;
   illustration?: string;
 }
 
@@ -388,10 +403,9 @@ export function paneEmptyHtml(
   tab: "queue" | "audit",
   ctx: PaneEmptyContext,
 ): string {
-  const conn = connTag(ctx.connection);
   if (tab === "audit") {
     return ctx.auditEmpty
-      ? stepsHtml(`What the Audit Trail keeps for ${conn}`, [
+      ? stepsHtml(`What the Audit Trail keeps for${connTag(ctx.connection)}`, [
           [messageIcon, "What was asked", "the SQL, the agent's intent and its session."],
           [checkIcon, "Who decided", "you or Auto mode, and when."],
           [
@@ -416,7 +430,11 @@ export function paneEmptyHtml(
           "through the Gatekeeper MCP server it is configured with.",
         ],
         [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
-        [terminalIcon, "Beekeeper runs it", `on ${conn} and the result goes back to the agent.`],
+        [
+          terminalIcon,
+          "Beekeeper runs it",
+          `on${connTag(ctx.connection, true)}and the result goes back to the agent.`,
+        ],
       ],
       agentsLine(0, false),
     );

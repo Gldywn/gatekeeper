@@ -1,12 +1,38 @@
 # Gatekeeper design system
 
 The rules the panel UI keeps, for anyone about to change it: the queue, detail, history and
-result treatments of `packages/ui`, which the Mac app window renders. They were drawn for the
+result treatments of `packages/ui`, which the app window renders. They were drawn for the
 Beekeeper Studio plugin, whose own surfaces (its Settings, the database notice, the Mac
 invitation, the access menu) still appear below as the frozen plugin shows them. Amber on dark,
 terse, every element there for a reason. Values live in `packages/shared/tokens.css` and
 `packages/ui/src/style.css`; reuse them and the existing treatments before adding one. How to
 render and check a change is in `AGENTS.md`.
+
+## App execution controls
+
+The app uses the following controls in place of the plugin's access menu
+and feature hints below.
+
+- Put the connection check on the hexagon. The name opens the result, its
+  age, the next check and the connection action. Keep the check visible
+  during periodic checks. Use amber for one or two failures, red for three.
+  Count down retries on the badge. Show dots while connecting and an
+  unplugged plug after Disconnect. Recovery goes straight to Connected.
+- Start new connections with Read-only connection off. Keep older profiles
+  protected when the setting is missing.
+- Show the current execution mode in a menu beside the connection and all
+  three options in Settings. A locked Read opens the reason. Confirm raises
+  and require the database name for Destructive. Lower immediately.
+- Put the Auto mode switch to the right, with its bolt and help button.
+  At 440 px put the label above the switch. Toggle in one click in both
+  places. Show the dismissible Schema access suggestion under Agents.
+- Keep the scroll check for every approval. Label changes Approve write or
+  Approve destructive. Use the red alert for unreadable SQL and repeat the
+  SQL, destination and armed mode in its confirmation. Keep account details
+  off the card. Disable Stop while saving.
+- Use the same receipt in Recently resolved and Audit Trail. Distinguish
+  affected and returned rows, zero and absent counts, and a cut result.
+  An unknown outcome asks the person to check the database without a retry.
 
 ## Core rules
 
@@ -84,8 +110,13 @@ Inside prose, things are named in their own style:
 - **Names** (`code.name`): table and column names in plain mono.
 - **Agent tools and skills** (`code.tool`): a neutral mono chip, never amber, so
   a tool name never reads as SQL.
-- **The connection** (`.em-conn`, from `connTag`): the database glyph and the connection name,
-  wherever a sentence names the connection.
+- **The connection** (`connectionName` and `mention`): keep its outlined hexagon, letter and
+  name together in the saved colour. Leave 3px between the mark and name and 6px to adjacent
+  words. Before a question mark leave 3px, before other punctuation none. Quotes enclose the
+  whole token. Punctuation keeps the sentence colour. The mark is decorative and never copied.
+  Keep the database separate in mono, with the cylinder in full identities. Queue shows the
+  database below the name and Settings beside it. In the native access alert the question starts
+  in the title and ends in the accessory, with one accessible question.
 
 ## Words
 
@@ -197,7 +228,7 @@ agents strip, the Inbox and the status line. Only the Inbox panes scroll.
 - **Status line**: the version on the left, star and feedback on the right. Keep the
   version borderless. A green check marks the installed version and a green up arrow
   marks an available update. Both numbers use `--muted`. In Beekeeper
-  the 28px Gatekeeper for Mac button comes before the star. The `gk-status` container drops
+  the 28px app invitation button comes before the star. The `gk-status` container drops
   “Coming soon” and then the name as space runs out. On a narrow tab, expanding either
   neighbouring button leaves only the app icon. Keep the accessible name in every state.
   Hide the button while Settings is open.
@@ -314,8 +345,8 @@ operations use red. Keep the decision bar aligned with the SQL when it sticks to
   except when the load check is who declined it, and its request line carries the card's Heavy
   query badge. No reason or estimate: they never leave the plugin.
 - An Auto mode hold says where it happened and why, in its sentence, then "Waiting for your
-  review." (operator's direction B, 2026-11-13). The same sentence on the card, in the history
-  and in the Markdown export (`autoOutcome` in `render/auto.ts`). No reason chips.
+  review." (operator's direction B, 2026-11-13). The same sentence on the card and in the
+  history (`autoOutcome` in `render/auto.ts`). No reason chips.
   - Refused by its cutoffs: "jev-1.13.0 did not clear this read: it may reveal personal
     data." One fixed phrase per question went over, never a number on the card: "it may
     reveal personal data", "it may reveal a client company", "it may reveal access secrets",
@@ -365,6 +396,9 @@ The outcome comes first, then what was asked.
   rows."). A DDL's conventional zero and a write's empty result are left out. This is the one
   place for the outcome's count; counts that were not recorded add no sentence of their own.
 - Set field names in uppercase Geist Mono and reserve space alongside for the sort arrow.
+  In the app, use muted italic “Column N” for a confirmed unnamed expression.
+  Keep its original position in the grid and row reader. Preserve aliases and uncertain
+  names, and always use the original fields for copy and export.
 - **Rows**: only a real table of rows gets a framed surface. Its top bar holds Copy and Export
   on the left, on the data they act on (the rows kept for this request, exactly what the agent
   was sent), then Enlarge, the position in those rows ("1–50 of 2,000", "11 of 11") and the pages
@@ -394,6 +428,16 @@ The outcome comes first, then what was asked.
 
 ## Overlays
 
+The app keeps feedback in the status line. With no agent drafts,
+hover or focus reveals Give feedback. A count keeps the bubble expanded.
+One draft still opens the list so the person can start a separate one.
+Show the title, kind and agent on each row. Keep feedback out of Settings
+and the SQL counts. Close and Escape keep edits. Discard removes the draft.
+Only Bug report offers Include versions, on by default. Keep Continue to
+GitHub as the primary action even when the link is too long or opening
+failed. Show the warning or error above the buttons. Copy text never opens
+the browser.
+
 Every overlay window (Settings, the export, the confirms, the database notice, the enlarged
 rows) is a modal dialog: `role="dialog"`, `aria-modal`, the visible elements beside it inert
 while open, the focus inside, then back on the control that opened
@@ -407,10 +451,11 @@ Escape removes one layer per press: an open confirm first, then the export, then
 popover, then the enlarged rows, then Settings' evaluator page (back to Settings), then
 Settings, then the Queue's open item.
 
-**Gatekeeper for Mac** (operator decision, 2026-12-16). In Beekeeper, place the card after
-Version and before Danger zone on the main Settings page only. Both the card and the status
-line button use the local app icon and the landing page's “Gatekeeper for Mac” and “Coming
-soon”. Only a person's click or keyboard activation opens the site in their browser.
+**App invitation in the frozen plugin** (operator decision, 2026-12-16). In Beekeeper,
+place the card after Version and before Danger zone on the main Settings page only.
+The card and the status line button keep the local app icon and the frozen build’s
+original announcement. Only a person's click or keyboard activation opens the site in
+their browser.
 
 **The evaluator page** (operator's direction C, 2026-11-12). Settings' Auto mode box keeps its
 switch and one evaluator line instead of a key field: a sunken well, the whole of it a button,
@@ -474,12 +519,13 @@ marks the end on a card. In the capped run confirm both corners stay on the fram
 
 **Export.** The Audit Trail export picks a period first, each with its dates (Today, Last 7
 days by default, This month, Everything, Choose days), then a format, then names what it saves
-("Export 31 queries"). It reads the trail only as far as the period needs, and states the scope
-as facts only once every day in it has been read; until then the line above the action says
-how far reading got. Choose days lists whole days in the trail's anatomy, month by month; a
-ticked month means the calendar month, days not read yet included. Its radios and checkboxes
-are neutral (a muted fill): picking is not a decision, so no colour stands for it. One sentence
-says what the file holds and that result rows never are.
+("Export 31 queries"). The service counts queries and distinct sessions for the period
+independently of the days loaded in the list. Choose days lists whole days in the trail's
+anatomy, month by month. A tick selects the whole month. A dash means some of its days
+are selected. Period radios and day checkboxes use a muted fill. The format uses the
+app's segmented control. The scope stays beside the actions, or above them at narrow
+widths. The note says what the file holds and excludes result rows.
+Cancel, Close and Escape stop a write and leave the destination untouched.
 
 **SQL formatting** is for display only: SET, RETURNING and each top-level AND or OR of a
 condition start a line; subqueries and parenthesised groups stay on one. It moves only the
@@ -518,9 +564,17 @@ of several right-to-left words then reads word by word.
 
 ## Empty states
 
-The Beekeeper installation that was already paired can show one Gatekeeper for Mac
-invitation after the update. Wait for the active host to recover its leases and find an
-empty Queue. Use the empty right pane, or the list on a narrow panel. Keep resolved rows
+The app asks about usage statistics once, after the person closes a successful read
+they approved in Queue. Keep Recently resolved visible. Use the empty right pane, or the
+space below the recent rows on a narrow window. Never focus either choice. A new request
+dismisses the question. Use equal buttons, grey Turn off and gold Turn on.
+Keep the switch off until the person opts in. In Settings, place the card below Version
+in Service, even while stopped. Both places open What we send. Explain the daily ping
+and link to its command there alone. Give each optional event one help button.
+
+A Beekeeper installation that was already paired can show one app invitation
+after the update. Wait for the active host to recover its leases and find an empty
+Queue. Use the empty right pane, or the list on a narrow panel. Keep resolved rows
 available. Hide the status line shortcut while the invitation is visible. A new request,
 review or Audit Trail takes priority immediately. Never use a notification or take focus.
 Close dismisses it for good. Only a person's activation opens the questions in the browser.
@@ -569,9 +623,8 @@ and never waits on an animation.
 - Infinite loops are for liveness and waiting: an active agent, a connecting or failing status,
   an evaluation, the waiting mark. Keep the release arrow and star still.
   A green dot holds still. Data never pulses.
-  An exception for the Gatekeeper for Mac
-  status line button (operator decision, 2026-12-16) allows one soft gold reflection over
-  3.2 seconds every 10 seconds, only under `prefers-reduced-motion: no-preference`.
+  An exception for the plugin’s app invitation button (operator decision, 2026-12-16)
+  allows one soft gold reflection over 3.2 seconds every 10 seconds, only under `prefers-reduced-motion: no-preference`.
 - The access cue does not loop: its badge pops in and pings twice, then holds still. It plays
   again only for news (a new level, one more request waiting), never for a rebuild or a request
   leaving. Under reduced motion it is a still badge from the start.

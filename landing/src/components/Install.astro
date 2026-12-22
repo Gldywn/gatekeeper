@@ -1,121 +1,189 @@
 ---
-import { beekeeperMark } from "./agents";
+import { agents } from "./agents";
 import Filaments from "./Filaments.astro";
+import WindowsWaitlist from "./WindowsWaitlist.astro";
 
+const macReleased = false;
+const traces = [
+  "M56 20H102Q115 20 128 33L150 55Q163 68 180 68H207",
+  "M20 68H207",
+  "M56 116H102Q115 116 128 103L150 81Q163 68 180 68H207",
+];
 const repo = "https://github.com/Gldywn/gatekeeper";
-const cmd = "npx skills add Gldywn/gatekeeper";
+const Download = macReleased ? "a" : "button";
+const downloadProps = macReleased
+  ? { href: `${repo}/releases/latest`, target: "_blank", rel: "noopener" }
+  : { type: "button", "aria-disabled": "true", "aria-describedby": "mac-soon" };
 ---
-<section class="w section" id="install">
-  <div class="panel">
-    <Filaments id="install-gold" />
+<section class="w section" id="install" aria-labelledby="install-title">
+  <div class="panel" id="mac">
+    <span id="survey" aria-hidden="true"></span>
     <div class="pitch">
-      <img src="/gatekeeper-icon.svg" alt="" width="56" height="56" />
-      <h2 class="headline">Install Gatekeeper <em>in a minute.</em></h2>
-      <p class="lede">Free and open source under the <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener">MIT license</a>.<br />Issues and pull requests are welcome.</p>
-      <div class="links">
-        <a class="btn amber" href={repo} target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.95 5.98 6.6.96-4.77 4.65 1.12 6.57L12 17.4l-5.9 3.16 1.12-6.57L2.45 9.34l6.6-.96z"/></svg>Star on GitHub</a>
-        <a class="btn ghost" href={`${repo}#getting-started`} target="_blank" rel="noopener">See the prerequisites</a>
+      <Filaments id="install-gold" />
+      <h2 class="headline" id="install-title">Install Gatekeeper <em>in a minute.</em></h2>
+      <p class="lede">Manage connections, agents, and approvals in one native app.</p>
+      <div class="circuit" aria-hidden="true" data-loop>
+        <svg viewBox="0 0 480 136" fill="none" stroke="currentColor">
+          <g id="traces">
+            {traces.map((d) => <path d={d} />)}
+            <g fill="currentColor"><circle cx="128" cy="33" r="2"/><circle cx="114" cy="68" r="2"/><circle cx="150" cy="81" r="2"/></g>
+          </g>
+          <use href="#traces" transform="translate(480 0) scale(-1 1)"/>
+          {traces.map((d, i) => (
+            <g class="trip" style={`--start:${i * 3}s`}>
+              <path class="request" d={d} pathLength="100" />
+              <path class="approved" d={d} pathLength="100" transform="translate(480 0) scale(-1 1)" />
+            </g>
+          ))}
+        </svg>
+        {agents.slice(0, 3).map(([,svg]) => <span class="agent" set:html={svg} />)}
+        {["B","A","S"].map((letter) => <span class="db">{letter}
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+            <ellipse cx="10" cy="5" rx="6.5" ry="2.7"/>
+            <path d="M3.5 5v10a6.5 2.7 0 0 0 13 0V5M3.5 10a6.5 2.7 0 0 0 13 0"/>
+          </svg>
+        </span>)}
+        <img src="/gatekeeper-icon.svg" alt="" width="80" height="80" />
       </div>
+      <div class="download">
+        <Download class="btn amber" {...downloadProps}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download for Mac</Download>
+        {!macReleased && <span id="mac-soon" role="tooltip">Coming soon</span>}
+      </div>
+      <p class="req"><span>Apple Silicon</span> <span>macOS 13.5 or later</span></p>
     </div>
-    <ol class="steps">
-      <li>
-        <span class="n" aria-hidden="true">1</span>
-        <div class="b">
-          <h3>Add the plugin <span class="where">in <a class="bks" href="https://www.beekeeperstudio.io/" target="_blank" rel="noopener">Beekeeper Studio<span class="bks-mark" set:html={beekeeperMark} /></a></span></h3>
-          <ul class="menu-path"><li>Tools</li><li>Manage Plugins</li><li>Browse</li><li>Gatekeeper</li><li>Install</li></ul>
-          <div class="first" role="note">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-            <div>
-              <p>Don't forget to turn on Community&nbsp;Plugins</p>
-              <ul class="menu-path"><li>Manage Plugins</li><li>Configure</li><li>Community Plugins</li></ul>
-            </div>
-          </div>
-        </div>
-      </li>
-      <li>
-        <span class="n" aria-hidden="true">2</span>
-        <div class="b">
-          <h3>Set up your agent <span>in a terminal</span></h3>
-          <pre class="cmd"><button class="cmd-copy" type="button" data-copy={cmd} aria-label="Copy the command"><svg class="cp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button><span class="p">$ </span>{cmd}
-<span class="p">&gt; </span>/install-gatekeeper  <span class="c"># in your agent</span></pre>
-          <p>The skill registers the MCP server and walks you through pairing.</p>
-        </div>
-      </li>
-    </ol>
-    <p class="req">Requires Beekeeper Studio 5.4 or later.</p>
   </div>
+  <section id="windows" aria-labelledby="windows-title">
+    <div class="panes" aria-hidden="true">{[0, 1, 2, 3].map((i) => <i style={`--order:${i}`}></i>)}</div>
+    <div class="windows-copy">
+      <span class="soon">Coming soon</span>
+      <h3 id="windows-title">Gatekeeper for Windows</h3>
+    </div>
+    <WindowsWaitlist />
+  </section>
+  <p class="community">Free and open source under the <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener">MIT license</a>.<br />Issues and pull requests are welcome.</p>
 </section>
 
 <script>
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
-    b.addEventListener("click", () => {
-      navigator.clipboard
-        .writeText(b.dataset.copy ?? "")
-        .then(() => {
-          b.dataset.done = "";
-          setTimeout(() => delete b.dataset.done, 1600);
-          document.dispatchEvent(new Event("install-copied"));
-        })
-        .catch(() => {});
+  const mac = document.querySelector<HTMLButtonElement>("#mac button[aria-disabled]");
+  if (mac) {
+    const dismiss = () => { mac.dataset.hint = "off"; };
+    const reset = () => { delete mac.dataset.hint; };
+    mac.addEventListener("focus", reset);
+    mac.addEventListener("pointerenter", reset);
+    mac.addEventListener("pointerleave", (event) => {
+      if (event.pointerType !== "touch") dismiss();
+    });
+    mac.addEventListener("blur", dismiss);
+    mac.addEventListener("click", () => { mac.dataset.hint = "on"; });
+    document.addEventListener("pointerdown", (event) => {
+      if (!event.composedPath().includes(mac)) dismiss();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") dismiss();
     });
   }
 </script>
 
 <style>
-  #install { padding-top: clamp(32px, 5vw, 72px); scroll-margin-top: 80px; }
-  .panel {
-    position: relative; isolation: isolate; overflow: clip; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 9fr);
-    gap: 30px clamp(24px, 4vw, 52px); padding: clamp(24px, 4vw, 56px);
+  #install { padding-top: clamp(44px, 6vw, 80px); scroll-margin-top: 60px; }
+  #mac, #survey, #windows { scroll-margin-top: 96px; }
+  #survey { position: absolute; top: 0; }
+  .panel, #windows {
+    position: relative; isolation: isolate; overflow: clip;
     border: 1px solid transparent; border-radius: 24px;
-    background: radial-gradient(ellipse 75% 104% at 0% 0%, #ffb13a22, transparent 70%) padding-box, linear-gradient(var(--g-card), var(--g-card)) padding-box, var(--g-rim) border-box;
+    background: linear-gradient(var(--g-card), var(--g-card)) padding-box, var(--g-rim) border-box;
   }
-  .panel :global(.filaments) { z-index: -1; height: 52%; top: -12%; scale: 1 -1; mask-image: linear-gradient(90deg, black, transparent 46%); }
-  .pitch { display: grid; gap: 20px; align-content: center; justify-items: start; }
-  .pitch img { width: 60px; height: 60px; filter: drop-shadow(0 4px 20px #ffae3338); }
-  .pitch .headline { font-size: clamp(2rem, 3.6vw, 3rem); max-width: 16ch; }
-  .pitch .headline em { display: block; }
-  .pitch .lede { font-size: 16.5px; max-width: 36ch; }
-  .pitch .lede a { color: var(--text); text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 40%, transparent); text-underline-offset: 3px; }
-  .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
-  .links .btn { font-size: 14px; padding: 14px 16px; }
-  .steps { margin: 0; padding: 0; list-style: none; display: grid; align-content: center; }
-  .steps > li { display: grid; grid-template-columns: 44px minmax(0, 1fr); position: relative; }
-  .steps > li:first-child { padding-bottom: 32px; }
-  .steps > li:first-child::before { content: ""; position: absolute; top: 38px; left: 15px; bottom: 8px; width: 1px; background: #ffce7440; }
-  .n { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font: 550 14px / 1 var(--g-mono); color: var(--g-gold); border: 1px solid #ffce7440; background: #ffce7412; }
-  .b { display: grid; gap: 14px; min-width: 0; }
-  h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
-  h3 span { font-weight: 400; color: var(--faint); }
-  h3 .where { white-space: nowrap; }
-  /* Beekeeper Yellow, from Beekeeper Studio's press kit, for their name and mark. */
-  .bks { color: #fad83b; text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 4px; }
-  .bks:hover { text-decoration-color: currentColor; }
-  .bks-mark { display: inline-block; width: 1.05em; height: 1.05em; margin-left: 0.3em; vertical-align: -0.17em; }
-  .bks-mark :global(svg) { display: block; width: 100%; height: 100%; }
-  .b p { font-size: 14.5px; color: var(--muted); }
-  /* Secondary to the install path above it: a tinted box, smaller chips, no solid amber chip. */
-  .first { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; max-width: 100%; padding: 12px; border-radius: 10px; background: #ffce740a; box-shadow: inset 0 0 0 1px #ffce7426; }
-  .first > svg { width: 14px; height: 14px; margin-top: 2px; color: var(--amber); }
-  .first > div { display: grid; gap: 7px; min-width: 0; }
-  .first p { font-size: 13px; font-weight: 500; line-height: 1.4; color: var(--text); }
-  .first .menu-path { gap: 6px 16px; font-size: 12px; color: var(--muted); }
-  .first .menu-path li { padding: 2px 7px; border-radius: 5px; }
-  .first .menu-path li + li::before { left: -10px; }
-  .first .menu-path li:last-child { background: color-mix(in oklch, var(--amber) 14%, transparent); color: var(--amber); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--amber) 30%, transparent); }
-  .req { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--g-line); font-size: 13.5px; color: var(--muted); }
+  .pitch {
+    position: relative; isolation: isolate; overflow: hidden; display: grid; justify-items: center;
+    padding: 38px 20px; text-align: center;
+    background: radial-gradient(ellipse 52% 80% at 50% 4%, #ffb13b2b, transparent), var(--g-well);
+  }
+  .pitch::before { content: ""; z-index: -1; position: absolute; inset: 0; background: var(--g-dots); mask-image: radial-gradient(ellipse 70% 66% at 50% 0%, #0009, transparent); }
+  .pitch :global(.filaments) { z-index: -1; bottom: -12%; opacity: .8; mask-image: linear-gradient(90deg, black 10%, transparent 40% 60%, black 90%); }
+  .circuit { width: min(100%, 480px); aspect-ratio: 480/136; position: relative; margin: 6px 0 28px; color: #ffce7473; }
+  .trip { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .trip { display: inline; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 11 110; }
+    .trip path { opacity: 0; stroke: #ffce74; filter: drop-shadow(0 0 4px currentColor); animation: incoming 9s var(--ease-in-out) var(--start) infinite; }
+    .trip .approved { stroke: #85eed2; color: #85eed2; animation-name: outgoing; }
+    .circuit::before { content: ""; position: absolute; width: 17%; aspect-ratio: 1; left: 41.5%; top: 50%; translate: 0 -50%; border-radius: 27%; box-shadow: 0 0 0 1px #ffdc92, 0 0 16px #ffbe5caa; animation: approve 3s var(--ease-out) infinite; }
+  }
+  @keyframes incoming {
+    0% { opacity: 0; stroke-dashoffset: 11; }
+    3%, 10% { opacity: 1; }
+    12%, 100% { opacity: 0; stroke-dashoffset: -100; }
+  }
+  @keyframes approve {
+    0%, 28% { opacity: 0; scale: 1; }
+    36% { opacity: 1; }
+    64%, 100% { opacity: 0; scale: 1.42; }
+  }
+  @keyframes outgoing {
+    0%, 16% { opacity: 0; stroke-dashoffset: -100; }
+    18%, 25% { opacity: 1; }
+    28%, 100% { opacity: 0; stroke-dashoffset: 11; }
+  }
+  .circuit img, .agent, .db { position: absolute; translate: -50% -50%; top: 50%; left: 50%; aspect-ratio: 1; }
+  .circuit img { width: 17%; height: auto; border-radius: 27%; box-shadow: 0 0 0 7px #ffcd7a0a, 0 0 0 8px #ffcf792b, 0 12px 25px #000b, 0 0 45px #ffba484a; }
+  .agent, .db { display: grid; place-items: center; width: 8.3%; color: var(--text); background: #222126; }
+  .agent { left: 11.7%; border-radius: 30%; box-shadow: inset 0 0 0 1px #ffffff28, 0 3px 8px #0005; }
+  .agent :global(svg) { width: 55%; height: 55%; }
+  .agent :global(svg *), .agent :global(svg) { fill: currentColor; }
+  .agent:nth-of-type(1) { color: #ee9874; }
+  .agent:nth-of-type(2) { color: #a0cdfc; }
+  .agent:nth-of-type(3) { color: #cbcbd5; }
+  .db { left: 88.3%; color: var(--g-gold); background: transparent; font: 600 clamp(11px, 2vw, 15px) var(--g-sans); }
+  .db::before, .db::after { content: ""; position: absolute; inset: 0; background: currentColor; clip-path: polygon(50% 0,95% 25%,95% 75%,50% 100%,5% 75%,5% 25%); z-index: -2; }
+  .db::after { inset: 1.5px; background: #211e19; z-index: -1; }
+  .db svg { position: absolute; width: max(50%, 15px); right: -9%; bottom: -5%; padding: 1px; border-radius: 50%; color: var(--g-gold); background: #141314; box-shadow: 0 0 0 1px #141314; }
+  .agent:nth-of-type(1), .db:nth-of-type(4) { top: 15%; }
+  .agent:nth-of-type(2) { left: 4.2%; }
+  .db:nth-of-type(5) { left: 95.8%; color: #9dc9ff; }
+  .agent:nth-of-type(3), .db:nth-of-type(6) { top: 85%; }
+  .db:nth-of-type(6) { color: #cdb3ff; }
+  .lede { margin-block: 12px 24px; text-wrap: balance; }
+  .download { position: relative; display: flex; }
+  .download :global(button.btn) { transform: none; }
+  #mac-soon {
+    position: absolute; bottom: calc(100% + 9px); left: 50%; translate: -50% 0;
+    visibility: hidden; pointer-events: none; white-space: nowrap;
+    padding: 5px 11px; border: 1px solid #ffce7459; border-radius: 9px;
+    color: var(--g-gold); background: #241e15; box-shadow: inset 0 1px #fff1, 0 4px 12px #0007;
+    font: 520 13px/1.3 var(--g-sans);
+  }
+  #mac-soon::after {
+    content: ""; position: absolute; top: 100%; left: 50%; translate: -50% -50%; rotate: 45deg;
+    width: 7px; height: 7px; background: inherit; border-right: inherit; border-bottom: inherit;
+  }
+  .download :global(button:is(:hover, :focus-visible, [data-hint="on"]):not([data-hint="off"])) + #mac-soon { visibility: visible; }
+  .req, .community { color: var(--faint); font-size: 13.5px; margin-top: 16px; text-wrap: balance; }
+  .req { display: flex; justify-content: center; align-items: center; line-height: 1.1; }
+  .req span + span { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--edge-strong); }
+  .community { text-align: center; margin-top: 28px; }
+  .community a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  #windows {
+    display: flex; align-items: center; justify-content: center; gap: 20px;
+    padding: 40px clamp(20px,5vw,70px); margin-top: 16px; border-radius: 18px;
+    background: radial-gradient(ellipse 42% 200% at 24% 100%, #72bdff1b, transparent), linear-gradient(#101216,#101216) padding-box, linear-gradient(110deg,#8ec7ff5c,#ffffff19 55%) border-box;
+  }
+  #windows::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg, #b2d8ff18 1px, transparent 1px),linear-gradient(#b2d8ff18 1px, transparent 1px); background-size:32px 32px; mask-image:linear-gradient(90deg,black,transparent 36%,transparent 64%,#0007); transform:skewX(-18deg) scale(1.1); }
+  .windows-copy { flex: 1; text-align: left; }
+  #windows h3 { margin: 9px 0 0; font-size: clamp(20px, 2.15vw, 28px); font-weight: 560; letter-spacing: -.038em; }
+  #windows .soon { color: #b7dcff; background: #87c6ff12; border: 1px solid #97caff3b; border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 500; }
+  .panes { width: 38px; aspect-ratio: 1; display: grid; grid-template-columns: repeat(2,1fr); gap: 2px; filter: drop-shadow(0 4px 14px #5cabff55); }
+  .panes i { background: linear-gradient(140deg, #b8e3ff, #589bf1); box-shadow: inset 0 1px #ffffff90; }
+  .panes i:nth-child(2), .panes i:nth-child(3) { opacity: .8; }
+  .panes i:last-child { opacity: .65; }
   @media (max-width: 960px) {
-    .panel { grid-template-columns: minmax(0, 1fr); border-radius: 20px; max-width: 650px; margin-inline: auto; }
-    .panel :global(.filaments) { top: -42px; height: 220px; mask-image: linear-gradient(270deg, black, transparent 50%); }
+    #windows { padding: 32px 18px; flex-direction: column; gap: 18px; }
+    .windows-copy { text-align: center; }
+    #windows h3 { font-size: 25px; }
   }
-  @media (max-width: 560px) {
-    .panel { padding: 22px 18px; }
-    .pitch { gap: 14px; }
-    .pitch img { width: 46px; height: 46px; }
-    .pitch .lede { font-size: 15px; }
-    .links { width: 100%; display: grid; }
-    .steps > li { display: block; }
-    .steps > li:first-child::before { display: none; }
-    .n { position: absolute; }
-    h3 { padding-left: 40px; font-size: 17px; line-height: 1.6; }
+  @media (max-width: 600px) {
+    .pitch { padding: 30px 19px; }
+    .circuit { margin-block: 4px 24px; }
+    #windows { padding: 26px 12px; gap: 16px; }
+    #windows h3 { font-size: clamp(20px, 6vw, 25px); }
+    .panes { width: 28px; margin-bottom: 4px; }
   }
 </style>

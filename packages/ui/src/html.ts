@@ -85,6 +85,8 @@ export function clockTime(ts: number): string {
   return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
+export const EXECUTION_UNKNOWN = "execution_unknown";
+
 // Map a terminal state to the shared status tokens: green approved, red
 // rejected/failed, faint for the neutral terminals (expired/cancelled).
 export function outcomeMeta(state: string): { cls: "ok" | "no" | "mut"; label: string } {

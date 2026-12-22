@@ -1,11 +1,11 @@
-name: Platform report (Windows / Linux)
-description: Gatekeeper is only verified on macOS. Tell us how it went on your platform, working or not.
+name: Beekeeper Studio plugin on Windows or Linux
+description: Tell us how the plugin worked on your platform.
 labels: ["platform"]
 body:
   - type: markdown
     attributes:
       value: |
-        Nothing in the shipped code is macOS-specific, but expected is not verified. Reports like this one, success or failure, are what move a platform to supported.
+        This form covers only the Beekeeper Studio plugin. See the [plugin guide](https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md) for setup and troubleshooting.
   - type: input
     id: platform
     attributes:
@@ -17,8 +17,8 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: Gatekeeper, Beekeeper Studio, Node.
-      placeholder: Gatekeeper 0.1.1, Beekeeper Studio 5.4.2, Node 22.17
+      description: Plugin build, npm server, Beekeeper Studio, Node.
+      placeholder: Plugin 1.3.1, server 1.3.1, Beekeeper Studio 6.2, Node 22.20
     validations:
       required: true
   - type: checkboxes
@@ -35,6 +35,6 @@ body:
     id: details
     attributes:
       label: What broke or surprised you
-      description: Exact errors, where it stalled, and anything you had to do differently from the README (paths, config). "Everything worked as documented" is a valid and valuable report.
+      description: Describe any issues with the plugin guide. Remove secrets, database names, SQL, and results.
     validations:
       required: true

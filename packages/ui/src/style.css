@@ -55,8 +55,7 @@ body:has(.gk, .gk-gallery) > .tabulator-tooltip {
   font-family: var(--font-ui);
   letter-spacing: -0.008em;
 }
-/* PluginView renders individual plugin fragments in a shadow root. Its fonts
-   are registered on the landing document, outside that root. */
+/* QueueView uses the landing page’s fonts, registered outside its shadow root. */
 :host(.pv) > * {
   --font-ui: var(--g-sans);
   --font-mono: var(--g-mono);
@@ -3164,9 +3163,6 @@ label.qs-row {
 /* The card's spacing: 16px under the tables, 10px above the SQL the legend explains. */
 .confirm-legend {
   margin: 4px 0 10px;
-}
-.confirm-text .em-conn {
-  font-size: 12px;
 }
 .confirm-title {
   margin: 0 0 var(--s2);
@@ -6418,29 +6414,6 @@ p.auto-message[data-tone="busy"] {
 .em-agents.active .em-dot {
   background: var(--ok);
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--ok) 20%, transparent);
-}
-/* The connection as the header names it. An inline block keeps the sentence's baseline and
-   moves to the next line whole; a name wider than the pane wraps inside it. */
-.em-conn {
-  display: inline-block;
-  max-width: 100%;
-  padding: 0 5px 0 4px;
-  border-radius: 5px;
-  background: color-mix(in oklch, var(--text) 7%, transparent);
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-.em-conn svg {
-  width: 11px;
-  height: 11px;
-  margin-right: 4px;
-  vertical-align: -1px;
-  color: var(--muted);
-}
-.em-center .em-conn {
-  font-size: 11.5px;
 }
 .pane-back {
   display: none;

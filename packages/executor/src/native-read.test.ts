@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunOutcome, RunRequest } from "./contract.ts";
 import { backend, type FakeOptions, rowsReply, startFake } from "./fake-peer.ts";
-import { native, nativeFacts } from "./native-adapter.ts";
+import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
 
 const target = (port: number) => ({
   host: "127.0.0.1",
@@ -79,6 +79,10 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
   afterAll(async () => {
     await executor?.close();
     await observer?.end();
+  });
+
+  it("reports a writable primary through the health probe", () => {
+    expect(nativeStructure(config, "health")).toEqual({ readOnly: false });
   });
 
   const state = async () =>

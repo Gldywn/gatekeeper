@@ -1,23 +1,23 @@
 # Architecture
 
-Gatekeeper for Mac is one app with three parts, and the agent never holds a database credential.
+Gatekeeper has three parts. The agent never holds database credentials.
 
 ```
   agent (MCP client)        relay (per agent)       service (Node)           native host (Rust)
  ┌──────────────────┐ stdio ┌───────────────┐ socket ┌──────────────────┐ pair ┌──────────────────┐
  │ submit_query     │ ────► │ gatekeeper-   │ ─────► │ MCP tools        │ ◄──► │ window, profiles │
  │ get_query_result │ ◄──── │ relay         │ ◄───── │ SQLite queue and │      │ grants, leases   │
- │ cancel_query     │       └───────────────┘        │ audit trail      │      │ driver ──► PostgreSQL
+ │ cancel_query     │       └───────────────┘        │ audit trail      │      │ driver ──► database
  └──────────────────┘                                └──────────────────┘      └──────────────────┘
 ```
 
 The agent talks MCP to the relay the app installs for it, which forwards to the service over a
 private Unix socket (or, for tests, an HTTPS listener). The service keeps the queue and the
 audit trail; it never connects to a database. The native host holds the connection profiles,
-shows each proposal in the window, claims the work under a lease and runs an approved read in a
+shows each proposal in the window, claims the work under a lease and runs an approved statement in a
 separate driver process.
 
-## Mac app (unpublished)
+## Desktop app
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
@@ -52,17 +52,34 @@ unsent work. Retry opens the connection without repeating any request.
 
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
-The focused local view sends a review reference and a decision. The service
-reserves the original SQL only on a live grant. PostgreSQL enforces the
-read-only restriction. Auto mode also requires a complete model decision
+The focused local view sends a review reference and a decision. A separate
+WebKit content world reports the click. Rust consumes it once for the exact
+action. For unparsed SQL, Approve issues a single-use review token and Run
+statement consumes it. A mode change invalidates pending change and unknown
+references. The mode stays armed after an approval. The service
+classifies the original SQL again and reserves it only on a live grant. Until
+a connection is armed in Write or Destructive it reserves only reads and
+confirmed unknown statements, and PostgreSQL enforces the read-only restriction. Auto mode also requires a complete model decision
 and a catalog check of calls in the execution session. Rust checks the returned statement and attempt against
 the claim. It authorizes dispatch under the same lock as profile changes,
-withdrawal and Stop. A child process runs one statement on a fresh connection.
-See [PostgreSQL reads in the Mac app](APP-READS.md) for what the database enforces
+withdrawal, mode changes and Stop. A child process runs one statement on a fresh connection.
+A read rolls back. A writable attempt prepares its receipt before the parent
+allows COMMIT. The decision uses the executor's attempt state without waiting
+for the host mutex. Losing the commit reply leaves the outcome unknown.
+
+A fixed read probe checks connected profiles every 15 seconds. The PostgreSQL
+adapter checks recovery. The first three failures warn the user. A further
+failure returns the connection to Read and starts retries every three seconds.
+Disconnect also resets the mode. Neither reset clears the Auto mode setting.
+The service stores dismissal of the Schema access suggestion by profile ID.
+Enabling sharing also dismisses it permanently.
+See [PostgreSQL reads](APP-READS.md) for what the database enforces
 and which effects can survive rollback.
 Ordered fields and array rows preserve duplicate column names. Rust caps the
 response once for the agent and the sealed archive. The grid uses column
-positions internally and the original labels for display and export.
+positions internally. If the PostgreSQL syntax tree confirms an unnamed
+expression, the grid displays an italic `Column N` using its original position.
+Ambiguous labels, copies and exports keep the names returned by PostgreSQL.
 The same grants guard connection information and schema requests. Only
 the native host reads the catalog. Review annotations use a fixed query
 with relation names bound separately. The service rechecks the grant
@@ -99,16 +116,27 @@ replacing the identity. Each launch has its own nonce. `Launch::start_child`
 rotates the child generation, invalidating earlier owners.
 
 Updates go through Tauri's updater plugin from Rust only (`src-tauri/src/update.rs`). The
-window has no updater permission and asks the shell command instead. A Developer ID build
-checks the release manifest at launch, then once a day by the wall clock, and on Check for
-Updates…. Install and restart downloads the archive, only from this repository's release
+window has no updater permission and asks the shell command instead. With the public key
+configured, a signature with a team identifier enables Check for Updates… and automatic
+checks at launch and once a day by the wall clock. This includes team-signed development
+builds. Unsigned, ad hoc and proof builds have neither the menu item nor the checks.
+On a read-only volume, such as the disk image or App Translocation, checks stop.
+The menu item stays visible and explains how to move the app.
+
+Install and restart downloads the archive, only from this repository's release
 downloads, and lets the plugin verify its minisign signature and announced version. Rust
 then unpacks the same bytes the way the plugin will and requires the bundle to carry the
 app's own identifier and team. Only then does the
 service drain as for a restart: a running read keeps everything as it is. The plugin swaps
 the bundle, shutdown releases the data directory lock, and Tauri relaunches the app through
-LaunchServices. A copy on a read-only volume, such as the disk image or App Translocation,
-never checks.
+LaunchServices.
+
+The native host handles [usage data](USAGE-DATA.md). The window can request
+the one-time invitation and change the preference. It cannot supply an event
+body or destination. With consent, the private `usage` command returns only
+daily request counts and setup flags from the local service. Rust converts
+counts into ranges before sending them. The daily version ping runs separately
+and never consults the service.
 
 ## Shared service transports (standalone app only)
 
@@ -124,7 +152,7 @@ persists across launches and removes that registration. The child owns the
 local history store. While stopped, history and exports are unavailable.
 Restarting the service restores access to the saved entries.
 On a confirmed restart or disable, the child stops admitting work before it
-checks the queue. An active execution or a read preparing to run defers the
+checks the queue. An active execution or a statement preparing to run defers the
 change. So do waiting requests when an update has not asked the person yet.
 Otherwise the child commits pending refusals, retains existing grants
 and closes sessions before the host replaces it. Retrying a failed startup
@@ -198,7 +226,7 @@ must supply a valid credential. Preserve the service signing key across updates.
 Replacing it requires relaunching each relay with the new public key. Until then,
 the relay treats the service as unavailable.
 
-No relay has shipped yet. The protocol number determines compatibility.
+The protocol number determines compatibility.
 The version is informational and defaults to `Unknown`. Protocol 1 carries client
 requests, client notifications and service replies with stdio framing. A service
 must not initiate requests over this protocol. Both transports require `initialize`
@@ -209,6 +237,26 @@ repeats only `initialize` and `notifications/initialized`, checking the negotiat
 and capabilities before resuming. The new session needs a new label. The old session's
 proposals can still be approved. Reusing an idempotency key in a new session creates
 another proposal. Check the Audit Trail before submitting again.
+
+## Feedback drafts
+
+The MCP tool `propose_feedback` stores a suggestion in `feedback_drafts` in
+`app.sqlite`. It uses the agent name supplied by the host. A separate table,
+`feedback_receipts`, keeps the registration, time and original content digest
+for 24 hours to enforce the limit and ignore duplicates. The regular sweep
+clears old receipts. Drafts have no timeout and never enter the SQL queue,
+notifications or Audit Trail.
+Removing an agent leaves its drafts on the device until the person discards
+them or continues to GitHub.
+
+The window reads the count with the roster. Opening the feedback bubble
+loads titles through the private `feedback` command, then the selected draft.
+Closing the sheet saves edits to an agent draft. A personal draft lives in
+the window only. Discard or a successful browser handoff clears the draft.
+The native host builds the new issue link from the reviewed title and body.
+If the encoded link exceeds 1,800 bytes or a previous attempt failed, the next
+click copies the full text and opens a blank issue. A failed copy or launch
+keeps the sheet open. Only GitHub knows whether the person published.
 
 ## The loop (non-blocking)
 
@@ -259,7 +307,28 @@ Proposals live in a SQLite queue with a lease state machine
 for 30 seconds and renewed while the host holds it; a renewal never shortens a lease. If a host
 dies mid-decision the lease expires and the proposal is re-offered; if it dies mid-execution
 the proposal is failed as `execution_unknown` and never re-run, so a query is never silently
-executed twice.
+executed twice. `packages/service/src/lifecycle.test.ts` checks this, with the rest of the
+request lifecycle, on random command sequences.
+
+The service is the only process that opens its queue, `app.sqlite`, under an exclusive lock.
+Its schema is one ordered list of migrations in `packages/service/src/store/db.ts`, and
+`PRAGMA user_version` records how many have run. A schema change adds a step. A step a release
+has shipped is never edited, since every store that release opened has already run it.
+A file from an unknown version, newer or from before versions, is refused at startup. The version
+comes from the file header, read before SQLite opens the file, so the file stays unchanged
+apart from SQLite's own recovery after a crash.
+Each request records its destination (profile ID and revision) in typed columns and
+whether a grant released it. Claims require that exact destination. The person's Audit Trail
+and saved results include released decisions across all revisions of the saved profile.
+The host and service check the current revision before opening either. Removing the profile
+closes access to its history.
+
+The Audit Trail export uses the same visibility rule as the list. The service
+counts decisions and distinct sessions over the selected local days. It keeps
+ordering and grouping information for the file and reads each statement as it
+writes the next chunk. The host releases its lock between chunks and replaces
+the chosen file only after the service has finished. The window receives counts,
+never file contents or a filesystem path.
 
 ## Compatibility
 
@@ -287,4 +356,4 @@ Every approved result is kept twice, for two readers.
   tool reads the kept copy below.
 - **The kept copy**, in the `results` table, is the same capped result sealed by the native
   host, which the window opens from the history. What this protects, and what it does not, is
-  in [`SECURITY.md`](../SECURITY.md#unpublished-mac-app).
+  in [`SECURITY.md`](../SECURITY.md#desktop-app).

@@ -55,6 +55,7 @@ export interface Proposal {
 
 // Host-side audit record served by GET /activity: SQL and metadata, never result rows.
 export interface ActivityEntry {
+  verdict?: AccessMode | "unknown" | "blocked" | null;
   id: string;
   createdAt: number;
   decidedAt: number | null;
@@ -146,6 +147,8 @@ export type EvaluatorConfig =
 export interface ApprovalAttribution {
   source: "human" | "automatic";
   evaluation?: AutoEvaluation;
+  // The person confirmed a statement the classifier could not read.
+  confirmed?: true;
 }
 
 // The plugin POSTs ConnectionInput; the server stamps capturedAt and serves/stores the

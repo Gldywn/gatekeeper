@@ -42,10 +42,31 @@ pub(crate) struct Job {
 }
 
 impl Run {
+    /// A read, the only access the raw executor contract accepts.
     pub fn parse(body: &Value, lease: u64) -> Result<Self, ()> {
+        Self::parse_as(body, lease, false)
+    }
+
+    /// A change the service bound to `write` or `destructive`. Automatic checks never apply.
+    pub fn parse_change(body: &Value, lease: u64) -> Result<Self, ()> {
+        Self::parse_as(body, lease, true)
+    }
+
+    pub fn writable(&self) -> bool {
+        self.access != "read"
+    }
+
+    fn parse_as(body: &Value, lease: u64, change: bool) -> Result<Self, ()> {
         let mut run = Self::deserialize(body).map_err(|_| ())?;
         run.deadline = run.deadline.min(lease);
-        if run.access != "read"
+        let access = if change {
+            matches!(run.access.as_str(), "write" | "destructive")
+                && run.routine_check.is_none()
+                && run.permission_check.is_none()
+        } else {
+            run.access == "read"
+        };
+        if !access
             || run.attempt_id.is_empty()
             || run.attempt_id.len() > 512
             || run.attempt_id.contains('\0')
@@ -54,13 +75,58 @@ impl Run {
             || run.sql.contains('\0')
             || run.deadline <= now()
             || !(1..=i32::MAX as u32).contains(&run.timeout_ms)
-            || !(1..=100_000).contains(&run.max_rows)
+            || !(1..=if change { MAX_ROWS } else { 100_000 }).contains(&run.max_rows)
             || !(1..=8_388_608).contains(&run.max_bytes)
         {
             return Err(());
         }
         Ok(run)
     }
+}
+
+/// Rows a receipt keeps, as the service accepts them.
+pub const MAX_ROWS: usize = 10_000;
+
+/// The approved outcome as the service stores it: fields, counts and the longest prefix of rows
+/// whose JSON encoding fits in `limit` bytes. None when even the outcome without rows does not.
+/// The child finalizes a change with it before asking to commit, and the host caps every result
+/// with it, so both cut at the same row.
+pub(crate) fn receipt(mut result: Value, limit: usize) -> Option<Value> {
+    let rows = std::mem::take(&mut result["rows"]);
+    let rows = rows.as_array()?;
+    // A change drains its rows, so it knows the total even past the cut.
+    let total = result["rowCount"]
+        .as_u64()
+        .or((result["truncated"] != true).then_some(rows.len() as u64));
+    let mut outcome = json!({
+        "status": "approved", "fields": result["fields"], "rows": [],
+        "truncated": result["truncated"], "rowCount": total,
+    });
+    if let Some(changed) = result["affectedRows"].as_u64() {
+        outcome["affectedRows"] = json!(changed);
+    }
+    // A cut encodes one byte shorter. Reserve the extra byte only if the last row fits.
+    if !rows.is_empty() {
+        outcome["truncated"] = json!(true);
+    }
+    let mut size = serde_json::to_vec(&outcome).ok()?.len();
+    if size > limit {
+        return None;
+    }
+    let mut keep = 0;
+    for row in rows.iter().take(MAX_ROWS) {
+        size += serde_json::to_vec(row).ok()?.len() + usize::from(keep > 0);
+        let complete = keep + 1 == rows.len() && result["truncated"] != true;
+        if size > limit || (complete && size == limit) {
+            break;
+        }
+        keep += 1;
+    }
+    if keep == rows.len() {
+        outcome["truncated"] = result["truncated"].clone();
+    }
+    outcome["rows"] = Value::Array(rows[..keep].to_vec());
+    Some(outcome)
 }
 
 pub fn failure(kind: &str, dispatched: bool, code: Option<String>) -> Value {
@@ -179,7 +245,30 @@ impl Executor {
         handoff: Option<Handoff>,
         reply: impl FnOnce(Value) + Send + 'static,
     ) {
-        let Ok(run) = Run::parse(body, lease) else {
+        self.start(connection, Run::parse(body, lease), handoff, reply);
+    }
+
+    /// Runs a change the service bound to `write` or `destructive` in one read-write
+    /// transaction, committed only on a confirmed outcome.
+    pub fn run_change(
+        &mut self,
+        connection: Connection,
+        body: &Value,
+        lease: u64,
+        handoff: Option<Handoff>,
+        reply: impl FnOnce(Value) + Send + 'static,
+    ) {
+        self.start(connection, Run::parse_change(body, lease), handoff, reply);
+    }
+
+    fn start(
+        &mut self,
+        connection: Connection,
+        run: Result<Run, ()>,
+        handoff: Option<Handoff>,
+        reply: impl FnOnce(Value) + Send + 'static,
+    ) {
+        let Ok(run) = run else {
             return reply(failure("refused", false, None));
         };
         self.workers.retain(|w| !w.is_finished());
@@ -197,6 +286,17 @@ impl Executor {
             }
             reply(value);
         }));
+    }
+
+    pub(crate) fn committing(&self, id: &str) -> bool {
+        self.used
+            .get(id)
+            .and_then(|s| s.try_lock().ok())
+            .is_some_and(|s| {
+                s.outcome
+                    .as_ref()
+                    .is_some_and(|v| v["kind"] == "committing")
+            })
     }
 
     pub fn cancel(&self, id: &str) -> mpsc::Receiver<Value> {
@@ -321,10 +421,10 @@ fn supervise(
     pipe.set_write_timeout(Some(Duration::from_secs(2)))?;
     pipe.set_read_timeout(Some(Duration::from_millis(10)))?;
     let mut cmd = Command::new(std::env::current_exe()?);
-    cmd.arg(if request.is_some() {
-        "--read"
-    } else {
-        "--test-connection"
+    cmd.arg(match request {
+        Some(run) if run.writable() => "--write",
+        Some(_) => "--read",
+        None => "--test-connection",
     })
     .env_clear()
     .env("OPENSSL_CONF", "/dev/null")
@@ -346,6 +446,10 @@ fn supervise(
             let mut out = Vec::new();
             let mut buf = [0; 65536];
             let mut stopping = false;
+            // Any stop request before the commit decision rolls a change back, even one whose
+            // cancel could not be sent: the person asked for no change.
+            let mut asked = false;
+            let mut decided = false;
             loop {
                 if Instant::now() >= until
                     || (!*dispatched && request.is_some_and(|run| now() >= run.deadline))
@@ -365,6 +469,7 @@ fn supervise(
                         }
                         pipe.write_all(b"S")?;
                         stopping = true;
+                        asked = true;
                     }
                 }
                 match pipe.read(&mut buf) {
@@ -430,6 +535,28 @@ fn supervise(
                     }
                     out.clear();
                 }
+                if out == b"commit\n" {
+                    let run = request
+                        .filter(|run| *dispatched && run.writable() && !decided)
+                        .ok_or(io::ErrorKind::InvalidData)?;
+                    let mut state = stop.lock().unwrap();
+                    if state.closing {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    let commit = !asked && state.waiting.is_empty();
+                    if commit {
+                        // From here a stop can no longer undo the change.
+                        state.outcome = Some(json!({"kind":"committing"}));
+                        until = Instant::now()
+                            + Duration::from_millis(u64::from(run.timeout_ms) + 1000);
+                    } else {
+                        state.answer(json!({"kind":"sent"}));
+                        until = until.min(Instant::now() + Duration::from_secs(3));
+                    }
+                    pipe.write_all(if commit { b"C" } else { b"A" })?;
+                    decided = true;
+                    out.clear();
+                }
                 if request.is_some() && out.ends_with(b"\n") {
                     let mut state = stop.lock().unwrap();
                     state.done = true;
@@ -478,4 +605,69 @@ fn rejects_malformed_runs_and_expired_leases() {
         invalid[field] = value;
         assert!(Run::parse(&invalid, u64::MAX).is_err());
     }
+}
+
+#[test]
+fn accepts_a_change_only_through_its_explicit_parse() {
+    let run = json!({"attemptId":"a","sql":"UPDATE t SET v = 1","access":"write","timeoutMs":3000,"deadline":now()+60_000,"maxRows":1,"maxBytes":1});
+    for access in ["write", "destructive"] {
+        let mut change = run.clone();
+        change["access"] = json!(access);
+        assert!(Run::parse(&change, u64::MAX).is_err());
+        assert!(Run::parse_change(&change, u64::MAX).unwrap().writable());
+    }
+    let mut read = run.clone();
+    read["access"] = json!("read");
+    assert!(Run::parse_change(&read, u64::MAX).is_err());
+    assert!(!Run::parse(&read, u64::MAX).unwrap().writable());
+    for field in ["routineCheck", "permissionCheck"] {
+        let mut automatic = run.clone();
+        automatic[field] = json!([]);
+        assert!(Run::parse_change(&automatic, u64::MAX).is_err());
+    }
+    assert!(Run::parse_change(&run, now()).is_err());
+}
+
+#[test]
+fn caps_a_change_at_the_rows_its_receipt_can_hold() {
+    let run = json!({"attemptId":"a","sql":"UPDATE t SET v = 1","access":"write","timeoutMs":3000,"deadline":now()+60_000,"maxRows":MAX_ROWS,"maxBytes":1});
+    assert!(Run::parse_change(&run, u64::MAX).is_ok());
+    let mut more = run.clone();
+    more["maxRows"] = json!(MAX_ROWS + 1);
+    assert!(Run::parse_change(&more, u64::MAX).is_err());
+    more["access"] = json!("read");
+    assert!(Run::parse(&more, u64::MAX).is_ok());
+}
+
+#[test]
+fn receipt_cuts_where_the_encoding_stops_fitting() {
+    let result = |rows: Value, total: u64| {
+        json!({"ok":true,"fields":[{"name":"v","typeOid":25}],"rows":rows,"truncated":false,
+            "rowCount":total,"affectedRows":total})
+    };
+    let one = receipt(result(json!([["a"]]), 1), usize::MAX).unwrap();
+    let limit = serde_json::to_vec(&one).unwrap().len();
+    assert_eq!(one["rows"], json!([["a"]]));
+    assert_eq!(receipt(result(json!([["a"]]), 1), limit).unwrap(), one);
+    // A longer count alone pushes the only row out, and the cut is recorded with the total.
+    let cut = receipt(result(json!([["a"]]), 10), limit).unwrap();
+    assert_eq!(cut["rows"], json!([]));
+    assert_eq!(
+        (cut["truncated"].clone(), cut["rowCount"].clone()),
+        (json!(true), json!(10))
+    );
+    let empty = receipt(result(json!([["a"]]), 1), 115).unwrap();
+    assert_eq!(empty["rows"], json!([]));
+    assert_eq!(empty["truncated"], true);
+    assert!(receipt(result(json!([["a"]]), 1), 114).is_none());
+    let prefix = receipt(result(json!([["a"], ["b"]]), 2), limit - 1).unwrap();
+    assert_eq!(prefix["rows"], json!([["a"]]));
+    assert_eq!(prefix["truncated"], true);
+    // Without room for the fields and counts there is no receipt at all.
+    assert!(receipt(result(json!([]), 1), 20).is_none());
+    // The host caps the child's finalized receipt to the same rows.
+    let mut finished = cut.clone();
+    finished.as_object_mut().unwrap().remove("status");
+    finished["ok"] = json!(true);
+    assert_eq!(receipt(finished, limit).unwrap(), cut);
 }

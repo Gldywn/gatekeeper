@@ -6,7 +6,7 @@ import { agents } from "./agents";
   <ul class="agents">
     {agents.map(([name, svg]) => <li><span class="mark" aria-hidden="true" set:html={svg} />{name}</li>)}
   </ul>
-  <span class="more">and any other MCP client</span>
+  <span class="more">and any other MCP clients</span>
 </div>
 
 <style>
@@ -23,7 +23,7 @@ import { agents } from "./agents";
   /* Kimi's mark draws its K and dot in white and blue over a square: cut them out instead. */
   .mark :global(svg [fill="#fff"]),
   .mark :global(svg [fill="#027aff"]) { fill: var(--g-ground); }
-  .more { margin-top: -6px; font-size: 14.5px; color: var(--faint); }
+  .more { margin-top: -6px; font-size: 14.5px; color: var(--faint); text-align: center; }
   @media (max-width: 920px) {
     .agents { display: grid; grid-template-columns: repeat(3, auto); gap: 16px 36px; }
   }

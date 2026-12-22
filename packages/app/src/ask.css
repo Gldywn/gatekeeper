@@ -183,7 +183,7 @@ dialog.ask-window:not([open]) {
   flex: 1;
   min-width: 0;
 }
-.destination-line select {
+.choose-connection {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -191,8 +191,37 @@ dialog.ask-window:not([open]) {
   opacity: 0;
   cursor: pointer;
 }
-.destination-line:has(select:focus-visible) {
+.destination-line:has(.choose-connection:focus-visible) {
   outline: 2px solid var(--honey);
+  outline-offset: -2px;
+}
+.destination-line .dd-menu {
+  left: 0;
+  top: calc(100% + 4px);
+  min-width: 0;
+  max-height: min(230px, 35vh);
+  overflow-y: auto;
+}
+.destination-line .dd-opt {
+  grid-template-columns: 13px fit-content(65%) minmax(0, 1fr);
+  gap: 6px;
+  padding: 6px;
+  min-width: 0;
+  font: 13px / 18px var(--font-ui);
+}
+.destination-line .dd-opt > svg {
+  width: 13px;
+  height: 13px;
+}
+.destination-line .dd-opt[aria-selected="false"] > svg {
+  visibility: hidden;
+}
+.destination-line .dd-opt:focus {
+  background: var(--hi);
+}
+.destination-line .dd-opt code {
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .destination-line > svg {
   width: 18px;
@@ -321,7 +350,7 @@ dialog.ask-window:not([open]) {
 .prompt-box pre:focus-visible {
   outline-offset: -3px;
 }
-.prompt-box pre span {
+.prompt-box pre > .command-word {
   display: inline-block;
   max-width: 100%;
 }

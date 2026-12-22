@@ -1,7 +1,7 @@
 # Security
 
-Gatekeeper for Mac requires a person's approval by default for the SQL an AI agent proposes,
-and runs an approved read on a connection the app holds, so the agent never holds database
+Gatekeeper requires a person's approval by default for the SQL an AI agent proposes,
+and runs an approved statement on a connection the app holds, so the agent never holds database
 credentials. This document states what that guarantees, where the trust boundaries are, and
 the limitations worth knowing before you rely on it. The Beekeeper Studio plugin and the npm
 MCP server 1.3.1 are described in the
@@ -12,13 +12,13 @@ MCP server 1.3.1 are described in the
 Agents propose SQL on a connection the person controls. The agent is treated as untrusted
 input: it reaches the app only through a relay or listener registered for it, and it sees
 results, never credentials. Auto mode is an explicit delegation of eligible reads for one
-connection; everything else waits for the person. PostgreSQL enforces the read-only
-transaction of every run ([PostgreSQL reads in the Mac app](docs/APP-READS.md)), and a
+connection; everything else waits for the person. PostgreSQL enforces a read-only
+transaction for reads ([PostgreSQL reads](docs/APP-READS.md)), and a
 least-privileged login is the hard backstop. Gatekeeper does not defend against a compromised
 app, a malicious approver, or another process running as the same OS user with access to the
 app's private files and sockets.
 
-## Unpublished Mac app
+## Desktop app
 
 The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
@@ -30,7 +30,11 @@ driver starts with explicit parameters and an empty environment apart from
 the OpenSSL configuration override. TLS verifies the certificate against
 Server name when set and Host otherwise. Host and Port determine the route.
 Disabling TLS exposes traffic to interception. Use a least-privileged login.
-The Read-only connection switch stores a preference. It cannot authorize writes.
+Read-only connection prevents arming Write or Destructive. It starts off for a new
+connection. An older profile without a stored value stays protected. The PostgreSQL
+adapter also checks for recovery on the server. A missing or lost check prevents
+a raise. The first three failed checks after a success are warnings. The fourth
+marks the connection lost and resets the mode to Read.
 
 Only use commands you trust. When a granted request needs a closed
 connection, the app can run the saved list even with its window hidden.
@@ -54,13 +58,27 @@ watches a private socket for owner loss. Detached children, external
 browsers and provider logins can outlive the group. A loopback listener
 may be reachable by other local users. Check the expected server with TLS.
 
-The local view is trusted to display the original SQL and report the human
-gesture. IPC checks the focused window and document but cannot prove intent
-if the renderer is compromised. The view supplies no SQL or access class
-for execution. PostgreSQL enforces the read-only transaction and the single
-statement limit after approval. The parser does not grant or refuse manual
-approval. The reservation binds the statement, lease, owner,
-approval source, attempt, registration, grant generation, profile and revision.
+The local view is trusted to display the original SQL and label its controls honestly.
+An isolated WebKit script reports trusted clicks on enabled controls in the main
+document. Native code checks the visible, focused window and consumes the matching
+action once within one second. A scripted click cannot remove connection
+protection, approve SQL or arm a mode.
+The debug proof bundle alone accepts synthetic clicks. These checks cannot prove
+intent if a compromised view misrepresents a control. The view supplies no SQL
+or access class for execution. The service classifies the original SQL at
+submission, at claim and again at reservation. When the grammar is available,
+the service refuses several statements at submission. Without it, they can
+appear together on an unknown statement card. Even after confirmation,
+PostgreSQL's extended protocol rejects them before any statement runs.
+
+A change needs the person's approval in an armed mode that
+covers it. A statement the classifier cannot read needs the person's
+second action with a single-use token for that review. It runs with the armed
+access. In Read, on a protected connection too, it runs read-only. No change
+or unknown statement goes to a model. Only a read can be approved automatically. The reservation
+binds the statement, lease, owner, approval source, attempt, registration,
+grant generation, profile and revision, with the verdict, the bound access
+and, for a change or an unparsed statement, the mode generation.
 
 Auto mode delegates eligible reads for one connection to the app. It covers
 new proposals from all agents granted access, including agents allowed later.
@@ -107,6 +125,9 @@ off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
+control or invisible characters, the app sends nothing to the model.
+The read requires human approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header
@@ -159,19 +180,23 @@ The requests carry the updater's User-Agent and nothing about the installation. 
 fetches no archive announced outside this repository's release downloads, and gives up on
 the manifest after a minute and on a download after 15 minutes. An update must be newer
 than the running version. Its archive must carry a minisign signature from
-the release key that names the announced version. The app then unpacks those same bytes
+the release key that names the announced version. The app verifies it with the public key
+in `plugins.updater.pubkey`. The app then unpacks those same bytes
 into a private folder, as the updater will, and refuses an entry that could leave the
 bundle. The bundle must have the app's identifier and a Developer ID signature from its
 team. Only then does the service drain as for a restart, and the updater install the
 bytes. Pending requests are declined only once the person agrees, and quitting waits for
-the installer. A stolen release key alone cannot ship code. Ad hoc builds, proof builds, builds
-without the release key and a copy running from a read-only volume never check.
+the installer. A stolen release key alone cannot ship code. Checks require a team identifier
+in the running app's signature, even in development. Proof builds and copies on read-only
+volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It begins
-a read-only transaction and sets a statement timeout. PostgreSQL enforces
-read-only semantics and the single statement limit through the extended
-query protocol. The driver rolls back and closes. The statement starts with
-the saved login's privileges. SQL can change the active role within the
+The driver checks its signed parent and uses a fresh connection. It sets
+a statement timeout and sends one statement through the extended query
+protocol. A read runs in a read-only transaction and rolls back. A
+bound change uses a read-write transaction. The parent decides whether to
+commit before reporting success. Stop is unavailable during commit. Lost
+confirmation leaves the outcome unknown. Check the database before trying
+again. The statement starts with the saved login's privileges. SQL can change the active role within the
 login's rights. Limit the login itself, including
 its memberships and access to privileged routines. Server-side `COPY` can
 still write a file or run a program with sufficient privileges. An
@@ -183,6 +208,37 @@ copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
 
+An Audit Trail export includes the statements, intent, session information
+and outcomes from the selected days, including earlier destinations of the
+same saved connection. It includes counts but no result rows. SQL and free
+text can themselves contain sensitive data. Check the file before sharing it.
+
+## Network
+
+Feedback drafts contain free text. Check the title and description for private
+details before continuing. On Continue to GitHub the app opens this repository's
+new issue form in your browser. A prefilled link contains the reviewed text
+and can appear in browser history even if you never publish. A bug report
+includes the displayed app and macOS versions unless you turn them off.
+When the form cannot be prefilled, continuing copies the full text to the
+clipboard and opens a blank form. The app holds no GitHub token.
+
+The app makes the following outbound requests.
+
+| Destination | When |
+| --- | --- |
+| The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
+| `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
+| Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
+| This repository's GitHub Releases | Update checks and installation. The app can also open the releases page and usage instructions in your browser on request. |
+| `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
+| `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a Developer ID build. |
+
+The native host sends both [usage requests](docs/USAGE-DATA.md) without
+cookies, credentials or redirects. The webview has no permission to contact
+the endpoint. Neither request contains database information or identifiers
+for users, devices or sessions.
+
 ## Supply-chain policy
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed
@@ -192,7 +248,7 @@ in the system save panel.
   a short, audited allowlist of native builds (`esbuild`, `better-sqlite3`) may run.
 - **Pinned package manager.** `pnpm` is version-pinned via `packageManager`, and the lockfile is
   committed, so every install resolves the same audited tree.
-- **Unpublished Mac app.** Pin direct crates exactly and build with `--locked`. Cargo can run
+- **Desktop app.** Pin direct crates exactly and build with `--locked`. Cargo can run
   build scripts and procedural macros. Before building any changed `Cargo.lock`, manually
   verify the seven-day minimum age, checksums, licenses, build code and native binaries
   for all new versions, including transitive dependencies. Rust has a minimum version in

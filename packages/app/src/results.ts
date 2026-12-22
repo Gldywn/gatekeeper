@@ -1,5 +1,6 @@
 import "./results.css";
 import type { RowComponent } from "tabulator-tables";
+import { unnamedPg } from "../../sql/src/pg/inspect";
 import { formatCount } from "../../ui/src/html";
 import { checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
 import { resultsDialogHtml } from "../../ui/src/render/detail";
@@ -7,30 +8,14 @@ import { mountResultGrid } from "../../ui/src/render/grid";
 import { resultCsv, resultMarkdown } from "../../ui/src/render/resultexport";
 import type { HistItem } from "../../ui/src/types";
 import { relief } from "./appearance";
-import { rowFields, rowReader, rowTarget } from "./result-row";
-
-export type Result = {
-  fields: { name: string; typeOid: number }[];
-  rows: (string | null)[][];
-  truncated: boolean;
-  rowCount: number | null;
-};
-
-export function positional(data: Result) {
-  return {
-    fields: data.fields.map((_, i) => ({ name: `c${i}` })),
-    rows: data.rows.map((cells) => Object.fromEntries(cells.map((cell, i) => [`c${i}`, cell]))),
-    truncated: data.truncated,
-    rowCount: data.rowCount,
-  };
-}
+import { positional, type Result, rowFields, rowReader, rowTarget } from "./result-row";
 
 export function formatted(format: string, data: Result, table = positional(data)) {
   const labels = data.fields.map((f) => f.name);
   if (format === "csv") return resultCsv(table, labels);
   if (format === "md") return resultMarkdown(table, labels);
-  const { fields, rows, truncated, rowCount } = data;
-  return `${JSON.stringify({ fields, rows, truncated, rowCount })}\n`;
+  const { fields, rows, truncated, rowCount, affectedRows } = data;
+  return `${JSON.stringify({ fields, rows, truncated, rowCount, affectedRows })}\n`;
 }
 
 export function showGrid(
@@ -40,6 +25,13 @@ export function showGrid(
   table: ReturnType<typeof positional>,
   showQueue: () => void,
 ) {
+  const unnamed = unnamedPg(
+    item.sql,
+    data.fields.map((f) => f.name),
+  );
+  const labels = data.fields.map((field, i) =>
+    unnamed.has(i) ? { ...field, name: `Column ${i + 1}`, unnamed: true } : field,
+  );
   const wrapper = pane.querySelector<HTMLElement>("#detail-grid")!;
   const find = (s: string) => wrapper.querySelector<HTMLElement>(s)!;
   let order: RowComponent[] = [];
@@ -58,7 +50,7 @@ export function showGrid(
     table,
     Math.max(150, pane.clientHeight - 225),
     { pager: find("[data-grid-pager]"), count: find("[data-grid-count]"), separator: "-" },
-    data.fields.map((f) => f.name),
+    labels,
     {
       title: "",
       width: 30,
@@ -129,7 +121,7 @@ export function showGrid(
     selected = row;
     row.getElement().classList.add("reading");
     const keys = grid.getColumns().flatMap((column) => column.getField() || []);
-    reader.render(order.indexOf(row), rowFields(data.fields, keys, row.getData()), target);
+    reader.render(order.indexOf(row), rowFields(labels, keys, row.getData()), target);
   }
   function reveal(row: RowComponent, focus: boolean) {
     // Scrolling to a page's first row clears both axes in Tabulator's virtual renderer.

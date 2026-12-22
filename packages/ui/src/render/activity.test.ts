@@ -7,16 +7,36 @@ import { AUTO_POLICY } from "../../../sql/src/auto";
 import { textSchema } from "../../../sql/src/output";
 import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
-import {
-  activityCsv,
-  activityDaysHtml,
-  activityEntryHtml,
-  activityFlagLabels,
-  activityGroupHtml,
-  activityJson,
-  activityMarkdownDays,
-  entryFlags,
-} from "./activity";
+import { activityDaysHtml, activityEntryHtml, activityGroupHtml } from "./activity";
+import { activityFile, activityFlagLabels, entryFlags } from "./activity-export";
+
+function render(
+  format: "md" | "csv" | "json",
+  entries: ActivityEntry[],
+  connection: string,
+  flags?: Map<string, string[]>,
+) {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  return [
+    ...activityFile(
+      format,
+      entries,
+      connection,
+      (id) => byId.get(id)!,
+      { locale: "en-US", timeZone: "UTC" },
+      (e) => flags?.get(e.id) ?? [],
+    ),
+  ].join("");
+}
+const activityMarkdownDays = (
+  entries: ActivityEntry[],
+  connection: string,
+  flags?: Map<string, string[]>,
+) => render("md", entries, connection, flags);
+const activityCsv = (entries: ActivityEntry[], flags?: Map<string, string[]>) =>
+  render("csv", entries, "", flags);
+const activityJson = (entries: ActivityEntry[], flags?: Map<string, string[]>) =>
+  render("json", entries, "", flags);
 
 const T = new Date("2026-01-01T09:30:00Z").getTime();
 
@@ -102,14 +122,14 @@ describe("render/activity", () => {
       error: "statement timeout",
     };
     expect(activityMarkdownDays([nextDay, approved, rejected], "prod-analytics", flags)).toBe(
-      "# Gatekeeper Audit Trail\n\n- Connection: prod-analytics\n- Days: 2026-01-01 to 2026-01-02 (2 days)\n- Queries: 3 (1 Failed · 1 Approved · 1 Declined)\n- Sessions: 2\n\n" +
-        "## 2026-01-01\n\n### gatekeeper (s1)\n- Harness: claude-code\n- Task: audit review\n\n" +
+      "# Gatekeeper Audit Trail\n\n- Connection: prod-analytics\n- Days: Jan 1, 2026 to Jan 2, 2026 (2 days)\n- Queries: 3 (1 Failed · 1 Approved · 1 Declined)\n- Sessions: 2\n\n" +
+        "## Jan 1, 2026\n\n### gatekeeper (s1)\n- Harness: claude-code\n- Task: audit review\n\n" +
         "#### 9:29:30 AM · Declined · Remove a user\n- Request: q_cd34\n- Reason: read-only only\n\n```sql\nDELETE FROM audit.users WHERE id = 1\n```\n\n" +
         "#### 9:30:00 AM · Approved · List account contacts\n- Flags: PII, sensitive value\n- Latency: 5.0s\n- Request: q_ab12\n- Rows returned: 3\n\n```sql\nSELECT email FROM audit.users\n```\n\n" +
-        "## 2026-01-02\n\n### codex (s2)\n- Harness: codex\n\n" +
+        "## Jan 2, 2026\n\n### codex (s2)\n- Harness: codex\n\n" +
         "#### 9:30:00 AM · Failed\n- Latency: 400ms\n- Request: q_ef56\n- Error: statement timeout\n\n```sql\nSELECT * FROM orders\n```\n",
     );
-    expect(activityMarkdownDays([approved], "", flags)).toContain("- Day: 2026-01-01\n");
+    expect(activityMarkdownDays([approved], "", flags)).toContain("- Day: Jan 1, 2026\n");
   });
 
   it("renders a session-day CSV export: BOM, session_id first, the SQL as written", () => {
@@ -305,6 +325,8 @@ describe("render/activity", () => {
     const csv = activityCsv([tricky]);
     // Formula-guarded intent, and the SQL with its line breaks, RFC-4180 quoted (doubled quote).
     expect(csv).toContain(",'=SUM(A1:A2),");
+    expect(activityCsv([{ ...tricky, id: "-5", rowCount: -5 }])).toContain(",'-5,-5,");
+    expect(activityCsv([{ ...tricky, intent: "x;=1+1;y" }])).toContain(",x;'=1+1;y,");
     expect(csv).toContain('"SELECT a,\n  b FROM t WHERE c = \'x""y\'"');
   });
 
@@ -374,6 +396,24 @@ describe("render/activity", () => {
       "postgresql",
     );
     expect(none).toContain('<span class="ix-fact">0 rows</span>');
+  });
+
+  it("counts lost confirmations separately from failures in every export", () => {
+    const unknown = {
+      ...approved,
+      state: "failed" as const,
+      error: "execution_unknown",
+      rowCount: null,
+    };
+    const failed = { ...unknown, id: "q_failed", error: "result not delivered" };
+    const rows = [unknown, failed];
+    expect(activityMarkdownDays(rows, "")).toContain("2 (1 Unconfirmed · 1 Failed)");
+    expect(activityMarkdownDays(rows, "")).toContain(" · Unconfirmed · ");
+    expect(activityCsv(rows)).toContain(",unconfirmed,");
+    expect(JSON.parse(activityJson(rows)).map((r: { status: string }) => r.status)).toEqual([
+      "failed",
+      "unconfirmed",
+    ]);
   });
 
   it("tells an unconfirmed or cancelled outcome from a failure or an expiry", () => {
@@ -503,24 +543,12 @@ describe("render/activity", () => {
     expect(stale).not.toContain('title="Approved automatically"');
   });
 
-  it("exports a refused read's evaluation and why, as the detail says it", () => {
-    const refused = {
-      id: "r9",
-      createdAt: Date.UTC(2026, 0, 1, 10),
-      decidedAt: Date.UTC(2026, 0, 1, 10, 1),
-      sessionId: "s1",
-      harness: null,
-      project: null,
-      sessionLabel: null,
-      sql: "SELECT email FROM customers",
-      intent: "Customer emails",
-      state: "rejected" as const,
-      reason: null,
-      error: null,
-      rowCount: null,
-      affectedRows: null,
+  it("omits plugin evaluations and holds from app exports", () => {
+    const row: ActivityEntry = {
+      ...approved,
+      autoHold: { sent: false, reason: "Sensitive source" },
       evaluation: {
-        provider: "typesafe" as const,
+        provider: "typesafe",
         model: "jev-1.13.0",
         policy: AUTO_POLICY,
         evaluatedAt: 1,
@@ -535,29 +563,8 @@ describe("render/activity", () => {
         },
       },
     };
-    const md = activityMarkdownDays([refused], "prod", new Map());
-    expect(md).toContain('- Evaluation: {"provider":"typesafe","model":"jev-1.13.0"');
-    expect(md).toContain(
-      "- Auto mode: jev-1.13.0 did not clear this read: it may reveal personal data.",
-    );
-    const failed = activityMarkdownDays(
-      [
-        {
-          ...refused,
-          evaluation: undefined,
-          autoHold: {
-            sent: true,
-            reason: "Evaluator or metadata unavailable",
-            failure: { stage: "http" as const, status: 503 },
-            model: "kev-latest",
-          },
-        },
-      ],
-      "prod",
-      new Map(),
-    );
-    expect(failed).toContain("- Auto mode: kev-latest answered with an error (HTTP 503).");
-    expect(failed).not.toContain("evaluation unfinished");
+    expect(activityMarkdownDays([row], "")).not.toMatch(/Evaluation:|Auto mode/);
+    expect(activityJson([row])).not.toMatch(/evaluation|autoHold/);
   });
 });
 

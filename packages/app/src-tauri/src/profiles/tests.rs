@@ -349,6 +349,7 @@ fn rename_replacement_and_stale_edits() {
     assert_eq!(first["profileId"], current["profileId"]);
     assert_eq!(first["destinationRevision"], current["destinationRevision"]);
     assert_eq!(current["readOnly"], false);
+    assert_eq!(store.targets()[0]["readOnly"], false);
     assert!(store.handle(&request, no_test).is_err());
     assert!(
         store
@@ -423,4 +424,26 @@ fn retry_after_failed_write_and_reject_bad_endpoints() {
     assert!(store.directory.profiles.is_empty());
     store.vault.0 = path;
     assert!(store.handle(&request, no_test).is_ok());
+}
+
+#[test]
+fn native_connection_colors_match_the_window() {
+    let css = include_str!("../../../src/appearance.css");
+    for rule in css.split("[data-color=\"").skip(1) {
+        let (name, value) = rule.split_once("\"]").unwrap();
+        let color: Color = serde_json::from_value(json!(name)).unwrap();
+        assert!(
+            value
+                .split('}')
+                .next()
+                .unwrap()
+                .contains(&format!("#{:06x}", color.rgb()))
+        );
+    }
+}
+
+#[test]
+fn legacy_preferences_without_protection_stay_locked() {
+    let pref: Preference = serde_json::from_value(json!({"id":Uuid::new_v4()})).unwrap();
+    assert!(pref.read_only);
 }

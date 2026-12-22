@@ -1,7 +1,22 @@
 import { version } from "../../../package.json";
+import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
-import { agents, catalog, history, profiles, result, reviews, scenario, TABLES } from "./fixtures";
+import type { Review } from "../src/review";
+import {
+  agents,
+  catalog,
+  feedbackDrafts,
+  history,
+  MIN,
+  profiles,
+  result,
+  reviews,
+  SQL,
+  scenario,
+  TABLES,
+  voidDuplicates,
+} from "./fixtures";
 
 // The window reaches its host only through the shell command and the desktop and controls
 // events (src/main.ts). This stands in for the native host and its service with fixtures, so
@@ -13,11 +28,34 @@ type Handler = (event: { payload: string }) => void;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
+let followUp: Review | undefined;
+const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
+const opening = scenario.health === "opening";
+const rejected = scenario.health === "rejected";
+const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) => ({
+  profileId,
+  destinationRevision,
+  mode: i || readOnly || scenario.lock || rejected || opening ? "read" : scenario.mode,
+  generation: "g",
+  offer: 1,
+  checking: scenario.health === "start" || opening,
+  opening: opening ? `opening-${profileId}` : undefined,
+  rejected,
+  connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
+  failures: Number(scenario.health) || 0,
+  age: rejected ? undefined : scenario.health === "due" ? 15 : 4,
+  databaseReadOnly: rejected ? undefined : scenario.lock === "database",
+  retry: scenario.health === "lost" ? 3 : undefined,
+}));
+let drafts = feedbackDrafts();
+let openFailed = false;
+let writing: { token: unknown; stop: () => void } | undefined;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
 const listeners = new Map<string, Handler[]>();
 const PAGE = 20;
+let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
   const all = decided.get(id) ?? [];
@@ -25,12 +63,16 @@ function page(id: string, before?: { decidedAt: number; id: string }) {
   return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
 }
 
-function settle(reference: string, decision: string, reason?: string) {
+function settle(body: Body) {
+  const { reference, decision } = body;
+  const reason = body.reason as string | undefined;
+  const flags = body.flags as Pick<Entry, "sensitivity"> | undefined;
   const row = pending.find((r) => r.reference === reference);
   if (!row) throw Error("unknown review");
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
     const rows = state === "approved" ? result(row.sql) : null;
+    if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
       id: row.id,
       createdAt: row.createdAt,
@@ -42,10 +84,13 @@ function settle(reference: string, decision: string, reason?: string) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
+      approval: state === "approved" ? { source: "human" } : undefined,
       reason: reason ?? null,
       error: null,
       rowCount: rows?.rowCount ?? null,
-      affectedRows: null,
+      affectedRows: rows?.affectedRows ?? null,
+      verdict: row.verdict,
+      sensitivity: flags?.sensitivity,
       kept: !!rows,
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
@@ -65,28 +110,147 @@ function shell(body: Body): unknown {
   switch (body.action) {
     case "version":
       return version;
+    case "systemVersion":
+      return "15.6";
+    case "feedback": {
+      const { action, id, ...fields } = body.input as Body;
+      if (action === "list") return { page: drafts, more: false };
+      const row = drafts.find((d) => d.id === id);
+      if (!row) throw Error("unknown draft");
+      if (scenario.feedback === `${action}-error`) throw Error("draft unavailable");
+      if (action === "get") return { ...row };
+      if (action === "save") Object.assign(row, fields);
+      if (action === "discard") drafts = drafts.filter((d) => d !== row);
+      return {};
+    }
+    case "openIssue":
+      if (scenario.feedback === "error" && !openFailed) {
+        openFailed = true;
+        throw Error("open failed");
+      }
+      drafts = drafts.filter((d) => d.id !== body.id);
+      return true;
     case "profiles":
       return directory;
-    case "accesses":
-      return {
+    case "accesses": {
+      if (scenario.invoices) {
+        const now = Date.now();
+        for (const row of pending) {
+          if (row.startedAt || row.expiresAt - now >= MIN) continue;
+          row.expiresAt = now + 5 * MIN;
+          // A new reference makes the open card use the renewed deadline too.
+          row.reference += "+";
+        }
+      }
+      const snapshot = {
+        drafts: drafts.length,
         agents: roster,
         lost: [],
         routes: [],
-        reviews: pending,
-        ready: directory.map((p) => p.profileId),
-        automatic: scenario.auto && directory[0] ? [directory[0].profileId] : [],
+        reviews: pending.map((row) => ({
+          ...row,
+          mode: modes.find((m) => m.profileId === row.profileId)?.mode,
+        })),
+        modes,
+        ready: modes.filter((m) => m.connected).map((m) => m.profileId),
+        automatic: [...automatic],
       };
+      // Let the window show the read's rows before the agent asks for the write.
+      if (followUp) {
+        pending.push(followUp);
+        followUp = undefined;
+      }
+      return snapshot;
+    }
     case "service":
+      return { state: scenario.service, usage: !!usage };
+    case "offerUsage":
+      return !scenario.invoices && usage === undefined;
+    case "usageShown":
+      usage ??= false;
+      return true;
+    case "setUsage":
+      if (scenario.usage === "error") throw Error();
+      usage = body.enabled === true;
+      return usage;
+    case "usageCommand":
+      return true;
+    case "serviceAction": {
+      const row = pending.find((r) => r.startedAt);
+      const profile = directory.find((p) => p.profileId === row?.profileId);
+      if (profile) return { running: profile.name, color: profile.settings.color };
       return { state: scenario.service };
+    }
     case "history":
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
+    case "auditDays": {
+      if (scenario.audit === "unavailable") throw Error("unavailable");
+      const groups = new Map<string, Entry[]>();
+      for (const entry of decided.get(String(body.profileId)) ?? []) {
+        const key = dayKey(entry.decidedAt!);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(entry);
+      }
+      return [...groups.values()].map((group) => ({
+        ts: group[0].decidedAt,
+        queries: group.length,
+        sessions: new Set(group.map((e) => e.sessionId)).size,
+      }));
+    }
+    case "auditCount": {
+      const ranges = body.ranges as [number, number][];
+      const rows = (decided.get(String(body.profileId)) ?? []).filter((e) =>
+        ranges.some(([a, b]) => e.decidedAt! >= a && e.decidedAt! < b),
+      );
+      return { queries: rows.length, sessions: new Set(rows.map((e) => e.sessionId)).size };
+    }
+    case "exportAudit":
+      if (scenario.audit === "error") throw Error("save failed");
+      if (scenario.audit === "writing")
+        return new Promise((resolve) => {
+          writing = { token: body.token, stop: () => resolve(false) };
+        });
+      return scenario.audit !== "cancel";
+    case "cancelAudit":
+      if (!writing || writing.token !== body.token) throw Error("unknown export");
+      writing.stop();
+      writing = undefined;
+      return null;
     case "rows": {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
       return result(entry.sql);
     }
+    case "autoMode":
+      if (body.enabled) automatic.add(String(body.profileId));
+      else automatic.delete(String(body.profileId));
+      return !!body.enabled;
+    case "dismissSchema":
+    case "mode":
+    case "connect":
+    case "disconnect": {
+      const m = modes.find((m) => m.profileId === body.profileId)!;
+      if (body.action === "dismissSchema") {
+        m.offer = 0;
+        return;
+      }
+      if (body.action === "mode") m.mode = body.mode as typeof m.mode;
+      else {
+        m.connected = body.action === "connect";
+        m.mode = "read";
+        m.retry = undefined;
+        m.checking = false;
+      }
+      m.generation += "+";
+      for (const row of pending)
+        if (row.profileId === m.profileId && !row.startedAt && row.verdict !== "read")
+          row.reference += "+";
+      return;
+    }
     case "review":
-      settle(String(body.reference), String(body.decision), body.reason as string | undefined);
+      if (body.decision === "confirm") return "confirmation";
+      if (body.decision === "dismiss") return;
+      settle(body);
       return true;
     case "settings": {
       const profile = directory.find((p) => p.editId === body.editId);
@@ -119,10 +283,19 @@ function shell(body: Body): unknown {
       return { misplaced: false };
     case "checkUpdate":
       return "current";
+    case "copy":
+      if (scenario.feedback === "copy-error") throw Error("copy failed");
+      return true;
+    case "cancelOpening": {
+      const mode = modes.find((m) => m.opening && m.opening === body.attempt);
+      if (mode) {
+        mode.opening = undefined;
+        mode.checking = false;
+      }
+      return true;
+    }
     case "editor":
     case "layout":
-    case "cancelOpening":
-    case "copy":
     case "releaseNotes":
     case "quit":
       return true;

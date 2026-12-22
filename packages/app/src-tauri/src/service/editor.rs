@@ -21,6 +21,10 @@ impl Host {
         }
     }
 
+    pub fn protected_edit(&self, edit: Uuid) -> Result<bool, ()> {
+        Ok(self.profiles.read_only(self.profiles.lookup(edit)?))
+    }
+
     pub fn editor_steps(&mut self, session: Option<Uuid>, edit: Option<Uuid>) -> Result<Value, ()> {
         let id = edit.map(|e| self.profiles.lookup(e)).transpose()?;
         let editor = session.map(|key| (key, id));
@@ -121,8 +125,13 @@ impl Host {
             self.access.draft.take();
             return Ok(json!({"connected":true}));
         }
+        let failed = matches!(state.stage, Stage::Failed(_));
         drop(state);
-        Ok(attempt.view(false, true))
+        let view = attempt.view(false, true);
+        if failed {
+            self.failure(crate::usage::Failure::ConnectionTest);
+        }
+        Ok(view)
     }
 
     pub fn local_action(&mut self, action: &str, attempt: Uuid) -> Result<Value, ()> {
