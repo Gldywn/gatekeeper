@@ -37,8 +37,8 @@ a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
 Add connection checks whether Beekeeper Studio's `app.db` exists on this Mac and
-opens nothing. If the person asks for the list, the app reads that file once,
-read-only, and closes it before showing anything. It takes the name, address,
+opens nothing. If the person asks for the list, the app opens that file
+read-only and closes it before showing anything. It takes the name, address,
 user, color and protection of each saved connection. Settings that can hold a
 certificate path or a cloud key only give a yes or no.
 If Beekeeper Studio changes how it writes the file at that very moment, SQLite

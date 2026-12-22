@@ -152,7 +152,17 @@ function browse(
       group.replaceChildren(...matches.map(({ line }) => line));
       if (!matches.length) group.innerHTML = '<p class="lined">No matching connections</p>';
     }
-    if (search) search.oninput = filterRows;
+    if (search) {
+      search.oninput = filterRows;
+      list.onkeydown = (event) => {
+        if (event.key !== "Escape" || !search.value) return;
+        event.stopPropagation();
+        event.preventDefault();
+        search.value = "";
+        filterRows();
+        search.focus();
+      };
+    }
     filterRows();
   }
   paint();

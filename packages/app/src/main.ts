@@ -29,7 +29,7 @@ import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells, labeled } from "./rail";
-import { revealTogether } from "./readiness";
+import { guardScreenClicks, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
@@ -52,6 +52,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   document.body.toggleAttribute("data-local-build", !!commit);
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
+  guardScreenClicks(main);
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
   const title = document.querySelector("header")!;
