@@ -1,4 +1,4 @@
-use crate::connection::{Connection, Tls};
+use crate::connection::{Cause, Connection, Fields, Tls};
 use pq_sys::{self as pq, ExecStatusType::*};
 use std::ffi::{CStr, CString};
 use std::io::{self, Read, Write};
@@ -25,11 +25,11 @@ pub fn probe() -> Result<(), ()> {
     } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
     let mut client = match Client::connect(&conn, 5000, false) {
         Ok(client) => client,
-        // A rejected login requires a profile change, not automatic retries.
-        Err(ConnectError::Failure(Some(code))) if code.starts_with("28") => return rejection(),
-        Err(ConnectError::Mismatch) if structure == "opening" => {
-            return io::stdout().write_all(b"false").map_err(|_| ());
+        Err(error) if structure.is_null() || structure == "opening" || structure == "health" => {
+            return serde_json::to_writer(io::stdout(), &error.cause()).map_err(|_| ());
         }
+        // Catalog probes reserve null for a rejected login.
+        Err(error) if error.cause() == Cause::Login => return rejection(),
         Err(_) => return Err(()),
     };
     let value = match structure {
@@ -130,8 +130,56 @@ fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
 }
 
 enum ConnectError {
-    Mismatch,
+    Local(Cause),
     Failure(Option<String>),
+}
+
+impl ConnectError {
+    fn cause(&self) -> Cause {
+        match self {
+            Self::Local(cause) => *cause,
+            Self::Failure(code) => match code.as_deref() {
+                Some(code) if code.starts_with("28") => Cause::Login,
+                Some("3D000") => Cause::Database,
+                Some("53300") => Cause::Busy,
+                _ => Cause::Unknown,
+            },
+        }
+    }
+
+    // libpq has no PGresult at startup. Only match its own diagnostics and
+    // the SQLSTATE-only format. Never pass the error buffer to the parent.
+    fn startup(fields: &Fields, msg: &str) -> Self {
+        let msg = msg.trim_end();
+        if let Some((_, code)) = msg.rsplit_once(":  ")
+            && let Some(code) = sqlstate(code)
+        {
+            return Self::Failure(Some(code));
+        }
+        let last = msg.lines().next_back().unwrap_or_default();
+        if fields.tls == Tls::VerifyFull {
+            if last.ends_with("failed: server does not support SSL, but SSL was required") {
+                return Self::Local(Cause::NoTls);
+            }
+            if last.contains("failed: SSL error: certificate verify failed") {
+                return Self::Local(Cause::Untrusted);
+            }
+            if last.ends_with(&format!(
+                "does not match host name \"{}\"",
+                fields.verified_name()
+            )) {
+                return Self::Local(Cause::Verification);
+            }
+        }
+        if last.starts_with("could not translate host name ")
+            || last
+                .ends_with("Is the server running on that host and accepting TCP/IP connections?")
+            || last.ends_with("timeout expired")
+        {
+            return Self::Local(Cause::Unreachable);
+        }
+        Self::Failure(None)
+    }
 }
 impl From<()> for ConnectError {
     fn from(_: ()) -> Self {
@@ -178,11 +226,11 @@ impl Client {
         } else {
             let addresses: Vec<_> = (fields.host.as_str(), fields.port)
                 .to_socket_addrs()
-                .map_err(|_| ())?
+                .map_err(|_| ConnectError::Local(Cause::Unreachable))?
                 .map(|addr| addr.ip().to_string())
                 .collect();
             if addresses.is_empty() {
-                return Err(().into());
+                return Err(ConnectError::Local(Cause::Unreachable));
             }
             (
                 vec![fields.verified_name(); addresses.len()].join(","),
@@ -236,34 +284,30 @@ impl Client {
         // Startup errors have no PGresult. Request severity and SQLSTATE only.
         unsafe { pq::PQsetErrorVerbosity(client.0, pq::PGVerbosity::PQERRORS_SQLSTATE) };
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // PQconnectStartParams has already started a nonblocking connect.
+        // Polling before write readiness can miss the socket's pending error.
+        let mut events = libc::POLLOUT;
         loop {
             use pq::PostgresPollingStatusType::*;
-            let events = match unsafe { pq::PQconnectPoll(client.0) } {
+            if unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_BAD {
+                wait(unsafe { pq::PQsocket(client.0) }, events, until)
+                    .map_err(|_| ConnectError::Local(Cause::Unreachable))?;
+            }
+            events = match unsafe { pq::PQconnectPoll(client.0) } {
                 PGRES_POLLING_OK => break,
                 PGRES_POLLING_READING => libc::POLLIN,
                 PGRES_POLLING_WRITING => libc::POLLOUT,
                 _ => {
-                    let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
-                    // This local libpq diagnostic selects copy only. All errors fail closed.
-                    if fields.tls == Tls::VerifyFull
-                        && msg.to_str().is_ok_and(|s| {
-                            s.trim_end().ends_with(&format!(
-                                "does not match host name \"{}\"",
-                                fields.verified_name()
-                            ))
-                        })
-                    {
-                        return Err(ConnectError::Mismatch);
+                    if unsafe { pq::PQconnectionNeedsPassword(client.0) } != 0 {
+                        return Err(ConnectError::Local(Cause::Login));
                     }
-                    return Err(ConnectError::Failure(
-                        msg.to_str()
-                            .ok()
-                            .and_then(|s| s.trim_end().rsplit_once(":  "))
-                            .and_then(|(_, code)| sqlstate(code)),
+                    let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
+                    return Err(ConnectError::startup(
+                        fields,
+                        msg.to_str().unwrap_or_default(),
                     ));
                 }
             };
-            wait(unsafe { pq::PQsocket(client.0) }, events, until)?;
         }
         if unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
             || (unsafe { pq::PQsslInUse(client.0) } != 0) != (fields.tls == Tls::VerifyFull)

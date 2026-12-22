@@ -111,6 +111,7 @@ function activity(row: ActivityRow): ActivityEntry {
         }
       : outcomeFacts(row.state, row.facts, row.rows_length);
   const policy = row.policy_json ? JSON.parse(row.policy_json) : undefined;
+  const ran = row.state === "approved" || row.state === "failed";
   return {
     id: row.id,
     createdAt: row.created_at,
@@ -126,13 +127,14 @@ function activity(row: ActivityRow): ActivityEntry {
     error: facts.error,
     rowCount: facts.rowCount,
     affectedRows: facts.affectedRows,
-    approval: policy?.approval,
+    // A withdrawn reservation stays in the policy for learning, but never ran.
+    approval: !ran && policy?.approval?.source === "automatic" ? undefined : policy?.approval,
     evaluation: policy?.evaluation,
     // Any token holder can write it: a malformed one reads as not recorded.
     autoHold: autoHoldRecord.safeParse(policy?.autoHold).data,
     // A malformed stored record reads as not recorded, never as an all-clear.
     sensitivity: sensitivityRecord.safeParse(policy?.sensitivity).data,
-    kept: (row.state === "approved" || row.state === "failed") && row.kept === 1,
+    kept: ran && row.kept === 1,
     declinedBy:
       row.state === "rejected" ? declinedBy.safeParse(policy?.declinedBy).data : undefined,
     ...(row.state === "rejected" && policy?.declinedBy === "human" && policy?.reasonTyped === true

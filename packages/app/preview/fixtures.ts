@@ -2,8 +2,9 @@ import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
+import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
-import type { Profile } from "../src/profile";
+import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 
@@ -22,20 +23,24 @@ const num = (key: string, fallback: number) => {
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
 };
 
+const automaticRead = num("judging", 0) > 0 && num("auto", 0) === 1;
 export const scenario = {
-  view: params.get("view"),
+  manual: params.has("manual"),
+  view: params.get("view") ?? (automaticRead ? "pending" : null),
+  local: params.get("local") === "1",
+  imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
-  queue: num("queue", invoices ? 1 : 3),
+  queue: num("queue", automaticRead || invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
   audit: params.get("audit"),
   // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
   autoStopMinutes: num("autoStopMinutes", 0),
   // How long an approved read runs before its result comes back.
-  delay: num("delay", 800),
+  delay: num("delay", automaticRead ? 3000 : 800),
   auto: num("auto", 0),
   mode:
     params.get("mode") === "destructive"
@@ -45,9 +50,15 @@ export const scenario = {
         : ("read" as const),
   lock: params.get("lock"),
   health: params.get("health"),
+  // With profiles=0 and view=test, exercise a failed connection test.
+  cause: params.get("cause"),
+  remote: params.has("remote"),
   changes: params.get("changes"),
   sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
+  update: params.get("update") ?? "current",
+  judging: num("judging", 0),
+  finding: params.get("finding"),
   // A menu command sent once the window is up: settings, agents, connect, about, checkUpdate.
   open: params.get("open"),
   usage: params.get("usage"),
@@ -57,10 +68,69 @@ export const scenario = {
   feedback: params.get("feedback"),
   kev: params.get("kev") ?? "unavailable",
   // How long the slow answers take: a database login, a model's key, files to remove.
-  wait: num("wait", 0),
+  wait: num("wait", automaticRead ? 3500 : 0),
   // 1 gives the oldest read a column to adjust, and one recommendation to review.
   marks: num("marks", 0),
 };
+
+export function importList(view: string): ImportList {
+  if (view === "unreadable") return { error: "unreadable" };
+  if (view === "unknown") return { error: "unknownFormat" };
+  return {
+    connections: candidates(view),
+    leftOut: ["standard", "mixed", "empty", "partial"].includes(view),
+    truncated: view === "limited" || view === "partial",
+  };
+}
+
+function candidates(view: string): Candidate[] {
+  const row = (
+    name: string,
+    color: Candidate["color"],
+    changes?: Partial<Candidate>,
+  ): Candidate => {
+    const database = name.toLowerCase().replaceAll(" ", "_");
+    return {
+      name,
+      color,
+      host: `${database.replaceAll("_", "-")}.example.com`,
+      port: 5432,
+      database,
+      user: "analyst",
+      tls: "verify-full",
+      readOnly: true,
+      caCertificate: false,
+      clientCertificate: false,
+      ...changes,
+    };
+  };
+  const first = row("Atlas", "Sky");
+  if (view === "one") return [first];
+  if (view === "many" || view === "limited" || view === "partial") {
+    const colors = ["Sky", "Mint", "Honey", "Iris", "Rose", "Graphite"] as const;
+    if (view !== "many")
+      return Array.from({ length: view === "limited" ? 500 : 493 }, (_, i) =>
+        row(`Store ${i + 1}`, colors[i % colors.length]),
+      );
+    return ["Atlas", "Books", "Catalog", "Events", "Ledger", "Orders", "Search", "Store"].flatMap(
+      (name, i) =>
+        ["", "Dev", "QA", "Stage", "Test"].map((env, j) =>
+          row(`${name} ${env}`.trim(), colors[(i + j) % colors.length]),
+        ),
+    );
+  }
+  if (view === "mixed")
+    return [
+      first,
+      row("Orders", "Mint", { database: "", readOnly: false }),
+      row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
+      row("Archive", "Iris", { caCertificate: true, clientCertificate: true }),
+      row("Local", "Graphite", { host: "localhost", tls: "disable" }),
+    ];
+  if (view === "empty" || view === "blank") return [];
+  if (view === "incomplete") return [row("Atlas", "Sky", { port: null }), row("Atlas", "Iris")];
+  return [first, row("Orders", "Mint", { readOnly: false }), row("Ledger", "Honey")];
+}
 
 export function feedbackDrafts(): FeedbackDraft[] {
   const paragraph =
@@ -329,13 +399,15 @@ export function reviews(list: Profile[]): Review[] {
   const [first, second] = list;
   if (!first) return [];
   const rows: Review[] = Array.from({ length: scenario.queue }, (_, i) => {
-    const [key, intent] =
-      invoices && i === 0
+    const count = automaticRead && i === 0 && scenario.finding === "clear";
+    const [key, intent] = count
+      ? (["status", "Count invoices by status"] as const)
+      : (automaticRead || invoices) && i === 0
         ? (["check", "Check two duplicate invoices"] as const)
         : PENDING[i % PENDING.length];
     const s = session(i);
     return {
-      id: `req_${(0xd05e7a1b3c96 + i * 104729).toString(16)}`,
+      id: `req_${(0xd05e7a1b3c96 + i * 104729 + (count ? 1 : 0)).toString(16)}`,
       reference: `ref-${i + 1}`,
       profileId: first.profileId,
       destinationRevision: first.destinationRevision,
@@ -683,7 +755,10 @@ export function catalog(): Catalog {
   return {
     policy: "sql-v6",
     selected: {
-      model: scenario.kev === "stalled" ? kevId : "jev-1.13.0",
+      model:
+        scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
+          ? kevId
+          : "jev-1.13.0",
       revision: "example",
       inUse: true,
       hasKey: scenario.kev !== "stalled",

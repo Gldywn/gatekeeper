@@ -82,7 +82,8 @@ export function createTemporaryTables({ db }: StoreContext) {
         OR (NOT g.allowed AND r.released = 0 AND r.state = 'pending'));`);
 }
 
-const unavailable = { reason: "Database unavailable." };
+const unavailable = "Database unavailable.";
+const unavailableResult = { reason: unavailable, gatekeeperWarnings: [unavailable] };
 
 type Retirement = "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
 
@@ -121,7 +122,7 @@ export function reject(
     result_json = ?, lease_id = NULL, lease_expires_at = NULL,
     policy_json = json_set(coalesce(policy_json,'{}'), '$.targetRejection', ?)
     WHERE id = ? AND state IN ('pending','leased')`)
-    .run(ctx.now(), JSON.stringify(unavailable), cause, id);
+    .run(ctx.now(), JSON.stringify(unavailableResult), cause, id);
   if (!change.changes) throw new Error();
   logAudit(ctx, { requestId: id, event: "rejected", fromState, toState: "rejected" });
   notifyDecision(ctx);
@@ -443,7 +444,7 @@ export function visible(ctx: StoreContext, request: GatekeeperRequest, registrat
       .get(request.id, registrationId)
   )
     return request;
-  return { ...request, state: "rejected" as const, result: unavailable };
+  return { ...request, state: "rejected" as const, result: unavailableResult };
 }
 
 export function pollSession(ctx: StoreContext, sessionId: string) {

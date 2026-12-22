@@ -1,7 +1,7 @@
 //! Only the native host owns an opening. A driver gets the prepared route alone.
 
 use crate::{
-    connection::{Connection, Tls},
+    connection::{Cause, Connection, Tls},
     executor::Probes,
     profiles::Setup,
 };
@@ -98,7 +98,7 @@ pub(crate) enum Failure {
     Command(usize),
     Taken,
     Timeout,
-    Verification,
+    Probe(Cause, bool),
     Connection,
 }
 
@@ -449,11 +449,7 @@ impl Attempt {
         let probes = Arc::new(Probes::default());
         let driver = probes.clone();
         let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
-            match driver.probe(route, serde_json::json!("opening")) {
-                Ok(serde_json::Value::Bool(true)) => Ok(()),
-                Ok(serde_json::Value::Bool(false)) => Err(Failure::Verification),
-                _ => Err(Failure::Connection),
-            }
+            driver.test(route)
         });
         attempt.probes = probes;
         attempt
@@ -464,7 +460,7 @@ impl Attempt {
         root: PathBuf,
         setup: Setup,
         conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Self {
         Self::spawn(root, setup, conn, false, probe)
     }
@@ -474,7 +470,7 @@ impl Attempt {
         setup: Setup,
         conn: Connection,
         disposable: bool,
-        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Self {
         let state = Arc::new(Mutex::new(Progress {
             stage: Stage::Running(1),
@@ -577,12 +573,14 @@ impl Run {
         root: &Path,
         setup: Setup,
         mut conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<(), Failure> + Send + 'static,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Result<(), Failure> {
         if !setup.valid() || !conn.fields.valid() {
             return Err(Failure::Connection);
         }
         let f = &conn.fields;
+        // A retry resolves the host again. Only the original host can justify offering it.
+        let local_host = f.local();
         let account = Account::resolve(root).map_err(|_| Failure::Command(1))?;
         account.args().map_err(|_| Failure::Unsupported)?;
         // A sign-in can make a previously unresolvable private name reachable.
@@ -682,7 +680,10 @@ impl Run {
             }
             thread::sleep(TICK);
         }
-        worker.join().map_err(|_| Failure::Connection)??;
+        worker
+            .join()
+            .map_err(|_| Failure::Connection)?
+            .map_err(|cause| Failure::Probe(cause, local_host))?;
         self.poll()?;
         {
             let mut state = self.state.lock().map_err(|_| Failure::Connection)?;

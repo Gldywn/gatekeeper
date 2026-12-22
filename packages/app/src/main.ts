@@ -4,6 +4,7 @@ import "./style.css";
 import "./profile.css";
 import "./agents.css";
 import "./appearance.css";
+import "./swarm.css";
 import "./permissions.css";
 import "./identity.css";
 import "./remember.css";
@@ -11,6 +12,7 @@ import "./ask.css";
 import "./modes.css";
 import "./feedback.css";
 import "./audit-export.css";
+import "./imports.css";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
@@ -22,12 +24,13 @@ import { firstConnection, firstStep } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
 import { feedback } from "./feedback";
+import { offerImport } from "./imports";
 import { models } from "./models";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells, labeled } from "./rail";
-import { revealTogether } from "./readiness";
+import { guardScreenClicks, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
@@ -45,9 +48,12 @@ declare global {
   }
 }
 
-function mount(version: string, profiles: Profile[]) {
+function mount(version: string, profiles: Profile[], commit: string | null) {
+  const build = commit ? `${version} (${commit.slice(0, 7)})` : version;
+  document.body.toggleAttribute("data-local-build", !!commit);
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
+  guardScreenClicks(main);
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
   const title = document.querySelector("header")!;
@@ -173,7 +179,7 @@ function mount(version: string, profiles: Profile[]) {
   function routes(current: Profile | undefined, back: () => void) {
     const connect = () => (current ? setup(main, current, back) : showConnection(true));
     const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
-    const settings = () => service(main, version, agents, back, decision, permissions);
+    const settings = () => service(main, build, agents, back, decision, permissions);
     const decision = () => void models(main, settings, agents, back, permissions);
     const permissions = () =>
       permissionSettings(main, profiles, settings, agents, decision, back, current);
@@ -200,22 +206,23 @@ function mount(version: string, profiles: Profile[]) {
         main.querySelector<HTMLButtonElement>(".gear:not([data-control])")?.click();
         main.querySelector<HTMLButtonElement>("[data-permissions]")?.focus();
       });
-    else service(main, version, agents, back, decision, permissions, tab === "restart");
+    else service(main, build, agents, back, decision, permissions, tab === "restart");
   }
   function edit(profile?: Profile) {
     active?.destroy();
     active = undefined;
     title.querySelector("button")?.remove();
+    editProfile(main, profile, (saved) => finishEdit(saved, !!profile), profiles);
+  }
+  function finishEdit(saved?: Directory, editing = false) {
     const before = profiles.length;
-    editProfile(main, profile, (saved?: Directory) => {
-      if (saved) {
-        profiles = labeled(saved.profiles);
-        selected = saved.profileId ?? selected;
-      }
-      const created = profiles.find((p) => p.profileId === saved?.profileId);
-      if (created && firstConnection(before, !!profile, saved)) return welcome(created);
-      showQueue(!saved);
-    });
+    if (saved) {
+      profiles = labeled(saved.profiles);
+      selected = saved.profileId ?? selected;
+    }
+    const created = profiles.find((p) => p.profileId === saved?.profileId);
+    if (created && firstConnection(before, editing, saved)) return welcome(created);
+    showQueue(!saved);
   }
   function welcome(profile: Profile) {
     const keep = () => showQueue();
@@ -251,6 +258,7 @@ function mount(version: string, profiles: Profile[]) {
     main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
     if (!profiles.length) close.remove();
     if (focus) main.querySelector("button")?.focus();
+    void offerImport(main, profiles, () => edit(), finishEdit);
   }
   if (profiles.length) showQueue(false);
   else showConnection();
@@ -270,7 +278,7 @@ function mount(version: string, profiles: Profile[]) {
     }
     if (payload === "update") return void updates.present().catch(() => {});
     if (document.querySelector("dialog[open], [inert]")) return;
-    if (payload === "about") return about(version);
+    if (payload === "about") return about(build);
     if (payload === "checkUpdate") return void updates.check();
     if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
     if (main.querySelector(".profile, [data-deny-input]")) return;
@@ -337,8 +345,11 @@ function mount(version: string, profiles: Profile[]) {
 async function start() {
   registerEngines({ postgresql: pgEngine });
   await revealTogether(document.body, async () => {
-    const [version, profiles] = await Promise.all([
-      window.__TAURI__.core.invoke("shell", { action: "version" }),
+    const [{ version, commit }, profiles] = await Promise.all([
+      window.__TAURI__.core.invoke("shell", { action: "version" }) as Promise<{
+        version: string;
+        commit: string | null;
+      }>,
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
       controls(),
       loadPgParser(wasmBytes),
@@ -351,7 +362,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
-    return () => mount(version, labeled(profiles));
+    return () => mount(version, labeled(profiles), commit);
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }

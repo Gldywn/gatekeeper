@@ -1,5 +1,5 @@
 -- No argument evaluation or type-based overload choice. Every candidate in
--- scope that accepts the call's argument count must be a parallel-safe built-in.
+-- scope that accepts the call's argument count must pass the catalog checks.
 WITH refs AS (
   SELECT q.kind, q.name, q.schema, q.args
   FROM jsonb_to_recordset($1::jsonb->'refs') q(kind text, name text, schema text, args int)
@@ -28,9 +28,10 @@ WITH refs AS (
      OR p.oid IS NULL OR p.pronamespace <> 'pg_catalog'::regnamespace OR p.oid >= 16384
      OR EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
                 AND d.objid=p.oid AND d.deptype='e') AS added,
-    -- Built-ins that run SQL text or open a named relation are not parallel safe. None takes
-    -- a row (field ref without a count); a field naming no column fails the permission plan.
-    (c.kind<>'field' OR c.args IS NOT NULL) AND p.proparallel IS DISTINCT FROM 's' AS opaque
+    -- A field without an argument count has a row as its base. A missing
+    -- column fails the permission plan before this check.
+    (c.kind<>'field' OR c.args IS NOT NULL) AND
+      (p.proparallel IS DISTINCT FROM 's' OR p.provolatile='v' OR p.proretset) AS opaque
   FROM candidates c LEFT JOIN pg_proc p ON p.oid=c.implementation
 ), rejected AS (
   SELECT * FROM judged WHERE added OR opaque

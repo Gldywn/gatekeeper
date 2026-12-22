@@ -7,7 +7,7 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-use crate::connection::{Certificate, Connection, Fields, Tls};
+use crate::connection::{Cause, Certificate, Connection, Fields, Tls};
 
 // Only the native editor owns these values. Connection is also the driver payload.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -166,10 +166,16 @@ pub enum Response {
 }
 
 impl Response {
-    pub fn finish(self, test: impl FnOnce(Connection) -> Result<bool, ()>) -> Value {
+    pub fn finish(self, test: impl FnOnce(Connection) -> Result<(), Cause>) -> Value {
         match self {
             Self::Done(value) => value,
-            Self::Probe(conn) => json!({"connected":test(conn) == Ok(true)}),
+            Self::Probe(conn) => {
+                let local = conn.fields.local();
+                match test(conn) {
+                    Ok(()) => json!({"connected":true}),
+                    Err(cause) => json!({"connected":false,"cause":cause,"local":local}),
+                }
+            }
         }
     }
 }
@@ -278,15 +284,18 @@ fn decode(value: &str) -> Result<String, ()> {
 }
 
 impl Connection {
-    fn same_endpoint(&self, other: &Self) -> bool {
+    fn same_login(&self, other: &Self) -> bool {
         let a = &self.fields;
         let b = &other.fields;
         a.host == b.host
             && a.server_name == b.server_name
             && a.port == b.port
             && a.user == b.user
-            && a.tls == b.tls
             && self.ca.as_ref().map(|v| &v.pem) == other.ca.as_ref().map(|v| &v.pem)
+    }
+
+    fn same_endpoint(&self, other: &Self) -> bool {
+        self.same_login(other) && self.fields.tls == other.fields.tls
     }
 
     fn same_destination(&self, other: &Self) -> bool {
@@ -692,7 +701,7 @@ impl Profiles {
             (None, Some(key), None) => self
                 .imported
                 .as_ref()
-                .filter(|(k, original)| *k == key && original.same_endpoint(&conn))
+                .filter(|(k, original)| *k == key && original.same_login(&conn))
                 .ok_or(())?
                 .1
                 .password

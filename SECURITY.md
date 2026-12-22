@@ -36,6 +36,20 @@ adapter also checks for recovery on the server. A missing or lost check prevents
 a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
+Add connection checks whether Beekeeper Studio's `app.db` exists on this Mac and
+opens nothing. If the person asks for the list, the app opens that file
+read-only and closes it before showing anything. It takes the name, address,
+user, color and protection of each saved connection. Settings that can hold a
+certificate path or a cloud key only give a yes or no.
+If Beekeeper Studio changes how it writes the file at that very moment, SQLite
+can still update a temporary file beside it.
+It never asks for a password, a stored URL or an SSH secret, and never opens the
+key file or a certificate. SQLite reads whole pages, so secrets stored there can
+pass through the app's memory. Only PostgreSQL connections over TCP without an
+SSH tunnel or cloud login are offered. The form keeps the saved read-only
+setting. The app checks each value like typed text. Nothing
+is saved, tested or sent to agents until the person does it in the form.
+
 Only use commands you trust. When a granted request needs a closed
 connection, the app can run the saved list even with its window hidden.
 A new authorized request can start a new opening after failure or Disconnect.
@@ -87,18 +101,21 @@ Auto mode requires a faithful value-free rewrite, a complete in-budget
 model decision and catalog evidence for direct calls in the execution
 session. It never plans the proposed SQL to obtain that evidence. An
 unverified direct call or a model concern requires human approval. Every
-direct call must also resolve only to built-ins marked parallel safe. This
-holds built-ins that interpret masked arguments as SQL or relation names,
-which PostgreSQL 16 marks restricted or unsafe, and a test pins those
-markings. A read that names a view also waits for review, since the checks
+direct call must also resolve only to parallel-safe built-ins that are
+neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
+interpret masked arguments as SQL or relation names as parallel restricted
+or unsafe. A test pins those markings.
+A read that names a view also waits for review, since the checks
 cannot see what its definition runs. A materialized view is stored data and
 passes. Row security policies, foreign tables, operator classes and the
 expressions of indexes, constraints, extended statistics and partition keys
 can still conceal calls, and a read they hide can escape Always ask or a data
-mark. A direct call to a parallel-safe built-in that reads outside tables
-still relies on the model. For direct references the driver
-checks names in the same session before automatic dispatch. An unresolved
-reference or a matching permission requires human review. The service
+mark. A type named in a masked argument can also run user code during
+conversion. Some stable built-ins that read server settings or file metadata,
+such as `current_setting` and `pg_tablespace_location`, still depend on the model.
+For direct references the driver checks names in the same session
+before automatic dispatch. An unresolved reference or a matching permission
+requires human review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.
@@ -258,6 +275,9 @@ The app makes the following outbound requests.
 | This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |
 | `https://usage.trygatekeeper.dev/v1/ping` | Daily version ping in Developer ID builds. [Stop the daily ping](docs/USAGE-DATA.md#stop-the-daily-ping). |
 | `https://usage.trygatekeeper.dev/v1/events` | Only if you turn on [usage statistics](docs/USAGE-DATA.md#optional-usage-statistics) in a Developer ID build. |
+
+[Local installs](docs/RELEASING.md#run-the-latest-main-before-a-release) and
+[local disk images](docs/RELEASING.md#build-a-disk-image-for-this-mac-only) send neither usage request.
 
 The native host sends both [usage requests](docs/USAGE-DATA.md) without
 cookies, credentials or redirects. The webview has no permission to contact

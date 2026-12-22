@@ -254,6 +254,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT initcap('a')",
         "SELECT initcap('a', 'b')",
         "SELECT ('1').counter",
+        "SELECT a.v ->> 'ref' FROM items CROSS JOIN LATERAL jsonb_array_elements('[{}]'::jsonb) a(v)",
       ])
         expect(await auto(sql), sql).toMatchObject(held);
       // A user overload that cannot take the call's argument count stays out of scope.
@@ -265,7 +266,6 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT count(*), row_number() OVER () FROM items",
         "WITH wanted(id) AS (VALUES (1),(2)) SELECT * FROM wanted WHERE id IN (1,2)",
         "SELECT json_build_object('rows',COALESCE(json_agg(json_build_object('id',id)),'[]'::json)) FROM items",
-        "SELECT a.v ->> 'ref' FROM items CROSS JOIN LATERAL jsonb_array_elements('[{}]'::jsonb) a(v)",
       ])
         expect(await auto(sql), sql).toMatchObject({ ok: true });
       expect(await auto("SELECT missing FROM items")).toMatchObject({

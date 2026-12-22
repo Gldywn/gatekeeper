@@ -135,7 +135,8 @@ pub fn exercise(window: &WebviewWindow, key: &str) -> Result<String, ()> {
                 .to_string());
         }
         "inert" | "add-0" | "paste" | "keep" | "check" | "menu-2" | "up-2" | "menu-1"
-        | "remove-1" | "pair" | "test-0" | "save-0" | "output-0" | "disconnect-0" | "retry-0" => {
+        | "remove-1" | "pair" | "test-0" | "test-1" | "save-0" | "output-0" | "disconnect-0"
+        | "retry-0" => {
             unsafe extern "C" {
                 fn exercise_control(key: *const libc::c_char, port: u16) -> bool;
             }

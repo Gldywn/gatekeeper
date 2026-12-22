@@ -115,11 +115,7 @@ if [[ ${2:-} != --verify ]]; then
   fi
 fi
 
-developer_id() {
-  echo "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6]" \
-    "and certificate leaf[field.1.2.840.113635.100.6.1.13]" \
-    "and certificate leaf[subject.OU] = \"$1\""
-}
+source "$(dirname "$0")/developer-id.sh"
 codesign --verify --deep --strict "$app"
 team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 [[ $team == "not set" || $team =~ ^[A-Z0-9]{10}$ ]] || fail "Not ad hoc or Developer ID"

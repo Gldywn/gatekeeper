@@ -1,5 +1,18 @@
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cause {
+    NoTls,
+    Untrusted,
+    Verification,
+    Unreachable,
+    Login,
+    Database,
+    Busy,
+    Unknown,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tls {
@@ -40,7 +53,11 @@ pub struct Connection {
     pub ca: Option<Certificate>,
 }
 
-fn tcp_host(host: &str) -> bool {
+pub(crate) fn plain(text: &str) -> bool {
+    text.len() <= 1024 && !text.contains(char::is_control)
+}
+
+pub(crate) fn tcp_host(host: &str) -> bool {
     if host.parse::<IpAddr>().is_ok() {
         return true;
     }
@@ -57,6 +74,11 @@ fn tcp_host(host: &str) -> bool {
 }
 
 impl Fields {
+    pub fn local(&self) -> bool {
+        self.host.eq_ignore_ascii_case("localhost")
+            || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
     pub fn verified_name(&self) -> &str {
         if self.server_name.is_empty() {
             &self.host
@@ -75,6 +97,6 @@ impl Fields {
             && self.name.encode_utf16().count() <= 200
             && [&self.name, &self.user, &self.database]
                 .iter()
-                .all(|s| s.len() <= 1024 && !s.contains(char::is_control))
+                .all(|s| plain(s))
     }
 }

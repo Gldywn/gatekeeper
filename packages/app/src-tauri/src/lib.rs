@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+pub mod beekeeper;
 pub mod connection;
 pub mod executor;
 #[cfg(target_os = "macos")]
@@ -19,3 +21,5 @@ pub mod service;
 pub mod update;
 #[cfg(target_os = "macos")]
 pub mod usage;
+
+pub const LOCAL_COMMIT: Option<&str> = option_env!("GATEKEEPER_LOCAL_COMMIT");

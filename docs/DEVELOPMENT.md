@@ -47,8 +47,9 @@ Use checkout and home paths without whitespace for Make and Cargo.
 Run `pnpm run bundle` from `packages/app` for an ad hoc build, signed as
 [App signing](RELEASING.md#app-signing) describes. Run
 `node src-tauri/check-bundle.mjs --ad-hoc` there to verify the signatures, check for
-build paths and start the packaged service on disposable state. The native build exports Node's
-bundled roots, compiles libpq, OpenSSL and the Swift relay, and builds
+build paths and start the packaged service on disposable state. The native build exports the
+service Node distribution's [pinned TLS roots](RELEASING.md#postgresql-tls-roots),
+compiles libpq, OpenSSL and the Swift relay, and builds
 `better_sqlite3.node` against the service headers in a separate directory.
 The app needs neither Node nor the workspace at runtime.
 
@@ -89,6 +90,11 @@ Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
 Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
 a failed read, a cancelled save panel or a failed save. With `audit=writing`,
 the save waits until you press Cancel, Close or Escape.
+Use `profiles=0&imports=standard` for the Beekeeper Studio offer at first launch.
+Use `profiles=1&view=import&imports=mixed` for an existing connection, a missing
+field and certificate choices. Other `imports` values are `one`, `incomplete`,
+`many`, `limited`, `partial`, `blank`, `empty`, `unreadable` and `unknown`.
+The preview keeps saved connections until reload.
 Port 5199 is held strictly, so a second worktree adds `--port <free port>`. An action the
 fixtures do not answer logs `[preview]` and its name in the console. The preview cannot show
 what the native host draws: the window frame, the connection editor's native fields, menus
@@ -109,7 +115,7 @@ Keep the window active and the pointer outside the sidebar.
 
 Give the command more than its 10-minute budget so it can clean up on timeout.
 It stops the container on exit. If the runner dies, an independent timer stops
-PostgreSQL after 15 minutes. Snapshots stay under `.orch/state/<uuid>/`.
+PostgreSQL after 15 minutes. Snapshots stay under `.scratch/state/<uuid>/`.
 
 Outside the checkout, the app uses `/private/tmp/gk-<installation-id>` for Unix
 sockets. A forced exit can leave that directory behind. macOS may keep preferences,
@@ -199,7 +205,7 @@ This sends the questions and parameterized SQL to TypeSafe twice per eligible
 case. Identifiers remain visible. No database or running app is needed.
 The benchmark accepts no external corpus or endpoint.
 
-The report under `.orch/295/engine/` contains case IDs, labels, column flags,
+The report under `.scratch/engine/` contains case IDs, labels, column flags,
 timings and scores. It stops on the first unavailable result. Each candidate
 threshold uses both development passes. Use the midpoint between the highest
 harmless score and the lowest positive score if the groups separate. Otherwise,
@@ -319,7 +325,7 @@ pnpm --filter @gatekeeper/app run kev:proof                   # the proof app (G
 
 `kev:check --model` needs an ad hoc helper and leaves Metal's shader cache, about 11 MB, in the
 per-user cache folder. `kev:proof` builds the proof app and installs Kev from the files above into
-a new folder under `.orch/state`. It scores through the app's own channel, removes Kev, installs it
+a new folder under `.scratch/state`. It scores through the app's own channel, removes Kev, installs it
 again and restarts with nothing left to install from. Keep its window focused. With
 `GATEKEEPER_SIGNING_IDENTITY`, for the helper and for this command, it proves the sandboxed pair
 and keeps the models in the proof app's group container. `--hub` leaves the small model files out,

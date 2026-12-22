@@ -53,15 +53,106 @@ A Developer ID build also checks the relay that asks for a credential and the pa
 the read driver against the team in the app's own signature. Ad hoc builds compare code
 hashes only.
 
-Before distribution, run `node packages/app/src-tauri/check-bundle.mjs --signed`
-on the signed app. It verifies every signature and entitlement, checks that no test code is
+## Build a notarized disk image
+
+Use the [Mac build prerequisites](DEVELOPMENT.md#mac-app), Xcode, `jq` and an
+interactive Finder session. Keep the Developer ID Application identity and
+notarization credentials in the login keychain. Once, create a local profile
+with `xcrun notarytool store-credentials`. Choose an unused profile name and
+provide your Apple Account and [Team ID](https://developer.apple.com/help/glossary/team-id/).
+Enter an [app-specific password](https://support.apple.com/en-us/102654)
+only at Apple's secure prompt.
+
+Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
+at its root to use the same pinned dependencies as CI. The script compares the
+lockfile with the copy in the default pnpm virtual store. Keep the checkout
+unchanged until the script exits.
+From the repository root in zsh, select the identity by its certificate hash
+from the first command and enter the saved profile name.
+
+```zsh
+security find-identity -v -p codesigning
+read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profile: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" GATEKEEPER_NOTARY_PROFILE="$profile" packages/app/scripts/release.sh
+```
+
+The script uses the same bundle build as CI. It requires a Developer ID signature.
+`check-bundle.mjs --signed` verifies signatures and entitlements, checks that no test code is
 in the release, then starts the
-hardened service to load SQLite and the PostgreSQL grammar together. Stop the
-release on any failure.
+hardened service to load SQLite and the PostgreSQL grammar together.
+`codesign --verify --strict --deep` must pass on the copy used for submission.
+The script displays and logs `syspolicy_check notary-submission` for diagnosis.
+Even if that check fails, the script submits the zipped app to
+[Apple](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+and staples the ticket to the app. It checks the app with `syspolicy_check distribution`.
 
-### Kev helper
+After the build and before the first upload, the script checks permission to
+control Finder for the disk image layout. This lets programs launched from any
+window of that terminal app control Finder and the files it can access. Revoke
+the grant after the run in System Settings under Privacy & Security, Automation.
+Before the next release, enable Finder there for the same terminal app.
+macOS remembers the previous decision and may skip the prompt.
+For error `-1743` in Terminal, `tccutil reset AppleEvents com.apple.Terminal` resets
+all of Terminal’s automation decisions so macOS can ask again.
 
-The same script signs the Kev helper, `GatekeeperKev.app`, built separately (see
+The script reopens the compressed image read-only to check the layout and the
+stapled copy. It signs the image, submits it separately
+and staples its own ticket. Both submissions must be accepted with no reported
+issues. Both artifacts must pass `codesign`, `stapler validate` and `spctl`.
+
+The script prints each submission ID before waiting for Apple. If notarization
+fails or Apple reports issues, the terminal shows the available summary and issues.
+Keep `release.log` and both `*.notary.json` reports in the private run directory
+under `.scratch/`. Only use `Gatekeeper.dmg` after the script prints
+`Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
+The command above prepares the files without uploading them to GitHub.
+
+### Build a disk image for this Mac only
+
+To use the app on the Mac that builds it before notarization is available, run the script
+with `--local`. It needs the same clean checkout, Developer ID identity and Finder
+permission, but no notary profile.
+
+```zsh
+read 'identity?Developer ID Application hash: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" packages/app/scripts/release.sh --local
+```
+
+It builds, signs and checks the app and its disk image as for a release, then stops. It
+contacts Apple only for the signature timestamps, builds no plugin files and refuses
+`--upload`. The last line is the path of the image,
+`Gatekeeper-local-<commit>-not-notarized.dmg`.
+
+macOS requires notarization only for files marked with the `com.apple.quarantine` attribute,
+which browsers and AirDrop add. Never share this image: another Mac would block it. The app
+uses the same data and Keychain items and checks for updates. Like a
+[local install](#run-the-latest-main-before-a-release), it shows
+the commit beside its version and sends no [usage data](USAGE-DATA.md).
+
+### Run the latest main before a release
+
+Maintainers need a clean checkout of `main` and exactly one valid Developer ID Application
+identity for Gatekeeper’s team. Use Xcode, `jq` and the [Mac build prerequisites](DEVELOPMENT.md#mac-app)
+with the service Node installed through `mise`.
+On first use and after reviewing lockfile changes, run `pnpm install --frozen-lockfile` and
+`cargo fetch --locked --target aarch64-apple-darwin --manifest-path packages/app/src-tauri/Cargo.toml`.
+
+From the repository root, `pnpm run app:install` builds and signs the checked-out commit,
+asks Gatekeeper to quit, replaces it in Applications and reopens it with your connections and history.
+It refuses unknown or newer builds and keeps the previous copy if the app or service fails to start.
+The app shows its commit, sends no [usage data](USAGE-DATA.md) and still receives published updates.
+
+## PostgreSQL TLS roots
+
+The app and the conformance build use the [bundled root certificates](https://nodejs.org/api/tls.html#tlsrootcertificates)
+from the exact Node version in `packages/app/src-tauri/service-node-version`.
+On macOS the build verifies the Node signature before exporting them. On every
+platform `roots.mjs` checks the version and SHA-256 of the PEM file. When changing
+Node, compare the certificates added and removed before changing that digest.
+Run the [native TLS test](DEVELOPMENT.md#mac-app) after rebuilding. A custom CA
+replaces the embedded roots for that connection.
+
+## Kev helper
+
+`packages/app/scripts/sign.sh` signs the Kev helper, `GatekeeperKev.app`, built separately (see
 [DEVELOPMENT.md](DEVELOPMENT.md#kev-helper)). It signs exactly the Mach-O files that
 `packages/app/kev/helper.json` lists under `code`, libraries first, each with an identifier
 derived from its path, then the bundle, which signs the launcher. A Developer ID build hardens
@@ -120,12 +211,13 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
   (`force-tag-creation`), with no assets. Nobody sees a release until a human publishes it.
 - **Signing stays on the owner's Mac.** The Developer ID identity and the notarization
   credentials live in the owner's login keychain and never enter the repository or CI. The
-  release script signs, notarizes and staples the app and its disk image, builds the signed
-  update archive, and attaches them to the draft.
+  release script signs, notarizes and staples the app and its disk image. With
+  `--upload` it attaches the disk image and frozen plugin to the draft.
+  The signed update archive is still pending.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
 
-Leave the Release PR open until the release script can produce the signed assets.
+Leave the Release PR open until the release script also produces the signed update archive and `latest.json`.
 
 ## The Beekeeper Studio plugin in app releases
 
@@ -138,6 +230,16 @@ Beekeeper's community registry then keep installing the plugin, and Beekeeper's 
 update, on by default for a plugin installed from its plugin manager, moves installed 1.3.1
 copies to 1.3.2.
 
+CI and `release.sh` run the same packaging script. It checks the frozen file list,
+SHA-256 checksums, plugin ID and version, then tests the ZIP and compares its
+manifest with the standalone file.
+
+For a release, sign in with GitHub CLI and append `--upload` to the
+`packages/app/scripts/release.sh` command above. The script checks that the tag
+for the root `package.json` version points to the built commit and that the
+release is a draft. It uploads `Gatekeeper.dmg`, `manifest.json` and
+`gatekeeper-1.3.2.zip` together. It never publishes the draft or replaces assets.
+
 Use **Gatekeeper** as the release title. Include these lines in the release notes.
 
 ```markdown
@@ -145,9 +247,6 @@ Download the signed and notarized disk image for Apple Silicon Macs running macO
 
 The ZIP file and `manifest.json` are for the Beekeeper Studio plugin. [Plugin setup and troubleshooting](https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md)
 ```
-
-The release script does not attach the plugin assets yet. Wire that step before the first app release is
-published.
 
 The frozen build never looks up the latest release, so it does not offer app versions as
 plugin updates. Until a copy installed from the `v1.3.1` release moves to 1.3.2, its version
@@ -204,7 +303,8 @@ These need a human with account access. None of them are in the repo.
    app's `Cargo.toml` and `Cargo.lock` and the two skills' `SKILL.md`, with the same version
    in all of them.
 3. Merge it. release-please creates the draft release and its tag.
-4. Run the release script on the owner's Mac against that tag, and attach its assets.
+4. From that tag on the owner's Mac, run the release script with `--upload`.
+   Check that the draft includes the disk image, both plugin files and the update assets.
 5. Publish the draft as the latest release, not a prerelease.
 
 If a step needs a retry, delete the draft's assets and run the script again; the draft and

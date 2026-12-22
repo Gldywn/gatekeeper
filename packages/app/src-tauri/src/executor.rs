@@ -1,4 +1,4 @@
-use crate::connection::Connection;
+use crate::connection::{Cause, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -152,20 +152,19 @@ pub struct Probes {
 }
 
 impl Probes {
-    /// Ok(false) is a rejected login, which needs a profile change rather than a retry.
-    pub fn test(&self, connection: Connection) -> Result<bool, ()> {
+    pub fn test(&self, connection: Connection) -> Result<(), Cause> {
         #[cfg(feature = "proof")]
         if !isolated_database(&connection) {
             return if connection.fields.user == "analyst" {
-                Ok(true)
+                Ok(())
             } else {
-                Err(())
+                Err(Cause::Unknown)
             };
         }
-        match self.probe(connection, Value::Null)? {
-            Value::Bool(true) => Ok(true),
-            Value::Null => Ok(false),
-            _ => Err(()),
+        match self.probe(connection, Value::Null) {
+            Ok(Value::Bool(true)) => Ok(()),
+            Ok(value) => Err(serde_json::from_value(value).unwrap_or(Cause::Unknown)),
+            Err(()) => Err(Cause::Unknown),
         }
     }
 

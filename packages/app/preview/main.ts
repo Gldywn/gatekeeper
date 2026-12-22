@@ -21,12 +21,33 @@ if (view) {
       }
       throw Error("Missing fixture control");
     }
-    if (view === "audit" || view === "export") {
+    if (view === "add" || view === "import") {
+      if (scenario.profiles) await click(".add button");
+      if (view === "import") await click(".import-offers button");
+    } else if (view === "test") {
+      await click("main .btn");
+      const fields = {
+        name: "Books",
+        host: scenario.remote ? "db.example.com" : "localhost",
+        user: "analyst",
+        database: "books",
+        password: crypto.randomUUID().slice(0, 10),
+      };
+      for (const [name, value] of Object.entries(fields)) {
+        const input = document.querySelector<HTMLInputElement>(`.profile [name="${name}"]`)!;
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      await click(".profile .test");
+    } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');
       if (view === "export") {
         await click("[data-export-open]:not([hidden])");
         if (scenario.audit === "error") await click(".audit-export .btn:enabled");
       }
+    } else if (view === "disable" || view === "restart" || view === "retry") {
+      await click(view === "disable" ? ".servicebox .danger" : ".servicebox .control");
+      if (view !== "retry") await click("dialog [value=yes]");
     } else if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
     else if (view === "settings") await click(".bar .gear");
     else {

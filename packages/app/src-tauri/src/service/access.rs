@@ -2,6 +2,7 @@ mod health;
 mod routes;
 
 use super::*;
+use crate::connection::Cause;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Deserialize, Clone, PartialEq)]
@@ -30,7 +31,7 @@ impl Prompt {
     }
 }
 
-type Probe = std::thread::JoinHandle<Result<bool, ()>>;
+type Probe = std::thread::JoinHandle<Result<(), Cause>>;
 struct Collection {
     lease: Uuid,
     route: Option<Uuid>,
@@ -43,7 +44,7 @@ enum Opening {
     // probe rejected this edit and the worker cannot make it ready again.
     Checking(Probe, Option<u64>),
     Ready,
-    Lost(Instant),
+    Lost(Instant, Cause),
     Rejected,
 }
 
@@ -53,15 +54,15 @@ impl Opening {
             Ok(value @ Value::Object(_)) => (Self::Ready, value),
             Ok(Value::Bool(false)) => (Self::Ready, Value::Null),
             Ok(Value::Null) => (Self::Rejected, Value::Null),
-            _ => (Self::after_probe(now, Err(())), Value::Null),
+            _ => (Self::after_probe(now, Err(Cause::Unknown)), Value::Null),
         }
     }
 
-    fn after_probe(now: Instant, result: Result<bool, ()>) -> Self {
+    fn after_probe(now: Instant, result: Result<(), Cause>) -> Self {
         match result {
-            Ok(true) => Self::Ready,
-            Ok(false) => Self::Rejected,
-            Err(()) => Self::Lost(now + health::RETRY),
+            Ok(()) => Self::Ready,
+            Err(Cause::Login) => Self::Rejected,
+            Err(cause) => Self::Lost(now + health::RETRY, cause),
         }
     }
 }
@@ -171,7 +172,7 @@ impl Access {
                 else {
                     unreachable!()
                 };
-                let result = worker.join().unwrap_or(Err(()));
+                let result = worker.join().unwrap_or(Err(Cause::Unknown));
                 *state = match delay {
                     Some(_) => Opening::after_probe(now, result),
                     None => Opening::Rejected,
@@ -185,7 +186,7 @@ impl Access {
             return None;
         }
         match self.openings.get(&key) {
-            Some(Opening::Lost(at)) if now >= *at => Some(health::RETRY.as_secs()),
+            Some(Opening::Lost(at, _)) if now >= *at => Some(health::RETRY.as_secs()),
             None | Some(Opening::Ready) => Some(0),
             _ => None,
         }
@@ -534,7 +535,7 @@ impl Host {
             .filter(|(key, _)| self.access.pending.contains(key))
             .filter_map(|((id, _), state)| {
                 let seconds = match state {
-                    Opening::Lost(at) => at
+                    Opening::Lost(at, _) => at
                         .saturating_duration_since(Instant::now())
                         .as_secs_f64()
                         .ceil() as u64,
@@ -550,9 +551,15 @@ impl Host {
         let modes = self.connection_modes(&roster)?;
         let mut reviews = self.reviews.snapshot();
         let routes = self.access.snapshot(&mut reviews);
-        Ok(
-            json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()}),
-        )
+        let mut reply = json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()});
+        // The cards come first in `reviews`, before the requests waiting for a connection.
+        let rows = reply["reviews"].as_array_mut().ok_or(())?;
+        for (row, judging) in rows.iter_mut().zip(self.judging(&grants)) {
+            if let Some(source) = judging {
+                row["judging"] = source;
+            }
+        }
+        Ok(reply)
     }
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {
@@ -603,7 +610,7 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
     access.open(key, now, || {
         std::thread::spawn(move || {
             wait.recv().unwrap();
-            Ok(false)
+            Err(Cause::Login)
         })
     });
     access.reset();
@@ -628,7 +635,7 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
     });
     for _ in 0..4 {
         access.open((key.0, Uuid::new_v4()), now, || {
-            std::thread::spawn(|| Err(()))
+            std::thread::spawn(|| Err(Cause::Unknown))
         });
     }
     access.open((key.0, Uuid::new_v4()), now, || panic!("fifth worker"));
@@ -640,7 +647,7 @@ fn a_catalog_rejection_survives_a_concurrent_readiness_result() {
     let mut access = Access::default();
     let now = Instant::now();
     let key = (Uuid::new_v4(), Uuid::new_v4());
-    access.open(key, now, || std::thread::spawn(|| Ok(true)));
+    access.open(key, now, || std::thread::spawn(|| Ok(())));
     access.reject(key);
     assert!(access.rejected(key));
     while matches!(access.openings.get(&key), Some(Opening::Checking(..))) {

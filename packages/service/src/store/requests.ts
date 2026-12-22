@@ -270,7 +270,7 @@ export function resolve(
   // replace it. From leased (a rejection, or after a withdrawn attempt) this result's applies.
   const replace = row.state !== "executing" && Boolean(sensitivity || prior?.sensitivity);
   const declinedBy = outcome.status === "rejected" ? outcome.declinedBy : undefined;
-  const reasonTyped = outcome.status === "rejected" && outcome.reasonTyped === true;
+  const reasonTyped = outcome.status === "rejected" && !!outcome.typedReason;
   const policy =
     autoHold || replace || declinedBy || heavy
       ? {
@@ -299,7 +299,11 @@ export function resolve(
           ...(outcome.affectedRows !== undefined ? { affectedRows: outcome.affectedRows } : {}),
         }
       : outcome.status === "rejected"
-        ? { reason: outcome.reason ?? null }
+        ? {
+            reason: outcome.reason ?? null,
+            typedReason: outcome.typedReason,
+            gatekeeperWarnings: outcome.gatekeeperWarnings,
+          }
         : { error: outcome.error };
   const now = ctx.now();
   ctx.db.transaction(() => {
