@@ -188,8 +188,10 @@ fn a_new_test_must_wait_for_the_previous_listener_to_stop() {
         r#"FIXTURE_KIND=slow exec "$HOME/helper" --ignored --exact opening::tests::helper --nocapture"#,
         true,
     )]);
-    let mut access = Access::default();
-    access.draft = Some(Attempt::start(root.clone(), commands, conn, |_| panic!()));
+    let mut access = Access {
+        draft: Some(Attempt::start(root.clone(), commands, conn, |_| panic!())),
+        ..Access::default()
+    };
     let file = root.join("fixture home/slow");
     wait(|| file.exists());
     let addr = std::fs::read_to_string(file).unwrap();
