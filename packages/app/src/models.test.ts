@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { localModelName } from "../../shared/src/local-model";
 import { spinner } from "./appearance";
 import {
   type Catalog,
@@ -94,6 +95,15 @@ it("keeps OpenAI Decisions out of the keyboard path and an empty local list read
   expect(list).toContain('<div class="bunch">Unavailable</div>');
   expect(list).toContain("<b>OpenAI Decisions</b><small>Coming soon</small>");
   expect(list.match(/data-open/g)).toHaveLength(1);
+});
+
+it("announces the local model without offering the unpublished helper", () => {
+  const list = library({
+    ...catalog,
+    available: [{ ...local, name: "Kev-4B", state: "unavailable", downloadBytes: null }],
+  });
+  expect(list).toContain(`<b>${localModelName}</b><small>Coming soon</small>`);
+  expect(list).not.toMatch(/Kev|data-open/);
 });
 
 it("keeps unavailable models out of the keyboard path and displays the selected cutoffs", () => {

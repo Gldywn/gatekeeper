@@ -252,6 +252,14 @@ cannot establish the accuracy of the additional findings.
 
 ### Kev helper
 
+Kev-4B is available only in test and proof builds. It needs macOS 14 and 24 GB of memory.
+
+Use Kev-4B first checks that the model starts. Listing the models or opening its page loads
+nothing. The model leaves memory after five idle minutes. It loads again as soon as an agent that
+Auto mode covers connects or calls a tool, and when a read arrives. A read waits for the load
+up to 60 seconds, and its review starts when the model is ready. The person can approve or
+reject it during the wait. If the load fails or takes longer, the read stays with the person.
+
 The Kev scorer runs in a separate helper app with its own Python. Its inputs are pinned in
 `packages/app/kev/helper.json`: a standalone CPython build, uv, Kev's scoring sources and
 lockfile, the exact wheels and the licence texts some wheels omit. Each has a URL, size and

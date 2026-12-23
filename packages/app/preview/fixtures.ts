@@ -736,7 +736,7 @@ const jevCutoffs = {
 
 // What the host reports about the local files. A build without a published helper says unavailable.
 const kevStates: Record<string, Partial<Model>> = {
-  unavailable: { state: "unavailable" },
+  unavailable: { state: "unavailable", downloadBytes: null },
   memory: { state: "unavailable", memory: 24 },
   download: { state: "download" },
   progress: { state: "download", received: 5_329_398_712 },

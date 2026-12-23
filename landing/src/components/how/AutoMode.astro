@@ -1,6 +1,7 @@
 ---
 // The two policies apply to the same read. A marked column always needs a person.
 // Rasterize @thesvg/icons/gemini at 3x so the color logo needs no SVG mask or blur filters.
+import { localModelName } from "../../../../packages/shared/src/local-model";
 import geminiLogo from "../../assets/gemini.png?url";
 import typesafe from "../../assets/typesafe-mark.svg?raw";
 import { agents } from "../agents";
@@ -101,9 +102,9 @@ const bolt =
         ))}
       </ul>
     </div>
-    <div class="providers" role="radiogroup" aria-labelledby="model-label">
+    <div class="providers">
       <span class="pv-h" id="model-label">Choose the model</span>
-      <ul>
+      <ul role="radiogroup" aria-labelledby="model-label">
         <li>
           <label><input type="radio" name="model" checked /><span class="pm" set:html={typesafe} />TypeSafe Jev</label>
           <a href="https://docs.typesafe.ai/models" target="_blank" rel="noopener" aria-label="TypeSafe Jev">↗</a>
@@ -111,15 +112,11 @@ const bolt =
         <li>
           <label><input type="radio" name="model" /><img src={geminiLogo} alt="" width="14" height="14" />Gemini Decision</label>
         </li>
-        <li>
-          <label>
-            <input type="radio" name="model" />
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M1 20h22"/></svg>
-            Kev-4B<span class="local">Local</span>
-          </label>
-          <a href="https://github.com/jaredpalmer/kev" target="_blank" rel="noopener" aria-label="Kev-4B">↗</a>
-        </li>
       </ul>
+      <div class="local">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M1 20h22"/></svg>
+        {localModelName} <small>Coming soon</small>
+      </div>
     </div>
     <div class="scores" aria-hidden="true">
       <span class="sc-h">Model scores</span>
@@ -171,9 +168,11 @@ const bolt =
   .providers { position: absolute; top: 171px; left: 66%; width: 240px; margin-left: -120px; padding: 10px; border-radius: 10px; background: color-mix(in oklch, var(--g-ground) 55%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--auto) 22%, transparent); }
   .pv-h { display: block; margin-bottom: 10px; font: 500 11px / 1 var(--g-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--auto); }
   .providers ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
-  .local { font-size: 11px; color: #b7d6d3; padding-inline: 5px; background: #6bf3e012; border-radius: 4px; }
+  .local { margin-top: 8px; padding-inline: 21px 5px; flex-wrap: wrap; }
+  .local svg { flex: none; }
+  .local small { margin-left: auto; font-size: 10.5px; color: var(--faint); }
   .providers label { flex: 1; cursor: pointer; }
-  .providers label, .providers li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .providers label, .providers li, .providers .local { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .pm { display: inline-flex; flex: none; }
   .pm :global(svg) { width: 14px; height: 14px; }
   label:has(:checked) .pm :global(svg), label:has(:checked) .pm :global(svg *) { fill: currentColor; }
