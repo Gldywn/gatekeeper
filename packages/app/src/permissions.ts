@@ -11,9 +11,10 @@ import {
 } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
+import { reviewName } from "../../ui/src/render/queue";
 import { failure, heading, lateSpinner } from "./appearance";
 import { askButton, askRow, askWindow, proposalHint } from "./ask";
-import { glyph, rowIcons, tableGrid, tabs } from "./models";
+import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
 import { identity } from "./rail";
@@ -43,8 +44,9 @@ const stack = (name: string, description: string) =>
 const mark = (icon: string) => `<span class="toolmark">${icon}</span>`;
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
-const identifier = (name: string) =>
-  escapeName(/^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
+const quote = (name: string) =>
+  /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+const identifier = (name: string) => escapeName(quote(name));
 export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
@@ -90,25 +92,46 @@ export type PermissionFinding = {
   refreshing?: boolean;
   hits: (Target & { property: Property })[];
 };
+const propertyIcon = (index: number) => rowIcons[[3, 0, 1][index]];
+
+function uncertainRead(hits: PermissionFinding["hits"], count: number) {
+  if (!count) return "Can’t tell which tables or columns this query reads.";
+  if (hits.every((h) => h.column))
+    return count === 1
+      ? "Can’t tell if this query reads this column."
+      : "Can’t tell which of these columns this query reads.";
+  if (hits.some((h) => h.column))
+    return "Can’t tell which of these tables or columns this query reads.";
+  return `Can’t tell which columns this query reads from ${count === 1 ? "this table" : "these tables"}.`;
+}
+
 export function permissionFinding(check?: PermissionFinding) {
   if (!check) return "";
-  const lines = check.hits.map(({ schema, table, column, property }) => {
-    const name = `<code>${[schema, table, ...(column ? [column] : [])].map(identifier).join(".")}</code>`;
-    return property === "always_ask"
-      ? `Reading ${name} always requires your approval.`
-      : `${labels[property]} ${name}`;
+  const targets = new Map<string, typeof check.hits>();
+  for (const hit of check.hits) {
+    const key = JSON.stringify([hit.schema, hit.table, hit.column]);
+    targets.set(key, [...(targets.get(key) ?? []), hit]);
+  }
+  const lines = Array.from(targets.values(), (hits) => {
+    const icons = hits.map((hit) => {
+      const index = properties.indexOf(hit.property);
+      return reviewIcon(propertyIcon(index), labels[hit.property], `m${index + 1}`);
+    });
+    const { schema, table, column } = hits[0];
+    const name = (column ? [schema, table, column] : [schema, table]).map(quote).join(".");
+    return `<span class="marked-name"><span class="review-icons">${icons.join("")}</span>${reviewName(name)}</span>`;
   });
-  if (check.unresolved) lines.push("Review required.");
+  if (check.unresolved) lines.unshift(uncertainRead(check.hits, targets.size));
   const icon = check.refreshing ? '<span class="spin" aria-hidden="true"></span>' : keyIcon;
   return lines.length || check.refreshing
-    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
+    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding settings-found">${lines.join("")}</span></div>`
     : "";
 }
 
 export function symbol({ property, value }: Change) {
   const index = properties.indexOf(property);
   const sign = `<circle cx="18.5" cy="18.5" r="6.6" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
-  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${rowIcons[[3, 0, 1][index]].replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
+  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${propertyIcon(index).replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
 }
 const direction = (c: Change, verb = true) =>
   `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? (c.value ? "Turn on " : "Turn off ") : ""}${labels[c.property]}</span>`;

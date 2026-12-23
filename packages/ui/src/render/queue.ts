@@ -333,11 +333,11 @@ export function renderCard(
   return `
       <div class="card ${cardClassFor(gate)}${run ? runClass(run) : ""}" data-card="${card.id}">
         <div class="top">
-          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
+          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
         </div>
         ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
-        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
+        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="review-lines"><div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div></div>
         ${sqlBlock}
         <div class="cs-auto">${autoNote(card)}</div>${executionNote(card)}<div class="dbar">${bar}</div>
       </div>`;
@@ -366,6 +366,18 @@ export function riskBadge(cls: RiskClass): string {
     return `<span class="risk-badge unknown">${UNKNOWN_WORD}</span>`;
   }
   return "";
+}
+
+// A quoted dot belongs to the identifier.
+const lastPart = (name: string) => /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name;
+
+export function reviewName(name: string, last = lastPart(name)) {
+  const full = escapeName(name);
+  const prefix = name.slice(0, -last.length);
+  const qualifier = prefix
+    ? `<span dir="rtl"><bdi dir="ltr">${escapeName(prefix)}</bdi></span>`
+    : "";
+  return `<code class="name" title="${full}">${qualifier}<strong>${escapeName(last)}</strong></code>`;
 }
 
 // Which tables the statement reads, writes or deletes from, one row per table: a table both
@@ -398,11 +410,14 @@ export function accessMatrix(
     on
       ? `<td class="mk on ${role.toLowerCase()}">${checkIcon}<span class="sr-only">Yes</span></td>`
       : '<td class="mk"><span class="sr-only">No</span></td>';
+  // The full name wraps here, leaving hover and focus to the row estimate.
+  const wrap = (part: string) => escapeName(part).replace(/[._]/g, "$&<wbr>");
   const name = (t: string, k: number) => {
-    const rows = load ? estimateFor(t, load.result) : undefined;
-    return rows === undefined || !load
-      ? escapeName(t)
-      : estimateTip(escapeName(t), t, rows, `est-${load.id}-${k}`);
+    if (!load) return escapeName(t);
+    const rows = estimateFor(t, load.result);
+    const table = lastPart(t);
+    const label = `<code class="name">${wrap(t.slice(0, -table.length))}<strong>${wrap(table)}</strong></code>`;
+    return rows === undefined ? label : estimateTip(label, t, rows, `est-${load.id}-${k}`);
   };
   const rows = [...roles]
     .map(
@@ -416,8 +431,7 @@ export function accessMatrix(
 type Role = "Read" | "Write" | "Delete";
 const ROLES: Role[] = ["Read", "Write", "Delete"];
 
-export const UNTRACED_NOTE =
-  "Gatekeeper cannot tell every column this statement returns. The flags may be incomplete.";
+export const UNTRACED_NOTE = "Some columns may not be highlighted.";
 
 // What the SQL marks among what it returns, explained once just above it: each category written
 // as it is marked in the query, with how many. Nothing when there is nothing to mark.
@@ -426,24 +440,22 @@ export function sensitiveLegend(schema: SchemaContext | null | undefined, id: st
     return "";
   }
   const groups: [string, string, string[]][] = [
-    ["pii", "Possible PII", schema.pii],
+    ["pii", "Personal data", schema.pii],
     ["client", "Client data", schema.client],
   ];
   const note = schema.complete
     ? ""
-    : `<div class="cs-unparsed">${warnIcon}<span>${UNTRACED_NOTE}</span></div>`;
+    : `<span class="column-warning">${warnIcon}${UNTRACED_NOTE}</span>`;
   // Each entry names its objects on hover and keyboard focus, so a reader who cannot tell the
   // colours apart, or a SELECT * whose columns the SQL never spells out, still gets the names.
-  return (
-    note +
-    groups
-      .filter(([, , items]) => items.length > 0)
-      .map(
-        ([k, label, items]) =>
-          `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
-      )
-      .join("")
-  );
+  const marks = groups
+    .filter(([, , items]) => items.length > 0)
+    .map(
+      ([k, label, items]) =>
+        `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
+    )
+    .join("");
+  return (marks ? `<span class="column-marks">${marks}</span>` : "") + note;
 }
 
 // Where an entry's names open: from the entry's own left edge, slid left only as far as the
@@ -454,7 +466,7 @@ export function popX(entryLeft: number, legendWidth: number, popWidth: number): 
 
 // Measured each time the entry opens: the popover's width depends on the names it holds.
 export function placeLegendPop(slot: Element): void {
-  const legend = slot.parentElement;
+  const legend = slot.closest(".cs-legend");
   const pop = slot.querySelector<HTMLElement>(".lg-pop");
   if (!(slot instanceof HTMLElement) || !legend || !pop) {
     return;
@@ -530,8 +542,7 @@ export interface LoadView {
   result: LoadResult | undefined;
 }
 
-// A second assessment beside the operation's class, never instead of it: neutral, so a heavy
-// read never reads as a write. The decided detail shows it too, from the recorded flag.
+// The Audit Trail has the recorded flag, but no load finding to explain it.
 export function heavyBadge(heavy: boolean | undefined): string {
   return heavy ? `<span class="risk-badge heavy">${gaugeIcon}Heavy query</span>` : "";
 }
@@ -552,7 +563,7 @@ function estimateTip(inner: string, ref: string, rows: number, tipId: string): s
 function segmentHtml(s: Segment, view: LoadView, tipId: () => string, withTips: boolean): string {
   if (typeof s === "string") return escapeHtml(s);
   if (s.kw) return `<code class="kw">${escapeName(s.code)}</code>`;
-  const name = `<code class="name">${escapeName(s.code)}</code>`;
+  const name = reviewName(s.code, s.code);
   const rows = withTips && s.ref ? estimateFor(s.ref, view.result) : undefined;
   return rows === undefined || !s.ref ? name : estimateTip(name, s.ref, rows, tipId());
 }
@@ -566,15 +577,18 @@ export function loadInner(view: LoadView, matrix: boolean): string {
   }
   let k = 0;
   const tipId = () => `estr-${view.id}-${k++}`;
-  const sentences = view.result.lines.map(
-    (l: Line) => `${l.map((s) => segmentHtml(s, view, tipId, !matrix)).join("")}.`,
-  );
-  // The badge names the alert; the reason is only the findings, separate points when several.
-  const body =
-    sentences.length === 1
-      ? `<p>${sentences[0]}</p>`
-      : `<ul>${sentences.map((t) => `<li>${t}</li>`).join("")}</ul>`;
-  return `<div class="cs-heavy" role="status">${body}</div>`;
+  const sentences = view.result.lines.map((line: Line) => {
+    const parts = line.map((s) => segmentHtml(s, view, tipId, !matrix));
+    parts.push(".");
+    for (const [i, s] of line.entries()) {
+      const next = parts[i + 1];
+      if (typeof s === "string" || s.kw || !/^[.,]/.test(next)) continue;
+      parts[i] = `<span class="punctuated">${parts[i]}${next[0]}</span>`;
+      parts[i + 1] = next.slice(1);
+    }
+    return parts.join("");
+  });
+  return `<div class="cs-heavy" role="status"><span class="source">${gaugeIcon}Heavy query</span><div class="finding">${sentences.map((text) => `<p>${text}</p>`).join("")}</div></div>`;
 }
 
 export function busyLabel(state: CardState): string {

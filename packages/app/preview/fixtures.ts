@@ -448,6 +448,66 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
+  if (params.get("story") === "review" && rows[0]) {
+    const long = params.has("long");
+    const table = long ? "international_customer_service_representatives" : "customers";
+    const names = [
+      "email",
+      long ? "primary_billing_contact_phone_number" : "phone",
+      "company_name",
+    ];
+    const columns = names.map((column) => ({
+      schema: "public",
+      table,
+      column,
+    }));
+    const model = { model: "gemini-decision-2", name: "Gemini Decision" };
+    Object.assign(rows[0], {
+      intent: "Find customer contacts",
+      sql: `SELECT ${names.join(", ")}, details->field FROM public.${table}`,
+      facts: [
+        {
+          schema: "public",
+          name: table,
+          rows: 4_200_000,
+          columns: [...names, "details", "field"],
+          rls: false,
+          kind: null,
+          indexes: [],
+        },
+      ],
+      permissions: {
+        unresolved: false,
+        columns,
+        hits: columns.map((c) => ({
+          ...c,
+          property: c.column === "company_name" ? "client_data" : "personal_data",
+        })),
+      },
+      decision: {
+        ...model,
+        concerns: [
+          "personal_disclosure",
+          "organization_disclosure",
+          ...(long ? ["secret_disclosure", "action_danger", "insufficient_context"] : []),
+        ],
+      },
+    });
+    if (rows[1])
+      Object.assign(rows[1], {
+        intent: "Check monthly totals",
+        sql: "SELECT total FROM public.monthly",
+        hold: { kind: "view", name: "public.monthly" },
+        decision: { ...model, concerns: [] },
+      });
+    if (rows[2])
+      Object.assign(rows[2], {
+        intent: "Check an order total",
+        sql: "SELECT public.order_total(42)",
+        hold: { kind: "custom", name: "public.order_total" },
+        decision: { ...model, concerns: [] },
+      });
+  }
   if (scenario.running && rows[0]) {
     rows[0].startedAt = NOW - (scenario.running > 1 ? scenario.running * 1000 : 4_000);
     rows[0].createdAt = Math.min(rows[0].createdAt, rows[0].startedAt - 1000);

@@ -772,34 +772,159 @@ dialog.confirm-change form[method] button.danger {
   width: 36px;
   color: var(--honey);
 }
-#queue .cs-auto {
+#queue .review-lines:has(> :not(:empty)) {
+  --source-width: 114px;
+  margin-top: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: #ffffff06;
+}
+#queue .review-lines > :not(:empty) {
+  padding: 9px 12px;
+  margin: 0;
+}
+#queue .review-lines > :not(:empty) ~ :not(:empty) {
+  border-top: 1px solid var(--hair);
+}
+#queue .cs-auto,
+#queue .cs-heavy,
+#queue .cs-legend {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 12px;
   color: var(--muted);
   font-size: 12.5px;
-  line-height: 1.45;
-  gap: 14px;
-}
-#queue .cs-legend:not(:empty) {
-  margin-top: 10px;
-  column-gap: 14px;
-  align-items: center;
+  line-height: 19px;
 }
 #queue .source {
-  color: #bec0cc;
+  flex: 0 0 var(--source-width);
   font-size: 12px;
-  width: 104px;
-  flex: none;
+  font-weight: 550;
+  color: #c4c6d1;
 }
-#queue .cs-legend .source svg {
-  color: #aaadbb;
+#queue .source svg {
+  flex: none;
+  color: inherit;
+}
+#queue .cs-auto:has(.finding) > .source {
+  color: var(--honey);
+}
+#queue .cs-heavy code.kw {
+  color: inherit;
 }
 #queue .finding {
-  color: #f3f1e9;
-  font-weight: 550;
+  color: var(--ink);
+  font-weight: 490;
+  min-width: 0;
+  text-wrap: pretty;
 }
-#queue .cs-auto:has(.finding) .source {
+#queue .marked-name,
+#queue .concerns > *,
+#queue .column-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+#queue .settings-found,
+#queue .concerns,
+#queue .cs-heavy .finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.review-icons,
+.review-icon {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  gap: 3px;
+  flex: none;
+}
+.review-icon svg,
+.column-warning svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+#queue .column-warning {
+  grid-column: 2 / -1;
+  color: var(--ink);
+}
+.column-warning svg {
+  margin-top: 2px;
   color: var(--honey);
+}
+.column-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+}
+#queue .lg {
+  font-size: 11.5px;
+}
+#queue .cs-legend {
+  display: grid;
+  grid-template-columns: var(--source-width) minmax(0, 1fr) auto;
+  row-gap: 6px;
+}
+#queue .cs-legend .feedback {
+  grid-area: 1 / 3;
+  align-self: center;
+}
+#queue .cs-legend :is(.receipts, .failure) {
+  grid-column: 1 / -1;
+}
+#queue .mx {
+  table-layout: fixed;
+}
+#queue .mx td.mk {
+  vertical-align: top;
+  line-height: 19px;
+}
+#queue .est-tip {
+  display: inline-block;
+  max-width: 100%;
+}
+#queue code.name {
+  font: 430 12px / 19px var(--font-mono);
+  color: #bcbecb;
+  background: #ffffff0f;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+#queue .mx code.name {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+#queue .finding code.name {
+  unicode-bidi: isolate;
+  display: inline-flex;
+  vertical-align: top;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+#queue .finding code.name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Keep the end of the qualifier visible. Give it any space the final name leaves. */
+code.name > [dir="rtl"] {
+  flex: 1 0 4ch;
+  max-width: max-content;
+}
+code.name strong {
+  font-weight: 620;
+  color: var(--ink);
+}
+/* WebKit can break after an inline flex box even before a comma. */
+#queue .punctuated {
+  white-space: nowrap;
+}
+#queue .punctuated > :is(code.name, .est-tip) {
+  max-width: calc(100% - 0.5em);
 }
 .flow button:enabled:hover,
 .preferences button:enabled:hover {
@@ -914,21 +1039,26 @@ dialog.confirm-change form[method] button.danger {
     width: 12px;
     height: 14px;
   }
-  #queue .cs-legend:not(:empty) {
+  #queue .review-lines > :not(:empty) {
+    padding: 8px;
+  }
+  #queue .cs-auto,
+  #queue .cs-heavy,
+  #queue .cs-legend {
+    font-size: 12px;
     column-gap: 8px;
   }
-  #queue .cs-auto {
-    gap: 8px;
+  #queue .review-lines:has(> :not(:empty)) {
+    --source-width: 108px;
   }
   #queue .source {
-    width: 100px;
+    gap: 4px;
     font-size: 11.5px;
+    letter-spacing: -0.02em;
   }
-  #queue .finding {
-    font-size: 12px;
-  }
-  #queue .cs-auto[role="status"] .finding {
-    line-height: 1lh;
+  #queue .lg {
+    font-size: 11px;
+    gap: 4px;
   }
 }
 .model .relief {
@@ -986,39 +1116,6 @@ dialog.confirm-change form[method] button.danger {
   }
   .detail.preferences > .settings-card:not(.results-card) {
     padding-bottom: 15px;
-  }
-}
-#queue .cs-auto:not(:empty),
-#queue .cs-legend:not(:empty) {
-  padding: 10px 12px;
-  background: #ffffff06;
-  border: 1px solid #ffffff0f;
-  border-radius: 10px;
-}
-#queue .cs-auto:has(+ .cs-legend:not(:empty)) {
-  border-radius: 10px 10px 0 0;
-  background: linear-gradient(120deg, #ffffff0d, #ffffff07);
-  border-bottom: 0;
-}
-#queue .cs-auto + .cs-legend:not(:empty) {
-  margin-top: 0;
-  border-radius: 0 0 10px 10px;
-}
-#queue .cs-auto .source {
-  font-weight: 550;
-}
-#queue .cs-auto:not(:has(.finding)) .source svg {
-  color: #bfc0cb;
-}
-@media (max-width: 600px) {
-  #queue .cs-auto:not(:empty),
-  #queue .cs-legend:not(:empty) {
-    padding: 9px 8px;
-    column-gap: 7px;
-  }
-  #queue .source {
-    width: 100px;
-    gap: 4px;
   }
 }
 .confirm-change p + p {
@@ -1201,17 +1298,6 @@ dialog.confirm-change form[method] button.danger {
   color: #9596a0;
   opacity: 1;
 }
-#queue .cs-auto.fn {
-  border-radius: 10px 10px 0 0;
-  border-bottom: 0;
-}
-#queue .cs-auto.fn + .cs-auto {
-  margin-top: 0;
-  border-radius: 0 0 10px 10px;
-}
-#queue .cs-auto.fn .source svg {
-  color: var(--honey);
-}
 @media (max-width: 600px) {
   .flow .panel-head .relief,
   .detail.preferences .panel-head .relief {
@@ -1297,14 +1383,8 @@ dialog.confirm-change form[method] button.danger {
   margin: 0;
   white-space: nowrap;
 }
-#queue .cs-auto .finding code {
-  font: 12px var(--font-mono);
-}
 .model-mark.openai {
   background: linear-gradient(145deg, #40434a, #292a31);
-}
-#queue .cs-auto.fn + .cs-auto:has(+ .cs-legend:not(:empty)) {
-  border-radius: 0;
 }
 .preferences #settingsTitle small {
   display: block;

@@ -43,7 +43,11 @@
 .mac #queue [data-beat="judging"] .cs-auto[role="status"],
 .mac #queue [data-beat="approved"] .cs-auto[role="status"] {
   background: linear-gradient(106deg, #203439, #1a2c35 60%, #1b323a);
-  border-color: #64e1ec3d;
+  border-radius: inherit;
+  outline: 1px solid #64e1ec3d;
+}
+.mac #queue [data-beat] .cs-auto[role="status"]:has(+ .cs-legend:not(:empty)) {
+  border-radius: 10px 10px 0 0;
 }
 .auto-signal,
 .charge {

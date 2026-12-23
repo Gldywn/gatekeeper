@@ -562,7 +562,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       ok: false,
       dispatched: false,
       kind: "routines",
-      finding: `Auto mode can’t check ${name}. Review required.`,
+      name,
     });
     try {
       for (const [sql, name] of [
@@ -632,7 +632,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       ok: false,
       dispatched: false,
       kind: "views",
-      finding: "Auto mode can’t check permission_fixtures.visible. Review required.",
+      name: "permission_fixtures.visible",
     };
     try {
       const view = await auto("SELECT id FROM permission_fixtures.visible");

@@ -234,7 +234,8 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     try {
       expect(await auto("SELECT lower('ABC')")).toMatchObject({
         ...held,
-        finding: `${schema}.lower isn’t built into PostgreSQL. Review required.`,
+        name: `${schema}.lower`,
+        custom: true,
       });
       for (const sql of [
         `SELECT ${schema}.lower('ABC')`,
