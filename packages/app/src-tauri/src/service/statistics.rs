@@ -180,10 +180,9 @@ impl State {
             return;
         }
         self.month = month.to_owned();
-        let choice = match selected {
-            Some(id @ ("jev-1.13.0" | "gemini-decision-2")) => id,
-            _ => "none",
-        };
+        let choice = selected
+            .filter(|id| matches!(*id, "jev-1.13.0" | "gemini-decision-2"))
+            .unwrap_or("none");
         let mode = if auto { "on" } else { "off" };
         events.push(json!({"name":"model","props":{"choice":choice,"auto_mode":mode}}));
         let macos = match unsafe { usage_system_version() } {

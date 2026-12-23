@@ -546,7 +546,7 @@ fn space(dir: &Path, needed: u64) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let stats = unsafe { stats.assume_init() };
-    if (stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64) < needed {
+    if (stats.f_bavail as u64).saturating_mul(stats.f_frsize) < needed {
         return Err(io::ErrorKind::StorageFull.into());
     }
     Ok(())

@@ -35,6 +35,8 @@ database and no Unix socket.
 
 ## Mac app
 
+If you change the app, run the [macOS checks](../.github/workflows/ci-macos.yml) locally on a Mac.
+
 The workspace build produces only the app’s web assets.
 Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
 and Rust 1.92 or newer. Keep Node 24 on `PATH` for pnpm and workspace tests.
@@ -59,7 +61,8 @@ Started from a terminal (`Gatekeeper.app/Contents/MacOS/gatekeeper-app`), it pri
 Move `app.sqlite` and its `-wal` and `-shm` files out of the app's data folder to start with an
 empty queue. Agents must register again.
 
-Run `cargo test --locked --offline` from `packages/app/src-tauri`.
+From `packages/app/src-tauri`, run `cargo clippy --locked --offline --all-targets -- -D warnings`
+and `cargo test --locked --offline`.
 Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
 After a release build, run
