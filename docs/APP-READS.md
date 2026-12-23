@@ -163,25 +163,41 @@ seconds. If either deadline expires or the result exceeds 64,000 tables
 or 16 MiB, the app shows Unavailable instead of a partial list. Reviewing
 or applying a proposal checks only its named targets.
 
-The app checks references throughout the statement, including filters,
-joins, grouping and sorting. The driver resolves names and expands stars
-against the catalog in the read transaction. A read such as `count(*)`
+The app checks references in each query, including filters, joins, grouping,
+windows and sorting. For example, in
+`SELECT id FROM orders WHERE user_id IN (SELECT id FROM users WHERE active)`,
+it checks `orders.id`, `orders.user_id`, `users.id` and `users.active`.
+An inner query can also name an outer column. Each side of a set operation
+has its own names. A `WITH` name can hide a table, but a schema-qualified
+name still refers to the table.
+
+The driver resolves aliases and expands stars and whole rows against the
+catalog in the read transaction. It checks every expression in a subquery
+or a `WITH` definition, even when the outer query uses only one output.
+For `USING` and `NATURAL` joins it checks both inputs to each merged key.
+A read such as `count(*)`
 without a column reference uses the table settings. Reading through a view
 checks dependencies of the whole definition, including filters. A partition
 read checks its ancestors and a parent read checks its descendants. This can
 hold more reads than the query plan would actually need.
 
-An unresolved reference requires review even without saved marks.
-This includes ambiguous names, extra query scopes, unsupported syntax
-and checks beyond the lookup limits
-(16 relations, 256 column references or 32,768 resolved targets). A person
+Sometimes the app can identify every table but cannot tell which column
+a name refers to. For example, a function in `FROM` can supply a column
+with the same name as an outer column. Any mark on any of the tables
+or their dependencies then requires review, even on a different column.
+The card lists the marks that may apply. It offers no corrections while
+the columns are uncertain. If none of these tables has a mark, the read
+passes the permission check. The model, routine and view checks still apply.
+
+An unknown relation, unsupported syntax or a failed catalog check always
+requires review. The same applies past the lookup limits of 16 table
+occurrences, 256 column references, 256 sources and joins, 64 query blocks,
+eight outer scopes or 32,768 targets including dependencies. For a partition
+read, each partition counts only the columns the statement uses. A person
 can still approve the original statement once. Rules follow exact schema,
 table and column names. Review them after renaming or replacing database
 objects. Renaming a saved connection preserves its rules. Changing its
 destination resets them.
-
-Each side of a USING join must supply one output for each join key.
-Nested joins can merge several matching columns into one output.
 
 An agent with access can propose up to 50 settings at once. Pending changes
 shows the differences that remain. Save applies a person's own changes

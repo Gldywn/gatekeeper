@@ -7,6 +7,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
 
 pub mod read;
+mod references;
 mod structure;
 
 pub(crate) const MAX_PERMISSION_HITS: usize = 64;

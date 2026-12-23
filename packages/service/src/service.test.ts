@@ -647,7 +647,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     vi.spyOn(postgres, "postgresPermissions").mockReturnValueOnce({
       read: true,
       sources: [],
-      fields: [{ name: "\u0001".repeat(180_000) }],
+      items: [],
+      fields: [{ scope: [], name: "\u0001".repeat(180_000) }],
       unresolved: false,
     });
     const row = await app.send({ command: "claim", ...target, model });

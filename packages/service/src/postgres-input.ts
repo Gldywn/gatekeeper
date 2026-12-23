@@ -3,6 +3,8 @@ import type { AccessMode } from "@gatekeeper/shared";
 import { validIdentifier } from "../../sql/src/pg/catalog.js";
 import { classifyPg } from "../../sql/src/pg/classify.js";
 import { readPg, scanPg } from "../../sql/src/pg/parse.js";
+import { references } from "../../sql/src/pg/references.js";
+import { type Node, node } from "../../sql/src/pg/scope.js";
 import { hasHidden } from "../../sql/src/sanitize.js";
 import type { ModelSql } from "./decision-input.js";
 
@@ -14,11 +16,6 @@ export type Verdict = AccessMode | "unknown" | "blocked";
 export function postgresVerdict(sql: string): Verdict {
   const verdict = classifyPg(sql);
   return !verdict ? "unknown" : verdict.blocked ? "blocked" : verdict.class;
-}
-
-type Node = Record<string, unknown>;
-function node(value: unknown): value is Node {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 // The grammar cannot tell a JSON key from a value passed to a user overload.
@@ -60,14 +57,11 @@ type Reference = {
 
 // Raw grammar only. Even asking PostgreSQL to describe the proposed SQL can
 // run a type input function. New expression forms need a dependency rule.
-export function postgresRoutines(
-  sql: string,
-  visit?: (key: string, value: Node, joins?: number[], join?: number) => void,
-): Reference[] | null {
+function dependencies(sql: string) {
+  const unbound = new Set<Node>();
   const refs = new Map<string, Reference>();
   const columns: string[] = [];
   let scalar = false;
-  let joinId = 0;
   function add(kind: Reference["kind"], name: unknown, schema?: unknown, args?: number) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
       throw Error();
@@ -78,16 +72,15 @@ export function postgresRoutines(
     if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw Error();
     add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval, args);
   }
-  function walk(value: unknown, key = "", joins?: number[]): void {
+  function walk(value: unknown, key = ""): void {
     if (Array.isArray(value)) {
-      for (const child of value) walk(child, key, joins);
+      for (const child of value) walk(child, key);
       return;
     }
     if (!node(value)) return;
     if (key === "A_Const") return;
-    const join =
-      visit && key === "JoinExpr" && Array.isArray(value.usingClause) ? ++joinId : undefined;
-    visit?.(key, value, joins, join);
+
+    if (key === "RangeVar" || key === "relation" || key === "ColumnRef") unbound.add(value);
     if (key === "RangeVar" || key === "relation") {
       add("relation", value.relname, value.schemaname);
     }
@@ -125,109 +118,39 @@ export function postgresRoutines(
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
-      // Positive IDs denote left operands and negative IDs right operands.
-      // The scope travels without repeating the key names on each source.
-      const branch =
-        join && (k === "larg" || k === "rarg")
-          ? [...(joins ?? []), k === "larg" ? join : -join]
-          : joins;
-      walk(child, k, branch);
+      walk(child, k);
     }
   }
   try {
     const read = readPg(sql);
     if (!read || read === "ambiguous" || read.tree.stmts?.length !== 1) return null;
-    walk(read.tree.stmts[0].stmt);
+    const statement = read.tree.stmts[0].stmt;
+    if (!node(statement)) return null;
+    walk(statement);
     for (const name of columns) add("field", name, undefined, scalar ? 1 : undefined);
-    return [...refs.values()];
+    return { statement, refs: [...refs.values()], unbound };
   } catch {
     return null;
   }
 }
 
-// ColumnRef occurs in predicates and join conditions as well as result expressions.
-// The flat namespace below cannot establish lineage through another query scope.
+export function postgresRoutines(sql: string): Reference[] | null {
+  return dependencies(sql)?.refs ?? null;
+}
+
 export function postgresPermissions(sql: string) {
-  const sources: { name: string; schema?: string; alias?: string; joins?: number[] }[] = [];
-  const fields: {
-    name?: string;
-    qualifier?: string;
-    schema?: string;
-    using?: number;
-    lhs?: number;
-    rhs?: number;
-    output?: boolean;
-  }[] = [];
-  const outputs = new Set<Node>();
-  let unresolved = false;
-  let selects = 0;
-  let read = false;
-  const refs = postgresRoutines(sql, (key, value, joins, join) => {
-    if (!key && node(value.SelectStmt)) {
-      const select = value.SelectStmt;
-      read = !select.intoClause && !select.lockingClause;
-      // Bare ORDER BY and DISTINCT ON names prefer a result alias. Their
-      // source expressions are already covered by the select list.
-      const targets = Array.isArray(select.targetList) ? select.targetList : [];
-      const aliases = new Set(targets.map((t) => t.ResTarget?.name).filter(Boolean));
-      const sort = Array.isArray(select.sortClause) ? select.sortClause : [];
-      const distinct = Array.isArray(select.distinctClause) ? select.distinctClause : [];
-      for (const expr of [...sort.map((s) => s.SortBy?.node), ...distinct]) {
-        const ref = expr?.ColumnRef;
-        if (ref?.fields?.length === 1 && aliases.has(ref.fields[0].String?.sval)) outputs.add(ref);
-      }
-    }
-    // Set operations contain unwrapped SELECTs in larg and rarg.
-    if (key === "SelectStmt" && (++selects > 1 || value.larg || value.rarg)) unresolved = true;
-    if (
-      key === "RangeSubselect" ||
-      key === "CommonTableExpr" ||
-      key === "RangeFunction" ||
-      value.isNatural ||
-      value.join_using_alias ||
-      (key === "JoinExpr" && value.alias)
-    )
-      unresolved = true;
-    if (key === "RangeVar" || key === "relation") {
-      const alias = node(value.alias) ? value.alias : undefined;
-      if (value.catalogname || alias?.colnames) unresolved = true;
-      sources.push({
-        name: value.relname as string,
-        schema: value.schemaname as string | undefined,
-        alias: alias?.aliasname as string | undefined,
-        joins,
-      });
-    }
-    if (key === "ColumnRef") {
-      if (!Array.isArray(value.fields) || value.fields.length > 3 || !value.fields.length)
-        throw Error();
-      const parts = value.fields;
-      const last = parts.at(-1);
-      fields.push({
-        name: last.A_Star ? undefined : last.String.sval,
-        qualifier: parts.at(-2)?.String.sval,
-        schema: parts.at(-3)?.String.sval,
-        output: outputs.has(value) || undefined,
-      });
-    }
-    if (join && Array.isArray(value.usingClause)) {
-      if (fields.length + value.usingClause.length > 256) throw Error();
-      const keys = new Set(value.usingClause.map((field) => field.String.sval));
-      if (keys.size !== value.usingClause.length) unresolved = true;
-      for (const name of keys) {
-        // Each side must expose one output with this name. A nested
-        // USING combines two inputs into one, so expect one extra match.
-        for (const outer of fields) {
-          if (!outer.using || outer.name !== name) continue;
-          if (joins?.includes(outer.using)) outer.lhs = (outer.lhs ?? 1) + 1;
-          if (joins?.includes(-outer.using)) outer.rhs = (outer.rhs ?? 1) + 1;
-        }
-        fields.push({ name, using: join });
-      }
-    }
-  });
-  if (!refs || sources.length > 16 || fields.length > 256) return null;
-  return { sources, fields, unresolved, read };
+  const parsed = dependencies(sql);
+  if (!parsed) return null;
+  try {
+    // The full grammar walk must agree that no relation or column was skipped.
+    const plan = references(parsed.statement, parsed.unbound);
+    if (!parsed.unbound.size) return plan;
+  } catch {
+    // The grammar walk still has the relation names for the review card.
+  }
+  const sources = parsed.refs.filter((ref) => ref.kind === "relation");
+  if (sources.length > 16) return null;
+  return { sources, items: [], fields: [], read: false, unresolved: true };
 }
 
 // Node tags in the raw tree. Unrecognised nodes can hide a call (for
