@@ -807,8 +807,11 @@ dialog.confirm-change form[method] button.danger {
   flex: none;
   color: inherit;
 }
-#queue :is(.cs-heavy, .cs-auto:has(.finding)) > .source {
+#queue .cs-auto:has(.finding) > .source {
   color: var(--honey);
+}
+#queue .cs-heavy code.kw {
+  color: inherit;
 }
 #queue .finding {
   color: var(--ink);
@@ -876,16 +879,15 @@ dialog.confirm-change form[method] button.danger {
 #queue .mx {
   table-layout: fixed;
 }
+#queue .mx td.mk {
+  vertical-align: top;
+  line-height: 19px;
+}
 #queue .est-tip {
   display: inline-block;
   max-width: 100%;
 }
 #queue code.name {
-  display: inline-flex;
-  vertical-align: top;
-  min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
   font: 430 12px / 19px var(--font-mono);
   color: #bcbecb;
   background: #ffffff0f;
@@ -893,7 +895,18 @@ dialog.confirm-change form[method] button.danger {
   padding: 0 5px;
   unicode-bidi: isolate;
 }
-#queue code.name > * {
+#queue .mx code.name {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+#queue .finding code.name {
+  display: inline-flex;
+  vertical-align: top;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+#queue .finding code.name > * {
   overflow: hidden;
   text-overflow: ellipsis;
 }

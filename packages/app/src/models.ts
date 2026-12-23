@@ -14,7 +14,6 @@ import {
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
-import { autoIcon } from "../../ui/src/render/auto";
 import { reviewName } from "../../ui/src/render/queue";
 import release from "../kev/release.json";
 import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
@@ -115,9 +114,10 @@ export function concernText(
 
 export type Hold = { kind: "custom" | "function" | "view"; name: string | null };
 export function holdFinding({ kind, name }: Hold) {
+  const source = kind === "view" ? `${tableGrid}Views` : `${functionIcon}Functions`;
   const what = kind === "view" ? "view" : kind === "custom" ? "custom function" : "function";
   const target = name ? `the ${what} ${reviewName(name)}` : `a ${what} in this query`;
-  return `<div class="cs-auto fn"><span class="source">${autoIcon}Auto mode</span><span class="finding">Can’t check ${target}, so this read needs your review.</span></div>`;
+  return `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">Can’t check ${target}, so this read needs your review.</span></div>`;
 }
 
 export function tabs(
@@ -158,6 +158,9 @@ export const rowIcons = [
   helpCircleIcon,
 ];
 
+const functionIcon = glyph(
+  "M8 4H6Q4 4 4 6V10L2 12 4 14V18Q4 20 6 20H8M16 4H18Q20 4 20 6V10L22 12 20 14V18Q20 20 18 20H16M14 8l-4 8",
+);
 export const tableGrid = glyph("M3 4H21V20H3ZM3 9H21M9 9V20");
 export const columnSource = `<span class="source">${tableGrid}Columns</span>`;
 const cloudData =

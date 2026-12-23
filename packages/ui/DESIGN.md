@@ -300,21 +300,25 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
 Read and unknown approvals use a light neutral fill, writes use amber and destructive
 operations use red. Keep the decision bar aligned with the SQL when it sticks to the pane.
 
-In the desktop app, keep Heavy query, Permissions, the decision model, Auto mode and
+In the desktop app, keep Heavy query, Permissions, Functions or Views, the decision model and
 Columns together in that order between the tables and the SQL. Align each source with
 the first line of its finding. Show the gauge and Heavy query once, beside the reasons.
+Use the neutral tone of Columns for the gauge and label. Keep SQL keywords neutral
+in these reasons. A heavy query alone never holds a read for review.
 Keep the badge in the Audit Trail and the gauge in the queue.
 
 Use the same monospace background and stronger last part for every name, including
-the table list. Keep it on one line. Shorten the qualifier from the left first, then
+the table list. Show each table in full with a muted schema. Wrap at dots and underscores
+and align the role marks with the first line. Reserve hover and focus for the row estimate.
+In findings, keep names on one line. Shorten the qualifier from the left first, then
 the final name only if it cannot fit alone. Keep the full name on hover and for screen
 readers. Group settings on the same name. Lead with their coloured icons, each with
 its label on hover and for screen readers, without a plus or minus. Say what the query
 may read when Permissions cannot tell.
 
 Group possible disclosures in one sentence. Give risky actions and unclear context
-their own lines and icons. Use the same wording across providers. After the model's
-verdict, the Auto mode bolt marks the function or view that still needs review.
+their own lines and icons. Use the same wording across providers. Functions and Views
+explain why the read needs review even when the model flags no concerns.
 Keep the Columns warning under the counts and leave Adjust in place.
 
 The plugin retains the following treatments for the legend, load and Auto mode.

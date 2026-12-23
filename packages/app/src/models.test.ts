@@ -32,7 +32,8 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   expect(finding).toContain("May identify people or companies, or expose credentials.");
   for (const kind of ["custom", "function", "view"] as const) {
     const hold = holdFinding({ kind, name: 'public."a.<x>"' });
-    expect(hold).toContain("Auto mode</span>");
+    expect(hold).toContain(kind === "view" ? "Views</span>" : "Functions</span>");
+    expect(hold).not.toContain("Auto mode");
     expect(hold).toContain("this read needs your review.");
     expect(hold).toContain('title="public.&quot;a.&lt;x&gt;&quot;"');
     expect(hold).toContain("<strong>&quot;a.&lt;x&gt;&quot;</strong>");

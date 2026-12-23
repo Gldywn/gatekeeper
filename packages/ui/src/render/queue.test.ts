@@ -87,7 +87,7 @@ describe("render/queue", () => {
     // Tables by role, before the SQL; the read's table comes from the column analysis.
     expect(html).toContain('<div class="cs-matrix" id="cm-q_ab12"><table class="mx">');
     expect(html).toContain(
-      '<th scope="row" class="nm"><code class="name" title="audit.users"><span dir="rtl"><bdi dir="ltr">audit.</bdi></span><strong>users</strong></code></th><td class="mk on read">',
+      '<th scope="row" class="nm"><code class="name">audit.<wbr><strong>users</strong></code></th><td class="mk on read">',
     );
     // The legend names each category the SQL marks, with its count and a mark that says it
     // opens; focus names its objects. The value the agent typed is never one of them.
@@ -166,7 +166,7 @@ describe("render/queue", () => {
     expect(html).toContain('class="card write"');
     expect(html).toContain('<span class="risk-badge write">Write</span>');
     expect(html).toContain(
-      '<th scope="row" class="nm"><code class="name" title="logs"><strong>logs</strong></code></th>',
+      '<th scope="row" class="nm"><code class="name"><strong>logs</strong></code></th>',
     );
     expect(html).toContain('<td class="mk on write">');
     expect(html).toContain('data-approve="q2" >Approve write</button>');
@@ -212,12 +212,9 @@ describe("render/queue", () => {
 
   // A row per table, with the role cells it plays: Read, Write, Delete.
   const roles = (html: string, table: string) => {
-    const row = html.match(
-      new RegExp(
-        `<tr><th scope="row" class="nm"><code class="name" title="${table}">.*?</code></th>(.*?)</tr>`,
-      ),
-    );
-    return [...(row?.[1].matchAll(/<td class="mk( on (\w+))?">/g) ?? [])].map((m) => m[2] ?? "-");
+    const rows = html.matchAll(/<tr><th scope="row" class="nm">(.*?)<\/th>(.*?)<\/tr>/g);
+    const row = [...rows].find(([, name]) => name.replace(/<[^>]+>/g, "") === table);
+    return [...(row?.[2].matchAll(/<td class="mk( on (\w+))?">/g) ?? [])].map((m) => m[2] ?? "-");
   };
 
   it("shows both the written and the read table of a mixed INSERT ... SELECT", () => {
@@ -253,6 +250,7 @@ describe("render/queue", () => {
       "destructive",
     );
     expect(roles(html, "staging_copy")).toEqual(["-", "write", "-"]);
+    expect(html).toContain("<strong>staging_<wbr>copy</strong>");
     expect(roles(html, "crm.people")).toEqual(["read", "-", "-"]);
   });
 
@@ -524,7 +522,7 @@ describe("render/queue", () => {
   it("marks a hidden character in every name it shows", () => {
     const card = cardHtml(ready("q23", 'DELETE FROM "inv\u00a0oices"'), "postgresql", noDrafts);
     expect(card).toContain(
-      '<th scope="row" class="nm"><code class="name" title="inv[U+00A0]oices"><strong>inv[U+00A0]oices</strong></code></th>',
+      '<th scope="row" class="nm"><code class="name"><strong>inv[U+00A0]oices</strong></code></th>',
     );
     const legend = sensitiveLegend(
       { tables: [], pii: ["e\u200bmail"], client: [], complete: true },
@@ -910,14 +908,16 @@ describe("the heavy query on the pending card", () => {
       { id: "q", result },
     );
     expect(html).toContain(
-      `<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0">${reviewName("public.orders")}<span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>`,
+      '<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0"><code class="name">public.<wbr><strong>orders</strong></code><span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>',
     );
     // A recorded zero is a count, not an unknown.
     expect(html).toContain(
-      `data-ref="audit.orders" aria-describedby="est-q-1">${reviewName("audit.orders")}<span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>`,
+      'data-ref="audit.orders" aria-describedby="est-q-1"><code class="name">audit.<wbr><strong>orders</strong></code><span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>',
     );
     // No estimate, nothing to open.
-    expect(html).toContain(`<th scope="row" class="nm">${reviewName("public.items")}</th>`);
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name">public.<wbr><strong>items</strong></code></th>',
+    );
   });
 
   it("attaches no estimate when two relations are written alike", () => {

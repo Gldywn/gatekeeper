@@ -368,12 +368,10 @@ export function riskBadge(cls: RiskClass): string {
   return "";
 }
 
-// A quoted dot belongs to the identifier. Keep the whole name in the DOM even when
-// the qualifier has to give up space to the final name.
-export function reviewName(
-  name: string,
-  last = /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name,
-) {
+// A quoted dot belongs to the identifier.
+const lastPart = (name: string) => /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name;
+
+export function reviewName(name: string, last = lastPart(name)) {
   const full = escapeName(name);
   const prefix = name.slice(0, -last.length);
   const qualifier = prefix
@@ -412,10 +410,13 @@ export function accessMatrix(
     on
       ? `<td class="mk on ${role.toLowerCase()}">${checkIcon}<span class="sr-only">Yes</span></td>`
       : '<td class="mk"><span class="sr-only">No</span></td>';
+  // The full name wraps here, leaving hover and focus to the row estimate.
+  const wrap = (part: string) => escapeName(part).replace(/[._]/g, "$&<wbr>");
   const name = (t: string, k: number) => {
     if (!load) return escapeName(t);
     const rows = estimateFor(t, load.result);
-    const label = reviewName(t);
+    const table = lastPart(t);
+    const label = `<code class="name">${wrap(t.slice(0, -table.length))}<strong>${wrap(table)}</strong></code>`;
     return rows === undefined ? label : estimateTip(label, t, rows, `est-${load.id}-${k}`);
   };
   const rows = [...roles]

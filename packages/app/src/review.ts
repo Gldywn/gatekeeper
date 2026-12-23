@@ -599,7 +599,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     note.innerHTML = finding;
     legend.before(note);
     note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
-    if (row.hold) note.insertAdjacentHTML("afterend", holdFinding(row.hold));
+    if (row.hold) note.insertAdjacentHTML("beforebegin", holdFinding(row.hold));
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");
