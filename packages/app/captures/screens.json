@@ -144,8 +144,8 @@
   "audit-empty": ["view=audit&history=0", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-export": ["view=export", "see dialog.audit-export[open]"],
   "about": ["open=about", "see dialog.about[open]"],
-  "update-available": ["open=checkUpdate&update=available", "see dialog[open]"],
-  "update-current": ["open=checkUpdate", "see dialog.current[open]"],
+  "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],
+  "update-current": ["open=checkUpdate", "see dialog.current[open] [value=yes]"],
   "state-lost": ["health=lost&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-failed3": ["health=3&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-off": ["health=off&view=status", "see .bar .inspect[aria-expanded=true]"],
@@ -164,7 +164,7 @@
     "click .draft-list button:nth-of-type(2)",
     "see dialog.issue-draft[open]"
   ],
-  "service-stopped": ["open=settings&service=stopped", "see .servicebox"],
+  "service-stopped": ["open=settings&service=stopped", "see .servicebox[data-state=stopped]"],
   "main-agents": ["agents=6"],
   "result-large": [
     "view=recent",
