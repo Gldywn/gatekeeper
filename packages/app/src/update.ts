@@ -80,6 +80,7 @@ const dom: Ui = {
     }, delay);
     return () => {
       clearTimeout(timer);
+      dialog.close();
       dialog.remove();
     };
   },
