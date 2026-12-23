@@ -335,7 +335,7 @@ async function proveRead(mode: unknown) {
           )
             throw Error();
           await click('[data-setting="automatic"]');
-          await wait(".cell .read-status.on");
+          await wait(".cell .auto");
           if (!disclosure || document.querySelector("dialog[open]")) throw Error();
           await click(".preferences .help-auto");
           await snap("26", ".preferences .mode-help:not([hidden])");

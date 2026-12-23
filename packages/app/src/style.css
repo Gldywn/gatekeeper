@@ -255,9 +255,6 @@ aside:is(:hover, :focus-within) {
     width: 100%;
     border-radius: 9px;
   }
-  & .select[aria-current] {
-    background: #ffce7410;
-  }
   & .cell .plain {
     visibility: visible;
     opacity: 1;
@@ -310,6 +307,7 @@ aside:is(:hover, :focus-within) {
 }
 .cell {
   position: relative;
+  margin-inline: 8px;
 }
 .cell .select {
   width: 100%;
@@ -319,7 +317,7 @@ aside:is(:hover, :focus-within) {
   background: none;
   border: none;
   height: 74px;
-  padding: 0 40px 0 76px;
+  padding: 0 46px 0 68px;
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -343,7 +341,7 @@ aside:is(:hover, :focus-within) {
   );
   position: absolute;
   top: 9px;
-  left: 11px;
+  left: 3px;
   width: 54px;
   height: 56px;
   isolation: isolate;
@@ -385,7 +383,7 @@ aside:is(:hover, :focus-within) {
 .cell .dot {
   position: absolute;
   top: 47px;
-  left: 12px;
+  left: 4px;
   width: 8px;
   height: 8px;
   background: #74d6a4;
@@ -394,7 +392,7 @@ aside:is(:hover, :focus-within) {
 }
 .cell .count {
   position: absolute;
-  left: 67px;
+  left: 59px;
   transform: translateX(-100%);
   top: 7px;
   height: 19px;
@@ -432,7 +430,7 @@ aside:is(:hover, :focus-within) {
 aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
   position: absolute;
   top: 51px;
-  left: 38px;
+  left: 30px;
   transform: translateX(-50%);
   padding: 2px 4px;
   gap: 2px;
@@ -444,9 +442,8 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
 }
 .cell .plain {
   position: absolute;
-  top: 50%;
-  right: 12px;
-  transform: translateY(-50%);
+  top: 23px;
+  right: 10px;
   padding: 7px;
   color: #989aa6;
   opacity: 0;
@@ -454,8 +451,8 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
 }
 .cell svg,
 .cell .plain svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 main .gk {
   isolation: isolate;

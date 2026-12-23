@@ -67,7 +67,7 @@ export function cells(rows: Connection[], selected?: string) {
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
       <b id="name-${i}">${escapeName(name)}</b>
-      <span class="modes">${mode}</span><span class="read-status${auto ? " on" : ""}">${autoIcon}<span>Auto mode</span><em>${auto ? "On" : "Off"}</em></span>
+      <span class="modes">${mode}${auto ? `<span class="auto">${autoIcon}<span>Auto mode</span></span>` : ""}</span>
       </button>
       <button class="plain" type="button" aria-label="Edit connection" aria-describedby="name-${i}">${pencilIcon}</button>
     </div>`;
