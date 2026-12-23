@@ -453,7 +453,7 @@ async function proveRead(mode: unknown) {
         await invoke("captureSample", "settings");
         await wait(".servicebox");
         await invoke("captureSample", "hide");
-        await wait(four);
+        await wait(`main:not(:has(.sheet-host[open])) ${four}`);
         await invoke("captureSample", "reopen");
         await snap("Reopened", four);
         check = "about";
@@ -485,15 +485,15 @@ async function proveRead(mode: unknown) {
       if (!document.querySelector(".confirm-change h2")?.textContent?.includes("Billing"))
         throw Error();
       await click(agree);
-      await click("main:not([inert]) .servicebox .close");
-      await wait(".ix-row.done");
+      await click(".servicebox:not([inert]) .close");
+      await wait("main:not(:has(.sheet-host[open])) .ix-row.done");
       await invoke("captureSample", "verify");
       settings();
       await snap("42", '[data-state="running"]');
       await click(".control");
       await snap("47", agree);
       await click(agree);
-      await wait('main:not([inert]) [data-state="running"]');
+      await wait('body:not(:has(.confirm-change)) .servicebox[data-state="running"]:not([inert])');
       await invoke("captureSample", "close");
       await invoke("captureSample", "permission");
       await snap("06", '[data-state="permission"]');
