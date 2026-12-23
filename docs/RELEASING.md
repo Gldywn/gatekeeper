@@ -301,11 +301,13 @@ These need a human with account access. None of them are in the repo.
    approval: approve it. Review the version and the CHANGELOG, and wait for `ci` to pass.
    It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json` and
    the app's `Cargo.toml` and `Cargo.lock`, with the same version in all of them.
-3. Merge it. release-please creates the draft release and its tag.
-4. From that tag on the owner's Mac, run the release script with `--upload`.
+3. Run the macOS workflow on `main` (Actions -> macOS -> Run workflow) and wait until it passes.
+   It never starts by itself. If another commit lands on `main`, run it again.
+4. Merge the Release PR. release-please creates the draft release and its tag.
+5. From that tag on the owner's Mac, run the release script with `--upload`.
    Wait for success. Check that the draft contains `Gatekeeper.dmg`, `gatekeeper-1.3.2.zip`,
    `manifest.json`, `Gatekeeper.app.tar.gz` and `latest.json`.
-5. Publish the draft as the latest release, not a prerelease.
+6. Publish the draft as the latest release, not a prerelease.
 
 If an upload fails, keep the draft unpublished. Delete all its assets and rerun the
 script. Keep the draft and its tag.

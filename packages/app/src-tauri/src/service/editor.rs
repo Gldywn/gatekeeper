@@ -65,39 +65,38 @@ impl Host {
         let setup = (!steps.is_empty()).then_some(Setup { steps });
         if body["action"] == "save"
             && let Some(id) = profile
+            && self.profiles.setup(id) != setup.as_ref()
         {
-            if self.profiles.setup(id) != setup.as_ref() {
-                if self.reviews.running_on(id) {
-                    return Ok(Response::Done(json!({"running":true})));
-                }
-                let registry = self.profiles.registry();
-                let (access, pending) = if registry.disabled {
-                    let affected = !registry.registrations.is_empty()
-                        && registry
-                            .offline_grants
-                            .as_ref()
-                            .ok_or(())?
-                            .contains(&self.profiles.revision(id).ok_or(())?);
-                    (affected, false)
-                } else {
-                    let grants = self.grants()?;
-                    let affected = |field: &str| {
-                        grants
-                            .iter()
-                            .any(|g| g["profileId"] == json!(id) && g[field] == 1)
-                    };
-                    (affected("allowed"), affected("unsent"))
+            if self.reviews.running_on(id) {
+                return Ok(Response::Done(json!({"running":true})));
+            }
+            let registry = self.profiles.registry();
+            let (access, pending) = if registry.disabled {
+                let affected = !registry.registrations.is_empty()
+                    && registry
+                        .offline_grants
+                        .as_ref()
+                        .ok_or(())?
+                        .contains(&self.profiles.revision(id).ok_or(())?);
+                (affected, false)
+            } else {
+                let grants = self.grants()?;
+                let affected = |field: &str| {
+                    grants
+                        .iter()
+                        .any(|g| g["profileId"] == json!(id) && g[field] == 1)
                 };
-                let name = &self
-                    .profiles
-                    .current(id, self.profiles.revision(id).ok_or(())?)
-                    .ok_or(())?
-                    .fields
-                    .name;
-                let warning = json!({"name":name,"access":access,"pending":pending});
-                if (access || pending) && consent != Some(&warning) {
-                    return Ok(Response::Done(json!({"warning":warning})));
-                }
+                (affected("allowed"), affected("unsent"))
+            };
+            let name = &self
+                .profiles
+                .current(id, self.profiles.revision(id).ok_or(())?)
+                .ok_or(())?
+                .fields
+                .name;
+            let warning = json!({"name":name,"access":access,"pending":pending});
+            if (access || pending) && consent != Some(&warning) {
+                return Ok(Response::Done(json!({"warning":warning})));
             }
         }
         let reply = self
