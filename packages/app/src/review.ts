@@ -584,7 +584,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card, row, protection)}`;
-    find("#queue .card .top").append(close);
+    find("#queue .pd-who").append(close);
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
     const columns =

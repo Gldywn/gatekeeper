@@ -1598,7 +1598,7 @@ code.name strong {
   height: 30px;
 }
 .mac #queue .pane-close {
-  margin-block: -2px;
+  margin-block: -6px;
 }
 .mac .pane-close,
 .mac .results-card .detail-close,
@@ -1609,6 +1609,7 @@ code.name strong {
   color: #c0c1c6;
 }
 .mac #queue .pd-who {
+  padding-right: 0;
   margin-bottom: 15px;
 }
 .mac #queue .intent,
