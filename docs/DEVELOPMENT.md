@@ -137,6 +137,18 @@ UPDATE still waits. DELETE needs Destructive and Disconnect restores Read.
 The app opens a window and takes keyboard focus for about a minute.
 Keep the window active and the pointer outside the sidebar.
 
+The proof captures Settings, connection settings, a confirmation over that sheet,
+Feedback drafts and enlarged results. With the proof bundle's loopback model
+reporting no concerns, it checks that the Rust executor returns `SELECT pg_sleep(0)`
+for review and the card names the function.
+
+Compare opening and closing connection settings, the confirmation and enlarged
+results with switching to Queue on the dashboard alone. Each line gives the time
+from the click to the first settled frame and the number of WebKit frame callbacks
+in the next second. This estimates page responsiveness. It cannot measure GPU
+presentation. Timing fails only outside 1 to 3000 ms or 8 to 360 callbacks.
+The app watchdog allows 90 seconds.
+
 Give the command more than its 10-minute budget so it can clean up on timeout.
 It stops the container on exit. If the runner dies, an independent timer stops
 PostgreSQL after 15 minutes. Snapshots stay under `.scratch/state/<uuid>/`.

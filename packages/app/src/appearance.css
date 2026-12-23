@@ -96,7 +96,9 @@ body:has(main > .flow) {
 }
 .flow .tabs button {
   flex: none;
-  padding: 6px 1px 15px;
+  --tab-inset: 6px;
+  padding: 6px var(--tab-inset) 15px;
+  margin-inline: calc(-1 * var(--tab-inset));
   gap: 8px;
   font-size: 13.5px;
   font-weight: 540;
@@ -113,7 +115,7 @@ body:has(main > .flow) {
 .flow .tabs button[aria-pressed]::after {
   content: "";
   position: absolute;
-  inset: auto 0 0;
+  inset: auto var(--tab-inset) 0;
   height: 2px;
   background: var(--honey);
   border-radius: 1px;
@@ -446,10 +448,6 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   width: calc(7ch + 19px);
   text-align: right;
   font: inherit;
-}
-.model .lined input:focus {
-  border-color: #e4b468;
-  box-shadow: 0 0 0 2px #fac05a20;
 }
 .preferences .settings-card {
   display: flex;
@@ -1186,12 +1184,12 @@ code.name strong {
 }
 @media (max-width: 600px) {
   .flow .tabs {
-    gap: 6px;
+    gap: var(--s2);
   }
   .flow .tabs button {
+    --tab-inset: var(--s1);
     font-size: 12.5px;
     gap: 6px;
-    padding-inline: 0;
   }
   .flow .tabs button svg {
     width: 15px;
@@ -1339,7 +1337,7 @@ code.name strong {
   cursor: pointer;
 }
 .mac .tone-selector i,
-#palette button {
+#palette button i {
   display: grid;
   place-items: center;
   clip-path: polygon(50% 0, 94% 24%, 94% 76%, 50% 100%, 6% 76%, 6% 24%);
@@ -1387,15 +1385,20 @@ code.name strong {
   display: flex;
   justify-content: space-between;
 }
-#palette button {
+#palette button,
+#palette button i {
   height: 32px;
   width: 32px;
+}
+#palette button {
   padding: 0;
+  background: none;
+  border-radius: 7px;
   border: 0;
   cursor: pointer;
   color: #15161b;
 }
-#palette button:is(:hover, :focus-visible) {
+#palette button:hover {
   background-color: #ffffff15;
 }
 #palette button svg {
