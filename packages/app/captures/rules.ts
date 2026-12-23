@@ -13,7 +13,7 @@ const round = (n: number) => Math.round(n * 100) / 100;
 const px = (value: string) => Number.parseFloat(value) || 0;
 const name = (e: Element) =>
   e.tagName.toLowerCase() +
-  Array.from(e.classList, (c) => (c === "hovered" ? "" : `.${c}`)).join("");
+  Array.from(e.classList, (c) => (c === "hover" || c === "focus-visible" ? "" : `.${c}`)).join("");
 const seen = (e: Element) => {
   const { width, height } = e.getBoundingClientRect();
   return width > 1 && height > 1 && getComputedStyle(e).visibility !== "hidden";
@@ -267,6 +267,22 @@ function windows() {
       Math.max(inset, Math.min(y, innerHeight - inset)),
     );
     expect(dialog, "horizontal center", box.left + box.width / 2, innerWidth / 2);
+  }
+
+  for (const tab of visible(".pane-tab.focus-visible, .tabs button.focus-visible")) {
+    const style = getComputedStyle(tab);
+    const gap = Math.min(px(style.paddingLeft), px(style.paddingRight)) + px(style.outlineOffset);
+    if (!px(style.outlineWidth) || gap < 2)
+      issues.push({ what: name(tab), by: 2 - gap, detail: "focus ring touches content" });
+  }
+  for (const tools of visible(".res-tools")) {
+    const first = tools.querySelector(".flyout")!.getBoundingClientRect();
+    for (const button of tools.querySelectorAll(".flyout")) {
+      if (!seen(button)) continue;
+      const box = button.getBoundingClientRect();
+      expect(button, "height", box.height, first.height);
+      expect(button, "center", middle(box), middle(first));
+    }
   }
 
   for (const close of visible(".pane-close, .results-card > .panel-head > .detail-close")) {

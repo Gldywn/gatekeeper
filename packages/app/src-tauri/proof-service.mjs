@@ -17,7 +17,10 @@ globalThis.fetch = async (url, options) => {
       return res.end(JSON.stringify({ models: [{ name: "jev-1.13.0" }] }));
     if (req.method !== "POST" || req.url !== "/v1/systemone") return res.writeHead(400).end();
     const { state, questions, model } = JSON.parse(body);
-    if (!/^SELECT (marker|email) FROM public \. invoices WHERE id = \$1$/.test(state.sql))
+    if (
+      state.sql !== "SELECT pg_sleep ( $1 )" &&
+      !/^SELECT (marker|email) FROM public \. invoices WHERE id = \$1$/.test(state.sql)
+    )
       return res.writeHead(400).end();
     const answers = Object.fromEntries(
       Object.keys(questions).map((id) => [

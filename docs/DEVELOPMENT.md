@@ -1,5 +1,15 @@
 # Development
 
+The proof captures Settings, connection settings, a confirmation over that sheet,
+Feedback drafts and enlarged results. With the proof bundle's loopback model
+reporting no concerns, it checks that PostgreSQL's routine check sends
+`SELECT pg_sleep(0)` back for review and the card names the function.
+
+Compare the click-to-settled-frame time and the next second of WebKit frame
+callbacks with the Queue tab on the dashboard alone. This estimates responsiveness,
+not GPU presentation. Only an implausible sample (outside 1 to 3000 ms or 8 to
+360 callbacks) fails the proof. The app watchdog allows 90 seconds.
+
 ## Build from source
 
 Prerequisites: Node >= 22 and pnpm. The Mac build has its own prerequisites below.

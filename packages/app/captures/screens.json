@@ -6,6 +6,13 @@
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
+  "queue-focus": ["", "focus [aria-controls=listQueue]", "see .pane-tab.focus-visible"],
+  "audit-focus": ["view=audit", "focus [aria-controls=listAudit]", "see .pane-tab.focus-visible"],
+  "settings-focus": [
+    "open=settings",
+    "focus .tabs .permissions:enabled",
+    "see .tabs button.focus-visible"
+  ],
   "rail-open": ["profiles=3", "hover aside"],
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
   "rail-pencil-hover": ["profiles=3", "hover .cell:nth-child(1) .plain"],
@@ -99,6 +106,12 @@
     "click .tabs .permissions",
     "click .ask-button",
     "see dialog.ask-window[open]"
+  ],
+  "model-focus": ["open=settings", "focus .tabs .models:enabled", "see .tabs button.focus-visible"],
+  "connect-focus": [
+    "open=connect",
+    "focus [data-client=claude-code]",
+    "see .tabs button.focus-visible"
   ],
   "connect-codex": ["open=connect", "see [data-client=codex-cli][aria-pressed=true]"],
   "connect-claude": [
@@ -227,5 +240,14 @@
     "click [data-deny-open], .deny-open",
     "see .deny-reason"
   ],
-  "confirm-unread": ["view=confirm&changes=unknown&mode=write", "see dialog.confirm-change[open]"]
+  "confirm-unread": ["view=confirm&changes=unknown&mode=write", "see dialog.confirm-change[open]"],
+  "unlock-mode": [
+    "lock=profile&changes=1",
+    "press .cell .plain",
+    "press .profile [data-setting=readOnly]:checked",
+    "press .profile footer .btn[data-gesture]",
+    "press .bar [data-mode-trigger]",
+    "press .bar .mode-sheet:not([hidden]) [data-choose=destructive]",
+    "see dialog.confirm-change[open] .typed input"
+  ]
 }

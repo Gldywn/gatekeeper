@@ -3,6 +3,7 @@ import { wasmBytes } from "../../sql/src/pg/wasm";
 import { checkIcon } from "../../ui/src/icons";
 import { mountResultGrid } from "../../ui/src/render/grid";
 import { capResult } from "../../ui/src/result";
+import { control, front } from "./proof-control";
 import { revealTogether } from "./readiness";
 
 // The title bar can add one point to the content height, as in capture02.
@@ -65,18 +66,39 @@ async function proveRead(mode: unknown) {
   const resultCell = "[data-result-grid] .tabulator-cell:not(.tabulator-row-header)";
   let lastSelector = "";
   let clickedRow = "";
-  const wait = async (selector: string, limit = 12000) => {
+  const wait = async (selector: string, limit = 12000, find = front<HTMLElement>) => {
     lastSelector = selector;
     const deadline = Date.now() + limit;
     while (Date.now() < deadline) {
-      const node = document.querySelector<HTMLElement>(selector);
+      const node = find(selector);
       if (node) return node;
       await sleep(100);
     }
     throw Error("missing review state");
   };
-  const checkAgent = async (selector: string, name: string) => {
-    if ((await wait(selector)).textContent !== name) throw Error("access name");
+  const click = async (selector: string) => {
+    await focus();
+    const node = await wait(selector, 12000, control);
+    if (node.dataset.row) clickedRow = node.dataset.row;
+    node.click();
+    return node;
+  };
+  const checkText = async (selector: string, name: string) => {
+    if ((await wait(selector)).textContent !== name) throw Error("unexpected text");
+  };
+  const entry = '.library [data-open="jev-1.13.0"]';
+  const selectModel = async () => {
+    await click(".bar .gear");
+    await click(".preferences [data-model]");
+    await click(entry);
+    const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
+    secret.value = crypto.randomUUID();
+    secret.dispatchEvent(new Event("input"));
+    await click(".model .test:enabled");
+    await checkText('.model [role="status"].passed', "Connected");
+    await click(".model .test:enabled");
+    await click(".model .use:enabled");
+    await wait(".model .using");
   };
   let check = "read";
   try {
@@ -93,7 +115,6 @@ async function proveRead(mode: unknown) {
         await sleep(400);
         await invoke(`capture${name}`);
       };
-      const click = async (selector: string) => (await wait(selector)).click();
       const state = (key: string) => `.opening[data-state="${key}"]`;
       await click(".cell .plain");
       await snap("01", ".before");
@@ -157,8 +178,7 @@ async function proveRead(mode: unknown) {
       if (document.querySelectorAll(".pend").length !== 2) throw Error();
       await snap("Header", ".pend:enabled + .pend:enabled");
       if (document.querySelectorAll(".agent-chip").length !== 1) throw Error();
-      const second = await wait(".pend:enabled + .pend:enabled");
-      second.click();
+      const second = await click(".pend:enabled + .pend:enabled");
       await focus();
       await click("[data-approve]:enabled");
       await wait(`.ix-row:not(.pend)[data-row="${second.dataset.row}"]`);
@@ -221,16 +241,12 @@ async function proveRead(mode: unknown) {
       if ((await press("launches")) !== "7") throw Error();
       return await invoke("captureSample", "finish");
     }
+    const settings = () =>
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true }));
     const model = mode === "model";
     const kev = mode === "kev" || mode === "kev-offline";
     if (kev || mode === "life" || mode === "desktop" || mode === "accept" || model) {
       check = "lifecycle";
-      const click = async (selector: string) => {
-        await focus();
-        (await wait(selector)).click();
-      };
-      const settings = () =>
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true }));
       const snap = async (name: string, selector: string) => {
         await wait(selector);
         await focus();
@@ -294,28 +310,17 @@ async function proveRead(mode: unknown) {
           await wait(`#listQueue .done${row(id)}, [data-run="${CSS.escape(id)}"]`);
         };
         const back = async () => {
-          const button = document.querySelector<HTMLElement>(".pane-back");
-          if (button?.offsetWidth) button.click();
+          if (front(".pane-back")?.offsetWidth) await click(".pane-back");
           await sleep(220);
         };
         if (model) {
           check = "settings";
-          await click(".gear:not([data-control])");
-          await click("[data-model]");
-          const entry = ".library [data-open]";
-          await click(entry);
-          const secret = (await wait('.model input[type="password"]')) as HTMLInputElement;
-          secret.value = crypto.randomUUID();
-          secret.dispatchEvent(new Event("input"));
-          await click(".flow .test:enabled");
-          await wait('.model [role="status"]:not(:empty)');
-          await checkAgent('.model [role="status"]', "Connected");
-          await click(".model .test:enabled");
-          await click(".model .use:enabled");
-          await wait(".model .using");
+          await selectModel();
           const disclosure = (await wait(".model .privacy")).textContent;
           await click(".model .edit");
-          const inputs = document.querySelectorAll<HTMLInputElement>("[data-score]");
+          const inputs = document.querySelectorAll<HTMLInputElement>(
+            ".sheet-host[open] .model [data-score]",
+          );
           for (const input of inputs) {
             input.value = "50";
             input.dispatchEvent(new Event("input"));
@@ -324,7 +329,7 @@ async function proveRead(mode: unknown) {
           await click(agree);
           await wait(".model .edit");
           await click(".model .close");
-          await click(".gear:not([data-control])");
+          await click(".bar .gear");
           await snap("25", '[data-setting="automatic"]:enabled');
           const consent = (await wait("[data-recipient]")).textContent;
           if (
@@ -335,7 +340,7 @@ async function proveRead(mode: unknown) {
           )
             throw Error();
           await click('[data-setting="automatic"]');
-          await wait(".cell .auto");
+          await wait('.preferences [data-setting="automatic"]:checked:enabled');
           if (!disclosure || document.querySelector("dialog[open]:not(.sheet-host)")) throw Error();
           await click(".preferences .help-auto");
           await snap("26", ".preferences .mode-help:not([hidden])");
@@ -346,6 +351,7 @@ async function proveRead(mode: unknown) {
           )
             throw Error();
           await click(".preferences [data-close]");
+          await wait(".cell .auto");
           check = "acceptance";
           const reads = await run("auto");
           const read = reads[0];
@@ -354,7 +360,7 @@ async function proveRead(mode: unknown) {
           await click(`#listQueue .pend${row(held)}`);
           await snap("24", ".cs-auto:not(.fn) .finding");
           await run("delivered");
-          await click(".gear:not([data-control])");
+          await click(".bar .gear");
           await click("[data-model]");
           await click(entry);
           await snap("Model", ".model .replace");
@@ -373,9 +379,9 @@ async function proveRead(mode: unknown) {
         }
         const [one, two, three] = await run("start");
         await snap("Three", "#listQueue .pend + .pend + .pend");
-        await checkAgent(`#listQueue ${row(one)} .ix-who`, "Codex CLI");
-        await checkAgent(`#listQueue ${row(two)} .ix-who`, "Codex CLI");
-        await checkAgent(`#listQueue ${row(three)} .ix-who`, "Claude Code");
+        await checkText(`#listQueue ${row(one)} .ix-who`, "Codex CLI");
+        await checkText(`#listQueue ${row(two)} .ix-who`, "Codex CLI");
+        await checkText(`#listQueue ${row(three)} .ix-who`, "Claude Code");
         const stock = (await run("warehouse"))[3];
         await wait(".cell:nth-child(2) .count");
         await approve(one);
@@ -397,9 +403,8 @@ async function proveRead(mode: unknown) {
             input.value = value;
             input.dispatchEvent(new Event("input", { bubbles: true }));
           }
-          await click(".profile .btn:enabled");
+          await click(".profile footer .btn:enabled");
           await wait(".cell:nth-child(2) [aria-current]");
-          await sleep(350);
         };
         await edit("Stock", "gatekeeper_warehouse");
         await run("withdraw");
@@ -426,19 +431,16 @@ async function proveRead(mode: unknown) {
         await click('[aria-controls="listAudit"]');
         await click(`#listAudit ${row(interrupted)}`);
         await snap("31", "#detailBody");
-        if (!document.body.textContent?.includes("Check the database before trying again."))
+        if (!front("#detailBody")?.textContent?.includes("Check the database before trying again."))
           throw Error();
         await back();
         await click(`#listAudit ${row(three)}`);
         await snap("Restored", resultCell);
-        await checkAgent("#detail .pd-name", "Claude Code");
+        await checkText("#detail .pd-name", "Claude Code");
         if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
         for (const format of ["csv", "csv", "json"]) {
           const option = `[data-flyout-fmt="${format}"]`;
-          (await wait(option))
-            .closest(".flyout-wrap")!
-            .querySelector<HTMLElement>("[data-flyout-trigger]")!
-            .click();
+          await click(`.flyout-wrap:has(${option}) [data-flyout-trigger]`);
           await click(option);
           await wait("#detail-grid:not(:has([aria-busy]))");
         }
@@ -516,11 +518,39 @@ async function proveRead(mode: unknown) {
       await wait('[data-state="running"]');
       return await invoke("captureSample", "finish");
     }
-    const click = async (selector: string) => {
+    const measure = async (name: string, button: string, ready: string) => {
       await focus();
-      const node = await wait(selector);
-      if (node.dataset.row) clickedRow = node.dataset.row;
-      node.click();
+      const trigger = await wait(button, 12000, control);
+      const start = performance.now();
+      trigger.click();
+      lastSelector = ready;
+      // Wait for content and the veil, including the filter on the covered sheet.
+      for (;;) {
+        await tick();
+        if (performance.now() - start > 3000) throw Error("slow frame");
+        const content = front(ready);
+        if (!content?.checkVisibility({ visibilityProperty: true })) continue;
+        const moving = [...document.querySelectorAll("main > .gk, dialog[open]")].some((node) =>
+          node
+            .getAnimations()
+            .some(
+              (a) => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity,
+            ),
+        );
+        if (!moving) break;
+      }
+      // A frame callback runs before paint. Sample after the complete frame has had a turn.
+      await tick();
+      const shown = performance.now();
+      let frames = 0;
+      while (performance.now() - shown < 1000) {
+        await tick();
+        if (performance.now() - shown <= 1000) frames++;
+      }
+      const ms = Math.round(shown - start);
+      await window.__TAURI__.core.invoke("shell", { action: "captureTiming", name, ms, frames });
+      if (ms < 1 || ms > 3000 || frames < 8 || frames > 360 || !front(ready))
+        throw Error("frame timing");
     };
     const multi = !!document.querySelector(".cell:nth-child(2)");
     if (multi) {
@@ -531,13 +561,13 @@ async function proveRead(mode: unknown) {
     await invoke("captureSample", "read");
     await wait(".ix-row.pend");
     await sleep(600);
-    await checkAgent(".ix-row.pend .ix-who", "Codex CLI");
+    await checkText(".ix-row.pend .ix-who", "Codex CLI");
     if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
     await invoke("capture09");
     await click(".ix-row.pend:enabled");
     const approve = "[data-approve]:enabled";
     await wait(approve);
-    await checkAgent("#queue .pd-name", "Codex CLI");
+    await checkText("#queue .pd-name", "Codex CLI");
     await sleep(600);
     await invoke("capture10");
     // Late findings can replace the card during the capture.
@@ -546,32 +576,34 @@ async function proveRead(mode: unknown) {
     await invoke("captureSample", "verify");
     await focus();
     await invoke("captureSample", "feedback");
-    (await wait(".fb[data-drafts]")).click();
-    (await wait(".draft-list [data-draft]")).click();
+    await click(".fb[data-drafts]");
+    await checkText(".draft-list [data-draft] b", "Audit Trail");
+    await tick();
+    await tick();
+    await invoke("captureDrafts");
+    await click(".draft-list [data-draft]");
     await wait(".issue-draft .switch:checked");
-    if (
-      document.querySelector<HTMLInputElement>(".issue-draft [name=title]")?.value !== "Audit Trail"
-    )
+    if (front<HTMLInputElement>(".issue-draft [name=title]")?.value !== "Audit Trail")
       throw Error("feedback draft");
-    (await wait(".issue-draft .discard")).click();
+    await click(".issue-draft .discard");
     await wait(".fb:not([data-drafts])");
     await sleep(600);
-    await checkAgent(".ix-row.done .ix-who", "Codex CLI");
-    await checkAgent("#detail .pd-name", "Codex CLI");
+    await checkText(".ix-row.done .ix-who", "Codex CLI");
+    await checkText("#detail .pd-name", "Codex CLI");
     await invoke("capture11");
     check = "history";
     if (!(await invoke("offerUsage"))) throw Error("premature invitation");
-    (await wait(innerWidth === 440 ? ".pane-back" : ".pane-close")).click();
+    await click(innerWidth === 440 ? ".pane-back" : ".pane-close");
     await wait(".invitation");
     await tick();
     await invoke("captureUsage");
     await focus();
     if (await invoke("offerUsage")) throw Error("unrecorded invitation");
-    (await wait(".invitation .choices button")).click();
+    await click(".invitation .choices button");
     await wait("#inbox:not(:has(.invitation))");
-    (await wait('[aria-controls="listAudit"]')).click();
+    await click('[aria-controls="listAudit"]');
     await wait("#listAudit [data-row]");
-    await checkAgent("#listAudit .act-sess-name", "Codex CLI");
+    await checkText("#listAudit .act-sess-name", "Codex CLI");
     await sleep(450);
     await focus();
     await invoke("captureHistory");
@@ -580,16 +612,13 @@ async function proveRead(mode: unknown) {
     await focus();
     await click(".audit-export .btn:enabled");
     await wait("body:not(:has(.audit-export[open]))");
-    (await wait("#listAudit [data-row]")).click();
+    await click("#listAudit [data-row]");
     await wait(resultCell);
     check = "export";
     await focus();
     for (const format of ["md", "csv", "csv", "json"]) {
       const option = `[data-flyout-fmt="${format}"]`;
-      const trigger = (await wait(option))
-        .closest(".flyout-wrap")!
-        .querySelector<HTMLElement>("[data-flyout-trigger]")!;
-      trigger.click();
+      await click(`.flyout-wrap:has(${option}) [data-flyout-trigger]`);
       if (format === "json") {
         await sleep(400);
         await focus();
@@ -604,33 +633,37 @@ async function proveRead(mode: unknown) {
       }
     }
     await invoke("captureSample", "exports");
-    (await wait("[data-result-zoom]")).click();
-    (await wait("dialog[open] [data-result-grid] .open-row")).click();
-    (await wait('.tabulator-col[tabulator-field="c0"]')).click();
+    check = "timing";
+    await measure("results-open", "[data-result-zoom]", `.results-overlay[open] ${resultCell}`);
+    await invoke("captureResults");
+    check = "export";
+    await click("dialog[open] [data-result-grid] .open-row");
+    await click('.tabulator-col[tabulator-field="c0"]');
     // Let Tabulator render the sorted split view before Escape resizes it again.
     await tick();
     await tick();
     const values = await wait(".row-values:focus");
     if (
       values.querySelector("dd")?.textContent !== "1" ||
-      document.querySelectorAll(".row-step button:disabled").length !== 2
+      document.querySelectorAll(".results-overlay[open] .row-step button:disabled").length !== 2
     )
       throw Error("result row");
     values.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
     await wait("dialog[open] .open-row:focus");
-    (await wait("[data-results-close]")).click();
+    check = "timing";
+    await measure("results-close", "[data-results-close]", `#detail ${resultCell}`);
     check = "next";
-    if (innerWidth === 440) (await wait(".pane-back")).click();
-    (await wait('[aria-controls="listQueue"]')).click();
+    if (innerWidth === 440) await click(".pane-back");
+    await measure("dashboard", '[aria-controls="listQueue"]', "#listQueue:not([hidden])");
     await invoke("captureSample", "queue");
     await wait(".ix-row.pend + .ix-row.pend");
-    const pending = document.querySelectorAll<HTMLButtonElement>(".ix-row.pend");
+    const pending = document.querySelectorAll<HTMLButtonElement>("#listQueue .ix-row.pend");
     await click(`.ix-row.pend[data-row="${pending[0]!.dataset.row}"]:enabled`);
     check = "start";
     await focus();
-    (await wait("[data-approve]:enabled")).click();
+    await click("[data-approve]:enabled");
     check = "move";
     await wait(`[data-card="${pending[1]!.dataset.row}"] [data-approve]:disabled`);
     check = "scroll";
@@ -645,7 +678,7 @@ async function proveRead(mode: unknown) {
     if (next.matches(":disabled")) throw Error();
     check = "draft";
     await focus();
-    (await wait("[data-deny-open]")).click();
+    await click("[data-deny-open]");
     const draft = () =>
       wait(`[data-deny-input="${pending[1]!.dataset.row}"]`) as Promise<HTMLInputElement>;
     const reason = "Test the connection";
@@ -659,7 +692,7 @@ async function proveRead(mode: unknown) {
     // Scripted input can exceed maxlength. The native guard must reject before touching the card.
     input.value = "x".repeat(141);
     input.setSelectionRange(2, 5);
-    (await wait("[data-deny]")).click();
+    await click("[data-deny]");
     await wait(".card > .cs-unparsed + .dbar [data-deny]:enabled");
     const retry = await draft();
     if (retry.value !== input.value || retry.selectionStart !== 2 || retry.selectionEnd !== 5)
@@ -668,14 +701,13 @@ async function proveRead(mode: unknown) {
     retry.setSelectionRange(2, 5);
     for (const checked of [true, false]) {
       await focus();
-      const gear = await wait(".gear");
-      gear.click();
+      const gear = await click(".bar .gear");
       const setting = '[data-setting="schemaAccess"]';
-      (await wait(setting)).click();
+      await click(setting);
       await wait(
         `.preferences:not([inert]) ${setting}${checked ? ":checked" : ":not(:checked)"}:enabled`,
       );
-      (await wait(".preferences [data-close]")).click();
+      await click(".preferences [data-close]");
       const restored = await draft();
       if (
         document.activeElement !== gear ||
@@ -692,11 +724,11 @@ async function proveRead(mode: unknown) {
     }
     check = "reject";
     await focus();
-    (await wait("[data-deny]")).click();
+    await click("[data-deny]");
     await wait(`.ix-row:not(.pend)[data-row="${pending[1]!.dataset.row}"]`);
     await invoke("captureSample", "decisions");
     if (!multi) {
-      const submit = async (sample: "create" | "update" | "again") =>
+      const submit = async (sample: "create" | "update" | "again" | "hold") =>
         JSON.parse((await invoke("captureSample", sample)) as string) as string[];
       // History can include the previous decision before the pending list catches up.
       const open = async (id: string) => {
@@ -713,6 +745,24 @@ async function proveRead(mode: unknown) {
       await click(".cell .plain");
       await click('[data-setting="readOnly"]:checked');
       await click(".profile footer .btn[data-gesture]:enabled");
+      await wait(".bar .quick:has(.mode-sheet) [data-mode-trigger]:enabled");
+      check = "settings";
+      settings();
+      await wait(".servicebox .tabs .service[aria-pressed=true]");
+      await sleep(350);
+      if (!getComputedStyle(document.querySelector("main > .gk")!).filter.includes("blur("))
+        throw Error("missing veil");
+      await invoke("captureSettings");
+      await click(".servicebox .close");
+      const write = ".preferences .quick.inline [data-choose=write]:enabled";
+      await measure("settings-open", ".bar .gear", write);
+      await invoke("captureConnection");
+      const cancel = ".confirm-change[open] button[autofocus]";
+      await measure("confirm-open", write, cancel);
+      await invoke("captureConfirmation");
+      await measure("confirm-close", cancel, '.preferences [data-chosen="read"]');
+      await measure("settings-close", ".preferences [data-close]", '.bar [data-chosen="read"]');
+      check = "arm";
       const choose = async (mode: string) => {
         await click(".bar [data-mode-trigger]:enabled");
         await click(`.bar .mode-sheet:not([hidden]) [data-choose="${mode}"]:enabled`);
@@ -738,12 +788,37 @@ async function proveRead(mode: unknown) {
       check = "receipt";
       await wait(resultCell);
       await invoke("captureSample", "receipt");
+      check = "hold";
+      await selectModel();
+      await click(".model .close");
+      await click('#instant[aria-checked="false"]:enabled');
+      await wait('#instant[aria-checked="true"]:enabled');
+      const [held] = await submit("hold");
+      await open(held);
+      const finding = `#queue [data-card="${CSS.escape(held)}"] .cs-auto.fn .finding`;
+      await checkText(`${finding} .name`, "pg_sleep");
+      const state = (await invoke("accesses")) as { reviews: import("./review").Review[] };
+      const card = state.reviews.find((row) => row.id === held);
+      if (
+        card?.decision?.concerns?.length !== 0 ||
+        card.hold?.kind !== "function" ||
+        card.hold.name !== "pg_sleep" ||
+        card.startedAt
+      )
+        throw Error("missing hold");
+      if (!front(finding)?.textContent?.includes("this read needs your review")) throw Error();
+      await tick();
+      await tick();
+      await invoke("captureHold");
+      await click('#instant[aria-checked="true"]:enabled');
+      await wait('#instant[aria-checked="false"]:enabled');
+      check = "change";
       const [again, remove] = await submit("again");
-      await wait(".ix-row.pend + .ix-row.pend");
       await open(again);
       await wait(".approve.write:enabled");
       await open(remove);
       await wait(".approve.destructive:disabled");
+      await wait(`#listQueue .pend[data-row="${CSS.escape(again)}"]`);
       check = "disconnect";
       await wait('.bar [data-chosen="write"]');
       await click(".bar .inspect");
@@ -753,22 +828,19 @@ async function proveRead(mode: unknown) {
     }
     if (multi) {
       check = "settings";
-      (await wait(".pane-close:not([hidden])")).click();
-      (await wait(".gear")).click();
-      const toggle = await wait('[data-setting="schemaAccess"]');
-      await focus();
-      if (toggle.matches(":checked")) throw Error();
-      toggle.click();
+      await click(".pane-close:not([hidden])");
+      await click(".bar .gear");
+      await click('.preferences [data-setting="schemaAccess"]:not(:checked):enabled');
       await wait('[data-setting="schemaAccess"]:checked:enabled');
       await sleep(600);
       await invoke("capture25");
-      (await wait(".preferences [data-close]")).click();
+      await click(".preferences [data-close]");
       check = "targets";
       await invoke("captureSample", "targets");
       await focus();
       await wait(".cell:nth-child(2) .count");
       check = "billing";
-      (await wait(".ix-row.pend")).click();
+      await click(".ix-row.pend");
       await sleep(600);
       await invoke("captureBilling");
       await wait("[data-approve]:enabled");
@@ -776,12 +848,12 @@ async function proveRead(mode: unknown) {
       if (getComputedStyle(await wait("[data-approve]")).visibility !== "visible") throw Error();
       await focus();
       await invoke("capture21");
-      (await wait("[data-approve]:enabled")).click();
+      await click("[data-approve]:enabled");
       await wait(".run-clock");
       await sleep(500);
       await invoke("capture23");
       check = "switch";
-      (await wait(".cell:nth-child(2) .select")).click();
+      await click(".cell:nth-child(2) .select");
       await wait(".cell:nth-child(2) [aria-current]");
       await wait(".ix-row.pend");
       if (
@@ -791,17 +863,17 @@ async function proveRead(mode: unknown) {
         throw Error();
       await sleep(500);
       await invoke("capture22");
-      (await wait(".ix-row.pend")).click();
+      await click(".ix-row.pend");
       await focus();
-      (await wait("[data-approve]:enabled")).click();
+      await click("[data-approve]:enabled");
       if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
       check = "sentinels";
       await sleep(4500);
       if ((await wait(resultCell)).textContent !== "warehouse-only") throw Error();
       await invoke("captureSample", "sentinels");
-      (await wait(".cell:first-child .select")).click();
+      await click(".cell:first-child .select");
       await wait(".cell:first-child [aria-current]");
-      (await wait(".ix-row.done")).click();
+      await click(".ix-row.done");
       if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
     }
     await invoke("captureSample", "finish");
@@ -885,27 +957,28 @@ export async function prove() {
     !document.querySelector(".sheet .btn:enabled")
   )
     throw Error("empty installation");
-  const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
-    document.querySelector<T>(selector)!;
+  const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) => front<T>(selector)!;
   const set = (key: string, value: string) => {
     const input = get<HTMLInputElement>(`[name="${key}"]`);
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  async function click(selector: string, ready: string) {
-    const button = get(selector);
+  async function click(selector: string, ready?: string) {
     let clicked = false;
     for (let i = 0; i < 200; ++i) {
-      if (!clicked && !button.disabled) {
+      const button = !clicked && control(selector);
+      if (button) {
         button.click();
+        if (!ready) return;
         clicked = true;
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
-      if (clicked && document.querySelector(ready) && !document.querySelector("[inert]")) return;
+      const next = ready && front(ready);
+      if (clicked && next && !next.closest("[inert]")) return;
     }
     await fail("snapshot");
   }
-  get(".sheet .btn").click();
+  await click(".sheet .btn");
   await snapshot("capture03");
   const canary = crypto.randomUUID();
   set(
@@ -915,9 +988,9 @@ export async function prove() {
   await click(".import", ".saved");
   if (document.body.innerHTML.includes(canary)) return fail("snapshot");
   await snapshot("capture36");
-  get(".cancel").click();
+  await click(".cancel");
   if (get(".sheet .close")) return fail("snapshot");
-  get(".sheet .btn").click();
+  await click(".sheet .btn");
   set("url", `postgres://analyst:${canary}@db.example.com/ledger`);
   await click(".import", ".saved");
   await snapshot("capture04");
@@ -939,61 +1012,61 @@ export async function prove() {
     ["05", true],
     ["05a", false],
   ] as const) {
-    if (get<HTMLInputElement>(".switch").checked !== readOnly) get(".switch").click();
+    if (get<HTMLInputElement>(".switch").checked !== readOnly) await click(".switch");
     await click(".test", ".testresult");
     await snapshot(`capture${id}`);
   }
   set("name", "accounts");
-  get(".tone-selector").click();
-  get('#palette [data-color="Sky"]').click();
-  get(".switch").click();
+  await click(".tone-selector");
+  await click('#palette [data-color="Sky"]');
+  await click(".switch");
   // The first connection opens the default permissions step once.
-  await click(".btn", ".first-step .keep");
+  await click(".profile footer .btn", ".first-step .keep");
   await click(".first-step .keep", ".cell");
   if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
     return fail("snapshot");
   const id = get(".cell").dataset.profile;
-  get(".cell .plain").click();
+  await click(".cell .plain");
   set("name", "Billing");
   await snapshot("capture32");
-  await click(".btn", "main:not(:has(.profile)) .cell");
+  await click(".profile footer .btn", ".cell");
   if (get(".cell").dataset.profile !== id || get(".chip-name").textContent !== "Billing")
     return fail("snapshot");
-  get(".cell .plain").click();
+  await click(".cell .plain");
   for (const [selector, screen] of [
     [".forget", "34"],
     [".remove", "35"],
   ]) {
     await click(selector, ".confirm-change[open]");
     await snapshot(`capture${screen}`);
-    get(".confirm-change[open] button").click();
+    await click(".confirm-change[open] button");
     await new Promise((resolve) => setTimeout(resolve, 80));
   }
-  get(".replace").click();
+  await click(".replace");
   await snapshot("capture33");
   set("password", canary.slice(0, 4));
-  await click(".btn", ".confirm-change[open]");
+  await click(".profile footer .btn", ".confirm-change[open]");
   await snapshot("capture39");
-  get(".confirm-change[open] button").click();
+  await click(".confirm-change[open] button");
   await new Promise((resolve) => setTimeout(resolve, 80));
   set("password", canary);
   set("user", "unavailable");
   if (get<HTMLInputElement>('[name="password"]').value !== canary) return fail("snapshot");
   await click(".test", ".failure");
   await snapshot("capture37");
-  get(".cancel").click();
+  await click(".cancel");
   for (const name of ["Billing EU", "Billing US", "Orders EU", "Orders US"]) {
-    get(".add button").click();
-    get(".sheet .btn").click();
+    await click(".add button");
+    await click(".sheet .btn");
     set("name", name);
     set("host", "db.example.com");
     set("user", "analyst");
     set("database", "ledger");
-    await click(".btn", "main:not(:has(.profile)) .cell");
+    await click(".profile footer .btn", ".cell");
   }
   const marks = [...document.querySelectorAll(".mark")].map((el) => el.textContent);
   if (marks.join() !== "B,BE,BU,OE,OU") return fail("snapshot");
-  await click(".select", ".select[aria-current]");
+  await click(".cell:first-child .select", ".cell:first-child .select[aria-current]");
   if (get(".chip-name").textContent !== "Billing") return fail("snapshot");
   const rail = document.querySelector("aside")!;
   const panel = document.querySelector<HTMLElement>(".gk")!;
@@ -1043,13 +1116,13 @@ export async function prove() {
   };
   await sample("codex-cli");
   await snapshot("capture12");
-  get(".add button").click();
-  get(".sheet .btn").click();
+  await click(".add button");
+  await click(".sheet .btn");
   set("name", "Warehouse");
   set("host", "reports.example.com");
   set("user", "offline");
   set("database", "sales");
-  await click(".btn", "main:not(:has(.profile)) .cell");
+  await click(".profile footer .btn", ".cell");
   await sample("warehouse");
   await snapshot("capture38");
   await sample("claude-code");

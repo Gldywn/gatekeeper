@@ -228,6 +228,7 @@ in Message. If execution is uncertain, ask the person to check the database
 without proposing a retry. Keep the original request folded and its state stable.
 
 Keep Copy, Export, Enlarge, position and paging with the retained rows.
+Use `--result-action-size` for the height of all three buttons.
 Enlarge moves the same grid so its page and sort survive. Use uppercase mono
 headings with room for sorting. Size columns to their names up to the limit
 in [grid.ts](src/render/grid.ts), then scroll horizontally. In the narrow row
@@ -253,7 +254,8 @@ saved preference while the switch is disabled.
 ## Interaction
 
 - Hover changes a tab's text, an icon button's fill or a row's background.
-  Leave the selected underline in place. Never move or filter an icon on hover.
+  Leave the selected underline in place. Reserve `--tab-inset` on both sides
+  of every tab for its focus ring. Never move or filter an icon on hover.
   Disabled controls remain legible and have no hover, halo or action.
 - Use real buttons, labels and native selects. Keep the shared chevron and
   room for its full width. Make keyboard focus visible, including on icon

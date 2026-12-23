@@ -158,6 +158,9 @@ async function pass() {
   const plist = (key) => exec("plutil", "-extract", key, "raw", resolve(contents, "Info.plist"));
   if ((await plist("CFBundleIdentifier")) !== "dev.trygatekeeper.proof")
     throw Error("Expected the proof bundle.");
+  console.log(
+    "Timing shows ms to the first settled frame and WebKit frame callbacks in the next second. Compare with dashboard alone.",
+  );
   const output = await run(
     resolve(contents, "MacOS", await plist("CFBundleExecutable")),
     ["-ApplePersistenceIgnoreState", "YES"],
@@ -167,6 +170,21 @@ async function pass() {
       GATEKEEPER_TEST_PG_PORT: String(port),
     },
   );
+  for (const name of ["Settings", "Connection", "Confirmation", "Drafts", "Results", "Hold"]) {
+    if (!output.includes(`captured ${name} focused=true`))
+      throw Error(`Missing focused capture of ${name}.`);
+  }
+  for (const name of [
+    "dashboard",
+    "settings-open",
+    "settings-close",
+    "confirm-open",
+    "confirm-close",
+    "results-open",
+    "results-close",
+  ]) {
+    if (!output.includes(`timing ${name} `)) throw Error(`Missing timing for ${name}.`);
+  }
   const sockets = output.match(/^service pid=\d+ protocol=1 sockets=(.+)$/m)?.[1];
   if (
     !output.includes("verified one approved read through relay") ||

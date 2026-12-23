@@ -5074,11 +5074,13 @@ p.auto-message[data-tone="busy"] {
 }
 /* The count takes the label's own size, so it shares its baseline and never sits low. */
 .pane-tab {
+  --tab-inset: 6px;
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 0;
+  margin-inline: calc(-1 * var(--tab-inset));
+  padding: 0 var(--tab-inset);
   border: 0;
   background: none;
   color: var(--faint);
@@ -5101,8 +5103,7 @@ p.auto-message[data-tone="busy"] {
 .pane-tab::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: var(--tab-inset);
   bottom: -1px;
   height: 2px;
   border-radius: 2px;
@@ -5123,7 +5124,7 @@ p.auto-message[data-tone="busy"] {
 }
 .pane-tab:focus-visible {
   outline: 2px solid var(--amber);
-  outline-offset: -1px;
+  outline-offset: -2px;
   border-radius: 4px;
 }
 .pane-tab .n {
@@ -5574,8 +5575,15 @@ p.auto-message[data-tone="busy"] {
   font-size: 12px;
 }
 .res-tools {
+  --result-action-size: 27px;
   display: flex;
   gap: var(--s2);
+}
+.res-tools .flyout-wrap {
+  display: flex;
+}
+.res-tools .flyout {
+  height: var(--result-action-size);
 }
 .res-pg {
   display: flex;
@@ -5686,8 +5694,7 @@ p.auto-message[data-tone="busy"] {
 /* Enlarge: an icon-only twin of Copy and Export at their painted height, their 13px icon in it.
    Whole pixels on purpose: an icon offset by a fraction rounds apart from its box, a pixel off. */
 .res-zoom {
-  width: 27px;
-  height: 27px;
+  width: var(--result-action-size);
   padding: 0;
   justify-content: center;
 }
