@@ -78,8 +78,6 @@ export interface LoadWalk {
   blocks: Block[];
   writes: Write[];
   locks: Lock[];
-  // False when part of the statement could not be read or is not modelled.
-  covered: boolean;
 }
 
 export const PREVIEW_LIMIT = 1000;
@@ -99,5 +97,5 @@ export const LOCK_HINT = "LOCK TABLE holds an explicit lock on the table.";
 
 // A statement that cannot be read at all: nothing found, nothing claimed.
 export function unreadWalk(): LoadWalk {
-  return { blocks: [], writes: [], locks: [], covered: false };
+  return { blocks: [], writes: [], locks: [] };
 }

@@ -11,7 +11,6 @@ import {
   type Source,
   type Write,
 } from "./load-plan";
-import { identifierLiteral } from "./pg/catalog";
 
 // The proposal is never planned before approval: the PostgreSQL planner evaluates
 // IMMUTABLE and STABLE functions, and EXPLAIN takes the statement's locks.
@@ -37,15 +36,11 @@ export type Facts = Map<string, RelFacts>;
 
 export interface LoadResult {
   lines: Line[];
-  notes: Line[];
   estimates: { table: string; ref: string; rows: number }[];
   heavy: boolean;
-  // False when part of the check could not run. Informational: nothing blocks on it.
-  complete: boolean;
 }
 
 export const LARGE_ROWS = 1_000_000;
-export const MAX_RELATIONS = 16;
 
 export const relKey = (r: Rel): string => `${r.schema ?? ""}\u0000${r.table}`;
 // How the SQL and the tables matrix write a relation: qualified only when the SQL qualifies it.
@@ -53,15 +48,13 @@ export const refOf = (r: Rel): string => (r.schema ? `${r.schema}.${r.table}` : 
 const code = (value: string): Segment => ({ code: value });
 
 export interface LoadPlan {
-  // Beekeeper's own type: only a real PostgreSQL connection has its sizes and locks.
+  // Only a real PostgreSQL connection has its sizes and locks.
   databaseType: string;
   blocks: Block[];
   writes: Write[];
   locks: Lock[];
   hints: string[];
   relations: Rel[];
-  // False when part of the statement could not be read or is not modelled.
-  covered: boolean;
   // Inner blocks the enclosing query filters or limits: judged as unknown, never as a full read.
   dependent: Set<Block>;
 }
@@ -189,7 +182,7 @@ function boundedBlocks(plan: LoadPlan): Set<Block> {
 }
 
 // Reads the SQL text only, through the connection's own parser. Never throws: what it cannot
-// read leaves covered false.
+// read gives no finding.
 export function planLoad(sql: string, databaseType: string): LoadPlan {
   const plan: LoadPlan = {
     databaseType,
@@ -202,7 +195,6 @@ export function planLoad(sql: string, databaseType: string): LoadPlan {
   for (const b of plan.blocks) for (const s of b.sources) if (s.rel) seen.set(relKey(s.rel), s.rel);
   for (const l of plan.locks) if (l.rel) seen.set(relKey(l.rel), l.rel);
   plan.relations = [...seen.values()];
-  if (plan.relations.length > MAX_RELATIONS) plan.covered = false;
   plan.dependent = boundedBlocks(plan);
   // Computed before any catalog fact exists, so a hint never tells the agent about the data.
   plan.hints = hintsFor(plan);
@@ -261,34 +253,15 @@ export function agentMessage(prefix: string | undefined, hints: string[]): strin
   return text || undefined;
 }
 
-export type Pending = "pending" | "timeout" | "unavailable" | "skipped";
-
-// "pending" shows the SQL-only findings while statistics load; "timeout" and "unavailable"
-// settle without them.
-export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
-  const notes: Line[] = [];
+// The SQL-only findings while the facts are missing: loading, or not all known.
+export function checkLoad(plan: LoadPlan, known: Facts | null): LoadResult {
   const named: Rel[] = [];
-  const known = typeof facts === "string" ? null : facts;
   const sizeAware = plan.databaseType === "postgresql";
   const factsOf = (rel?: Rel) => (rel && known ? known.get(relKey(rel)) : undefined);
-  const noted = new Set<string>();
-  // A size rule fires only on a known large estimate; an unknown one becomes a note.
+  // A size rule fires only on a known large estimate.
   const large = (rel: Rel | undefined): boolean => {
     if (!rel || !sizeAware || !known) return false;
-    const f = factsOf(rel);
-    if (f && f.rows !== null) return f.rows >= LARGE_ROWS;
-    if (!noted.has(relKey(rel))) {
-      noted.add(relKey(rel));
-      notes.push([
-        code(rel.table),
-        f?.kind === "view"
-          ? " is a view with no row estimate"
-          : f?.kind === "foreign"
-            ? " is a foreign table with no row estimate"
-            : " has no row estimate yet",
-      ]);
-    }
-    return false;
+    return (factsOf(rel)?.rows ?? 0) >= LARGE_ROWS;
   };
   const name = (rel: Rel): string => {
     named.push(rel);
@@ -304,8 +277,6 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
     const ref = ownRef(rel);
     return ref ? { code: name(rel), ref } : { code: name(rel) };
   };
-  let indexesMissing = false;
-  let unbound = false;
 
   const rowsChanged: Line[] = [];
   const scans: Line[] = [];
@@ -350,7 +321,6 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
     if (b.empty) continue;
     const write = writeOf.get(b);
     const u = usage(b, known);
-    if (u.ambiguous && b.sources.some((s) => s.rel)) unbound = true;
     const order = b.indexOrder;
     const orderedAt = order && bind(b, { table: order.table, column: order.columns[0] }, known);
     for (const [i, s] of b.sources.entries()) {
@@ -359,10 +329,7 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
       const ordered = orderedAt === i ? order?.columns : undefined;
       if (ordered && f?.rls === false) {
         // Without the index list nothing says the order is not served, as for a filter.
-        if (f.leading == null) {
-          if (large(s.rel)) indexesMissing = true;
-          continue;
-        }
+        if (f.leading == null) continue;
         if (ordered.every((c) => f.leading?.has(c))) continue;
       }
       // A join reads every matching row: unless some member of the joined group is filtered
@@ -393,10 +360,7 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
         continue;
       }
       if (u.ambiguous || !large(s.rel)) continue;
-      if (f?.indexed == null) {
-        indexesMissing = true;
-        continue;
-      }
+      if (f?.indexed == null) continue;
       const indexed = f.indexed;
       const cols = [...u.columns[i]];
       // An expression index (lower(email)) may serve a wrapped filter; the list cannot say which.
@@ -443,11 +407,6 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
     else if (large(l.rel)) locks.push(l.line(table(l.rel)));
   }
 
-  if (unbound || facts === "skipped") notes.push(["Part of this query could not be checked"]);
-  if (indexesMissing) notes.push(["Index lists require Beekeeper 5.5 or later"]);
-  if (facts === "timeout") notes.push(["Statistics did not return within 5 seconds"]);
-  if (facts === "unavailable") notes.push(["Statistics are unavailable on this connection"]);
-
   const estimates: LoadResult["estimates"] = [];
   const shown = new Set<string>();
   for (const rel of named) {
@@ -458,127 +417,9 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
     estimates.push({ table: rel.table, ref, rows });
   }
   const lines = [...rowsChanged, ...scans, ...joins, ...locks];
-  const statsSkipped = sizeAware && plan.relations.length > 0 && typeof facts === "string";
   return {
     lines,
-    notes: facts === "pending" ? [] : notes,
     estimates,
     heavy: lines.length > 0,
-    complete: plan.covered && notes.length === 0 && !statsSkipped,
   };
-}
-
-const MAX_TREE_DEPTH = 8;
-
-// Reads pg_class, pg_inherits and the statistics counters only: none of them locks a user
-// table (pg_partition_tree would). Run it after the search path check, like catalog.ts.
-export function loadStatsSql(rels: Rel[]): string {
-  if (!rels.length) throw new Error("No relation to estimate");
-  const wanted = rels
-    .map(
-      (r, i) =>
-        `(${i}, ${r.schema === null ? "NULL::pg_catalog.text" : identifierLiteral(r.schema)}, ${identifierLiteral(r.table)})`,
-    )
-    .join(", ");
-  return `WITH RECURSIVE wanted(i, s, t) AS (VALUES ${wanted}),
-target AS (
-  SELECT w.i, CASE WHEN w.s IS NULL
-    THEN pg_catalog.to_regclass(pg_catalog.quote_ident(w.t))::pg_catalog.oid
-    ELSE (SELECT c.oid FROM pg_catalog.pg_class c
-          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = w.s AND c.relname = w.t) END AS oid
-  FROM wanted w),
-tree(i, oid, depth) AS (
-  SELECT t.i, t.oid, 0 FROM target t WHERE t.oid IS NOT NULL
-  UNION
-  SELECT tree.i, h.inhrelid, tree.depth + 1 FROM pg_catalog.pg_inherits h
-  JOIN tree ON h.inhparent = tree.oid WHERE tree.depth < ${MAX_TREE_DEPTH})
-SELECT t.i, n.nspname AS schema, c.relkind::pg_catalog.text AS kind, c.relrowsecurity AS rls,
-  (SELECT pg_catalog.json_agg(pg_catalog.json_build_array(k.relkind, k.reltuples,
-     pg_catalog.pg_stat_get_live_tuples(k.oid)))::pg_catalog.text
-   FROM (SELECT DISTINCT tr.oid FROM tree tr WHERE tr.i = t.i LIMIT 4097) d
-   JOIN pg_catalog.pg_class k ON k.oid = d.oid) AS parts,
-  EXISTS (SELECT 1 FROM tree tr JOIN pg_catalog.pg_inherits h ON h.inhparent = tr.oid
-          WHERE tr.i = t.i AND tr.depth = ${MAX_TREE_DEPTH}) AS deeper,
-  pg_catalog.current_setting('track_counts') AS track_counts
-FROM target t
-LEFT JOIN pg_catalog.pg_class c ON c.oid = t.oid
-LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-ORDER BY t.i`;
-}
-
-export interface StatRow {
-  schema: string | null;
-  rows: number | null;
-  kind?: "view" | "foreign";
-  rls: boolean | null;
-}
-
-const NUMERIC = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
-
-// Only real numbers count: null, "" and false must never read as zero rows.
-function num(value: unknown): number | null {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  return typeof value === "string" && NUMERIC.test(value) ? Number(value) : null;
-}
-
-function bool(value: unknown): boolean | null {
-  if (value === true || value === "t" || value === "true" || value === 1) return true;
-  if (value === false || value === "f" || value === "false" || value === 0) return false;
-  return null;
-}
-
-// Anything unexpected reads as unknown, never as small.
-export function parseLoadStats(rels: Rel[], rows: Record<string, unknown>[]): StatRow[] | null {
-  if (rows.length !== rels.length) return null;
-  const out: StatRow[] = [];
-  for (const [i, row] of rows.entries()) {
-    if (num(row.i) !== i) return null;
-    const kind = typeof row.kind === "string" ? row.kind : null;
-    const schema = typeof row.schema === "string" ? row.schema : null;
-    const rls = bool(row.rls);
-    const unknown = { schema, rows: null, rls };
-    if (kind === "v" || kind === "f") {
-      out.push({ ...unknown, kind: kind === "v" ? "view" : "foreign" });
-      continue;
-    }
-    let parts: unknown;
-    try {
-      parts = typeof row.parts === "string" ? JSON.parse(row.parts) : null;
-    } catch {
-      parts = null;
-    }
-    if (!kind || !Array.isArray(parts) || !parts.length || parts.length > 4096) {
-      out.push(unknown);
-      continue;
-    }
-    let total = 0;
-    let missing = bool(row.deeper) !== false;
-    const counting = row.track_counts === "on";
-    for (const part of parts) {
-      const [k, tuples, live] = Array.isArray(part) && part.length === 3 ? part : [];
-      if (k === "p") continue;
-      // Never analyzed reads -1 since PostgreSQL 14, and autovacuum leaves an empty or tiny
-      // table that way for good: on a dev database, 275 of 390 tables. While statistics are
-      // collected, the live counter is then the real figure, 0 included.
-      const analyzed = num(tuples);
-      const counted = num(live);
-      const estimate =
-        analyzed !== null && analyzed >= 0
-          ? analyzed
-          : counted !== null && (counted > 0 || counting)
-            ? counted
-            : null;
-      if ((k !== "r" && k !== "m") || estimate === null) missing = true;
-      else total += estimate;
-    }
-    // A known lower bound above the threshold is enough; below it, a gap means unknown.
-    const rowsKnown = Number.isFinite(total) && (!missing || total >= LARGE_ROWS);
-    out.push({
-      schema,
-      rows: rowsKnown ? Math.round(total) : null,
-      rls,
-    });
-  }
-  return out;
 }
