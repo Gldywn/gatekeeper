@@ -324,6 +324,7 @@
   opacity: 0.64;
 }
 .quick {
+  --destructive-slot: 116px;
   position: relative;
   display: flex;
   align-items: center;
@@ -371,7 +372,7 @@
   font-weight: 610;
 }
 .quick button[data-mode-trigger] {
-  width: 116px;
+  width: var(--destructive-slot);
   height: 31px;
   padding: 0 8px 0 12px;
   border-radius: 8px;
@@ -396,12 +397,12 @@
   color: #e5e6ee;
 }
 .mac {
-  --panel-gap: 8px;
+  --panel-gap: var(--s2);
 }
 .mac :is(.mode-sheet, .mode-help, #details, .draft-list) {
   border: 1px solid #ffffff28;
   border-radius: 13px;
-  background: linear-gradient(132deg, #34353c, #26272d);
+  background: linear-gradient(132deg, #34353c, transparent) #26272d;
   box-shadow:
     0 14px 36px #0007,
     0 2px 6px #0005,
@@ -1214,7 +1215,8 @@
 }
 .quick.inline:has([data-choose]) {
   --slot: 78px;
-  padding: 3px;
+  --track-pad: 3px;
+  padding: var(--track-pad);
   border-radius: 11px;
   background: #14151a;
   box-shadow:
@@ -1224,28 +1226,28 @@
 .quick.inline:has([data-choose])::before {
   content: "";
   position: absolute;
-  inset: 3px auto 3px 3px;
+  inset: var(--track-pad) auto var(--track-pad) var(--track-pad);
   width: var(--slot);
   background: linear-gradient(#3b3c43, #303138);
   box-shadow: var(--button);
-  border-radius: 8px;
+  border-radius: var(--s2);
 }
 .quick.inline[data-chosen="write"]::before {
   transform: translateX(100%);
 }
 .quick.inline[data-chosen="destructive"]::before {
-  width: 116px;
+  width: var(--destructive-slot);
   transform: translateX(calc(2 * var(--slot)));
 }
 .quick.inline [data-choose] {
   width: var(--slot);
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--s2);
   font-size: 12.5px;
   gap: 5px;
 }
 .quick.inline [data-choose="destructive"] {
-  width: 116px;
+  width: var(--destructive-slot);
 }
 .quick.inline [data-choose="destructive"]:enabled svg {
   color: var(--accent);

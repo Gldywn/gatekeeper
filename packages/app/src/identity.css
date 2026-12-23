@@ -1,6 +1,6 @@
 :root {
   --connection-mark: 32px;
-  --connection-gap: 12px;
+  --connection-gap: var(--s3);
   --label-gap: 7px;
 }
 .mini-cell {
@@ -48,7 +48,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 4px;
+  gap: var(--s1);
   text-align: left;
 }
 .destination .name-text b {
@@ -145,7 +145,7 @@
 .panel-context .name-text {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--s3);
 }
 .panel-context .name-text b {
   font: 530 13px / 16px var(--font-ui);
@@ -168,7 +168,7 @@
     font-size: 10px;
   }
   .panel-context .name-text {
-    gap: 8px;
+    gap: var(--s2);
   }
   .panel-context .name-text b {
     font-size: 12px;
@@ -183,7 +183,7 @@
 .rec-source {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--s3);
   margin-bottom: 5px;
 }
 .rec-source > span:nth-child(2) {

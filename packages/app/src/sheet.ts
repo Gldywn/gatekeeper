@@ -9,7 +9,8 @@ export function showConfirmation(dialog: HTMLDialogElement) {
   const align = () => {
     const { top, height } = parent.getBoundingClientRect();
     const y = top + (height - dialog.offsetHeight) / 2;
-    const inset = Math.round(Math.max(16, Math.min(y, innerHeight - dialog.offsetHeight - 16)));
+    const gap = Number.parseFloat(getComputedStyle(dialog).getPropertyValue("--confirm-inset"));
+    const inset = Math.round(Math.max(gap, Math.min(y, innerHeight - dialog.offsetHeight - gap)));
     placement.replaceSync(
       `.mac dialog.app-sheet.confirm-change[open]:last-of-type { top: ${inset}px; bottom: auto; margin-block: 0 }`,
     );

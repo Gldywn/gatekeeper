@@ -40,7 +40,8 @@
   --ink: #f4f3f1;
   --sub: #aeafb9;
   --pad: 24px;
-  --card-inset: 16px;
+  --compact-pad: 18px;
+  --card-inset: var(--s4);
   --section-gap: 20px;
   --field-gap: 6px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
@@ -63,7 +64,7 @@ body:has(main > .flow) {
   padding: 0;
   background: linear-gradient(130deg, #1d1e23, #18191e 70%);
   border: 1px solid #ffffff24;
-  border-radius: 19px;
+  border-radius: var(--sheet-radius);
   outline: 1px solid #000a;
   box-shadow:
     inset 0 1px #ffffff0c,
@@ -138,8 +139,8 @@ body:has(main > .flow) {
   box-shadow: var(--polish);
 }
 .flow .bunch .lined {
-  padding: 12px var(--card-inset);
-  gap: 12px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
   min-height: 64px;
   color: var(--ink);
   font-size: 14px;
@@ -179,8 +180,8 @@ body:has(main > .flow) {
 .flow .harness-badge {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: var(--sheet-mark);
+  height: var(--sheet-mark);
   border-radius: 11px;
   flex: none;
   box-shadow:
@@ -408,7 +409,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   min-height: 42px;
   padding: 6px var(--card-inset);
   font-size: 13px;
-  gap: 12px;
+  gap: var(--s3);
 }
 .model .cutoffs .lined svg {
   margin: 0;
@@ -461,12 +462,13 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   scrollbar-width: thin;
 }
 .preferences .set-group {
-  margin-top: 28px;
+  --group-heading: 28px;
+  margin-top: var(--group-heading);
   position: relative;
   overflow: visible;
 }
 .preferences .set-group + .set-group {
-  margin-top: calc(28px + var(--section-gap));
+  margin-top: calc(var(--group-heading) + var(--section-gap));
 }
 .preferences .set-group-head {
   position: absolute;
@@ -476,7 +478,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .preferences .set-row {
   margin: 0;
   padding: 10px var(--card-inset);
-  gap: 12px;
+  gap: var(--s3);
   align-items: flex-start;
   background: none;
   border: 0;
@@ -742,7 +744,7 @@ dialog.confirm-change form[method] button.danger {
   display: flex;
   align-items: flex-start;
   flex-wrap: nowrap;
-  gap: 12px;
+  gap: var(--s3);
   color: var(--muted);
   font-size: 12.5px;
   line-height: 19px;
@@ -907,9 +909,9 @@ code.name strong {
 }
 @media (max-width: 600px) {
   :root {
-    --pad: 18px;
+    --pad: var(--compact-pad);
     --card-inset: 14px;
-    --section-gap: 16px;
+    --section-gap: var(--s4);
   }
   .sheet.flow {
     width: calc(100% - 24px);
@@ -946,7 +948,7 @@ code.name strong {
     width: 100px;
   }
   .preferences .set-row {
-    padding: 12px var(--card-inset);
+    padding: var(--s3) var(--card-inset);
     gap: 9px;
   }
   .preferences .set-desc {
@@ -1023,7 +1025,7 @@ code.name strong {
 }
 .flow .tabs {
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
 .assurance {
   display: grid;
@@ -1106,7 +1108,7 @@ code.name strong {
 .use-row {
   padding: 16px;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
 .use-row {
   border-top: 1px solid var(--hair);
@@ -1139,7 +1141,7 @@ code.name strong {
 }
 .resource-name,
 .commands {
-  gap: 12px;
+  gap: var(--s3);
 }
 .resource-name > svg {
   color: #b4b6c4;
@@ -1328,7 +1330,7 @@ code.name strong {
   flex: none;
   gap: 4px;
   width: 44px;
-  height: 30px;
+  height: var(--close-size);
   padding: 0;
   border: 1px solid #ffffff21;
   border-radius: 9px;
@@ -1594,8 +1596,8 @@ code.name strong {
 .mac .pane-close,
 .mac .results-card > .panel-head > .detail-close {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: var(--close-size);
+  height: var(--close-size);
 }
 .mac #queue .pane-close {
   margin-block: -6px;
@@ -1845,7 +1847,7 @@ code.name strong {
 .engine-list .engine {
   font-size: 12.5px;
   padding-inline: var(--card-inset);
-  gap: 12px;
+  gap: var(--s3);
 }
 .engine-list .engine b {
   font-weight: 550;
@@ -1858,7 +1860,7 @@ code.name strong {
   padding: 13px 16px;
 }
 .profile .formbody {
-  padding: 0 var(--pad) 16px;
+  padding: 0 var(--pad) var(--s4);
   gap: 10px;
   line-height: 1.32;
 }
@@ -1901,7 +1903,7 @@ code.name strong {
   color: var(--danger);
 }
 .profile .before {
-  padding: 12px var(--card-inset);
+  padding: var(--s3) var(--card-inset);
 }
 .profile .before .toolrow {
   border: 0;
@@ -1984,8 +1986,8 @@ code.name strong {
   gap: 10px;
 }
 .access .identity {
-  padding: 12px var(--card-inset);
-  gap: 12px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
 }
 .access .identity .harness-badge {
   background: linear-gradient(140deg, #324963, #232f43);
@@ -2209,7 +2211,7 @@ code.name strong {
 .mac .profile .formbody .rule {
   font: 530 12px / 1.45 var(--font-ui);
   color: #c8c9d1;
-  gap: 12px;
+  gap: var(--s3);
 }
 .mac .profile .formbody .rule::before {
   flex: 0 0 20px;
