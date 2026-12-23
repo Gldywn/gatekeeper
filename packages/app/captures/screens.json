@@ -182,6 +182,12 @@
   "state-off": ["health=off&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-opening": ["health=opening", "see .bar .inspect [data-mark=start]"],
   "judging": ["view=pending&judging=1&auto=1&wait=60000", "see .auto-hive"],
+  "judging-covered": [
+    "view=pending&judging=1&auto=1&wait=60000&agents=0",
+    "see .auto-hive",
+    "click .bar .gear",
+    "see .settings-card"
+  ],
   "model-cutoffs": [
     "open=settings",
     "click .tabs .models",

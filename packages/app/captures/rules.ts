@@ -214,6 +214,16 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
 
 const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   policy: () => blocked.map((directive) => ({ what: directive, by: 1, detail: "an inline style" })),
+  motion: () => {
+    if (!document.querySelector(":is(.app-sheet, .results-overlay)[open]")) return [];
+    return document.getAnimations().flatMap(({ effect, playState }) => {
+      if (!(effect instanceof KeyframeEffect) || playState !== "running") return [];
+      const target = effect.target;
+      if (!target || target.closest("dialog") || effect.getTiming().iterations !== Infinity)
+        return [];
+      return [{ what: name(target), by: 1, detail: "still animating under the veil" }];
+    });
+  },
   space: () => {
     const front = sheet();
     if (!(front instanceof HTMLElement)) return [];

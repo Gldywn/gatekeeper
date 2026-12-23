@@ -77,8 +77,17 @@ dialog.sheet-host {
   }
 }
 /* A modal is in the top layer. Filtering its ancestors leaves the modal itself sharp. */
-.mac:has(:is(.app-sheet, .results-overlay)[open]) > :is(header, main) {
-  filter: blur(3px) saturate(0.7);
+.mac:has(:is(.app-sheet, .results-overlay)[open]) {
+  & > :is(header, main) {
+    filter: blur(3px) saturate(0.7);
+  }
+  & :is(header, aside, .gk) :not(dialog[open], dialog[open] *) {
+    &,
+    &::before,
+    &::after {
+      animation-play-state: paused;
+    }
+  }
 }
 @keyframes sheet-in {
   from {
