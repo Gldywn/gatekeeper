@@ -140,11 +140,6 @@
 }
 
 dialog.sheet.ask-window {
-  position: fixed;
-  inset: 46px 0 0;
-  margin: auto;
-  max-height: calc(100dvh - 74px);
-  width: min(510px, 100% - 44px);
   border-color: #ffffff30;
   background:
     radial-gradient(ellipse 90% 150px at 14% 0%, #ffbf5312, transparent),
@@ -153,10 +148,6 @@ dialog.sheet.ask-window {
 }
 dialog.ask-window:not([open]) {
   display: none;
-}
-.ask-window::backdrop {
-  background: #08090dbf;
-  backdrop-filter: blur(4px);
 }
 .ask-head {
   padding: 21px var(--pad) 17px;
@@ -440,7 +431,6 @@ dialog.ask-window:not([open]) {
   }
   dialog.sheet.ask-window {
     --pad: 18px;
-    width: calc(100% - 40px);
   }
   .ask-head {
     padding-block: 17px 14px;

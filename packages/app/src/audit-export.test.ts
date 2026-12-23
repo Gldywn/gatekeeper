@@ -45,7 +45,7 @@ describe("Audit Trail export", () => {
     expect(exportStem("../", [day(22)])).toBe("gatekeeper-audit-trail-connection-2026-10-22");
   });
 
-  it.each([".cancel", ".close", "Escape"])("%s stops the current write", async (control) => {
+  it.each([".cancel", ".close", "Escape", "Backdrop"])("%s stops export", async (control) => {
     const buttons = new Map<string, HTMLButtonElement>();
     const find = (selector: string) => {
       if (!buttons.has(selector))
@@ -58,7 +58,9 @@ describe("Audit Trail export", () => {
     };
     find("[name=period]:checked").value = "all";
     find("[name=format]:checked").value = "md";
-    const dialog = {
+    const dialog = Object.assign(new EventTarget(), {
+      classList: { add: vi.fn() },
+      getBoundingClientRect: () => ({ left: 10, right: 80, top: 10, bottom: 90 }),
       open: true,
       showModal: vi.fn(),
       close: vi.fn(),
@@ -66,7 +68,7 @@ describe("Audit Trail export", () => {
       setAttribute: vi.fn(),
       removeAttribute: vi.fn(),
       remove: vi.fn(),
-    } as unknown as HTMLDialogElement;
+    }) as unknown as HTMLDialogElement;
     vi.stubGlobal("document", { body: { append: vi.fn() }, createElement: () => dialog });
     let finish!: (saved: boolean) => void;
     const write = new Promise<boolean>((resolve) => {
@@ -91,7 +93,12 @@ describe("Audit Trail export", () => {
     expect(find(".cancel").disabled).toBe(false);
     expect(find(".close").disabled).toBe(false);
     if (control === "Escape") await dialog.oncancel!(new Event("cancel"));
-    else await find(control).onclick!(new Event("click") as PointerEvent);
+    else if (control === "Backdrop") {
+      dialog.addEventListener("cancel", dialog.oncancel!);
+      for (const type of ["pointerdown", "click"])
+        dialog.dispatchEvent(Object.assign(new Event(type), { clientX: 2, clientY: 2 }));
+      await vi.waitFor(() => expect(dialog.close).toHaveBeenCalledOnce());
+    } else await find(control).onclick!(new Event("click") as PointerEvent);
     expect(token).toBeTruthy();
     expect(new Intl.DateTimeFormat().resolvedOptions()).toMatchObject({ locale, timeZone });
     expect(invoke).toHaveBeenLastCalledWith(

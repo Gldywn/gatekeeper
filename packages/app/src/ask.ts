@@ -19,6 +19,7 @@ import { tableGrid } from "./models";
 import type { Directory, Profile } from "./profile";
 import { identity } from "./rail";
 import { saveSettings } from "./settings";
+import { showSheet } from "./sheet";
 
 const emblem = `<svg viewBox="-0.7 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16.3V7.9q0-1.6 1.4-2.4l6.2-3.3q1.4-.7 2.8 0l6.2 3.3Q21 6.3 21 7.9v7.4q0 1.6-1.4 2.4l-6.2 3.4q-1.4.7-2.8 0l-2.3-1.3L3 21Z"/><path d="m8 9 2.7 2.7L8 14.4m5 0h3.1"/></svg>`;
 const mark = `<span class="ask-mark">${emblem}</span>`;
@@ -328,7 +329,7 @@ export function askWindow(
     closed?.(copied);
   };
   document.body.append(popup);
-  popup.showModal();
+  showSheet(popup);
   lifetime.observe(document.body, { childList: true, subtree: true });
   void check();
 }

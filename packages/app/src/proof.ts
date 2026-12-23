@@ -336,7 +336,7 @@ async function proveRead(mode: unknown) {
             throw Error();
           await click('[data-setting="automatic"]');
           await wait(".cell .auto");
-          if (!disclosure || document.querySelector("dialog[open]")) throw Error();
+          if (!disclosure || document.querySelector("dialog[open]:not(.sheet-host)")) throw Error();
           await click(".preferences .help-auto");
           await snap("26", ".preferences .mode-help:not([hidden])");
           if (
@@ -481,8 +481,9 @@ async function proveRead(mode: unknown) {
       settings();
       await click('[data-state="running"] .control');
       await click(agree);
-      await snap("48", "dialog[open] button:only-child");
-      if (!document.querySelector("dialog h2")?.textContent?.includes("Billing")) throw Error();
+      await snap("48", ".confirm-change[open] button:only-child");
+      if (!document.querySelector(".confirm-change h2")?.textContent?.includes("Billing"))
+        throw Error();
       await click(agree);
       await click("main:not([inert]) .servicebox .close");
       await wait(".ix-row.done");
@@ -501,7 +502,7 @@ async function proveRead(mode: unknown) {
       await invoke("captureSample", "restart");
       await wait(agree);
       await click("dialog button[autofocus]");
-      await wait('body:not(:has(dialog)) [data-state="login"] .control:focus');
+      await wait('body:not(:has(dialog.confirm-change)) [data-state="login"] .control:focus');
       await click('[data-state="login"] .control');
       await wait('[data-state="running"]');
       await invoke("captureSample", "busy");
@@ -955,7 +956,7 @@ export async function prove() {
   get(".cell .plain").click();
   set("name", "Billing");
   await snapshot("capture32");
-  await click(".btn", ".cell");
+  await click(".btn", "main:not(:has(.profile)) .cell");
   if (get(".cell").dataset.profile !== id || get(".chip-name").textContent !== "Billing")
     return fail("snapshot");
   get(".cell .plain").click();
@@ -963,17 +964,17 @@ export async function prove() {
     [".forget", "34"],
     [".remove", "35"],
   ]) {
-    await click(selector, "dialog");
+    await click(selector, ".confirm-change[open]");
     await snapshot(`capture${screen}`);
-    get("dialog button").click();
+    get(".confirm-change[open] button").click();
     await new Promise((resolve) => setTimeout(resolve, 80));
   }
   get(".replace").click();
   await snapshot("capture33");
   set("password", canary.slice(0, 4));
-  await click(".btn", "dialog");
+  await click(".btn", ".confirm-change[open]");
   await snapshot("capture39");
-  get("dialog button").click();
+  get(".confirm-change[open] button").click();
   await new Promise((resolve) => setTimeout(resolve, 80));
   set("password", canary);
   set("user", "unavailable");
@@ -988,7 +989,7 @@ export async function prove() {
     set("host", "db.example.com");
     set("user", "analyst");
     set("database", "ledger");
-    await click(".btn", ".cell");
+    await click(".btn", "main:not(:has(.profile)) .cell");
   }
   const marks = [...document.querySelectorAll(".mark")].map((el) => el.textContent);
   if (marks.join() !== "B,BE,BU,OE,OU") return fail("snapshot");
@@ -1048,7 +1049,7 @@ export async function prove() {
   set("host", "reports.example.com");
   set("user", "offline");
   set("database", "sales");
-  await click(".btn", ".cell");
+  await click(".btn", "main:not(:has(.profile)) .cell");
   await sample("warehouse");
   await snapshot("capture38");
   await sample("claude-code");
@@ -1063,13 +1064,16 @@ export async function prove() {
   await click('[data-agent="0"]', ".access");
   await sample("close");
   await snapshot("capture16");
-  await click("[data-withdraw]", "dialog");
+  await click("[data-withdraw]", ".confirm-change[open]");
   await snapshot("capture17");
-  await click("dialog .danger", ".grantrow:only-of-type, .access:not(:has([data-withdraw='1']))");
+  await click(
+    ".confirm-change[open] .danger",
+    ".grantrow:only-of-type, .access:not(:has([data-withdraw='1']))",
+  );
   await snapshot("capture18");
-  await click(".revoke", "dialog");
+  await click(".revoke", ".confirm-change[open]");
   await snapshot("capture19");
-  await click("dialog .danger", ".roster");
+  await click(".confirm-change[open] .danger", ".roster");
   await click(".close", "#queue");
   await snapshot("capture41");
 }

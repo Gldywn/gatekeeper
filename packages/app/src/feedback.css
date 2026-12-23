@@ -27,10 +27,6 @@
 }
 .draft-list {
   margin: 0;
-  position: fixed;
-  inset: auto 6px 43px auto;
-  width: min(390px, 100% - 88px);
-  max-height: calc(100% - 110px);
   padding: 7px;
   background: linear-gradient(135deg, #25262c, #1c1d22 74%);
   border: 1px solid #ffffff24;
@@ -39,9 +35,6 @@
     var(--polish),
     0 16px 30px #0008;
   color: var(--ink);
-}
-.draft-list::backdrop {
-  background: transparent;
 }
 .draft-list h2 {
   margin: 7px 9px 10px;
@@ -129,16 +122,7 @@
 .mac .draft-agent[data-harness="claude-code"] .harness-badge {
   color: #ee9874;
 }
-body:has(.issue-draft[open]) :is(main, header button) {
-  visibility: hidden;
-}
-.issue-draft::backdrop {
-  background: none;
-}
 dialog.issue-draft {
-  inset: 46px 0 0;
-  max-width: none;
-  max-height: calc(100% - 62px);
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .issue-draft:not([open]) {

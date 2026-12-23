@@ -25,6 +25,7 @@ import {
 } from "./controls";
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
+import { showSheet } from "./sheet";
 
 type Fields = {
   name: string;
@@ -160,7 +161,7 @@ export function confirmChange(
       dialog.remove();
       resolve(dialog.returnValue === "yes");
     };
-    dialog.showModal();
+    showSheet(dialog);
   });
 }
 

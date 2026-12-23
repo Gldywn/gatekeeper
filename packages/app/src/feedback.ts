@@ -18,6 +18,7 @@ import {
 import { switchInput } from "../../ui/src/render/controls";
 import { heading } from "./appearance";
 import { issue } from "./issue";
+import { showSheet } from "./sheet";
 
 type Summary = Omit<FeedbackDraft, "description" | "includeVersions">;
 const glyph = (path: string) =>
@@ -94,20 +95,11 @@ export function feedback(main: HTMLElement, version: string) {
       const button = event.target.closest("button");
       if (button) {
         void edit(bubble, Number(button.dataset.draft) || undefined, dialog).catch(unavailable);
-      } else if (event.target === dialog) {
-        const { left, right, top, bottom } = dialog.getBoundingClientRect();
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          dialog.close();
       }
     };
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
-    dialog.showModal();
+    showSheet(dialog);
   }
 
   async function edit(bubble: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
@@ -264,7 +256,7 @@ export function feedback(main: HTMLElement, version: string) {
       dialog.remove();
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showSheet(dialog);
     render();
     if (!id) title.focus();
   }

@@ -1,0 +1,64 @@
+/* A webview sheet starts below the title bar. The first connection has no dashboard. */
+.mac dialog.app-sheet {
+  --top: 80px;
+  --limit: calc(100dvh - var(--top) - 16px);
+  position: fixed;
+  inset: var(--top) 0 auto;
+  margin: 0 auto;
+  width: min(640px, 100% - 24px);
+  max-width: none;
+  max-height: var(--limit);
+}
+.mac dialog.app-sheet:is(.confirm-change, .draft-list, .usage-detail, .ask-window) {
+  width: min(480px, 100% - 24px);
+}
+dialog.sheet-host {
+  background: none;
+  padding: 0;
+  border: none;
+  overflow: visible;
+}
+.sheet-host > :is(.sheet.flow, .settings-card) {
+  margin: 0;
+  width: 100%;
+  max-height: var(--limit);
+}
+.sheet-host .imports:has(.filter) {
+  height: var(--limit);
+}
+
+.app-sheet::backdrop {
+  background: transparent;
+}
+.mac::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  background: #10111694;
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+  opacity: 0;
+}
+.mac:has(.app-sheet[open])::after {
+  opacity: 1;
+}
+.mac:has(.sheet-host[open]) > .app-sheet[open]::backdrop {
+  background: #11121680;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mac::after {
+    transition: opacity var(--dur-micro) var(--ease);
+  }
+  .app-sheet[open] {
+    animation: sheet-in var(--dur-short) var(--ease-out);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+  }
+}

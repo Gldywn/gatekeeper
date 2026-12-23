@@ -64,6 +64,7 @@ function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => voi
   function key(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
     event.stopPropagation();
+    event.preventDefault();
     close();
     trigger.focus({ preventScroll: true });
   }

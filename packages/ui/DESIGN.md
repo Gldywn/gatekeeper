@@ -472,6 +472,20 @@ Escape removes one layer per press: an open confirm first, then the export, then
 popover, then the enlarged rows, then Settings' evaluator page (back to Settings), then
 Settings, then the Queue's open item.
 
+**Desktop sheets.** Keep first setup full screen until a dashboard exists. After that,
+keep the dashboard mounted under a dim, translucent veil. Center sheets horizontally at
+80px from the top, even as tabs change. Allow 640px for a full sheet and 480px for a
+short question, with 12px clear at either side. Scroll the body below its heading.
+A confirmation dims the sheet it covers. Escape and a click outside follow the same
+dismissal path, one level at a time. Respect reduced motion.
+
+In connection settings, slide a single marker between Read, Write and Destructive.
+Use the header colours and keep the destructive glyph red even before selection.
+Show only enabled modes in the expanded connection list. Inset its highlights and
+leave room for names. On hover, change tab text, icon buttons and rows without
+moving or filtering the glyphs. The version opens General. Mark an available
+update with the green up arrow.
+
 **App invitation in the frozen plugin** (operator decision, 2026-12-16). In Beekeeper,
 place the card after Version and before Danger zone on the main Settings page only.
 The card and the status line button keep the local app icon and the frozen build’s

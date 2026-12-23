@@ -1,3 +1,4 @@
+import { showSheet } from "./sheet";
 import "./usage.css";
 import {
   chevronRight,
@@ -142,7 +143,7 @@ function details() {
   if (docs) docs.onclick = () => window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
   view.querySelector<HTMLButtonElement>(".close")!.onclick = () => view.close();
   view.onclose = () => view.remove();
-  view.showModal();
+  showSheet(view);
 }
 
 export function usageCard(enabled: boolean, failed: boolean) {

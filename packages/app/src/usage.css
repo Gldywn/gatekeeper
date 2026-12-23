@@ -172,18 +172,10 @@
   display: none;
 }
 .mac dialog.usage-detail {
-  position: fixed;
-  inset: 46px 0 0;
-  width: min(506px, 100% - 40px);
-  max-height: calc(100dvh - 74px);
   --pad: 23px;
 }
 .mac .usage-detail:not([open]) {
   display: none;
-}
-.mac .usage-detail::backdrop {
-  background: #08090dbf;
-  backdrop-filter: blur(4px);
 }
 .mac .usage-detail .panel-head {
   height: 80px;

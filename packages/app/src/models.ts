@@ -418,7 +418,8 @@ export async function models(
           // Nothing redraws under an open question, or while a failed start stays failed.
           if (
             action === "models" &&
-            (document.querySelector("dialog[open]") || (stalled(model) && stalled(item)))
+            (document.querySelector("dialog[open]:not(.sheet-host)") ||
+              (stalled(model) && stalled(item)))
           )
             return void poll(1500);
           catalog = next;

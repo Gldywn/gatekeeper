@@ -42,7 +42,7 @@
   --pad: 26px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
 }
-body:has(.flow) {
+body:has(main > .flow) {
   background:
     radial-gradient(ellipse at 48% 25%, #262429 0, transparent 58%),
     linear-gradient(145deg, #191a1d, #0c0d10 60%);
@@ -55,6 +55,8 @@ body:has(.flow) {
 .sheet.flow,
 .preferences .settings-card {
   width: min(580px, 100% - 32px);
+  margin: auto;
+  overflow: hidden;
   padding: 0;
   background: linear-gradient(130deg, #1d1e23, #18191e 70%);
   border: 1px solid #ffffff24;
@@ -74,7 +76,7 @@ body:has(.flow) {
   padding: 0 var(--pad);
   height: 91px;
   gap: 13px;
-  background: radial-gradient(ellipse at 66% -40%, #db842533, transparent 65%);
+  background: radial-gradient(ellipse at 68% -45%, #da992638, transparent 71%);
   position: relative;
   isolation: isolate;
   border: 0;
@@ -264,13 +266,8 @@ body:has(.flow) {
   height: 26px;
 }
 .flow footer {
-  margin: 0;
   padding: 16px var(--pad);
-  border-color: var(--hair);
   background: #00000013;
-}
-.flow footer .plain:first-child {
-  margin: 0;
 }
 .flow .plain:not(.close, .back),
 .flow .btn,
@@ -490,23 +487,17 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   box-shadow: 0 0 0 2px #fac05a20;
 }
 .preferences .settings-card {
-  width: 100%;
-  max-width: 740px;
-  padding: 0 var(--pad) var(--pad);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
-.detail.preferences > .settings-card:not(.results-card) {
-  padding: 0 var(--pad) var(--pad);
-  background: linear-gradient(130deg, #1d1e23, #18191e 70%);
+.preferences .panel-head {
+  flex: none;
 }
-.detail.preferences > .settings-card:not(.results-card) > .panel-head {
-  height: 76px;
-  margin: 0 calc(-1 * var(--pad));
-  padding: 0 var(--pad);
-  background: radial-gradient(ellipse at 66% -40%, #db842533, transparent 65%);
-}
-.preferences .settings-card::after {
-  display: none;
+.settings-body {
+  padding: 0 var(--pad) 16px;
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .preferences .panel-title {
   font-size: 21px;
@@ -538,6 +529,9 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   background: none;
   border: 0;
   border-radius: 0;
+}
+.preferences .set-row:has(.set-select) {
+  flex-wrap: nowrap;
 }
 .preferences .set-row + .set-row {
   border-top: 1px solid var(--hair);
@@ -618,17 +612,16 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   background: white;
 }
 .confirm-change {
-  width: min(390px, 100% - 44px);
   padding: 24px;
   background: linear-gradient(145deg, #2c2d33, #212227);
-  border-color: #ffffff29;
+  border: 1px solid #ffffff29;
+  border-radius: 18px;
+  text-align: center;
+  color: var(--text);
+  overflow-wrap: anywhere;
   box-shadow:
     0 18px 56px #0008,
     inset 0 1px #ffffff12;
-}
-.confirm-change::backdrop {
-  background: #08090d99;
-  backdrop-filter: blur(4px);
 }
 .confirm-change img {
   width: 58px;
@@ -637,10 +630,14 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   filter: drop-shadow(0 3px 4px #0004);
 }
 .confirm-change h2 {
+  margin: 1px 0 8px;
   font-size: 19px;
+  line-height: 1.3;
   letter-spacing: -0.03em;
 }
 .confirm-change p {
+  margin: 0 auto 10px;
+  white-space: pre-line;
   font: 13.5px / 1.53 var(--font-ui);
   text-wrap: pretty;
   color: #d1d2db;
@@ -650,6 +647,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   color: var(--honey);
 }
 .confirm-change form {
+  display: flex;
   margin-top: 21px;
   gap: 11px;
 }
@@ -903,7 +901,7 @@ dialog.confirm-change form[method] button.danger {
     --pad: 13px;
     border-radius: 15px;
   }
-  .detail.preferences > .settings-card:not(.results-card) > .panel-head {
+  .preferences .panel-head {
     height: 67px;
     gap: 9px;
   }
@@ -974,9 +972,6 @@ dialog.confirm-change form[method] button.danger {
   .preferences .set-group:first-of-type {
     margin-top: 27px;
   }
-  .detail.preferences > .settings-card:not(.results-card) {
-    padding-bottom: 17px;
-  }
   .model .privacy {
     font-size: 13.5px;
   }
@@ -1007,9 +1002,6 @@ dialog.confirm-change form[method] button.danger {
   }
   .preferences .set-group + .set-group {
     margin-top: 42px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) {
-    padding-bottom: 15px;
   }
 }
 #queue .cs-auto:not(:empty),
@@ -1094,12 +1086,8 @@ dialog.confirm-change form[method] button.danger {
 .sheet.flow .use-row .btn {
   min-width: 100px;
 }
-.flow .panel-head,
-.detail.preferences > .settings-card:not(.results-card) > .panel-head {
-  background: radial-gradient(ellipse at 68% -45%, #da992638, transparent 71%);
-}
 .flow .panel-head .relief,
-.detail.preferences .panel-head .relief {
+.preferences .panel-head .relief {
   width: 405px;
   height: auto;
   right: -40px;
@@ -1238,12 +1226,12 @@ dialog.confirm-change form[method] button.danger {
 }
 @media (max-width: 600px) {
   .flow .panel-head .relief,
-  .detail.preferences .panel-head .relief {
+  .preferences .panel-head .relief {
     width: 300px;
     right: -44px;
   }
   .model .panel-head .relief,
-  .detail.preferences .panel-head .relief {
+  .preferences .panel-head .relief {
     width: 231px;
     right: -26px;
   }
@@ -1907,6 +1895,7 @@ dialog.confirm-change form[method] button.danger {
 }
 .mac .engine-list {
   display: block;
+  overflow: auto;
 }
 .engine-list h2 {
   margin-left: var(--pad);
@@ -1931,7 +1920,6 @@ dialog.confirm-change form[method] button.danger {
 }
 .engine-list .engine:first-child {
   background: #ffffff03;
-  box-shadow: none;
 }
 .engine-list footer {
   justify-content: flex-end;
@@ -2560,9 +2548,6 @@ dialog.confirm-change form[method] button.danger {
 
 .setup-step pre > .command-word {
   display: inline-block;
-}
-.confirm-change p {
-  white-space: pre-line;
 }
 .model .percent input[aria-invalid="true"] {
   border-color: var(--danger);

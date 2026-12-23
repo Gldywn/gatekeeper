@@ -247,7 +247,7 @@ export function presence(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,
   );
   if (profile && route && route.phase.state !== "ready") {
-    main.querySelector(".context:not(.opening)")?.remove();
+    main.querySelector(".gk .context:not(.opening)")?.remove();
     const bar = opening(main.querySelector(".gk")!, route, profile, edit);
     const cancel = bar?.querySelector<HTMLButtonElement>(".stop-setup");
     if (cancel)
@@ -258,5 +258,5 @@ export function presence(
         });
     return;
   }
-  main.querySelector(".context")?.remove();
+  main.querySelector(".gk .context")?.remove();
 }

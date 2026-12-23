@@ -256,6 +256,8 @@ it("keeps the dialog through Cancel and Escape once the update is found", async 
   const dialog = {
     setAttribute() {},
     querySelector: () => ({}),
+    classList: { add: vi.fn() },
+    addEventListener: vi.fn(),
     showModal() {},
     close: vi.fn(),
     remove() {},

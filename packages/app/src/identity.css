@@ -151,7 +151,7 @@
   width: 19px;
   height: 19px;
 }
-.preferences .panel-head:has(.destination) .panel-head-ico img {
+.preferences .settings-card .panel-head:has(small .destination) .panel-head-ico img {
   width: 32px;
   height: 32px;
 }
@@ -159,10 +159,10 @@
   height: 106px;
 }
 .flow.columns .panel-head:has(small .destination),
-.detail.preferences > .settings-card:not(.results-card) > .panel-head:has(.destination) {
+.preferences .settings-card .panel-head:has(small .destination) {
   height: 78px;
 }
-.detail.preferences > .settings-card:not(.results-card) > .panel-head:has(.destination) {
+.preferences .settings-card .panel-head:has(small .destination) {
   grid-template-columns: 32px minmax(0, 1fr) auto auto;
 }
 .panel-head .panel-title small:has(.destination),
@@ -247,11 +247,11 @@
     opacity: 0.4;
   }
   .flow.columns .panel-head:has(small .destination),
-  .detail.preferences > .settings-card:not(.results-card) > .panel-head:has(small .destination) {
+  .preferences .settings-card .panel-head:has(small .destination) {
     height: 68px;
     column-gap: 6px;
   }
-  .detail.preferences > .settings-card:not(.results-card) > .panel-head:has(small .destination) {
+  .preferences .settings-card .panel-head:has(small .destination) {
     column-gap: 10px;
   }
   .flow.columns .panel-head:has(small .destination) {

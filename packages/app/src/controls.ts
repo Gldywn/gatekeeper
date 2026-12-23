@@ -66,9 +66,11 @@ export async function layout() {
       }
       const current = editor;
       const form = current?.form;
-      const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-control]"));
+      // Only the foreground sheet can lay AppKit controls over the webview.
+      const surface = document.querySelector(".sheet-host[open]") ?? document;
+      const nodes = surface.querySelectorAll<HTMLElement>("[data-control]");
       const areas: ReturnType<typeof area>[] = [];
-      if (!document.querySelector("dialog[open]")) {
+      if (!document.querySelector("dialog[open]:not(.sheet-host)")) {
         const body = form?.querySelector<HTMLElement>(".formbody");
         if (body) areas.push(area(body, "mask"));
         let clipped = !!body;
@@ -86,7 +88,7 @@ export async function layout() {
             areas.push(area(node, node.dataset.control!));
         }
       }
-      const attempt = document.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      const attempt = surface.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
       const args = {
         action: "layout",
         areas,
