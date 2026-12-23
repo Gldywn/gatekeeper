@@ -103,7 +103,8 @@ export function explain(trigger: HTMLButtonElement, reason?: ReturnType<typeof p
       Math.max(9, center - pop.offsetWidth / 2),
     );
     pop.style.left = `${Math.round(left)}px`;
-    pop.style.top = `${r.bottom}px`;
+    const anchor = trigger.closest(".auto-tools") ?? trigger;
+    pop.style.top = `${anchor.getBoundingClientRect().bottom}px`;
   });
 }
 
