@@ -3156,7 +3156,7 @@ code.tool {
   color: var(--danger);
 }
 /* Each category as the SQL marks it, with its count. Hover or focus names its objects above the
-   entry itself; placeLegendPop slides them left only as far as the pane's edge requires. */
+   entry itself. */
 .cs-legend {
   position: relative;
   display: flex;
@@ -3183,8 +3183,8 @@ code.tool {
 }
 .lg-pop {
   position: absolute;
-  bottom: calc(var(--pop-b, 100%) + 6px);
-  left: var(--pop-x, 0px);
+  bottom: calc(100% + 6px);
+  left: 0;
   z-index: 8;
   max-width: min(320px, 100%);
   padding: 6px 10px;
