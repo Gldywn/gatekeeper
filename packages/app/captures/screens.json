@@ -243,6 +243,7 @@
   "confirm-unread": ["view=confirm&changes=unknown&mode=write", "see dialog.confirm-change[open]"],
   "unlock-mode": [
     "lock=profile&changes=1",
+    "hover aside",
     "press .cell .plain",
     "press .profile [data-setting=readOnly]:checked",
     "press .profile footer .btn[data-gesture]",
