@@ -1,6 +1,7 @@
 // What a program can judge on a drawn screen. Each rule returns what breaks it: add one to
 // `rules` and every screen is checked against it.
-export type Finding = { rule: string; what: string; detail: string };
+// `by` says how far it is from right, in pixels, for a known fault not to hide a worse one.
+export type Finding = { rule: string; what: string; by: number; detail: string };
 type Broken = Omit<Finding, "rule">;
 
 const blocked: string[] = [];
@@ -63,8 +64,9 @@ function stretchedRows(e: HTMLElement): Broken[] {
   if (style.display !== "grid" || rows().length < 2) return [];
   const now = rows();
   const needed = measured(e, { "align-content": "start" }, rows);
-  return now.some((row, i) => row > needed[i] + 2)
-    ? [{ what: name(e), detail: `rows of ${now.map(round)} for ${needed.map(round)}` }]
+  const by = Math.max(...now.map((row, i) => row - needed[i]));
+  return by > 2
+    ? [{ what: name(e), by, detail: `rows of ${now.map(round)} for ${needed.map(round)}` }]
     : [];
 }
 
@@ -91,7 +93,7 @@ function emptyBottom(e: HTMLElement): Broken[] {
   });
   return own < height() - 2 || beside
     ? []
-    : [{ what: name(e), detail: `${round(spare)} empty under its content` }];
+    : [{ what: name(e), by: spare, detail: `${round(spare)} empty under its content` }];
 }
 
 function clipped(e: HTMLElement): Broken[] {
@@ -103,15 +105,17 @@ function clipped(e: HTMLElement): Broken[] {
   const beyond = Math.max(0, ...held.map((b) => b.right - box.right));
   const found: Broken[] = [];
   if (cuts(style.overflowY) && under > 1)
-    found.push({ what: name(e), detail: `${round(under)} cut at the bottom` });
+    found.push({ what: name(e), by: under, detail: `${round(under)} cut at the bottom` });
   if (cuts(style.overflowX) && beyond > 1 && style.textOverflow !== "ellipsis")
-    found.push({ what: name(e), detail: `${round(beyond)} cut on the right` });
+    found.push({ what: name(e), by: beyond, detail: `${round(beyond)} cut on the right` });
   return found;
 }
 
-// The honeycombs of the headers repeat one shape and are cropped on purpose.
+// A larger drawing is a decoration, cropped on purpose like the honeycombs of the headers.
 const icons = () =>
-  [...document.querySelectorAll("svg")].filter((svg) => ours(svg) && !svg.querySelector("use"));
+  [...document.querySelectorAll("svg")].filter(
+    (svg) => ours(svg) && !svg.querySelector("use") && svg.getBoundingClientRect().width <= 80,
+  );
 
 // A mark that runs over its box is cut. One drawn right up to the edge also loses that edge
 // when the box falls between two pixels.
@@ -138,6 +142,7 @@ function cutMark(svg: SVGSVGElement): Broken[] {
     ? [
         {
           what: name(svg.parentElement ?? svg),
+          by: -room,
           detail: `${round(room)} between the mark and its edge`,
         },
       ]
@@ -159,18 +164,22 @@ function frameOf(svg: SVGSVGElement) {
   }
 }
 
-// The centre of what is painted, which the eye reads, not the centre of the svg box.
+// The centre of what is painted, which the eye reads, not the centre of the svg box. A mark that
+// turns has no such centre.
 async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const frame = frameOf(svg);
-  if (!frame) return [];
+  if (!frame || svg.getAnimations({ subtree: true }).length) return [];
   const size = 240;
-  const style = getComputedStyle(svg);
   const copy = svg.cloneNode(true) as SVGSVGElement;
+  // The copy leaves the page and its styles, so each shape takes the values it is drawn with.
+  const drawnWith = ["display", "opacity", "fill", "stroke", "stroke-width", "stroke-dasharray"];
+  const shapes = [copy, ...copy.querySelectorAll("*")];
+  [svg, ...svg.querySelectorAll("*")].forEach((shape, i) => {
+    const style = getComputedStyle(shape);
+    for (const key of drawnWith) shapes[i].setAttribute(key, style.getPropertyValue(key));
+  });
   const attributes = { xmlns: "http://www.w3.org/2000/svg", width: size, height: size };
   for (const [key, value] of Object.entries(attributes)) copy.setAttribute(key, `${value}`);
-  copy.setAttribute("color", "#000");
-  copy.setAttribute("stroke-width", style.strokeWidth);
-  if (style.fill !== "none") copy.setAttribute("fill", "#000");
   const image = new Image();
   image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
   await image.decode();
@@ -197,18 +206,24 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
     middle(box.x, box.width) - middle(around.x, around.width) + (across / ink - size / 2) * scale;
   const y =
     middle(box.y, box.height) - middle(around.y, around.height) + (down / ink - size / 2) * scale;
-  return Math.max(Math.abs(x), Math.abs(y)) >= 0.5
-    ? [{ what: name(frame), detail: `${round(x)} right, ${round(y)} down` }]
+  const by = Math.max(Math.abs(x), Math.abs(y));
+  return by >= 0.5
+    ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }]
     : [];
 }
 
 const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
-  policy: () => blocked.map((directive) => ({ what: directive, detail: "an inline style" })),
+  policy: () => blocked.map((directive) => ({ what: directive, by: 1, detail: "an inline style" })),
   space: () => {
     const front = sheet();
-    return front instanceof HTMLElement
-      ? [front, ...drawn(front)].flatMap((e) => [...stretchedRows(e), ...emptyBottom(e)])
-      : [];
+    if (!(front instanceof HTMLElement)) return [];
+    // Under a height the styles give the sheet, what its content leaves free is meant.
+    const height = () => front.getBoundingClientRect().height;
+    const given = measured(front, { height: "fit-content" }, height) < height() - 2;
+    return [front, ...drawn(front)].flatMap((e) => [
+      ...stretchedRows(e),
+      ...(given ? [] : emptyBottom(e)),
+    ]);
   },
   clipped: () => drawn(document.body).flatMap(clipped),
   mark: () => icons().flatMap(cutMark),

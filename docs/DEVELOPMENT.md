@@ -113,13 +113,13 @@ Name screens or widths to draw only those: `pnpm --filter @gatekeeper/app captur
 Without arguments it reads the same words from `.scratch/capture.txt`, if that file exists.
 
 A screen is a line of the list: its fixture parameters, then its steps (`click`, `hover` or `see`,
-and a selector). End a screen that opens something with `see`, so that a missing one fails.
+and a selector). A click is followed by a `see` of what it opens, or the screen fails.
 
 The command fails on what `packages/app/captures/rules.ts` can judge: a style the policy blocks,
 empty space in a sheet, content cut by its box, a cut mark, an icon off the centre of its frame.
 Add a rule there and every screen is checked against it. `known.json` lists the faults left to
-fix, each with its reason. A full run also fails when an entry matches nothing any more. Look at
-the images too: the rules do not judge the design.
+fix, each with its reason and the size it may have, in pixels. A full run also fails when an
+entry matches nothing any more. Look at the images too: the rules do not judge the design.
 
 ### Native read proof
 

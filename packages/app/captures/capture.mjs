@@ -57,8 +57,8 @@ run(tool, resolve(output, "pages"), resolve(app, "src-tauri/tauri.conf.json"), j
 const used = new Set();
 let failures = 0;
 for (const { name } of screens) {
-  for (const { rule, what, detail } of json(resolve(output, `${name}.json`))) {
-    const excuse = known.find((k) => k.rule === rule && k.what === what);
+  for (const { rule, what, by, detail } of json(resolve(output, `${name}.json`))) {
+    const excuse = known.find((k) => k.rule === rule && k.what === what && by <= k.upTo);
     if (excuse) {
       used.add(excuse);
       continue;

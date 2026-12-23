@@ -21,7 +21,11 @@ struct Host: Decodable {
   struct Security: Decodable { let csp: String }
   let app: App
 }
-let policy = try JSONDecoder().decode(Host.self, from: Data(contentsOf: paths[1])).app.security.csp
+// The app's own policy, and a second one after the comma: no connection at all, not even to the
+// host's channel, which the preview replaces.
+let policy =
+  try JSONDecoder().decode(Host.self, from: Data(contentsOf: paths[1])).app.security.csp
+  + ", connect-src 'none'"
 
 final class Pages: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
   let types = [
