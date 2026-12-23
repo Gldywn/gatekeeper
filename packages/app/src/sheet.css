@@ -15,7 +15,7 @@
 .mac dialog.app-sheet.confirm-change {
   inset: 0;
   margin: auto;
-  width: min(416px, 100% - 32px);
+  width: min(432px, 100% - 32px);
   max-height: calc(100dvh - 32px);
 }
 dialog.sheet-host {

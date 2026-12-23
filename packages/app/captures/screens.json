@@ -22,6 +22,12 @@
     "click .quick.inline [data-choose=write]",
     "see dialog.confirm-change[open]"
   ],
+  "raise-destructive": [
+    "",
+    "click .bar .gear",
+    "click .quick.inline [data-choose=destructive]",
+    "see dialog.confirm-change[open] .typed input"
+  ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
   "veil-clear": ["open=settings&veil=clear", "see .tabs .service[aria-pressed=true]"],
   "veil-diffuse": ["open=settings&veil=diffuse", "see .tabs .service[aria-pressed=true]"],
