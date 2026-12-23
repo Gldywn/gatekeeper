@@ -64,8 +64,8 @@ body:has(main > .flow) {
   background: linear-gradient(130deg, #1d1e23, #18191e 70%);
   border: 1px solid #ffffff24;
   border-radius: 19px;
+  outline: 1px solid #000a;
   box-shadow:
-    0 0 0 1px #000a,
     inset 0 1px #ffffff0c,
     0 25px 64px #0007,
     0 5px 16px #0005;
