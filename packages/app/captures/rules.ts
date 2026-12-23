@@ -109,9 +109,11 @@ function clipped(e: HTMLElement): Broken[] {
   return found;
 }
 
-// The honeycombs of the headers repeat one shape and are cropped on purpose.
+// A larger drawing is a decoration, cropped on purpose like the honeycombs of the headers.
 const icons = () =>
-  [...document.querySelectorAll("svg")].filter((svg) => ours(svg) && !svg.querySelector("use"));
+  [...document.querySelectorAll("svg")].filter(
+    (svg) => ours(svg) && !svg.querySelector("use") && svg.getBoundingClientRect().width <= 80,
+  );
 
 // A mark that runs over its box is cut. One drawn right up to the edge also loses that edge
 // when the box falls between two pixels.
@@ -159,18 +161,22 @@ function frameOf(svg: SVGSVGElement) {
   }
 }
 
-// The centre of what is painted, which the eye reads, not the centre of the svg box.
+// The centre of what is painted, which the eye reads, not the centre of the svg box. A mark that
+// turns has no such centre.
 async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const frame = frameOf(svg);
-  if (!frame) return [];
+  if (!frame || svg.getAnimations({ subtree: true }).length) return [];
   const size = 240;
-  const style = getComputedStyle(svg);
   const copy = svg.cloneNode(true) as SVGSVGElement;
+  // The copy leaves the page and its styles, so each shape takes the values it is drawn with.
+  const drawnWith = ["display", "opacity", "fill", "stroke", "stroke-width", "stroke-dasharray"];
+  const shapes = [copy, ...copy.querySelectorAll("*")];
+  [svg, ...svg.querySelectorAll("*")].forEach((shape, i) => {
+    const style = getComputedStyle(shape);
+    for (const key of drawnWith) shapes[i].setAttribute(key, style.getPropertyValue(key));
+  });
   const attributes = { xmlns: "http://www.w3.org/2000/svg", width: size, height: size };
   for (const [key, value] of Object.entries(attributes)) copy.setAttribute(key, `${value}`);
-  copy.setAttribute("color", "#000");
-  copy.setAttribute("stroke-width", style.strokeWidth);
-  if (style.fill !== "none") copy.setAttribute("fill", "#000");
   const image = new Image();
   image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
   await image.decode();
@@ -206,9 +212,14 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   policy: () => blocked.map((directive) => ({ what: directive, detail: "an inline style" })),
   space: () => {
     const front = sheet();
-    return front instanceof HTMLElement
-      ? [front, ...drawn(front)].flatMap((e) => [...stretchedRows(e), ...emptyBottom(e)])
-      : [];
+    if (!(front instanceof HTMLElement)) return [];
+    // Under a height the styles give the sheet, what its content leaves free is meant.
+    const height = () => front.getBoundingClientRect().height;
+    const given = measured(front, { height: "fit-content" }, height) < height() - 2;
+    return [front, ...drawn(front)].flatMap((e) => [
+      ...stretchedRows(e),
+      ...(given ? [] : emptyBottom(e)),
+    ]);
   },
   clipped: () => drawn(document.body).flatMap(clipped),
   mark: () => icons().flatMap(cutMark),

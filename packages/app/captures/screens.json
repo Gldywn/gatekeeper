@@ -4,7 +4,7 @@
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
-  "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-approve]"],
+  "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
   "rail-open": ["profiles=3", "hover aside"],
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
@@ -33,6 +33,14 @@
     "click section section .bunch .lined",
     "click .flow.tables .lined:not(.ask-row)"
   ],
+  "table-draft": [
+    "open=settings",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "see .draft"
+  ],
   "pending-changes": ["open=settings&marks=1", "click .tabs .permissions", "click .mailbox button"],
   "ask-permissions": ["open=settings", "click .tabs .permissions", "click .ask-button"],
   "connect-codex": ["open=connect"],
@@ -54,6 +62,7 @@
   "add-first": ["profiles=0"],
   "add-form": ["view=add", "see .engine-list", "click main .btn"],
   "import": ["view=import", "see .imports"],
+  "import-many": ["view=import&imports=partial", "see .imports .filter"],
   "edit-form": ["", "click .cell .plain"],
   "edit-bin-hover": ["", "click .cell .plain", "hover .profile .remove"],
   "edit-remove": ["", "click .cell .plain", "click .profile .remove"],
@@ -76,7 +85,7 @@
   "state-failed3": ["health=3&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-off": ["health=off&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-opening": ["health=opening"],
-  "judging": ["view=pending&judging=1&auto=1&wait=60000", "see .ix-row.pend"],
+  "judging": ["view=pending&judging=1&auto=1&wait=60000", "see .auto-hive"],
   "model-cutoffs": [
     "open=settings",
     "click .tabs .models",
