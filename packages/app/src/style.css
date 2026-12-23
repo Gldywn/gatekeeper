@@ -197,7 +197,7 @@ aside:is(:hover, :focus-within) {
     border-radius: 9px;
   }
   & .cell .plain {
-    visibility: visible;
+    pointer-events: auto;
     opacity: 1;
   }
   & .write svg {
@@ -388,7 +388,8 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
   padding: 7px;
   color: #989aa6;
   opacity: 0;
-  visibility: hidden;
+  /* Restoring keyboard focus after editing must be able to reopen the rail. */
+  pointer-events: none;
 }
 .cell svg,
 .cell .plain svg {

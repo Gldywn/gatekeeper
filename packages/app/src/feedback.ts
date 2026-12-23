@@ -25,7 +25,7 @@ const glyph = (path: string) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 const icons = {
   "Bug report": glyph(
-    "M6 12a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0zM6 11h12M12 15v6M9 6 7 3m8 3 2-3M7 9 4 6m13 3 3-3M6 14H3m15 0h3M7 18l-4 3m14-3 4 3",
+    "M6 11a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0zM6 10h12M12 14v6M9 5 7 2m8 3 2-3M7 8 4 5m13 3 3-3M6 13H3m15 0h3M7 17l-4 3m14-3 4 3",
   ),
   "Feature idea": glyph("M9 17c0-3.5-4-3.5-4-7.5a7 7 0 0 1 14 0c0 4-4 4-4 7.5zM10 20h4m-3 2h2"),
   Feedback: glyph("M21.5 16a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2z"),
