@@ -13,7 +13,6 @@ import {
   chevronRight,
   copyIcon,
   externalLinkIcon,
-  messageIcon,
   xCircleIcon,
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
@@ -27,8 +26,8 @@ const icons = {
   "Bug report": glyph(
     "M6 12a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0zM6 11h12M12 15v6M9 6 7 3m8 3 2-3M7 9 4 6m13 3 3-3M6 14H3m15 0h3M7 18l-4 3m14-3 4 3",
   ),
-  "Feature idea": glyph("M9 16c0-4-4-4-4-8a7 7 0 0 1 14 0c0 4-4 4-4 8zM10 19h4m-3 3h2"),
-  Feedback: messageIcon,
+  "Feature idea": glyph("M9 17c0-3.5-4-3.5-4-7.5a7 7 0 0 1 14 0c0 4-4 4-4 7.5zM10 20h4m-3 2h2"),
+  Feedback: glyph("M21.5 16a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2z"),
 };
 const monitor = glyph("M4 3h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 18v4m-4 0h8");
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
