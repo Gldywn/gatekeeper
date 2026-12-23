@@ -1,4 +1,4 @@
-import { menuBlocked, showSheet } from "./sheet";
+import { menuBlocked, menuExit, showSheet } from "./sheet";
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../../ui/src/style.css";
 import "./style.css";
@@ -315,23 +315,14 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     if (menuBlocked()) return;
     if (payload === "about") return about(build);
     if (payload === "checkUpdate") return void updates.check();
-    const current = () => main.querySelector(".flow") ?? main.querySelector(".sheet-host[open]");
-    const origin = current();
-    const editing = () => main.querySelector(".profile, [data-deny-input]");
-    if (editing()) return;
-    function leave() {
-      // The service can answer after a new form or a second window has opened.
-      if (current() !== origin || menuBlocked() || editing()) return false;
-      // Connect an agent can return to the page that opened it.
-      for (let i = 0; i < 2; i++) current()?.querySelector<HTMLButtonElement>(".close")?.click();
-      return true;
-    }
+    const leave = menuExit(main);
+    if (!leave) return;
     if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
       })) as Snapshot;
-      if (!leave() || current()) return;
+      if (!leave() || main.querySelector(".flow")) return;
       selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
       showQueue(false);
       main.querySelector<HTMLElement>("#listQueue")?.focus();
@@ -361,7 +352,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     }
     if (
       event.key !== "Escape" ||
-      document.querySelector("dialog[open], [inert]:not(.catalog.tables > .flowbody)")
+      document.querySelector("dialog[open], [inert]:not(#inbox *, .catalog.tables > .flowbody)")
     )
       return;
     if (main.querySelector(".sheet")) dismiss(main);

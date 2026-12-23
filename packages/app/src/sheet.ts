@@ -5,6 +5,21 @@ export function menuBlocked() {
   return !!document.querySelector("dialog[open]:not(.sheet-host), [inert]:not(#inbox *)");
 }
 
+export function menuExit(main: HTMLElement) {
+  const editing = () => main.querySelector(".profile, [data-deny-input]");
+  if (editing()) return;
+  // General and Agents replace their contents on refresh, but keep the same dialog.
+  const sheet = () => main.querySelector(".sheet-host[open]");
+  const origin = sheet();
+  return () => {
+    if (sheet() !== origin || menuBlocked() || editing()) return false;
+    // Connect an agent can return to the page that opened it.
+    for (let i = 0; i < 2; i++)
+      main.querySelector<HTMLButtonElement>(".flow .close, .preferences .close")?.click();
+    return !sheet();
+  };
+}
+
 export function showConfirmation(dialog: HTMLDialogElement) {
   const parent = [...document.querySelectorAll(".app-sheet[open]:not(.confirm-change)")].at(-1);
   showSheet(dialog);
