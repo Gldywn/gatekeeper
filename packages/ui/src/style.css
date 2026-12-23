@@ -5899,15 +5899,6 @@ p.auto-message[data-tone="busy"] {
 #queue .top {
   --intent-line: calc(clamp(16px, 1.8vw, 20px) * 1.3);
 }
-/* With the heavy query badge the title row may hold two badges: they wrap ahead of the intent
-   rather than squeeze it. */
-#queue .top:has(.risk-badge.heavy) {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-#queue .top:has(.risk-badge.heavy) .intent {
-  flex: 1 1 220px;
-}
 #queue .intent {
   font-size: clamp(16px, 1.8vw, 20px);
   font-weight: 610;
@@ -5925,16 +5916,7 @@ p.auto-message[data-tone="busy"] {
   margin-top: 14px;
   margin-bottom: 0;
 }
-#queue .cs-legend:not(:empty) {
-  margin-top: 16px;
-}
 #queue .cs-auto > .cs-unparsed {
-  margin: 0;
-}
-#queue .card-load:not(:empty) {
-  margin-top: 14px;
-}
-#queue .card-load > .cs-heavy {
   margin: 0;
 }
 /* The legend explains the SQL right under it: closer to it than to the tables above. */

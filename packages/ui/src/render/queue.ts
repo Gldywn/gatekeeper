@@ -577,9 +577,17 @@ export function loadInner(view: LoadView, matrix: boolean): string {
   }
   let k = 0;
   const tipId = () => `estr-${view.id}-${k++}`;
-  const sentences = view.result.lines.map(
-    (l: Line) => `${l.map((s) => segmentHtml(s, view, tipId, !matrix)).join("")}.`,
-  );
+  const sentences = view.result.lines.map((line: Line) => {
+    const parts = line.map((s) => segmentHtml(s, view, tipId, !matrix));
+    parts.push(".");
+    for (const [i, s] of line.entries()) {
+      const next = parts[i + 1];
+      if (typeof s === "string" || s.kw || !/^[.,]/.test(next)) continue;
+      parts[i] = `<span class="punctuated">${parts[i]}${next[0]}</span>`;
+      parts[i + 1] = next.slice(1);
+    }
+    return parts.join("");
+  });
   return `<div class="cs-heavy" role="status"><span class="source">${gaugeIcon}Heavy query</span><div class="finding">${sentences.map((text) => `<p>${text}</p>`).join("")}</div></div>`;
 }
 

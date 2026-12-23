@@ -36,7 +36,7 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
     expect(hold).not.toContain("Auto mode");
     expect(hold).toContain("this read needs your review.");
     expect(hold).toContain('title="public.&quot;a.&lt;x&gt;&quot;"');
-    expect(hold).toContain("<strong>&quot;a.&lt;x&gt;&quot;</strong>");
+    expect(hold).toContain("<strong>&quot;a.&lt;x&gt;&quot;</strong></code>,</span> so");
     expect(holdFinding({ kind, name: null })).not.toContain("<code");
   }
 });

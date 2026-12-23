@@ -4,6 +4,7 @@ import { classifyQuery } from "../../../sql/src/classify";
 import { engineFor } from "../../../sql/src/engine";
 import { formatSql } from "../../../sql/src/format";
 import type { LoadResult } from "../../../sql/src/load";
+import { kw } from "../../../sql/src/load-plan";
 import { helpCircleIcon } from "../icons";
 import type { Card, RunState, SessionMeta } from "../types";
 import {
@@ -533,7 +534,16 @@ describe("render/queue", () => {
       {
         id: "q23",
         result: {
-          lines: [["DELETE without WHERE removes every row of ", { code: "inv\u00a0oices" }]],
+          lines: [
+            [
+              "Without a ",
+              kw("WHERE"),
+              " filter, ",
+              kw("DELETE"),
+              " removes every row from ",
+              { code: "inv\u00a0oices" },
+            ],
+          ],
           notes: [],
           estimates: [],
           heavy: true,
@@ -820,7 +830,7 @@ describe("paintLegend", () => {
 describe("the heavy query on the pending card", () => {
   const big = { code: "big", ref: "public.big" };
   const heavy = (over: Partial<LoadResult> = {}): LoadResult => ({
-    lines: [["Reads every row of ", big, " without a ", { code: "WHERE", kw: true }, " clause"]],
+    lines: [["Without a ", kw("WHERE"), " filter, the query reads every row in ", big]],
     notes: [["daily", " is a view with no row estimate"]],
     estimates: [{ table: "big", ref: "public.big", rows: 41_213_877 }],
     heavy: true,
@@ -861,7 +871,7 @@ describe("the heavy query on the pending card", () => {
   it("states each finding as a sentence above the SQL, without the notes", () => {
     const html = loadInner({ id: "q", result: heavy() }, true);
     expect(html).toContain(
-      '<p>Reads every row of <code class="name" title="big"><strong>big</strong></code> without a <code class="kw">WHERE</code> clause.</p>',
+      `<p>Without a <code class="kw">WHERE</code> filter, the query reads every row in <span class="punctuated">${reviewName("big")}.</span></p>`,
     );
     expect(html).not.toContain("daily");
     expect(html).toContain("Heavy query</span>");
@@ -876,12 +886,12 @@ describe("the heavy query on the pending card", () => {
         result: heavy({
           lines: [
             [
-              "Missing join condition pairs every row of ",
+              "Without a join condition, each row in ",
               { code: "a" },
-              " with every row of ",
+              " pairs with every row in ",
               { code: "i" },
             ],
-            ["Filter on ", { code: "code" }, " uses no index"],
+            ["Without an index on ", { code: "code" }, ", the query may scan all of ", big],
           ],
         }),
       },
@@ -889,7 +899,7 @@ describe("the heavy query on the pending card", () => {
     );
     expect(html.match(/Heavy query<\/span>/g)).toHaveLength(1);
     expect(html).toContain(
-      `<p>Missing join condition pairs every row of ${reviewName("a")} with every row of ${reviewName("i")}.</p><p>Filter on ${reviewName("code")} uses no index.</p>`,
+      `<p>Without a join condition, each row in ${reviewName("a")} pairs with every row in <span class="punctuated">${reviewName("i")}.</span></p><p>Without an index on <span class="punctuated">${reviewName("code")},</span> the query may scan all of <span class="punctuated">${reviewName("big")}.</span></p>`,
     );
   });
 
@@ -941,7 +951,12 @@ describe("the heavy query on the pending card", () => {
     expect(loadInner(view, true)).not.toContain("est-tip");
     // A name without a reference (an alias, a column) never carries an estimate.
     const alias = loadInner(
-      { id: "q", result: heavy({ lines: [["Filter on ", { code: "big" }, " uses no index"]] }) },
+      {
+        id: "q",
+        result: heavy({
+          lines: [["Without a filter on ", { code: "big" }, ", the query reads every row"]],
+        }),
+      },
       false,
     );
     expect(alias).not.toContain("est-tip");

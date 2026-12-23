@@ -116,8 +116,10 @@ export type Hold = { kind: "custom" | "function" | "view"; name: string | null }
 export function holdFinding({ kind, name }: Hold) {
   const source = kind === "view" ? `${tableGrid}Views` : `${functionIcon}Functions`;
   const what = kind === "view" ? "view" : kind === "custom" ? "custom function" : "function";
-  const target = name ? `the ${what} ${reviewName(name)}` : `a ${what} in this query`;
-  return `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">Can’t check ${target}, so this read needs your review.</span></div>`;
+  const target = name
+    ? `the ${what} <span class="punctuated">${reviewName(name)},</span>`
+    : `a ${what} in this query,`;
+  return `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">Can’t check ${target} so this read needs your review.</span></div>`;
 }
 
 export function tabs(

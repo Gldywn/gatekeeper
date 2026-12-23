@@ -310,8 +310,9 @@ Keep the badge in the Audit Trail and the gauge in the queue.
 Use the same monospace background and stronger last part for every name, including
 the table list. Show each table in full with a muted schema. Wrap at dots and underscores
 and align the role marks with the first line. Reserve hover and focus for the row estimate.
-In findings, keep names on one line. Shorten the qualifier from the left first, then
-the final name only if it cannot fit alone. Keep the full name on hover and for screen
+In findings, keep a name and its punctuation on one line. Shorten the qualifier from
+the left first. Keep its ellipsis and last few characters visible even if the final
+name also needs to shorten. Keep the full name on hover and for screen
 readers. Group settings on the same name. Lead with their coloured icons, each with
 its label on hover and for screen readers, without a plus or minus. Say what the query
 may read when Permissions cannot tell.

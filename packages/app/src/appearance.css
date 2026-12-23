@@ -893,13 +893,13 @@ dialog.confirm-change form[method] button.danger {
   background: #ffffff0f;
   border-radius: 4px;
   padding: 0 5px;
-  unicode-bidi: isolate;
 }
 #queue .mx code.name {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
 #queue .finding code.name {
+  unicode-bidi: isolate;
   display: inline-flex;
   vertical-align: top;
   min-width: 0;
@@ -910,14 +910,20 @@ dialog.confirm-change form[method] button.danger {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Keep the end of the qualifier visible. Give it any space the final name leaves. */
+code.name > [dir="rtl"] {
+  flex: 1 0 4ch;
+  max-width: max-content;
+}
 code.name strong {
-  flex: none;
-  max-width: 100%;
   font-weight: 620;
   color: var(--ink);
 }
-/* Keep a trailing comma or period on the same line as the name. */
-#queue :is(.finding, p) > code.name {
+/* WebKit can break after an inline flex box even before a comma. */
+#queue .punctuated {
+  white-space: nowrap;
+}
+#queue .punctuated > :is(code.name, .est-tip) {
   max-width: calc(100% - 0.5em);
 }
 .flow button:enabled:hover,
