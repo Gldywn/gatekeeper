@@ -88,9 +88,9 @@ body {
        through amber into bronze, then into the dark ground. No shape, just the gradient. */
     radial-gradient(
       120% 95% at 11% -10%,
-      color-mix(in oklch, oklch(90% 0.075 86) 17%, transparent) 0%,
-      color-mix(in oklch, oklch(80% 0.13 80) 12%, transparent) 26%,
-      color-mix(in oklch, oklch(55% 0.1 64) 9%, transparent) 52%,
+      color-mix(in oklab, oklch(90% 0.075 86) 17%, transparent) 0%,
+      color-mix(in oklab, oklch(80% 0.13 80) 12%, transparent) 26%,
+      color-mix(in oklab, oklch(55% 0.1 64) 9%, transparent) 52%,
       transparent 72%
     ),
     var(--ground-lit);
@@ -255,7 +255,7 @@ body {
   padding: 2px 7px;
   border-radius: 5px;
   color: var(--amber);
-  background: color-mix(in oklch, var(--amber) 14%, transparent);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
   white-space: nowrap;
 }
 .conn-chip .badge {
@@ -396,7 +396,7 @@ body {
   margin-block: 2px;
   padding: 4px 7px;
   border-radius: 5px;
-  background: color-mix(in oklch, var(--sunken) 70%, transparent);
+  background: color-mix(in oklab, var(--sunken) 70%, transparent);
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--muted);
@@ -412,7 +412,7 @@ body {
   gap: 7px;
   margin-bottom: 9px;
   padding: 5px 10px;
-  border: 1px solid color-mix(in oklch, var(--ok) 45%, transparent);
+  border: 1px solid color-mix(in oklab, var(--ok) 45%, transparent);
   border-radius: 6px;
   color: var(--amber);
   font-size: 11.5px;
@@ -526,7 +526,7 @@ body {
 .dsep {
   width: 1px;
   height: 18px;
-  background: color-mix(in oklch, var(--text) 24%, transparent);
+  background: color-mix(in oklab, var(--text) 24%, transparent);
   flex: none;
 }
 
@@ -625,13 +625,13 @@ body {
 }
 @keyframes armed-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--sc) 55%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--sc) 55%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 6px color-mix(in oklch, var(--sc) 0%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in oklab, var(--sc) 0%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--sc) 0%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--sc) 0%, transparent);
   }
 }
 .armed-off {
@@ -643,12 +643,12 @@ body {
   padding: 0;
   border: none;
   border-radius: 4px;
-  background: color-mix(in oklch, oklch(0% 0 0) 16%, transparent);
+  background: color-mix(in oklab, oklch(0% 0 0) 16%, transparent);
   color: currentColor;
   cursor: pointer;
 }
 .armed-off:hover {
-  background: color-mix(in oklch, oklch(0% 0 0) 30%, transparent);
+  background: color-mix(in oklab, oklch(0% 0 0) 30%, transparent);
 }
 .armed-off:focus-visible {
   outline: 2px solid currentColor;
@@ -964,7 +964,7 @@ body {
   cursor: pointer;
 }
 .sa-enable:hover {
-  background: color-mix(in oklch, var(--amber) 88%, white);
+  background: color-mix(in oklab, var(--amber) 88%, white);
 }
 .gear {
   display: inline-flex;
@@ -1059,8 +1059,8 @@ label.qs-row {
     background var(--dur) var(--ease);
 }
 .switch:checked {
-  background: color-mix(in oklch, var(--ok) 55%, transparent);
-  border-color: color-mix(in oklch, var(--ok) 45%, transparent);
+  background: color-mix(in oklab, var(--ok) 55%, transparent);
+  border-color: color-mix(in oklab, var(--ok) 45%, transparent);
 }
 .switch:checked::before {
   transform: translateX(16px);
@@ -1167,7 +1167,7 @@ label.qs-row {
   outline-offset: -2px;
 }
 .dd-opt.sel {
-  background: color-mix(in oklch, var(--ok) 11%, transparent);
+  background: color-mix(in oklab, var(--ok) 11%, transparent);
 }
 /* So a hovered row's highlight never meets the selected one's. */
 .dd-opt + .dd-opt {
@@ -1465,7 +1465,7 @@ label.qs-row {
   padding: 4px;
   border: none;
   border-radius: 4px;
-  background: color-mix(in oklch, var(--surface) 65%, transparent);
+  background: color-mix(in oklab, var(--surface) 65%, transparent);
   color: var(--faint);
   cursor: pointer;
   opacity: 0.72;
@@ -1507,7 +1507,7 @@ label.qs-row {
 /* ---- Risk classes: write (amber) and destructive (red) card treatments ---- */
 /* A faint red wash so a destructive card reads as dangerous at a glance. */
 .card.destructive {
-  background: color-mix(in oklch, var(--danger) 5%, var(--surface));
+  background: color-mix(in oklab, var(--danger) 5%, var(--surface));
 }
 /* A quiet tinted tag, held on the centre of the intent's first line (a wrapping intent keeps it
    there, not on its middle): each context states that line's height. */
@@ -1528,19 +1528,19 @@ label.qs-row {
 }
 .risk-badge.write {
   color: var(--amber);
-  background: color-mix(in oklch, var(--amber) 15%, transparent);
-  border-color: color-mix(in oklch, var(--amber) 42%, transparent);
+  background: color-mix(in oklab, var(--amber) 15%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 42%, transparent);
 }
 .risk-badge.destructive {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 15%, transparent);
-  border-color: color-mix(in oklch, var(--danger) 44%, transparent);
+  background: color-mix(in oklab, var(--danger) 15%, transparent);
+  border-color: color-mix(in oklab, var(--danger) 44%, transparent);
 }
 /* No parser read it: neutral, since no class colour would be true. The note says why. */
 .risk-badge.unknown {
   color: var(--muted);
-  background: color-mix(in oklch, var(--text) 8%, transparent);
-  border-color: color-mix(in oklch, var(--text) 24%, transparent);
+  background: color-mix(in oklab, var(--text) 8%, transparent);
+  border-color: color-mix(in oklab, var(--text) 24%, transparent);
 }
 /* A limit the human must weigh, stated in full sentences, unlike the terse annotations: no
    parser read the statement, a stop failed, Auto mode handed a read back. */
@@ -1550,9 +1550,9 @@ label.qs-row {
   gap: 7px;
   margin-bottom: var(--s2);
   padding: 8px 10px;
-  border: 1px solid color-mix(in oklch, var(--danger) 32%, transparent);
+  border: 1px solid color-mix(in oklab, var(--danger) 32%, transparent);
   border-radius: 8px;
-  background: color-mix(in oklch, var(--danger) 8%, transparent);
+  background: color-mix(in oklab, var(--danger) 8%, transparent);
   color: var(--text);
   font-size: 11.5px;
   line-height: 1.55;
@@ -1585,7 +1585,7 @@ label.qs-row {
 .est-tip {
   position: relative;
   cursor: help;
-  text-decoration: underline dotted color-mix(in oklch, var(--text) 40%, transparent);
+  text-decoration: underline dotted color-mix(in oklab, var(--text) 40%, transparent);
   text-underline-offset: 3px;
 }
 .est-tip:focus-visible {
@@ -1639,7 +1639,7 @@ label.qs-row {
   font-size: 11.5px;
   color: var(--danger);
   background: var(--surface);
-  border: 1px solid color-mix(in oklch, var(--danger) 35%, var(--edge));
+  border: 1px solid color-mix(in oklab, var(--danger) 35%, var(--edge));
   border-radius: 7px;
   padding: 6px 10px;
   box-shadow: var(--elev-2);
@@ -1678,7 +1678,7 @@ label.qs-row {
 }
 .btn.approve {
   /* Read is the norm: a neutral primary. Amber is reserved for a write, red for destructive. */
-  background: color-mix(in oklch, var(--text) 15%, transparent);
+  background: color-mix(in oklab, var(--text) 15%, transparent);
   color: var(--text);
   padding: 6px 16px;
   transition: filter var(--dur) var(--ease);
@@ -1807,7 +1807,7 @@ label.qs-row {
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  border: 2px solid color-mix(in oklch, var(--exec) 28%, transparent);
+  border: 2px solid color-mix(in oklab, var(--exec) 28%, transparent);
   border-top-color: var(--exec);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1837,7 +1837,7 @@ label.qs-row {
   align-items: center;
   gap: 7px;
   padding: 6px 14px 6px 11px;
-  background: color-mix(in oklch, var(--exec) 17%, transparent);
+  background: color-mix(in oklab, var(--exec) 17%, transparent);
   color: var(--exec);
   transition:
     background var(--dur) var(--ease),
@@ -1856,7 +1856,7 @@ label.qs-row {
 }
 .card.long .btn.stop {
   --sc: var(--amber);
-  background: color-mix(in oklch, var(--amber) 18%, transparent);
+  background: color-mix(in oklab, var(--amber) 18%, transparent);
   color: var(--amber);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1888,7 +1888,7 @@ label.qs-row {
 /* An unavailable feature is a warning, not a block: the same popover in amber. */
 .approve-pop.warn {
   color: var(--amber);
-  border-color: color-mix(in oklch, var(--amber) 35%, var(--edge));
+  border-color: color-mix(in oklab, var(--amber) 35%, var(--edge));
 }
 /* A failed stop: the card's boxed note, with the database's raw error on its own mono
    line under the message, as the detail overlay shows a failed query. */
@@ -1906,7 +1906,7 @@ label.qs-row {
   font-size: 11px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: color-mix(in oklch, var(--danger) 78%, var(--text));
+  color: color-mix(in oklab, var(--danger) 78%, var(--text));
 }
 
 .waiting {
@@ -1988,7 +1988,7 @@ label.qs-row {
 }
 .roster-row[data-presence="active"] .presence-dot {
   background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ok) 20%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 20%, transparent);
 }
 .roster-label {
   flex: none;
@@ -2074,7 +2074,7 @@ label.qs-row {
   gap: var(--s2);
   margin: calc(-1 * var(--s3)) calc(-1 * var(--s3)) var(--s3);
   padding: var(--s3);
-  background: color-mix(in oklch, var(--sunken) 45%, transparent);
+  background: color-mix(in oklab, var(--sunken) 45%, transparent);
   border-bottom: 1px solid var(--edge);
   border-radius: var(--r) var(--r) 0 0;
 }
@@ -2135,8 +2135,8 @@ label.qs-row {
   inset: 0;
   border-radius: 7px;
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklch, var(--text) 11%, transparent),
-    inset 0 2px 0 -1px color-mix(in oklch, var(--text) 9%, transparent);
+    inset 0 0 0 1px color-mix(in oklab, var(--text) 11%, transparent),
+    inset 0 2px 0 -1px color-mix(in oklab, var(--text) 9%, transparent);
   pointer-events: none;
   opacity: 0.25;
 }
@@ -2234,7 +2234,7 @@ label.qs-row {
   font: 550 11.5px var(--font-mono);
   text-transform: uppercase;
   letter-spacing: 0;
-  color: color-mix(in oklch, var(--text) 68%, transparent);
+  color: color-mix(in oklab, var(--text) 68%, transparent);
 }
 /* Sort arrow: faint at rest, amber (with a lit title) on the sorted column. */
 .gk-grid.tabulator .tabulator-header
@@ -2290,17 +2290,17 @@ label.qs-row {
 /* PII / client columns carry the same accents as the schema flags, on header + cells. */
 .gk-grid .tabulator-col.pii .tabulator-col-title,
 .gk-grid .tabulator-cell.pii {
-  color: color-mix(in oklch, var(--danger) 78%, var(--text));
+  color: color-mix(in oklab, var(--danger) 78%, var(--text));
 }
 .gk-grid .tabulator-col.client .tabulator-col-title,
 .gk-grid .tabulator-cell.client {
-  color: color-mix(in oklch, var(--client) 78%, var(--text));
+  color: color-mix(in oklab, var(--client) 78%, var(--text));
 }
 /* A real SQL null: a muted chip, deliberately distinct from the plain string "NULL". */
 .gk-grid .gk-null {
   font-style: italic;
   color: var(--faint);
-  background: color-mix(in oklch, var(--text) 6%, transparent);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
   border: 1px solid var(--edge);
   border-radius: 4px;
   padding: 0 5px;
@@ -2328,10 +2328,10 @@ label.qs-row {
 
 /* Cell-range / row selection accents, should Tabulator ever surface them. */
 .gk-grid .tabulator-row.tabulator-selected {
-  background: color-mix(in oklch, var(--amber) 14%, transparent);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
 }
 .gk-grid .tabulator-cell.tabulator-range-selected {
-  background: color-mix(in oklch, var(--amber) 16%, transparent);
+  background: color-mix(in oklab, var(--amber) 16%, transparent);
 }
 /* Belt-and-braces against any base-theme table fill bleeding through the rows. */
 .gk-grid .tabulator-table {
@@ -2348,7 +2348,7 @@ label.qs-row {
 }
 .gk-grid .tabulator-footer .tabulator-page,
 .gk-grid .tabulator-footer .tabulator-page-size {
-  background: color-mix(in oklch, var(--text) 5%, transparent);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
   border: 1px solid var(--edge);
   border-radius: 5px;
   color: var(--muted);
@@ -2358,8 +2358,8 @@ label.qs-row {
   color: var(--text);
 }
 .gk-grid .tabulator-footer .tabulator-page.active {
-  background: color-mix(in oklch, var(--amber) 18%, transparent);
-  border-color: color-mix(in oklch, var(--amber) 40%, transparent);
+  background: color-mix(in oklab, var(--amber) 18%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 40%, transparent);
   color: var(--amber);
 }
 .gk-grid .tabulator-footer .tabulator-page:disabled {
@@ -2470,7 +2470,7 @@ label.qs-row {
   width: 34px;
   height: 34px;
   border-radius: 7px;
-  background: color-mix(in oklch, var(--text) 6%, transparent);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
   font-size: 15px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -2530,7 +2530,7 @@ label.qs-row {
   cursor: pointer;
 }
 .act-month-head:hover {
-  background: color-mix(in oklch, var(--text) 4%, transparent);
+  background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 .act-month-head:focus-visible {
   outline: 2px solid var(--amber);
@@ -2580,7 +2580,7 @@ label.qs-row {
 .act-skel-dot,
 .act-skel-bar {
   border-radius: 3px;
-  background: color-mix(in oklch, var(--text) 9%, transparent);
+  background: color-mix(in oklab, var(--text) 9%, transparent);
 }
 .act-skel-dot {
   width: 34px;
@@ -2634,7 +2634,7 @@ label.qs-row {
   color: var(--text);
   cursor: pointer;
   text-decoration: underline;
-  text-decoration-color: color-mix(in oklch, var(--text) 35%, transparent);
+  text-decoration-color: color-mix(in oklab, var(--text) 35%, transparent);
   text-underline-offset: 3px;
 }
 .act-retry:hover {
@@ -2691,7 +2691,7 @@ label.qs-row {
   font: inherit;
   font-size: 11.5px;
   color: var(--muted);
-  background: color-mix(in oklch, var(--text) 5%, transparent);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
   border: 1px solid var(--edge);
   border-radius: 7px;
   padding: 4px 8px;
@@ -2808,17 +2808,17 @@ label.qs-row {
 }
 .act-flag.pii {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 16%, transparent);
+  background: color-mix(in oklab, var(--danger) 16%, transparent);
 }
 /* A sensitive literal is as serious as PII (a hardcoded secret), so it reads red like the
    SQL highlight gives it in the card, the detail, and the audit trail's own SQL. */
 .act-flag.val {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 16%, transparent);
+  background: color-mix(in oklab, var(--danger) 16%, transparent);
 }
 .act-flag.client {
   color: var(--client);
-  background: color-mix(in oklch, var(--client) 16%, transparent);
+  background: color-mix(in oklab, var(--client) 16%, transparent);
 }
 
 /* ---- Settings overlay ---- */
@@ -2879,7 +2879,7 @@ label.qs-row {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--amber);
-  border: 1px solid color-mix(in oklch, var(--amber) 45%, transparent);
+  border: 1px solid color-mix(in oklab, var(--amber) 45%, transparent);
   border-radius: 4px;
 }
 .set-text {
@@ -2915,15 +2915,15 @@ label.qs-row {
 }
 .set-ex.reads {
   color: var(--muted);
-  background: color-mix(in oklch, var(--text) 7%, transparent);
+  background: color-mix(in oklab, var(--text) 7%, transparent);
 }
 .set-ex.pii {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 13%, transparent);
+  background: color-mix(in oklab, var(--danger) 13%, transparent);
 }
 .set-ex.client {
   color: var(--client);
-  background: color-mix(in oklch, var(--client) 13%, transparent);
+  background: color-mix(in oklab, var(--client) 13%, transparent);
 }
 .set-desc {
   font-size: 11.5px;
@@ -3093,7 +3093,7 @@ label.qs-row {
   font-weight: 600;
   color: var(--danger);
   background: transparent;
-  border: 1px solid color-mix(in oklch, var(--danger) 45%, transparent);
+  border: 1px solid color-mix(in oklab, var(--danger) 45%, transparent);
   border-radius: 7px;
   transition:
     background 0.15s,
@@ -3456,7 +3456,7 @@ label.qs-row {
   border-top: 1px solid var(--hi);
 }
 .ex-opt:hover {
-  background: color-mix(in oklch, var(--text) 3%, transparent);
+  background: color-mix(in oklab, var(--text) 3%, transparent);
 }
 .ex-opt:has(input:checked) {
   background: #ffffff0e;
@@ -3544,9 +3544,9 @@ label.qs-row {
   overflow-y: auto;
   border: 1px solid var(--edge);
   border-radius: var(--r);
-  background: color-mix(in oklch, var(--sunken) 35%, transparent);
+  background: color-mix(in oklab, var(--sunken) 35%, transparent);
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklch, var(--text) 26%, transparent) transparent;
+  scrollbar-color: color-mix(in oklab, var(--text) 26%, transparent) transparent;
 }
 .ex-days[hidden] {
   display: none;
@@ -3570,10 +3570,10 @@ label.qs-row {
   border-top: none;
 }
 .ex-day:hover {
-  background: color-mix(in oklch, var(--text) 3%, transparent);
+  background: color-mix(in oklab, var(--text) 3%, transparent);
 }
 .ex-day:has(input:checked) {
-  background: color-mix(in oklch, var(--text) 4%, transparent);
+  background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 .ex-day .act-day-tile {
   width: 28px;
@@ -3593,7 +3593,7 @@ label.qs-row {
   border-top: none;
 }
 .ex-month:hover {
-  background: color-mix(in oklch, var(--text) 4%, transparent);
+  background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 .ex-month-toggle {
   flex: 1 1 auto;
@@ -3681,7 +3681,7 @@ label.qs-row {
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: color-mix(in oklch, var(--text) 22%, transparent);
+  background: color-mix(in oklab, var(--text) 22%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
   .ex-dot {
@@ -3739,11 +3739,11 @@ label.qs-row {
   background:
     radial-gradient(
       130% 200% at 100% 0,
-      color-mix(in oklch, var(--amber) 13%, transparent),
+      color-mix(in oklab, var(--amber) 13%, transparent),
       transparent 62%
     ),
     var(--sunken);
-  border: 1px solid color-mix(in oklch, var(--amber) 26%, var(--edge));
+  border: 1px solid color-mix(in oklab, var(--amber) 26%, var(--edge));
 }
 .dbn-h {
   margin-bottom: 5px;
@@ -3817,7 +3817,7 @@ label.qs-row {
   box-shadow: var(--lift);
 }
 .dbn-go:hover {
-  background: color-mix(in oklch, var(--amber) 88%, white);
+  background: color-mix(in oklab, var(--amber) 88%, white);
 }
 
 /* ---- Gatekeeper for Mac ---- */
@@ -4117,7 +4117,7 @@ label.qs-row {
 }
 .starbtn:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px color-mix(in oklch, var(--amber) 30%, transparent);
+  box-shadow: 0 6px 18px color-mix(in oklab, var(--amber) 30%, transparent);
 }
 .starbtn .star {
   width: 15px;
@@ -4188,8 +4188,8 @@ label.qs-row {
 }
 .cta-fab.star:hover {
   color: var(--amber);
-  border-color: color-mix(in oklch, var(--amber) 40%, transparent);
-  background: color-mix(in oklch, var(--amber) 14%, var(--surface));
+  border-color: color-mix(in oklab, var(--amber) 40%, transparent);
+  background: color-mix(in oklab, var(--amber) 14%, var(--surface));
 }
 .cta-fab.star:hover .star {
   fill: var(--amber);
@@ -4234,23 +4234,23 @@ label.qs-row {
   background: var(--auto);
 }
 .sa-hint-wrap.auto .sa-enable:not(.tonal):hover {
-  background: color-mix(in oklch, var(--auto) 88%, white);
+  background: color-mix(in oklab, var(--auto) 88%, white);
 }
 /* Turning a feature off stays one click and fully visible, in the feature's accent as a
    tint (the dialect badge recipe) so it never reads as the primary Enable. */
 .sa-enable.tonal {
   color: var(--amber);
-  background: color-mix(in oklch, var(--amber) 14%, transparent);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
 }
 .sa-enable.tonal:hover {
-  background: color-mix(in oklch, var(--amber) 24%, transparent);
+  background: color-mix(in oklab, var(--amber) 24%, transparent);
 }
 .sa-hint-wrap.auto .sa-enable.tonal {
   color: var(--auto);
-  background: color-mix(in oklch, var(--auto) 14%, transparent);
+  background: color-mix(in oklab, var(--auto) 14%, transparent);
 }
 .sa-hint-wrap.auto .sa-enable.tonal:hover {
-  background: color-mix(in oklch, var(--auto) 24%, transparent);
+  background: color-mix(in oklab, var(--auto) 24%, transparent);
 }
 .sa-enable:focus-visible {
   outline: 2px solid var(--text);
@@ -4281,7 +4281,7 @@ code.tool {
   font-family: var(--font-mono);
   font-size: 0.95em;
   color: var(--text);
-  background: color-mix(in oklch, var(--text) 8%, transparent);
+  background: color-mix(in oklab, var(--text) 8%, transparent);
 }
 p.auto-message {
   margin: 4px 0 0;
@@ -4326,8 +4326,8 @@ p.auto-message:empty {
   outline-color: var(--auto);
 }
 .cs-unparsed.auto {
-  border-color: color-mix(in oklch, var(--auto) 32%, transparent);
-  background: color-mix(in oklch, var(--auto) 8%, transparent);
+  border-color: color-mix(in oklab, var(--auto) 32%, transparent);
+  background: color-mix(in oklab, var(--auto) 8%, transparent);
 }
 /* Evaluation facts are data, so they read like the activity note beside them. */
 /* The evaluation trace, in the detail and in the audit trail: the pending card's Auto note,
@@ -4337,9 +4337,9 @@ p.auto-message:empty {
   gap: 6px;
   margin-bottom: 7px;
   padding: 8px 10px;
-  border: 1px solid color-mix(in oklch, var(--auto) 32%, transparent);
+  border: 1px solid color-mix(in oklab, var(--auto) 32%, transparent);
   border-radius: 8px;
-  background: color-mix(in oklch, var(--auto) 8%, transparent);
+  background: color-mix(in oklab, var(--auto) 8%, transparent);
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text);
@@ -4566,7 +4566,7 @@ p.auto-message:empty {
 /* An axis past its cutoff, and the reason it produced: amber, the held state. */
 .auto-reason.over {
   color: var(--amber);
-  background: color-mix(in oklch, var(--amber) 13%, transparent);
+  background: color-mix(in oklab, var(--amber) 13%, transparent);
 }
 .auto-reason.metric {
   font-family: var(--font-mono);
@@ -4609,7 +4609,7 @@ p.auto-message[data-tone="busy"] {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  border: 2px solid color-mix(in oklch, currentColor 30%, transparent);
+  border: 2px solid color-mix(in oklab, currentColor 30%, transparent);
   border-top-color: currentColor;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -4658,7 +4658,7 @@ p.auto-message[data-tone="busy"] {
    connecting agent does, and never fades out entirely. */
 .ix-dot.eval {
   background: var(--auto);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--auto) 22%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--auto) 22%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
   .sql-ring::after {
@@ -4693,7 +4693,7 @@ p.auto-message[data-tone="busy"] {
   border-radius: 4px;
   font-size: 10.5px;
   color: var(--auto);
-  background: color-mix(in oklch, var(--auto) 13%, transparent);
+  background: color-mix(in oklab, var(--auto) 13%, transparent);
 }
 .auto-trace .auto-reasons {
   margin-left: 0;
@@ -4904,7 +4904,7 @@ p.auto-message[data-tone="busy"] {
   padding: 0 10px 0 8px;
   border: 1px solid var(--edge);
   border-radius: 999px;
-  background: color-mix(in oklch, var(--sunken) 55%, transparent);
+  background: color-mix(in oklab, var(--sunken) 55%, transparent);
   font-size: 11.5px;
   color: var(--text);
   white-space: nowrap;
@@ -4919,7 +4919,7 @@ p.auto-message[data-tone="busy"] {
 }
 .agent-chip[data-presence="active"] .presence-dot {
   background: var(--ok);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--ok) 20%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ok) 20%, transparent);
 }
 .agent-chip[data-presence="gone"] {
   opacity: 0.55;
@@ -4995,7 +4995,7 @@ p.auto-message[data-tone="busy"] {
   border: 1px solid var(--edge-strong);
   background: linear-gradient(
     155deg,
-    color-mix(in oklch, var(--text) 6%, var(--surface)),
+    color-mix(in oklab, var(--text) 6%, var(--surface)),
     var(--sunken)
   );
   color: var(--faint);
@@ -5172,7 +5172,7 @@ p.auto-message[data-tone="busy"] {
   right: 2px;
   width: 4px;
   border-radius: 4px;
-  background: color-mix(in oklch, var(--text) 26%, transparent);
+  background: color-mix(in oklab, var(--text) 26%, transparent);
   opacity: 0.7;
   touch-action: none;
 }
@@ -5248,7 +5248,7 @@ p.auto-message[data-tone="busy"] {
   cursor: pointer;
 }
 .ix-row:hover {
-  background: color-mix(in oklch, var(--text) 4%, transparent);
+  background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 .ix-row[aria-current="true"] {
   background: linear-gradient(
@@ -5490,7 +5490,7 @@ p.auto-message[data-tone="busy"] {
   color: var(--ok);
 }
 .dt-status.no .dt-st {
-  color: color-mix(in oklch, var(--amber) 90%, var(--text));
+  color: color-mix(in oklab, var(--amber) 90%, var(--text));
 }
 .dt-status.fail .dt-st {
   color: var(--danger);
@@ -5523,7 +5523,7 @@ p.auto-message[data-tone="busy"] {
   margin-top: 8px;
   padding: 9px 12px;
   border-radius: 8px;
-  background: color-mix(in oklch, var(--text) 5%, transparent);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
   font-size: 12.5px;
   color: var(--text);
   white-space: pre-wrap;
@@ -5533,11 +5533,11 @@ p.auto-message[data-tone="busy"] {
 .dt-msg.err {
   font-family: var(--font-mono);
   font-size: 12px;
-  background: color-mix(in oklch, var(--danger) 9%, transparent);
+  background: color-mix(in oklab, var(--danger) 9%, transparent);
 }
 /* Words the reviewer typed, set apart from the sentences the plugin writes itself. */
 .dt-msg.reason {
-  background: color-mix(in oklch, var(--amber) 11%, transparent);
+  background: color-mix(in oklab, var(--amber) 11%, transparent);
 }
 .dt-msg .q {
   display: block;
@@ -5630,11 +5630,11 @@ p.auto-message[data-tone="busy"] {
   cursor: pointer;
 }
 .res-bar .res-pager .tabulator-page:not(:disabled):hover {
-  background: color-mix(in oklch, var(--text) 7%, transparent);
+  background: color-mix(in oklab, var(--text) 7%, transparent);
   color: var(--text);
 }
 .res-bar .res-pager .tabulator-page.active {
-  background: color-mix(in oklch, var(--text) 10%, transparent);
+  background: color-mix(in oklab, var(--text) 10%, transparent);
   color: var(--text);
   font-weight: 650;
 }
@@ -5669,7 +5669,7 @@ p.auto-message[data-tone="busy"] {
 .res-skel i {
   height: 8px;
   border-radius: 3px;
-  background: color-mix(in oklch, var(--text) 9%, transparent);
+  background: color-mix(in oklab, var(--text) 9%, transparent);
 }
 .res-skel i:nth-child(1) {
   width: 92%;
@@ -6106,7 +6106,7 @@ p.auto-message[data-tone="busy"] {
   font-size: 12.5px;
   font-weight: 560;
   line-height: 1.45;
-  color: color-mix(in oklch, var(--amber) 88%, var(--text));
+  color: color-mix(in oklab, var(--amber) 88%, var(--text));
 }
 .nb-msg svg {
   flex: none;
@@ -6115,7 +6115,7 @@ p.auto-message[data-tone="busy"] {
   margin-top: 1px;
 }
 .nb-msg.auto {
-  color: color-mix(in oklch, var(--auto) 85%, var(--text));
+  color: color-mix(in oklab, var(--auto) 85%, var(--text));
 }
 /* The expiry closes the action row; it turns amber with the clock inside it. */
 .nb-due {
@@ -6190,7 +6190,7 @@ p.auto-message[data-tone="busy"] {
   width: 44px;
   height: 50px;
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
-  background: color-mix(in oklch, var(--amber) 10%, transparent);
+  background: color-mix(in oklab, var(--amber) 10%, transparent);
 }
 /* The cell's edge is its own fill showing round an inset of the pane's colour. */
 .hx::after {
@@ -6297,7 +6297,7 @@ p.auto-message[data-tone="busy"] {
   width: 28px;
   height: 28px;
   border-radius: 7px;
-  background: color-mix(in oklch, var(--text) 6%, transparent);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
   color: var(--amber);
 }
 .em-tile svg {
@@ -6344,7 +6344,7 @@ p.auto-message[data-tone="busy"] {
 }
 .em-agents.active .em-dot {
   background: var(--ok);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--ok) 20%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ok) 20%, transparent);
 }
 .pane-back {
   display: none;

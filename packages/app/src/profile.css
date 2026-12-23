@@ -1,6 +1,4 @@
 .sheet.profile {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
   width: min(544px, 100% - 32px);
   max-height: calc(100% - 16px);
   --line: 1px solid var(--edge-strong);
@@ -103,7 +101,7 @@
 }
 .profile .paste:focus-within {
   border-color: var(--amber);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--amber) 18%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--amber) 18%, transparent);
 }
 .profile .paste input {
   flex: 1;
@@ -168,12 +166,12 @@
   border-radius: 7px;
   font-size: 12px;
   line-height: 1.45;
-  background: color-mix(in oklch, var(--amber) 7%, var(--ground));
+  background: color-mix(in oklab, var(--amber) 7%, var(--ground));
   color: var(--amber);
   overflow-wrap: anywhere;
 }
 :is(.profile, .servicebox) .warning.failure {
-  background: color-mix(in oklch, var(--danger) 8%, var(--ground));
+  background: color-mix(in oklab, var(--danger) 8%, var(--ground));
   color: var(--danger);
 }
 .profile .warning .plain {
@@ -207,7 +205,7 @@
 }
 .testresult {
   border: var(--line);
-  background: color-mix(in oklch, var(--ok) 8%, var(--sunken));
+  background: color-mix(in oklab, var(--ok) 8%, var(--sunken));
   border-radius: 8px;
   padding: 10px 13px;
 }
@@ -262,7 +260,7 @@
 }
 .confirm-change p {
   margin: 0 auto 10px;
-  color: color-mix(in oklch, var(--text) 86%, var(--muted));
+  color: color-mix(in oklab, var(--text) 86%, var(--muted));
   font-size: 13px;
   line-height: 1.43;
 }
@@ -345,9 +343,6 @@
   }
 }
 
-.profile:has(> .opening) {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-}
 .profile .formrow.port input,
 .profile .field input:not([type="password"]) {
   font-family: var(--font-mono);

@@ -36,6 +36,7 @@ database and no Unix socket.
 ## Mac app
 
 If you change the app, run the [macOS checks](../.github/workflows/ci-macos.yml) locally on a Mac.
+If you change what its window shows, also run the [window captures](#window-captures).
 
 The workspace build produces only the app’s web assets.
 Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
@@ -103,6 +104,26 @@ fixtures do not answer logs `[preview]` and its name in the console. The preview
 what the native host draws: the window frame, the connection editor's native fields, menus
 and alerts. The console also shows `libpg-query` failing its default WebAssembly load before
 the window hands it the bundled bytes.
+
+### Window captures
+
+`pnpm --filter @gatekeeper/app capture` proves how the window looks. It builds the fixture
+preview, draws each screen of `packages/app/captures/screens.json` in WebKit under the policy of
+`tauri.conf.json`, and saves the images and their findings in `.scratch/captures/`. It needs
+macOS and its command line tools. The window it draws in stays invisible. It reads only the build
+and the list, and uses no network.
+
+Name screens or widths to draw only those: `pnpm --filter @gatekeeper/app capture audit 440`.
+Without arguments it reads the same words from `.scratch/capture.txt`, if that file exists.
+
+A screen is a line of the list: its fixture parameters, then its steps (`click`, `hover` or `see`,
+and a selector). A click is followed by a `see` of what it opens, or the screen fails.
+
+The command fails on what `packages/app/captures/rules.ts` can judge: a style the policy blocks,
+empty space in a sheet, content cut by its box, a cut mark, an icon off the centre of its frame.
+Add a rule there and every screen is checked against it. `known.json` lists the faults left to
+fix, each with its reason and the size it may have, in pixels. A full run also fails when an
+entry matches nothing any more. Look at the images too: the rules do not judge the design.
 
 ### Native read proof
 
@@ -402,6 +423,7 @@ packages/
     src/             local interface and test snapshots
     src-tauri/       Mac host, window policy and installation identity
     preview/         the window in a browser over a fixture host
+    captures/        the window's screens drawn and checked in WebKit
   service/           the app's service, transports and decision-model evaluations (bundled into the app)
   sql/               SQL analysis shared by the window and the service
     src/

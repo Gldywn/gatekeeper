@@ -2,14 +2,23 @@
   width: min(518px, 100% - 32px);
   max-height: calc(100% - 16px);
   font-size: 13px;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  /* Never a grid: WebKit stretches a modal dialog laid out as one to its maximum height. */
+  display: flex;
+  flex-direction: column;
+}
+.flow > * {
+  flex: none;
+}
+.flow > :is(.flowbody, .formbody) {
+  flex: 1 1 auto;
 }
 .flowbody {
   display: grid;
   padding: 17px 8px;
   gap: 13px;
   grid-template-columns: minmax(0, 1fr);
+  /* A block that clips its content could shrink in an auto row. Here the body scrolls. */
+  grid-auto-rows: max-content;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -122,9 +131,6 @@
   }
 }
 
-.flow:has(footer) {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
 .flow footer {
   display: flex;
   align-items: center;

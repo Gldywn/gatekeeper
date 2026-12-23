@@ -1,0 +1,183 @@
+{
+  "main": [""],
+  "main-empty": ["agents=0&queue=0&history=0"],
+  "main-modes": ["mode=write&auto=1&profiles=3"],
+  "main-review": ["view=pending", "see [data-approve]"],
+  "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
+  "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
+  "main-result": ["view=recent", "see .res-zoom"],
+  "rail-open": ["profiles=3", "hover aside"],
+  "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
+  "rail-pencil-hover": ["profiles=3", "hover .cell:nth-child(1) .plain"],
+  "mode-menu": ["view=menu", "see .bar [data-mode-trigger][aria-expanded=true]"],
+  "auto-help": ["view=help", "see .bar .help-auto[aria-expanded=true]"],
+  "status-menu": ["view=status", "see .bar .inspect[aria-expanded=true]"],
+  "conn-settings": ["", "click .bar .gear", "see .settings-card"],
+  "conn-settings-write": ["mode=write", "click .bar .gear", "see .settings-card"],
+  "conn-settings-destructive": ["mode=destructive", "click .bar .gear", "see .settings-card"],
+  "conn-settings-locked": ["lock=profile", "click .bar .gear", "see .settings-card"],
+  "raise-write": [
+    "",
+    "click .bar .gear",
+    "click .quick.inline [data-choose=write]",
+    "see dialog[open]"
+  ],
+  "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
+  "settings-tab-hover": [
+    "open=settings",
+    "see .tabs .service[aria-pressed=true]",
+    "hover .tabs .permissions"
+  ],
+  "settings-permissions": [
+    "open=settings",
+    "click .tabs .permissions",
+    "see .tabs .permissions[aria-pressed=true]"
+  ],
+  "settings-agents": ["open=agents", "see .tabs .agents[aria-pressed=true]"],
+  "settings-models": [
+    "open=settings",
+    "click .tabs .models",
+    "see .tabs .models[aria-pressed=true]"
+  ],
+  "settings-model": [
+    "open=settings",
+    "click .tabs .models",
+    "click .library .lined",
+    "see .flow.model"
+  ],
+  "usage-detail": ["open=settings", "click .more-data", "see dialog.usage-detail[open]"],
+  "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
+  "agent-revoke": [
+    "open=agents",
+    "click [data-agent]",
+    "click [data-withdraw]",
+    "see dialog[open]"
+  ],
+  "tables": [
+    "open=settings",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .database-table"
+  ],
+  "table": [
+    "open=settings",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "see .columns .adjust"
+  ],
+  "table-draft": [
+    "open=settings",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "see .draft"
+  ],
+  "pending-changes": [
+    "open=settings&marks=1",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "see .suggestion"
+  ],
+  "ask-permissions": [
+    "open=settings",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "see dialog.ask-window[open]"
+  ],
+  "connect-codex": ["open=connect", "see [data-client=codex-cli][aria-pressed=true]"],
+  "connect-claude": [
+    "open=connect",
+    "click [data-client=claude-code]",
+    "see [data-client=claude-code][aria-pressed=true]"
+  ],
+  "connect-opencode": [
+    "open=connect",
+    "click [data-client=opencode]",
+    "see [data-client=opencode][aria-pressed=true]"
+  ],
+  "connect-other": [
+    "open=connect",
+    "click [data-client=other]",
+    "see [data-client=other][aria-pressed=true]"
+  ],
+  "connect-tab-hover": [
+    "open=connect",
+    "see [data-client=codex-cli][aria-pressed=true]",
+    "hover [data-client=opencode]"
+  ],
+  "ask-setup": ["open=connect", "click .ask-row", "see dialog.ask-window[open]"],
+  "issue-empty": ["", "click .fb", "see dialog.issue-draft[open]"],
+  "issue-bug": [
+    "drafts=1",
+    "click .fb",
+    "click .draft-list button",
+    "see dialog.issue-draft[open]"
+  ],
+  "issue-error": [
+    "drafts=1&feedback=error",
+    "click .fb",
+    "click .draft-list button",
+    "click .issue-actions .btn",
+    "see .issue-draft [role=alert]"
+  ],
+  "issue-list": ["drafts=3", "click .fb", "see dialog.draft-list[open]"],
+  "add-engine": ["view=add", "see .engine-list"],
+  "add-first": ["profiles=0", "see .engine-list"],
+  "add-form": ["view=add", "see .engine-list", "click main .btn", "see .sheet.profile"],
+  "import": ["view=import", "see .imports"],
+  "import-many": ["view=import&imports=partial", "see .imports .filter"],
+  "edit-form": ["", "click .cell .plain", "see .sheet.profile"],
+  "edit-bin-hover": ["", "click .cell .plain", "see .sheet.profile", "hover .profile .remove"],
+  "edit-remove": ["", "click .cell .plain", "click .profile .remove", "see dialog[open]"],
+  "edit-color": ["", "click .cell .plain", "click .tone-selector", "see dialog[open]"],
+  "test-ok": ["profiles=0&view=test", "see .testresult"],
+  "test-failed": ["profiles=0&view=test&cause=password", "see .warning.failure"],
+  "first-step": [
+    "profiles=0&view=test",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step"
+  ],
+  "audit": ["view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
+  "audit-empty": ["view=audit&history=0", "see [aria-controls=listAudit][aria-selected=true]"],
+  "audit-export": ["view=export", "see dialog.audit-export[open]"],
+  "about": ["open=about", "see dialog.about[open]"],
+  "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],
+  "update-current": ["open=checkUpdate", "see dialog.current[open] [value=yes]"],
+  "state-lost": ["health=lost&view=status", "see .bar .inspect[aria-expanded=true]"],
+  "state-failed3": ["health=3&view=status", "see .bar .inspect[aria-expanded=true]"],
+  "state-off": ["health=off&view=status", "see .bar .inspect[aria-expanded=true]"],
+  "state-opening": ["health=opening", "see .bar .inspect [data-mark=start]"],
+  "judging": ["view=pending&judging=1&auto=1&wait=60000", "see .auto-hive"],
+  "model-cutoffs": [
+    "open=settings",
+    "click .tabs .models",
+    "click .library .lined",
+    "click .model .edit",
+    "see .cutoffs input"
+  ],
+  "issue-feature": [
+    "drafts=3",
+    "click .fb",
+    "click .draft-list button:nth-of-type(2)",
+    "see dialog.issue-draft[open]"
+  ],
+  "service-stopped": ["open=settings&service=stopped", "see .servicebox[data-state=stopped]"],
+  "main-agents": ["agents=6"],
+  "result-large": [
+    "view=recent",
+    "see .res-zoom",
+    "click .res-zoom",
+    "see dialog.results-overlay[open]"
+  ],
+  "result-row": ["view=recent", "see .open-row", "click .open-row", "see .row-reader"],
+  "reject": [
+    "view=pending",
+    "see [data-approve]",
+    "click [data-deny-open], .deny-open",
+    "see .deny-reason"
+  ],
+  "confirm-unread": ["view=confirm&changes=unknown&mode=write", "see dialog[open]"]
+}
