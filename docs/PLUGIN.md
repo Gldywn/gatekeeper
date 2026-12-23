@@ -27,8 +27,7 @@ has the entry for each client. If the server does not start, see
 
 ## 3. The agent skills
 
-The skills on `main` are for the desktop app and do not work with the plugin. Install the two
-that do from the frozen tag, then restart your agent session.
+Install the two skills from the frozen tag, then restart your agent session.
 
 ```bash
 npx skills add https://github.com/Gldywn/gatekeeper/tree/v1.3.1
@@ -37,9 +36,9 @@ npx skills add https://github.com/Gldywn/gatekeeper/tree/v1.3.1
 ## Updating
 
 Let Beekeeper Studio's plugin manager update the plugin. Keep the MCP server at 1.3.1. For the
-skills, repeat the command [above](#3-the-agent-skills). `npx skills update` can replace a skill
-installed without a version with the one for the desktop app. Then restart every agent session
-that uses Gatekeeper. Pairing survives the update.
+skills, repeat the command [above](#3-the-agent-skills) instead of `npx skills update`. Skills
+installed without a version follow `main` and can stop matching the plugin. Then restart every
+agent session that uses Gatekeeper. Pairing survives the update.
 
 If you installed from the zip, replace the `gatekeeper` folder with the contents of the
 [new zip](https://github.com/Gldywn/gatekeeper/releases/latest) and restart Beekeeper Studio.
