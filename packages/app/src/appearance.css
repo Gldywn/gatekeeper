@@ -327,6 +327,32 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   padding: 5px 10px;
   color: #d9d9df;
 }
+.mac header .setup-link.invite:enabled {
+  background: linear-gradient(#ffdb92, #efb75c);
+  border-color: #ffda92;
+  color: #281b0a;
+  font-weight: 625;
+}
+.mac header .setup-link.invite:enabled:hover {
+  background: linear-gradient(#ffe4ac, #ffc76f);
+}
+.mac header .setup-link.invite:focus-visible {
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mac header .setup-link.invite:enabled:not(:focus-visible) {
+    animation: setup-glow 3.2s ease-in-out infinite;
+  }
+}
+@keyframes setup-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 6px #f7b34821;
+  }
+  50% {
+    box-shadow: 0 0 14px #f7b34866;
+  }
+}
 .model .titles .plain,
 .model .titles .btn {
   margin-left: auto;

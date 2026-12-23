@@ -222,7 +222,8 @@ export function presence(
       `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name" title="${escapeName(a.name)}">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
     ];
   });
-  const label = roster.agents.length ? "Sessions" : "Agent setup";
+  const label = roster.agents.length ? "Sessions" : "Setup";
+  link.classList.toggle("invite", !roster.agents.length);
   link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
   if (active.length) {

@@ -19,7 +19,6 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
-import { botIcon } from "../../ui/src/icons";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { firstConnection, firstStep } from "./ask";
@@ -163,7 +162,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      `<button class="plain setup-link" type="button" ${selected ? "" : "disabled"}>${botIcon}Agent setup</button>`,
+      '<button class="plain setup-link" type="button" disabled></button>',
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
