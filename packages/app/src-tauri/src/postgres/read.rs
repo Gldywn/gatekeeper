@@ -143,23 +143,19 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
                 .filter(|check| check["safe"] != true);
             if routines.is_some() || view != false {
-                let unchecked =
-                    |name: &str| format!("Auto mode can’t check {name}. Review required.");
-                let (kind, finding) = match &routines {
-                    Some(check) => (
-                        "routines",
-                        check["routine"]
-                            .as_str()
-                            .map(|name| {
-                                format!("{name} isn’t built into PostgreSQL. Review required.")
-                            })
-                            .or_else(|| check["builtin"].as_str().map(unchecked)),
-                    ),
-                    None => ("views", view.as_str().map(unchecked)),
+                let (kind, name, custom) = match &routines {
+                    Some(check) => match check["routine"].as_str() {
+                        Some(name) => ("routines", Some(name), true),
+                        None => ("routines", check["builtin"].as_str(), false),
+                    },
+                    None => ("views", view.as_str(), false),
                 };
                 let mut held = failure(kind, false, None);
-                if let Some(finding) = finding {
-                    held["finding"] = json!(finding);
+                if let Some(name) = name {
+                    held["name"] = json!(name);
+                }
+                if custom {
+                    held["custom"] = json!(true);
                 }
                 serde_json::to_writer(io::stdout().lock(), &held).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;
