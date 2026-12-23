@@ -36,6 +36,7 @@ database and no Unix socket.
 ## Mac app
 
 If you change the app, run the [macOS checks](../.github/workflows/ci-macos.yml) locally on a Mac.
+If you change what its window shows, also run the [window captures](#window-captures).
 
 The workspace build produces only the app’s web assets.
 Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
