@@ -5,7 +5,7 @@ body {
   background:
     radial-gradient(
       110% 100% at 9% -20%,
-      color-mix(in oklch, var(--amber) 14%, transparent),
+      color-mix(in oklab, var(--amber) 14%, transparent),
       transparent 74%
     ),
     var(--ground-lit);
@@ -69,7 +69,7 @@ header {
   position: relative;
   justify-content: center;
   font-size: 13px;
-  background: color-mix(in oklch, var(--surface) 89%, var(--muted));
+  background: color-mix(in oklab, var(--surface) 89%, var(--muted));
   border-bottom: 1px solid #0006;
   user-select: none;
 }

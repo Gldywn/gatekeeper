@@ -6,9 +6,6 @@
 .audit-export:not([open]) {
   display: none;
 }
-dialog.audit-export {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
 .audit-export .flowbody {
   margin: 0;
   min-width: 0;

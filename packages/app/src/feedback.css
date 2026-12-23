@@ -122,9 +122,6 @@
 .mac .draft-agent[data-harness="claude-code"] .harness-badge {
   color: #ee9874;
 }
-dialog.issue-draft {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
 .issue-draft:not([open]) {
   display: none;
 }

@@ -58,8 +58,15 @@ and feature hints below.
   clearer state.
 - No speculative controls: nothing is added for a problem that has not happened yet.
 - No colour is the only sign of anything: a state is a glyph, a word and its facts.
+- A WebKit capture proves a screen, not a browser: the app draws in WebKit
+  ([Window captures](../../docs/DEVELOPMENT.md#window-captures)).
+- No inline style: the app's policy blocks it. A step or a colour comes from a class or a
+  selector.
 
 ## Palette
+
+Mix colours in `oklab`, never in `oklch`. Our greys have almost no hue, and engines disagree on
+what to do with it: the same mix turns blue in one and stays green in the other.
 
 The palette is pinned and dark-committed (`tokens.css`, `color-scheme: dark`): it does not
 follow Beekeeper's theme, so the plugin reads the same on any of them.

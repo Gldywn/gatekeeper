@@ -83,34 +83,35 @@ and record the rules the operator sets in `packages/ui/DESIGN.md`.
 
 ## Seeing a UI change
 
-Agents judge UI work in the fixture preview: the app's real window code and stylesheets in a
-browser, over a fixture host that stands in for the native host and its service, fed with
-synthetic data (`packages/app/preview/`, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)). It
-starts no service and touches no machine-wide state. It listens on port 5199 and
-refuses a taken port, so a second worktree adds `--port 5200` (any free port) and uses that
-port in its URLs.
+The app draws its window in WebKit, under its own content policy. Only a WebKit capture proves
+how a screen looks: another browser lays out, mixes colours and applies styles differently.
 
-1. `pnpm --filter @gatekeeper/app preview:fixtures`, then open
-   `http://127.0.0.1:5199/preview/index.html` in a browser you can capture.
-2. Render before calling it done. Capture the change in `preview/frame.html?w=1000&h=760` and
-   `preview/frame.html?w=440&h=760`, the native proof's sizes, with the scenario that
-   exercises it (`agents=20`, `queue=0`, `history=0`, `profiles=0`, `open=settings`...).
-   Capture once the rows are in and the reveal animation is over; a capture right after a load
-   can show the page still fading in. A case the fixtures do not cover gets its own synthetic
-   fixture in `preview/fixtures.ts`.
-3. Check alignment on a magnified capture (a CSS transform on the page), against the
-   elements next to it: a count on its label's baseline, an icon centred in its button, row
-   edges on one line. Magnifying shows alignment; it does not test browser zoom or reflow.
-4. Drive interactions in the page (clicks, a narrow frame) and read the DOM state back.
+`pnpm --filter @gatekeeper/app capture` draws the screens listed in
+`packages/app/captures/screens.json` with the app's own engine and policy, at 1200 x 800,
+1000 x 760 and 440 x 760, and fails on what a program can judge (blocked styles, empty space,
+clipped content, cut or off-centre marks). See
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#window-captures). It runs on macOS, opens no visible
+window, starts no service and uses no network.
+
+1. Work in the fixture preview: the app's real window code and stylesheets in a browser, over a
+   fixture host fed with synthetic data (`packages/app/preview/`). Run
+   `pnpm --filter @gatekeeper/app preview:fixtures`, then open
+   `http://127.0.0.1:5199/preview/index.html`. A second worktree adds `--port <free port>`.
+2. Before calling it done, capture the screens you changed, before and after, at the three
+   sizes, and look at the images. A state the list does not hold gets its line in `screens.json`,
+   and its synthetic fixture in `preview/fixtures.ts` if there is none.
+3. Check alignment on the captures, enlarged, against the elements next to it: a count on its
+   label's baseline, an icon centred in its button, row edges on one line.
+4. Drive interactions in the preview (clicks, a narrow frame) and read the DOM state back.
    Check keyboard paths with real key presses and `document.activeElement`:
    a scripted click or Escape proves nothing about the keyboard.
 5. For a substantive UI change, compare the behaviour with `origin/main` so nothing is lost
    (features, keyboard paths, live updates), and have an agent of another model family
    cross-read the diff before committing.
 
-The preview does not draw what the native host draws (the window frame, the connection
-editor's native fields, menus, alerts) and runs no service. The native pass (`pnpm run
-native-pass`, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#native-read-proof)) checks the real app.
+Neither shows what the native host draws (the window frame, the connection editor's native
+fields, menus, alerts), and neither runs a service. The native pass (`pnpm run native-pass`,
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#native-read-proof)) checks the real app.
 
 ## Conventions
 

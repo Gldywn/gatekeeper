@@ -8,8 +8,8 @@
   --text: oklch(93% 0.006 250);
   --muted: oklch(70% 0.009 250);
   --faint: oklch(53% 0.01 250);
-  --edge: color-mix(in oklch, var(--text) 8%, transparent);
-  --hi: color-mix(in oklch, var(--text) 6%, transparent);
+  --edge: color-mix(in oklab, var(--text) 8%, transparent);
+  --hi: color-mix(in oklab, var(--text) 6%, transparent);
 
   --amber: oklch(82% 0.145 88);
   --amber-ink: oklch(26% 0.05 88);
@@ -48,7 +48,7 @@
   --elev-2: 0 2px 4px oklch(0% 0 0 / 0.42), 0 10px 26px oklch(0% 0 0 / 0.28);
   /* The existing popover shadow, named so every popover references one value. */
   --elev-pop: 0 12px 34px oklch(0% 0 0 / 0.5);
-  --edge-strong: color-mix(in oklch, var(--text) 13%, transparent);
+  --edge-strong: color-mix(in oklab, var(--text) 13%, transparent);
   --ground-lit: radial-gradient(135% 100% at 50% -8%, oklch(21% 0.008 250), var(--ground) 58%);
   /* A hairline that fades at both ends, for section rhythm. */
   --rule: linear-gradient(90deg, transparent, var(--edge) 12%, var(--edge) 88%, transparent);
