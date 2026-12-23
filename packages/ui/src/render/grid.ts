@@ -57,7 +57,6 @@ export function mountResultGrid(
       formatter: (cell) => renderValue(cell.getValue()),
       tooltip: cellTooltip,
       resizable: true,
-      minWidth: 80,
     },
   });
   if (bar) {
@@ -95,6 +94,8 @@ export function columnDef(
   const classes = [classifyColumn(name), numeric ? "gk-col-num" : null].filter(Boolean).join(" ");
   return {
     title: name,
+    // At 11.5px the mono face needs 7px per letter, plus padding and the sorter.
+    minWidth: Math.max(80, Math.min(256, 42 + 7 * name.length)),
     // Tabulator writes a plain title as HTML, and a column name is whatever the query aliased.
     titleFormatter: () => span(unnamed ? "gk-col-name unnamed" : "gk-col-name", name),
     field,
