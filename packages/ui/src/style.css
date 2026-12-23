@@ -2177,12 +2177,6 @@ label.qs-row {
   outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
-/* The right pane's own close, on the first line (the agent line, or the outcome) and scrolling
-   away with it; its slot is taken from that line, clear of the scroll thumb. Wide only. */
-.pane-close {
-  float: right;
-  margin: -5px 4px 0 var(--s2);
-}
 .pane-close[hidden] {
   display: none;
 }
@@ -5196,9 +5190,6 @@ p.auto-message[data-tone="busy"] {
 }
 .pane-detail .pd-who {
   padding-right: 22px;
-}
-.pane-detail .pane-close {
-  margin-top: -3px;
 }
 .pane-detail .pane-body {
   padding: var(--detail-pad);

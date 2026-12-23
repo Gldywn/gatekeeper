@@ -1592,6 +1592,15 @@ code.name strong {
   padding: 0;
 }
 .mac .pane-close,
+.mac .results-card > .panel-head > .detail-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+.mac #queue .pane-close {
+  margin-block: -2px;
+}
+.mac .pane-close,
 .mac .results-card .detail-close,
 .mac .about .dismiss {
   background: #ffffff0b;
@@ -1706,6 +1715,9 @@ code.name strong {
   height: 68px;
   padding-inline: 20px;
 }
+.mac .results-card > .panel-head {
+  padding-right: var(--s3);
+}
 .mac .results-card .panel-title {
   font-size: 19px;
   letter-spacing: -0.035em;
@@ -1804,7 +1816,7 @@ code.name strong {
     padding: 9px;
   }
   .mac .results-card .panel-head {
-    padding-inline: 14px;
+    padding-left: 14px;
     height: 55px;
   }
   .mac .results-card .relief {
@@ -2123,9 +2135,7 @@ code.name strong {
   letter-spacing: -0.035em;
 }
 .mac .request-title .pane-close {
-  position: static;
-  flex: none;
-  margin: 0;
+  margin: -1px 0;
 }
 .mac .request-title + #detailBody {
   padding-top: 6px;
