@@ -168,7 +168,10 @@ it.each([
   ["model unavailable", { decision: { ...checking, concerns: null } }],
   ["Auto mode disabled", { judging: { ...checking, automatic: false } }],
   ["connection disabled without a verdict", { judging: undefined }],
-  ["permission hold", { decision: { ...checking, concerns: [] }, routineHold: "Review" }],
+  [
+    "function hold",
+    { decision: { ...checking, concerns: [] }, hold: { kind: "function", name: null } },
+  ],
 ] as const)("returns Approve on the first snapshot after %s", (_, changes) => {
   const button = { disabled: false, toggleAttribute: vi.fn() } as unknown as HTMLButtonElement;
   setApproval(button, row("a", { judging: checking }), false);

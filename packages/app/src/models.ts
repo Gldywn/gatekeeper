@@ -8,11 +8,13 @@ import {
   chevronRight,
   downloadIcon,
   gearIcon,
+  helpCircleIcon,
   keyIcon,
   openaiIcon,
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
+import { reviewName } from "../../ui/src/render/queue";
 import release from "../kev/release.json";
 import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
@@ -58,6 +60,33 @@ const labels: Record<Concern, string> = {
 
 export const checkingRead = `<span class="checking-read">${spinner}<span class="sr-only">Checking…</span></span>`;
 
+export function reviewIcon(icon: string, label: string, tone: string) {
+  return `<span class="review-icon ${tone}" role="img" aria-label="${label}" title="${label}">${icon}</span>`;
+}
+
+function concernLines(concerns: Concern[]) {
+  const icon = (id: Concern, tone = "m1") =>
+    concerns.includes(id) ? reviewIcon(rowIcons[ids.indexOf(id)], labels[id], tone) : "";
+  const line = (icons: string, text: string) =>
+    icons ? `<span><span class="review-icons">${icons}</span>${text}</span>` : "";
+  const people = icon("personal_disclosure", "m2");
+  const companies = icon("organization_disclosure", "m3");
+  const credentials = icon("secret_disclosure");
+  let disclosure = "May expose secrets or credentials.";
+  if (people || companies) {
+    const who = people && companies ? "people or companies" : people ? "people" : "companies";
+    const extra = people && companies ? ", or expose credentials" : " or expose credentials";
+    disclosure = `May identify ${who}${credentials ? extra : ""}.`;
+  }
+  return [
+    line(people + companies + credentials, disclosure),
+    line(icon("action_danger"), "May trigger risky actions."),
+    line(icon("insufficient_context"), "There’s too little context to assess the risks."),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function concernText(
   finding?: Finding | null,
   judging?: Pick<Finding, "model" | "name"> & { automatic?: boolean },
@@ -72,30 +101,26 @@ export function concernText(
   if (automatic) return source + evaluating(model.name, beat === "judging");
   if (!finding) return source + checkingRead;
   const { concerns, reason } = finding;
-  const both =
-    concerns?.includes("personal_disclosure") && concerns.includes("organization_disclosure");
-  const text = !concerns
-    ? reason === "size"
-      ? "Too long to check"
-      : "Unavailable"
-    : !concerns.length
-      ? "No concerns flagged"
-      : concerns
-          .flatMap((id) =>
-            both && id === "organization_disclosure"
-              ? []
-              : both && id === "personal_disclosure"
-                ? ["May identify people or companies."]
-                : [labels[id]],
-          )
-          .join(" ");
-  return `${source}<span class="${concerns?.length ? "finding" : ""}">${text}</span>`;
+  if (!concerns?.length) {
+    const status = concerns
+      ? "No concerns flagged."
+      : reason === "size"
+        ? "Query too long to check."
+        : "Check unavailable.";
+    return `${source}<span>${status}</span>`;
+  }
+  return `${source}<span class="finding concerns">${concernLines(concerns)}</span>`;
 }
 
-const holdFinding = (source: string, text: string) =>
-  `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">${escapeName(text)}</span></div>`;
-export const routineFinding = (text: string) => holdFinding(`${rowIcons[5]}Functions`, text);
-export const viewFinding = (text: string) => holdFinding(`${tableGrid}Views`, text);
+export type Hold = { kind: "custom" | "function" | "view"; name: string | null };
+export function holdFinding({ kind, name }: Hold) {
+  const source = kind === "view" ? `${tableGrid}Views` : `${functionIcon}Functions`;
+  const what = kind === "view" ? "view" : kind === "custom" ? "custom function" : "function";
+  const target = name
+    ? `the ${what} <span class="punctuated">${reviewName(name)},</span>`
+    : `a ${what} in this query,`;
+  return `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">Can’t check ${target} so this read needs your review.</span></div>`;
+}
 
 export function tabs(
   active: "service" | "agents" | "models" | "permissions",
@@ -128,14 +153,16 @@ export const glyph = (d: string) =>
 const cube = glyph("M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5");
 const cloud = glyph("M6 19a5 5 0 0 1-1-9.9A7 7 0 0 1 18.6 10 4.6 4.6 0 0 1 18 19Z");
 export const rowIcons = [
-  "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.5 21v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2",
-  "M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3m-3 4h3m-3 4h3",
-  "M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3ZM12 10v3m0 4h.01",
-  "M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
-  "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01",
-  "M8 4H6Q4 4 4 6V10L2 12 4 14V18Q4 20 6 20H8M16 4H18Q20 4 20 6V10L22 12 20 14V18Q20 20 18 20H16M14 8l-4 8",
-].map(glyph);
+  glyph("M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.5 21v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2"),
+  glyph("M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3m-3 4h3m-3 4h3"),
+  glyph("M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3ZM12 10v3m0 4h.01"),
+  glyph("M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3"),
+  helpCircleIcon,
+];
 
+const functionIcon = glyph(
+  "M8 4H6Q4 4 4 6V10L2 12 4 14V18Q4 20 6 20H8M16 4H18Q20 4 20 6V10L22 12 20 14V18Q20 20 18 20H16M14 8l-4 8",
+);
 export const tableGrid = glyph("M3 4H21V20H3ZM3 9H21M9 9V20");
 export const columnSource = `<span class="source">${tableGrid}Columns</span>`;
 const cloudData =

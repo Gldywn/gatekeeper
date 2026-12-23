@@ -4,6 +4,7 @@ import {
   type Condition,
   INDEX_HINT,
   Incomplete,
+  kw,
   type Line,
   LOCK_HINT,
   type LoadWalk,
@@ -26,6 +27,8 @@ import { readPg } from "./parse";
 import { list, type Node, node, only, strings, withScope } from "./scope";
 
 type Ctes = Map<string, Block[]>;
+
+const withoutConcurrently = (op: string) => ["Without ", kw("CONCURRENTLY"), ", ", kw(op)];
 
 function conjuncts(expr: unknown): unknown[] {
   const bool = node(expr) ? expr.BoolExpr : null;
@@ -344,19 +347,28 @@ class Walker {
         if (s.concurrent !== true)
           this.lock(
             s.relation,
-            (t) => ["CREATE INDEX without CONCURRENTLY blocks writes on ", t, " during the build"],
+            (t) => [
+              ...withoutConcurrently("CREATE INDEX"),
+              " blocks writes to ",
+              t,
+              " during the build",
+            ],
             INDEX_HINT,
           );
         return [];
       case "AlterTableStmt":
         // ALTER INDEX, VIEW or SEQUENCE share the node: only ALTER TABLE is judged.
         if (s.objtype === "OBJECT_TABLE")
-          this.lock(s.relation, (t) => ["ALTER TABLE may lock and rewrite ", t], ALTER_HINT);
+          this.lock(
+            s.relation,
+            (t) => [kw("ALTER TABLE"), " may lock and rewrite ", t],
+            ALTER_HINT,
+          );
         else this.covered = false;
         return [];
       case "LockStmt":
         for (const rel of list(s.relations))
-          this.lock(rel, (t) => ["LOCK TABLE holds an explicit lock on ", t], LOCK_HINT);
+          this.lock(rel, (t) => [kw("LOCK TABLE"), " explicitly locks ", t], LOCK_HINT);
         return [];
       case "ExplainStmt":
         // A plain EXPLAIN only plans the statement it wraps; EXPLAIN ANALYZE runs it.
@@ -379,18 +391,18 @@ class Walker {
           node(r) && node(r.VacuumRelation) ? r.VacuumRelation.relation : null,
         );
         for (const rel of rels.length ? rels : [null])
-          this.lock(rel, (t) => ["VACUUM FULL locks and rewrites ", t], REWRITE_HINT);
+          this.lock(rel, (t) => [kw("VACUUM FULL"), " locks and rewrites ", t], REWRITE_HINT);
         return;
       }
       case "ClusterStmt":
-        this.lock(s.relation, (t) => ["CLUSTER locks and rewrites ", t], REWRITE_HINT);
+        this.lock(s.relation, (t) => [kw("CLUSTER"), " locks and rewrites ", t], REWRITE_HINT);
         return;
       case "ReindexStmt":
         // REINDEX INDEX names an index, whose table and size are unknown here: no claim either way.
         if (hasOption(s.params, "concurrently") || s.kind === "REINDEX_OBJECT_INDEX") return;
         this.lock(
           s.kind === "REINDEX_OBJECT_TABLE" ? s.relation : null,
-          (t) => ["REINDEX without CONCURRENTLY blocks writes on ", t],
+          (t) => [...withoutConcurrently("REINDEX"), " blocks writes to ", t],
           REINDEX_HINT,
         );
         return;
@@ -398,7 +410,7 @@ class Walker {
         if (s.concurrent !== true)
           this.lock(
             s.relation,
-            (t) => ["REFRESH MATERIALIZED VIEW without CONCURRENTLY blocks reads of ", t],
+            (t) => [...withoutConcurrently("REFRESH MATERIALIZED VIEW"), " blocks reads from ", t],
             REFRESH_HINT,
           );
         return;

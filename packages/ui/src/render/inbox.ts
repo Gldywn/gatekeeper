@@ -62,7 +62,6 @@ function riskIcon(cls: RiskClass): string {
   return `<span class="ix-risk ${cls}" title="${word}">${icon}<span class="sr-only">${word}</span></span>`;
 }
 
-// The load check's gauge after the class icon, as the card's Heavy query badge follows its class.
 const HEAVY_MARK = `<span class="ix-risk heavy" title="Heavy query">${gaugeIcon}<span class="sr-only">Heavy query</span></span>`;
 
 function who(session: Card["session"], fallback: string): string {
