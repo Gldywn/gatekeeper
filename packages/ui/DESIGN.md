@@ -52,7 +52,8 @@ Keep failures beside Continue to GitHub. Copy text never opens a browser.
 ### What stays visible
 
 The dashboard gets one veil, even with two windows open. Apply `--veil` to the
-title bar and main area. Apply `--veil-focus` only to `.gk`, which holds requests
+title bar, connection list and request area separately. A filter on their parent
+would move fixed controls in the narrow demo. Apply `--veil-focus` only to `.gk`, which holds requests
 and their detail. Keep the connections and title bar sharp. The expanded result
 viewer keeps its own dimensions over the same veil. A window on top of a sheet
 applies `--veil-covered` to the entire covered sheet, including Close.

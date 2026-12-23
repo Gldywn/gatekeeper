@@ -53,13 +53,28 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
   background: transparent;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  :is(.mac > header, .mac > main > .gk, .app-sheet) {
+    transition: filter var(--veil-duration) ease-out;
+  }
+  .app-sheet[open] {
+    animation: sheet-in var(--dur-short) var(--ease-out);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* WebKit can skip backdrop filters. Modal dialogs stay sharp in the top layer. */
 .mac:has(main > .gk):has(:is(.app-sheet, .results-overlay)[open]) {
-  & > :is(header, main) {
+  & > header,
+  & > main > aside {
     filter: var(--veil);
   }
   & > main > .gk {
-    filter: var(--veil-focus);
+    filter: var(--veil-focus) var(--veil);
   }
   & :is(header, aside, .gk) :not(dialog[open], dialog[open] *) {
     &,
@@ -73,21 +88,6 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
 .mac:has(> .app-sheet[open]) .sheet-host[open],
 .mac > .app-sheet[open]:has(~ .app-sheet[open]) {
   filter: var(--veil-covered);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .mac > :is(header, main),
-  .mac > main > .gk,
-  .app-sheet {
-    transition: filter var(--veil-duration) ease-out;
-  }
-  .app-sheet[open] {
-    animation: sheet-in var(--dur-short) var(--ease-out);
-  }
-}
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-  }
 }
 
 :is(.flow, .settings-card) > .panel-head {
