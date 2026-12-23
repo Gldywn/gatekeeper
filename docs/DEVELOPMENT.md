@@ -101,6 +101,26 @@ what the native host draws: the window frame, the connection editor's native fie
 and alerts. The console also shows `libpg-query` failing its default WebAssembly load before
 the window hands it the bundled bytes.
 
+### Window captures
+
+`pnpm --filter @gatekeeper/app capture` proves how the window looks. It builds the fixture
+preview, draws each screen of `packages/app/captures/screens.json` in WebKit under the policy of
+`tauri.conf.json`, and saves the images and their findings in `.scratch/captures/`. It needs
+macOS and its command line tools. The window it draws in stays invisible. It reads only the build
+and the list, and uses no network.
+
+Name screens or widths to draw only those: `pnpm --filter @gatekeeper/app capture audit 440`.
+Without arguments it reads the same words from `.scratch/capture.txt`, if that file exists.
+
+A screen is a line of the list: its fixture parameters, then its steps (`click`, `hover` or `see`,
+and a selector). End a screen that opens something with `see`, so that a missing one fails.
+
+The command fails on what `packages/app/captures/rules.ts` can judge: a style the policy blocks,
+empty space in a sheet, content cut by its box, a cut mark, an icon off the centre of its frame.
+Add a rule there and every screen is checked against it. `known.json` lists the faults left to
+fix, each with its reason. A full run also fails when an entry matches nothing any more. Look at
+the images too: the rules do not judge the design.
+
 ### Native read proof
 
 Run `pnpm run native-pass` without arguments from the workspace root on macOS.
@@ -399,6 +419,7 @@ packages/
     src/             local interface and test snapshots
     src-tauri/       Mac host, window policy and installation identity
     preview/         the window in a browser over a fixture host
+    captures/        the window's screens drawn and checked in WebKit
   service/           the app's service, transports and decision-model evaluations (bundled into the app)
   sql/               SQL analysis shared by the window and the service
     src/

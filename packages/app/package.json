@@ -5,6 +5,7 @@
   "scripts": {
     "build": "vite build",
     "preview:fixtures": "vite --config vite.preview.config.ts",
+    "capture": "node captures/capture.mjs",
     "bundle": "bash scripts/bundle.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
