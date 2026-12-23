@@ -58,21 +58,6 @@ pub(crate) fn temp() -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-// A throwaway key from the workspace's Tauri CLI, generated once per run.
-fn throwaway() -> &'static (PathBuf, String) {
-    static KEY: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| {
-        let key = temp().join("updater.key");
-        let generated = cli()
-            .args(["signer", "generate", "--ci", "-w"])
-            .arg(&key)
-            .status();
-        assert!(generated.unwrap().success());
-        let pubkey = fs::read_to_string(key.with_extension("key.pub")).unwrap();
-        (key, pubkey)
-    })
-}
-
 // Each CLI call starts Node: one release at a time keeps the timed opening tests on time.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -102,8 +87,8 @@ impl Gate {
 pub(crate) struct Release {
     _turn: std::sync::MutexGuard<'static, ()>,
     dir: PathBuf,
-    key: &'static Path,
-    pubkey: &'static str,
+    key: PathBuf,
+    pubkey: String,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub(crate) requests: Arc<Mutex<Vec<String>>>,
     pub(crate) gate: Arc<Gate>,
@@ -113,11 +98,23 @@ pub(crate) struct Release {
     url: String,
 }
 
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
 impl Release {
     pub(crate) fn new() -> Self {
         let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = temp();
-        let (key, pubkey) = throwaway();
+        let key = dir.join("updater.key");
+        let generated = cli()
+            .args(["signer", "generate", "--ci", "-w"])
+            .arg(&key)
+            .status();
+        assert!(generated.unwrap().success());
+        let pubkey = fs::read_to_string(key.with_extension("key.pub")).unwrap();
         let files = Arc::<Mutex<HashMap<String, Vec<u8>>>>::default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -178,8 +175,8 @@ impl Release {
         Self {
             _turn: turn,
             dir,
-            key: key.as_path(),
-            pubkey: pubkey.as_str(),
+            key,
+            pubkey,
             files,
             requests,
             gate,
@@ -205,7 +202,7 @@ impl Release {
         fs::write(&file, archive).unwrap();
         let signed = cli()
             .args(["signer", "sign", "-f"])
-            .arg(self.key)
+            .arg(&self.key)
             .args(["-p", ""])
             .args(args)
             .arg(&file)
@@ -341,6 +338,45 @@ fn release(app: &Path) -> String {
 
 pub(crate) fn check(updater: &Updater) -> Option<Update> {
     tauri::async_runtime::block_on(updater.check()).unwrap()
+}
+
+#[test]
+fn stages_the_release_scripts_update_and_refuses_a_changed_byte() {
+    let server = Release::new();
+    let installed = server.bundle("installed");
+    let next = server.bundle("next");
+    let run = next.parent().unwrap();
+    let made = Command::new("bash")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+        .arg("packages/app/scripts/update.sh")
+        .arg(run)
+        .arg("1.4.1")
+        .env("GATEKEEPER_UPDATER_KEY", &server.key)
+        .stdin(Stdio::null())
+        .status();
+    assert!(made.unwrap().success());
+    let mut manifest = fs::read_to_string(run.join("latest.json")).unwrap();
+    assert!(manifest.contains(&format!("{RELEASES}v1.4.1/Gatekeeper.app.tar.gz")));
+    manifest = manifest.replace("https://github.com/Gldywn/gatekeeper", &server.url);
+    let bytes = fs::read(run.join("Gatekeeper.app.tar.gz")).unwrap();
+    {
+        let mut files = server.files.lock().unwrap();
+        files.insert("/latest.json".into(), manifest.into_bytes());
+        files.insert(ARCHIVE.into(), bytes);
+    }
+    let updater = server.updater(&installed);
+    let update = check(&updater).unwrap();
+    let staged = server
+        .stage(update.clone(), &installed, same_identifier)
+        .unwrap();
+    server.files.lock().unwrap().get_mut(ARCHIVE).unwrap()[0] ^= 1;
+    assert_eq!(
+        server.stage(update, &installed, |_| unreachable!()).err(),
+        Some("signature")
+    );
+    staged.install().unwrap();
+    assert_eq!(release(&installed), "next");
+    assert!(same_identifier(&installed));
 }
 
 #[test]
