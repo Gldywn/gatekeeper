@@ -5,7 +5,7 @@ import { confirmChange, type Message } from "./profile";
 import { delay, seal } from "./readiness";
 import type { Snapshot } from "./review";
 import { type Running, waitForQuery } from "./service";
-import { showConfirmation } from "./sheet";
+import { menuBlocked, showConfirmation } from "./sheet";
 
 export const causes = {
   download: "The update couldn’t be downloaded.",
@@ -154,11 +154,13 @@ async function offerUpdate(main: HTMLElement, checked = false) {
     },
   );
   if (!accepted) return;
-  main.inert = true;
+  // An open modal does not inherit inert from main.
+  const surface = main.querySelector<HTMLElement>(".sheet-host[open]") ?? main;
+  surface.inert = true;
   try {
     await installUpdate(dom);
   } finally {
-    main.inert = false;
+    surface.inert = false;
   }
 }
 
@@ -301,9 +303,7 @@ export function updater(screen: Screen) {
 }
 
 export function screen(main: HTMLElement, version: string): Screen {
-  const busy = () =>
-    !!document.querySelector("dialog[open], [inert]") ||
-    !!main.querySelector(".profile, [data-deny-input]");
+  const busy = () => menuBlocked() || !!main.querySelector(".profile, [data-deny-input]");
   return {
     shell,
     busy,
@@ -315,7 +315,7 @@ export function screen(main: HTMLElement, version: string): Screen {
       }, 1000);
     },
     checking(cancel) {
-      if (document.querySelector("dialog[open], [inert]")) return;
+      if (menuBlocked()) return;
       const dialog = document.createElement("dialog");
       dialog.className = "confirm-change current";
       dialog.setAttribute("aria-labelledby", "checking");

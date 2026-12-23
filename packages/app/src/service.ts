@@ -104,6 +104,7 @@ export function service(
   async function act(operation: "disable" | "permission" | "restart" | "retry") {
     if (busy) return;
     busy = true;
+    const sheet = find(".servicebox");
     let timer: ReturnType<typeof setTimeout> | undefined;
     const status = document.createElement("span");
     try {
@@ -122,12 +123,12 @@ export function service(
             ))
       )
         return;
-      main.inert = true;
+      sheet.inert = true;
       if (operation !== "permission") {
-        // The service sheet is inert until the host answers.
+        // A modal makes everything outside it inert. Keep the announcement inside.
         status.className = "sr-only";
         status.setAttribute("role", "status");
-        main.after(status);
+        sheet.after(status);
         timer = setTimeout(() => {
           const label = { restart: "Restarting…", disable: "Disabling…", retry: "Trying again…" }[
             operation
@@ -154,7 +155,7 @@ export function service(
     } catch {
       failed = true;
     } finally {
-      main.inert = false;
+      sheet.inert = false;
       busy = false;
       void refresh(true);
     }

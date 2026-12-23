@@ -1,4 +1,4 @@
-import { showSheet } from "./sheet";
+import { menuBlocked, showSheet } from "./sheet";
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../../ui/src/style.css";
 import "./style.css";
@@ -223,7 +223,8 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     return { connect, agents, settings, decision, permissions };
   }
   function showSettings(tab = "settings") {
-    if (document.querySelector("dialog[open], [inert], .flow:not(.engine-list), .profile")) return;
+    if (menuBlocked() || document.querySelector(".sheet-host[open], .flow:not(.engine-list)"))
+      return;
     const current = profiles.find((p) => p.profileId === selected);
     const host = page();
     const back = () => {
@@ -298,36 +299,39 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   else showConnection();
   async function desktop({ payload }: { payload: string }) {
     if (payload === "quit") {
-      if (document.querySelector("dialog.quit")) return;
+      if (document.querySelector("dialog.quit[open]")) return;
       const answer = confirmChange(
         "Quit while a query runs?",
         "The query may keep running. Your agent may never receive the result.",
         "Quit",
         "Keep open",
       );
-      document.querySelector("dialog:last-child")?.classList.add("quit");
+      document.querySelector("body > dialog.confirm-change:last-of-type")?.classList.add("quit");
       if (await answer)
         await window.__TAURI__.core.invoke("shell", { action: "quit", confirmed: true });
       return;
     }
     if (payload === "update") return void updates.present().catch(() => {});
-    if (document.querySelector("dialog[open]:not(.sheet-host), [inert]")) return;
+    if (menuBlocked()) return;
     if (payload === "about") return about(build);
     if (payload === "checkUpdate") return void updates.check();
+    const current = () => main.querySelector(".flow") ?? main.querySelector(".sheet-host[open]");
+    const origin = current();
+    const editing = () => main.querySelector(".profile, [data-deny-input]");
+    if (editing()) return;
+    function leave() {
+      // The service can answer after a new form or a second window has opened.
+      if (current() !== origin || menuBlocked() || editing()) return false;
+      // Connect an agent can return to the page that opened it.
+      for (let i = 0; i < 2; i++) current()?.querySelector<HTMLButtonElement>(".close")?.click();
+      return true;
+    }
     if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
-    if (main.querySelector(".profile, [data-deny-input]")) return;
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
       })) as Snapshot;
-      if (
-        main.querySelector(".profile, [data-deny-input]") ||
-        document.querySelector("dialog[open]:not(.sheet-host),[inert]")
-      )
-        return;
-      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
-        main.querySelector<HTMLButtonElement>(".flow .close")?.click();
-      if (main.querySelector(".flow")) return;
+      if (!leave() || current()) return;
       selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
       showQueue(false);
       main.querySelector<HTMLElement>("#listQueue")?.focus();
@@ -340,9 +344,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
       payload === "agents"
     ) {
       const { state } = await serviceStatus();
-      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
-        main.querySelector<HTMLButtonElement>(".flow .close")?.click();
-      showSettings(canManageAgents(state) ? payload : "settings");
+      if (leave()) showSettings(canManageAgents(state) ? payload : "settings");
     }
   }
   void window.__TAURI__.event.listen("desktop", desktop);
@@ -354,6 +356,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   document.addEventListener("keydown", (event) => {
     if (event.metaKey && event.key === ",") {
       event.preventDefault();
+      if (main.querySelector(".preferences[open]")) return void desktop({ payload: "settings" });
       return showSettings();
     }
     if (
