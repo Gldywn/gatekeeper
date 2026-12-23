@@ -258,8 +258,10 @@ saved preference while the switch is disabled.
   of every tab for its focus ring. Never move or filter an icon on hover.
   Disabled controls remain legible and have no hover, halo or action.
 - Use real buttons, labels and native selects. Keep the shared chevron and
-  room for its full width. Make keyboard focus visible, including on icon
-  buttons. Arrow keys move among modes. Enter or Space chooses. Provide focus
+  room for its full width. Keyboard focus draws one 2 px honey ring on the
+  control or its visible wrapper. Keep close buttons round. Opening a dialog
+  with the pointer should leave its buttons unmarked until keyboard use.
+  Arrow keys move among modes. Enter or Space chooses. Provide focus
   access to information available on hover.
 - Keep focus inside the front modal. Escape or a press and release outside
   dismisses one level through the cancellation path. A selection dragged out

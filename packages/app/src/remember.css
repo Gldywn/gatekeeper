@@ -118,7 +118,7 @@
 .memory-menu button:hover,
 .memory-menu button:focus-visible {
   background: #ffffff12;
-  outline: 0;
+  outline-offset: -2px;
 }
 .commit:has(.reject-more) .plain:first-child {
   border-radius: 8px 0 0 8px;
@@ -314,6 +314,9 @@ body:has(.memory-menu[open]) .feedback.inline > button {
 .catalog .toolmark.remember {
   background: linear-gradient(140deg, #544435, #32291f);
   color: var(--honey);
+}
+.toolmark.remember svg {
+  transform: translate(0.5px, 0.5px);
 }
 .catalog .memory-item .stack small {
   display: flex;

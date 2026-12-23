@@ -70,6 +70,14 @@ body:has(.gk, .gk-gallery) > .tabulator-tooltip {
 * {
   box-sizing: border-box;
 }
+:where(.mac, .gk, .standby, .gk-gallery, :host(.pv)) :focus-visible,
+.gk-grid .tabulator-tableholder:focus-visible,
+.deny-field:has(> input:focus-visible),
+.mac :is(.filter, .paste, .issue-types label):has(> input:focus-visible),
+.mac .destination-line:has(> .choose-connection:focus-visible) {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
 html,
 body {
   overflow-x: clip;
@@ -204,7 +212,6 @@ body {
   color: var(--muted);
 }
 #conn .chip-db:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 3px;
 }
 /* The endpoint check, as one dot on the glyph: the header's only check signal. */
@@ -459,7 +466,6 @@ body {
   color: var(--text);
 }
 .ro-help:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 /* Opens to the right of the "?", over its own row: the popover hangs from the header's left
@@ -691,10 +697,6 @@ body {
 .ag-ico:focus-visible {
   color: var(--text);
 }
-.ag-ico:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 .ag-ico svg {
   width: 16px;
   height: 16px;
@@ -816,10 +818,6 @@ body {
 .sa-hint:hover {
   color: var(--text);
   background: var(--hi);
-}
-.sa-hint:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
 }
 .sa-hint svg {
   width: 16px;
@@ -987,7 +985,6 @@ body {
   background: var(--hi);
 }
 .gear:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .gear svg {
@@ -1066,10 +1063,6 @@ label.qs-row {
   transform: translateX(16px);
   background: var(--ok);
 }
-.switch:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 .switch-row .switch {
   margin-left: auto;
 }
@@ -1113,7 +1106,6 @@ label.qs-row {
   border-color: #ffffff55;
 }
 .dd-trigger:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .dd-trigger .t-name {
@@ -1163,7 +1155,6 @@ label.qs-row {
   background: var(--hi);
 }
 .dd-opt:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .dd-opt.sel {
@@ -1589,8 +1580,6 @@ label.qs-row {
   text-underline-offset: 3px;
 }
 .est-tip:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 3px;
 }
 .est-pop {
@@ -1719,7 +1708,6 @@ label.qs-row {
   color: var(--text);
 }
 .deny-open:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .btn.reject {
@@ -1743,8 +1731,7 @@ label.qs-row {
   border: 1px solid var(--edge);
   border-radius: 7px;
 }
-.deny-field:focus-within {
-  outline: 2px solid var(--amber);
+.deny-field:has(> input:focus-visible) {
   outline-offset: 1px;
 }
 .dbar .deny-field {
@@ -1788,8 +1775,6 @@ label.qs-row {
   cursor: not-allowed;
 }
 .btn:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 4px;
 }
 
@@ -2174,7 +2159,6 @@ label.qs-row {
   color: var(--text);
 }
 .detail-close:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .pane-close[hidden] {
@@ -2198,9 +2182,6 @@ label.qs-row {
 }
 .gk-grid .tabulator-tableholder {
   background: var(--sunken);
-}
-.gk-grid .tabulator-tableholder:focus {
-  outline: none;
 }
 .gk-grid .tabulator-header {
   border-bottom: 1px solid var(--edge);
@@ -2437,7 +2418,6 @@ label.qs-row {
   cursor: pointer;
 }
 .act-day-head:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -2527,7 +2507,6 @@ label.qs-row {
   background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 .act-month-head:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .act-month-head .act-day-chev {
@@ -2635,7 +2614,6 @@ label.qs-row {
   text-decoration-color: var(--amber);
 }
 .act-retry:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
   border-radius: 3px;
 }
@@ -2699,7 +2677,6 @@ label.qs-row {
   background: var(--hi);
 }
 .flyout:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .flyout svg {
@@ -2766,7 +2743,6 @@ label.qs-row {
   background: var(--hi);
 }
 .flyout-opt:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .flyout-opt svg {
@@ -2957,7 +2933,6 @@ label.qs-row {
   cursor: pointer;
 }
 .set-select:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 
@@ -3050,7 +3025,6 @@ label.qs-row {
   padding: 7px 10px;
 }
 .pair-row input:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .standby-card .err {
@@ -3209,11 +3183,6 @@ label.qs-row {
   place-self: start end;
   margin: 6px;
 }
-.card .sql:focus-visible,
-.sql-frame > .confirm-sql:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 /* The hint sits on the fade's solid part, so the text under it never shows through. */
 .sql-frame::after {
   content: "";
@@ -3287,7 +3256,6 @@ label.qs-row {
   padding: 8px 10px;
 }
 .confirm-input:focus-visible {
-  outline: 2px solid var(--danger);
   outline-offset: 1px;
 }
 .confirm-actions {
@@ -3334,7 +3302,6 @@ label.qs-row {
   color: var(--text);
 }
 .confirm-cancel:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .confirm-go {
@@ -3522,11 +3489,6 @@ label.qs-row {
   height: 2px;
   clip-path: none;
 }
-.ex-radio:focus-visible,
-.ex-check:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 .ex-radio:disabled,
 .ex-check:disabled {
   opacity: 0.5;
@@ -3605,7 +3567,6 @@ label.qs-row {
   cursor: pointer;
 }
 .ex-month-toggle:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -3943,7 +3904,6 @@ label.qs-row {
   color: var(--text);
 }
 .mac-showcase:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .settings-card .mac-showcase {
@@ -4201,7 +4161,6 @@ label.qs-row {
 }
 .cta-fab:focus-visible,
 .pair-link:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 
@@ -4472,7 +4431,6 @@ p.auto-message:empty {
   color: var(--text);
 }
 .ev-back:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .ev-page {
@@ -4808,10 +4766,6 @@ p.auto-message[data-tone="busy"] {
   color: var(--text);
   background-color: var(--surface);
 }
-.ver-dock:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 /* Centring the boxes left every glyph 0.75px above the label's cap centre (measured at
    5x); "dev" has no capital, so its glyph goes down to the x-height centre instead. */
 .ver-dock svg {
@@ -4945,7 +4899,6 @@ p.auto-message[data-tone="busy"] {
   border-color: var(--edge-strong);
 }
 .agent-chip.more:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .agents-pop {
@@ -5123,7 +5076,6 @@ p.auto-message[data-tone="busy"] {
   }
 }
 .pane-tab:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -5254,7 +5206,6 @@ p.auto-message[data-tone="busy"] {
     inset 0 -1px color-mix(in srgb, var(--amber) 10.2%, transparent);
 }
 .ix-row:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .ix-mark {
@@ -5644,7 +5595,6 @@ p.auto-message[data-tone="busy"] {
 }
 .res-bar .res-pager .tabulator-page:focus-visible,
 .res-bar .res-pager .tabulator-page-size:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .res-pager label {
@@ -5731,10 +5681,8 @@ p.auto-message[data-tone="busy"] {
 .results-card .res-zoom {
   display: none;
 }
-/* The rows take the focus as the dialog opens; the grid's own rule hides it, so it shows here,
-   drawn inside since the grid clips its overflow. */
-.results-card .gk-grid .tabulator-tableholder:focus-visible {
-  outline: 2px solid var(--amber);
+/* The grid clips its overflow. */
+.gk-grid .tabulator-tableholder:focus-visible {
   outline-offset: -2px;
 }
 /* The Queue carried into the dialog while its tab is out of sight: the tab's own label and amber
@@ -5763,7 +5711,6 @@ p.auto-message[data-tone="busy"] {
   color: var(--text);
 }
 .results-queue:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .results-queue .n {
@@ -5828,8 +5775,6 @@ p.auto-message[data-tone="busy"] {
   color: var(--text);
 }
 .rq-row:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 4px;
 }
 #detail .rq-body > .pd-who {
@@ -6002,8 +5947,6 @@ p.auto-message[data-tone="busy"] {
   cursor: default;
 }
 .lg:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 3px;
 }
 .lg-pop {
@@ -6368,7 +6311,6 @@ p.auto-message[data-tone="busy"] {
   color: var(--text);
 }
 .pane-back:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 

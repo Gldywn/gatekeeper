@@ -69,7 +69,7 @@ export const scenario = {
   kev: params.get("kev") ?? "unavailable",
   // How long the slow answers take: a database login, a model's key, files to remove.
   wait: num("wait", automaticRead ? 3500 : 0),
-  // 1 gives the oldest read a column to adjust, and one recommendation to review.
+  // 1 adds an agent proposal, 2 a Remember mode recommendation.
   marks: num("marks", 0),
 };
 
@@ -886,6 +886,17 @@ export const TABLES = [
 export function proposals([profile]: Profile[]): Proposal[] {
   if (!scenario.marks || !profile) return [];
   const target = { schema: "public", table: "customers" };
+  if (scenario.marks === 2)
+    return [
+      {
+        id: "proposal-2",
+        profileId: profile.profileId,
+        destinationRevision: profile.destinationRevision,
+        revision: null,
+        remember: true,
+        changes: [{ ...target, column: "email", property: "personal_data", value: true }],
+      },
+    ];
   return [
     {
       id: "proposal-1",

@@ -55,6 +55,13 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   guardScreenClicks(main);
+  // WebKit can match :focus-visible on the first button after a pointer opens a dialog (247416).
+  document.addEventListener(
+    "pointerdown",
+    () => document.body.toggleAttribute("data-pointer", true),
+    true,
+  );
+  document.addEventListener("keydown", () => document.body.removeAttribute("data-pointer"), true);
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
   const title = document.querySelector("header")!;

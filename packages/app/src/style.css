@@ -94,9 +94,12 @@ main {
 .plain:enabled:hover {
   background: var(--hi);
 }
-.plain:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 1px;
+.mac[data-pointer] dialog button:focus-visible {
+  outline: none;
+}
+.mac :is(.plain.close, .dismiss, .detail-close:not([data-export-open])):focus-visible {
+  border-radius: 50%;
+  outline-offset: 2px;
 }
 .plain svg,
 .engine svg:last-child {
@@ -239,8 +242,7 @@ aside:is(:hover, :focus-within) {
   height: 18px;
   flex: none;
 }
-.add .plain:focus {
-  outline: 2px solid var(--gold);
+.add .plain:focus-visible {
   outline-offset: -3px;
 }
 .cells {
@@ -267,7 +269,6 @@ aside:is(:hover, :focus-within) {
   gap: 6px;
 }
 .cell .select:focus-visible {
-  outline: 2px solid var(--gold);
   outline-offset: -3px;
 }
 .cell b {

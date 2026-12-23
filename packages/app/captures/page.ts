@@ -1,5 +1,5 @@
 // The rules first: they listen to the policy from the start.
-import { check } from "./rules";
+import { check, keyboardFocus } from "./rules";
 import "../preview/main";
 import { control } from "../src/proof-control";
 
@@ -20,19 +20,21 @@ async function find(selector: string, enabled = "*", proof = false) {
 }
 
 // The offscreen window gets neither pointer nor keyboard input.
-function simulate(node: Element, state: "hover" | "focus-visible") {
-  const pseudo = `:${state}`;
+function enableSimulation() {
   const walk = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule && rule.selectorText.includes(pseudo))
-        rule.selectorText = rule.selectorText.replaceAll(pseudo, `:is(${pseudo}, .${state})`);
+      if (rule instanceof CSSStyleRule && /:hover|:focus/.test(rule.selectorText))
+        rule.selectorText = rule.selectorText
+          .replaceAll(":hover", ":is(:hover, .hover)")
+          .replace(
+            /:focus(?:-visible|-within)?(?![-\w])/g,
+            (pseudo) =>
+              `:is(${pseudo}, .${pseudo === ":focus-within" ? "focus-within" : "focus-visible"})`,
+          );
       if ("cssRules" in rule) walk(rule.cssRules as CSSRuleList);
     }
   };
   for (const sheet of document.styleSheets) walk(sheet.cssRules);
-  node.classList.add(state);
-  if (state === "hover")
-    for (let n = node.parentElement; n; n = n.parentElement) n.classList.add(state);
 }
 
 // Each step names an action and a selector.
@@ -47,6 +49,8 @@ async function show(steps: string[]) {
   await find("main > *");
   // One refresh of the window, and the steps of the preview's own `view`.
   await sleep(1200);
+  // Some styles arrive with the view, including the result grid.
+  enableSimulation();
   for (const step of steps) {
     const [, action, selector] = /^(click|press|hover|focus|see) (.+)$/.exec(step) ?? [];
     if (!action) throw Error(`Unknown step ${step}`);
@@ -56,8 +60,9 @@ async function show(steps: string[]) {
       action === "press",
     );
     if (action === "click" || action === "press") node.click();
-    if (action === "focus") simulate(node, "focus-visible");
-    if (action === "hover") simulate(node, "hover");
+    if (action === "focus") keyboardFocus(node, true);
+    if (action === "hover")
+      for (let n: Element | null = node; n; n = n.parentElement) n.classList.add("hover");
     if (action !== "press") await sleep(300);
   }
   await document.fonts.ready;

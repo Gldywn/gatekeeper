@@ -271,7 +271,6 @@ button.lined {
 }
 .flow .tabs button:focus-visible,
 .lined:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .context {

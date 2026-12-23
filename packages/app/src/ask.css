@@ -157,8 +157,7 @@ dialog.ask-window:not([open]) {
   opacity: 0;
   cursor: pointer;
 }
-.destination-line:has(.choose-connection:focus-visible) {
-  outline: 2px solid var(--honey);
+.mac .destination-line:has(> .choose-connection:focus-visible) {
   outline-offset: -2px;
 }
 .destination-line .dd-menu {

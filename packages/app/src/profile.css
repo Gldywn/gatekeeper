@@ -43,7 +43,6 @@
   font-size: 12.5px;
 }
 .profile :is(input:not(.switch), select):focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -1px;
 }
 .profile :is(.saved, .choice, .paste, .toolrow, .testresult, .testresult > div, footer) {
@@ -89,10 +88,6 @@
 }
 .field input::placeholder {
   color: var(--faint);
-}
-.profile .paste:focus-within {
-  border-color: var(--amber);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--amber) 18%, transparent);
 }
 .profile .paste input {
   flex: 1;

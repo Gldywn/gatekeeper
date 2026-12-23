@@ -6,6 +6,11 @@
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
+  "result-export": [
+    "view=recent",
+    "click .flyout-wrap:has([data-flyout-fmt=csv]) .flyout",
+    "see [data-flyout-fmt=csv]"
+  ],
   "queue-focus": ["", "focus [aria-controls=listQueue]", "see .pane-tab.focus-visible"],
   "audit-focus": ["view=audit", "focus [aria-controls=listAudit]", "see .pane-tab.focus-visible"],
   "settings-focus": [
@@ -27,13 +32,15 @@
     "",
     "click .bar .gear",
     "click .quick.inline [data-choose=write]",
-    "see dialog.confirm-change[open]"
+    "see dialog.confirm-change[open]",
+    "focus dialog.confirm-change[open] button[autofocus]"
   ],
   "raise-destructive": [
     "",
     "click .bar .gear",
     "click .quick.inline [data-choose=destructive]",
-    "see dialog.confirm-change[open] .typed input"
+    "see dialog.confirm-change[open] .typed input",
+    "focus dialog.confirm-change[open] .typed input"
   ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
   "settings-tab-hover": [
@@ -101,6 +108,21 @@
     "click .suggestion",
     "see .proposal-detail"
   ],
+  "reject-menu": [
+    "open=settings&marks=2",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "click .reject-more",
+    "see .reject-menu[open] button"
+  ],
+  "ask-connections": [
+    "open=settings&profiles=2",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "click .choose-connection",
+    "see .dd-menu:not([hidden]) .dd-opt"
+  ],
   "ask-permissions": [
     "open=settings",
     "click .tabs .permissions",
@@ -150,6 +172,12 @@
     "see .issue-draft [role=alert]"
   ],
   "issue-list": ["drafts=3", "click .fb", "see dialog.draft-list[open]"],
+  "draft-close-focus": [
+    "drafts=3",
+    "click .fb",
+    "see .draft-list[open]",
+    "focus .draft-list .close"
+  ],
   "add-engine": ["view=add", "see .engine-list"],
   "add-first": ["profiles=0", "see .engine-list"],
   "add-form": ["view=add", "see .engine-list", "click main .btn", "see .sheet.profile"],
@@ -163,7 +191,13 @@
     "click .profile .remove",
     "see dialog.confirm-change[open]"
   ],
-  "edit-color": ["", "click .cell .plain", "click .tone-selector", "see #palette[open]"],
+  "edit-color": [
+    "",
+    "click .cell .plain",
+    "click .tone-selector",
+    "see #palette[open]",
+    "focus #palette button"
+  ],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
   "test-failed": ["profiles=0&view=test&cause=password", "see .warning.failure"],
   "first-step": [
@@ -176,6 +210,7 @@
   "audit-empty": ["view=audit&history=0", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-export": ["view=export", "see dialog.audit-export[open]"],
   "about": ["open=about", "see dialog.about[open]"],
+  "licenses": ["open=about", "click button.licenses", "see dialog.about pre:not([hidden])"],
   "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],
   "update-over-settings": [
     "view=checkUpdate&update=available&wait=400",

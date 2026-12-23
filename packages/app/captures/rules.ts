@@ -13,7 +13,9 @@ const round = (n: number) => Math.round(n * 100) / 100;
 const px = (value: string) => Number.parseFloat(value) || 0;
 const name = (e: Element) =>
   e.tagName.toLowerCase() +
-  Array.from(e.classList, (c) => (c === "hover" || c === "focus-visible" ? "" : `.${c}`)).join("");
+  Array.from(e.classList, (c) =>
+    ["hover", "focus-visible", "focus-within"].includes(c) ? "" : `.${c}`,
+  ).join("");
 const seen = (e: Element) => {
   const { width, height } = e.getBoundingClientRect();
   return width > 1 && height > 1 && getComputedStyle(e).visibility !== "hidden";
@@ -299,6 +301,66 @@ function windows() {
   return issues;
 }
 
+export function keyboardFocus(node: Element, active: boolean) {
+  node.classList.toggle("focus-visible", active);
+  for (let n: Element | null = node; n; n = n.parentElement)
+    n.classList.toggle("focus-within", active);
+}
+
+// The snapshot is already saved. A composite field can draw its ring on its wrapper.
+function focusRings(): Broken[] {
+  const issues: Broken[] = [];
+  const root = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
+  const focused = root.querySelector(".focus-visible");
+  if (focused) keyboardFocus(focused, false);
+  const honey = measured(
+    document.body,
+    { "outline-color": "var(--honey)" },
+    () => getComputedStyle(document.body).outlineColor,
+  );
+  const targets =
+    "button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]";
+  for (const node of root.querySelectorAll<HTMLElement>(targets)) {
+    if (!seen(node) || node.matches(":disabled") || node.closest("[inert]")) continue;
+    if (node.tabIndex < 0 && !node.matches("button, input, select, textarea, a[href]")) continue;
+    keyboardFocus(node, true);
+    // The edit pencil fades in as the rail opens.
+    for (const animation of node.getAnimations())
+      if (animation instanceof CSSTransition) animation.finish();
+    let rings = 0;
+    for (let n: Element | null = node; n && n !== root; n = n.parentElement) {
+      const style = getComputedStyle(n);
+      if (
+        style.outlineStyle === "solid" &&
+        style.outlineWidth === "2px" &&
+        style.outlineColor === honey &&
+        style.clipPath === "none" &&
+        style.opacity !== "0"
+      )
+        rings++;
+    }
+    if (rings !== 1)
+      issues.push({ what: name(node), by: 1, detail: `${rings} visible honey focus rings` });
+    if (node.matches("dialog button")) {
+      document.body.toggleAttribute("data-pointer", true);
+      if (getComputedStyle(node).outlineStyle !== "none")
+        issues.push({ what: name(node), by: 1, detail: "keyboard ring after pointer open" });
+      document.body.removeAttribute("data-pointer");
+    }
+    keyboardFocus(node, false);
+  }
+  if (focused) keyboardFocus(focused, true);
+
+  // Run last because a pointer outside a menu dismisses it.
+  document.dispatchEvent(new PointerEvent("pointerdown"));
+  if (!document.body.hasAttribute("data-pointer"))
+    issues.push({ what: "body", by: 1, detail: "pointerdown did not set pointer mode" });
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+  if (document.body.hasAttribute("data-pointer"))
+    issues.push({ what: "body", by: 1, detail: "Tab did not restore keyboard mode" });
+  return issues;
+}
+
 function panels(): Broken[] {
   // A solid base must still hide text when WebKit skips the effect above it.
   const context = document.createElement("canvas").getContext("2d")!;
@@ -368,6 +430,7 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   clipped: () => drawn(document.body).flatMap(clipped),
   mark: () => icons().flatMap(cutMark),
   centre: async () => (await Promise.all(icons().map(leaning))).flat(),
+  focusRings,
 };
 
 export async function check() {
