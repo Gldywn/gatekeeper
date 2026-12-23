@@ -219,7 +219,7 @@ export function presence(
     if (!sessions.length) return [];
     const latest = Math.max(...sessions.map((s) => s.active));
     return [
-      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
+      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name" title="${escapeName(a.name)}">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
     ];
   });
   const label = roster.agents.length ? "Sessions" : "Agent setup";

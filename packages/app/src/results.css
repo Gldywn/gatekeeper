@@ -151,7 +151,7 @@
 }
 .row-values dl > div {
   display: grid;
-  grid-template-columns: 94px minmax(0, 1fr) 26px;
+  grid-template-columns: 112px minmax(0, 1fr) 28px;
   gap: 8px;
   align-items: start;
   padding: 10px 0;
@@ -167,6 +167,7 @@
   user-select: text;
 }
 .row-values dt {
+  text-wrap: balance;
   font: 550 11px / 21px var(--font-mono);
   color: #adaeb9;
   letter-spacing: 0.025em;
