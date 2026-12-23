@@ -83,7 +83,7 @@ function browse(
   const list = document.createElement("section");
   list.className = "sheet flow imports catalog";
   list.setAttribute("aria-labelledby", "heading");
-  list.innerHTML = `${heading("Import connections<small>Beekeeper Studio</small>")}
+  list.innerHTML = `${heading("Import connections", { context: "Beekeeper Studio" })}
     <div class="flowbody">${
       rows.length
         ? `${filter}<div class="bunch"></div>${notes.length ? `<p>${notes.join("<br>")}</p>` : ""}`

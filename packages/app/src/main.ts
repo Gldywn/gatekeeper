@@ -1,3 +1,4 @@
+import { menuBlocked, menuExit, showSheet } from "./sheet";
 import "tabulator-tables/dist/css/tabulator_midnight.min.css";
 import "../../ui/src/style.css";
 import "./style.css";
@@ -13,11 +14,11 @@ import "./modes.css";
 import "./feedback.css";
 import "./audit-export.css";
 import "./imports.css";
+import "./sheet.css";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
-import { botIcon } from "../../ui/src/icons";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import { firstConnection, firstStep } from "./ask";
@@ -63,13 +64,13 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
+    panel.querySelector<HTMLButtonElement>(".ver-dock")!.onclick = () => showSettings();
     panel.querySelector<HTMLButtonElement>(".cta-fab.star")!.onclick = () => {
       void window.__TAURI__.core
         .invoke("shell", { action: "repository" })
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    panel.classList.remove("show-preferences");
     active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
     if (profile)
       updateSettings = preferences(
@@ -131,13 +132,14 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
+    title.querySelector(".setup-link")?.remove();
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
     const panel = main.querySelector<HTMLElement>(".gk")!;
     const current = profiles.find((p) => p.profileId === selected) ?? profiles[0];
     selected = current?.profileId;
     list.innerHTML = cells(profiles, selected);
-    panel.innerHTML = queue(version, current);
+    panel.innerHTML = queue(current);
     load(panel, current);
     list.onclick = (event) => {
       if (!(event.target instanceof Element)) return;
@@ -147,7 +149,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
       if (!button || !profile) return;
       if (button.matches(".plain")) return edit(profile);
       void revealTogether(panel, async () => {
-        const content = queue(version, profile);
+        const content = queue(profile);
         return () => {
           panel.innerHTML = content;
           selected = profile.profileId;
@@ -160,7 +162,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      `<button class="plain setup-link" type="button" ${selected ? "" : "disabled"}>${botIcon}Agent setup</button>`,
+      '<button class="plain setup-link" type="button" disabled></button>',
     );
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
@@ -176,8 +178,43 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     add.onclick = () => showConnection(true);
     if (focus) (list.querySelector<HTMLElement>("[aria-current]") ?? add).focus();
   }
-  function routes(current: Profile | undefined, back: () => void) {
-    const connect = () => (current ? setup(main, current, back) : showConnection(true));
+  function page() {
+    if (!profiles.length) return main;
+    const open = main.querySelector<HTMLDialogElement>(":scope > .sheet-host");
+    if (open) return open;
+    const dialog = document.createElement("dialog");
+    dialog.className = "sheet-host";
+    dialog.setAttribute("aria-labelledby", "heading");
+    dialog.oncancel = (event) => {
+      event.preventDefault();
+      if (!dialog.inert && !dialog.querySelector("[inert]:not(.catalog.tables > .flowbody)"))
+        dismiss(dialog);
+    };
+    guardScreenClicks(dialog);
+    main.prepend(dialog);
+    showSheet(dialog);
+    return dialog;
+  }
+  function dismiss(root: HTMLElement) {
+    root.querySelector<HTMLButtonElement>(".profile .cancel, .back, .close")?.click();
+  }
+  function closePage() {
+    if (!profiles.length) return showConnection(true);
+    const dialog = main.querySelector<HTMLDialogElement>(":scope > .sheet-host");
+    dialog?.close();
+    dialog?.remove();
+    if (document.activeElement === document.body)
+      title.querySelector<HTMLElement>(".setup-link")?.focus();
+  }
+  function routes(main: HTMLElement, current: Profile | undefined, back: () => void) {
+    const connect = () => {
+      if (!current) return showConnection(true);
+      void setup(main, current, back)
+        .then((opened) => {
+          if (!opened && !main.childElementCount) back();
+        })
+        .catch(back);
+    };
     const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
     const settings = () => service(main, build, agents, back, decision, permissions);
     const decision = () => void models(main, settings, agents, back, permissions);
@@ -186,51 +223,46 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     return { connect, agents, settings, decision, permissions };
   }
   function showSettings(tab = "settings") {
-    if (document.querySelector("dialog[open], [inert], .flow:not(.engine-list), .profile")) return;
+    if (menuBlocked() || document.querySelector(".sheet-host[open], .flow:not(.engine-list)"))
+      return;
     const current = profiles.find((p) => p.profileId === selected);
-    title.querySelector(".setup-link")?.remove();
-    active?.destroy();
-    active = undefined;
+    const host = page();
     const back = () => {
-      if (!profiles.length) return showConnection(true);
-      showQueue(false);
-      title.querySelector<HTMLElement>(".setup-link")?.focus();
+      closePage();
+      updateSettings?.();
     };
-    const { connect, agents, settings, decision, permissions } = routes(current, back);
+    const { connect, agents, decision, settings, permissions } = routes(host, current, back);
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
     else if (tab === "models") decision();
     else if (tab === "tables" && current)
-      permissionSettings(main, profiles, settings, agents, decision, back, current, () => {
+      permissionSettings(host, profiles, settings, agents, decision, back, current, () => {
         back();
         main.querySelector<HTMLButtonElement>(".gear:not([data-control])")?.click();
         main.querySelector<HTMLButtonElement>("[data-permissions]")?.focus();
       });
-    else service(main, build, agents, back, decision, permissions, tab === "restart");
+    else service(host, build, agents, back, decision, permissions, tab === "restart");
   }
   function edit(profile?: Profile) {
-    active?.destroy();
-    active = undefined;
-    title.querySelector("button")?.remove();
-    editProfile(main, profile, (saved) => finishEdit(saved, !!profile), profiles);
+    editProfile(page(), profile, (saved) => finishEdit(saved, !!profile), profiles);
   }
   function finishEdit(saved?: Directory, editing = false) {
+    if (!saved) return closePage();
     const before = profiles.length;
-    if (saved) {
-      profiles = labeled(saved.profiles);
-      selected = saved.profileId ?? selected;
-    }
-    const created = profiles.find((p) => p.profileId === saved?.profileId);
-    if (created && firstConnection(before, editing, saved)) return welcome(created);
-    showQueue(!saved);
+    profiles = labeled(saved.profiles);
+    selected = saved.profileId ?? selected;
+    const created = profiles.find((p) => p.profileId === saved.profileId);
+    showQueue(false);
+    if (created && firstConnection(before, editing, saved)) welcome(created);
   }
   function welcome(profile: Profile) {
-    const keep = () => showQueue();
+    const main = page();
+    const keep = closePage;
     const back = () => {
       welcome(profile);
       main.querySelector<HTMLElement>(".manual")?.focus();
     };
-    const { agents, settings, decision } = routes(profile, keep);
+    const { agents, settings, decision } = routes(main, profile, keep);
     firstStep(main, profile, {
       keep,
       edit: () =>
@@ -249,12 +281,15 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     });
   }
   function showConnection(focus = false) {
-    active?.destroy();
-    active = undefined;
-    title.querySelector("button")?.remove();
+    if (!profiles.length) {
+      active?.destroy();
+      active = undefined;
+      title.querySelector(".setup-link")?.remove();
+    }
+    const main = page();
     main.innerHTML = connection;
     const close = main.querySelector("button")!;
-    close.onclick = (event) => showQueue(event.detail === 0);
+    close.onclick = closePage;
     main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
     if (!profiles.length) close.remove();
     if (focus) main.querySelector("button")?.focus();
@@ -264,39 +299,31 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   else showConnection();
   async function desktop({ payload }: { payload: string }) {
     if (payload === "quit") {
-      if (document.querySelector("dialog.quit")) return;
+      if (document.querySelector("dialog.quit[open]")) return;
       const answer = confirmChange(
         "Quit while a query runs?",
         "The query may keep running. Your agent may never receive the result.",
         "Quit",
         "Keep open",
       );
-      document.querySelector("dialog:last-child")?.classList.add("quit");
+      document.querySelector("body > dialog.confirm-change:last-of-type")?.classList.add("quit");
       if (await answer)
         await window.__TAURI__.core.invoke("shell", { action: "quit", confirmed: true });
       return;
     }
     if (payload === "update") return void updates.present().catch(() => {});
-    if (document.querySelector("dialog[open], [inert]")) return;
+    if (menuBlocked()) return;
     if (payload === "about") return about(build);
     if (payload === "checkUpdate") return void updates.check();
+    const leave = menuExit(main);
+    if (!leave) return;
     if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
-    if (main.querySelector(".profile, [data-deny-input]")) return;
     if (payload === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
       })) as Snapshot;
-      if (
-        main.querySelector(".profile, [data-deny-input]") ||
-        document.querySelector("dialog[open],[inert]")
-      )
-        return;
-      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
-        main.querySelector<HTMLButtonElement>(".close")?.click();
-      if (main.querySelector(".flow")) return;
+      if (!leave() || main.querySelector(".flow")) return;
       selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
-      title.querySelector(".setup-link")?.remove();
-      active?.destroy();
       showQueue(false);
       main.querySelector<HTMLElement>("#listQueue")?.focus();
       return;
@@ -308,9 +335,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
       payload === "agents"
     ) {
       const { state } = await serviceStatus();
-      for (let i = 0; i < 2 && main.querySelector(".flow"); i++)
-        main.querySelector<HTMLButtonElement>(".close")?.click();
-      showSettings(canManageAgents(state) ? payload : "settings");
+      if (leave()) showSettings(canManageAgents(state) ? payload : "settings");
     }
   }
   void window.__TAURI__.event.listen("desktop", desktop);
@@ -322,20 +347,15 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   document.addEventListener("keydown", (event) => {
     if (event.metaKey && event.key === ",") {
       event.preventDefault();
+      if (main.querySelector(".preferences[open]")) return void desktop({ payload: "settings" });
       return showSettings();
     }
     if (
       event.key !== "Escape" ||
-      document.querySelector("dialog[open], [inert]:not(.catalog.tables > .flowbody)")
+      document.querySelector("dialog[open], [inert]:not(#inbox *, .catalog.tables > .flowbody)")
     )
       return;
-    const prefs = main.querySelector<HTMLButtonElement>(".preferences [data-close]");
-    if (prefs) return prefs.click();
-    if (main.querySelector(".flow:not(.profile)"))
-      return main.querySelector<HTMLButtonElement>(".back, .close")?.click();
-    if (main.querySelector(".profile"))
-      return main.querySelector<HTMLButtonElement>(".cancel")!.click();
-    if (main.querySelector(".sheet")) showQueue();
+    if (main.querySelector(".sheet")) dismiss(main);
     else if (main.querySelector("aside:focus-within"))
       main.querySelector<HTMLElement>("#listQueue")?.focus();
     else active?.escape();

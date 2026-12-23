@@ -22,6 +22,7 @@ import {
   verdictGate,
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
+import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
 import { corrections, forgetClosed } from "./corrections";
@@ -265,6 +266,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
   const initial = empty.innerHTML;
+  let placeholder = initial;
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
@@ -291,7 +293,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     openDraft = undefined;
     queue.replaceChildren();
     detail.replaceChildren();
-    if (!pane.contains(back)) {
+    if (!pane.contains(close)) {
       pane.prepend(close, back);
       panel.querySelector(".request-title")?.remove();
     }
@@ -383,15 +385,28 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       tab(audit.hidden);
     }
   };
+  // Update every clock in the same frame, independently of polling and approval checks.
+  function tick() {
+    const now = Date.now();
+    for (const r of rows) {
+      const elapsed = r.startedAt ? now - r.startedAt : r.expiresAt - now;
+      const value = clock(elapsed);
+      setText(list.querySelector(`[data-row="${CSS.escape(r.id)}"] .ix-side`), value);
+      if (r.id !== selected) continue;
+      setText(queue.querySelector(".lease,.run-clock"), value);
+      if (r.limitMs) setText(queue.querySelector(".autostop-clock"), clock(r.limitMs - elapsed));
+    }
+  }
+  let ticker: ReturnType<typeof setInterval> | undefined;
   function paint() {
     exportButton.hidden = audit.hidden || trail.empty() || trail.unavailable();
     if (prompt && (rows.length || selected || !audit.hidden)) dismiss();
     const pending = rows.filter((r) => !r.startedAt).length;
-    find("#queueCount").textContent = pending ? String(pending) : "";
+    setText(find("#queueCount"), pending ? String(pending) : "");
     const badge = find("[data-results-queue]");
     if (badge) {
       badge.hidden = !pending;
-      badge.querySelector(".n")!.textContent = String(pending);
+      setText(badge.querySelector(".n"), String(pending));
     }
     const key = JSON.stringify([
       rows.map((r) => [r.reference, r.startedAt, r.waiting, checks.visible(r) && r.judging?.name]),
@@ -469,7 +484,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           : agents
             ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
             : initial;
-      if (empty.innerHTML !== waiting) empty.innerHTML = waiting;
+      if (placeholder !== waiting) {
+        placeholder = waiting;
+        empty.innerHTML = waiting;
+      }
       empty.classList.toggle(
         "awaiting",
         audit.hidden && !!rows.length && rows.every((r) => r.waiting),
@@ -521,21 +539,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     for (const r of rows) {
       const left = r.expiresAt - now;
       const button = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"]`);
-      const timer = button?.querySelector(".ix-side");
       const wait = button?.querySelector(".checking-read");
       const current = judging(r, now);
       if (!current || current.automatic) wait?.remove();
       else if (!wait)
         button?.querySelector(".ix-mark")?.insertAdjacentHTML("beforeend", checkingRead);
-      const duration = r.startedAt ? now - r.startedAt : left;
-      const value = clock(duration);
-      if (timer) timer.textContent = value;
       if (row === r) {
-        const time = queue.querySelector<HTMLElement>(".lease,.run-clock");
-        if (time) time.textContent = value;
-        const countdown = queue.querySelector(".autostop-clock");
-        if (countdown && r.limitMs) countdown.textContent = clock(r.limitMs - duration);
-        if (r.startedAt) time?.closest(".card")?.classList.toggle("long", duration >= LONG_RUN_MS);
+        if (r.startedAt)
+          queue.querySelector(".card")?.classList.toggle("long", now - r.startedAt >= LONG_RUN_MS);
         if (!r.startedAt && left <= 0) {
           queue.querySelector("[data-approve]")?.setAttribute("disabled", "");
           document.querySelector<HTMLDialogElement>("dialog[open]:has(.run-sql)")?.close();
@@ -584,6 +595,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card, row, protection)}`;
+    find("#queue .pd-who").append(close);
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
     const columns =
@@ -873,6 +885,11 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
       rows = localReviews(snapshot.reviews, profile);
+      if (rows.length && !ticker) ticker = setInterval(tick, 1000);
+      if (!rows.length && ticker) {
+        clearInterval(ticker);
+        ticker = undefined;
+      }
       changes.apply(rows);
       checks.update(rows);
       history = recent.map((entry) => ({
@@ -894,6 +911,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     destroy() {
       dismiss();
       live = false;
+      clearInterval(ticker);
       checks.update([]);
       clear();
     },

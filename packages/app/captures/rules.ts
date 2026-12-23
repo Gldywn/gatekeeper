@@ -212,8 +212,132 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
     : [];
 }
 
+const token = (key: string) => px(getComputedStyle(document.documentElement).getPropertyValue(key));
+const visible = (selector: string) => [...document.querySelectorAll(selector)].filter(seen);
+const middle = (box: DOMRect) => box.top + box.height / 2;
+
+function windows() {
+  const issues: Broken[] = [];
+  function expect(e: Element, detail: string, actual: number, target: number) {
+    const by = Math.abs(actual - target);
+    if (by > 0.5)
+      issues.push({
+        what: name(e),
+        by,
+        detail: `${detail} at ${round(actual)}, expected ${round(target)}`,
+      });
+  }
+  function cross(e: Element, right: number, y: number) {
+    const box = e.getBoundingClientRect();
+    expect(e, "right edge", box.right, right);
+    expect(e, "center", middle(box), y);
+    expect(e, "width", box.width, token("--close-size"));
+    expect(e, "height", box.height, token("--close-size"));
+  }
+  const sheets = visible(
+    "dialog[open]:is(.sheet-host, .flow, .app-sheet):not(.confirm-change, .draft-list)",
+  );
+  for (const sheet of sheets) {
+    const head = sheet.querySelector(".panel-head");
+    const title = head?.querySelector(".panel-title");
+    const close = head?.querySelector(".close");
+    const frame = head?.parentElement;
+    if (!frame || !title || !seen(title) || !close || !seen(close)) {
+      issues.push({ what: name(sheet), by: 1, detail: "missing header, title or close button" });
+      continue;
+    }
+    const box = frame.getBoundingClientRect();
+    const border = getComputedStyle(frame);
+    // The context may wrap. The first line must stay put.
+    const center = token("--sheet-top") + px(border.borderTopWidth) + token("--sheet-header") / 2;
+    expect(sheet, "top", box.top, token("--sheet-top"));
+    expect(title, "center", middle(title.getBoundingClientRect()), center);
+    cross(close, box.right - px(border.borderRightWidth) - token("--pad"), center);
+  }
+
+  for (const dialog of visible("dialog.confirm-change[open]")) {
+    const box = dialog.getBoundingClientRect();
+    const parent = sheets.at(-1)?.getBoundingClientRect();
+    const y = parent ? middle(parent) : innerHeight / 2;
+    const inset = token("--confirm-inset") + box.height / 2;
+    expect(
+      dialog,
+      "vertical center",
+      middle(box),
+      Math.max(inset, Math.min(y, innerHeight - inset)),
+    );
+    expect(dialog, "horizontal center", box.left + box.width / 2, innerWidth / 2);
+  }
+
+  for (const close of visible(".pane-close, .results-card > .panel-head > .detail-close")) {
+    const line = close.parentElement!;
+    const content =
+      close.closest(".results-card")?.querySelector(".res") ??
+      close.closest("#queue") ??
+      document.querySelector("#detail")!;
+    const style = getComputedStyle(line);
+    const y =
+      middle(line.getBoundingClientRect()) + (px(style.paddingTop) - px(style.paddingBottom)) / 2;
+    cross(close, content.getBoundingClientRect().right, y);
+  }
+  return issues;
+}
+
+function panels(): Broken[] {
+  // A solid base must still hide text when WebKit skips the effect above it.
+  const context = document.createElement("canvas").getContext("2d")!;
+  return visible(".mode-sheet, .mode-help, #details, .draft-list").flatMap((panel) => {
+    const style = getComputedStyle(panel);
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = style.backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    const alpha = (context.getImageData(0, 0, 1, 1).data[3] / 255) * Number(style.opacity);
+    return alpha === 1
+      ? []
+      : [{ what: name(panel), by: 1 - alpha, detail: `opacity ${round(alpha)}` }];
+  });
+}
+
+function connectionGaps(): Broken[] {
+  const full = token("--connection-gap");
+  const compact = token("--label-gap");
+  return visible(":is(.destination, .mention) > .mini-cell").flatMap((mark) => {
+    const label = mark.nextSibling;
+    if (!label) return [];
+    // In prose the name is a text node. Measure its first line, including any extra margin.
+    const range = document.createRange();
+    range.selectNode(label);
+    const first = range.getClientRects()[0];
+    if (!first) return [];
+    const gap = first.left - mark.getBoundingClientRect().right;
+    const by = Math.min(Math.abs(gap - full), Math.abs(gap - compact));
+    return by > 0.5
+      ? [
+          {
+            what: name(mark.parentElement!),
+            by,
+            detail: `gap ${round(gap)}, expected ${compact} or ${full}`,
+          },
+        ]
+      : [];
+  });
+}
+
 const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   policy: () => blocked.map((directive) => ({ what: directive, by: 1, detail: "an inline style" })),
+  motion: () => {
+    if (!document.querySelector(":is(.app-sheet, .results-overlay)[open]")) return [];
+    return document.getAnimations().flatMap(({ effect, playState }) => {
+      if (!(effect instanceof KeyframeEffect) || playState !== "running") return [];
+      const target = effect.target;
+      if (!target || target.closest("dialog") || effect.getTiming().iterations !== Infinity)
+        return [];
+      return [{ what: name(target), by: 1, detail: "still animating under the veil" }];
+    });
+  },
+  windows,
+  panels,
+  connectionGaps,
   space: () => {
     const front = sheet();
     if (!(front instanceof HTMLElement)) return [];

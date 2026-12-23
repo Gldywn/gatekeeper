@@ -1,5 +1,4 @@
 .flow {
-  width: min(518px, 100% - 32px);
   max-height: calc(100% - 16px);
   font-size: 13px;
   /* Never a grid: WebKit stretches a modal dialog laid out as one to its maximum height. */
@@ -101,7 +100,7 @@
 }
 .snippet {
   gap: 8px;
-  margin-top: 7px;
+  margin-top: var(--field-gap);
   border-radius: 7px;
   padding: 8px 10px;
   background: var(--sunken);
@@ -135,7 +134,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
+  border-top: 1px solid var(--hair);
 }
 .flow footer .plain:first-child {
   margin: 0;
@@ -164,9 +163,6 @@ button.lined {
   color: inherit;
   border: 0;
   padding-block: 12px;
-}
-button.lined:enabled:hover {
-  background: var(--hi);
 }
 .lined + .lined {
   border-top: 1px solid var(--edge);
@@ -203,13 +199,10 @@ button.lined:enabled:hover {
 }
 .lined code {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .flowbody p {
   margin: 0;
-}
-.servicebox .flowbody {
-  gap: 11px;
 }
 .servicebox .app-version {
   text-align: center;
@@ -231,7 +224,7 @@ button.lined:enabled:hover {
 }
 .servicebox .good {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
   color: var(--ok);
 }
@@ -272,9 +265,6 @@ button.lined:enabled:hover {
 .identity {
   border-bottom: 1px solid var(--edge);
   padding-bottom: 12px;
-}
-.access .flowbody {
-  gap: 12px;
 }
 .flow .harness-badge {
   flex: none;

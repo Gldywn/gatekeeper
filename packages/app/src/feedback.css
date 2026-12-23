@@ -26,35 +26,48 @@
   line-height: 19px;
 }
 .draft-list {
-  margin: 0;
+  --pad: var(--compact-pad);
+  --draft-mark: 36px;
   position: fixed;
-  inset: auto 6px 43px auto;
-  width: min(390px, 100% - 88px);
-  max-height: calc(100% - 110px);
-  padding: 7px;
-  background: linear-gradient(135deg, #25262c, #1c1d22 74%);
-  border: 1px solid #ffffff24;
-  border-radius: 16px;
-  box-shadow:
-    var(--polish),
-    0 16px 30px #0008;
+  inset: auto clamp(7px, 1.3vw, 16px) calc(35px + var(--panel-gap)) auto;
+  width: min(420px, 100% - 2 * var(--s3));
+  max-height: calc(100dvh - 100px);
+  margin: 0;
+  padding: 0;
   color: var(--ink);
+  overflow: hidden;
+}
+@media (max-width: 540px) {
+  .draft-list {
+    right: 6px;
+    bottom: calc(34px + var(--panel-gap));
+  }
 }
 .draft-list::backdrop {
   background: transparent;
 }
-.draft-list h2 {
-  margin: 7px 9px 10px;
-  font: 600 15px / 20px var(--font-ui);
-  letter-spacing: -0.025em;
+.draft-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s3) var(--pad) var(--s1);
+  font: 15px / 20px var(--font-ui);
+  letter-spacing: -0.02em;
 }
-.draft-list button {
+.draft-list:not([open]) {
+  display: none;
+}
+.draft-list .flowbody {
+  gap: 0;
+  padding: 0 calc(var(--pad) - var(--s2)) var(--s3);
+}
+.draft-list button:where(:not(.close)) {
   display: grid;
   align-items: center;
-  grid-template-columns: 35px minmax(0, 1fr) 15px;
-  gap: 10px;
+  grid-template-columns: var(--draft-mark) minmax(0, 1fr) 16px;
+  gap: var(--s3);
   width: 100%;
-  padding: 12px 8px;
+  padding: var(--s3) var(--s2);
   color: inherit;
   background: none;
   border: 0;
@@ -63,8 +76,8 @@
   text-align: left;
   letter-spacing: -0.015em;
 }
-.draft-list button:is(:hover, :focus-visible) {
-  background: var(--soft);
+.draft-list button:not(.close):focus-visible {
+  background: #ffffff09;
 }
 .draft-list b {
   display: block;
@@ -72,32 +85,31 @@
   font-weight: inherit;
   overflow-wrap: anywhere;
 }
-.draft-list small {
+.draft-list :where(.flowbody) small {
   display: flex;
   gap: 15px;
-  margin-top: 5px;
+  margin-top: var(--s1);
   font: 430 12px / 16px var(--font-ui);
   color: #bdbdc6;
 }
 .draft-list .model-mark {
-  width: 35px;
-  height: 35px;
+  width: var(--draft-mark);
+  height: var(--draft-mark);
 }
 .draft-list :where(.model-mark) svg {
   width: 18px;
   height: 18px;
   color: #dedee6;
 }
-.draft-list :where(button) > svg {
+.draft-list :where(button:not(.close)) > svg {
   width: 15px;
   color: var(--sub);
 }
 .draft-list > button {
   color: var(--honey);
-  padding: 10px 10px 8px;
+  padding: 14px var(--pad);
   border-top: 1px solid var(--hair);
   border-radius: 0;
-  margin-top: 5px;
 }
 .draft-list > :where(button) > svg {
   justify-self: center;
@@ -129,31 +141,12 @@
 .mac .draft-agent[data-harness="claude-code"] .harness-badge {
   color: #ee9874;
 }
-body:has(.issue-draft[open]) :is(main, header button) {
-  visibility: hidden;
-}
-.issue-draft::backdrop {
-  background: none;
-}
-dialog.issue-draft {
-  inset: 46px 0 0;
-  max-width: none;
-  max-height: calc(100% - 62px);
-}
 .issue-draft:not([open]) {
   display: none;
 }
-.issue-draft .panel-head img {
-  width: 43px;
-  height: 43px;
-}
-.issue-draft .panel-head .panel-title small {
-  display: flex;
-  gap: 6px;
-}
 .issue-draft .flowbody {
-  gap: 15px;
-  padding-bottom: 17px;
+  gap: var(--s4);
+  padding-bottom: var(--s4);
 }
 .issue-types {
   display: grid;
@@ -199,7 +192,7 @@ dialog.issue-draft {
 }
 .issue-field {
   display: grid;
-  gap: 7px;
+  gap: var(--field-gap);
   color: #e3e3ea;
   font-weight: 550;
 }
@@ -237,8 +230,8 @@ dialog.issue-draft {
 .issue-versions:not([hidden]) {
   display: flex;
   align-items: center;
-  padding: 11px 15px;
-  gap: 12px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
   font-weight: 540;
   cursor: pointer;
 }

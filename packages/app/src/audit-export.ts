@@ -3,6 +3,7 @@ import { chevronDown, xCircleIcon } from "../../ui/src/icons";
 import { dayCount, dayTitleHtml } from "../../ui/src/render/activity";
 import { heading } from "./appearance";
 import type { Profile } from "./profile";
+import { showSheet } from "./sheet";
 
 const periods = {
   today: "Today",
@@ -328,6 +329,6 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
     target?.focus({ preventScroll: true });
   };
   document.body.append(dialog);
-  dialog.showModal();
+  showSheet(dialog);
   void refresh();
 }

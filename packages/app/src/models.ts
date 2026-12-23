@@ -291,7 +291,7 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
     : missing
       ? ""
       : `<button class="plain edit">${pencilIcon}Edit</button>`;
-  return `<section class="sheet flow model" aria-labelledby="heading">${heading(name, "Decision model", modelMark(model))}
+  return `<section class="sheet flow model" aria-labelledby="heading">${heading(name, { back: "Decision model", mark: modelMark(model) })}
  <div class="flowbody"><div class="bunch setup-group">${resource}
  <div class="use-row"><p class="privacy">${disclosure(model)}</p>${use}</div></div>
  ${
@@ -445,7 +445,8 @@ export async function models(
           // Nothing redraws under an open question, or while a failed start stays failed.
           if (
             action === "models" &&
-            (document.querySelector("dialog[open]") || (stalled(model) && stalled(item)))
+            (document.querySelector("dialog[open]:not(.sheet-host)") ||
+              (stalled(model) && stalled(item)))
           )
             return void poll(1500);
           catalog = next;

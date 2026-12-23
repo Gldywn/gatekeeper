@@ -265,7 +265,11 @@ export function permissionSettings(
   function detail(p: Proposal, profile: Profile) {
     sheet(
       "proposal-detail",
-      heading(`Pending changes<small>${identity(profile)}</small>`, "Pending changes", mark(tray)),
+      heading("Pending changes", {
+        context: identity(profile),
+        back: "Pending changes",
+        mark: mark(tray),
+      }),
       batch(p),
       pending,
     );
@@ -338,7 +342,11 @@ export function permissionSettings(
           .join("");
         sheet(
           "suggestions",
-          heading("Pending changes<small>All databases</small>", "Permissions", mark(tray)),
+          heading("Pending changes", {
+            context: "All databases",
+            back: "Permissions",
+            mark: mark(tray),
+          }),
           items
             ? `<div class="bunch">${items}</div>`
             : `<p>${rows ? "No pending changes" : "Unavailable"}</p>`,
@@ -426,11 +434,11 @@ export function permissionSettings(
         };
         sheet(
           "memories",
-          heading(
-            `Remember mode<small>${identity(profile)}</small>`,
-            escapeName(profile.name),
-            mark(historyIcon),
-          ),
+          heading("Remember mode", {
+            back: escapeName(profile.name),
+            mark: mark(historyIcon),
+            context: identity(profile),
+          }),
           rows
             ? group("Possible recommendations", false) + group("Muted recommendations", true)
             : "<p>Unavailable</p>",
@@ -472,7 +480,10 @@ export function permissionSettings(
     });
   }
   function open(profile: Profile, back: Action) {
-    const top = heading(identity(profile), back === returnTo ? returnLabel : "Permissions");
+    const top = heading(identity(profile), {
+      back: back === returnTo ? returnLabel : "Permissions",
+      mark: "",
+    });
     sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
@@ -589,11 +600,11 @@ export function permissionSettings(
         function columns(table: Table, back: Action) {
           sheet(
             "columns",
-            heading(
-              `${qualified(table)}<small>${identity(profile)}</small>`,
-              escapeName(profile.name),
-              mark(tableGrid),
-            ),
+            heading(qualified(table), {
+              back: escapeName(profile.name),
+              mark: mark(tableGrid),
+              context: identity(profile),
+            }),
             `<div class="bunch"></div><div class="column-grid">${search("Search columns")}<div class="bunch"></div></div>`,
             back,
           );

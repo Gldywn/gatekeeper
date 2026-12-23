@@ -1,0 +1,210 @@
+:root {
+  --sheet-top: 80px;
+  --sheet-width: 640px;
+  --compact-width: 480px;
+  --sheet-radius: 19px;
+  --sheet-header: 86px;
+  --sheet-mark: 38px;
+  --close-size: 30px;
+  --veil: brightness(0.82);
+  --veil-focus: blur(4px);
+  --veil-covered: blur(2px) brightness(0.69);
+  --veil-duration: 200ms;
+  --confirm-width: 432px;
+  --confirm-inset: var(--s4);
+}
+
+/* A webview sheet starts below the title bar. The first connection has no dashboard. */
+.mac dialog.app-sheet {
+  --limit: calc(100dvh - var(--sheet-top) - var(--s4));
+  position: fixed;
+  inset: var(--sheet-top) 0 auto;
+  margin: 0 auto;
+  width: min(var(--sheet-width), 100% - 2 * var(--s3));
+  max-width: none;
+  max-height: var(--limit);
+}
+.mac dialog.app-sheet:is(.usage-detail, .ask-window) {
+  width: min(var(--compact-width), 100% - 2 * var(--s3));
+}
+.mac dialog.app-sheet.confirm-change {
+  inset: 0;
+  margin: auto;
+  width: min(var(--confirm-width), 100% - 2 * var(--confirm-inset));
+  max-height: calc(100dvh - 2 * var(--confirm-inset));
+}
+dialog.sheet-host {
+  background: none;
+  padding: 0;
+  border: none;
+  overflow: visible;
+  border-radius: var(--sheet-radius);
+}
+.sheet-host > :is(.sheet.flow, .settings-card) {
+  margin: 0;
+  width: 100%;
+  max-height: var(--limit);
+}
+.sheet-host .imports:has(.filter) {
+  height: var(--limit);
+}
+
+dialog:is(.app-sheet, .results-overlay)::backdrop {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.mac > header, .mac > main > .gk, .app-sheet) {
+    transition: filter var(--veil-duration) ease-out;
+  }
+  .app-sheet[open] {
+    animation: sheet-in var(--dur-short) var(--ease-out);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* WebKit can skip backdrop filters. Modal dialogs stay sharp in the top layer. */
+.mac:has(main > .gk):has(:is(.app-sheet, .results-overlay)[open]) {
+  & > header,
+  & > main > aside {
+    filter: var(--veil);
+  }
+  & > main > .gk {
+    filter: var(--veil-focus) var(--veil);
+  }
+  & :is(header, aside, .gk) :not(dialog[open], dialog[open] *) {
+    &,
+    &::before,
+    &::after {
+      animation-play-state: paused;
+    }
+  }
+}
+/* A second dialog covers its parent without filtering the dashboard a second time. */
+.mac:has(> .app-sheet[open]) .sheet-host[open],
+.mac > .app-sheet[open]:has(~ .app-sheet[open]) {
+  filter: var(--veil-covered);
+}
+
+:is(.flow, .settings-card) > .panel-head {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  height: var(--sheet-header);
+  padding: 0 var(--pad);
+  --head-gap: var(--s3);
+  gap: var(--s3) var(--head-gap);
+  background: radial-gradient(ellipse at 68% -45%, #da992638, transparent 71%);
+
+  & .relief {
+    width: 405px;
+    height: auto;
+    right: -40px;
+    top: -3px;
+    mask-image: radial-gradient(ellipse 52% 62% at 56% 0%, black 2%, #000b 45%, transparent 100%);
+  }
+  & .panel-head-ico {
+    transform: none;
+  }
+  & :is(img, .model-mark, .toolmark, .ask-mark, .crest) {
+    flex: none;
+    width: var(--sheet-mark);
+    height: var(--sheet-mark);
+  }
+  & img {
+    filter: drop-shadow(0 3px 4px #0003);
+  }
+  & .panel-title {
+    min-width: 0;
+    font: 625 22px / 26px var(--font-ui);
+    letter-spacing: -0.042em;
+    color: var(--ink);
+  }
+  & .panel-title > code {
+    display: block;
+  }
+  & :is(.panel-title, .panel-title > code, .panel-context) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & .panel-context {
+    margin-left: auto;
+    max-width: 42%;
+    min-width: 0;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: #1a1b20dc;
+    font: 500 12.5px / 18px var(--font-ui);
+    letter-spacing: 0;
+    color: #d3d4dc;
+  }
+  & .panel-context:has(.destination) {
+    padding: 0;
+  }
+  & .plain:is(.close, .back) {
+    display: grid;
+    place-items: center;
+    flex: none;
+    margin: 0;
+    width: var(--close-size);
+    height: var(--close-size);
+    padding: 0;
+    background: #292a2edd;
+    border: 1px solid #ffffff12;
+    border-radius: 50%;
+    color: #c0c1c6;
+  }
+  & .back svg {
+    width: 18px;
+    height: 18px;
+  }
+  & .panel-title + .close {
+    margin-left: auto;
+  }
+  &:has(.panel-context) .relief {
+    opacity: 0.55;
+    right: 36px;
+  }
+  @media (max-width: 600px) {
+    --head-gap: 10px;
+    & .panel-title {
+      font-size: 20px;
+    }
+    & .relief {
+      width: 255px;
+      right: -36px;
+    }
+    &:has(.panel-context) {
+      height: auto;
+      flex-wrap: wrap;
+      padding-block: calc((var(--sheet-header) - var(--sheet-mark)) / 2);
+      padding-inline: var(--pad) calc(var(--pad) + var(--close-size) + var(--head-gap));
+      & .close {
+        position: absolute;
+        top: calc((var(--sheet-header) - var(--close-size)) / 2);
+        right: var(--pad);
+      }
+      & .panel-title:has(code) {
+        max-width: calc(100% - var(--sheet-mark) - var(--close-size) - 2 * var(--head-gap));
+      }
+      & :has(+ .panel-context) {
+        margin-right: auto;
+      }
+    }
+    & .panel-context {
+      max-width: 100%;
+      margin-left: 0;
+      font-size: 12px;
+      padding-inline: var(--s2);
+    }
+  }
+}

@@ -34,8 +34,11 @@ it("keeps the color picker in the connection forms and the saved color on the ra
   );
   expect(settingsHtml(selected)).toContain(`data-label="${selected.label}"`);
   expect(settingsHtml(selected)).toContain(">ledger</code>");
-  expect(sheet()).toContain("tone-selector");
-  expect(sheet(profile)).toContain("tone-selector");
+  for (const form of [sheet(), sheet(profile)]) {
+    expect(form).toContain("tone-selector");
+    expect(form).toContain('<small class="panel-context">PostgreSQL</small>');
+    expect(form).toContain('aria-label="Close"');
+  }
   expect(settingsHtml(profile)).not.toContain("tone-selector");
   expect(cells([profile])).toContain('data-color="Sky"');
 });

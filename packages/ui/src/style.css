@@ -2177,12 +2177,6 @@ label.qs-row {
   outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
-/* The right pane's own close, on the first line (the agent line, or the outcome) and scrolling
-   away with it; its slot is taken from that line, clear of the scroll thumb. Wide only. */
-.pane-close {
-  float: right;
-  margin: -5px 4px 0 var(--s2);
-}
 .pane-close[hidden] {
   display: none;
 }
@@ -4990,7 +4984,8 @@ p.auto-message[data-tone="busy"] {
   place-items: center;
   width: 20px;
   height: 20px;
-  margin-left: -5px;
+  /* The next tile's 2px shadow must stay outside the mark. */
+  margin-left: -1px;
   border-radius: 6px;
   border: 1px solid var(--edge-strong);
   background: linear-gradient(
@@ -5005,8 +5000,8 @@ p.auto-message[data-tone="busy"] {
   margin-left: 0;
 }
 .ae-tile svg {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
 }
 .ae-tile svg,
 .ae-tile svg * {
@@ -5195,9 +5190,6 @@ p.auto-message[data-tone="busy"] {
 }
 .pane-detail .pd-who {
   padding-right: 22px;
-}
-.pane-detail .pane-close {
-  margin-top: -3px;
 }
 .pane-detail .pane-body {
   padding: var(--detail-pad);

@@ -12,6 +12,7 @@ import {
 } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
 import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
+import { setText } from "./appearance";
 import { type ConnectionFailure, connectionError } from "./controls";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
@@ -64,6 +65,7 @@ function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => voi
   function key(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
     event.stopPropagation();
+    event.preventDefault();
     close();
     trigger.focus({ preventScroll: true });
   }
@@ -101,10 +103,9 @@ export function explain(trigger: HTMLButtonElement, reason?: ReturnType<typeof p
       window.innerWidth - pop.offsetWidth - 9,
       Math.max(9, center - pop.offsetWidth / 2),
     );
-    pop.style.left = `${left}px`;
+    pop.style.left = `${Math.round(left)}px`;
     const anchor = trigger.closest(".auto-tools") ?? trigger;
-    pop.style.top = `${anchor.getBoundingClientRect().bottom + 9}px`;
-    pop.style.setProperty("--point", `${center - left}px`);
+    pop.style.top = `${anchor.getBoundingClientRect().bottom}px`;
   });
 }
 
@@ -212,15 +213,17 @@ export function connectionControls(
         if (focused) trigger.focus({ preventScroll: true });
         continue;
       }
-      const options = Object.entries(modeNames)
-        .map(([m, name]) => {
-          const active = m === mode;
-          return `<button data-choose="${m}" aria-label="${name}" aria-pressed="${active}" ${disabled ? "disabled" : ""}><span class="mode-symbol">${active ? checkIcon : ""}</span><span class="mode-label">${name}</span></button>`;
-        })
-        .join("");
-      group.innerHTML = inline
-        ? options
-        : `<button data-mode-trigger ${disabled ? "disabled" : ""}><span>${modeNames[mode]}</span>${chevrons}</button><div class="mode-sheet" role="group" aria-label="Execution mode" hidden>${options}</div>`;
+      if (!inline || !group.querySelector("[data-choose]")) {
+        const options = Object.entries(modeNames)
+          .map(([m, name]) => {
+            const symbol = inline ? icons[m as AccessMode] : m === mode ? checkIcon : "";
+            return `<button data-choose="${m}" aria-label="${name}"><span class="mode-symbol">${symbol}</span><span class="mode-label">${name}</span></button>`;
+          })
+          .join("");
+        group.innerHTML = inline
+          ? options
+          : `<button data-mode-trigger ${disabled ? "disabled" : ""}><span>${modeNames[mode]}</span>${chevrons}</button><div class="mode-sheet" role="group" aria-label="Execution mode" hidden>${options}</div>`;
+      }
       const trigger = group.querySelector<HTMLButtonElement>("[data-mode-trigger]");
       const sheet = group.querySelector<HTMLElement>(".mode-sheet");
       const close =
@@ -232,7 +235,7 @@ export function connectionControls(
             )
           : undefined;
       const choices = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-choose]"));
-      if (focused)
+      if (focused && !group.contains(document.activeElement))
         (trigger ?? choices.find((c) => c.dataset.choose === mode))?.focus({ preventScroll: true });
       group.onkeydown = (e) => {
         if (sheet?.hidden || !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key))
@@ -246,6 +249,9 @@ export function connectionControls(
       };
       for (const option of choices) {
         const next = option.dataset.choose as AccessMode;
+        option.setAttribute("aria-pressed", String(next === mode));
+        option.disabled = disabled;
+        delete option.dataset.gesture;
         const request = {
           action: "mode",
           ...context,
@@ -353,9 +359,9 @@ function connectionStatus(
   pop.setAttribute("aria-label", "Database");
   trigger.after(pop);
   const close = popup(trigger, pop, () => {
-    const rect = trigger.closest(".bar")!.getBoundingClientRect();
+    const rect = trigger.getBoundingClientRect();
     pop.style.left = `${rect.left}px`;
-    pop.style.top = `${rect.bottom + 3}px`;
+    pop.style.top = `${rect.bottom}px`;
   });
   return (mode: ConnectionMode | undefined, ready: boolean, loss?: { seconds: number | null }) => {
     const state = connectionMark(mode, ready, loss?.seconds);
@@ -434,8 +440,8 @@ function connectionStatus(
     const time = pop.querySelector("time");
     if (time) {
       const age = mode?.age;
-      time.textContent = age == null ? "" : relAge(Date.now() - 1000 * age);
-      pop.querySelector(".upcoming")!.textContent = lost ? retry : nextCheck(age ?? 0);
+      setText(time, age == null ? "" : relAge(Date.now() - 1000 * age));
+      setText(pop.querySelector(".upcoming"), lost ? retry : nextCheck(age ?? 0));
     }
   };
 }

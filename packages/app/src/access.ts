@@ -74,7 +74,7 @@ export function detail(agent: Agent, profiles: Profile[]) {
         `<div class="lined"><b>${escapeName(s.label || agent.name)}</b>${status(s.active)}</div>`,
     )
     .join("");
-  return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", "Agents")}
+  return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
  <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
  <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
  <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
@@ -219,10 +219,11 @@ export function presence(
     if (!sessions.length) return [];
     const latest = Math.max(...sessions.map((s) => s.active));
     return [
-      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
+      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name" title="${escapeName(a.name)}">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
     ];
   });
-  const label = roster.agents.length ? "Sessions" : "Agent setup";
+  const label = roster.agents.length ? "Sessions" : "Setup";
+  link.classList.toggle("invite", !roster.agents.length);
   link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
   if (active.length) {
@@ -247,7 +248,7 @@ export function presence(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,
   );
   if (profile && route && route.phase.state !== "ready") {
-    main.querySelector(".context:not(.opening)")?.remove();
+    main.querySelector(".gk .context:not(.opening)")?.remove();
     const bar = opening(main.querySelector(".gk")!, route, profile, edit);
     const cancel = bar?.querySelector<HTMLButtonElement>(".stop-setup");
     if (cancel)
@@ -258,5 +259,5 @@ export function presence(
         });
     return;
   }
-  main.querySelector(".context")?.remove();
+  main.querySelector(".gk .context")?.remove();
 }

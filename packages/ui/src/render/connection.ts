@@ -19,7 +19,6 @@ export function connectionName(
 }
 
 // Keep actual spaces for selection and speech. The gap before a question mark is visual only.
-const gap = '<span class="word-gap"> </span>';
 export function mention(
   profile: ConnectionName,
   end: "" | " " | "?" | "." | "," = "",
@@ -28,5 +27,5 @@ export function mention(
   const token = connectionName(profile);
   const name = quoted ? `"${token}"` : token;
   const punctuation = end === "?" ? '<span class="question-mark">?</span>' : end === " " ? "" : end;
-  return `${gap}<span class="mention-unit">${name}${punctuation}</span>${end === " " ? gap : ""}`;
+  return ` <span class="mention-unit">${name}${punctuation}</span>${end === " " ? " " : ""}`;
 }

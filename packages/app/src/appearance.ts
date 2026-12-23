@@ -20,16 +20,40 @@ function pattern() {
   return `<svg class="relief" width="420" height="150" viewBox="0 0 420 150" aria-hidden="true"><defs><path id="cell" d="M-2 -15.6Q0 -16.8 2 -15.6L12 -9.8Q14 -8.6 14 -6.3V6.3Q14 8.6 12 9.8L2 15.6Q0 16.8 -2 15.6L-12 9.8Q-14 8.6 -14 6.3V-6.3Q-14 -8.6 -12 -9.8Z" fill="currentColor" stroke="currentColor"/></defs>${cells.join("")}</svg>`;
 }
 
+// Replacing an unchanged text node can invalidate the whole filtered surface.
+export function setText(node: Element | null, value: string) {
+  if (node && node.textContent !== value) node.textContent = value;
+}
+
 export const relief = pattern();
+export const updateAvailable = "An update is available.";
 export const failure = `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div>`;
 // The mark of a running query, for a wait that has no progress bar. The text beside it, or the
 // control it holds, already says what for.
 export const spinner = '<span class="spin" aria-hidden="true"></span>';
 // For a wait that can also be over at once.
 export const lateSpinner = '<span class="spin late" aria-hidden="true"></span>';
-export const brand = `${relief}<span class="panel-head-ico"><img alt="" src="${logo}"></span>`;
-export function heading(name: string, back?: string, mark = "") {
-  return `<div class="panel-head">${back ? `${relief}<button class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>${mark}` : brand}<span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
+const brand = `<span class="panel-head-ico"><img alt="" src="${logo}"></span>`;
+type Heading = {
+  back?: string;
+  mark?: string;
+  context?: string;
+  actions?: string;
+  id?: string;
+  close?: string;
+};
+
+export function heading(
+  name: string,
+  { back, mark = brand, context, actions = "", id = "heading", close = "Close" }: Heading = {},
+) {
+  const previous = back
+    ? `<button type="button" class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>`
+    : "";
+  return `<div class="panel-head">${relief}${previous}${mark}
+    <span class="panel-title" id="${id}">${name}</span>${actions}
+    ${context ? `<small class="panel-context">${context}</small>` : ""}
+    <button type="button" class="plain close" data-close aria-label="${close}">${xIcon}</button></div>`;
 }
 
 export const refreshIcon =

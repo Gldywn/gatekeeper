@@ -1,4 +1,5 @@
 import {
+  arrowUpCircleIcon,
   botIcon,
   checkIcon,
   chevronLeft,
@@ -12,13 +13,12 @@ import {
 import { autoIcon } from "../../ui/src/render/auto";
 import { mention } from "../../ui/src/render/connection";
 import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
-import { versionDockHtml } from "../../ui/src/render/version";
-import { relief } from "./appearance";
+import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
 export const tray =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
+  '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
 export function vignette(icon: string) {
   const echoes = [
     [-74, 0],
@@ -76,8 +76,7 @@ function instructions(profile: { name: string }) {
     <div class="pane-empty-host">${help}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
 }
 
-export function queue(version: string, profile?: { name: string; database: string }) {
-  const chip = versionDockHtml({ kind: "ok", version });
+export function queue(profile?: { name: string; database: string }) {
   const marks = ["claude", "codex", "opencode"]
     .map((client) => `<span class="ae-tile">${harnessIcon(client)}</span>`)
     .join("");
@@ -103,7 +102,7 @@ export function queue(version: string, profile?: { name: string; database: strin
       ${profile ? instructions(profile) : ""}
     </div></div>
     <footer class="status-bar">
-      <span class="ver-dock ${chip.cls}">${chip.html}</span>
+      <button type="button" class="ver-dock" aria-haspopup="dialog" aria-label="${updateAvailable} Settings" title="${updateAvailable}">${arrowUpCircleIcon}</button>
       <div class="cta-cluster">
         <button type="button" class="cta-fab star twinkle" aria-label="Star Gatekeeper on GitHub">${starGlyph}<span class="cta-lbl">Star on GitHub</span></button>
         <button type="button" class="cta-fab fb" aria-haspopup="dialog" aria-label="Give feedback">${feedbackGlyph}<span class="cta-lbl">Give feedback</span><strong hidden></strong></button>

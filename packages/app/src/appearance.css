@@ -29,7 +29,7 @@
   .preferences button {
     transition:
       background-color 0.15s,
-      filter 0.15s;
+      color 0.15s;
   }
 }
 :root {
@@ -39,10 +39,14 @@
   --hair: #ffffff12;
   --ink: #f4f3f1;
   --sub: #aeafb9;
-  --pad: 26px;
+  --pad: 24px;
+  --compact-pad: 18px;
+  --card-inset: var(--s4);
+  --section-gap: 20px;
+  --field-gap: 6px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
 }
-body:has(.flow) {
+body:has(main > .flow) {
   background:
     radial-gradient(ellipse at 48% 25%, #262429 0, transparent 58%),
     linear-gradient(145deg, #191a1d, #0c0d10 60%);
@@ -55,31 +59,20 @@ body:has(.flow) {
 .sheet.flow,
 .preferences .settings-card {
   width: min(580px, 100% - 32px);
+  margin: auto;
+  overflow: hidden;
   padding: 0;
   background: linear-gradient(130deg, #1d1e23, #18191e 70%);
   border: 1px solid #ffffff24;
-  border-radius: 19px;
+  border-radius: var(--sheet-radius);
+  outline: 1px solid #000a;
   box-shadow:
-    0 0 0 1px #000a,
     inset 0 1px #ffffff0c,
     0 25px 64px #0007,
     0 5px 16px #0005;
   color: var(--ink);
   font: 13.5px / 1.4 var(--font-ui);
   letter-spacing: -0.01em;
-}
-.flow .panel-head,
-.preferences .panel-head {
-  margin: 0;
-  padding: 0 var(--pad);
-  height: 91px;
-  gap: 13px;
-  background: radial-gradient(ellipse at 66% -40%, #db842533, transparent 65%);
-  position: relative;
-  isolation: isolate;
-  border: 0;
-  overflow: hidden;
-  border-radius: inherit;
 }
 .relief {
   position: absolute;
@@ -89,49 +82,9 @@ body:has(.flow) {
   pointer-events: none;
   mask-image: radial-gradient(ellipse 47% 65% at 55% 11%, #000 0%, #000e 45%, transparent 100%);
 }
-.flow .panel-title,
-.preferences .panel-title {
-  font: 625 24px / 1.2 var(--font-ui);
-  letter-spacing: -0.042em;
-  color: var(--ink);
-}
-.panel-head-ico:has(img) {
-  transform: none;
-}
-.panel-head-ico img {
-  width: 39px;
-  height: 39px;
-  filter: drop-shadow(0 3px 4px #0003);
-}
-.flow .plain.close,
-.preferences .detail-close,
-.flow .plain.back {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 29px;
-  height: 29px;
-  padding: 0;
-  background: #ffffff0b;
-  border-radius: 50%;
-  border: 1px solid #ffffff12;
-  color: #c0c1c6;
-}
-.flow .plain.close,
-.preferences .detail-close {
-  margin-right: -5px;
-  margin-left: auto;
-}
-.flow .plain.back {
-  margin: 0 1px 0 -3px;
-}
-.flow .back svg {
-  width: 18px;
-  height: 18px;
-}
 .flow .flowbody {
-  padding: 0 var(--pad) 28px;
-  gap: 23px;
+  padding: 0 var(--pad) var(--pad);
+  gap: var(--section-gap);
 }
 .flow .tabs {
   border-radius: 0;
@@ -170,7 +123,7 @@ body:has(.flow) {
 .preferences .set-group-name {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   text-transform: none;
   font: 560 13px / 18px var(--font-ui);
   letter-spacing: 0;
@@ -186,8 +139,8 @@ body:has(.flow) {
   box-shadow: var(--polish);
 }
 .flow .bunch .lined {
-  padding: 13px 17px;
-  gap: 14px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
   min-height: 64px;
   color: var(--ink);
   font-size: 14px;
@@ -227,8 +180,8 @@ body:has(.flow) {
 .flow .harness-badge {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: var(--sheet-mark);
+  height: var(--sheet-mark);
   border-radius: 11px;
   flex: none;
   box-shadow:
@@ -254,23 +207,9 @@ body:has(.flow) {
   width: 21px;
   height: 21px;
 }
-.flow .panel-head .model-mark {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-}
-.flow .panel-head .model-mark svg {
-  width: 26px;
-  height: 26px;
-}
 .flow footer {
-  margin: 0;
   padding: 16px var(--pad);
-  border-color: var(--hair);
   background: #00000013;
-}
-.flow footer .plain:first-child {
-  margin: 0;
 }
 .flow .plain:not(.close, .back),
 .flow .btn,
@@ -327,7 +266,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   fill: currentColor;
 }
 .servicebox .bunch .lined:first-child {
-  padding-block: 21px;
+  padding-block: var(--card-inset);
 }
 .servicebox .lined > svg:first-child {
   width: 31px;
@@ -361,9 +300,6 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   text-wrap: pretty;
   letter-spacing: 0;
 }
-.model .flowbody {
-  gap: 21px;
-}
 .model .privacy {
   max-width: 435px;
   text-wrap: balance;
@@ -391,6 +327,32 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   border-radius: 8px;
   padding: 5px 10px;
   color: #d9d9df;
+}
+.mac header .setup-link.invite:enabled {
+  background: linear-gradient(#ffdb92, #efb75c);
+  border-color: #ffda92;
+  color: #281b0a;
+  font-weight: 625;
+}
+.mac header .setup-link.invite:enabled:hover {
+  background: linear-gradient(#ffe4ac, #ffc76f);
+}
+.mac header .setup-link.invite:focus-visible {
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mac header .setup-link.invite:enabled:not(:focus-visible) {
+    animation: setup-glow 3.2s ease-in-out infinite;
+  }
+}
+@keyframes setup-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 6px #f7b34821;
+  }
+  50% {
+    box-shadow: 0 0 14px #f7b34866;
+  }
 }
 .model .titles .plain,
 .model .titles .btn {
@@ -445,9 +407,9 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 .model .cutoffs .lined {
   min-height: 42px;
-  padding: 6px 16px;
+  padding: 6px var(--card-inset);
   font-size: 13px;
-  gap: 10px;
+  gap: var(--s3);
 }
 .model .cutoffs .lined svg {
   margin: 0;
@@ -490,54 +452,40 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   box-shadow: 0 0 0 2px #fac05a20;
 }
 .preferences .settings-card {
-  width: 100%;
-  max-width: 740px;
-  padding: 0 var(--pad) var(--pad);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
-.detail.preferences > .settings-card:not(.results-card) {
+.settings-body {
   padding: 0 var(--pad) var(--pad);
-  background: linear-gradient(130deg, #1d1e23, #18191e 70%);
-}
-.detail.preferences > .settings-card:not(.results-card) > .panel-head {
-  height: 76px;
-  margin: 0 calc(-1 * var(--pad));
-  padding: 0 var(--pad);
-  background: radial-gradient(ellipse at 66% -40%, #db842533, transparent 65%);
-}
-.preferences .settings-card::after {
-  display: none;
-}
-.preferences .panel-title {
-  font-size: 21px;
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .preferences .set-group {
-  margin-top: 20px;
+  --group-heading: 28px;
+  margin-top: var(--group-heading);
   position: relative;
   overflow: visible;
 }
-.preferences .set-group:first-of-type {
-  margin-top: 33px;
-}
 .preferences .set-group + .set-group {
-  margin-top: 43px;
+  margin-top: calc(var(--group-heading) + var(--section-gap));
 }
 .preferences .set-group-head {
   position: absolute;
   bottom: 100%;
   left: 0;
 }
-.preferences .set-group-name {
-  margin-bottom: 7px;
-}
 .preferences .set-row {
   margin: 0;
-  padding: 10px 16px;
-  gap: 12px;
+  padding: 10px var(--card-inset);
+  gap: var(--s3);
   align-items: flex-start;
   background: none;
   border: 0;
   border-radius: 0;
+}
+.preferences .set-row:has(.set-select) {
+  flex-wrap: nowrap;
 }
 .preferences .set-row + .set-row {
   border-top: 1px solid var(--hair);
@@ -618,17 +566,16 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   background: white;
 }
 .confirm-change {
-  width: min(390px, 100% - 44px);
   padding: 24px;
   background: linear-gradient(145deg, #2c2d33, #212227);
-  border-color: #ffffff29;
+  border: 1px solid #ffffff29;
+  border-radius: 18px;
+  text-align: center;
+  color: var(--text);
+  overflow-wrap: anywhere;
   box-shadow:
     0 18px 56px #0008,
     inset 0 1px #ffffff12;
-}
-.confirm-change::backdrop {
-  background: #08090d99;
-  backdrop-filter: blur(4px);
 }
 .confirm-change img {
   width: 58px;
@@ -637,10 +584,14 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   filter: drop-shadow(0 3px 4px #0004);
 }
 .confirm-change h2 {
+  margin: 1px 0 8px;
   font-size: 19px;
+  line-height: 1.3;
   letter-spacing: -0.03em;
 }
 .confirm-change p {
+  margin: 0 auto 10px;
+  white-space: pre-line;
   font: 13.5px / 1.53 var(--font-ui);
   text-wrap: pretty;
   color: #d1d2db;
@@ -650,6 +601,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   color: var(--honey);
 }
 .confirm-change form {
+  display: flex;
   margin-top: 21px;
   gap: 11px;
 }
@@ -792,7 +744,7 @@ dialog.confirm-change form[method] button.danger {
   display: flex;
   align-items: flex-start;
   flex-wrap: nowrap;
-  gap: 12px;
+  gap: var(--s3);
   color: var(--muted);
   font-size: 12.5px;
   line-height: 19px;
@@ -926,52 +878,47 @@ code.name strong {
 #queue .punctuated > :is(code.name, .est-tip) {
   max-width: calc(100% - 0.5em);
 }
-.flow button:enabled:hover,
-.preferences button:enabled:hover {
-  filter: brightness(1.16);
+.flow .tabs button:enabled:not([aria-pressed="true"]):hover {
+  color: var(--ink);
+}
+.mac
+  :is(
+    .panel-head .plain.close,
+    .panel-head .plain.back,
+    .cell .plain,
+    .bar .gear,
+    .detail-close,
+    .dismiss,
+    .profile .remove,
+    .row-values .plain
+  ):enabled:hover {
+  background-color: #ffffff15;
+}
+.mac
+  :is(
+    button.lined,
+    .model-link,
+    .draft-list button:not(.close),
+    .cell .select:not([aria-current])
+  ):enabled:hover {
   background-color: #ffffff09;
+}
+.sheet.flow .btn.approve:enabled:hover {
+  filter: none;
+  background: linear-gradient(#ffe1a3, #f8c46a);
 }
 @media (max-width: 600px) {
   :root {
-    --pad: 18px;
+    --pad: var(--compact-pad);
+    --card-inset: 14px;
+    --section-gap: var(--s4);
   }
   .sheet.flow {
     width: calc(100% - 24px);
   }
-  .flow .panel-head {
-    height: 81px;
-    gap: 11px;
-  }
-  .flow .panel-title {
-    font-size: 22px;
-  }
-  .flow .relief,
-  .preferences .relief {
-    right: -3px;
-    width: 285px;
-    height: auto;
-    mask-image: radial-gradient(ellipse 42% 77% at 58% 17%, #000 0%, #000a 53%, transparent 100%);
-  }
-  .model .relief,
-  .preferences .relief {
-    right: 0;
-    width: 217px;
-  }
   .flow .tabs {
     gap: 0;
     justify-content: space-between;
-  }
-  .flow .tabs button {
-    font-size: 13px;
-    gap: 6px;
-  }
-  .flow .bunch .lined {
-    padding: 12px 14px;
-    gap: 12px;
-  }
-  .model .flowbody {
-    gap: 16px;
-    padding-bottom: 18px;
   }
   .model .actions:has(p) {
     flex-wrap: wrap;
@@ -994,32 +941,14 @@ code.name strong {
     padding-top: 13px;
   }
   .model .cutoffs .lined {
-    padding: 5px 13px;
+    padding-block: 5px;
     min-height: 40px;
   }
   .meter {
     width: 100px;
   }
-  .preferences .settings-card {
-    --pad: 13px;
-    border-radius: 15px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) > .panel-head {
-    height: 67px;
-    gap: 9px;
-  }
-  .preferences .relief {
-    width: 180px;
-  }
-  .preferences .panel-title {
-    font-size: 17px;
-  }
-  .preferences .panel-head img {
-    width: 30px;
-    height: 30px;
-  }
   .preferences .set-row {
-    padding: 12px;
+    padding: var(--s3) var(--card-inset);
     gap: 9px;
   }
   .preferences .set-desc {
@@ -1061,36 +990,16 @@ code.name strong {
     gap: 4px;
   }
 }
-.model .relief {
-  mask-image: radial-gradient(ellipse 38% 62% at 58% 11%, #000 0%, #000e 44%, transparent 100%);
-}
-.flow .panel-head,
-.preferences .panel-head {
-  border-radius: 0;
-}
-.flow .plain.close,
-.preferences .detail-close {
-  background: #292a2edd;
-}
 .model .titles .plain,
 .flow .tabs button {
   white-space: nowrap;
 }
 @media (min-width: 601px) {
-  .preferences .set-group:first-of-type {
-    margin-top: 27px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) {
-    padding-bottom: 17px;
-  }
   .model .privacy {
     font-size: 13.5px;
   }
 }
 @media (max-width: 600px) {
-  .preferences .set-group + .set-group {
-    margin-top: 49px;
-  }
   .model .value {
     width: 65px;
   }
@@ -1100,22 +1009,11 @@ code.name strong {
   }
 }
 @media (min-width: 601px) {
-  .model:has(.typesafe) .relief {
-    width: 365px;
-    height: auto;
-    right: 9px;
-  }
   .preferences .set-row {
     padding-block: 9px;
   }
   .preferences .set-desc {
     line-height: 1.4;
-  }
-  .preferences .set-group + .set-group {
-    margin-top: 42px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) {
-    padding-bottom: 15px;
   }
 }
 .confirm-change p + p {
@@ -1127,7 +1025,7 @@ code.name strong {
 }
 .flow .tabs {
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
 .assurance {
   display: grid;
@@ -1166,18 +1064,6 @@ code.name strong {
 }
 .sheet.flow .use-row .btn {
   min-width: 100px;
-}
-.flow .panel-head,
-.detail.preferences > .settings-card:not(.results-card) > .panel-head {
-  background: radial-gradient(ellipse at 68% -45%, #da992638, transparent 71%);
-}
-.flow .panel-head .relief,
-.detail.preferences .panel-head .relief {
-  width: 405px;
-  height: auto;
-  right: -40px;
-  top: -3px;
-  mask-image: radial-gradient(ellipse 52% 62% at 56% 0%, black 2%, #000b 45%, transparent 100%);
 }
 .flow .bunch .add-row {
   color: var(--honey);
@@ -1222,7 +1108,7 @@ code.name strong {
 .use-row {
   padding: 16px;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
 .use-row {
   border-top: 1px solid var(--hair);
@@ -1255,7 +1141,7 @@ code.name strong {
 }
 .resource-name,
 .commands {
-  gap: 12px;
+  gap: var(--s3);
 }
 .resource-name > svg {
   color: #b4b6c4;
@@ -1299,22 +1185,12 @@ code.name strong {
   opacity: 1;
 }
 @media (max-width: 600px) {
-  .flow .panel-head .relief,
-  .detail.preferences .panel-head .relief {
-    width: 300px;
-    right: -44px;
-  }
-  .model .panel-head .relief,
-  .detail.preferences .panel-head .relief {
-    width: 231px;
-    right: -26px;
-  }
   .flow .tabs {
     gap: 6px;
   }
   .flow .tabs button {
     font-size: 12.5px;
-    gap: 4px;
+    gap: 6px;
     padding-inline: 0;
   }
   .flow .tabs button svg {
@@ -1322,8 +1198,7 @@ code.name strong {
     height: 15px;
   }
   .servicebox .bunch .lined:first-child {
-    gap: 8px;
-    padding: 16px 12px;
+    column-gap: 10px;
   }
   .flow.servicebox .lined > .plain {
     padding-inline: 8px;
@@ -1369,13 +1244,6 @@ code.name strong {
 .model .key:not(:has(.danger)) .field input {
   border-color: #ffffff30;
 }
-.flow .panel-head .panel-title small {
-  font: 440 12.5px / 1.35 var(--font-ui);
-  display: block;
-  color: var(--sub);
-  margin-top: 5px;
-  letter-spacing: 0;
-}
 .flow.servicebox .lined > .plain {
   margin: 0;
 }
@@ -1385,16 +1253,6 @@ code.name strong {
 }
 .model-mark.openai {
   background: linear-gradient(145deg, #40434a, #292a31);
-}
-.preferences #settingsTitle small {
-  display: block;
-  margin-top: 3px;
-  font: 480 13px / 1.3 var(--font-ui);
-  color: #c3c4ce;
-  letter-spacing: 0;
-}
-.flow.library .flowbody {
-  gap: 16px;
 }
 .library .assurance p {
   font-size: 12.5px;
@@ -1424,9 +1282,6 @@ code.name strong {
   .library .bunch .lined {
     min-height: 56px;
     padding-block: 9px;
-  }
-  .library .flowbody {
-    padding-bottom: 20px;
   }
   .model .use-row .privacy {
     font-size: 12px;
@@ -1474,8 +1329,8 @@ code.name strong {
   justify-content: center;
   flex: none;
   gap: 4px;
-  width: 47px;
-  height: 29px;
+  width: 44px;
+  height: var(--close-size);
   padding: 0;
   border: 1px solid #ffffff21;
   border-radius: 9px;
@@ -1541,7 +1396,7 @@ code.name strong {
   color: #15161b;
 }
 #palette button:is(:hover, :focus-visible) {
-  filter: brightness(1.16);
+  background-color: #ffffff15;
 }
 #palette button svg {
   width: 16px;
@@ -1550,9 +1405,6 @@ code.name strong {
 }
 #palette button[aria-pressed="false"] svg {
   display: none;
-}
-.profile .panel-title {
-  font-size: 21px;
 }
 .profile .field > span {
   font-size: 12px;
@@ -1738,6 +1590,18 @@ code.name strong {
 .mac .ix-row.done .ix-side {
   font-size: 11.5px;
 }
+.mac .detail-close {
+  padding: 0;
+}
+.mac .pane-close,
+.mac .results-card > .panel-head > .detail-close {
+  flex: none;
+  width: var(--close-size);
+  height: var(--close-size);
+}
+.mac #queue .pane-close {
+  margin-block: -6px;
+}
 .mac .pane-close,
 .mac .results-card .detail-close,
 .mac .about .dismiss {
@@ -1747,6 +1611,7 @@ code.name strong {
   color: #c0c1c6;
 }
 .mac #queue .pd-who {
+  padding-right: 0;
   margin-bottom: 15px;
 }
 .mac #queue .intent,
@@ -1853,6 +1718,9 @@ code.name strong {
   height: 68px;
   padding-inline: 20px;
 }
+.mac .results-card > .panel-head {
+  padding-right: var(--s3);
+}
 .mac .results-card .panel-title {
   font-size: 19px;
   letter-spacing: -0.035em;
@@ -1951,7 +1819,7 @@ code.name strong {
     padding: 9px;
   }
   .mac .results-card .panel-head {
-    padding-inline: 14px;
+    padding-left: 14px;
     height: 55px;
   }
   .mac .results-card .relief {
@@ -1960,6 +1828,7 @@ code.name strong {
 }
 .mac .engine-list {
   display: block;
+  overflow: auto;
 }
 .engine-list h2 {
   margin-left: var(--pad);
@@ -1977,49 +1846,28 @@ code.name strong {
 }
 .engine-list .engine {
   font-size: 12.5px;
-  gap: 14px;
+  padding-inline: var(--card-inset);
+  gap: var(--s3);
 }
 .engine-list .engine b {
   font-weight: 550;
 }
 .engine-list .engine:first-child {
   background: #ffffff03;
-  box-shadow: none;
 }
 .engine-list footer {
   justify-content: flex-end;
   padding: 13px 16px;
 }
-.mac .profile {
-  --pad: 22px;
-}
-.profile.flow .panel-head {
-  height: 69px;
-  gap: 11px;
-}
-.profile .panel-head img {
-  width: 33px;
-  height: 33px;
-}
-.profile .panel-head > span:last-child {
-  color: #d3d4dc;
-  font-weight: 500;
-  letter-spacing: 0;
-}
 .profile .formbody {
-  padding: 0 var(--pad) 14px;
-  gap: 9px;
+  padding: 0 var(--pad) var(--s4);
+  gap: 10px;
   line-height: 1.32;
-}
-.profile .formbody > .field,
-.profile .formrow .field,
-.profile .credentials .field {
-  gap: 4px;
 }
 .profile .formbody .set-note {
   font-style: normal;
   color: var(--sub);
-  margin-top: -4px;
+  margin-top: 0;
 }
 .profile :is(.field > .confirm-input, .choice, .saved, .paste, .command .terminal) {
   background: #121318;
@@ -2055,7 +1903,7 @@ code.name strong {
   color: var(--danger);
 }
 .profile .before {
-  padding: 11px 13px;
+  padding: var(--s3) var(--card-inset);
 }
 .profile .before .toolrow {
   border: 0;
@@ -2064,18 +1912,8 @@ code.name strong {
 .profile .commands {
   display: block;
 }
-.profile:has(.command) .formbody {
-  gap: 7px;
-  padding-bottom: 10px;
-}
-.profile:has(.command) .before {
-  padding-block: 8px;
-}
 .profile .command {
   margin-top: 7px;
-}
-.profile:has(.command) .panel-head {
-  height: 64px;
 }
 .mac #detail .pd-who .harness-badge {
   color: #a0cdfc;
@@ -2090,7 +1928,7 @@ code.name strong {
 }
 .profile .toolrow .set-desc {
   color: var(--sub);
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .profile .switch {
   width: 34px;
@@ -2117,24 +1955,19 @@ code.name strong {
 .profile.flow footer .test {
   margin-right: auto;
 }
-.profile.flow footer .plain.danger {
-  color: var(--danger);
-  padding-inline: 7px;
+.profile.flow footer .plain.remove {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.profile.flow footer .cancel {
+  min-width: 66px;
 }
 .profile .testresult {
   padding: 8px 13px;
 }
-.profile:has(.testresult, .paste) .formbody {
-  gap: 7px;
-}
-.profile:has(.paste) .field {
-  line-height: 1.22;
-}
 .profile:has(.paste) .rule {
   font-size: 11.5px;
-}
-.profile:has(.paste) .before {
-  padding-block: 8px;
 }
 .profile .saved,
 .profile .warning.failure {
@@ -2150,11 +1983,11 @@ code.name strong {
   color: var(--ink);
 }
 .access .flowbody {
-  gap: 12px;
+  gap: 10px;
 }
 .access .identity {
-  padding: 14px;
-  gap: 10px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
 }
 .access .identity .harness-badge {
   background: linear-gradient(140deg, #324963, #232f43);
@@ -2165,7 +1998,7 @@ code.name strong {
   fill: currentColor;
 }
 .access .flowbody > b {
-  margin-top: 9px;
+  margin-top: calc(var(--section-gap) - 10px);
   font-size: 13px;
   color: #c1c2ca;
   font-weight: 560;
@@ -2177,9 +2010,6 @@ code.name strong {
 .access .lined .activity {
   margin-left: auto;
   flex-shrink: 0;
-}
-.setup .flowbody {
-  gap: 17px;
 }
 .setup .connected {
   font-size: 13px;
@@ -2205,9 +2035,6 @@ code.name strong {
   font-size: 13px;
 }
 @media (max-width: 600px) {
-  .mac .profile {
-    --pad: 15px;
-  }
   .profile .formrow.port {
     grid-template-columns: 1fr 1.3fr 58px;
     gap: 8px;
@@ -2236,18 +2063,9 @@ code.name strong {
   .profile .command .more {
     grid-column: 4;
   }
-  .profile .before {
-    padding-inline: 10px;
-  }
   .profile .formbody .field > .confirm-input {
     padding-inline: 8px;
     font-size: 12px;
-  }
-  .setup .tabs button {
-    gap: 4px;
-  }
-  .access .identity {
-    padding: 12px;
   }
 }
 .engine-list .engine:first-child svg {
@@ -2320,9 +2138,7 @@ code.name strong {
   letter-spacing: -0.035em;
 }
 .mac .request-title .pane-close {
-  position: static;
-  flex: none;
-  margin: 0;
+  margin: -1px 0;
 }
 .mac .request-title + #detailBody {
   padding-top: 6px;
@@ -2395,7 +2211,7 @@ code.name strong {
 .mac .profile .formbody .rule {
   font: 530 12px / 1.45 var(--font-ui);
   color: #c8c9d1;
-  gap: 12px;
+  gap: var(--s3);
 }
 .mac .profile .formbody .rule::before {
   flex: 0 0 20px;
@@ -2433,16 +2249,16 @@ code.name strong {
     padding-block: 6px;
   }
   .mac .agent-group:has(.agent-chip:nth-child(3)) {
-    justify-content: space-between;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: 36px;
+    max-height: 80px;
+    gap: 8px;
     width: 100%;
+    scroll-snap-type: y mandatory;
   }
   .mac .agents-strip:has(.agent-chip:nth-child(3)) .strip-label {
     display: none;
-  }
-  .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip {
-    gap: 4px;
-    font-size: 11.5px;
   }
   .mac .request-title {
     font-size: 17px;
@@ -2586,9 +2402,15 @@ code.name strong {
 @media (max-width: 600px) {
   .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip {
     display: grid;
-    grid-template-columns: auto auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 3px 4px;
     height: auto;
+    font-size: 11.5px;
+    scroll-snap-align: start;
+  }
+  .mac .agent-chip .ac-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip .activity {
     grid-column: 2;
@@ -2603,9 +2425,6 @@ code.name strong {
 
 .setup-step pre > .command-word {
   display: inline-block;
-}
-.confirm-change p {
-  white-space: pre-line;
 }
 .model .percent input[aria-invalid="true"] {
   border-color: var(--danger);

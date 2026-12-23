@@ -1,11 +1,12 @@
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { brand, type Color, failure } from "./appearance";
+import { type Color, failure, heading, setText } from "./appearance";
 import { getModels, recipient } from "./models";
 import { connectionControls, explain, helpAuto, modeDescription } from "./modes";
 import type { Directory, Profile } from "./profile";
 import { identity } from "./rail";
 import type { Snapshot } from "./review";
+import { showSheet } from "./sheet";
 
 export type Settings = {
   color?: Color;
@@ -33,9 +34,9 @@ export function settingsHtml(profile: Profile) {
     `<div class="set-group-head"><span class="set-group-name">${name}</span></div>`;
   const row = (name: string, description: string, control: string, style = "") =>
     `<div class="set-row ${style}"><div class="set-text"><span class="set-name">${name}</span><span class="set-desc">${description}</span></div><span class="set-control">${control}</span></div>`;
-  return `<div class="detail-card settings-card" aria-labelledby="settingsTitle">
- <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${identity(profile)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
- <section class="set-group">${section(`${keyIcon}Permissions`)}
+  return `<div class="settings-card" aria-labelledby="settingsTitle">
+ ${heading("Settings", { context: identity(profile), id: "settingsTitle", close: "Close settings" })}
+ <div class="settings-body"><section class="set-group">${section(`${keyIcon}Permissions`)}
  ${row("Execution mode", modeDescription, '<span class="quick inline"></span>', "execution")}
  ${row("Auto-stop long queries", "Ask the database to cancel an approved query once it has run this long on this connection.", `<select class="set-select" data-setting="autoStopMinutes" aria-label="Auto-stop long queries after">${[0, 1, 5, 15, 30].map((n) => `<option value="${n}"${n === (s.autoStopMinutes ?? 0) ? " selected" : ""}>${n ? `${n} min` : "Never"}</option>`).join("")}</select>`)}
  <button type="button" class="set-row model-link" data-permissions><span class="set-name">Tables and columns</span><span class="set-control">Edit permissions${chevronRight}</span></button>
@@ -46,7 +47,7 @@ export function settingsHtml(profile: Profile) {
  <section class="set-group">${section(`${historyIcon}History`)}
  ${row("Recently resolved", "How many of the latest decisions the Queue shows.", `<select class="set-select" data-setting="recentlyResolved" aria-label="Recently resolved count">${[10, 20, 50].map((n) => `<option value="${n}" ${n === s.recentlyResolved ? "selected" : ""}>${n}</option>`).join("")}</select>`)}
  </section>
- ${failure}</div>`;
+ ${failure}</div></div>`;
 }
 
 export function preferences(
@@ -84,7 +85,7 @@ export function preferences(
       enabled: !enabled,
     };
     bar.setAttribute("aria-checked", String(enabled));
-    bar.querySelector(".auto-value")!.textContent = enabled ? "On" : "Off";
+    setText(bar.querySelector(".auto-value"), enabled ? "On" : "Off");
     const recipientName = panel.querySelector("[data-recipient]");
     if (recipientName && model && selected?.inUse) recipientName.innerHTML = recipient(model);
     for (const toggle of panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
@@ -153,34 +154,44 @@ export function preferences(
       }
     };
   }
-  void getModels()
-    .then((value) => {
-      catalog = value;
-      if (state) update(state);
-    })
-    .catch(() => {});
+  async function loadCatalog() {
+    catalog = await getModels().catch(() => undefined);
+    if (state) update(state);
+  }
+  void loadCatalog();
   function open(opener: HTMLElement) {
-    const view = document.createElement("section");
-    view.className = "detail preferences";
+    const view = document.createElement("dialog");
+    view.className = "sheet-host preferences";
+    view.setAttribute("aria-labelledby", "settingsTitle");
     view.innerHTML = settingsHtml(profile);
     const close = view.querySelector<HTMLButtonElement>("[data-close]")!;
     panel.append(view);
-    panel.classList.add("show-preferences");
+    showSheet(view);
     const controls = view.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
       '[data-setting]:not([data-setting="automatic"])',
     );
     const automatic = view.querySelector<HTMLInputElement>('[data-setting="automatic"]')!;
     const change = view.querySelector<HTMLButtonElement>("[data-model]")!;
     const error = view.querySelector<HTMLElement>("[role=alert]")!;
-    change.onclick = models;
-    view.querySelector<HTMLButtonElement>("[data-permissions]")!.onclick = permissions;
+    change.onclick = () => {
+      close.click();
+      models();
+    };
+    view.querySelector<HTMLButtonElement>("[data-permissions]")!.onclick = () => {
+      close.click();
+      permissions();
+    };
     automatic.disabled = true;
     explain(view.querySelector(".help-auto")!);
     if (state) update(state);
     if (!catalog) view.querySelector("[data-recipient]")!.textContent = "Unavailable";
+    view.oncancel = (event) => {
+      event.preventDefault();
+      if (!view.inert) close.click();
+    };
     close.onclick = () => {
+      view.close();
       view.remove();
-      panel.classList.remove("show-preferences");
       opener.focus();
       changed();
     };
@@ -207,5 +218,5 @@ export function preferences(
     for (const control of controls) control.onchange = () => save(control);
   }
   gear.onclick = () => open(gear);
-  return update;
+  return (snapshot?: Snapshot) => (snapshot ? update(snapshot) : void loadCatalog());
 }

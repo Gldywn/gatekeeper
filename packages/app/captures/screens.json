@@ -20,7 +20,13 @@
     "",
     "click .bar .gear",
     "click .quick.inline [data-choose=write]",
-    "see dialog[open]"
+    "see dialog.confirm-change[open]"
+  ],
+  "raise-destructive": [
+    "",
+    "click .bar .gear",
+    "click .quick.inline [data-choose=destructive]",
+    "see dialog.confirm-change[open] .typed input"
   ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
   "settings-tab-hover": [
@@ -46,12 +52,13 @@
     "see .flow.model"
   ],
   "usage-detail": ["open=settings", "click .more-data", "see dialog.usage-detail[open]"],
+  "quit-over-usage": ["open=settings&running=12&view=quit", "see dialog.quit[open]"],
   "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
   "agent-revoke": [
     "open=agents",
     "click [data-agent]",
     "click [data-withdraw]",
-    "see dialog[open]"
+    "see dialog.confirm-change[open]"
   ],
   "tables": [
     "open=settings",
@@ -79,6 +86,13 @@
     "click .tabs .permissions",
     "click .mailbox button",
     "see .suggestion"
+  ],
+  "pending-detail": [
+    "open=settings&marks=1",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "see .proposal-detail"
   ],
   "ask-permissions": [
     "open=settings",
@@ -112,13 +126,13 @@
   "issue-bug": [
     "drafts=1",
     "click .fb",
-    "click .draft-list button",
+    "click .draft-list [data-draft]",
     "see dialog.issue-draft[open]"
   ],
   "issue-error": [
     "drafts=1&feedback=error",
     "click .fb",
-    "click .draft-list button",
+    "click .draft-list [data-draft]",
     "click .issue-actions .btn",
     "see .issue-draft [role=alert]"
   ],
@@ -130,8 +144,13 @@
   "import-many": ["view=import&imports=partial", "see .imports .filter"],
   "edit-form": ["", "click .cell .plain", "see .sheet.profile"],
   "edit-bin-hover": ["", "click .cell .plain", "see .sheet.profile", "hover .profile .remove"],
-  "edit-remove": ["", "click .cell .plain", "click .profile .remove", "see dialog[open]"],
-  "edit-color": ["", "click .cell .plain", "click .tone-selector", "see dialog[open]"],
+  "edit-remove": [
+    "",
+    "click .cell .plain",
+    "click .profile .remove",
+    "see dialog.confirm-change[open]"
+  ],
+  "edit-color": ["", "click .cell .plain", "click .tone-selector", "see #palette[open]"],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
   "test-failed": ["profiles=0&view=test&cause=password", "see .warning.failure"],
   "first-step": [
@@ -145,12 +164,41 @@
   "audit-export": ["view=export", "see dialog.audit-export[open]"],
   "about": ["open=about", "see dialog.about[open]"],
   "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],
+  "update-over-settings": [
+    "view=checkUpdate&update=available&wait=400",
+    "see .preferences[open]",
+    "see dialog[open] .notes"
+  ],
+  "update-dock": [
+    "open=checkUpdate&update=available",
+    "click .confirm-change button[autofocus]",
+    "see main[data-update] .ver-dock"
+  ],
+  "version-settings": [
+    "open=checkUpdate&update=available",
+    "click .confirm-change button[autofocus]",
+    "click main[data-update] .ver-dock",
+    "see .tabs .service[aria-pressed=true]"
+  ],
   "update-current": ["open=checkUpdate", "see dialog.current[open] [value=yes]"],
   "state-lost": ["health=lost&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-failed3": ["health=3&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-off": ["health=off&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-opening": ["health=opening", "see .bar .inspect [data-mark=start]"],
   "judging": ["view=pending&judging=1&auto=1&wait=60000", "see .auto-hive"],
+  "judging-covered": [
+    "view=pending&judging=1&auto=1&wait=60000&agents=0",
+    "see .auto-hive",
+    "click .bar .gear",
+    "see .settings-card"
+  ],
+  "judging-models": [
+    "view=pending&judging=1&auto=1&wait=60000",
+    "see .auto-hive",
+    "click .bar .gear",
+    "click .preferences [data-model]",
+    "see .tabs .models[aria-pressed=true]"
+  ],
   "model-cutoffs": [
     "open=settings",
     "click .tabs .models",
@@ -161,7 +209,7 @@
   "issue-feature": [
     "drafts=3",
     "click .fb",
-    "click .draft-list button:nth-of-type(2)",
+    "click .draft-list [data-draft]:nth-of-type(2)",
     "see dialog.issue-draft[open]"
   ],
   "service-stopped": ["open=settings&service=stopped", "see .servicebox[data-state=stopped]"],
@@ -179,5 +227,5 @@
     "click [data-deny-open], .deny-open",
     "see .deny-reason"
   ],
-  "confirm-unread": ["view=confirm&changes=unknown&mode=write", "see dialog[open]"]
+  "confirm-unread": ["view=confirm&changes=unknown&mode=write", "see dialog.confirm-change[open]"]
 }
