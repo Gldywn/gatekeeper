@@ -159,9 +159,6 @@ button.lined {
   border: 0;
   padding-block: 12px;
 }
-button.lined:enabled:hover {
-  background: var(--hi);
-}
 .lined + .lined {
   border-top: 1px solid var(--edge);
 }

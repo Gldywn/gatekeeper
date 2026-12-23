@@ -32,9 +32,7 @@
     inset 0 1px #fff1,
     0 1px 3px #0001;
 }
-.ask-button:hover,
-.ask-row:hover {
-  filter: brightness(1.19);
+.ask-button:hover {
   background-color: #f8cc6f0b;
 }
 .permissions h2 .ask-button {
@@ -274,7 +272,7 @@ dialog.ask-window:not([open]) {
   color: var(--honey);
 }
 .connect-inline:hover {
-  filter: brightness(1.2);
+  color: var(--ink);
 }
 .connect-inline:not([hidden]) + .quick-schema {
   border-top: 1px solid var(--hair);

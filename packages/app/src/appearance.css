@@ -29,7 +29,7 @@
   .preferences button {
     transition:
       background-color 0.15s,
-      filter 0.15s;
+      color 0.15s;
   }
 }
 :root {
@@ -801,10 +801,34 @@ dialog.confirm-change form[method] button.danger {
 #queue .cs-auto:has(.finding) .source {
   color: var(--honey);
 }
-.flow button:enabled:hover,
-.preferences button:enabled:hover {
-  filter: brightness(1.16);
+.flow .tabs button:enabled:not([aria-pressed="true"]):hover {
+  color: var(--ink);
+}
+.mac
+  :is(
+    .flow .plain.close,
+    .flow .plain.back,
+    .cell .plain,
+    .bar .gear,
+    .detail-close,
+    .dismiss,
+    .profile .remove,
+    .row-values .plain
+  ):enabled:hover {
+  background-color: #ffffff15;
+}
+.mac
+  :is(
+    button.lined,
+    .model-link,
+    .draft-list button,
+    .cell .select:not([aria-current])
+  ):enabled:hover {
   background-color: #ffffff09;
+}
+.sheet.flow .btn.approve:enabled:hover {
+  filter: none;
+  background: linear-gradient(#ffe1a3, #f8c46a);
 }
 @media (max-width: 600px) {
   :root {
@@ -1461,7 +1485,7 @@ dialog.confirm-change form[method] button.danger {
   color: #15161b;
 }
 #palette button:is(:hover, :focus-visible) {
-  filter: brightness(1.16);
+  background-color: #ffffff15;
 }
 #palette button svg {
   width: 16px;
@@ -2040,9 +2064,13 @@ dialog.confirm-change form[method] button.danger {
 .profile.flow footer .test {
   margin-right: auto;
 }
-.profile.flow footer .plain.danger {
-  color: var(--danger);
-  padding-inline: 7px;
+.profile.flow footer .plain.remove {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.profile.flow footer .cancel {
+  min-width: 66px;
 }
 .profile .testresult {
   padding: 8px 13px;

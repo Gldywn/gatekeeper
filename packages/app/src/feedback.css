@@ -63,8 +63,8 @@
   text-align: left;
   letter-spacing: -0.015em;
 }
-.draft-list button:is(:hover, :focus-visible) {
-  background: var(--soft);
+.draft-list button:focus-visible {
+  background: #ffffff09;
 }
 .draft-list b {
   display: block;
