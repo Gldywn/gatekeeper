@@ -409,18 +409,16 @@ main .gk :disabled {
   pointer-events: none;
 }
 main .gk .ver-dock {
-  gap: 4px;
-  font-weight: 450;
-}
-.ver-dock .available {
   display: none;
-}
-main[data-update] .ver-dock .available {
-  display: inline-flex;
+  padding: 0 6px;
   color: var(--ok);
-  margin-left: 2px;
+}
+main[data-update] .ver-dock {
+  display: inline-flex;
 }
 .mac .ver-dock svg {
+  width: 16px;
+  height: 16px;
   transform: none;
 }
 main .gk span.pane-tab {

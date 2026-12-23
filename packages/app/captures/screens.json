@@ -162,9 +162,14 @@
   "update-dock": [
     "open=checkUpdate&update=available",
     "click .confirm-change button[autofocus]",
-    "see main[data-update] .ver-dock .available"
+    "see main[data-update] .ver-dock"
   ],
-  "version-settings": ["", "click .ver-dock", "see .tabs .service[aria-pressed=true]"],
+  "version-settings": [
+    "open=checkUpdate&update=available",
+    "click .confirm-change button[autofocus]",
+    "click main[data-update] .ver-dock",
+    "see .tabs .service[aria-pressed=true]"
+  ],
   "update-current": ["open=checkUpdate", "see dialog.current[open] [value=yes]"],
   "state-lost": ["health=lost&view=status", "see .bar .inspect[aria-expanded=true]"],
   "state-failed3": ["health=3&view=status", "see .bar .inspect[aria-expanded=true]"],

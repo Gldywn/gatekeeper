@@ -1,4 +1,3 @@
-import { escapeName } from "../../ui/src/html";
 import {
   arrowUpCircleIcon,
   botIcon,
@@ -77,7 +76,7 @@ function instructions(profile: { name: string }) {
     <div class="pane-empty-host">${help}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
 }
 
-export function queue(version: string, profile?: { name: string; database: string }) {
+export function queue(profile?: { name: string; database: string }) {
   const marks = ["claude", "codex", "opencode"]
     .map((client) => `<span class="ae-tile">${harnessIcon(client)}</span>`)
     .join("");
@@ -103,7 +102,7 @@ export function queue(version: string, profile?: { name: string; database: strin
       ${profile ? instructions(profile) : ""}
     </div></div>
     <footer class="status-bar">
-      <button type="button" class="ver-dock" aria-haspopup="dialog" title="Settings"><span class="sr-only">Settings</span>Version <span class="num">${escapeName(version)}</span><span class="available" title="${updateAvailable}">${arrowUpCircleIcon}<span class="sr-only">${updateAvailable}</span></span></button>
+      <button type="button" class="ver-dock" aria-haspopup="dialog" aria-label="${updateAvailable} Settings" title="${updateAvailable}">${arrowUpCircleIcon}</button>
       <div class="cta-cluster">
         <button type="button" class="cta-fab star twinkle" aria-label="Star Gatekeeper on GitHub">${starGlyph}<span class="cta-lbl">Star on GitHub</span></button>
         <button type="button" class="cta-fab fb" aria-haspopup="dialog" aria-label="Give feedback">${feedbackGlyph}<span class="cta-lbl">Give feedback</span><strong hidden></strong></button>

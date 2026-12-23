@@ -140,7 +140,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     const current = profiles.find((p) => p.profileId === selected) ?? profiles[0];
     selected = current?.profileId;
     list.innerHTML = cells(profiles, selected);
-    panel.innerHTML = queue(version, current);
+    panel.innerHTML = queue(current);
     load(panel, current);
     list.onclick = (event) => {
       if (!(event.target instanceof Element)) return;
@@ -150,7 +150,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
       if (!button || !profile) return;
       if (button.matches(".plain")) return edit(profile);
       void revealTogether(panel, async () => {
-        const content = queue(version, profile);
+        const content = queue(profile);
         return () => {
           panel.innerHTML = content;
           selected = profile.profileId;

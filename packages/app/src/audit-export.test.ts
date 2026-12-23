@@ -111,7 +111,7 @@ describe("Audit Trail export", () => {
   });
 
   it("names one list action and defaults to seven days of Markdown", () => {
-    expect(queue("1").match(/aria-label="Export the Audit Trail"/g)).toHaveLength(1);
+    expect(queue().match(/aria-label="Export the Audit Trail"/g)).toHaveLength(1);
     const dialog = exportDialog(new Date(2026, 9, 22));
     expect(dialog.match(/name="period"/g)).toHaveLength(5);
     expect(dialog.match(/name="format"/g)).toHaveLength(3);
