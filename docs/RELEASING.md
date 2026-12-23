@@ -20,7 +20,7 @@ bumps three files from one source of truth: the root `package.json`, and the app
 the embedded service all use the Cargo version. The service checks that the
 host sends that version at startup.
 
-`packages/shared`, `server.json` and the skills stay at 1.3.1. Nothing bumps them any more.
+`packages/shared` and the skills stay at 1.3.1. Nothing bumps them any more.
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
 counts toward the next app release, including commits to the shared packages
@@ -344,10 +344,7 @@ Complete these steps once the first desktop release is available.
    which installs the frozen plugin. Change it only through a pull request to that repository.
 3. Set `macReleased` to `true` in [Install.astro](../landing/src/components/Install.astro)
    to enable the Mac download link.
-4. Update the [plugin guide](PLUGIN.md) to name build 1.3.2 and `gatekeeper-1.3.2.zip` for installation and updates.
-   Set the example plugin version in the [platform report](../.github/ISSUE_TEMPLATE/platform_report.yml) to 1.3.2.
-   The plugin’s Settings still show 1.3.1. Keep the npm server and both skills at 1.3.1.
-5. When reading Mac signups under `waitlist/`, skip `waitlist/windows/`.
+4. When reading Mac signups under `waitlist/`, skip `waitlist/windows/`.
 
 ## Landing survey
 

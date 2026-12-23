@@ -6,6 +6,7 @@
   <a href="https://github.com/Gldywn/gatekeeper/releases"><img src="https://img.shields.io/github/v/release/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=Release" alt="Latest release"></a>
   <a href="https://github.com/Gldywn/gatekeeper/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Gldywn/gatekeeper/ci.yml?branch=main&event=push&style=flat-square&labelColor=1c1e22&label=CI" alt="CI status on main"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=License" alt="MIT license"></a>
+  <!-- The Glama directory of MCP servers requires this link. -->
   <a href="https://glama.ai/mcp/servers/Gldywn/gatekeeper"><img src="https://glama.ai/mcp/servers/Gldywn/gatekeeper/badges/score.svg" alt="Gatekeeper score on Glama"></a>
 </p>
 

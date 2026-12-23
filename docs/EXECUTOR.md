@@ -4,8 +4,7 @@
 connection itself, and ships the conformance suite any other executor must pass. It is an
 internal, unpublished package: nothing shipped imports it.
 
-It was written for the plugin's [host contract](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/HOST-CONTRACT.md): the executor sits behind its execution
-operations, on the privileged side of a host, and never on the side a UI can reach.
+The executor sits on the privileged side of a host, never on the side a UI can reach.
 
 ## Native reads
 
@@ -138,7 +137,7 @@ the executor can refuse earlier than the host would, never later.
 | One statement per run | PostgreSQL: the extended protocol refuses a second statement (42601) |
 | Notifications from `NOTIFY` | PostgreSQL delivers them only when a transaction commits; every run rolls back |
 | Single use of an attempt, no dispatch after its deadline, caps, the connection settings below | The executor |
-| The approval, the reservation with the broker, that the text is the one the gate classified, lease renewals, offering Stop | The privileged caller (the host) |
+| The approval, the reservation, that the text is the one the gate classified, lease renewals, offering Stop | The privileged caller (the host) |
 | Maintenance commands, effects outside the transaction | The gate above, and the database role's rights |
 
 A read-only transaction lets some maintenance commands run: `ANALYZE`, and `CLUSTER` or
