@@ -212,15 +212,17 @@ export function connectionControls(
         if (focused) trigger.focus({ preventScroll: true });
         continue;
       }
-      const options = Object.entries(modeNames)
-        .map(([m, name]) => {
-          const active = m === mode;
-          return `<button data-choose="${m}" aria-label="${name}" aria-pressed="${active}" ${disabled ? "disabled" : ""}><span class="mode-symbol">${active ? checkIcon : ""}</span><span class="mode-label">${name}</span></button>`;
-        })
-        .join("");
-      group.innerHTML = inline
-        ? options
-        : `<button data-mode-trigger ${disabled ? "disabled" : ""}><span>${modeNames[mode]}</span>${chevrons}</button><div class="mode-sheet" role="group" aria-label="Execution mode" hidden>${options}</div>`;
+      if (!inline || !group.querySelector("[data-choose]")) {
+        const options = Object.entries(modeNames)
+          .map(([m, name]) => {
+            const symbol = inline ? icons[m as AccessMode] : m === mode ? checkIcon : "";
+            return `<button data-choose="${m}" aria-label="${name}"><span class="mode-symbol">${symbol}</span><span class="mode-label">${name}</span></button>`;
+          })
+          .join("");
+        group.innerHTML = inline
+          ? options
+          : `<button data-mode-trigger ${disabled ? "disabled" : ""}><span>${modeNames[mode]}</span>${chevrons}</button><div class="mode-sheet" role="group" aria-label="Execution mode" hidden>${options}</div>`;
+      }
       const trigger = group.querySelector<HTMLButtonElement>("[data-mode-trigger]");
       const sheet = group.querySelector<HTMLElement>(".mode-sheet");
       const close =
@@ -232,7 +234,7 @@ export function connectionControls(
             )
           : undefined;
       const choices = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-choose]"));
-      if (focused)
+      if (focused && !group.contains(document.activeElement))
         (trigger ?? choices.find((c) => c.dataset.choose === mode))?.focus({ preventScroll: true });
       group.onkeydown = (e) => {
         if (sheet?.hidden || !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key))
@@ -246,6 +248,9 @@ export function connectionControls(
       };
       for (const option of choices) {
         const next = option.dataset.choose as AccessMode;
+        option.setAttribute("aria-pressed", String(next === mode));
+        option.disabled = disabled;
+        delete option.dataset.gesture;
         const request = {
           action: "mode",
           ...context,
