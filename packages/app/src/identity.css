@@ -1,8 +1,13 @@
+:root {
+  --connection-mark: 32px;
+  --connection-gap: 12px;
+  --label-gap: 7px;
+}
 .mini-cell {
   display: grid;
   place-items: center;
   position: relative;
-  width: 32px;
+  width: var(--connection-mark);
   height: 36px;
   color: var(--tone);
   font: 650 15px / 1 var(--font-ui);
@@ -32,9 +37,12 @@
   min-width: 0;
 }
 .destination {
-  gap: 3px;
+  gap: var(--connection-gap);
   letter-spacing: normal;
   color: var(--ink);
+}
+:is(.panel-context, .arm-context, .proposal-modal, .destination-line) .destination {
+  gap: var(--label-gap);
 }
 .name-text {
   display: grid;
@@ -309,7 +317,7 @@
   margin-right: auto;
 }
 .suggestions .proposal :is(.target, .why, .review-link) {
-  margin-left: 44px;
+  margin-left: calc(var(--connection-mark) + var(--connection-gap));
 }
 .rec-source {
   display: flex;
@@ -322,11 +330,6 @@
   font: 450 12px var(--font-ui);
   text-align: right;
   max-width: 38%;
-}
-@media (max-width: 600px) {
-  .suggestions .proposal :is(.target, .why, .review-link) {
-    margin-left: 42px;
-  }
 }
 .catalog:is(.memories, .proposal-detail) .panel-head {
   height: 106px;
@@ -367,7 +370,7 @@
   --mark: 1.13em;
   display: inline-block;
   position: relative;
-  padding-left: calc(var(--mark) + 3px);
+  padding-left: calc(var(--mark) + var(--label-gap));
   max-width: 100%;
   overflow-wrap: anywhere;
   color: var(--tone);
