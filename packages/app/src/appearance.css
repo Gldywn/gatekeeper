@@ -1487,11 +1487,7 @@ code.name strong {
   font-size: 17px;
   letter-spacing: -0.035em;
 }
-.mac .bar .chip-path {
-  font-size: 12.5px;
-}
-.mac .bar .gear,
-.mac .bar .sa-hint {
+.mac .bar .gear {
   border-radius: 8px;
   background: #ffffff09;
   color: #c5c6cf;
@@ -1779,9 +1775,6 @@ code.name strong {
   }
   .mac .conn-chip .chip-name {
     font-size: 14px;
-  }
-  .mac .bar .chip-path {
-    font-size: 11px;
   }
   .mac .app-top .context {
     padding-inline: 10px;
@@ -2083,9 +2076,6 @@ code.name strong {
   line-height: 1.15;
   padding: 0;
 }
-.mac .bar .chip-path {
-  font-size: 11.5px;
-}
 .mac .agent-group {
   gap: 24px;
 }
@@ -2280,7 +2270,6 @@ code.name strong {
     gap: 6px;
   }
 }
-.mac .chip-db,
 .mac .setup .connected svg {
   grid-row: span 2;
   color: var(--honey);
