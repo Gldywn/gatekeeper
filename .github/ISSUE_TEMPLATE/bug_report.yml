@@ -7,7 +7,6 @@ body:
       value: |
         A suspected vulnerability goes through the [security policy](https://github.com/Gldywn/gatekeeper/security/policy), never a public issue.
         For the Beekeeper Studio plugin, see the [plugin guide](https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md).
-        To report how the plugin works on Windows or Linux, use the [platform report](https://github.com/Gldywn/gatekeeper/issues/new?template=platform_report.yml).
   - type: dropdown
     id: piece
     attributes:
