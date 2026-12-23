@@ -186,15 +186,10 @@
 .mac .usage-detail .crest .prisms > :is(ellipse, use) {
   display: none;
 }
-.mac .usage-detail .flowbody {
-  gap: 19px;
-  padding-bottom: 21px;
-}
 .mac .usage-detail .flowbody > section {
   min-width: 0;
 }
 .mac .usage-detail h2 {
-  margin-bottom: 9px;
   align-items: baseline;
   flex-wrap: wrap;
 }
@@ -278,14 +273,14 @@
     0 1px 3px #0003;
   border-radius: 13px;
   border: 1px solid #ffffff0c;
-  padding: 2px 16px;
+  padding: 2px var(--card-inset);
   container-type: inline-size;
 }
 .signal-line {
   position: relative;
   display: grid;
   grid-template-columns: 19px minmax(0, 1fr) max-content;
-  gap: 11px;
+  gap: 12px;
   align-items: center;
   min-height: 43px;
   color: #edecf1;

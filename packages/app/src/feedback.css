@@ -35,8 +35,8 @@
 .draft-list button:where(:not(.close)) {
   display: grid;
   align-items: center;
-  grid-template-columns: 35px minmax(0, 1fr) 15px;
-  gap: 10px;
+  grid-template-columns: 36px minmax(0, 1fr) 16px;
+  gap: 12px;
   width: 100%;
   padding: 12px 8px;
   color: inherit;
@@ -59,13 +59,13 @@
 .draft-list :where(.flowbody) small {
   display: flex;
   gap: 15px;
-  margin-top: 5px;
+  margin-top: 4px;
   font: 430 12px / 16px var(--font-ui);
   color: #bdbdc6;
 }
 .draft-list .model-mark {
-  width: 35px;
-  height: 35px;
+  width: 36px;
+  height: 36px;
 }
 .draft-list :where(.model-mark) svg {
   width: 18px;
@@ -116,8 +116,8 @@
   display: none;
 }
 .issue-draft .flowbody {
-  gap: 15px;
-  padding-bottom: 17px;
+  gap: 16px;
+  padding-bottom: 16px;
 }
 .issue-types {
   display: grid;
@@ -163,7 +163,7 @@
 }
 .issue-field {
   display: grid;
-  gap: 7px;
+  gap: var(--field-gap);
   color: #e3e3ea;
   font-weight: 550;
 }
@@ -201,7 +201,7 @@
 .issue-versions:not([hidden]) {
   display: flex;
   align-items: center;
-  padding: 11px 15px;
+  padding: 12px var(--card-inset);
   gap: 12px;
   font-weight: 540;
   cursor: pointer;

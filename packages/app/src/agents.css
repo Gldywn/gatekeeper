@@ -100,7 +100,7 @@
 }
 .snippet {
   gap: 8px;
-  margin-top: 7px;
+  margin-top: var(--field-gap);
   border-radius: 7px;
   padding: 8px 10px;
   background: var(--sunken);
@@ -199,13 +199,10 @@ button.lined {
 }
 .lined code {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .flowbody p {
   margin: 0;
-}
-.servicebox .flowbody {
-  gap: 11px;
 }
 .servicebox .app-version {
   text-align: center;
@@ -227,7 +224,7 @@ button.lined {
 }
 .servicebox .good {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
   color: var(--ok);
 }
@@ -268,9 +265,6 @@ button.lined {
 .identity {
   border-bottom: 1px solid var(--edge);
   padding-bottom: 12px;
-}
-.access .flowbody {
-  gap: 12px;
 }
 .flow .harness-badge {
   flex: none;

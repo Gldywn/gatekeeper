@@ -165,11 +165,11 @@ dialog.sheet-host {
     &:has(.panel-context) {
       height: auto;
       flex-wrap: wrap;
-      padding: 24px 58px 24px 18px;
+      padding: 24px 58px 24px var(--pad);
       & .close {
         position: absolute;
         top: 28px;
-        right: 18px;
+        right: var(--pad);
       }
       & .panel-title:has(code) {
         max-width: calc(100% - 88px);

@@ -10,11 +10,10 @@
   margin: 0;
   min-width: 0;
   border: none;
-  padding-bottom: 18px;
-  gap: 17px;
+  padding-bottom: 16px;
 }
 .audit-export .ex-opt {
-  padding: 10px 15px;
+  padding: 10px var(--card-inset);
 }
 .audit-export .ex-when {
   color: var(--sub);

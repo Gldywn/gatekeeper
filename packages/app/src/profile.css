@@ -20,7 +20,7 @@
   scrollbar-width: thin;
 }
 .field {
-  gap: 4px;
+  gap: var(--field-gap);
 }
 .formrow {
   gap: 12px;

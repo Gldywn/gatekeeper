@@ -508,7 +508,17 @@ keep the dashboard mounted under a dim, translucent veil. Center sheets horizont
 80px from the top, even as tabs change. Allow 640px for a full sheet and 480px for a
 short question, with 12px clear at either side. Scroll the body below its heading.
 A confirmation dims the sheet it covers. Escape and a click outside follow the same
-dismissal path, one level at a time. Respect reduced motion.
+dismissal path, one level at a time. Respect reduced motion. The expanded result
+viewer keeps its own dimensions over the same veil. A second veil covers only
+the first sheet, including its controls.
+
+Use the same 86px header row for every sheet. Center a 38px mark, title and
+30px close control on it. Put Back before the mark and the connection or engine
+on a dark label before Close. When the label wraps, keep the controls on their
+original line. Give each side 24px of space, 18px in a narrow window. Separate
+sections by 20px or 16px respectively, labels from fields by 6px and row icons
+from text by 12px. A connection mark has a 12px gap before a two-line name and
+7px in running text or a compact label.
 
 In connection settings, slide a single marker between Read, Write and Destructive.
 Use the header colours and keep the destructive glyph red even before selection.

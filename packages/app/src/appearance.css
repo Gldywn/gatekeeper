@@ -40,6 +40,9 @@
   --ink: #f4f3f1;
   --sub: #aeafb9;
   --pad: 24px;
+  --card-inset: 16px;
+  --section-gap: 20px;
+  --field-gap: 6px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
 }
 body:has(main > .flow) {
@@ -79,8 +82,8 @@ body:has(main > .flow) {
   mask-image: radial-gradient(ellipse 47% 65% at 55% 11%, #000 0%, #000e 45%, transparent 100%);
 }
 .flow .flowbody {
-  padding: 0 var(--pad) 28px;
-  gap: 23px;
+  padding: 0 var(--pad) var(--pad);
+  gap: var(--section-gap);
 }
 .flow .tabs {
   border-radius: 0;
@@ -119,7 +122,7 @@ body:has(main > .flow) {
 .preferences .set-group-name {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   text-transform: none;
   font: 560 13px / 18px var(--font-ui);
   letter-spacing: 0;
@@ -135,8 +138,8 @@ body:has(main > .flow) {
   box-shadow: var(--polish);
 }
 .flow .bunch .lined {
-  padding: 13px 17px;
-  gap: 14px;
+  padding: 12px var(--card-inset);
+  gap: 12px;
   min-height: 64px;
   color: var(--ink);
   font-size: 14px;
@@ -262,7 +265,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   fill: currentColor;
 }
 .servicebox .bunch .lined:first-child {
-  padding-block: 21px;
+  padding-block: var(--card-inset);
 }
 .servicebox .lined > svg:first-child {
   width: 31px;
@@ -295,9 +298,6 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   color: var(--sub);
   text-wrap: pretty;
   letter-spacing: 0;
-}
-.model .flowbody {
-  gap: 21px;
 }
 .model .privacy {
   max-width: 435px;
@@ -380,9 +380,9 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 .model .cutoffs .lined {
   min-height: 42px;
-  padding: 6px 16px;
+  padding: 6px var(--card-inset);
   font-size: 13px;
-  gap: 10px;
+  gap: 12px;
 }
 .model .cutoffs .lined svg {
   margin: 0;
@@ -430,32 +430,26 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   overflow: hidden;
 }
 .settings-body {
-  padding: 0 var(--pad) 16px;
+  padding: 0 var(--pad) var(--pad);
   overflow: auto;
   scrollbar-width: thin;
 }
 .preferences .set-group {
-  margin-top: 20px;
+  margin-top: 28px;
   position: relative;
   overflow: visible;
 }
-.preferences .set-group:first-of-type {
-  margin-top: 33px;
-}
 .preferences .set-group + .set-group {
-  margin-top: 43px;
+  margin-top: calc(28px + var(--section-gap));
 }
 .preferences .set-group-head {
   position: absolute;
   bottom: 100%;
   left: 0;
 }
-.preferences .set-group-name {
-  margin-bottom: 7px;
-}
 .preferences .set-row {
   margin: 0;
-  padding: 10px 16px;
+  padding: 10px var(--card-inset);
   gap: 12px;
   align-items: flex-start;
   background: none;
@@ -888,6 +882,8 @@ code.name strong {
 @media (max-width: 600px) {
   :root {
     --pad: 18px;
+    --card-inset: 14px;
+    --section-gap: 16px;
   }
   .sheet.flow {
     width: calc(100% - 24px);
@@ -895,18 +891,6 @@ code.name strong {
   .flow .tabs {
     gap: 0;
     justify-content: space-between;
-  }
-  .flow .tabs button {
-    font-size: 13px;
-    gap: 6px;
-  }
-  .flow .bunch .lined {
-    padding: 12px 14px;
-    gap: 12px;
-  }
-  .model .flowbody {
-    gap: 16px;
-    padding-bottom: 18px;
   }
   .model .actions:has(p) {
     flex-wrap: wrap;
@@ -929,14 +913,14 @@ code.name strong {
     padding-top: 13px;
   }
   .model .cutoffs .lined {
-    padding: 5px 13px;
+    padding-block: 5px;
     min-height: 40px;
   }
   .meter {
     width: 100px;
   }
   .preferences .set-row {
-    padding: 12px;
+    padding: 12px var(--card-inset);
     gap: 9px;
   }
   .preferences .set-desc {
@@ -983,17 +967,11 @@ code.name strong {
   white-space: nowrap;
 }
 @media (min-width: 601px) {
-  .preferences .set-group:first-of-type {
-    margin-top: 27px;
-  }
   .model .privacy {
     font-size: 13.5px;
   }
 }
 @media (max-width: 600px) {
-  .preferences .set-group + .set-group {
-    margin-top: 49px;
-  }
   .model .value {
     width: 65px;
   }
@@ -1008,9 +986,6 @@ code.name strong {
   }
   .preferences .set-desc {
     line-height: 1.4;
-  }
-  .preferences .set-group + .set-group {
-    margin-top: 42px;
   }
 }
 .confirm-change p + p {
@@ -1187,7 +1162,7 @@ code.name strong {
   }
   .flow .tabs button {
     font-size: 12.5px;
-    gap: 4px;
+    gap: 6px;
     padding-inline: 0;
   }
   .flow .tabs button svg {
@@ -1195,8 +1170,7 @@ code.name strong {
     height: 15px;
   }
   .servicebox .bunch .lined:first-child {
-    gap: 8px;
-    padding: 16px 12px;
+    column-gap: 10px;
   }
   .flow.servicebox .lined > .plain {
     padding-inline: 8px;
@@ -1252,9 +1226,6 @@ code.name strong {
 .model-mark.openai {
   background: linear-gradient(145deg, #40434a, #292a31);
 }
-.flow.library .flowbody {
-  gap: 16px;
-}
 .library .assurance p {
   font-size: 12.5px;
   line-height: 1.45;
@@ -1283,9 +1254,6 @@ code.name strong {
   .library .bunch .lined {
     min-height: 56px;
     padding-block: 9px;
-  }
-  .library .flowbody {
-    padding-bottom: 20px;
   }
   .model .use-row .privacy {
     font-size: 12px;
@@ -1333,8 +1301,8 @@ code.name strong {
   justify-content: center;
   flex: none;
   gap: 4px;
-  width: 47px;
-  height: 29px;
+  width: 44px;
+  height: 30px;
   padding: 0;
   border: 1px solid #ffffff21;
   border-radius: 9px;
@@ -1837,7 +1805,8 @@ code.name strong {
 }
 .engine-list .engine {
   font-size: 12.5px;
-  gap: 14px;
+  padding-inline: var(--card-inset);
+  gap: 12px;
 }
 .engine-list .engine b {
   font-weight: 550;
@@ -1850,19 +1819,14 @@ code.name strong {
   padding: 13px 16px;
 }
 .profile .formbody {
-  padding: 0 var(--pad) 14px;
-  gap: 9px;
+  padding: 0 var(--pad) 16px;
+  gap: 10px;
   line-height: 1.32;
-}
-.profile .formbody > .field,
-.profile .formrow .field,
-.profile .credentials .field {
-  gap: 4px;
 }
 .profile .formbody .set-note {
   font-style: normal;
   color: var(--sub);
-  margin-top: -4px;
+  margin-top: 0;
 }
 .profile :is(.field > .confirm-input, .choice, .saved, .paste, .command .terminal) {
   background: #121318;
@@ -1898,7 +1862,7 @@ code.name strong {
   color: var(--danger);
 }
 .profile .before {
-  padding: 11px 13px;
+  padding: 12px var(--card-inset);
 }
 .profile .before .toolrow {
   border: 0;
@@ -1906,13 +1870,6 @@ code.name strong {
 }
 .profile .commands {
   display: block;
-}
-.profile:has(.command) .formbody {
-  gap: 7px;
-  padding-bottom: 10px;
-}
-.profile:has(.command) .before {
-  padding-block: 8px;
 }
 .profile .command {
   margin-top: 7px;
@@ -1930,7 +1887,7 @@ code.name strong {
 }
 .profile .toolrow .set-desc {
   color: var(--sub);
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .profile .switch {
   width: 34px;
@@ -1968,17 +1925,8 @@ code.name strong {
 .profile .testresult {
   padding: 8px 13px;
 }
-.profile:has(.testresult, .paste) .formbody {
-  gap: 7px;
-}
-.profile:has(.paste) .field {
-  line-height: 1.22;
-}
 .profile:has(.paste) .rule {
   font-size: 11.5px;
-}
-.profile:has(.paste) .before {
-  padding-block: 8px;
 }
 .profile .saved,
 .profile .warning.failure {
@@ -1994,11 +1942,11 @@ code.name strong {
   color: var(--ink);
 }
 .access .flowbody {
-  gap: 12px;
+  gap: 10px;
 }
 .access .identity {
-  padding: 14px;
-  gap: 10px;
+  padding: 12px var(--card-inset);
+  gap: 12px;
 }
 .access .identity .harness-badge {
   background: linear-gradient(140deg, #324963, #232f43);
@@ -2009,7 +1957,7 @@ code.name strong {
   fill: currentColor;
 }
 .access .flowbody > b {
-  margin-top: 9px;
+  margin-top: calc(var(--section-gap) - 10px);
   font-size: 13px;
   color: #c1c2ca;
   font-weight: 560;
@@ -2021,9 +1969,6 @@ code.name strong {
 .access .lined .activity {
   margin-left: auto;
   flex-shrink: 0;
-}
-.setup .flowbody {
-  gap: 17px;
 }
 .setup .connected {
   font-size: 13px;
@@ -2077,18 +2022,9 @@ code.name strong {
   .profile .command .more {
     grid-column: 4;
   }
-  .profile .before {
-    padding-inline: 10px;
-  }
   .profile .formbody .field > .confirm-input {
     padding-inline: 8px;
     font-size: 12px;
-  }
-  .setup .tabs button {
-    gap: 4px;
-  }
-  .access .identity {
-    padding: 12px;
   }
 }
 .engine-list .engine:first-child svg {

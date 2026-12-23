@@ -80,7 +80,7 @@
   line-height: 1.4;
 }
 .flow .ask-row .stack small {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
 }
 .flow .ask-row b,
 .flow .ask-row > svg:last-child {
@@ -136,10 +136,6 @@ dialog.sheet.ask-window {
 }
 dialog.ask-window:not([open]) {
   display: none;
-}
-.ask-window .flowbody {
-  padding-bottom: var(--pad);
-  gap: 15px;
 }
 .destination-line {
   gap: 12px;
@@ -389,12 +385,6 @@ dialog.ask-window:not([open]) {
     font-size: 12px;
     text-wrap: pretty;
   }
-  .setup:has(.ask-row) .flowbody {
-    gap: 14px;
-  }
-  .ask-window .flowbody {
-    gap: 13px;
-  }
   .prompt-box pre {
     font-size: 11.5px;
     line-height: 1.48;
@@ -405,9 +395,4 @@ dialog.ask-window:not([open]) {
   .flow .ask-row .stack small {
     font-size: 12px;
   }
-}
-
-.catalog.tables:has(.ask-row) .flowbody {
-  padding-bottom: 18px;
-  gap: 12px;
 }
