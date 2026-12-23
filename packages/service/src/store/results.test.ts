@@ -5,7 +5,7 @@ import { createContext, migrate, type StoreContext } from "./db.js";
 import { claimNext, get, resolve, submit, sweep } from "./requests.js";
 import type { Destination } from "./types.js";
 
-// Opaque to the server: any bytes of an accepted size stand in for the plugin's envelope.
+// Opaque to the service: any bytes of an accepted size stand in for the host's envelope.
 const SEALED = Buffer.alloc(64, 7);
 const HOME: Destination = { profileId: "home", destinationRevision: "1" };
 
@@ -121,7 +121,7 @@ describe("kept results", () => {
   it("serves nothing for a request that did not complete", () => {
     const { id, leaseId } = claim();
     resolve(ctx, id, leaseId, { status: "rejected" });
-    // Only a token holder writing the table directly could attach rows to a declined request.
+    // Only a write around the store could attach rows to a declined request.
     ctx.db.prepare("INSERT INTO results VALUES (?, ?, 1)").run(id, SEALED);
     expect(readArchive(ctx, id, HOME)).toBeNull();
     expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, kept: false });
@@ -147,10 +147,10 @@ it.each(["approved", "failed", "rejected", "expired", "cancelled"])(
 );
 
 describe("who declined", () => {
-  it.each(["human", "gate", "load"] as const)("records a %s decline and serves it back", (by) => {
+  it("records a person's decline and serves it back", () => {
     const { id, leaseId } = claim();
-    resolve(ctx, id, leaseId, { status: "rejected", reason: "no", declinedBy: by });
-    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, reason: "no", declinedBy: by });
+    resolve(ctx, id, leaseId, { status: "rejected", reason: "no", declinedBy: "human" });
+    expect(listActivity(ctx, HOME)[0]).toMatchObject({ id, reason: "no", declinedBy: "human" });
   });
 
   it("reads an unknown stored author as not recorded", () => {
@@ -162,23 +162,7 @@ describe("who declined", () => {
     expect(listActivity(ctx, HOME)[0].declinedBy).toBeUndefined();
   });
 
-  it("reads a malformed stored Auto mode hold as not recorded, and a bad diagnostic as none", () => {
-    const { id, leaseId } = claim();
-    resolve(ctx, id, leaseId, { status: "rejected" });
-    const store = (autoHold: unknown) =>
-      ctx.db
-        .prepare("UPDATE requests SET policy_json = ? WHERE id = ?")
-        .run(JSON.stringify({ autoHold }), id);
-    store({ sent: "yes", reason: "Metadata unavailable" });
-    expect(listActivity(ctx, HOME)[0].autoHold).toBeUndefined();
-    store({ sent: true, reason: "Metadata unavailable", failure: { stage: "http", status: "x" } });
-    expect(listActivity(ctx, HOME)[0].autoHold).toEqual({
-      sent: true,
-      reason: "Metadata unavailable",
-    });
-  });
-
-  it("says a person's reason holds words they typed, and only for a person's decline", () => {
+  it("says a person's reason holds words they typed, and only when it does", () => {
     const typed = claim();
     resolve(ctx, typed.id, typed.leaseId, {
       status: "rejected",
@@ -195,15 +179,6 @@ describe("who declined", () => {
       declinedBy: "human",
     });
     expect(listed(hintsOnly.id)?.reasonTyped).toBeUndefined();
-    const load = claim();
-    resolve(ctx, load.id, load.leaseId, {
-      status: "rejected",
-      reason: "Rejected automatically by the load check.",
-      declinedBy: "load",
-      typedReason: "No",
-    });
-    expect(listed(load.id)?.reasonTyped).toBeUndefined();
-    expect(toTicket(get(ctx, load.id)!, 0).terminal).toEqual({ status: "rejected" });
   });
 
   it("keeps older combined text in history without attributing it to the person", () => {

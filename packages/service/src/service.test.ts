@@ -32,7 +32,7 @@ import { exportReader } from "./store/audit.js";
 import { createContext, queueTransaction, type StoreContext } from "./store/db.js";
 import * as requests from "./store/requests.js";
 import { claimNext, get, markExecuting, resolve, submit } from "./store/requests.js";
-import { getSession, listSessions } from "./store/sessions.js";
+import { getSession } from "./store/sessions.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const info = { name: "test", version: "1" };
@@ -3179,7 +3179,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       idempotency_key: "other",
     });
     ctx.db.exec("UPDATE sessions SET last_active = 0");
-    expect(listSessions(ctx)).toEqual([]);
     const renewed = await app.send({ command: "renew", registrationId });
     app.peer.end();
     await vi.waitFor(() => expect(ctx.db.open).toBe(false));
@@ -3522,7 +3521,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       });
       await client.connect(transport);
       await checkTools(client);
-      const [{ sessionId }] = listSessions(ctx);
+      const sessionId = ctx.db.prepare("SELECT session_id FROM sessions").pluck().get() as string;
       const renewed = await send({ command: "renew", registrationId });
       expect((await fetch(url, { headers })).status).toBe(401);
       headers.authorization = `Bearer ${renewed.secret}`;

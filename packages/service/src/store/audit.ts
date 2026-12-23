@@ -1,21 +1,14 @@
 import { z } from "zod";
-import { autoHoldRecord } from "../hold.js";
 import type { StoreContext } from "./db.js";
 import { knownCount, outcomeFacts, type RawAudit, toAudit } from "./rows.js";
 import type { ActivityEntry, AuditEntry, Destination, RequestState } from "./types.js";
 
-// Parsed where the plugin posts it and where the trail reads it back, since any broker token
-// holder can write policy_json. Unknown keys are stripped, so nothing but the three flags is
-// ever stored, and a newer plugin's richer record still lands.
-export const sensitivityRecord = z.object({
+// Read back from policy_json. A malformed record reads as not recorded, never as an all-clear.
+const sensitivityRecord = z.object({
   pii: z.boolean(),
   value: z.boolean(),
   client: z.boolean(),
 });
-
-// Also parsed on the way in and on the way out: any token holder can write policy_json, and an
-// unknown value must read as not recorded, never as a person.
-export const declinedBy = z.enum(["human", "gate", "load"]);
 
 export function logAudit(
   ctx: StoreContext,
@@ -129,14 +122,10 @@ function activity(row: ActivityRow): ActivityEntry {
     affectedRows: facts.affectedRows,
     // A withdrawn reservation stays in the policy for learning, but never ran.
     approval: !ran && policy?.approval?.source === "automatic" ? undefined : policy?.approval,
-    evaluation: policy?.evaluation,
-    // Any token holder can write it: a malformed one reads as not recorded.
-    autoHold: autoHoldRecord.safeParse(policy?.autoHold).data,
-    // A malformed stored record reads as not recorded, never as an all-clear.
     sensitivity: sensitivityRecord.safeParse(policy?.sensitivity).data,
     kept: ran && row.kept === 1,
     declinedBy:
-      row.state === "rejected" ? declinedBy.safeParse(policy?.declinedBy).data : undefined,
+      row.state === "rejected" && policy?.declinedBy === "human" ? ("human" as const) : undefined,
     ...(row.state === "rejected" && policy?.declinedBy === "human" && policy?.reasonTyped === true
       ? { reasonTyped: true }
       : {}),
@@ -189,7 +178,7 @@ export function exportReader(ctx: StoreContext, profileId: string) {
   return (id: string): import("@gatekeeper/shared").ActivityEntry => {
     const row = read.get({ profileId, id }) as ActivityRow | undefined;
     if (!row) throw Error();
-    const { verdict: _verdict, evaluation: _evaluation, approval, ...entry } = activity(row);
+    const { verdict: _verdict, approval, ...entry } = activity(row);
     return {
       ...entry,
       approval:

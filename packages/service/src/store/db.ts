@@ -36,7 +36,7 @@ export function createContext(options: StoreOptions = {}): StoreContext {
   if (options.path && options.path !== ":memory:") {
     db.pragma("journal_mode = WAL");
   }
-  // Multiple gatekeeper processes share one DB file; wait for the write lock
+  // Two contexts can share one file here, unlike in the app. Wait for the write lock
   // instead of failing immediately with SQLITE_BUSY.
   db.pragma("busy_timeout = 5000");
   return {

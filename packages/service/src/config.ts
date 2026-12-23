@@ -13,10 +13,10 @@ export const SWEEP_INTERVAL_MS = 5_000;
 // idle but connected agent keeps a fresh last_seen (presence).
 export const SESSION_HEARTBEAT_MS = 10_000;
 // Drop a session from the roster once it has been idle (no query) this long,
-// even if its process still heartbeats; it reappears on its next action. Keeps
-// the roster to who is actually around rather than yesterday's dead tabs.
+// even if it is still connected; it reappears on its next action. Keeps
+// the roster to who is actually around rather than yesterday's idle sessions.
 export const ROSTER_IDLE_TTL_MS = 30 * 60_000;
-// One desktop alert per window, claimed atomically in the shared database. A burst
-// of proposals, from one agent or several processes, is one banner, not N.
+// One desktop alert per window: a burst of proposals, from one agent or several, is
+// one banner, not N.
 export const NOTIFY_COOLDOWN_MS = 10_000;
 export const BROKER_HOST = "127.0.0.1";

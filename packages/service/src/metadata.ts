@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAX_WAIT_MS } from "./config.js";
-import { connectionScopeKey, sanitizeConnection } from "./connection.js";
 import { bindTarget, currentMode, expireMetadata } from "./queue.js";
 import { sanitizeSchema } from "./schema.js";
-import { type SchemaFilter, schemaPayload } from "./schema-payload.js";
+import { type ConnectionInfo, type SchemaFilter, schemaPayload } from "./schema-payload.js";
 import { queueTransaction, type StoreContext } from "./store/db.js";
 import type { Destination } from "./store/types.js";
 
@@ -116,42 +115,24 @@ export function complete(ctx: StoreContext, input: z.infer<typeof collected>) {
   }[];
   if (!rows.length) return null;
   const write = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
-  const conn =
-    result &&
-    sanitizeConnection(
-      {
-        databaseName: result.databaseName,
-        schema: result.schema,
-        databaseType: "postgresql",
-        connectionName: rows[0].target,
-        readOnly: true,
-        mode: "read",
-      },
-      result.capturedAt,
-    );
-  const snap =
-    conn && result?.tables && rows[0].schema_access
-      ? sanitizeSchema(
-          {
-            ...result,
-            access: true,
-            connectionName: conn.connectionName,
-            scope: connectionScopeKey(conn),
-            excludedSchemas: ["pg_catalog", "information_schema"],
-          },
-          conn.capturedAt,
-        )
-      : null;
+  const conn: ConnectionInfo | null = result && {
+    connectionName: rows[0].target,
+    databaseType: "postgresql",
+    databaseName: result.databaseName,
+    schema: result.schema,
+    // Both are set at delivery, from the app's own controls.
+    readOnly: true,
+    mode: "read",
+    capturedAt: result.capturedAt,
+  };
+  const { tables, complete } = result ?? {};
+  const schema = tables && rows[0].schema_access ? sanitizeSchema({ tables, complete }) : null;
   for (const row of rows) {
     let answer: unknown = null;
     if (conn && conn.capturedAt <= ctx.now() && ctx.now() - conn.capturedAt <= MAX_WAIT_MS) {
       if (!row.filter) answer = conn;
-      else if (snap && row.schema_access) {
-        const payload = schemaPayload(snap, conn, ctx.now(), JSON.parse(row.filter)) as {
-          available: boolean;
-        };
-        if (payload.available) answer = payload;
-      }
+      else if (schema && row.schema_access)
+        answer = schemaPayload(schema, conn, JSON.parse(row.filter));
     }
     write.run(JSON.stringify(answer), row.id);
   }

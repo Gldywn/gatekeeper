@@ -6,9 +6,8 @@ const WAITING = "state IN ('pending', 'leased') AND expires_at > @now";
 // Half a proposal's life: a request still waiting rings by then, whatever else holds it.
 const PAST_HALF = "created_at + expires_at <= 2 * @now";
 
-// Exactly-once per proposal still means N banners for a burst, since every process
-// submits its own. The conditional UPDATE is the cross-process coalescing point:
-// whichever process wins the write lock in the window alerts, the others lose silently.
+// One alert for a burst of proposals: whichever call moves the window alerts, the others in it
+// stay quiet.
 function claimWindow(ctx: StoreContext, cooldownMs: number, now: number): boolean {
   ctx.db.prepare("INSERT OR IGNORE INTO alerts (id) VALUES (1)").run();
   // The `= 0` arm is "never alerted", which the age comparison alone would refuse on
