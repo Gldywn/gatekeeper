@@ -12,7 +12,6 @@ import {
   checkIcon,
   clockIcon,
   copyIcon,
-  dbCylinderIcon,
   gaugeIcon,
   helpCircleIcon,
   messageIcon,
@@ -334,7 +333,7 @@ export function renderCard(
   return `
       <div class="card ${cardClassFor(gate)}${run ? runClass(run) : ""}" data-card="${card.id}">
         <div class="top">
-          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
+          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
         </div>
         ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
@@ -369,10 +368,18 @@ export function riskBadge(cls: RiskClass): string {
   return "";
 }
 
-// Catalog names can include quoted dots. Only emphasis depends on the split.
-export function reviewName(name: string) {
-  const last = /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name;
-  return `<code class="name">${escapeName(name.slice(0, -last.length))}<strong>${escapeName(last)}</strong></code>`;
+// A quoted dot belongs to the identifier. Keep the whole name in the DOM even when
+// the qualifier has to give up space to the final name.
+export function reviewName(
+  name: string,
+  last = /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name,
+) {
+  const full = escapeName(name);
+  const prefix = name.slice(0, -last.length);
+  const qualifier = prefix
+    ? `<span dir="rtl"><bdi dir="ltr">${escapeName(prefix)}</bdi></span>`
+    : "";
+  return `<code class="name" title="${full}">${qualifier}<strong>${escapeName(last)}</strong></code>`;
 }
 
 // Which tables the statement reads, writes or deletes from, one row per table: a table both
@@ -534,8 +541,7 @@ export interface LoadView {
   result: LoadResult | undefined;
 }
 
-// A second assessment beside the operation's class, never instead of it: neutral, so a heavy
-// read never reads as a write. The decided detail shows it too, from the recorded flag.
+// The Audit Trail has the recorded flag, but no load finding to explain it.
 export function heavyBadge(heavy: boolean | undefined): string {
   return heavy ? `<span class="risk-badge heavy">${gaugeIcon}Heavy query</span>` : "";
 }
@@ -556,7 +562,7 @@ function estimateTip(inner: string, ref: string, rows: number, tipId: string): s
 function segmentHtml(s: Segment, view: LoadView, tipId: () => string, withTips: boolean): string {
   if (typeof s === "string") return escapeHtml(s);
   if (s.kw) return `<code class="kw">${escapeName(s.code)}</code>`;
-  const name = `<code class="name">${escapeName(s.code)}</code>`;
+  const name = reviewName(s.code, s.code);
   const rows = withTips && s.ref ? estimateFor(s.ref, view.result) : undefined;
   return rows === undefined || !s.ref ? name : estimateTip(name, s.ref, rows, tipId());
 }
@@ -573,7 +579,7 @@ export function loadInner(view: LoadView, matrix: boolean): string {
   const sentences = view.result.lines.map(
     (l: Line) => `${l.map((s) => segmentHtml(s, view, tipId, !matrix)).join("")}.`,
   );
-  return `<div class="cs-heavy" role="status"><span class="source">${dbCylinderIcon}Load</span><div class="finding">${sentences.map((text) => `<p>${text}</p>`).join("")}</div></div>`;
+  return `<div class="cs-heavy" role="status"><span class="source">${gaugeIcon}Heavy query</span><div class="finding">${sentences.map((text) => `<p>${text}</p>`).join("")}</div></div>`;
 }
 
 export function busyLabel(state: CardState): string {

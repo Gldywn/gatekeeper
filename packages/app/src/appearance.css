@@ -817,14 +817,17 @@ dialog.confirm-change form[method] button.danger {
   text-wrap: pretty;
 }
 #queue .marked-name,
+#queue .concerns > *,
 #queue .column-warning {
   display: flex;
   align-items: flex-start;
   gap: 7px;
 }
 #queue .settings-found,
+#queue .concerns,
 #queue .cs-heavy .finding {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 .review-icons,
@@ -834,10 +837,6 @@ dialog.confirm-change form[method] button.danger {
   height: 19px;
   gap: 3px;
   flex: none;
-}
-.cs-auto[role="status"] .review-icons {
-  vertical-align: top;
-  margin-right: 7px;
 }
 .review-icon svg,
 .column-warning svg {
@@ -874,34 +873,39 @@ dialog.confirm-change form[method] button.danger {
 #queue .cs-legend :is(.receipts, .failure) {
   grid-column: 1 / -1;
 }
-#queue .mx code,
-#queue .finding code:not(.kw) {
+#queue .mx {
+  table-layout: fixed;
+}
+#queue .est-tip {
+  display: inline-block;
+  max-width: 100%;
+}
+#queue code.name {
+  display: inline-flex;
+  vertical-align: top;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
   font: 430 12px / 19px var(--font-mono);
   color: #bcbecb;
   background: #ffffff0f;
   border-radius: 4px;
-  padding: 1px 5px;
-  overflow-wrap: anywhere;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  padding: 0 5px;
   unicode-bidi: isolate;
 }
-#queue .finding code.name,
-#queue .marked-name code {
-  padding-block: 0;
-  min-width: 0;
+#queue code.name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.marked-name strong,
-#queue .est-tip,
-#queue .finding code.name {
-  display: inline-block;
+code.name strong {
+  flex: none;
   max-width: 100%;
-}
-.mx code strong,
-.review-lines code strong,
-#queue .cs-heavy code.name {
   font-weight: 620;
   color: var(--ink);
+}
+/* Keep a trailing comma or period on the same line as the name. */
+#queue :is(.finding, p) > code.name {
+  max-width: calc(100% - 0.5em);
 }
 .flow button:enabled:hover,
 .preferences button:enabled:hover {

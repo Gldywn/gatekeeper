@@ -67,7 +67,7 @@ it("renders one escaped batch with reductions first and independent overrides", 
 it("adds confirmed marks to recorded sensitivity and separates unresolved reads", () => {
   const check = { unresolved: false, hits: item.changes };
   const text = permissionFinding(check);
-  expect(text.match(/public\.contacts\.<strong>phone<\/strong>/g)).toHaveLength(1);
+  expect(text.match(/title="public\.contacts\.phone"/g)).toHaveLength(1);
   for (const label of ["Always ask", "Personal data", "Client data"])
     expect(text).toContain(`role="img" aria-label="${label}" title="${label}"`);
   expect(text).not.toContain("change-symbol");
@@ -79,9 +79,16 @@ it("adds confirmed marks to recorded sensitivity and separates unresolved reads"
   expect(refreshing).toContain("Personal data");
   expect(refreshing).toContain("Client data");
   expect(permissionFinding({ unresolved: true, hits: [] })).toContain(
-    "It’s unclear which tables or columns this query uses.",
+    "Can’t tell which tables or columns this query reads.",
   );
-  expect(permissionFinding({ ...check, unresolved: true })).toContain("These settings may apply.");
+  const uncertain = (hits: typeof item.changes) => permissionFinding({ hits, unresolved: true });
+  expect(uncertain(item.changes.slice(0, 2))).toContain(
+    "Can’t tell if this query reads this column.",
+  );
+  expect(uncertain(item.changes)).toContain("Can’t tell which of these columns this query reads.");
+  expect(uncertain([{ ...item.changes[0], column: undefined }])).toContain(
+    "which columns this query reads from this table.",
+  );
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
 });
 it("keeps the direction and original setting for each receipt", () => {

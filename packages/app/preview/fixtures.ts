@@ -449,8 +449,14 @@ export function reviews(list: Profile[]): Review[] {
     };
   });
   if (params.get("story") === "review" && rows[0]) {
-    const table = "customers";
-    const columns = ["email", "phone", "company_name"].map((column) => ({
+    const long = params.has("long");
+    const table = long ? "international_customer_service_representatives" : "customers";
+    const names = [
+      "email",
+      long ? "primary_billing_contact_phone_number" : "phone",
+      "company_name",
+    ];
+    const columns = names.map((column) => ({
       schema: "public",
       table,
       column,
@@ -458,13 +464,13 @@ export function reviews(list: Profile[]): Review[] {
     const model = { model: "gemini-decision-2", name: "Gemini Decision" };
     Object.assign(rows[0], {
       intent: "Find customer contacts",
-      sql: "SELECT email, phone, company_name, details->field FROM public.customers",
+      sql: `SELECT ${names.join(", ")}, details->field FROM public.${table}`,
       facts: [
         {
           schema: "public",
           name: table,
           rows: 4_200_000,
-          columns: ["email", "phone", "company_name", "details", "field"],
+          columns: [...names, "details", "field"],
           rls: false,
           kind: null,
           indexes: [],
@@ -478,7 +484,14 @@ export function reviews(list: Profile[]): Review[] {
           property: c.column === "company_name" ? "client_data" : "personal_data",
         })),
       },
-      decision: { ...model, concerns: ["personal_disclosure", "organization_disclosure"] },
+      decision: {
+        ...model,
+        concerns: [
+          "personal_disclosure",
+          "organization_disclosure",
+          ...(long ? ["secret_disclosure", "action_danger", "insufficient_context"] : []),
+        ],
+      },
     });
     if (rows[1])
       Object.assign(rows[1], {

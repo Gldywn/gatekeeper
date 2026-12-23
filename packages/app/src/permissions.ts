@@ -11,6 +11,7 @@ import {
 } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
+import { reviewName } from "../../ui/src/render/queue";
 import { failure, heading, lateSpinner } from "./appearance";
 import { askButton, askRow, askWindow, proposalHint } from "./ask";
 import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
@@ -43,8 +44,9 @@ const stack = (name: string, description: string) =>
 const mark = (icon: string) => `<span class="toolmark">${icon}</span>`;
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
-const identifier = (name: string) =>
-  escapeName(/^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
+const quote = (name: string) =>
+  /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+const identifier = (name: string) => escapeName(quote(name));
 export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
@@ -92,6 +94,17 @@ export type PermissionFinding = {
 };
 const propertyIcon = (index: number) => rowIcons[[3, 0, 1][index]];
 
+function uncertainRead(hits: PermissionFinding["hits"], count: number) {
+  if (!count) return "Can’t tell which tables or columns this query reads.";
+  if (hits.every((h) => h.column))
+    return count === 1
+      ? "Can’t tell if this query reads this column."
+      : "Can’t tell which of these columns this query reads.";
+  if (hits.some((h) => h.column))
+    return "Can’t tell which of these tables or columns this query reads.";
+  return `Can’t tell which columns this query reads from ${count === 1 ? "this table" : "these tables"}.`;
+}
+
 export function permissionFinding(check?: PermissionFinding) {
   if (!check) return "";
   const targets = new Map<string, typeof check.hits>();
@@ -104,16 +117,11 @@ export function permissionFinding(check?: PermissionFinding) {
       const index = properties.indexOf(hit.property);
       return reviewIcon(propertyIcon(index), labels[hit.property], `m${index + 1}`);
     });
-    return `<span class="marked-name"><span class="review-icons">${icons.join("")}</span>${qualified(hits[0])}</span>`;
+    const { schema, table, column } = hits[0];
+    const name = (column ? [schema, table, column] : [schema, table]).map(quote).join(".");
+    return `<span class="marked-name"><span class="review-icons">${icons.join("")}</span>${reviewName(name)}</span>`;
   });
-  if (check.unresolved)
-    lines.unshift(
-      check.hits.length
-        ? check.hits.length === 1
-          ? "This setting may apply."
-          : "These settings may apply."
-        : "It’s unclear which tables or columns this query uses.",
-    );
+  if (check.unresolved) lines.unshift(uncertainRead(check.hits, targets.size));
   const icon = check.refreshing ? '<span class="spin" aria-hidden="true"></span>' : keyIcon;
   return lines.length || check.refreshing
     ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding settings-found">${lines.join("")}</span></div>`

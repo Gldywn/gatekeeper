@@ -1,6 +1,7 @@
 import { engineFor } from "./engine";
 import {
   type Block,
+  kw,
   type Line,
   type Lock,
   PREVIEW_LIMIT,
@@ -50,7 +51,6 @@ export const relKey = (r: Rel): string => `${r.schema ?? ""}\u0000${r.table}`;
 // How the SQL and the tables matrix write a relation: qualified only when the SQL qualifies it.
 export const refOf = (r: Rel): string => (r.schema ? `${r.schema}.${r.table}` : r.table);
 const code = (value: string): Segment => ({ code: value });
-const kw = (value: string): Segment => ({ code: value, kw: true });
 
 export interface LoadPlan {
   // Beekeeper's own type: only a real PostgreSQL connection has its sizes and locks.
@@ -335,11 +335,14 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
     if (!target || w.block.empty) continue;
     // Every row only when nothing else in the statement can limit the target.
     if (w.block.noWhere && w.block.sources.length === 1) {
-      rowsChanged.push(
-        w.op === "update"
-          ? ["UPDATE without WHERE changes every row of ", table(target)]
-          : ["DELETE without WHERE removes every row of ", table(target)],
-      );
+      rowsChanged.push([
+        "Without a ",
+        kw("WHERE"),
+        " filter, ",
+        kw(w.op.toUpperCase()),
+        w.op === "update" ? " changes every row in " : " removes every row from ",
+        table(target),
+      ]);
     }
   }
 
@@ -372,26 +375,20 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
         if (write?.target === i) {
           // A write with no WHERE at all already has its rows-changed line.
           if ((!b.noWhere || b.sources.length > 1) && large(s.rel))
-            rowsChanged.push(
-              write.op === "update"
-                ? [
-                    "UPDATE may change every row of ",
-                    table(s.rel),
-                    " since no condition filters it",
-                  ]
-                : [
-                    "DELETE may remove every row of ",
-                    table(s.rel),
-                    " since no condition filters it",
-                  ],
-            );
+            rowsChanged.push([
+              "Without a filter on ",
+              table(s.rel),
+              ", ",
+              kw(write.op.toUpperCase()),
+              write.op === "update" ? " may change every row" : " may remove every row",
+            ]);
           continue;
         }
         if (!large(s.rel)) continue;
         scans.push(
           b.sources.length === 1 && b.noWhere
-            ? ["Reads every row of ", table(s.rel), " without a ", kw("WHERE"), " clause"]
-            : ["Reads every row of ", table(s.rel), " since no condition filters it"],
+            ? ["Without a ", kw("WHERE"), " filter, the query reads every row in ", table(s.rel)]
+            : ["Without a filter on ", table(s.rel), ", the query reads every row"],
         );
         continue;
       }
@@ -405,13 +402,13 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
       // An expression index (lower(email)) may serve a wrapped filter; the list cannot say which.
       const expressions = [...indexed].some((name) => name.includes("("));
       if (!cols.length || expressions || cols.some((c) => indexed.has(c))) continue;
-      const line: Line = ["Filter on "];
+      const line: Line = ["Without an index on "];
       cols.forEach((c, k) => {
-        if (k) line.push(", ");
+        if (k) line.push(k === cols.length - 1 ? " or " : ", ");
         line.push(code(c));
       });
-      line.push(" uses no index and may scan all of ", table(s.rel));
-      if (b.limited) line.push(" despite the ", kw("LIMIT"));
+      line.push(", the query may scan all of ", table(s.rel));
+      if (b.limited) line.push(", even with ", kw("LIMIT"));
       scans.push(line);
     }
     const pair = u.ambiguous ? null : unlinkedPair(b, u);
@@ -432,21 +429,13 @@ export function checkLoad(plan: LoadPlan, facts: Facts | Pending): LoadResult {
       : (sizes as number[]).reduce((p, s) => p * s, 1);
     if (!pair.comma && (product === null || product < LARGE_ROWS)) continue;
     for (const s of [pair.a, pair.c]) if (s.rel) name(s.rel);
-    joins.push(
-      pair.comma
-        ? [
-            "Missing join condition pairs every row of ",
-            code(pair.a.alias),
-            " with every row of ",
-            code(pair.c.alias),
-          ]
-        : [
-            "CROSS JOIN pairs every row of ",
-            code(pair.a.alias),
-            " with every row of ",
-            code(pair.c.alias),
-          ],
-    );
+    joins.push([
+      ...(pair.comma ? ["Without a join condition"] : ["With ", kw("CROSS JOIN")]),
+      ", each row in ",
+      code(pair.a.alias),
+      " pairs with every row in ",
+      code(pair.c.alias),
+    ]);
   }
 
   for (const l of plan.locks) {

@@ -12,6 +12,7 @@ import {
   loadInner,
   paintLegend,
   popX,
+  reviewName,
   runningActions,
   sensitiveLegend,
   sqlBlockHtml,
@@ -86,7 +87,7 @@ describe("render/queue", () => {
     // Tables by role, before the SQL; the read's table comes from the column analysis.
     expect(html).toContain('<div class="cs-matrix" id="cm-q_ab12"><table class="mx">');
     expect(html).toContain(
-      '<th scope="row" class="nm"><code class="name">audit.<strong>users</strong></code></th><td class="mk on read">',
+      '<th scope="row" class="nm"><code class="name" title="audit.users"><span dir="rtl"><bdi dir="ltr">audit.</bdi></span><strong>users</strong></code></th><td class="mk on read">',
     );
     // The legend names each category the SQL marks, with its count and a mark that says it
     // opens; focus names its objects. The value the agent typed is never one of them.
@@ -165,7 +166,7 @@ describe("render/queue", () => {
     expect(html).toContain('class="card write"');
     expect(html).toContain('<span class="risk-badge write">Write</span>');
     expect(html).toContain(
-      '<th scope="row" class="nm"><code class="name"><strong>logs</strong></code></th>',
+      '<th scope="row" class="nm"><code class="name" title="logs"><strong>logs</strong></code></th>',
     );
     expect(html).toContain('<td class="mk on write">');
     expect(html).toContain('data-approve="q2" >Approve write</button>');
@@ -211,13 +212,11 @@ describe("render/queue", () => {
 
   // A row per table, with the role cells it plays: Read, Write, Delete.
   const roles = (html: string, table: string) => {
-    const row = html
-      .replace(/<\/?strong>/g, "")
-      .match(
-        new RegExp(
-          `<tr><th scope="row" class="nm"><code class="name">${table}</code></th>(.*?)</tr>`,
-        ),
-      );
+    const row = html.match(
+      new RegExp(
+        `<tr><th scope="row" class="nm"><code class="name" title="${table}">.*?</code></th>(.*?)</tr>`,
+      ),
+    );
     return [...(row?.[1].matchAll(/<td class="mk( on (\w+))?">/g) ?? [])].map((m) => m[2] ?? "-");
   };
 
@@ -525,7 +524,7 @@ describe("render/queue", () => {
   it("marks a hidden character in every name it shows", () => {
     const card = cardHtml(ready("q23", 'DELETE FROM "inv\u00a0oices"'), "postgresql", noDrafts);
     expect(card).toContain(
-      '<th scope="row" class="nm"><code class="name"><strong>inv[U+00A0]oices</strong></code></th>',
+      '<th scope="row" class="nm"><code class="name" title="inv[U+00A0]oices"><strong>inv[U+00A0]oices</strong></code></th>',
     );
     const legend = sensitiveLegend(
       { tables: [], pii: ["e\u200bmail"], client: [], complete: true },
@@ -545,7 +544,9 @@ describe("render/queue", () => {
       },
       true,
     );
-    expect(note).toContain('<code class="name">inv[U+00A0]oices</code>');
+    expect(note).toContain(
+      '<code class="name" title="inv[U+00A0]oices"><strong>inv[U+00A0]oices</strong></code>',
+    );
   });
 
   // An HTML attribute cannot carry every character: its parser turns U+0000 into U+FFFD and a CR
@@ -838,39 +839,39 @@ describe("the heavy query on the pending card", () => {
     state: "ready" as const,
   };
 
-  it("adds a neutral badge after the class badge, never instead of it", () => {
+  it("names a heavy query once below the title and keeps the class badge", () => {
     const read = cardHtml(
       { ...base, id: "q_r", sql: "SELECT * FROM public.big", loadResult: heavy() },
       "postgresql",
       new Map(),
     );
-    expect(read).toMatch(
-      /<div class="top">\s*<span class="heavy-slot" id="hb-q_r"><span class="risk-badge heavy">/,
-    );
+    expect(read).not.toContain("risk-badge heavy");
+    expect(read.match(/Heavy query/g)).toHaveLength(1);
     const write = cardHtml(
       { ...base, id: "q_w", sql: "UPDATE public.big SET a = 1", loadResult: heavy() },
       "postgresql",
       new Map(),
       "write",
     );
-    expect(write.indexOf("risk-badge write")).toBeLessThan(write.indexOf("risk-badge heavy"));
+    expect(write).toContain("risk-badge write");
+    expect(write).not.toContain("risk-badge heavy");
     const light = cardHtml({ ...base, id: "q_l", sql: "SELECT 1" }, "postgresql", new Map());
-    expect(light).toContain('<span class="heavy-slot" id="hb-q_l"></span>');
+    expect(light).not.toContain("Heavy query");
     expect(light).toContain('<div class="card-load" id="cl-q_l"></div>');
   });
 
   it("states each finding as a sentence above the SQL, without the notes", () => {
     const html = loadInner({ id: "q", result: heavy() }, true);
     expect(html).toContain(
-      '<p>Reads every row of <code class="name">big</code> without a <code class="kw">WHERE</code> clause.</p>',
+      '<p>Reads every row of <code class="name" title="big"><strong>big</strong></code> without a <code class="kw">WHERE</code> clause.</p>',
     );
     expect(html).not.toContain("daily");
-    expect(html).not.toContain("Heavy query");
+    expect(html).toContain("Heavy query</span>");
     expect(loadInner({ id: "q", result: undefined }, true)).toBe("");
     expect(loadInner({ id: "q", result: heavy({ lines: [], heavy: false }) }, true)).toBe("");
   });
 
-  it("groups multiple findings under one load label", () => {
+  it("groups multiple findings under one Heavy query label", () => {
     const html = loadInner(
       {
         id: "q",
@@ -888,9 +889,9 @@ describe("the heavy query on the pending card", () => {
       },
       true,
     );
-    expect(html.match(/Load<\/span>/g)).toHaveLength(1);
+    expect(html.match(/Heavy query<\/span>/g)).toHaveLength(1);
     expect(html).toContain(
-      '<p>Missing join condition pairs every row of <code class="name">a</code> with every row of <code class="name">i</code>.</p><p>Filter on <code class="name">code</code> uses no index.</p>',
+      `<p>Missing join condition pairs every row of ${reviewName("a")} with every row of ${reviewName("i")}.</p><p>Filter on ${reviewName("code")} uses no index.</p>`,
     );
   });
 
@@ -909,16 +910,14 @@ describe("the heavy query on the pending card", () => {
       { id: "q", result },
     );
     expect(html).toContain(
-      '<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0"><code class="name">public.<strong>orders</strong></code><span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>',
+      `<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0">${reviewName("public.orders")}<span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>`,
     );
     // A recorded zero is a count, not an unknown.
     expect(html).toContain(
-      'data-ref="audit.orders" aria-describedby="est-q-1"><code class="name">audit.<strong>orders</strong></code><span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>',
+      `data-ref="audit.orders" aria-describedby="est-q-1">${reviewName("audit.orders")}<span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>`,
     );
     // No estimate, nothing to open.
-    expect(html).toContain(
-      '<th scope="row" class="nm"><code class="name">public.<strong>items</strong></code></th>',
-    );
+    expect(html).toContain(`<th scope="row" class="nm">${reviewName("public.items")}</th>`);
   });
 
   it("attaches no estimate when two relations are written alike", () => {
@@ -937,7 +936,7 @@ describe("the heavy query on the pending card", () => {
     const view = { id: "q<1>", result: heavy() };
     const bare = loadInner(view, false);
     expect(bare).toContain(
-      '<span class="est-tip" tabindex="0" data-ref="public.big" aria-describedby="estr-q<1>-0"><code class="name">big</code>',
+      `<span class="est-tip" tabindex="0" data-ref="public.big" aria-describedby="estr-q<1>-0">${reviewName("big")}`,
     );
     expect(loadInner(view, true)).not.toContain("est-tip");
     // A name without a reference (an alias, a column) never carries an estimate.

@@ -1564,12 +1564,7 @@ label.qs-row {
   margin-top: 1px;
   color: var(--danger);
 }
-/* The load check. Its badge leads the title line: solid amber where Write and Destructive are
-   tinted, so the alert cannot be missed and still never reads as a class. The slot leaves no gap
-   in the title row when there is nothing to show. */
-.heavy-slot {
-  display: contents;
-}
+/* The Audit Trail keeps the load badge beside the operation. */
 .risk-badge.heavy {
   gap: 5px;
   color: var(--amber-ink);

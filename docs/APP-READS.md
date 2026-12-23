@@ -125,7 +125,8 @@ Tests on PostgreSQL 16 check the parallel markings and confirm that
 `pg_terminate_backend`, `pg_sleep` and `pg_read_file` require review.
 
 Auto mode holds every read that names a view, since the checks cannot see
-what its definition runs. The card shows the view under Views. A
+what its definition runs. The Auto mode line explains why a function or
+view still needs review even when the model flags no concerns. A
 materialized view is stored data and passes. The checks do not cover row
 security policies, nor the expressions of indexes, constraints, extended
 statistics or partition keys, nor operator classes. A function added to

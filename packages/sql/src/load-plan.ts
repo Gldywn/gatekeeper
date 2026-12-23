@@ -5,6 +5,7 @@
 // without matching display text; a keyword is marked to read as SQL.
 export type Segment = string | { code: string; ref?: string; kw?: true };
 export type Line = Segment[];
+export const kw = (code: string): Segment => ({ code, kw: true });
 
 export interface Rel {
   schema: string | null;

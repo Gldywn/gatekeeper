@@ -300,15 +300,22 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
 Read and unknown approvals use a light neutral fill, writes use amber and destructive
 operations use red. Keep the decision bar aligned with the SQL when it sticks to the pane.
 
-In the desktop app, keep Load, Permissions, Functions, Views, the decision model and
+In the desktop app, keep Heavy query, Permissions, the decision model, Auto mode and
 Columns together in that order between the tables and the SQL. Align each source with
-the first line of its finding. Use the same monospace background and stronger last
-part for every name, including the table list. Wrap long names inside their column.
-Show the coloured Permissions icons before each name without a plus or minus. Keep
-their labels on hover and for screen readers. Group settings on the same name.
-Explain what Auto mode could not check. Combine the model's concerns in one sentence
-with the same icons and wording across providers. Keep the Columns warning under
-the counts and leave Adjust in place.
+the first line of its finding. Show the gauge and Heavy query once, beside the reasons.
+Keep the badge in the Audit Trail and the gauge in the queue.
+
+Use the same monospace background and stronger last part for every name, including
+the table list. Keep it on one line. Shorten the qualifier from the left first, then
+the final name only if it cannot fit alone. Keep the full name on hover and for screen
+readers. Group settings on the same name. Lead with their coloured icons, each with
+its label on hover and for screen readers, without a plus or minus. Say what the query
+may read when Permissions cannot tell.
+
+Group possible disclosures in one sentence. Give risky actions and unclear context
+their own lines and icons. Use the same wording across providers. After the model's
+verdict, the Auto mode bolt marks the function or view that still needs review.
+Keep the Columns warning under the counts and leave Adjust in place.
 
 The plugin retains the following treatments for the legend, load and Auto mode.
 

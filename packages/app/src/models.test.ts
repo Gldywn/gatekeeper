@@ -29,27 +29,36 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
     ...model,
     concerns: ["personal_disclosure", "organization_disclosure", "secret_disclosure"],
   });
-  expect(finding).toContain("May identify people or companies and expose secrets or credentials.");
+  expect(finding).toContain("May identify people or companies, or expose credentials.");
   for (const kind of ["custom", "function", "view"] as const) {
     const hold = holdFinding({ kind, name: 'public."a.<x>"' });
-    expect(hold).toContain(kind === "view" ? "Views</span>" : "Functions</span>");
-    expect(hold).toContain("public.<strong>&quot;a.&lt;x&gt;&quot;</strong>");
+    expect(hold).toContain("Auto mode</span>");
+    expect(hold).toContain("this read needs your review.");
+    expect(hold).toContain('title="public.&quot;a.&lt;x&gt;&quot;"');
+    expect(hold).toContain("<strong>&quot;a.&lt;x&gt;&quot;</strong>");
     expect(holdFinding({ kind, name: null })).not.toContain("<code");
   }
 });
 
-it("states each combination of concerns in one sentence, regardless of provider order", () => {
-  const words = ["people", "companies", "risky actions", "secrets or credentials", "context"];
+it("groups disclosures and separates actions and context for all 31 combinations", () => {
+  const words = ["people", "companies", "risky actions", "credentials", "context"];
   expect(concerns).toHaveLength(5);
   for (let mask = 1; mask < 32; mask++) {
     const selected = concerns.filter((_, i) => mask & (1 << i));
     const render = () => concernText({ model: "test", name: "Test", concerns: selected });
     const html = render();
-    const sentence = html.replace(/<[^>]+>/g, "").slice(4);
-    expect(sentence).toMatch(/^[A-Z][^.!?]+\.$/);
-    for (const [i, word] of words.entries())
-      expect(sentence.includes(word)).toBe(Boolean(mask & (1 << i)));
-    expect(html.match(/role="img"/g)).toHaveLength(selected.length);
+    const lines = html.split('<span class="review-icons">').slice(1);
+    const groups = [[0, 1, 3], [2], [4]]
+      .map((group) => group.filter((i) => mask & (1 << i)))
+      .filter((group) => group.length);
+    expect(lines).toHaveLength(groups.length);
+    for (const [i, line] of lines.entries()) {
+      const sentence = line.replace(/<[^>]+>/g, "").trim();
+      expect(sentence).toMatch(/^[A-Z][^.!?]+\.$/);
+      expect(line.match(/role="img"/g)).toHaveLength(groups[i].length);
+      for (const [j, word] of words.entries())
+        expect(sentence.includes(word)).toBe(groups[i].includes(j));
+    }
     selected.reverse();
     expect(render()).toBe(html);
   }
