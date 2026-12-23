@@ -264,6 +264,7 @@ it("keeps the dialog through Cancel and Escape once the update is found", async 
   } as unknown as HTMLDialogElement;
   vi.stubGlobal("document", {
     querySelector: () => null,
+    querySelectorAll: () => [],
     createElement: () => dialog,
     body: { append() {} },
   });

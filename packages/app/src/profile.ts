@@ -141,6 +141,7 @@ export const runningHeading = (name: string, color?: Color): Message =>
     : `A query is running on ${name}`;
 const messageHtml = (text: Message) => (typeof text === "string" ? escapeName(text) : text.html);
 
+let nextQuestion = 0;
 export function confirmChange(
   heading: Message,
   body: Message | DocumentFragment,
@@ -150,8 +151,10 @@ export function confirmChange(
 ) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
-  dialog.setAttribute("aria-labelledby", "question");
-  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${messageHtml(heading)}</h2>
+  // Quit can ask a second question while a confirmation is already on screen.
+  const question = `question-${++nextQuestion}`;
+  dialog.setAttribute("aria-labelledby", question);
+  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="${question}">${messageHtml(heading)}</h2>
     ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
   if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
   if (gesture) dialog.querySelector<HTMLButtonElement>("[value=yes]")!.dataset.gesture = gesture;

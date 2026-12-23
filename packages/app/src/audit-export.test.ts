@@ -95,8 +95,14 @@ describe("Audit Trail export", () => {
     if (control === "Escape") await dialog.oncancel!(new Event("cancel"));
     else if (control === "Backdrop") {
       dialog.addEventListener("cancel", dialog.oncancel!);
-      for (const type of ["pointerdown", "click"])
-        dialog.dispatchEvent(Object.assign(new Event(type), { clientX: 2, clientY: 2 }));
+      const outside = (detail: number) => {
+        for (const type of ["pointerdown", "click"])
+          dialog.dispatchEvent(Object.assign(new Event(type), { clientX: 2, clientY: 2, detail }));
+      };
+      // The first click dismissed a question over this window.
+      outside(2);
+      expect(invoke).toHaveBeenCalledTimes(3);
+      outside(1);
       await vi.waitFor(() => expect(dialog.close).toHaveBeenCalledOnce());
     } else await find(control).onclick!(new Event("click") as PointerEvent);
     expect(token).toBeTruthy();

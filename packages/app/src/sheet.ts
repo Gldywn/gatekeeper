@@ -1,18 +1,27 @@
+let nextPlacement = 0;
+
+// A temporarily inactive control in the request detail does not block the rest of the app.
+export function menuBlocked() {
+  return !!document.querySelector("dialog[open]:not(.sheet-host), [inert]:not(#inbox *)");
+}
+
 export function showConfirmation(dialog: HTMLDialogElement) {
-  const parent = document.querySelector<HTMLElement>(".sheet-host[open], body > .app-sheet[open]");
+  const parent = [...document.querySelectorAll(".app-sheet[open]:not(.confirm-change)")].at(-1);
   showSheet(dialog);
   if (!parent) return;
 
   // A modal lives in the top layer. Its containing block is the viewport, even over a sheet.
   const placement = new CSSStyleSheet();
+  dialog.dataset.placement = String(++nextPlacement);
   document.adoptedStyleSheets.push(placement);
   const align = () => {
     const { top, height } = parent.getBoundingClientRect();
-    const y = top + (height - dialog.offsetHeight) / 2;
+    const h = dialog.getBoundingClientRect().height;
+    const y = top + (height - h) / 2;
     const gap = Number.parseFloat(getComputedStyle(dialog).getPropertyValue("--confirm-inset"));
-    const inset = Math.round(Math.max(gap, Math.min(y, innerHeight - dialog.offsetHeight - gap)));
+    const inset = Math.round(Math.max(gap, Math.min(y, innerHeight - h - gap)));
     placement.replaceSync(
-      `.mac dialog.app-sheet.confirm-change[open]:last-of-type { top: ${inset}px; bottom: auto; margin-block: 0 }`,
+      `.mac dialog.app-sheet.confirm-change[data-placement="${dialog.dataset.placement}"] { top: ${inset}px; bottom: auto; margin-block: 0 }`,
     );
   };
   const resize = new ResizeObserver(align);
@@ -44,7 +53,7 @@ export function showDialog(dialog: HTMLDialogElement) {
     dismiss = outside(event);
   });
   dialog.addEventListener("click", (event) => {
-    if (!dismiss || !outside(event) || dialog.inert) return;
+    if (event.detail > 1 || !dismiss || !outside(event) || dialog.inert) return;
     if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
   });
   dialog.showModal();
