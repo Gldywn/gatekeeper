@@ -11,12 +11,17 @@ import { svg as opencodeSvg } from "@thesvg/icons/opencode";
 // (the CSS forces fill), so they inherit the badge colour rather than brand hues.
 const PLACEHOLDER = `<svg viewBox="0 0 20 22" aria-hidden="true"><polygon points="10,1.2 18.7,6.1 18.7,15.9 10,20.8 1.3,15.9 1.3,6.1" opacity="0.55"/></svg>`;
 
+// The strict CSP blocks style attributes. SVG reads the same properties as plain attributes.
+const bare = (svg: string) =>
+  svg.replace(/ style="([^"]*)"/g, (_, css: string) =>
+    css.replace(/([\w-]+):([^;]+);?/g, ' $1="$2"'),
+  );
 const MARKS: Record<string, string> = {
-  claude: claudeSvg,
-  codex: codexSvg,
-  opencode: opencodeSvg,
-  gemini: geminiSvg,
-  kimi: kimiSvg,
+  claude: bare(claudeSvg),
+  codex: bare(codexSvg),
+  opencode: bare(opencodeSvg),
+  gemini: bare(geminiSvg),
+  kimi: bare(kimiSvg),
 };
 // The harness is the MCP client name (claude-code, codex, opencode, gemini). kimi
 // is kept for the day a harness reports its sub-model; MCP does not expose it today.

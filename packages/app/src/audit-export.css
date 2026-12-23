@@ -11,7 +11,6 @@
 }
 dialog.audit-export {
   inset: 46px 0 0;
-  grid-template-rows: auto minmax(0, 1fr) auto;
   max-height: calc(100% - 62px);
   max-width: 540px;
 }

@@ -123,8 +123,25 @@
   stroke: var(--auto);
   stroke-width: 0.8;
 }
+/* The page's policy blocks style attributes, so each cell takes its step here. */
 .auto-hive g g {
+  --step: 0;
   opacity: 0.25;
+}
+.auto-hive g g:nth-child(2) {
+  --step: 1;
+}
+.auto-hive g g:nth-child(3) {
+  --step: 2;
+}
+.auto-hive g g:nth-child(4) {
+  --step: 3;
+}
+.auto-hive g g:nth-child(5) {
+  --step: 4;
+}
+.auto-hive g g:nth-child(6) {
+  --step: 5;
 }
 .auto-hive .socket {
   fill: #143443;

@@ -139,7 +139,6 @@ dialog.issue-draft {
   inset: 46px 0 0;
   max-width: none;
   max-height: calc(100% - 62px);
-  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .issue-draft:not([open]) {
   display: none;

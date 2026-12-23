@@ -89,9 +89,6 @@
 .review p code {
   font-size: 12px;
 }
-.catalog .flowbody {
-  grid-auto-rows: max-content;
-}
 .catalog.tables .flowbody[aria-busy="true"] {
   min-height: 180px;
 }
@@ -99,7 +96,7 @@
   margin: 8px 12px;
   padding: 10px;
   font-size: 12px;
-  background: color-mix(in oklch, var(--danger) 8%, var(--ground));
+  background: color-mix(in oklab, var(--danger) 8%, var(--ground));
   color: var(--danger);
   border-radius: 7px;
 }
