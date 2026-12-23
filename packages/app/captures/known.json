@@ -1,24 +1,86 @@
 [
-  { "rule": "centre", "what": "button.detail-close", "why": "The cross sits half a pixel high." },
+  {
+    "rule": "centre",
+    "what": "button.detail-close",
+    "upTo": 0.55,
+    "why": "The cross sits half a pixel high."
+  },
   {
     "rule": "centre",
     "what": "button.detail-close.pane-close",
+    "upTo": 0.55,
     "why": "The cross sits half a pixel high."
   },
-  { "rule": "centre", "what": "span.ask-mark", "why": "The prompt mark leans left in its tile." },
-  { "rule": "centre", "what": "span.em-tile", "why": "The empty queue's tray sits low." },
-  { "rule": "centre", "what": "span.gem", "why": "The check of the status sits low." },
+  {
+    "rule": "centre",
+    "what": "span.ask-mark",
+    "upTo": 0.6,
+    "why": "The prompt mark leans left in its tile."
+  },
+  {
+    "rule": "centre",
+    "what": "span.em-tile",
+    "upTo": 0.65,
+    "why": "The empty queue's tray sits low."
+  },
+  {
+    "rule": "centre",
+    "what": "span.gem",
+    "upTo": 0.55,
+    "why": "The check of the status sits low."
+  },
   {
     "rule": "centre",
     "what": "span.model-mark",
+    "upTo": 1.25,
     "why": "The bug, bulb and bubble of the drafts are drawn off the centre of their box."
   },
-  { "rule": "centre", "what": "span.toolmark", "why": "The tray sits low in its tile." },
-  { "rule": "mark", "what": "button.gear", "why": "The gear touches the edge of its box." },
-  { "rule": "mark", "what": "label", "why": "The bug and the bulb touch the edge of their box." },
-  { "rule": "mark", "what": "span.ae-tile", "why": "The mark touches the edge of its box." },
-  { "rule": "mark", "what": "span.harness-badge", "why": "Agent marks fill their whole box." },
-  { "rule": "mark", "what": "span.mini-cell", "why": "The hexagon touches the edge of its box." },
-  { "rule": "mark", "what": "span.model-name", "why": "The model's mark fills its whole box." },
-  { "rule": "mark", "what": "span.source", "why": "The model's mark fills its whole box." }
+  {
+    "rule": "centre",
+    "what": "span.toolmark",
+    "upTo": 0.9,
+    "why": "The tray sits low in its tile."
+  },
+  {
+    "rule": "mark",
+    "what": "button.gear",
+    "upTo": 0.05,
+    "why": "The gear touches the edge of its box."
+  },
+  {
+    "rule": "mark",
+    "what": "label",
+    "upTo": 0.05,
+    "why": "The bug and the bulb touch the edge of their box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.ae-tile",
+    "upTo": 0.05,
+    "why": "The mark touches the edge of its box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.harness-badge",
+    "upTo": 0.05,
+    "why": "Agent marks fill their whole box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.mini-cell",
+    "upTo": 0.05,
+    "why": "The hexagon touches the edge of its box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.model-name",
+    "upTo": 0.05,
+    "why": "The model's mark fills its whole box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.source",
+    "upTo": 0.05,
+    "why": "The model's mark fills its whole box."
+  }
 ]

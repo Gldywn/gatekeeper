@@ -31,6 +31,10 @@ function hover(node: Element) {
 
 // Each step reads "click <selector>", "hover <selector>" or "see <selector>".
 async function show(steps: string[]) {
+  // A click that opens nothing would leave the previous screen to pass in place of this one.
+  const actions = steps.map((step) => step.split(" ")[0]);
+  if (actions.lastIndexOf("click") > actions.lastIndexOf("see"))
+    throw Error("Name what the last click opens with a see step");
   await find("main > *");
   // One refresh of the window, and the steps of the preview's own `view`.
   await sleep(1200);
