@@ -1,23 +1,20 @@
 import type { Scan, Tok } from "./format";
 import type { LoadWalk } from "./load-plan";
 import type { RiskVerdict } from "./risk";
-import type { Columns, ParsedQuery, QueryOutput, Receipt, TableOps } from "./schema";
+import type { Columns, QueryOutput, Receipt, TableOps, TableRef } from "./schema";
 
 // What Gatekeeper needs from a SQL parser, whichever engine's grammar backs it. Each method
 // answers from that engine's own parse and returns null (or empty) when it cannot read the
 // statement; the shared callers decide what an unread statement means.
 export interface SqlEngine {
-  // The grammar the engine reads SQL with, shown on the connection chip.
-  readonly dialect: string;
   classify(sql: string): RiskVerdict | null;
-  analyze(sql: string): ParsedQuery | null;
+  // Every table it reads or writes, in source order.
+  tables(sql: string): TableRef[] | null;
   tableOps(sql: string): TableOps | null;
-  sensitiveLiterals(sql: string): string[];
   receipt(sql: string): Receipt | null;
-  countsRows(sql: string): boolean | null;
   // The names of what it hands back, traced to their sources; columns come from the live connection.
   output(sql: string, columns?: Columns): QueryOutput | null;
-  // What the load check reads: tables, joins, filters and locks; never null, covered says how far.
+  // What the load check reads: tables, joins, filters and locks; never null.
   load(sql: string): LoadWalk;
   // Its own scanner, which the display lays the statement out by; it returns null where none is
   // loaded.

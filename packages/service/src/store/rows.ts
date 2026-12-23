@@ -137,7 +137,7 @@ export function outcomeFacts(
   } else if (state === "failed") {
     facts.error = typeof error === "string" ? error : null;
   } else if (state === "approved") {
-    // A scalar count only, never the elements. Prefer the stored true count (the plugin
+    // A scalar count only, never the elements. Prefer the stored true count (the host
     // may have capped the forwarded rows), falling back to the array length.
     facts.rowCount = knownCount(rowCount) ?? knownCount(rowsLength);
     facts.affectedRows = knownCount(affectedRows);

@@ -315,9 +315,6 @@ it("keeps the scroll check for every approvable class", async () => {
     const html = reviewCard(
       {
         ...row("a", { sql }),
-        state: "ready",
-        leaseId: "a",
-        leaseExpiresAt: 1,
       },
       { mode: "destructive" },
     );

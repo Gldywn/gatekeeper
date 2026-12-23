@@ -1,9 +1,16 @@
-import { type ConnectionSnapshot, connectionScopeKey } from "./connection.js";
-import type { SchemaSnapshot } from "./schema.js";
+import type { AccessMode } from "@gatekeeper/shared";
+import type { Schema } from "./schema.js";
 
-// The plugin re-touches the snapshot ~every minute; past this it is presumed dead (plugin
-// closed, or a lost schema-access-off), so the tool fails closed instead of serving it.
-const SCHEMA_TTL_MS = 3 * 60_000;
+// What an agent reads about a connection. Never its host, user or credentials.
+export interface ConnectionInfo {
+  connectionName: string;
+  databaseType: "postgresql";
+  databaseName: string;
+  schema: string | null;
+  readOnly: boolean;
+  mode: AccessMode;
+  capturedAt: number;
+}
 
 // Claude Code moves an MCP result past 50,000 characters into a file the agent then has to
 // page through; staying under it lowers that risk and the context cost, filters do the rest.
@@ -19,74 +26,31 @@ export interface SchemaFilter {
 export const schemaOff =
   "Schema access is off for this connection. Stop and ask the user to turn on Schema access in the connection’s Settings in Gatekeeper.";
 
-// Serve the last-posted structure only when the human has schema access on, only for the
-// connection it was captured against, and only while it is still fresh (see the TTL above).
-export function schemaPayload(
-  snap: SchemaSnapshot | null,
-  conn: ConnectionSnapshot | null,
-  now: number,
-  filter: SchemaFilter = {},
-): unknown {
-  // A missing connection says nothing about its Schema access setting.
-  if (!conn) {
-    return {
-      available: false,
-      reason:
-        "No plugin has reported a connection yet. Propose nothing until get_connection_info reports one.",
-    };
-  }
-  if (!snap?.access) {
-    return {
-      available: false,
-      reason: schemaOff,
-    };
-  }
-  // Serve only while the snapshot's scope still matches the live connection. A switch (even
-  // between same-named connections on different databases) or a forged/empty scope fails closed.
-  if (!snap.scope || snap.scope !== connectionScopeKey(conn)) {
-    return {
-      available: false,
-      reason: "The reported schema is stale (the connection changed); it will refresh shortly.",
-    };
-  }
-  if (now - snap.capturedAt > SCHEMA_TTL_MS) {
-    return {
-      available: false,
-      reason:
-        "The schema has not been refreshed recently; the plugin may be closed or Schema access turned off. It returns once the plugin is open with Schema access on.",
-    };
-  }
-  const { schema, tables: names } = filter;
-  const matched = snap.tables.filter(
-    (t) => (schema === undefined || t.schema === schema) && (!names || names.includes(t.name)),
+// The structure as one agent asked for it, within the budget of one answer.
+export function schemaPayload(schema: Schema, conn: ConnectionInfo, filter: SchemaFilter) {
+  const { schema: wanted, tables: names } = filter;
+  const matched = schema.tables.filter(
+    (t) => (wanted === undefined || t.schema === wanted) && (!names || names.includes(t.name)),
   );
   const head = {
     available: true,
-    connectionName: snap.connectionName,
+    connectionName: conn.connectionName,
     databaseType: conn.databaseType,
     databaseName: conn.databaseName,
     defaultSchema: conn.schema,
-    capturedAt: snap.capturedAt,
-    collectedAt: snap.collectedAt ?? null,
-    complete: snap.complete ?? null,
-    tableCount: snap.tables.length,
-    excludedSchemas: snap.excludedSchemas ?? [],
+    capturedAt: conn.capturedAt,
+    collectedAt: conn.capturedAt,
+    complete: schema.complete,
+    tableCount: schema.tables.length,
+    // Named so the agent reads an omission rather than an absence.
+    excludedSchemas: ["pg_catalog", "information_schema"],
     matched: matched.length,
   };
-  // Only a pathological post (thousands of characters of catalog or schema names) gets here;
-  // refusing beats an answer the budget no longer bounds.
-  if (JSON.stringify(head).length > SCHEMA_BUDGET_CHARS / 2) {
-    return {
-      available: false,
-      reason:
-        "The schema's metadata is too large to serve; read table and column names with an introspection query.",
-    };
-  }
   const hints: string[] = [];
-  // The snapshot changes only when the plugin re-collects, so a miss never proves absence.
+  // The structure was read a moment before, so a miss never proves absence.
   const asOf =
     head.complete === true ? " in this snapshot." : " in this snapshot, which may be incomplete.";
-  if (schema !== undefined && !snap.tables.some((t) => t.schema === schema)) {
+  if (wanted !== undefined && !schema.tables.some((t) => t.schema === wanted)) {
     hints.push(`The requested schema matches no schema${asOf}`);
   }
   const missing = names
@@ -94,7 +58,7 @@ export function schemaPayload(
     : 0;
   if (missing > 0) {
     hints.push(
-      `${missing} requested table name(s) match no table${schema === undefined ? "" : " in the requested schema"}${asOf} Names are exact and unqualified, so pass the schema separately.`,
+      `${missing} requested table name(s) match no table${wanted === undefined ? "" : " in the requested schema"}${asOf} Names are exact and unqualified, so pass the schema separately.`,
     );
   }
   const detail = withinBudget(head, matched);

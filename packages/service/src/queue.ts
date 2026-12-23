@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AccessMode } from "@gatekeeper/shared";
-import { analyzePg } from "../../sql/src/pg/inspect.js";
+import { tablesPg } from "../../sql/src/pg/inspect.js";
 import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { postgresPermissions, postgresVerdict } from "./postgres-input.js";
@@ -387,7 +387,7 @@ export function claim(
   }
   let relations: { name: string; schema: string | null }[] | undefined;
   try {
-    const tables = analyzePg(request.sql)?.tables;
+    const tables = tablesPg(request.sql);
     if (
       tables &&
       tables.length <= 16 &&

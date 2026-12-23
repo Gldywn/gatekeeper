@@ -2,7 +2,6 @@ import { loadPgParser, readPg } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
 import { checkIcon } from "../../ui/src/icons";
 import { mountResultGrid } from "../../ui/src/render/grid";
-import { capResult } from "../../ui/src/result";
 import { control, front } from "./proof-control";
 import { revealTogether } from "./readiness";
 
@@ -934,7 +933,13 @@ export async function prove() {
   grid.style.position = "absolute";
   grid.style.visibility = "hidden";
   document.body.append(grid);
-  const table = mountResultGrid(grid, capResult([{ proof: "17" }], [{ name: "proof" }]), 180);
+  const result = {
+    fields: [{ name: "proof" }],
+    rows: [{ proof: "17" }],
+    rowCount: 1,
+    truncated: false,
+  };
+  const table = mountResultGrid(grid, result, 180);
   await new Promise<void>((resolve) => table.on("tableBuilt", resolve));
   if (grid.querySelector(".tabulator-cell")?.textContent !== "17") throw Error("grid");
   table.destroy();

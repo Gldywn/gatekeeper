@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "gatekeeper": {
-      "command": "npx",
-      "args": ["-y", "--allow-scripts=better-sqlite3", "@gldywn/gatekeeper-mcp-server@1.3.1"]
-    }
-  }
-}

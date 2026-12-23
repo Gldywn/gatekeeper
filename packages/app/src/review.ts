@@ -87,9 +87,6 @@ export function localReviews(
     )
     .sort((a, b) => a.createdAt - b.createdAt);
 }
-function parts(items: string[], kind: "meta" | "dt-sub" = "meta") {
-  return `<div class="${kind} parts">${items.map((s, i) => (i === 0 && kind === "meta" ? `<code>${s}</code>` : `<span>${s}</span>`)).join("")}</div>`;
-}
 export function reviewCard(
   card: Card,
   row?: Pick<Review, "verdict" | "mode">,
@@ -105,7 +102,7 @@ export function reviewCard(
     gate.approveEnabled = false;
     gate.note = SCROLL_NOTE;
   }
-  return renderCard(card, engine, new Map(), gate, false, parts);
+  return renderCard(card, engine, gate);
 }
 export function nextWaiting(rows: Review[], current: Review, selected: string) {
   const i = rows.findIndex((r) => r.reference === current.reference);
@@ -135,22 +132,13 @@ function proposal(row: Review): Card {
   const { startedAt, stop } = row;
   return {
     ...row,
-    leaseId: row.reference,
-    leaseExpiresAt: row.expiresAt,
-    state: startedAt ? "executing" : "ready",
     run: startedAt
       ? {
-          attemptId: row.reference,
           startedAt,
-          ended: false,
           limitMs: row.limitMs ?? 0,
           stop: stop
             ? {
-                by: "operator",
-                atMs: 0,
                 state: stop === "error" ? "idle" : stop,
-                inFlight: stop === "pending",
-                attempts: 1,
                 error: stop === "error" ? "Try again" : undefined,
               }
             : undefined,
@@ -435,9 +423,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       list.innerHTML =
         open || recent
           ? groupHeadHtml("Pending approval", pending, pending > 0) +
-            (open || emptyListHtml("pending", profile.name, vignette)) +
+            (open || emptyListHtml("pending", vignette)) +
             (recent ? groupHeadHtml("Recently resolved", 0) + recent : "")
-          : emptyListHtml("queue", profile.name, vignette);
+          : emptyListHtml("queue", vignette);
       for (const row of rows) {
         if (row.waiting)
           list
@@ -476,8 +464,6 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         !audit.hidden || pending
           ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
               connection: profile,
-              agents,
-              active: false,
               auditEmpty: noDecisions,
               illustration: vignette(audit.hidden ? tray : historyIcon),
             })
@@ -591,7 +577,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   ) {
     const opening = generation;
     const card = proposal(row);
-    if (failed === row.reference) card.executionNotice = "Connection or approval authority changed";
+    if (failed === row.reference) card.notRun = true;
     Object.assign(card, assessment(card.sql, row.facts));
     const who = card.session;
     queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card, row, protection)}`;
@@ -833,13 +819,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       audit.hidden ? "hist" : "audit",
       engine,
       !grid || !table?.rows.length,
-      false,
-      {
-        unknown: "Check the database before trying again.",
-        missing: "These rows are not available.",
-        sentCount: entry.sentCount,
-        parts,
-      },
+      entry.sentCount,
     );
     const title = document.createElement("h2");
     title.className = "request-title";

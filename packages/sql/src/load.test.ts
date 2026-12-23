@@ -4,8 +4,6 @@ import {
   checkLoad,
   type Facts,
   type Line,
-  loadStatsSql,
-  parseLoadStats,
   planLoad,
   type RelFacts,
   relKey,
@@ -31,9 +29,9 @@ function facts(entries: Record<string, Partial<RelFacts>>): Facts {
   return map;
 }
 
-function check(sql: string, f: Facts | "pending" | "timeout" = new Map()) {
+function check(sql: string, f: Facts | null = new Map()) {
   const result = checkLoad(planLoad(sql, "postgresql"), f);
-  return { ...result, lines: result.lines.map(text), notes: result.notes.map(text) };
+  return { ...result, lines: result.lines.map(text) };
 }
 
 const BIG = 41_200_000;
@@ -59,13 +57,12 @@ describe("rows changed", () => {
     expect(check("EXPLAIN ANALYZE DELETE FROM public.t").lines).toHaveLength(1);
   });
 
-  it("reads a write inside a CTE, and leaves a statement the parser rejects incomplete", () => {
+  it("reads a write inside a CTE, and finds nothing in a statement the parser rejects", () => {
     expect(check("WITH d AS (DELETE FROM public.t RETURNING id) SELECT id FROM d").lines).toEqual([
       "Without a `WHERE` filter, `DELETE` removes every row from `t`",
     ]);
     const r = check("DELETE FROM");
     expect(r.lines).toEqual([]);
-    expect(r.complete).toBe(false);
   });
 
   it("flags a large write whose filter uses no index", () => {
@@ -123,7 +120,6 @@ describe("scans", () => {
     expect(r.estimates).toEqual([
       { table: "payment_attempt", ref: "public.payment_attempt", rows: BIG },
     ]);
-    expect(r.complete).toBe(true);
   });
 
   it("exempts a small unfiltered preview, but not with an offset, an order, an aggregate or RLS", () => {
@@ -166,12 +162,10 @@ describe("scans", () => {
     expect(check("SELECT id FROM public.payment_attempt WHERE id > 0", f).lines).toEqual([]);
   });
 
-  it("says so when the index list is unavailable", () => {
+  it("makes no claim when the index list is unavailable", () => {
     const missing = facts({ "public.payment_attempt": { rows: BIG, indexed: null } });
     const r = check("SELECT id FROM public.payment_attempt WHERE failure_code = 'x'", missing);
     expect(r.lines).toEqual([]);
-    expect(r.notes).toEqual(["Index lists require Beekeeper 5.5 or later"]);
-    expect(r.complete).toBe(false);
   });
 
   it("does not let a correlated subquery filter the outer table", () => {
@@ -207,7 +201,7 @@ describe("scans", () => {
     ]);
   });
 
-  it("notes an unknown estimate instead of guessing", () => {
+  it("never calls an unknown estimate heavy", () => {
     const view = new Map([
       [
         relKey({ schema: "reporting", table: "daily_settlement" }),
@@ -221,19 +215,11 @@ describe("scans", () => {
       ],
     ]);
     const r = check("SELECT * FROM reporting.daily_settlement WHERE day = '2026-10-08'", view);
-    expect(r.notes).toEqual(["`daily_settlement` is a view with no row estimate"]);
     expect(r.heavy).toBe(false);
-    expect(r.complete).toBe(false);
   });
 
-  it("keeps the SQL-only findings while statistics are pending or late", () => {
-    const pending = check("DELETE FROM public.t", "pending");
-    expect(pending.lines).toHaveLength(1);
-    expect(pending.notes).toEqual([]);
-    expect(pending.complete).toBe(false);
-    const late = check("DELETE FROM public.t", "timeout");
-    expect(late.lines).toHaveLength(1);
-    expect(late.notes).toEqual(["Statistics did not return within 5 seconds"]);
+  it("keeps the SQL-only findings while the facts are missing", () => {
+    expect(check("DELETE FROM public.t", null).lines).toHaveLength(1);
   });
 
   it("reads the queries a statement runs inside it", () => {
@@ -379,166 +365,22 @@ describe("agent hints", () => {
   });
 });
 
-describe("statistics", () => {
-  it("passes every name as an escaped literal", () => {
-    const sql = loadStatsSql([
-      { schema: null, table: "plain" },
-      { schema: "Odd'Schema", table: "back\\slash" },
-    ]);
-    expect(sql).toContain("(0, NULL::pg_catalog.text, E'plain')");
-    expect(sql).toContain("(1, E'Odd''Schema', E'back\\\\slash')");
-    expect(sql).not.toContain("pg_partition_tree");
-    expect(() => loadStatsSql([{ schema: null, table: "x".repeat(64) }])).toThrow();
-  });
-
-  const rels = [{ schema: null, table: "t" }];
-  const row = (parts: unknown[], kind = "r") => [
-    { i: 0, schema: "public", kind, rls: false, deeper: false, parts: JSON.stringify(parts) },
-  ];
-
-  it("uses the live counter for a never analyzed table, 0 included while statistics are collected", () => {
-    expect(parseLoadStats(rels, row([["r", -1, 42]]))?.[0].rows).toBe(42);
-    expect(parseLoadStats(rels, row([["r", 1200, 42]]))?.[0].rows).toBe(1200);
-    // An empty table autovacuum never analyzed, the common case on a real database.
-    const counted = [{ ...row([["r", -1, 0]])[0], track_counts: "on" }];
-    expect(parseLoadStats(rels, counted)?.[0].rows).toBe(0);
-    // Without collected statistics the counter reads 0 whatever the table holds.
-    expect(parseLoadStats(rels, row([["r", -1, 0]]))?.[0].rows).toBeNull();
-    const off = [{ ...row([["r", -1, 0]])[0], track_counts: "off" }];
-    expect(parseLoadStats(rels, off)?.[0].rows).toBeNull();
-  });
-
-  it("never reads a malformed value as zero rows", () => {
-    for (const part of [
-      ["r", null, null],
-      ["r", "", ""],
-      ["r", false, false],
-      ["r", 5],
-      ["x", 5, 5],
-    ])
-      expect(parseLoadStats(rels, row([part]))?.[0].rows).toBeNull();
-    expect(parseLoadStats(rels, [{ i: null, kind: "r", deeper: false, parts: "[]" }])).toBeNull();
-    expect(
-      parseLoadStats(rels, [
-        {
-          i: 0,
-          kind: "r",
-          deeper: false,
-          parts: JSON.stringify([
-            ["r", 1e308, 0],
-            ["r", 1e308, 0],
-          ]),
-        },
-      ])?.[0].rows,
-    ).toBeNull();
-  });
-
-  it("reads RLS and depth truncation strictly", () => {
-    expect(
-      parseLoadStats(rels, [{ i: 0, kind: "r", deeper: false, parts: '[["r",5,0]]' }])?.[0].rls,
-    ).toBeNull();
-    expect(
-      parseLoadStats(rels, [
-        { i: 0, kind: "r", rls: "t", deeper: false, parts: '[["r",5,0]]' },
-      ])?.[0].rls,
-    ).toBe(true);
-    // Children past the traversal depth make a small sum unknown, never complete.
-    expect(
-      parseLoadStats(rels, [{ i: 0, kind: "p", deeper: true, parts: '[["p",-1,0]]' }])?.[0].rows,
-    ).toBeNull();
-    expect(
-      parseLoadStats(rels, [{ i: 0, kind: "p", deeper: "t", parts: '[["r",2000000,0]]' }])?.[0]
-        .rows,
-    ).toBe(2_000_000);
-  });
-
-  it("sums partitions and inherited children, and reads an unknown leaf as unknown", () => {
-    expect(
-      parseLoadStats(
-        rels,
-        row(
-          [
-            ["p", -1, 0],
-            ["r", 600, 0],
-            ["r", 400, 0],
-          ],
-          "p",
-        ),
-      )?.[0].rows,
-    ).toBe(1000);
-    expect(
-      parseLoadStats(
-        rels,
-        row([
-          ["r", 2_000_000, 0],
-          ["r", 10, 0],
-        ]),
-      )?.[0].rows,
-    ).toBe(2_000_010);
-    expect(
-      parseLoadStats(
-        rels,
-        row(
-          [
-            ["p", -1, 0],
-            ["f", -1, 0],
-            ["r", 10, 0],
-          ],
-          "p",
-        ),
-      )?.[0].rows,
-    ).toBeNull();
-    expect(
-      parseLoadStats(
-        rels,
-        row(
-          [
-            ["p", -1, 0],
-            ["f", -1, 0],
-            ["r", 2_000_000, 0],
-          ],
-          "p",
-        ),
-      )?.[0].rows,
-    ).toBe(2_000_000);
-  });
-
-  it("reads views, foreign tables, missing relations and malformed rows as unknown", () => {
-    expect(parseLoadStats(rels, [{ i: 0, kind: "v", parts: null }])?.[0]).toMatchObject({
-      rows: null,
-      kind: "view",
-    });
-    expect(parseLoadStats(rels, [{ i: 0, kind: "f", parts: null }])?.[0].kind).toBe("foreign");
-    expect(parseLoadStats(rels, [{ i: 0, kind: null, parts: null }])?.[0].rows).toBeNull();
-    expect(parseLoadStats(rels, [{ i: 0, kind: "r", parts: "{oops" }])?.[0].rows).toBeNull();
-    expect(parseLoadStats(rels, [])).toBeNull();
-    expect(parseLoadStats(rels, [{ i: 3, kind: "r", parts: "[]" }])).toBeNull();
-  });
-});
-
 describe("coverage", () => {
   const BIG_ROWS = 41_200_000;
 
-  it("says so when a column cannot be matched to its table", () => {
+  it("makes no claim when a column cannot be matched to its table", () => {
     const f = facts({
       "public.a": { rows: BIG_ROWS, columns: null },
       "public.b": { rows: BIG_ROWS, columns: null },
     });
     const r = check("SELECT * FROM public.a JOIN public.b ON a.id = b.a_id WHERE status = 'x'", f);
     expect(r.lines).toEqual([]);
-    expect(r.notes).toEqual(["Part of this query could not be checked"]);
-    expect(r.complete).toBe(false);
   });
 
   it("exempts a preview only for a known ordinary table without row security", () => {
     const sql = "SELECT * FROM public.t LIMIT 10";
-    const missing = check(sql, new Map());
-    expect(missing.notes).toEqual(["`t` has no row estimate yet"]);
-    expect(missing.complete).toBe(false);
-    const view = check(sql, facts({ "public.t": { rows: null, kind: "view", indexed: null } }));
-    expect(view.notes).toEqual(["`t` is a view with no row estimate"]);
     expect(check(sql, facts({ "public.t": { rows: BIG_ROWS, rls: null } })).lines).toHaveLength(1);
-    expect(check(sql, facts({ "public.t": { rows: BIG_ROWS } })).complete).toBe(true);
+    expect(check(sql, facts({ "public.t": { rows: BIG_ROWS } })).lines).toEqual([]);
   });
 
   it("claims every row only for a single-table write", () => {
@@ -603,15 +445,6 @@ describe("coverage", () => {
       "With `CROSS JOIN`, each row in `a` pairs with every row in `b`",
     ]);
     expect(check(sql).lines).toEqual([]);
-  });
-
-  it("leaves LATERAL, table functions and unmodelled statements incomplete", () => {
-    expect(
-      check("SELECT * FROM public.a, LATERAL (SELECT 1 FROM public.b WHERE b.a_id = a.id) x")
-        .complete,
-    ).toBe(false);
-    expect(check("SELECT * FROM generate_series(1, 10) g").complete).toBe(false);
-    expect(check("TRUNCATE public.t").complete).toBe(false);
   });
 
   it("makes no claim on REINDEX INDEX or on an ALTER that is not ALTER TABLE", () => {
@@ -792,7 +625,6 @@ describe("no false alert on bounded queries", () => {
       `SELECT * FROM ${joins}`,
     ]) {
       const plan = planLoad(sql, "postgresql");
-      expect(plan.covered).toBe(false);
       expect(plan.blocks.length).toBeLessThanOrEqual(65);
     }
   });
@@ -1019,7 +851,6 @@ describe("index-served reads", () => {
     });
     const r = check("SELECT * FROM public.t ORDER BY id DESC LIMIT 20", g);
     expect(r.lines).toEqual([]);
-    expect(r.complete).toBe(false);
   });
 });
 

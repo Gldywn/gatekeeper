@@ -225,7 +225,7 @@ export function markExecuting(
   return { ...row, state: "executing", attemptId };
 }
 
-// Only the executing plugin calls this when its final checks stopped SQL before runQuery.
+// The host calls this when its final checks stopped the SQL before it was sent.
 // A return to review drops the settlement window the approval added: the lease ends by the
 // proposal's expiry, and an overdue proposal expires. Settling a failure keeps the window.
 export function withdrawExecution(
@@ -260,23 +260,20 @@ export function resolve(
   id: string,
   leaseId: string,
   outcome: Outcome,
-  autoHold?: import("@gatekeeper/shared").AutoHold,
-  sensitivity?: import("@gatekeeper/shared").SensitivityRecord,
   heavy = false,
 ): GatekeeperRequest {
   const row = requireLease(ctx, id, leaseId);
   const prior = row.policy as { sensitivity?: unknown } | null;
-  // While executing, the /executing record describes this approval and later analysis must not
-  // replace it. From leased (a rejection, or after a withdrawn attempt) this result's applies.
-  const replace = row.state !== "executing" && Boolean(sensitivity || prior?.sensitivity);
+  // While executing, the record made at approval describes this run. From leased nothing was sent:
+  // flags left by a withdrawn attempt would describe a run that never was.
+  const stale = row.state !== "executing" && Boolean(prior?.sensitivity);
   const declinedBy = outcome.status === "rejected" ? outcome.declinedBy : undefined;
   const reasonTyped = outcome.status === "rejected" && !!outcome.typedReason;
   const policy =
-    autoHold || replace || declinedBy || heavy
+    stale || declinedBy || heavy
       ? {
           ...(prior ?? {}),
-          ...(autoHold ? { autoHold } : {}),
-          ...(replace ? { sensitivity } : {}),
+          ...(stale ? { sensitivity: undefined } : {}),
           ...(declinedBy ? { declinedBy } : {}),
           ...(reasonTyped ? { reasonTyped } : {}),
           ...(heavy ? { heavy: true } : {}),
@@ -319,7 +316,7 @@ export function resolve(
         policy == null ? null : JSON.stringify(policy),
         now,
         // -1 when the host cut the rows: knownCount reads it as unknown, so the history never
-        // parses the rows to learn that, here or in an older server.
+        // parses the rows to learn that.
         "rowCount" in result ? (result.rowCount ?? -1) : null,
         "affectedRows" in result ? result.affectedRows : null,
         id,

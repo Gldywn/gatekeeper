@@ -6,9 +6,3 @@ export function validIdentifier(value: unknown): value is string {
     new TextEncoder().encode(value).length <= 63
   );
 }
-
-// Explicit E strings escape both delimiters and backslashes independently of session settings.
-export function identifierLiteral(value: string): string {
-  if (!validIdentifier(value)) throw new Error("Invalid relation");
-  return `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
-}

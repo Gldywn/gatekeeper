@@ -3,7 +3,6 @@
 process.env.TZ = "UTC";
 
 import { describe, expect, it, vi } from "vitest";
-import { AUTO_POLICY } from "../../../sql/src/auto";
 import { textSchema } from "../../../sql/src/output";
 import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
@@ -41,6 +40,7 @@ const activityJson = (entries: ActivityEntry[], flags?: Map<string, string[]>) =
 const T = new Date("2026-01-01T09:30:00Z").getTime();
 
 const approved: ActivityEntry = {
+  verdict: "read",
   id: "q_ab12",
   createdAt: T - 5000,
   decidedAt: T,
@@ -57,6 +57,7 @@ const approved: ActivityEntry = {
 };
 
 const rejected: ActivityEntry = {
+  verdict: "destructive",
   id: "q_cd34",
   createdAt: T - 60_000,
   decidedAt: T - 30_000,
@@ -99,7 +100,7 @@ describe("render/activity", () => {
   });
 
   it("shows no count or export in the session head", () => {
-    const html = activityGroupHtml("2026-01-01", "s1", [approved], null, "postgresql");
+    const html = activityGroupHtml("s1", [approved], null, "postgresql");
     expect(html).not.toContain('class="act-sess-n"');
     expect(html).not.toContain("data-flyout-trigger");
   });
@@ -197,20 +198,6 @@ describe("render/activity", () => {
         sql: "SELECT email FROM audit.users",
       },
     ]);
-  });
-
-  it("exports a statement the gate refused to run as not run, a person's decline as declined", () => {
-    const gate: ActivityEntry = { ...rejected, id: "q_gate", declinedBy: "gate" };
-    const human: ActivityEntry = { ...rejected, id: "q_human", declinedBy: "human" };
-    expect(
-      JSON.parse(activityJson([gate, human])).map((r: { status: string }) => r.status),
-    ).toEqual(["declined", "not run"]);
-    expect(activityCsv([gate])).toContain(",not run,");
-    expect(activityMarkdownDays([gate], "prod", new Map())).toContain("· Not run ·");
-    // The summary above the entries counts them the same way.
-    expect(activityMarkdownDays([gate, human], "prod", new Map())).toContain(
-      "- Queries: 2 (1 Not run · 1 Declined)",
-    );
   });
 
   it("uses a Markdown fence longer than any backtick run in the SQL", () => {
@@ -356,6 +343,7 @@ describe("render/activity", () => {
 
   it("names what an approved write affected, and says Completed when no count is known", () => {
     const base = {
+      verdict: "write" as const,
       id: "q_w1",
       createdAt: Date.UTC(2026, 0, 1, 9, 30),
       decidedAt: Date.UTC(2026, 0, 1, 9, 30, 2),
@@ -385,13 +373,13 @@ describe("render/activity", () => {
 
     // A read keeps its returned count, zero included.
     const read = activityEntryHtml(
-      { ...base, sql: "SELECT id FROM audit.users", rowCount: 5 },
+      { ...base, verdict: "read", sql: "SELECT id FROM audit.users", rowCount: 5 },
       false,
       "postgresql",
     );
     expect(read).toContain('<span class="ix-fact">5 rows</span>');
     const none = activityEntryHtml(
-      { ...base, sql: "SELECT id FROM audit.users", rowCount: 0 },
+      { ...base, verdict: "read", sql: "SELECT id FROM audit.users", rowCount: 0 },
       false,
       "postgresql",
     );
@@ -430,7 +418,7 @@ describe("render/activity", () => {
       "postgresql",
     );
     expect(failed).toContain('<span class="ix-fact">Failed</span>');
-    // In the trail these words can be an error the server recorded: only the reserved
+    // Any other words are an error the database gave: only the reserved
     // execution_unknown leaves the outcome unconfirmed there.
     const undelivered = activityEntryHtml(
       { ...approved, state: "failed", error: "result not delivered", rowCount: null },
@@ -448,123 +436,11 @@ describe("render/activity", () => {
     expect(cancelled).not.toContain("Expired");
   });
 
-  it("marks every row Auto mode touched, and colours the chip when it decided", () => {
-    const base = {
-      id: "q_a1",
-      createdAt: Date.UTC(2026, 0, 1, 9, 30),
-      decidedAt: Date.UTC(2026, 0, 1, 9, 30, 1),
-      sessionId: "sess_a",
-      harness: null,
-      project: null,
-      sessionLabel: null,
-      sql: "SELECT sku FROM audit.products",
-      intent: "Read the catalogue",
-      state: "approved" as const,
-      reason: null,
-      error: null,
-      rowCount: 3,
-      affectedRows: null,
-    };
-    const evaluation = {
-      provider: "typesafe" as const,
-      model: "jev-1.13.0",
-      policy: "auto-beta-4",
-      evaluatedAt: 1,
-      sqlDigest: "a".repeat(64),
-      eligible: true,
-      reasons: [],
-      probabilities: { read_only: 0.98 },
-    };
-    // Approved by Auto mode: the row's glyph is the bolt, not the green check.
-    const automatic = activityEntryHtml(
-      { ...base, approval: { source: "automatic", evaluation } },
-      false,
-      "postgresql",
-    );
-    expect(automatic).toContain('<span class="hstate auto" title="Approved automatically"');
-    expect(automatic).not.toContain('class="act-flag auto"');
-
-    // Evaluated, then approved by a human: the check stays green and a quiet bolt says Auto
-    // mode was involved; the evaluation itself opens with the detail.
-    const byHand = activityEntryHtml(
-      { ...base, approval: { source: "human", evaluation } },
-      true,
-      "postgresql",
-    );
-    expect(byHand).toContain('<span class="hstate approved"');
-    expect(byHand).toContain(
-      'class="act-flag auto" title="Evaluated by Auto mode, decided by you"',
-    );
-
-    // Stopped before evaluation, then declined by a human: marked, and the decline keeps its
-    // own glyph.
-    const held = activityEntryHtml(
-      { ...base, state: "rejected", autoHold: { sent: false, reason: "Sensitive source" } },
-      false,
-      "postgresql",
-    );
-    expect(held).toContain('class="act-flag auto"');
-    expect(held).toContain('<span class="hstate rejected"');
-
-    // An answer this plugin refused: the row says the evaluation did not finish, as the detail
-    // does, rather than "Evaluated by Auto mode".
-    const invalid = activityEntryHtml(
-      {
-        ...base,
-        state: "rejected",
-        evaluation,
-        autoHold: {
-          sent: true,
-          reason: "Invalid evaluator response",
-          failure: { stage: "response" },
-        },
-      },
-      false,
-      "postgresql",
-    );
-    expect(invalid).toContain('title="Auto mode did not finish evaluating this read"');
-
-    // An automatic approval a withdrawn attempt left behind does not hide the final failure.
-    const stale = activityEntryHtml(
-      {
-        ...base,
-        state: "rejected",
-        approval: { source: "automatic", evaluation },
-        autoHold: {
-          sent: true,
-          reason: "Evaluator or metadata unavailable",
-          failure: { stage: "network" },
-        },
-      },
-      false,
-      "postgresql",
-    );
-    expect(stale).toContain('title="Auto mode did not finish evaluating this read"');
-    expect(stale).not.toContain('title="Approved automatically"');
-  });
-
-  it("omits plugin evaluations and holds from app exports", () => {
-    const row: ActivityEntry = {
-      ...approved,
-      autoHold: { sent: false, reason: "Sensitive source" },
-      evaluation: {
-        provider: "typesafe",
-        model: "jev-1.13.0",
-        policy: AUTO_POLICY,
-        evaluatedAt: 1,
-        sqlDigest: "a".repeat(64),
-        eligible: false,
-        reasons: ["Potential personal disclosure"],
-        probabilities: {
-          personal_disclosure: 0.91,
-          organization_disclosure: 0.06,
-          secret_disclosure: 0.01,
-          insufficient_context: 0.3,
-        },
-      },
-    };
-    expect(activityMarkdownDays([row], "")).not.toMatch(/Evaluation:|Auto mode/);
-    expect(activityJson([row])).not.toMatch(/evaluation|autoHold/);
+  it("marks a row Auto mode approved with its bolt instead of the check", () => {
+    const row = (source: "automatic" | "human") =>
+      activityEntryHtml({ ...approved, approval: { source } }, false, "postgresql");
+    expect(row("automatic")).toContain('<span class="hstate auto" title="Approved automatically"');
+    expect(row("human")).toContain('<span class="hstate approved"');
   });
 });
 
@@ -603,7 +479,7 @@ describe("audit flags without the database", () => {
   });
 
   it.each([{ pii: "yes" }, { pii: false, value: false }, null])(
-    "falls back to the SQL text when a broker sends a record it cannot read: %j",
+    "falls back to the SQL text for a record it cannot read: %j",
     (odd) => {
       const entry = { ...approved, sensitivity: odd as never };
       expect(entryFlags(entry, textSchema(entry.sql, "postgresql"))).toMatchObject({ pii: true });

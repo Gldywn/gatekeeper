@@ -13,13 +13,11 @@
   font-display: swap;
 }
 
-/* The standalone shell imports this sheet too. Only the embedded panel, its startup
-   screens and the tooltip Tabulator mounts outside the panel take these colours. */
+/* Only the panel, the landing page's sample and the tooltip Tabulator mounts outside the
+   panel take these colours. */
 .gk,
-.standby,
-.gk-gallery,
 :host(.pv) > *,
-body:has(.gk, .gk-gallery) > .tabulator-tooltip {
+body:has(.gk) > .tabulator-tooltip {
   --font-ui: "Gatekeeper Geist", system-ui, sans-serif;
   --font-mono: "Gatekeeper Geist Mono", ui-monospace, monospace;
   --ground: #090a0d;
@@ -47,9 +45,7 @@ body:has(.gk, .gk-gallery) > .tabulator-tooltip {
   --pop-border: #ffffff24;
   --pop-shadow: 0 18px 46px #0008, 0 4px 10px #0004, inset 0 1px #ffffff0a;
 }
-.gk,
-.standby,
-.gk-gallery {
+.gk {
   background: var(--ground);
   color: var(--text);
   font-family: var(--font-ui);
@@ -63,14 +59,11 @@ body:has(.gk, .gk-gallery) > .tabulator-tooltip {
   letter-spacing: -0.008em;
   color: var(--text);
 }
-#app:has(> .gk) {
-  background: #090a0d;
-}
 
 * {
   box-sizing: border-box;
 }
-:where(.mac, .gk, .standby, .gk-gallery, :host(.pv)) :focus-visible,
+:where(.mac, .gk, :host(.pv)) :focus-visible,
 .gk-grid .tabulator-tableholder:focus-visible,
 .deny-field:has(> input:focus-visible),
 .mac :is(.filter, .paste, .issue-types label):has(> input:focus-visible),
@@ -82,7 +75,7 @@ html,
 body {
   overflow-x: clip;
 }
-/* The palette is dark whatever Beekeeper's theme, so native scrollbars and controls follow it. */
+/* The palette is dark, so native scrollbars and controls follow it. */
 html {
   color-scheme: dark;
 }
@@ -109,10 +102,9 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
-/* The plugin fills its tab like an app: the header and the agents line on top, the list and
-   what it has open side by side, a status line at the bottom. Only the panes scroll, so the
-   queue never scrolls away from what is being read. .gk gets no container type: that would
-   trap the fixed pop-ups it wraps (Settings, confirm, notice). */
+/* The header and the agents line on top, the list and what it has open side by side, a status
+   line at the bottom. Only the panes scroll, so the queue never scrolls away from what is being
+   read. .gk gets no container type: that would trap the fixed pop-ups it wraps. */
 .gk {
   height: 100vh;
   display: grid;
@@ -138,9 +130,8 @@ body {
   border: 1px solid var(--edge);
   box-shadow: inset 0 1px #ffffff08;
 }
-/* Second signature: a faint honeycomb cluster behind the header content. It rides
-   its OWN clipped layer (not the bar's overflow) so the settings and read-only
-   popovers, which intentionally overflow below the bar, are never clipped. The
+/* Second signature: a faint honeycomb cluster behind the header content. It rides its OWN
+   clipped layer (not the bar's overflow), so what opens below the bar is never clipped. The
    content is lifted above it; the layer never intercepts pointer events. */
 .hive-wrap {
   position: absolute;
@@ -150,30 +141,12 @@ body {
   border-radius: var(--r) var(--r) 0 0;
   pointer-events: none;
 }
-.hive {
-  position: absolute;
-  top: 0;
-  right: 135px;
-  width: 400px;
-  height: 100%;
-  /* The honeycomb sits in the header's empty middle gap, not the corner; screen blend
-     drops the asset's near-black backdrop, and a tilted mask dissolves it diagonally on
-     both the left and the right so it never crowds the title or the connection status. */
-  background: url("./assets/gatekeeper-deco.svg") center 12% / cover no-repeat;
-  mix-blend-mode: screen;
-  opacity: 0.17;
-  pointer-events: none;
-  -webkit-mask-image: linear-gradient(110deg, transparent 4%, #000 46%, transparent 93%);
-  mask-image: linear-gradient(110deg, transparent 4%, #000 46%, transparent 93%);
-}
 .conn-chip,
 .bar-right {
   position: relative;
   z-index: 1;
 }
-/* The two status glyphs' popovers hang over the header rows that follow (the server glyph, the
-   chips, the buttons in a narrow tab), so their owners sit a layer up; a closed popover is
-   hidden and takes no pointer. */
+/* What opens from the connection hangs over the header rows that follow. */
 .conn-chip {
   z-index: 3;
 }
@@ -193,51 +166,6 @@ body {
 .conn-chip:empty {
   display: none;
 }
-.chip-db {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  color: var(--faint);
-}
-.chip-db .ico {
-  width: 17px;
-  height: 17px;
-}
-/* In the header the glyph opens the check and read-only layers popover. */
-#conn .chip-db {
-  border-radius: 4px;
-}
-#conn .chip-db:hover,
-#conn .chip-db:focus-visible {
-  color: var(--muted);
-}
-#conn .chip-db:focus-visible {
-  outline-offset: 3px;
-}
-/* The endpoint check, as one dot on the glyph: the header's only check signal. */
-#conn .chip-db::after {
-  content: "";
-  position: absolute;
-  right: -3px;
-  bottom: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--sunken);
-  display: none;
-}
-#conn[data-link="passed"] .chip-db::after {
-  display: block;
-  background: var(--ok);
-}
-#conn[data-link="failed"] .chip-db::after {
-  display: block;
-  background: var(--amber);
-}
-#conn[data-link="failing"] .chip-db::after {
-  display: block;
-  background: var(--danger);
-}
 .chip-name {
   overflow-wrap: anywhere;
   min-width: 0;
@@ -246,389 +174,7 @@ body {
   color: var(--text);
   letter-spacing: -0.018em;
 }
-.chip-path {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-/* Dialect tag inside the chip (postgresql, mysql, ...). */
-.badge {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.01em;
-  padding: 2px 7px;
-  border-radius: 5px;
-  color: var(--amber);
-  background: color-mix(in oklab, var(--amber) 14%, transparent);
-  white-space: nowrap;
-}
-.conn-chip .badge {
-  font-size: 11.5px;
-  background: color-mix(in srgb, var(--amber) 7.8%, transparent);
-}
-/* The popover is anchored to the database glyph, which also handles keyboard focus. */
-.ro-pop {
-  position: absolute;
-  top: calc(100% + 9px);
-  left: -1px;
-  z-index: 6;
-  width: max-content;
-  max-width: min(272px, 78vw);
-  padding: 10px 12px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-border);
-  border-radius: 10px;
-  box-shadow: var(--pop-shadow);
-  opacity: 0;
-  visibility: hidden;
-  /* Closing waits a beat: the cursor leaves the small glyph and crosses the chip, however
-     many rows a long name wraps it to, and the still-visible popover catches it with its
-     own :hover before it fades. */
-  transition:
-    opacity var(--dur) var(--ease) 300ms,
-    visibility 0s linear calc(var(--dur) + 300ms);
-}
-/* As the server popover: hover waits so a pointer crossing the glyph leaves the rows under it
-   free; the keyboard and a pointer already on the popover never wait. */
-.chip-db:hover ~ .ro-pop {
-  opacity: 1;
-  visibility: visible;
-  transition:
-    opacity var(--dur) var(--ease) 250ms,
-    visibility 0s 250ms;
-}
-.chip-db:focus-visible ~ .ro-pop,
-.ro-pop:hover,
-.ro-pop:focus-within {
-  opacity: 1;
-  visibility: visible;
-  transition:
-    opacity var(--dur) var(--ease),
-    visibility 0s;
-}
-/* A popover's pointer: a small square turned on its top edge, under the control that opened it.
-   Each popover places it. */
-.ro-pop::before,
-.access-menu::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  width: 9px;
-  height: 9px;
-  background: var(--pop-bg);
-  border-left: 1px solid var(--pop-border);
-  border-top: 1px solid var(--pop-border);
-  transform: rotate(45deg);
-}
-.ro-pop::before {
-  left: 12px;
-}
-/* Invisible bridge over the chip-to-popover gap so the cursor can travel down onto
-   the popover without :hover dropping and closing it mid-move. */
-.ro-pop::after {
-  content: "";
-  position: absolute;
-  top: -9px;
-  left: 0;
-  right: 0;
-  height: 9px;
-}
-.ro-pop-head {
-  margin-bottom: 4px;
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--faint);
-}
-/* The last endpoint check, above the layers: the dot in its own column, then one stack
-   (title and age, the driver's error, when the next check runs). */
-.db-status {
-  display: grid;
-  grid-template-columns: 6px minmax(0, 1fr);
-  column-gap: 7px;
-  align-items: start;
-  padding-bottom: 9px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--edge);
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.db-dot {
-  width: 6px;
-  height: 6px;
-  margin-top: 6px;
-  border-radius: 50%;
-}
-.db-status.passed .db-dot {
-  background: var(--ok);
-}
-.db-status.failed .db-dot {
-  background: var(--amber);
-}
-.db-status.failing .db-dot {
-  background: var(--danger);
-}
-.db-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  min-width: 0;
-}
-.db-title {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  white-space: nowrap;
-}
-.db-status.failing .db-title {
-  color: var(--danger);
-}
-.db-age {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--faint);
-}
-.db-next {
-  font-size: 11px;
-  font-style: italic;
-  color: var(--faint);
-  white-space: nowrap;
-}
-.db-err {
-  max-width: 100%;
-  margin-block: 2px;
-  padding: 4px 7px;
-  border-radius: 5px;
-  background: color-mix(in oklab, var(--sunken) 70%, transparent);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-/* Engines with no check: the same "not available" note as elsewhere in the plugin, toned
-   as a warning. */
-.db-note {
-  display: flex;
-  width: max-content;
-  max-width: 100%;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 9px;
-  padding: 5px 10px;
-  border: 1px solid color-mix(in oklab, var(--ok) 45%, transparent);
-  border-radius: 6px;
-  color: var(--amber);
-  font-size: 11.5px;
-}
-.db-note svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
-}
-/* Fixed name column so every "?" lands in the same vertical line whatever the layer
-   name's width, then the state chip pinned to the right. */
-/* "?" first in its own fixed column so all three align on one vertical, then a
-   fixed name column so the left-aligned state chips start at the same x too. */
-.ro-row {
-  display: grid;
-  grid-template-columns: 16px 4.75rem 1fr;
-  align-items: center;
-  column-gap: var(--s2);
-  padding: 5px 0;
-}
-.ro-name {
-  font-size: 12px;
-  color: var(--text);
-}
-/* Per-layer help: the same drawn mark as the legend's, centred by its own geometry where a font
-   "?" rode the system font's metrics. Its aria-label carries the sentence for screen readers. */
-.ro-help {
-  position: relative;
-  display: inline-flex;
-  width: 15px;
-  height: 15px;
-  flex: none;
-  border-radius: 50%;
-  color: var(--faint);
-  cursor: help;
-  user-select: none;
-}
-.ro-help > svg {
-  width: 15px;
-  height: 15px;
-}
-.ro-help:hover,
-.ro-help:focus-visible {
-  color: var(--text);
-}
-.ro-help:focus-visible {
-  outline-offset: 1px;
-}
-/* Opens to the right of the "?", over its own row: the popover hangs from the header's left
-   end, so a tip opening leftwards ran off the window. */
-.ro-tip {
-  position: absolute;
-  top: 50%;
-  left: calc(100% + 8px);
-  transform: translateY(-50%);
-  z-index: 7;
-  width: max-content;
-  max-width: 210px;
-  padding: 7px 9px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: 7px;
-  box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 var(--hi);
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: normal;
-  text-align: left;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    opacity var(--dur) var(--ease),
-    visibility var(--dur) var(--ease);
-}
-.ro-help:hover .ro-tip,
-.ro-help:focus .ro-tip,
-.ro-help:focus-visible .ro-tip {
-  opacity: 1;
-  visibility: visible;
-}
-/* Per-layer verdict: ok green (confirmed read-only), warn amber (writer), mut
-   faint (neutral / not verified). */
-.ro-state {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-.ro-state svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-.ro-state.ok {
-  color: var(--ok);
-}
-.ro-state.warn {
-  color: var(--amber);
-}
-.ro-state.mut {
-  color: var(--faint);
-}
-/* Hairline divider: between chip segments and inside the right cluster. */
-.dsep {
-  width: 1px;
-  height: 18px;
-  background: color-mix(in oklab, var(--text) 24%, transparent);
-  flex: none;
-}
 
-/* Header armed chips, each with an X that turns off only its own: AUTO MODE, then the armed
-   mode (amber for write, red for destructive). Collapsed (empty) with neither on. */
-.armed {
-  display: inline-flex;
-  gap: 6px;
-  flex: none;
-  /* Above the header honeycomb (a screen-blend deco) so an armed chip stays fully solid. */
-  position: relative;
-  z-index: 1;
-}
-.armed:empty {
-  display: none;
-}
-/* The chips and the right cluster share a wrapper that only narrow tabs lay out. */
-.bar-tail {
-  display: contents;
-}
-/* Narrow: the chips keep the buttons' row and stack under AUTO MODE, one width, only when side
-   by side they would push the buttons onto a row of their own. Flex lines break before items
-   shrink, so the chips can only give way to the buttons inside one box; past the stack, the
-   buttons wrap under it. */
-@media (max-width: 540px) {
-  /* Set by the app when hiding the dialect tag alone keeps the server glyph beside the chip
-     (fitHead); the name keeps the dialect as its title. */
-  .bar[data-tight] #conn .badge {
-    display: none;
-  }
-  .bar-tail {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    gap: var(--s3);
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .armed {
-    /* Lines break on its widest chip, it grows to the chips side by side, no further. */
-    flex: 1 1 0;
-    min-width: min-content;
-    max-width: max-content;
-    flex-wrap: wrap;
-  }
-  .armed-chip {
-    flex: 1 1 auto;
-  }
-  .armed-off {
-    margin-left: auto;
-  }
-}
-/* At 400px or less the connection chip can fill its row and send the server glyph to the next:
-   the chips then share the glyph's row, and the buttons wrap under them. */
-@media (max-width: 400px) {
-  .bar-tail {
-    display: contents;
-  }
-}
-.armed-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 4px 3px 9px;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.armed-chip.write {
-  --sc: var(--amber);
-  color: var(--amber-ink);
-  background: var(--amber);
-}
-.armed-chip.destructive {
-  --sc: var(--danger);
-  color: var(--danger-ink);
-  background: var(--danger);
-}
-.armed-ico {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-}
-.armed-ico svg {
-  width: 13px;
-  height: 13px;
-}
-/* A pulsing ring so an armed write/destructive mode is unmissable and reads as "live". */
-@media (prefers-reduced-motion: no-preference) {
-  .armed-chip {
-    animation: armed-pulse 2s var(--ease-in-out) infinite;
-  }
-}
 @keyframes armed-pulse {
   0% {
     box-shadow: 0 0 0 0 color-mix(in oklab, var(--sc) 55%, transparent);
@@ -640,32 +186,8 @@ body {
     box-shadow: 0 0 0 0 color-mix(in oklab, var(--sc) 0%, transparent);
   }
 }
-.armed-off {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: color-mix(in oklab, oklch(0% 0 0) 16%, transparent);
-  color: currentColor;
-  cursor: pointer;
-}
-.armed-off:hover {
-  background: color-mix(in oklab, oklch(0% 0 0) 30%, transparent);
-}
-.armed-off:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 1px;
-}
-.armed-off svg {
-  width: 12px;
-  height: 12px;
-}
 
-/* Right cluster: the feature hints, a divider, and the settings gear. */
+/* Right cluster: the settings gear. */
 .bar-right {
   margin-left: auto;
   display: inline-flex;
@@ -674,103 +196,6 @@ body {
   flex: none;
 }
 
-/* The link to the Gatekeeper server, right after the database chip: statuses sit on the
-   left, settings on the right. A bare glyph with no fill, so it never reads as one of the
-   buttons on the right; the 28 px box is its hit area. The state lives in the dot, the glyph
-   and its name. */
-.agent-link {
-  position: relative;
-  z-index: 2;
-  display: inline-flex;
-  flex: none;
-}
-.ag-ico {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  color: var(--muted);
-}
-.ag-ico:hover,
-.ag-ico:focus-visible {
-  color: var(--text);
-}
-.ag-ico svg {
-  width: 16px;
-  height: 16px;
-}
-.ag-ico svg + svg,
-.agent-link[data-state="error"] .ag-ico svg:first-child {
-  display: none;
-}
-.agent-link[data-state="error"] .ag-ico svg + svg {
-  display: block;
-}
-.agent-link[data-state="error"] .ag-ico {
-  color: var(--danger);
-}
-.ag-ico::after {
-  content: "";
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
-  box-shadow: 0 0 0 2px var(--surface);
-}
-.agent-link[data-state="connected"] .ag-ico::after {
-  background: var(--ok);
-}
-.agent-link[data-state="connecting"] .ag-ico::after,
-.agent-link[data-state="reconnecting"] .ag-ico::after {
-  background: var(--amber);
-}
-.agent-link[data-state="error"] .ag-ico::after {
-  background: var(--danger);
-}
-/* The check popover's shell, its arrow on the glyph, and only the status inside. The app slides
-   it inside the header and keeps the arrow on the glyph (placeAgentPop). */
-.ag-pop {
-  left: var(--pop-x, -3.5px);
-}
-.ag-pop::before {
-  left: var(--pointer-x, 12px);
-}
-.ag-pop .db-status {
-  padding-bottom: 0;
-  margin-bottom: 0;
-  border-bottom: 0;
-}
-/* Hover opens it after a short wait, so a pointer only crossing the glyph does not drop it over the
-   buttons under it; the keyboard opens it at once, and once open it stays while hovered. */
-.ag-ico:hover ~ .ag-pop {
-  opacity: 1;
-  visibility: visible;
-  transition:
-    opacity var(--dur) var(--ease) 250ms,
-    visibility 0s 250ms;
-}
-.ag-ico:focus-visible ~ .ag-pop,
-.ag-pop:hover {
-  opacity: 1;
-  visibility: visible;
-  transition:
-    opacity var(--dur) var(--ease),
-    visibility 0s;
-}
-/* Escape hides the server popover until its glyph is entered again, and only one status
-   popover shows at a time: the hovered glyph wins over the focus left on the other one. */
-#agentLink[data-dismissed] .ag-pop,
-.bar:has(#agentLink .ag-ico:hover, #agentPop:hover) #connPop,
-.bar:has(#conn .chip-db:hover, #connPop:hover) .ag-pop {
-  opacity: 0;
-  visibility: hidden;
-  transition: none;
-}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -782,188 +207,7 @@ body {
   white-space: nowrap;
   border: 0;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .agent-link[data-state="connecting"] .ag-ico::after,
-  .agent-link[data-state="reconnecting"] .ag-ico::after,
-  #conn[data-link="failed"] .chip-db::after {
-    animation: conn-pulse 1.4s var(--ease-in-out) infinite;
-  }
-  @keyframes conn-pulse {
-    50% {
-      opacity: 0.45;
-    }
-  }
-}
 
-/* The Schema access header hint: the map glyph with a pulsing amber dot while off,
-   a green check while on, and a hover popover. */
-.sa-hint-wrap {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
-.sa-hint {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  color: var(--muted);
-  background: #ffffff08;
-  cursor: pointer;
-}
-.sa-hint:hover {
-  color: var(--text);
-  background: var(--hi);
-}
-.sa-hint svg {
-  width: 16px;
-  height: 16px;
-}
-.sa-dot {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--amber);
-  box-shadow: 0 0 0 2px var(--surface);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .sa-dot::after {
-    content: "";
-    position: absolute;
-    inset: -3px;
-    border-radius: 50%;
-    border: 1.5px solid var(--amber);
-    animation: sa-ping 2.2s var(--ease-out) infinite;
-  }
-}
-@keyframes sa-ping {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.7;
-  }
-  70%,
-  100% {
-    transform: scale(1.7);
-    opacity: 0;
-  }
-}
-/* Enabled state: the amber pulse gives way to a quiet green check, and the popover swaps
-   its "turn it on" body for a confirmation. Driven by data-on on the wrapper. */
-.sa-check {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  display: none;
-  place-items: center;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  color: var(--surface);
-  background: var(--ok);
-  box-shadow: 0 0 0 2px var(--surface);
-}
-.sa-check svg {
-  width: 8px;
-  height: 8px;
-}
-.sa-hint-wrap[data-on="true"] .sa-dot {
-  display: none;
-}
-.sa-hint-wrap[data-on="true"] .sa-check {
-  display: grid;
-}
-.sa-hint-wrap[data-on="true"] .sa-off,
-.sa-hint-wrap[data-on="false"] .sa-on {
-  display: none;
-}
-.sa-pop {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  width: 268px;
-  padding: 12px 13px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-border);
-  border-radius: 10px;
-  box-shadow: var(--pop-shadow);
-  z-index: 20;
-  opacity: 0;
-  transform: translateY(-4px);
-  pointer-events: none;
-  transition:
-    opacity var(--dur) var(--ease-out),
-    transform var(--dur) var(--ease-out);
-}
-.sa-hint-wrap:hover .sa-pop,
-.sa-hint-wrap:has(:focus-visible) .sa-pop {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-.sa-pop::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  right: 15px;
-  width: 9px;
-  height: 9px;
-  background: var(--pop-bg);
-  border-left: 1px solid var(--pop-border);
-  border-top: 1px solid var(--pop-border);
-  transform: rotate(45deg);
-}
-/* Invisible bridge over the icon-to-popover gap so the cursor can travel down without
-   :hover dropping and closing the popover mid-move. */
-.sa-pop::after {
-  content: "";
-  position: absolute;
-  top: -11px;
-  left: 0;
-  right: 0;
-  height: 11px;
-}
-.sa-pt {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 5px;
-  font-size: 12px;
-  font-weight: 620;
-}
-.sa-pt svg {
-  width: 14px;
-  height: 14px;
-  color: var(--amber);
-}
-.sa-pop p {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-.sa-enable {
-  margin-top: 9px;
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 640;
-  color: var(--amber-ink);
-  background: var(--amber);
-  border: 0;
-  border-radius: 6px;
-  padding: 5px 10px;
-  cursor: pointer;
-}
-.sa-enable:hover {
-  background: color-mix(in oklab, var(--amber) 88%, white);
-}
 .gear {
   display: inline-flex;
   align-items: center;
@@ -992,35 +236,6 @@ body {
   height: 16px;
 }
 
-.pop-head {
-  margin-bottom: 4px;
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--faint);
-}
-.qs-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  padding: 5px 0;
-}
-label.qs-row {
-  cursor: pointer;
-}
-.qs-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--text);
-}
-.qs-ctl {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-}
 /* A real checkbox restyled as a track+knob: ON slides the knob and tints the track
    green (--ok). Shared by the access menu and the settings overlay. */
 .switch {
@@ -1039,7 +254,7 @@ label.qs-row {
     background var(--dur) var(--ease),
     border-color var(--dur) var(--ease);
 }
-:where(.gk, .gk-gallery) .switch {
+:where(.gk) .switch {
   border-color: #ffffff3d;
 }
 .switch::before {
@@ -1063,63 +278,7 @@ label.qs-row {
   transform: translateX(16px);
   background: var(--ok);
 }
-.switch-row .switch {
-  margin-left: auto;
-}
-/* ---- Mode menus: the bar's access selector and Settings' Execution mode ----
-   A risk dot escalates green -> amber -> red as the mode widens. */
-.mode-dd {
-  position: relative;
-  display: inline-flex;
-}
-.risk-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
-}
-.risk-dot.ro {
-  background: var(--ok);
-}
-.risk-dot.rw {
-  background: var(--amber);
-}
-.risk-dot.full {
-  background: var(--danger);
-}
-.dd-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 156px;
-  padding: 7px 10px;
-  border: 1px solid var(--edge-strong);
-  border-radius: 7px;
-  background: var(--sunken);
-  color: var(--text);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: border-color var(--dur) var(--ease);
-}
-.dd-trigger:hover {
-  border-color: #ffffff55;
-}
-.dd-trigger:focus-visible {
-  outline-offset: 1px;
-}
-.dd-trigger .t-name {
-  font-weight: 560;
-}
-.dd-trigger .chev {
-  margin-left: auto;
-  display: inline-flex;
-  color: var(--faint);
-}
-.dd-trigger .chev svg {
-  width: 13px;
-  height: 13px;
-}
+/* ---- Option menu ---- */
 .dd-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -1157,167 +316,9 @@ label.qs-row {
 .dd-opt:focus-visible {
   outline-offset: -2px;
 }
-.dd-opt.sel {
-  background: color-mix(in oklab, var(--ok) 11%, transparent);
-}
 /* So a hovered row's highlight never meets the selected one's. */
 .dd-opt + .dd-opt {
   margin-top: 2px;
-}
-.dd-opt .o-name {
-  display: block;
-  font-size: 13.5px;
-  font-weight: 560;
-  color: var(--text);
-}
-.dd-opt .o-allow {
-  display: block;
-  margin-top: 1px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--muted);
-}
-.dd-check {
-  display: inline-flex;
-  color: var(--ok);
-}
-.dd-check svg {
-  width: 15px;
-  height: 15px;
-}
-/* The bar's access selector: a feature hint's button whose glyph and tone name the armed
-   mode, green at Read-only, tinted amber or red once a mode is armed. */
-.mode-dd.access .access-btn {
-  color: var(--ok);
-}
-.mode-dd.access[data-mode="write"] .access-btn {
-  color: var(--amber);
-  background: color-mix(in srgb, var(--amber) 10.2%, transparent);
-}
-.mode-dd.access[data-mode="destructive"] .access-btn {
-  color: var(--danger);
-  background: #ff827c1a;
-}
-.access-menu {
-  top: calc(100% + 9px);
-  z-index: 20;
-  width: clamp(260px, calc(100vw - 50px), 302px);
-}
-/* Centred on the 28px button: (28px - 9px) / 2, less the menu's 1px edge. */
-.access-menu::before {
-  right: 8.5px;
-}
-@media (max-width: 385px) {
-  .dd-menu.access-menu {
-    right: -36px;
-  }
-  .access-menu::before {
-    right: 44.5px;
-  }
-}
-.access-menu .pop-eyebrow {
-  margin: 0;
-  padding: 4px 11px 6px;
-}
-.access-confirm {
-  margin: 6px 6px 0;
-  padding: 6px 5px 4px;
-  border-top: 1px solid var(--hi);
-}
-
-/* The access button's cue while a waiting request needs a higher mode: a badge with the glyph
-   of the mode to arm, in its colour, on the corner of the button. */
-.access-cue[data-need="write"],
-.dd-need[data-need="write"] {
-  --need: var(--amber);
-  --need-ink: var(--amber-ink);
-}
-.access-cue[data-need="destructive"],
-.dd-need[data-need="destructive"] {
-  --need: var(--danger);
-  --need-ink: var(--danger-ink);
-}
-.access-cue {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  display: grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  color: var(--need-ink);
-  background: var(--need);
-  box-shadow: 0 0 0 2px var(--surface);
-  pointer-events: none;
-}
-.access-cue svg {
-  width: 8px;
-  height: 8px;
-  stroke-width: 3;
-}
-/* An entrance, then two pings, then still. */
-@media (prefers-reduced-motion: no-preference) {
-  .access-cue {
-    animation: access-cue-in 360ms var(--ease-out) both;
-  }
-  .access-cue::after {
-    content: "";
-    position: absolute;
-    inset: -3px;
-    border-radius: 50%;
-    border: 1.5px solid var(--need);
-    opacity: 0;
-    animation: access-cue-ping 2.2s var(--ease-out) 2;
-  }
-}
-.access-cue.still,
-.access-cue.still::after {
-  animation: none;
-}
-@keyframes access-cue-in {
-  0% {
-    transform: scale(0);
-  }
-  65% {
-    transform: scale(1.2);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-@keyframes access-cue-ping {
-  0% {
-    transform: scale(0.8);
-    opacity: 0.75;
-  }
-  70%,
-  100% {
-    transform: scale(1.9);
-    opacity: 0;
-  }
-}
-/* In the access menu, each mode a waiting query requires: the badge in the check's slot and one
-   line under its description. */
-.dd-need {
-  display: grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  color: var(--need-ink);
-  background: var(--need);
-}
-.dd-need svg {
-  width: 9px;
-  height: 9px;
-  stroke-width: 3;
-}
-.dd-opt .o-need {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--text);
 }
 
 .card {
@@ -1348,11 +349,6 @@ label.qs-row {
       opacity var(--dur) var(--ease),
       transform var(--dur) var(--ease),
       background-color var(--dur-micro) var(--ease);
-  }
-  .card.leaving,
-  .ix-row.leaving {
-    opacity: 0;
-    transform: translateY(8px);
   }
 }
 
@@ -1472,10 +468,6 @@ label.qs-row {
 .copy-sql:hover {
   color: var(--text);
 }
-.copy-sql.copied {
-  opacity: 1;
-  color: var(--ok);
-}
 .copy-sql svg {
   width: 13px;
   height: 13px;
@@ -1483,15 +475,11 @@ label.qs-row {
 /* A destructive card's SQL brackets go red; write keeps the default amber, and the
    .blocked chrome (mode/connection) never overrides the class colour. */
 .card.write .sql::before,
-.card.write .sql::after,
-.confirm-card.write .sql::before,
-.confirm-card.write .sql::after {
+.card.write .sql::after {
   border-color: var(--amber);
 }
 .card.destructive .sql::before,
-.card.destructive .sql::after,
-.confirm-card.destructive .sql::before,
-.confirm-card.destructive .sql::after {
+.card.destructive .sql::after {
   border-color: var(--danger);
 }
 
@@ -1609,47 +597,6 @@ label.qs-row {
 .est-tip:focus .est-pop {
   opacity: 1;
   visibility: visible;
-}
-
-/* The blocked reason rides in a hover popover above the disabled Approve button. */
-.approve-slot {
-  position: relative;
-  display: inline-flex;
-}
-.approve-pop {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  z-index: 8;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--danger);
-  background: var(--surface);
-  border: 1px solid color-mix(in oklab, var(--danger) 35%, var(--edge));
-  border-radius: 7px;
-  padding: 6px 10px;
-  box-shadow: var(--elev-2);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(3px);
-  transition:
-    opacity var(--dur) var(--ease),
-    transform var(--dur) var(--ease),
-    visibility var(--dur);
-}
-.approve-slot:hover .approve-pop,
-.approve-slot:focus-within .approve-pop {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-}
-.approve-pop svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
 }
 
 .actions {
@@ -1870,11 +817,6 @@ label.qs-row {
   width: 13px;
   height: 13px;
 }
-/* An unavailable feature is a warning, not a block: the same popover in amber. */
-.approve-pop.warn {
-  color: var(--amber);
-  border-color: color-mix(in oklab, var(--amber) 35%, var(--edge));
-}
 /* A failed stop: the card's boxed note, with the database's raw error on its own mono
    line under the message, as the detail overlay shows a failed query. */
 .cs-unparsed.stop-error {
@@ -1904,32 +846,6 @@ label.qs-row {
   font-family: var(--font-mono);
   font-size: 12px;
 }
-.waiting-mark,
-.mac-invitation header::before,
-.mac-showcase::before {
-  background: url("./assets/gatekeeper-logo.svg?no-inline") center / contain no-repeat;
-}
-.waiting-mark {
-  width: 76px;
-  height: 76px;
-  filter: drop-shadow(0 2px 5px oklch(0% 0 0 / 0.4));
-}
-@media (prefers-reduced-motion: no-preference) {
-  .waiting-mark {
-    animation: gk-breathe 2.6s var(--ease-in-out) infinite;
-  }
-}
-@keyframes gk-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.82;
-  }
-  50% {
-    transform: scale(1.06);
-    opacity: 1;
-  }
-}
 
 .harness-badge {
   display: inline-flex;
@@ -1946,49 +862,6 @@ label.qs-row {
 .harness-badge svg,
 .harness-badge svg * {
   fill: currentColor;
-}
-/* One agent per line: who on the left, its state on the right. */
-.roster-list {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.roster-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-  padding: 2px 0;
-}
-.roster-row[data-presence="gone"] {
-  opacity: 0.5;
-}
-.presence-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
-  flex: none;
-}
-.roster-row[data-presence="active"] .presence-dot {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 20%, transparent);
-}
-.roster-label {
-  flex: none;
-  font-size: 12px;
-  font-weight: 560;
-  color: var(--text);
-}
-.roster-meta {
-  flex: none;
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--faint);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Status as a coloured glyph (the colour is the code); the word is on its tooltip. */
@@ -2047,8 +920,6 @@ label.qs-row {
   padding: var(--s3);
   max-width: min(96vw, 1320px);
   margin-inline: auto;
-  container-type: inline-size;
-  container-name: gk-detail;
 }
 /* Seated title bar for the settings and activity overlays: a neutral window chrome
    (leading icon, title, close pinned right) breaking out of the card padding so it
@@ -2259,9 +1130,6 @@ label.qs-row {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.gk-grid .tabulator-cell.gk-col-num {
-  font-variant-numeric: tabular-nums;
-}
 /* PII / client columns carry the same accents as the schema flags, on header + cells. */
 .gk-grid .tabulator-col.pii .tabulator-col-title,
 .gk-grid .tabulator-cell.pii {
@@ -2281,24 +1149,6 @@ label.qs-row {
   padding: 0 5px;
   font-size: 10px;
   letter-spacing: 0.03em;
-}
-/* Boolean: a small colored dot (green when true) ahead of the literal. */
-.gk-grid .gk-bool::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 50%;
-  vertical-align: middle;
-  background: var(--faint);
-}
-.gk-grid .gk-bool.is-true::before {
-  background: var(--ok);
-}
-/* JSON / array: a muted one-line preview; the full pretty print expands in the tooltip. */
-.gk-grid .gk-json {
-  color: var(--muted);
 }
 
 /* Cell-range / row selection accents, should Tabulator ever surface them. */
@@ -2380,19 +1230,8 @@ label.qs-row {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.tabulator-tooltip .gk-json-pop {
-  margin: 0;
-  font: inherit;
-  white-space: pre;
-}
 
 /* ---- Activity (connection-scoped audit) ---- */
-.act-status {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--faint);
-  margin: var(--s3) 0;
-}
 /* Day: a collapsible section with a count, its head sticky in the list pane; today opens,
    older days start folded. */
 .act-day {
@@ -2550,49 +1389,6 @@ label.qs-row {
   width: 15px;
   height: 15px;
 }
-.act-skel-dot,
-.act-skel-bar {
-  border-radius: 3px;
-  background: color-mix(in oklab, var(--text) 9%, transparent);
-}
-.act-skel-dot {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-}
-.act-skel-bar {
-  height: 8px;
-  width: 140px;
-}
-.act-tail-slot + .act-skel-bar {
-  width: 74px;
-}
-.act-skel:nth-child(2) .act-skel-bar {
-  width: 124px;
-}
-.act-skel:nth-child(2) .act-tail-slot + .act-skel-bar {
-  width: 60px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .act-skel {
-    animation: act-skel-breathe 1.6s var(--ease-in-out) infinite;
-  }
-  .act-skel:nth-child(2) {
-    animation-delay: 0.15s;
-  }
-  .act-skel:nth-child(3) {
-    animation-delay: 0.3s;
-  }
-}
-@keyframes act-skel-breathe {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 1;
-  }
-}
 .act-tail-msg {
   font-size: 12px;
   color: var(--muted);
@@ -2645,15 +1441,6 @@ label.qs-row {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.act-sess-n {
-  flex: none;
-  font-size: 10.5px;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-  padding: 1px 7px;
-  border: 1px solid var(--edge);
-  border-radius: 20px;
 }
 .flyout {
   flex: none;
@@ -2808,8 +1595,7 @@ label.qs-row {
   margin-bottom: 3px;
 }
 /* Shared with the access menu's eyebrow so the page and the menu match. */
-.set-group-name,
-.pop-eyebrow {
+.set-group-name {
   display: block;
   font-size: 11px;
   text-transform: uppercase;
@@ -2868,40 +1654,13 @@ label.qs-row {
   align-items: center;
   gap: 7px;
 }
-/* The name and its inline detection example share one line. */
-.set-name-line {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  flex-wrap: wrap;
-}
-/* A sample of what a detection surfaces, in that detection's own on-card accent. */
-.set-ex {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-.set-ex.reads {
-  color: var(--muted);
-  background: color-mix(in oklab, var(--text) 7%, transparent);
-}
-.set-ex.pii {
-  color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 13%, transparent);
-}
-.set-ex.client {
-  color: var(--client);
-  background: color-mix(in oklab, var(--client) 13%, transparent);
-}
 .set-desc {
   font-size: 11.5px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 /* A setting's secondary sentence (a default, a scope, a consequence), quieter than its
-   description; .db-next in the database popover follows the same voice. */
+   description. */
 .set-note {
   font-size: 11px;
   font-style: italic;
@@ -2914,11 +1673,11 @@ label.qs-row {
   align-items: center;
   gap: 6px;
 }
-:where(.gk, .gk-gallery) .set-desc {
+:where(.gk) .set-desc {
   font-size: 12.5px;
   line-height: 1.55;
 }
-:where(.gk, .gk-gallery) .set-note {
+:where(.gk) .set-note {
   font-size: 12px;
 }
 .set-select {
@@ -2936,227 +1695,13 @@ label.qs-row {
   outline-offset: 1px;
 }
 
-/* ---- Pairing screen ---- */
-.standby {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: var(--s5) var(--s4);
-  grid-template-columns: minmax(0, 1fr);
-}
-.standby-card {
-  max-width: 380px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: var(--s3);
-}
-.standby-ico {
-  display: inline-flex;
-  width: 34px;
-  height: 34px;
-  color: var(--amber);
-}
-.standby-ico svg {
-  width: 100%;
-  height: 100%;
-}
-.standby-card h1 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 660;
-}
-.standby-card p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.standby .standby-card {
-  width: min(418px, 100%);
-  max-width: 100%;
-  border-radius: 16px;
-  padding: 32px;
-  background: linear-gradient(155deg, #212126, #16171c 70%);
-  box-shadow: var(--pop-shadow);
-  border: 1px solid var(--pop-border);
-}
-.standby .standby-ico svg {
-  stroke-width: 1.55;
-}
-.standby .standby-card h1 {
-  font-size: 20px;
-  letter-spacing: -0.026em;
-  font-weight: 620;
-}
-.standby .standby-card p {
-  line-height: 1.55;
-}
-.standby .err:empty {
-  min-height: 0;
-}
-.standby .err:not(:empty) {
-  font-size: 13px;
-}
-/* Direct child only: the pairing screen's button sits inside .pair-row, which
-   already carries the spacing. */
-.standby-card > .btn.approve {
-  margin-top: var(--s2);
-}
-.pair-row {
-  display: flex;
-  gap: 12px;
-  margin-top: var(--s2);
-}
-.pair-row input {
-  font: inherit;
-  font-family: var(--font-mono);
-  font-size: 16px;
-  /* The trailing letter-space would push the digits off-centre without it. */
-  letter-spacing: 0.22em;
-  text-indent: 0.22em;
-  text-align: center;
-  width: 11ch;
-  color: var(--text);
-  background: var(--sunken);
-  border: 1px solid var(--edge-strong);
-  border-radius: 7px;
-  padding: 7px 10px;
-}
-.pair-row input:focus-visible {
-  outline-offset: 1px;
-}
-.standby-card .err {
-  color: var(--danger);
-  font-size: 12px;
-  min-height: 1em;
-}
-.pair-link {
-  font: inherit;
-  font-size: 12px;
-  color: var(--muted);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.pair-link:hover {
-  color: var(--text);
-}
-
-/* ---- Settings danger zone ---- */
-.danger-zone .set-group-name {
-  color: var(--danger);
-}
-.dz-reset {
-  flex: none;
-  margin-left: auto;
-  padding: 7px 12px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--danger);
-  background: transparent;
-  border: 1px solid color-mix(in oklab, var(--danger) 45%, transparent);
-  border-radius: 7px;
-  transition:
-    background 0.15s,
-    color 0.15s,
-    border-color 0.15s;
-}
-.dz-reset:hover {
-  color: var(--danger-ink);
-  background: var(--danger);
-  border-color: transparent;
-}
-
-/* ---- Shared confirm modal (arm write/destructive) ----
-   Neutral border, no coloured top accent: the tone lives in the heading + button. */
-.confirm-card {
-  max-width: min(94vw, 440px);
-  margin-top: 12vh;
-}
-/* A run confirm carries the SQL: wider, so its lines break where the formatter breaks them. */
-.confirm-card.with-sql {
-  max-width: min(94vw, 600px);
-}
-.confirm-card.with-sql .confirm-text {
-  margin-bottom: var(--s3);
-}
-.confirm-mx {
-  margin-bottom: var(--s3);
-}
-/* The card's spacing: 16px under the tables, 10px above the SQL the legend explains. */
-.confirm-legend {
-  margin: 4px 0 10px;
-}
-.confirm-title {
-  margin: 0 0 var(--s2);
-  font-size: 18px;
-  font-weight: 620;
-  letter-spacing: -0.026em;
-}
-.confirm-title.write {
-  color: var(--amber);
-}
-.confirm-title.destructive {
-  color: var(--danger);
-}
-.confirm-text {
-  margin: 0 0 var(--s4);
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-/* What confirming does to Auto mode: one fact under the explanation, led by Auto mode's bolt,
-   with no frame of its own (framed notes belong to the cards). */
-.confirm-auto {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: calc(-1 * var(--s2)) 0 var(--s4);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-.confirm-auto svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-top: 2px;
-  color: var(--auto);
-}
-/* The queue card's SQL block, kept scrollable here so a long statement cannot push the
-   actions off screen. Everything else (frame, colours, copy button) comes from .sql. */
-.confirm-sql {
-  margin: 0 0 var(--s4);
-  max-height: 40vh;
-  overflow: auto;
-}
 /* The capped box's frame, which does not scroll, so the cue stays on the box's visible edge. */
 .sql-frame {
   position: relative;
   margin: 0 0 var(--s4);
 }
-.sql-frame > .confirm-sql {
-  /* The absolute corners and Copy belong to the stationary frame, outside the scroll. */
-  position: static;
-  margin: 0;
-}
-.sql-frame > .confirm-sql::after {
-  right: var(--sql-gutter, 0px);
-  z-index: 1;
-  pointer-events: none;
-}
 .sql-frame .copy-sql {
   right: calc(6px + var(--sql-gutter, 0px));
-}
-.sql-frame > .confirm-sql[tabindex] {
-  padding-right: 34px;
 }
 .dbar > .sql-frame {
   position: absolute;
@@ -3225,26 +1770,6 @@ label.qs-row {
     transition: opacity var(--dur) var(--ease);
   }
 }
-/* A statement no parser read is all the person judges: no box of its own cuts it, so Run
-   follows the whole of it, as Approve does on the card. The overlay scrolls. */
-.detail-card .confirm-sql.verbatim {
-  max-height: none;
-  overflow: visible;
-}
-/* That confirm opens with the focus on the dialog itself, which is no control to ring. */
-.confirm-card[tabindex="-1"]:focus {
-  outline: none;
-}
-.confirm-challenge {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: var(--s4);
-}
-.confirm-challenge-label {
-  font-size: 11px;
-  color: var(--faint);
-}
 .confirm-input {
   font: inherit;
   font-family: var(--font-mono);
@@ -3258,107 +1783,34 @@ label.qs-row {
 .confirm-input:focus-visible {
   outline-offset: 1px;
 }
-.confirm-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--s3);
-}
-/* Cancel and Run wrap as one: a narrow row breaks before both, never between them. Only a pair
-   wider than the whole row stacks, rather than push Cancel off its left edge. */
-.confirm-buttons {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--s3);
-  max-width: 100%;
-}
-/* Why Run waits, in the card's blocker style: beside the buttons while there is room, on its own
-   line above them on a narrower tab. Released, it keeps its room, so no button moves. */
-.confirm-actions > .confirm-gate {
-  flex: 1 1 12em;
-  min-width: 0;
-  margin: 0;
-  line-height: 1.3;
-}
 .nb-msg[hidden] {
   display: none;
 }
-.confirm-cancel {
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 560;
-  cursor: pointer;
-  border: none;
-  border-radius: 5px;
-  background: none;
-  color: var(--muted);
-  padding: 7px 12px;
-}
-.confirm-cancel:hover {
-  color: var(--text);
-}
-.confirm-cancel:focus-visible {
-  outline-offset: 1px;
-}
-.confirm-go {
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  border: none;
-  border-radius: 7px;
-  padding: 7px 16px;
-  transition: filter var(--dur) var(--ease);
-}
-.confirm-go:hover:not(:disabled) {
-  filter: brightness(1.07);
-}
-.confirm-go:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.confirm-go:focus-visible {
-  outline: 2px solid var(--text);
-  outline-offset: 2px;
-}
-.confirm-go.exec {
-  background: var(--exec);
-  color: oklch(18% 0.03 235);
-}
-:where(.gk, .standby, .gk-gallery, :host(.pv) > *) :is(.btn, .sa-enable, .confirm-input) {
+:where(.gk, :host(.pv) > *) :is(.btn, .confirm-input) {
   border-radius: 7px;
 }
-:where(.gk, .standby, .gk-gallery, :host(.pv) > *) .btn.approve,
-.confirm-go.unknown {
+:where(.gk, :host(.pv) > *) .btn.approve {
   background: linear-gradient(#faf9f7, #dddde2);
   color: #17181b;
   box-shadow: var(--lift);
   font-weight: 650;
 }
-:where(.gk, .gk-gallery) .btn.approve.write,
-.standby .btn.approve,
-.confirm-go.write {
+:where(.gk) .btn.approve.write {
   background: var(--gold-fill);
   color: var(--amber-ink);
   box-shadow: var(--lift);
 }
-:where(.gk, .gk-gallery) .btn.approve.destructive,
-.confirm-go.destructive {
+:where(.gk) .btn.approve.destructive {
   background: linear-gradient(#ff9591, #ff7269);
   color: var(--danger-ink);
   box-shadow: var(--lift);
 }
-:where(.gk, .standby, .gk-gallery) .btn.approve:disabled {
+:where(.gk) .btn.approve:disabled {
   opacity: 0.55;
 }
-:where(.gk, .gk-gallery) .confirm-input {
+:where(.gk) .confirm-input {
   border-color: var(--edge-strong);
 }
-.pair-row input::placeholder,
 .detail-card .confirm-input::placeholder {
   color: var(--faint);
 }
@@ -3366,45 +1818,6 @@ label.qs-row {
 /* ---- Audit Trail export ----
    One trigger in the list pane's head, then a modal with Settings' frame: the period first, the
    days for Choose days, the format, the scope as facts, one action. */
-.ex-trigger.detail-close {
-  margin-left: 0;
-}
-.export-card {
-  max-width: min(100%, 520px);
-  margin-top: clamp(0px, calc(50vh - 368px), 6vh);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s4);
-}
-.export-card > .panel-head {
-  margin-bottom: 0;
-}
-.export-card .panel-head .detail-close {
-  margin-left: auto;
-}
-.ex-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s4);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.ex-sec {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-}
-/* One choice per line, its dates on the right, so the scope reads before anything is picked. */
-.ex-opts {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  overflow: hidden;
-  background: #101116;
-}
 .ex-opt {
   display: flex;
   align-items: center;
@@ -3507,13 +1920,6 @@ label.qs-row {
 .ex-days[hidden] {
   display: none;
 }
-.ex-days-bar {
-  display: flex;
-  justify-content: flex-end;
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--hi);
-  font-size: 11.5px;
-}
 .ex-day {
   display: flex;
   align-items: center;
@@ -3544,9 +1950,6 @@ label.qs-row {
   gap: 11px;
   padding-left: 12px;
   border-top: 1px solid var(--hi);
-}
-.ex-days-bar + .ex-month {
-  border-top: none;
 }
 .ex-month:hover {
   background: color-mix(in oklab, var(--text) 4%, transparent);
@@ -3583,39 +1986,13 @@ label.qs-row {
 .ex-month-body[hidden] {
   display: none;
 }
-.ex-days .act-tail-row,
-.ex-feed .act-tail-row {
+.ex-days .act-tail-row {
   padding-inline: 12px;
-}
-.ex-feed:empty {
-  display: none;
-}
-.ex-fmts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-}
-.ex-fmt {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--text);
-  cursor: pointer;
 }
 .ex-ext {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--faint);
-}
-.ex-form .set-note {
-  margin: 2px 0 0;
-}
-/* The scope as facts before the action: numbers in bold, no separators. */
-.ex-status {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
 }
 .ex-scope {
   margin: 0;
@@ -3631,459 +2008,8 @@ label.qs-row {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-.ex-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: color-mix(in oklab, var(--text) 22%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ex-dot {
-    animation: act-skel-breathe 1.6s var(--ease-in-out) infinite;
-  }
-}
-.ex-status .nb-msg,
-.ex-status .cs-unparsed {
-  margin: 0;
-}
-.export-card > .nb-msg {
-  margin-bottom: 0;
-}
-.export-card > .set-note {
-  margin: calc(-1 * var(--s2)) 0 0;
-}
-.export-card .confirm-go {
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---- Untested-database notice ---- */
-.detail-card.db-notice {
-  max-width: 460px;
-  margin: 0 auto;
-}
-.dbn-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 10px;
-  font-size: 18px;
-  font-weight: 620;
-  line-height: 1.3;
-  letter-spacing: -0.026em;
-}
-.dbn-ico {
-  flex: none;
-  display: inline-flex;
-  color: var(--amber);
-}
-.dbn-ico svg {
-  width: 20px;
-  height: 20px;
-}
-.dbn-body {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-.dbn-enc {
-  margin-top: 16px;
-  padding: 14px;
-  border-radius: 10px;
-  background:
-    radial-gradient(
-      130% 200% at 100% 0,
-      color-mix(in oklab, var(--amber) 13%, transparent),
-      transparent 62%
-    ),
-    var(--sunken);
-  border: 1px solid color-mix(in oklab, var(--amber) 26%, var(--edge));
-}
-.dbn-h {
-  margin-bottom: 5px;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.dbn-p {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-.dbn-foot {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-}
-.dbn-gh {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 13px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text);
-  background: oklch(24% 0.006 250);
-  border: 1px solid var(--edge-strong);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px oklch(0% 0 0 / 0.4);
-}
-.dbn-gh:hover {
-  background: oklch(28% 0.007 250);
-}
-.dbn-gh svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.dbn-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 14px;
-  margin-top: 18px;
-}
-.dbn-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 11.5px;
-  color: var(--faint);
-  cursor: pointer;
-}
-.dbn-link:hover {
-  color: var(--muted);
-}
-.dbn-go {
-  padding: 9px 18px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 640;
-  color: var(--amber-ink);
-  background: var(--gold-fill);
-  border: 0;
-  border-radius: 7px;
-  box-shadow: var(--lift);
-}
-.dbn-go:hover {
-  background: color-mix(in oklab, var(--amber) 88%, white);
-}
-
-/* ---- Gatekeeper for Mac ---- */
-.mac-showcase {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  overflow: hidden;
-  height: 28px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted);
-  font: 550 11.5px / 1 var(--font-ui);
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.mac-showcase::before {
-  content: "";
-  width: 16px;
-  aspect-ratio: 1;
-  flex: none;
-}
-.mac-invitation {
-  display: grid;
-  justify-items: center;
-  align-content: safe center;
-  padding: 14px;
-  overflow: auto;
-}
-#detailBody > .mac-invitation {
-  min-height: 100%;
-}
-.mac-invitation + #paneEmpty,
-.mac-invitation + #listQueue:has(> .em-hive-wrap:only-child),
-.mac-invitation + #listQueue > .ix-group:first-child,
-.mac-invitation + #listQueue > .em-hive-wrap.compact,
-.gk:has(.mac-invitation) .cta-cluster .mac-showcase {
-  display: none;
-}
-.pane-list > .mac-invitation,
-.mac-invitation + #listQueue {
-  flex: 1;
-  min-height: 0;
-}
-.pane-list:has(#listQueue > .em-hive-wrap:only-child) .mac-invitation::before {
-  content: "Queue is empty";
-  font-size: 16px;
-  font-weight: 580;
-  letter-spacing: -0.018em;
-  margin-bottom: 22px;
-}
-.mac-invitation .detail-card {
-  align-self: start;
-  width: min(440px, 100%);
-  min-width: 0;
-  padding: 0;
-  overflow: hidden;
-  box-shadow: var(--lift);
-}
-.mac-invitation header {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  gap: var(--s3);
-  align-items: center;
-  background: linear-gradient(112deg, #ffce740b, transparent 75%);
-  border-bottom: 1px solid var(--edge);
-  padding: 20px 18px 20px 22px;
-  font: 600 18px / 1.3 var(--font-ui);
-  letter-spacing: -0.035em;
-}
-.mac-invitation header::before {
-  content: "";
-  width: 42px;
-  aspect-ratio: 1;
-  flex: none;
-}
-.mac-invitation .mac-soon {
-  display: block;
-  margin-top: 4px;
-  letter-spacing: 0;
-  font-size: 12px;
-}
-.mac-invitation p {
-  margin: 18px 22px;
-  color: var(--text);
-  font-size: 14.5px;
-  line-height: 1.6;
-  text-wrap: balance;
-}
-.mac-invitation .dbn-go {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 22px 22px;
-  padding: 10px 14px;
-}
-.mac-invitation .dbn-go svg {
-  width: 15px;
-  height: 15px;
-}
-.mac-invitation [role="alert"]:not(:empty) {
-  color: var(--danger);
-  margin: 0 22px 20px;
-}
-@container gk-detail (max-width: 400px) {
-  .mac-invitation header {
-    font-size: 17px;
-    padding: var(--s4);
-  }
-  .mac-invitation p {
-    margin: var(--s4);
-  }
-  .mac-invitation .dbn-go {
-    margin: 0 var(--s4) var(--s4);
-  }
-}
-.mac-soon {
-  color: var(--amber);
-  font-size: 11px;
-  font-weight: 480;
-}
-.mac-showcase:is(:hover, :focus-visible) {
-  background-color: var(--surface);
-  color: var(--text);
-}
-.mac-showcase:focus-visible {
-  outline-offset: 1px;
-}
-.settings-card .mac-showcase {
-  isolation: isolate;
-  gap: 10px;
-  width: 100%;
-  height: auto;
-  padding: 13px 15px;
-  margin-top: var(--s2);
-  background: linear-gradient(112deg, #ffce740b, transparent 75%), var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  box-shadow: inset 0 1px 0 var(--hi);
-  color: var(--text);
-  font: 600 14px / 1.35 var(--font-ui);
-  letter-spacing: -0.018em;
-  white-space: normal;
-  text-align: left;
-}
-.settings-card .mac-showcase::before {
-  width: 28px;
-}
-.settings-card .mac-showcase::after,
-.mac-invitation header::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: url("./assets/gatekeeper-deco.svg") center 12% / cover no-repeat;
-  mix-blend-mode: screen;
-  opacity: 0.2;
-  mask-image: linear-gradient(110deg, transparent 30%, #000 65%, transparent);
-}
-.settings-card .mac-soon {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-.settings-card .mac-showcase svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--muted);
-}
-.settings-card .mac-showcase:hover {
-  background-color: #ffffff09;
-}
-@container gk-detail (max-width: 430px) {
-  .settings-card .mac-showcase {
-    padding: 11px;
-    gap: 8px;
-    font-size: 13px;
-  }
-  .settings-card .mac-showcase::before {
-    width: 24px;
-  }
-  .settings-card .mac-soon {
-    font-size: 11.5px;
-  }
-}
-.cta-cluster .mac-showcase svg,
-.gk:has(#settings:not([hidden])) .cta-cluster .mac-showcase {
-  display: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .cta-cluster .mac-showcase::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      112deg,
-      transparent 28%,
-      #ffce740e 40%,
-      #ffce7433 51%,
-      #ffce740c 61%,
-      transparent 73%
-    );
-    animation: mac-sheen 10s ease-in-out infinite;
-  }
-}
-@keyframes mac-sheen {
-  from {
-    transform: translateX(-90%);
-  }
-  32%,
-  to {
-    transform: translateX(90%);
-  }
-}
-/* Leave room for the longest version label and either expanded community button. */
-@container gk-status (max-width: 565px) {
-  .cta-cluster:has(.cta-fab:hover) .mac-showcase span {
-    display: none;
-  }
-}
-@container gk-status (max-width: 420px) {
-  .mac-soon {
-    display: none;
-  }
-}
-@container gk-status (max-width: 348px) {
-  .mac-showcase span {
-    display: none;
-  }
-}
 
 /* ---- GitHub star & feedback ---- */
-.starbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: var(--s4);
-  padding: 13px 14px;
-  border-radius: 10px;
-  background: #ffffff03;
-  border: 1px solid var(--edge);
-  margin-top: var(--s4);
-}
-.starbar .ghtile {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 34px;
-  border-radius: 9px;
-  color: var(--text);
-  background: none;
-  border: none;
-}
-.starbar .ghtile svg {
-  width: 20px;
-  height: 20px;
-}
-.starbar-txt {
-  flex: 1;
-  min-width: 0;
-}
-.starbar-t1 {
-  font-size: 13px;
-  font-weight: 600;
-}
-.starbar-t2 {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.starbtn {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 12px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 640;
-  color: var(--amber);
-  background: color-mix(in srgb, var(--amber) 8.6%, transparent);
-  border: 0;
-  border-radius: 8px;
-  transition:
-    transform 0.15s var(--ease-out),
-    box-shadow 0.2s;
-}
-.starbtn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px color-mix(in oklab, var(--amber) 30%, transparent);
-}
-.starbtn .star {
-  width: 15px;
-  height: 15px;
-  transition:
-    fill 0.2s var(--ease-out),
-    transform 0.2s var(--ease-out);
-}
-.starbtn:hover .star {
-  fill: currentColor;
-  transform: rotate(-16deg) scale(1.1);
-}
 /* The star and feedback buttons, docked at the end of the status line. */
 .cta-cluster {
   margin-left: auto;
@@ -4159,66 +2085,16 @@ label.qs-row {
 .cta-fab.star.twinkle .star {
   fill: var(--amber);
 }
-.cta-fab:focus-visible,
-.pair-link:focus-visible {
+.cta-fab:focus-visible {
   outline-offset: 1px;
 }
 
-/* ---- Auto mode ----
-   Reuses the Schema access hint, the armed chip and the card note; only the accent
-   changes, so the feature reads as part of the panel rather than beside it. */
-.armed-chip.auto {
-  --sc: var(--auto);
-  color: var(--auto-ink);
-  background: var(--auto);
-}
-.sa-hint-wrap.auto .sa-dot {
-  background: var(--auto);
-}
-.sa-hint-wrap.auto .sa-dot::after {
-  border-color: var(--auto);
-}
-.sa-hint-wrap.auto[data-on="true"] .sa-hint,
-.sa-hint-wrap.auto .sa-pt svg {
-  color: var(--auto);
-}
-.sa-hint-wrap.auto .sa-enable:not(.tonal) {
-  color: var(--auto-ink);
-  background: var(--auto);
-}
-.sa-hint-wrap.auto .sa-enable:not(.tonal):hover {
-  background: color-mix(in oklab, var(--auto) 88%, white);
-}
-/* Turning a feature off stays one click and fully visible, in the feature's accent as a
-   tint (the dialect badge recipe) so it never reads as the primary Enable. */
-.sa-enable.tonal {
-  color: var(--amber);
-  background: color-mix(in oklab, var(--amber) 14%, transparent);
-}
-.sa-enable.tonal:hover {
-  background: color-mix(in oklab, var(--amber) 24%, transparent);
-}
-.sa-hint-wrap.auto .sa-enable.tonal {
-  color: var(--auto);
-  background: color-mix(in oklab, var(--auto) 14%, transparent);
-}
-.sa-hint-wrap.auto .sa-enable.tonal:hover {
-  background: color-mix(in oklab, var(--auto) 24%, transparent);
-}
-.sa-enable:focus-visible {
-  outline: 2px solid var(--text);
-  outline-offset: 2px;
-}
-/* A SQL keyword named in prose (popovers, the mode menu, confirmations, settings): mono, in
-   the amber the highlighter gives keywords, so it reads as SQL wherever it appears. */
+/* A SQL keyword named in prose: mono, in the amber the highlighter gives keywords, so it reads as
+   SQL wherever it appears. */
 code.kw {
   font-family: var(--font-mono);
   font-size: 0.95em;
   color: var(--amber);
-}
-/* The mode menu's line is already mono, at its own size. */
-.o-allow code.kw {
-  font-size: inherit;
 }
 /* A column, table or alias named in prose: mono like the SQL it comes from, no colour of its own. */
 code.name {
@@ -4236,394 +2112,21 @@ code.tool {
   color: var(--text);
   background: color-mix(in oklab, var(--text) 8%, transparent);
 }
-p.auto-message {
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  color: var(--danger);
-}
-p.auto-message:empty {
-  display: none;
-}
-/* Too narrow to hang each popover off its own icon without overflowing left: hang both
-   from the right cluster instead, and drop the caret that could no longer point at it. */
-@media (max-width: 540px) {
-  .sa-hint-wrap {
-    position: static;
-  }
-  .sa-pop::before {
-    display: none;
-  }
-}
 .set-row.recommend:has(.switch:checked) {
   background: color-mix(in srgb, var(--amber) 3.1%, transparent);
   border-color: color-mix(in srgb, var(--amber) 21.2%, transparent);
 }
-.set-row.recommend.auto:has(.switch:checked) {
-  background: color-mix(in srgb, var(--auto) 3.1%, transparent);
-  border-color: color-mix(in srgb, var(--auto) 21.2%, transparent);
-}
-.recommend.auto .set-ico,
-.cs-unparsed.auto svg {
-  color: var(--auto);
-}
-.auto-key {
-  display: grid;
-  gap: 4px;
-  margin-top: var(--s2);
-}
-.auto-key .confirm-input {
-  width: 100%;
-  max-width: 24rem;
-}
-.auto-key .confirm-input:focus-visible {
-  outline-color: var(--auto);
-}
-.cs-unparsed.auto {
-  border-color: color-mix(in oklab, var(--auto) 32%, transparent);
-  background: color-mix(in oklab, var(--auto) 8%, transparent);
-}
-/* Evaluation facts are data, so they read like the activity note beside them. */
-/* The evaluation trace, in the detail and in the audit trail: the pending card's Auto note,
-   opened out over several lines because it carries the numbers a human may want to read. */
-.auto-trace {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 7px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in oklab, var(--auto) 32%, transparent);
-  border-radius: 8px;
-  background: color-mix(in oklab, var(--auto) 8%, transparent);
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--text);
-}
-.auto-trace-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-}
-.auto-trace-line svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-top: 1px;
-  color: var(--auto);
-}
-/* Policy, time and digest, set apart by position rather than chained with dots. */
-.auto-trace-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.auto-trace-meta > span {
-  min-width: 0;
-}
-/* Which evaluator decided: a fact after the verdict, quieter than it. */
-.auto-who {
-  color: var(--muted);
-}
 
-/* ---- Auto mode's evaluator ---- */
-/* The evaluator line: one well, the whole of it a button. Under 340px the facts stack and the
-   divider leaves, so Change never wraps onto a line of its own. */
-.ev-label {
-  margin-top: var(--s2);
-}
-.ev-row {
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  max-width: 28rem;
-  margin-top: 4px;
-  padding: 8px 10px 8px 12px;
-  font: inherit;
-  text-align: left;
-  color: var(--text);
-  background: var(--sunken);
-  border: 1px solid var(--edge-strong);
-  border-radius: 7px;
-  cursor: pointer;
-  transition: border-color var(--dur) var(--ease);
-}
-.ev-row:hover {
-  border-color: #ffffff55;
-}
-.ev-row:focus-visible {
-  outline: 2px solid var(--auto);
-  outline-offset: 1px;
-}
-/* One line height for every fact and for Change, so their baselines share the row's centre; a
-   larger mono model name would sit higher than the prose. */
-.ev-facts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 3px 10px;
-  min-width: 0;
-  line-height: 16px;
-}
-.ev-who,
-.ev-state,
-.ev-go {
-  font-size: 12px;
-  color: var(--muted);
-}
-.ev-model {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  color: var(--text);
-}
-.ev-facts .dsep {
-  height: 14px;
-}
-.ev-state.need {
-  color: var(--amber);
-}
-.ev-go {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  line-height: 16px;
-}
-.ev-row:hover .ev-go {
-  color: var(--text);
-}
-.ev-go svg {
-  width: 13px;
-  height: 13px;
-}
-@container (max-width: 340px) {
-  .ev-facts {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1px;
-  }
-  .ev-facts .dsep {
-    display: none;
-  }
-}
-/* The evaluator page, in the Settings dialog: the panel head's back arrow, then sections. */
-.ev-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-.ev-back svg {
-  width: 18px;
-  height: 18px;
-}
-.ev-back:hover {
-  background: var(--hi);
-  color: var(--text);
-}
-.ev-back:focus-visible {
-  outline-offset: 1px;
-}
-.ev-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s4);
-}
-.ev-page .set-desc {
-  font-size: 12px;
-}
-.ev-sec {
-  display: grid;
-  gap: 6px;
-}
-.ev-sec + .ev-sec {
-  padding-top: var(--s3);
-  border-top: 1px solid var(--hi);
-}
-.ev-sec .set-select {
-  justify-self: start;
-  min-width: 12rem;
-}
-.ev-page .auto-key {
-  margin-top: 0;
-}
-.ev-pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: 6px 12px;
-}
-.ev-test {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.ev-test p.auto-message {
-  margin: 0;
-}
-.ev-remove {
-  justify-self: start;
-}
-.ev-preset {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ev-preset label {
-  font-size: 12.5px;
-  font-weight: 560;
-}
-.ev-cuts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
-  gap: 8px 12px;
-}
-.ev-cut {
-  display: grid;
-  gap: 3px;
-}
-.ev-cut label {
-  font-size: 12px;
-  color: var(--muted);
-}
-.ev-cut .confirm-input {
-  width: 100%;
-  font-variant-numeric: tabular-nums;
-}
-.ev-cut .confirm-input:disabled {
-  opacity: 0.82;
-}
-.ev-cut .confirm-input:focus-visible,
-.ev-page .confirm-input:focus-visible {
-  outline-color: var(--auto);
-}
-.sa-enable.tonal.ev-copy {
-  justify-self: start;
-  margin-top: 2px;
-  gap: 6px;
-}
-.ev-copy svg {
-  width: 12px;
-  height: 12px;
-}
-/* An axis past its cutoff, and the reason it produced: amber, the held state. */
-.auto-reason.over {
-  color: var(--amber);
-  background: color-mix(in oklab, var(--amber) 13%, transparent);
-}
-.auto-reason.metric {
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-/* The one glyph beside the worded chips, for a row nothing human decided: it carries its
-   meaning on its own, so it does not dress up as one of them. */
-.act-flag.auto {
-  display: inline-flex;
-  align-items: center;
-  padding: 0;
-  color: var(--auto);
-  background: none;
-}
-.act-flag.auto svg {
-  width: 13px;
-  height: 13px;
-}
 .hstate.auto {
   color: var(--auto);
 }
-p.auto-message[data-tone="ok"] {
-  color: var(--ok);
-}
-/* Dimmed while Auto mode is off, yet still editable: a key can be saved before enabling. */
-#autoSettings:not([data-on="true"]) .auto-key .confirm-input:not(:focus) {
-  opacity: 0.55;
-}
-p.auto-message[data-tone="busy"] {
-  color: var(--muted);
-}
-/* Checking the key takes a network round trip: the button carries the executing spinner,
-   in its own ink, and stays put under reduced motion. */
-.sa-enable[aria-busy="true"] {
-  gap: 6px;
-  cursor: progress;
-}
-.sa-enable[aria-busy="true"]::before {
-  content: "";
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in oklab, currentColor 30%, transparent);
-  border-top-color: currentColor;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .sa-enable[aria-busy="true"]::before {
-    animation: spin 0.7s linear infinite;
-  }
-}
-/* A read under evaluation: the ring the card frame used to carry runs round the SQL, the
-   request under evaluation. It sits over the SQL's corner brackets at their width, so its fill
-   covers them as it passes; looping, since it marks work in progress. */
-@property --auto-fill {
-  syntax: "<number>";
-  initial-value: 1;
-  inherits: false;
-}
-.sql-ring {
-  position: relative;
-  margin-bottom: var(--s3);
-  border-radius: var(--sql-radius);
-}
-.sql-ring > .sql {
-  margin-bottom: 0;
-}
-.sql-ring::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 2px;
-  background: conic-gradient(
-    from -90deg,
-    var(--auto) calc(var(--auto-fill) * 1turn),
-    transparent 0
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-}
-/* The queue row's held dot, cyan while Auto mode evaluates: it pulses faster than a
-   connecting agent does, and never fades out entirely. */
+/* The queue row's held dot, cyan while Auto mode evaluates: it pulses and never fades out
+   entirely. */
 .ix-dot.eval {
   background: var(--auto);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--auto) 22%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sql-ring::after {
-    animation: auto-fill 2.8s linear infinite;
-  }
-  @keyframes auto-fill {
-    from {
-      --auto-fill: 0;
-    }
-    to {
-      --auto-fill: 1;
-    }
-  }
   .ix-dot.eval {
     animation: eval-pulse 0.9s var(--ease-in-out) infinite;
   }
@@ -4633,113 +2136,8 @@ p.auto-message[data-tone="busy"] {
     }
   }
 }
-.auto-reasons {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-left: 6px;
-  vertical-align: baseline;
-}
-.auto-reason {
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10.5px;
-  color: var(--auto);
-  background: color-mix(in oklab, var(--auto) 13%, transparent);
-}
-.auto-trace .auto-reasons {
-  margin-left: 0;
-}
-/* The one claim a human must not have to infer, set apart without shouting. */
-.auto-strong {
-  font-style: italic;
-}
 
-/* ---- Version: the corner indicator and the Settings group ---- */
-.set-group-head.with-link {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-}
-.set-group-head.with-link .pair-link {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-}
-.set-group-head.with-link .pair-link svg {
-  width: 11px;
-  height: 11px;
-}
-/* A version is data, so mono, like the expiry clock and row counts. */
-.ver {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.ver.none {
-  color: var(--faint);
-}
-/* A 12px glyph on the first line, measured between cap and x-height: these sentences
-   are mostly lowercase, so centring on the caps reads high. */
-.ver-status {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-.ver-status svg {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  margin-top: 3.25px;
-}
-.ver-status.ok svg {
-  color: var(--ok);
-}
-.ver-status.unknown svg {
-  color: var(--faint);
-}
-/* warn: outside the other side's window, so amber. info: a newer version is out, from a release
-   or from the other side inside the window, so the sentence leaves muted but nothing turns
-   amber. */
-.set-row.warn,
-.set-row.info {
-  align-items: flex-start;
-}
-.set-row.warn .set-control,
-.set-row.info .set-control {
-  padding-top: 1px;
-}
-.set-row.warn .ver,
-.set-row.warn .ver-status svg {
-  color: var(--amber);
-}
-/* The installed version stays plain: only the release on offer is green. */
-.set-row.info .ver-status svg,
-.ver-new {
-  color: var(--ok);
-}
-.ver-new {
-  font-weight: 600;
-}
-.set-row.warn .ver-status,
-.set-row.info .ver-status {
-  color: var(--text);
-}
-.ver-then {
-  padding-left: 18px;
-  font-size: 11.5px;
-  margin-top: 6px;
-  font-weight: 650;
-  color: var(--text);
-}
-/* A secondary sentence under the steps, in the settings' note voice. */
-.ver-note {
-  padding-left: 18px;
-  margin-top: 2px;
-}
+/* ---- The update button of the status line ---- */
 .ver-dock {
   display: inline-flex;
   align-items: center;
@@ -4766,33 +2164,16 @@ p.auto-message[data-tone="busy"] {
   color: var(--text);
   background-color: var(--surface);
 }
-/* Centring the boxes left every glyph 0.75px above the label's cap centre (measured at
-   5x); "dev" has no capital, so its glyph goes down to the x-height centre instead. */
+/* Centring the box leaves the glyph 0.75px too high (measured at 5x). */
 .ver-dock svg {
   flex: none;
   width: 14px;
   height: 14px;
   transform: translateY(0.75px);
 }
-.ver-dock.dev svg {
-  transform: translateY(1.5px);
-}
-.ver-dock .num {
-  font-family: var(--font-mono);
-}
-.ver-dock.ok svg,
-.ver-dock.info svg {
-  color: var(--ok);
-}
-.ver-dock.warn {
-  color: var(--amber);
-}
-.ver-dock.unknown {
-  color: var(--faint);
-}
 
 /* ==== Inbox ========================================================== */
-/* Above the panes, so the header's popovers and the agents list open over them. */
+/* Above the panes, so the header's popovers open over them. */
 .app-top {
   grid-area: top;
   position: relative;
@@ -4825,23 +2206,10 @@ p.auto-message[data-tone="busy"] {
   color: var(--faint);
   font-weight: 600;
 }
-.strip-n {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
-}
-.agents-strip .agent-chip,
-.agents-pop .agent-chip {
+.agents-strip .agent-chip {
   border-radius: 6px;
   background: #ffffff04;
   font-size: 12px;
-}
-.agents-strip .chips {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  gap: var(--s2);
-  overflow: hidden;
 }
 .agent-chip {
   flex: none;
@@ -4861,17 +2229,6 @@ p.auto-message[data-tone="busy"] {
 .agent-chip[hidden] {
   display: none;
 }
-.agent-chip .presence-dot {
-  width: 6px;
-  height: 6px;
-}
-.agent-chip[data-presence="active"] .presence-dot {
-  background: var(--ok);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ok) 20%, transparent);
-}
-.agent-chip[data-presence="gone"] {
-  opacity: 0.55;
-}
 .agent-chip .harness-badge {
   width: 12px;
   height: 12px;
@@ -4881,44 +2238,6 @@ p.auto-message[data-tone="busy"] {
 }
 .ac-meta {
   color: var(--faint);
-}
-.more-wrap {
-  position: relative;
-  flex: none;
-  margin-left: auto;
-}
-.agent-chip.more {
-  font: inherit;
-  font-size: 11.5px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.agent-chip.more:hover,
-.agent-chip.more[aria-expanded="true"] {
-  color: var(--text);
-  border-color: var(--edge-strong);
-}
-.agent-chip.more:focus-visible {
-  outline-offset: 1px;
-}
-.agents-pop {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 8;
-  width: max-content;
-  min-width: 260px;
-  max-width: 86vw;
-  max-height: min(420px, 60vh);
-  overflow-y: auto;
-  padding: 10px 12px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-border);
-  border-radius: 10px;
-  box-shadow: var(--pop-shadow);
-}
-.agents-pop .roster-list {
-  margin-top: 6px;
 }
 /* No agent yet: three faint harness tiles say what belongs here, two lines say how it
    fills, in the UI face. */
@@ -4960,25 +2279,11 @@ p.auto-message[data-tone="busy"] {
 .ae-tile svg * {
   fill: currentColor;
 }
-.ae-text {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
 .ae-title {
   flex: none;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
-}
-.ae-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 11.5px;
-  color: var(--faint);
 }
 
 /* The two panes. .inbox is the size container its narrow layout queries; it wraps no fixed
@@ -5088,12 +2393,6 @@ p.auto-message[data-tone="busy"] {
 .pane-tab .n:empty {
   display: none;
 }
-.pane-actions {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-}
 /* The native bar is hidden so bands and open rows reach the pane's edge; overlay-scroll.ts
    draws the thumb that floats over them. */
 /* Positioned so its absolute descendants (every .sr-only word) scroll and clip with it: with
@@ -5107,32 +2406,6 @@ p.auto-message[data-tone="busy"] {
 }
 .pane-body::-webkit-scrollbar {
   display: none;
-}
-.ov-rail {
-  position: relative;
-  flex: none;
-  height: 0;
-  z-index: 4;
-}
-.ov-thumb {
-  position: absolute;
-  top: 0;
-  right: 2px;
-  width: 4px;
-  border-radius: 4px;
-  background: color-mix(in oklab, var(--text) 26%, transparent);
-  opacity: 0.7;
-  touch-action: none;
-}
-.pane:hover .ov-thumb,
-.ov-rail.dragging .ov-thumb {
-  width: 7px;
-  opacity: 1;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ov-thumb {
-    transition: opacity var(--dur) var(--ease);
-  }
 }
 .pane-list .pane-body {
   padding-bottom: var(--s2);
@@ -5479,7 +2752,7 @@ p.auto-message[data-tone="busy"] {
   font-size: 12px;
   background: color-mix(in oklab, var(--danger) 9%, transparent);
 }
-/* Words the reviewer typed, set apart from the sentences the plugin writes itself. */
+/* Words the reviewer typed, set apart from the sentences Gatekeeper writes itself. */
 .dt-msg.reason {
   background: color-mix(in oklab, var(--amber) 11%, transparent);
 }
@@ -5602,44 +2875,6 @@ p.auto-message[data-tone="busy"] {
 }
 .res .gk-grid {
   border-radius: 0 0 var(--r) var(--r);
-}
-/* Opening the kept rows: the grid's own frame with its tools dimmed and three breathing bars,
-   so the grid lands in place without moving anything around it. */
-.res.loading .res-tools {
-  opacity: 0.45;
-}
-.res-skel {
-  display: grid;
-  gap: 10px;
-  padding: 14px 12px 16px;
-  border: 1px solid var(--edge);
-  border-radius: 0 0 var(--r) var(--r);
-  background: var(--sunken);
-}
-.res-skel i {
-  height: 8px;
-  border-radius: 3px;
-  background: color-mix(in oklab, var(--text) 9%, transparent);
-}
-.res-skel i:nth-child(1) {
-  width: 92%;
-}
-.res-skel i:nth-child(2) {
-  width: 78%;
-}
-.res-skel i:nth-child(3) {
-  width: 85%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .res-skel i {
-    animation: act-skel-breathe 1.6s var(--ease-in-out) infinite;
-  }
-  .res-skel i:nth-child(2) {
-    animation-delay: 0.15s;
-  }
-  .res-skel i:nth-child(3) {
-    animation-delay: 0.3s;
-  }
 }
 /* Enlarge: an icon-only twin of Copy and Export at their painted height, their 13px icon in it.
    Whole pixels on purpose: an icon offset by a fraction rounds apart from its box, a pixel off. */
@@ -5804,8 +3039,7 @@ p.auto-message[data-tone="busy"] {
   margin: 4px 0 0;
 }
 #detail .cs-matrix:not(:empty),
-#detail .rq-body > .sql,
-#detail .auto-trace {
+#detail .rq-body > .sql {
   margin-top: 14px;
 }
 #detail .cs-legend:not(:empty) {
@@ -5854,7 +3088,6 @@ p.auto-message[data-tone="busy"] {
 }
 #queue .cs-matrix:not(:empty),
 #queue .card > .sql,
-#queue .sql-ring,
 #queue .card > .cs-unparsed,
 #queue .cs-auto:not(:empty) {
   margin-top: 14px;
@@ -5864,8 +3097,7 @@ p.auto-message[data-tone="busy"] {
   margin: 0;
 }
 /* The legend explains the SQL right under it: closer to it than to the tables above. */
-#queue .review-lines:has(.cs-legend:not(:empty)) + .sql,
-#queue .review-lines:has(.cs-legend:not(:empty)) + .sql-ring {
+#queue .review-lines:has(.cs-legend:not(:empty)) + .sql {
   margin-top: 10px;
 }
 /* Tables by role: quiet rules, a check where the statement reads, writes or deletes. */
@@ -5924,7 +3156,7 @@ p.auto-message[data-tone="busy"] {
   color: var(--danger);
 }
 /* Each category as the SQL marks it, with its count. Hover or focus names its objects above the
-   entry itself; placeLegendPop slides them left only as far as the pane's edge requires. */
+   entry itself. */
 .cs-legend {
   position: relative;
   display: flex;
@@ -5951,8 +3183,8 @@ p.auto-message[data-tone="busy"] {
 }
 .lg-pop {
   position: absolute;
-  bottom: calc(var(--pop-b, 100%) + 6px);
-  left: var(--pop-x, 0px);
+  bottom: calc(100% + 6px);
+  left: 0;
   z-index: 8;
   max-width: min(320px, 100%);
   padding: 6px 10px;
@@ -6115,72 +3347,9 @@ p.auto-message[data-tone="busy"] {
   gap: 10px;
   padding: 6px var(--s3) 18px;
 }
-.em-hive-wrap.compact .em-hive {
-  zoom: 0.72;
-}
 #listAudit .act-body:has(> .em-hive-wrap) {
   display: grid;
   min-height: 100%;
-}
-.em-hive {
-  position: relative;
-  width: 132px;
-  height: 112px;
-}
-.hx {
-  position: absolute;
-  width: 44px;
-  height: 50px;
-  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
-  background: color-mix(in oklab, var(--amber) 10%, transparent);
-}
-/* The cell's edge is its own fill showing round an inset of the pane's colour. */
-.hx::after {
-  content: "";
-  position: absolute;
-  inset: 1.5px;
-  clip-path: inherit;
-  background: var(--pane-bg);
-}
-.hx:not(.c) {
-  background: color-mix(in srgb, var(--amber) 21.2%, transparent);
-}
-.hx.c {
-  left: 44px;
-  top: 31px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(140deg, #ffe4a5, #ffba4338);
-  color: var(--amber);
-}
-.hx.c::after {
-  background: linear-gradient(135deg, #493821, #251f1b);
-}
-.hx.c svg {
-  position: relative;
-  z-index: 1;
-  width: 18px;
-  height: 18px;
-}
-.hx.a {
-  left: 22px;
-  top: -6px;
-  opacity: 0.8;
-}
-.hx.b {
-  left: 66px;
-  top: -6px;
-  opacity: 0.45;
-}
-.hx.d {
-  left: 0;
-  top: 31px;
-  opacity: 0.55;
-}
-.hx.e {
-  left: 88px;
-  top: 31px;
-  opacity: 0.3;
 }
 .em-center {
   display: grid;
@@ -6246,47 +3415,8 @@ p.auto-message[data-tone="busy"] {
   width: 15px;
   height: 15px;
 }
-/* The same steps on the no-server screen, read left-aligned inside the centred card. */
-.no-broker-hint {
-  align-self: stretch;
-  text-align: start;
-}
-.no-broker-hint .em-steps {
-  padding: var(--s2) 0 0;
-}
-.no-broker-hint .pair-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: inherit;
-}
-.no-broker-hint .pair-link svg {
-  width: 11px;
-  height: 11px;
-}
 .em-waiting {
   gap: 10px;
-}
-.em-agents {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-ui);
-  font-size: 11.5px;
-  color: var(--faint);
-}
-.em-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-.em-agents.on {
-  color: var(--muted);
-}
-.em-agents.active .em-dot {
-  background: var(--ok);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ok) 20%, transparent);
 }
 .pane-back {
   display: none;
@@ -6315,7 +3445,6 @@ p.auto-message[data-tone="busy"] {
 }
 
 .status-bar {
-  container: gk-status / inline-size;
   grid-area: status;
   display: flex;
   align-items: center;
@@ -6323,7 +3452,7 @@ p.auto-message[data-tone="busy"] {
   padding-top: var(--s2);
 }
 
-/* A narrow tab shows one pane at a time: the list, or what it opened with Back to it. */
+/* A narrow window shows one pane at a time: the list, or what it opened with Back to it. */
 @container gk-inbox (max-width: 640px) {
   .inbox-panes {
     grid-template-columns: minmax(0, 1fr);
@@ -6356,10 +3485,6 @@ p.auto-message[data-tone="busy"] {
   .chip-name {
     font-size: 12px;
   }
-  .chip-path,
-  .conn-chip .badge {
-    font-size: 10.5px;
-  }
   .inbox {
     margin-top: 7px;
   }
@@ -6378,51 +3503,15 @@ p.auto-message[data-tone="busy"] {
   .detail {
     padding: 8px;
   }
-  .standby {
-    padding: 12px;
-  }
-  .standby .standby-card {
-    padding: 20px 16px;
-  }
-  .hive {
-    opacity: 0.06;
-  }
   .set-row {
     gap: 8px;
     align-items: flex-start;
   }
-  .set-row:has(.set-select, .dd-trigger, .dz-reset) {
+  .set-row:has(.set-select) {
     flex-wrap: wrap;
   }
-  .set-row .set-name,
-  .set-name-line {
+  .set-row .set-name {
     flex-wrap: wrap;
-  }
-  .starbar {
-    display: grid;
-    grid-template-columns: 24px 1fr auto;
-    gap: 8px;
-    padding: 10px;
-  }
-  .starbar-txt {
-    display: contents;
-  }
-  .starbar-t2 {
-    grid-column: 1 / -1;
-  }
-  .starbtn {
-    grid-area: 1 / 3;
-    padding: 6px 9px;
-  }
-  .ex-fmts {
-    gap: 8px;
-    justify-content: space-between;
-  }
-  .ex-fmt {
-    display: grid;
-    grid-template-columns: auto auto;
-    gap: 2px 6px;
-    font-size: 12px;
   }
   .ex-ext {
     grid-column: 2;
@@ -6431,24 +3520,11 @@ p.auto-message[data-tone="busy"] {
     padding: 7px 9px;
     gap: 7px;
   }
-  .confirm-card {
-    margin-top: 6vh;
-  }
-  .set-row.recommend .set-text,
-  .ev-facts {
+  .set-row.recommend .set-text {
     overflow-wrap: anywhere;
   }
   .set-row.recommend {
     padding: 10px;
-  }
-  .set-name-line {
-    gap: 4px;
-  }
-  .ev-cuts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ev-cut {
-    align-content: end;
   }
   .em-steps li {
     align-items: start;
@@ -6459,7 +3535,7 @@ p.auto-message[data-tone="busy"] {
   .actions {
     gap: 7px;
   }
-  :where(.gk, .gk-gallery, .standby) .btn.approve {
+  :where(.gk) .btn.approve {
     padding-inline: 12px;
   }
 }

@@ -3,13 +3,13 @@ import { textSchema } from "../../../sql/src/output";
 import { escapeHiddenJson, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
 import { type SchemaContext, sensitivityOf } from "../../../sql/src/schema";
 import { csvFormulaGuard, csvQuote } from "../csv";
-import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeMeta } from "../html";
+import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeLabel } from "../html";
 import { mdText as markdownText } from "../markdown";
 import { approvalLabel } from "./auto";
 
 const mdText = (text: string) => markdownText(visibleControls(text));
 
-// The decision's recorded flags when the broker sends a well-formed record, else what the
+// The decision's recorded flags when the service sends a well-formed record, else what the
 // SQL text shows. Either way the trail never queries the database it audits.
 export function entryFlags(e: ActivityEntry, text: SchemaContext | null): SensitivityRecord | null {
   const r = e.sensitivity;
@@ -43,7 +43,7 @@ export function activityFlagLabels(flags: SensitivityRecord): string[] {
 // Keep only ordering and summary facts in memory. Fetch SQL as the writer consumes it.
 export type ActivityRef = Pick<
   ActivityEntry,
-  "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "declinedBy" | "error"
+  "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "error"
 >;
 type Load = (id: string) => ActivityEntry;
 type Flags = (entry: ActivityEntry) => string[];
@@ -145,11 +145,10 @@ function* activityMarkdownDays(
   if (!entries.length) yield lines.join("\n");
 }
 
-// The outcome word every export writes, as the trail shows it: a statement the gate refused to run
-// was not run, not declined.
+// The outcome word every export writes, as the trail shows it.
 function statusLabel(e: ActivityRef): string {
   if (e.state === "failed" && e.error?.trim() === EXECUTION_UNKNOWN) return "unconfirmed";
-  return e.state === "rejected" && e.declinedBy === "gate" ? "not run" : outcomeMeta(e.state).label;
+  return outcomeLabel(e.state);
 }
 
 // One decision under its session: its time, outcome and intent, the facts recorded with it, then

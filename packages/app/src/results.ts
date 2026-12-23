@@ -55,7 +55,7 @@ export function showGrid(
     find("[data-result-grid]"),
     table,
     Math.max(150, pane.clientHeight - 225),
-    { pager: find("[data-grid-pager]"), count: find("[data-grid-count]"), separator: "-" },
+    { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
     labels,
     {
       title: "",

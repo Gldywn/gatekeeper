@@ -338,7 +338,6 @@ describe("rank", () => {
   });
 });
 
-// Gate cases that once lived in the plugin's PostgreSQL acceptance suite.
 describe("PostgreSQL spellings at the gate", () => {
   const parsed = (sql: string) => classifyQuery(sql, pg);
 

@@ -166,20 +166,6 @@ export function jsonKeyNames(path: string): string[] {
   );
 }
 
-export interface ParsedQuery {
-  tables: TableRef[];
-  // Source column names as the parser resolves them, plus the column lists it folds into
-  // columnList itself (a CTE's, a typed table function's), never an output alias.
-  columns: string[];
-  // Output names the query assigns (AS, RETURNING, a relation column list): what the
-  // result set, and the agent, will see.
-  aliases: string[];
-  // Keys read out of a JSON document (profile->>'email'): the parser reports only
-  // the containing column, so the key is the sole trace of what is exposed.
-  jsonKeys: string[];
-  star: boolean;
-}
-
 /** A table's columns in their order, from the live connection; absent when reading text alone. */
 export type Columns = (ref: TableRef) => string[] | null;
 
@@ -191,20 +177,17 @@ export interface QueryOutput {
   complete: boolean;
 }
 
-// The tables a statement writes versus reads, for the card's Writes/Deletes annotation.
+// The tables a statement writes versus reads, for the request's table list.
 export interface TableOps {
   writes: string[];
   reads: string[];
   writeOp: string | null;
 }
 
-// The operation named in the dialog and receipt, and the tables it affects. REPLACE keeps
-// the generic heading but its effect on existing rows is known.
+// The operation named in the receipt, and the tables it affects.
 export interface Receipt {
-  op: string | null;
+  op: string;
   tables: string[];
-  // Only an explicit false warrants saying an INSERT just adds rows.
-  upsert?: boolean;
 }
 
 export function formatRef(ref: TableRef): string {
@@ -219,31 +202,8 @@ export function clientColumns(names: string[]): string[] {
   return unique(names.filter((c) => classifyColumn(c) === "client"));
 }
 
-// A value whose shape is sensitive whatever column it meets: an email, an IBAN, a card number.
-export function sensitiveShape(value: string): boolean {
-  return (
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ||
-    /^[A-Za-z]{2}\d{2}[A-Za-z0-9]{10,30}$/.test(value) ||
-    /^\d{13,19}$/.test(value.replace(/[ -]/g, ""))
-  );
-}
-
-/** Local sensitive-name screening for every source, alias and JSON key sent for evaluation. */
-export function sensitiveReference(name: string): boolean {
-  // ponytail: ID names are exempt, stronger identifier checks need relation context.
-  if (IDENTIFIER.test(name)) return false;
-  // A bare `name` is a product's as often as a person's: Jev tells them apart from the
-  // relation, while first_name, full_name or company_name still hold through the fragments.
-  return (
-    looksLikePii(name) ||
-    looksLikeClientData(name) ||
-    /^(?:ip|ipaddress|ipv4address|ipv6address)$/i.test(name.replace(/_/g, "")) ||
-    /(?:^|_)ip(?:_|$)/i.test(name)
-  );
-}
-
-// `value` stays on the wire for older brokers and records: a literal is text the agent wrote
-// itself, never something the database hands it, so it is no longer flagged.
+// `value` stays in every record a decision wrote: a literal is text the agent wrote itself, never
+// something the database hands it, so it is not flagged.
 export function sensitivityOf(schema: SchemaContext): SensitivityRecord {
   return {
     pii: schema.pii.length > 0,

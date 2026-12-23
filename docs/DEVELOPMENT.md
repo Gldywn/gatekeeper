@@ -445,7 +445,7 @@ packages/
   ui/                rendering, styles and fonts of the window
     src/
       render/        queue, detail, history and result grid markup
-      result.ts      result cap (what the agent is sent, and the history keeps)
+      types.ts       what the renderers read
       style.css
     DESIGN.md        design system
   shared/
@@ -462,7 +462,6 @@ landing/             marketing site (not part of the shipped product)
 skills/              app skills for database tasks and setup
 docs/                architecture, app reads, executor, release runbook
 .github/workflows/   CI and release-please
-.mcp.json.example    MCP client stub of the 1.3.1 npm server
 biome.json           lint + format
 SECURITY.md          trust boundaries, data handling and supply-chain policy
 ```

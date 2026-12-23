@@ -314,7 +314,6 @@ class Walker {
   readonly blocks: Block[] = [];
   readonly writes: Write[] = [];
   readonly locks: Lock[] = [];
-  covered = true;
 
   private guard(depth: number): void {
     if (depth > MAX_DEPTH || this.blocks.length > MAX_BLOCKS) throw new Incomplete();
@@ -364,7 +363,6 @@ class Walker {
             (t) => [kw("ALTER TABLE"), " may lock and rewrite ", t],
             ALTER_HINT,
           );
-        else this.covered = false;
         return [];
       case "LockStmt":
         for (const rel of list(s.relations))
@@ -381,9 +379,8 @@ class Walker {
   }
 
   // Maintenance commands read and lock whole tables in ways the blocks do not model: their
-  // locks are reported, the rest stays unchecked.
+  // locks are reported, the rest is not checked.
   private maintenance(kind: string, s: Node): void {
-    this.covered = false;
     switch (kind) {
       case "VacuumStmt": {
         if (s.is_vacuumcmd !== true || !hasOption(s.options, "full")) return;
@@ -457,8 +454,6 @@ class Walker {
         sources.push({ alias, joinedBy, using, inner: [inner] });
         return;
       }
-      // A join on the right nests one group inside another, which the flat list only approaches.
-      if (only(body.rarg)?.[0] === "JoinExpr") this.covered = false;
       add(body.larg, joinedBy, using);
       if (body.quals != null) ons.push(body.quals);
       if (body.isNatural === true) add(body.rarg, "using", []);
@@ -485,8 +480,6 @@ class Walker {
         const rv = kind === "RangeVar" ? item : node(item.relation) ? item.relation.RangeVar : null;
         const rel = relOf(rv);
         if (!node(rv) || !rel) throw new Incomplete();
-        // Renamed columns would bind filters to names the catalog does not know.
-        if (node(rv.alias) && rv.alias.colnames != null) this.covered = false;
         const name = aliasOf(rv) ?? rel.table;
         if (rel.schema === null && ctes.has(rel.table))
           return { alias: name, joinedBy, using, inner: ctes.get(rel.table) };
@@ -495,7 +488,6 @@ class Walker {
       }
       case "RangeSubselect": {
         const lateral = item.lateral === true;
-        if (lateral) this.covered = false;
         return {
           alias: alias ?? `#${index}`,
           joinedBy,
@@ -506,7 +498,6 @@ class Walker {
       }
       case "RangeFunction": {
         // A table function's rows depend on its arguments, which nothing here sizes.
-        this.covered = false;
         this.nested(item.functions, ctes, depth);
         const tables = columnRefs(item.functions).map((ref) => ref.table);
         const reads =
@@ -514,7 +505,6 @@ class Walker {
         return { alias: alias ?? `#${index}`, joinedBy, using, reads };
       }
       default:
-        this.covered = false;
         return { alias: alias ?? `#${index}`, joinedBy, using, reads: null };
     }
   }
@@ -645,7 +635,7 @@ class Walker {
   }
 }
 
-// Reads the statement with PostgreSQL's own grammar; what it cannot read stays uncovered.
+// Reads the statement with PostgreSQL's own grammar. What it cannot read gives no finding.
 export function loadPg(sql: string): LoadWalk {
   const read = readPg(sql);
   if (!read || read === "ambiguous") return unreadWalk();
@@ -655,12 +645,11 @@ export function loadPg(sql: string): LoadWalk {
   try {
     walker.statement(statements[0].stmt, new Map(), 0);
   } catch {
-    walker.covered = false;
+    // Whatever it read before the part it could not model still counts.
   }
   return {
     blocks: walker.blocks,
     writes: walker.writes,
     locks: walker.locks,
-    covered: walker.covered,
   };
 }

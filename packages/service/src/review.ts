@@ -241,8 +241,6 @@ export function decideReview(
           gatekeeperWarnings: hints.length ? hints : undefined,
           declinedBy: action.source,
         },
-        undefined,
-        undefined,
         action.heavy,
       );
       if (read && action.observation && action.reason === undefined)

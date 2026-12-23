@@ -231,7 +231,6 @@ export function session(i: number) {
   return {
     sessionId: `sess_${(0x8f2c1d07 + i * 7919).toString(16)}`,
     harness: HARNESSES[i % HARNESSES.length],
-    harnessVersion: null,
     project: PROJECTS[i % PROJECTS.length],
     sessionLabel: TASKS[i % TASKS.length],
   };
@@ -592,6 +591,7 @@ export function history(list: Profile[]): Entry[] {
       kept: state === "approved",
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: state === "rejected" ? true : undefined,
+      verdict: "read" as const,
       sentCount: rows?.rows.length ?? null,
       truncated: false,
       ...(receipt

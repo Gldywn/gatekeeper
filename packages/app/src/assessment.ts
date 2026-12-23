@@ -43,9 +43,6 @@ export function assessment(sql: string, tables: TableFacts[] | null | undefined)
           ),
         );
   const complete = plan.relations.every((r) => facts.has(relKey(r)));
-  const loadResult = checkLoad(
-    plan,
-    complete ? facts : tables === undefined ? "pending" : "unavailable",
-  );
+  const loadResult = checkLoad(plan, complete ? facts : null);
   return { schema, loadResult };
 }
