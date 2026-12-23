@@ -28,9 +28,27 @@ export const failure = `<div role="alert" hidden class="warning failure">Changes
 export const spinner = '<span class="spin" aria-hidden="true"></span>';
 // For a wait that can also be over at once.
 export const lateSpinner = '<span class="spin late" aria-hidden="true"></span>';
-export const brand = `${relief}<span class="panel-head-ico"><img alt="" src="${logo}"></span>`;
-export function heading(name: string, back?: string, mark = "") {
-  return `<div class="panel-head">${back ? `${relief}<button class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>${mark}` : brand}<span class="panel-title" id="heading">${name}</span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>`;
+const brand = `<span class="panel-head-ico"><img alt="" src="${logo}"></span>`;
+type Heading = {
+  back?: string;
+  mark?: string;
+  context?: string;
+  actions?: string;
+  id?: string;
+  close?: string;
+};
+
+export function heading(
+  name: string,
+  { back, mark = brand, context, actions = "", id = "heading", close = "Close" }: Heading = {},
+) {
+  const previous = back
+    ? `<button type="button" class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>`
+    : "";
+  return `<div class="panel-head">${relief}${previous}${mark}
+    <span class="panel-title" id="${id}">${name}</span>${actions}
+    ${context ? `<small class="panel-context">${context}</small>` : ""}
+    <button type="button" class="plain close" data-close aria-label="${close}">${xIcon}</button></div>`;
 }
 
 export const refreshIcon =

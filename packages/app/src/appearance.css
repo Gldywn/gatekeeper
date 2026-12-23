@@ -39,7 +39,7 @@
   --hair: #ffffff12;
   --ink: #f4f3f1;
   --sub: #aeafb9;
-  --pad: 26px;
+  --pad: 24px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
 }
 body:has(main > .flow) {
@@ -70,19 +70,6 @@ body:has(main > .flow) {
   font: 13.5px / 1.4 var(--font-ui);
   letter-spacing: -0.01em;
 }
-.flow .panel-head,
-.preferences .panel-head {
-  margin: 0;
-  padding: 0 var(--pad);
-  height: 91px;
-  gap: 13px;
-  background: radial-gradient(ellipse at 68% -45%, #da992638, transparent 71%);
-  position: relative;
-  isolation: isolate;
-  border: 0;
-  overflow: hidden;
-  border-radius: inherit;
-}
 .relief {
   position: absolute;
   z-index: -1;
@@ -90,46 +77,6 @@ body:has(main > .flow) {
   top: -2px;
   pointer-events: none;
   mask-image: radial-gradient(ellipse 47% 65% at 55% 11%, #000 0%, #000e 45%, transparent 100%);
-}
-.flow .panel-title,
-.preferences .panel-title {
-  font: 625 24px / 1.2 var(--font-ui);
-  letter-spacing: -0.042em;
-  color: var(--ink);
-}
-.panel-head-ico:has(img) {
-  transform: none;
-}
-.panel-head-ico img {
-  width: 39px;
-  height: 39px;
-  filter: drop-shadow(0 3px 4px #0003);
-}
-.flow .plain.close,
-.preferences .detail-close,
-.flow .plain.back {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 29px;
-  height: 29px;
-  padding: 0;
-  background: #ffffff0b;
-  border-radius: 50%;
-  border: 1px solid #ffffff12;
-  color: #c0c1c6;
-}
-.flow .plain.close,
-.preferences .detail-close {
-  margin-right: -5px;
-  margin-left: auto;
-}
-.flow .plain.back {
-  margin: 0 1px 0 -3px;
-}
-.flow .back svg {
-  width: 18px;
-  height: 18px;
 }
 .flow .flowbody {
   padding: 0 var(--pad) 28px;
@@ -255,15 +202,6 @@ body:has(main > .flow) {
 .model-mark.gem svg {
   width: 21px;
   height: 21px;
-}
-.flow .panel-head .model-mark {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-}
-.flow .panel-head .model-mark svg {
-  width: 26px;
-  height: 26px;
 }
 .flow footer {
   padding: 16px var(--pad);
@@ -498,16 +436,10 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   flex-direction: column;
   overflow: hidden;
 }
-.preferences .panel-head {
-  flex: none;
-}
 .settings-body {
   padding: 0 var(--pad) 16px;
   overflow: auto;
   scrollbar-width: thin;
-}
-.preferences .panel-title {
-  font-size: 21px;
 }
 .preferences .set-group {
   margin-top: 20px;
@@ -936,8 +868,8 @@ code.name strong {
 }
 .mac
   :is(
-    .flow .plain.close,
-    .flow .plain.back,
+    .panel-head .plain.close,
+    .panel-head .plain.back,
     .cell .plain,
     .bar .gear,
     .detail-close,
@@ -951,7 +883,7 @@ code.name strong {
   :is(
     button.lined,
     .model-link,
-    .draft-list button,
+    .draft-list button:not(.close),
     .cell .select:not([aria-current])
   ):enabled:hover {
   background-color: #ffffff09;
@@ -966,25 +898,6 @@ code.name strong {
   }
   .sheet.flow {
     width: calc(100% - 24px);
-  }
-  .flow .panel-head {
-    height: 81px;
-    gap: 11px;
-  }
-  .flow .panel-title {
-    font-size: 22px;
-  }
-  .flow .relief,
-  .preferences .relief {
-    right: -3px;
-    width: 285px;
-    height: auto;
-    mask-image: radial-gradient(ellipse 42% 77% at 58% 17%, #000 0%, #000a 53%, transparent 100%);
-  }
-  .model .relief,
-  .preferences .relief {
-    right: 0;
-    width: 217px;
   }
   .flow .tabs {
     gap: 0;
@@ -1029,24 +942,6 @@ code.name strong {
   .meter {
     width: 100px;
   }
-  .preferences .settings-card {
-    --pad: 13px;
-    border-radius: 15px;
-  }
-  .preferences .panel-head {
-    height: 67px;
-    gap: 9px;
-  }
-  .preferences .relief {
-    width: 180px;
-  }
-  .preferences .panel-title {
-    font-size: 17px;
-  }
-  .preferences .panel-head img {
-    width: 30px;
-    height: 30px;
-  }
   .preferences .set-row {
     padding: 12px;
     gap: 9px;
@@ -1090,17 +985,6 @@ code.name strong {
     gap: 4px;
   }
 }
-.model .relief {
-  mask-image: radial-gradient(ellipse 38% 62% at 58% 11%, #000 0%, #000e 44%, transparent 100%);
-}
-.flow .panel-head,
-.preferences .panel-head {
-  border-radius: 0;
-}
-.flow .plain.close,
-.preferences .detail-close {
-  background: #292a2edd;
-}
 .model .titles .plain,
 .flow .tabs button {
   white-space: nowrap;
@@ -1126,11 +1010,6 @@ code.name strong {
   }
 }
 @media (min-width: 601px) {
-  .model:has(.typesafe) .relief {
-    width: 365px;
-    height: auto;
-    right: 9px;
-  }
   .preferences .set-row {
     padding-block: 9px;
   }
@@ -1189,14 +1068,6 @@ code.name strong {
 }
 .sheet.flow .use-row .btn {
   min-width: 100px;
-}
-.flow .panel-head .relief,
-.preferences .panel-head .relief {
-  width: 405px;
-  height: auto;
-  right: -40px;
-  top: -3px;
-  mask-image: radial-gradient(ellipse 52% 62% at 56% 0%, black 2%, #000b 45%, transparent 100%);
 }
 .flow .bunch .add-row {
   color: var(--honey);
@@ -1318,16 +1189,6 @@ code.name strong {
   opacity: 1;
 }
 @media (max-width: 600px) {
-  .flow .panel-head .relief,
-  .preferences .panel-head .relief {
-    width: 300px;
-    right: -44px;
-  }
-  .model .panel-head .relief,
-  .preferences .panel-head .relief {
-    width: 231px;
-    right: -26px;
-  }
   .flow .tabs {
     gap: 6px;
   }
@@ -1388,13 +1249,6 @@ code.name strong {
 .model .key:not(:has(.danger)) .field input {
   border-color: #ffffff30;
 }
-.flow .panel-head .panel-title small {
-  font: 440 12.5px / 1.35 var(--font-ui);
-  display: block;
-  color: var(--sub);
-  margin-top: 5px;
-  letter-spacing: 0;
-}
 .flow.servicebox .lined > .plain {
   margin: 0;
 }
@@ -1404,13 +1258,6 @@ code.name strong {
 }
 .model-mark.openai {
   background: linear-gradient(145deg, #40434a, #292a31);
-}
-.preferences #settingsTitle small {
-  display: block;
-  margin-top: 3px;
-  font: 480 13px / 1.3 var(--font-ui);
-  color: #c3c4ce;
-  letter-spacing: 0;
 }
 .flow.library .flowbody {
   gap: 16px;
@@ -1569,9 +1416,6 @@ code.name strong {
 }
 #palette button[aria-pressed="false"] svg {
   display: none;
-}
-.profile .panel-title {
-  font-size: 21px;
 }
 .profile .field > span {
   font-size: 12px;
@@ -2012,22 +1856,6 @@ code.name strong {
   justify-content: flex-end;
   padding: 13px 16px;
 }
-.mac .profile {
-  --pad: 22px;
-}
-.profile.flow .panel-head {
-  height: 69px;
-  gap: 11px;
-}
-.profile .panel-head img {
-  width: 33px;
-  height: 33px;
-}
-.profile .panel-head > span:last-child {
-  color: #d3d4dc;
-  font-weight: 500;
-  letter-spacing: 0;
-}
 .profile .formbody {
   padding: 0 var(--pad) 14px;
   gap: 9px;
@@ -2095,9 +1923,6 @@ code.name strong {
 }
 .profile .command {
   margin-top: 7px;
-}
-.profile:has(.command) .panel-head {
-  height: 64px;
 }
 .mac #detail .pd-who .harness-badge {
   color: #a0cdfc;
@@ -2231,9 +2056,6 @@ code.name strong {
   font-size: 13px;
 }
 @media (max-width: 600px) {
-  .mac .profile {
-    --pad: 15px;
-  }
   .profile .formrow.port {
     grid-template-columns: 1fr 1.3fr 58px;
     gap: 8px;

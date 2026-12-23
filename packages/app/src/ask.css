@@ -1,6 +1,5 @@
 .ask-mark,
 .ask-button,
-.ask-head,
 .copy-line,
 .destination-line {
   display: flex;
@@ -43,7 +42,7 @@
   text-align: left;
 }
 .flow .ask-row .ask-mark,
-.ask-head .ask-mark {
+.panel-head .ask-mark {
   background: linear-gradient(155deg, #57442e, #362b22);
   color: var(--honey);
   width: 35px;
@@ -54,7 +53,7 @@
     0 1px 3px #0002;
 }
 .ask-row .ask-mark svg,
-.ask-head .ask-mark svg {
+.panel-head .ask-mark svg {
   width: 21px;
   height: 21px;
 }
@@ -100,12 +99,6 @@
   margin: auto;
   filter: drop-shadow(0 3px 4px #0004);
 }
-.ask-head h1 {
-  font: 620 20px / 1.26 var(--font-ui);
-  letter-spacing: -0.035em;
-  margin: 0;
-  color: var(--ink);
-}
 .first-step .safe h1 {
   font: 620 22px / 1.26 var(--font-ui);
   letter-spacing: -0.035em;
@@ -134,27 +127,15 @@
 .first-step .bunch + .bunch {
   margin-top: 12px;
 }
-.flow.first-step .panel-head:has(small .destination) {
-  height: 78px;
-  grid-template-columns: 32px minmax(0, 1fr) auto auto;
-}
 
 dialog.sheet.ask-window {
   border-color: #ffffff30;
   background:
     radial-gradient(ellipse 90% 150px at 14% 0%, #ffbf5312, transparent),
     linear-gradient(138deg, #24252b, #1d1e23 85%);
-  --pad: 23px;
 }
 dialog.ask-window:not([open]) {
   display: none;
-}
-.ask-head {
-  padding: 21px var(--pad) 17px;
-  gap: 11px;
-}
-.ask-head .close {
-  margin-left: auto;
 }
 .ask-window .flowbody {
   padding-bottom: var(--pad);
@@ -400,27 +381,6 @@ dialog.ask-window:not([open]) {
 }
 
 @media (max-width: 600px) {
-  .flow.first-step .panel-head:has(small .destination) {
-    height: 70px;
-    gap: 8px;
-    grid-template-columns: 26px minmax(0, 1fr) auto auto;
-  }
-  .first-step .panel-head .panel-title {
-    font-size: 18px;
-  }
-  .flow.first-step .panel-head:has(small .destination) .toolmark {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-  }
-  .flow.first-step .panel-head:has(small .destination) .toolmark svg {
-    width: 16px;
-    height: 16px;
-  }
-  .first-step .panel-head:has(small .destination) .relief {
-    opacity: 0.55;
-    transform: translate(-108px, -8px);
-  }
   .first-step .bunch .manual {
     padding: 12px;
     gap: 10px;
@@ -428,12 +388,6 @@ dialog.ask-window:not([open]) {
   .first-step .manual .stack small {
     font-size: 12px;
     text-wrap: pretty;
-  }
-  dialog.sheet.ask-window {
-    --pad: 18px;
-  }
-  .ask-head {
-    padding-block: 17px 14px;
   }
   .setup:has(.ask-row) .flowbody {
     gap: 14px;
@@ -453,9 +407,6 @@ dialog.ask-window:not([open]) {
   }
 }
 
-.catalog.tables:has(.ask-row) .panel-head:has(.destination) {
-  height: 78px;
-}
 .catalog.tables:has(.ask-row) .flowbody {
   padding-bottom: 18px;
   gap: 12px;

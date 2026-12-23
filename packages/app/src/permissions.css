@@ -134,15 +134,6 @@
   color: var(--honey);
   background: linear-gradient(140deg, #544435, #32291f);
 }
-.flow .panel-head .toolmark {
-  width: 41px;
-  height: 41px;
-  border-radius: 12px;
-}
-.flow .panel-head .toolmark svg {
-  width: 23px;
-  height: 23px;
-}
 .flow .count {
   white-space: nowrap;
   font-size: 12.5px;
@@ -249,13 +240,6 @@
   font-size: 12.5px;
 }
 @media (max-width: 600px) {
-  .catalog:not(:has(.tabs)) .panel-head .relief {
-    width: 231px;
-    right: -26px;
-  }
-  .catalog .panel-title {
-    font-size: 20px;
-  }
   .catalog .delta {
     padding: 12px;
   }
@@ -280,7 +264,7 @@
   font-weight: 550;
 }
 .catalog .panel-title > code {
-  font-size: 19px;
+  font: 550 18px / 26px var(--font-mono);
   color: #bebfca;
 }
 .catalog .database-table code {

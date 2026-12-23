@@ -34,6 +34,12 @@
     "click .flow.tables .lined:not(.ask-row)"
   ],
   "pending-changes": ["open=settings&marks=1", "click .tabs .permissions", "click .mailbox button"],
+  "pending-detail": [
+    "open=settings&marks=1",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion"
+  ],
   "ask-permissions": ["open=settings", "click .tabs .permissions", "click .ask-button"],
   "connect-codex": ["open=connect"],
   "connect-claude": ["open=connect", "click [data-client=claude-code]"],
@@ -42,11 +48,11 @@
   "connect-tab-hover": ["open=connect", "hover [data-client=opencode]"],
   "ask-setup": ["open=connect", "click .ask-row"],
   "issue-empty": ["", "click .fb"],
-  "issue-bug": ["drafts=1", "click .fb", "click .draft-list button"],
+  "issue-bug": ["drafts=1", "click .fb", "click .draft-list [data-draft]"],
   "issue-error": [
     "drafts=1&feedback=error",
     "click .fb",
-    "click .draft-list button",
+    "click .draft-list [data-draft]",
     "click .issue-actions .btn"
   ],
   "issue-list": ["drafts=3", "click .fb"],
@@ -89,7 +95,7 @@
     "click .library .lined",
     "click .model .edit"
   ],
-  "issue-feature": ["drafts=3", "click .fb", "click .draft-list button:nth-of-type(2)"],
+  "issue-feature": ["drafts=3", "click .fb", "click .draft-list [data-draft]:nth-of-type(2)"],
   "service-stopped": ["open=settings&service=stopped"],
   "main-agents": ["agents=6"],
   "result-large": ["view=recent", "see .res-zoom", "click .res-zoom"],

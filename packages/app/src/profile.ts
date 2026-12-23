@@ -11,7 +11,7 @@ import {
 } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
-import { brand, type Color, palette, selector } from "./appearance";
+import { type Color, heading, palette, selector } from "./appearance";
 import {
   type ConnectionFailure,
   commandRows,
@@ -106,7 +106,7 @@ export function sheet(profile?: Profile, imported?: Imported) {
     if (candidate.clientCertificate) notes.push("The client certificate and key were left out.");
   }
   return `<section class="sheet profile flow" aria-labelledby="heading">
-    <div class="panel-head">${brand}<span class="panel-title" id="heading">${profile ? "Edit connection" : "Add connection"}</span>${selector}<span>PostgreSQL</span></div>
+    ${heading(profile ? "Edit connection" : "Add connection", { actions: selector, context: "PostgreSQL" })}
     <div class="formbody" spellcheck="false">
       ${profile || candidate ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">Or enter details</div>`}
       ${notes.length ? `<div class="warning">${alertTriangleIcon}<span>${notes.join("<br>")}</span></div>` : ""}
@@ -348,7 +348,7 @@ export function editProfile(
         };
       });
   }
-  find(".cancel").onclick = () => {
+  find(".close").onclick = find(".cancel").onclick = () => {
     void stop();
     if (token) void invoke("shell", { action: "discard", token });
     close();

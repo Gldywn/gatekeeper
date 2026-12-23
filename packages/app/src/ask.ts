@@ -8,13 +8,12 @@ import {
   copyIcon,
   keyIcon,
   schemaIcon,
-  xIcon,
 } from "../../ui/src/icons";
 import { connectionName, mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
 import type { ConnectionName } from "../../ui/src/types";
 import type { Agent } from "./access";
-import { failure, relief } from "./appearance";
+import { failure, heading } from "./appearance";
 import { tableGrid } from "./models";
 import type { Directory, Profile } from "./profile";
 import { identity } from "./rail";
@@ -138,7 +137,7 @@ export function askWindow(
   const popup = document.createElement("dialog");
   popup.className = "sheet flow ask-window";
   popup.setAttribute("aria-labelledby", "ask-title");
-  popup.innerHTML = `<div class="ask-head">${mark}<h1 id="ask-title">${title}</h1><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>
+  popup.innerHTML = `${heading(title, { mark, id: "ask-title" })}
   <div class="flowbody">
   <div class="destination-line"><span class="ask-target" id="ask-destination"></span>${select}</div>
   <div class="purpose"><p>${intro}</p><p>${summary}</p></div>
@@ -350,7 +349,7 @@ export function firstStep(
   profile: Profile,
   { keep, edit, connect }: { keep: () => void; edit: () => void; connect: Connect },
 ) {
-  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading"><div class="panel-head">${relief}<span class="toolmark">${keyIcon}</span><span class="panel-title" id="heading">Permissions<small>${identity(profile)}</small></span><button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>
+  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading">${heading("Permissions", { mark: `<span class="toolmark">${keyIcon}</span>`, context: identity(profile) })}
   <div class="flowbody"><div class="safe">${seal}<h1>Default permissions</h1><p>Agents need your approval for every read.</p><button type="button" class="btn keep">Keep defaults</button></div>
   <section><div class="bunch"><button type="button" class="lined manual"><span class="toolmark">${tableGrid}</span><span class="stack"><b>Edit permissions</b><small>Choose settings for individual tables and columns.</small></span>${chevronRight}</button></div>${askRow(proposalHint)}</section></div></section>`;
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;

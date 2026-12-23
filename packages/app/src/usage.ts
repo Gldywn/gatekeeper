@@ -5,10 +5,9 @@ import {
   externalLinkIcon,
   helpCircleIcon,
   shieldCheckIcon,
-  xIcon,
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { failure, relief } from "./appearance";
+import { failure, heading } from "./appearance";
 import emblem from "./assets/usage.svg?raw";
 
 const link = `<button type="button" class="more-data" aria-haspopup="dialog">What we send${chevronRight}</button>`;
@@ -124,7 +123,7 @@ function details() {
   const local = document.body.hasAttribute("data-local-build");
   view.className = "sheet flow usage-detail";
   view.setAttribute("aria-labelledby", "usageTitle");
-  view.innerHTML = `<div class="panel-head">${relief}<span class="crest">${emblem}</span><span class="panel-title" id="usageTitle">What we send</span><button class="plain close" aria-label="Close">${xIcon}</button></div>
+  view.innerHTML = `${heading("What we send", { mark: `<span class="crest">${emblem}</span>`, id: "usageTitle" })}
     <div class="flowbody">
       <section class="service-note">
         ${

@@ -98,36 +98,13 @@
   letter-spacing: -0.035em;
 }
 .tables .destination .name-text b {
-  font-size: 24px;
-  line-height: 28px;
+  font: inherit;
   letter-spacing: -0.04em;
-  font-weight: 625;
 }
 .tables .destination .mini-cell {
-  width: 37px;
-  height: 41px;
-  font-size: 17px;
-}
-.panel-title:has(.destination) {
-  min-width: 0;
-}
-.panel-title small .destination .mini-cell {
-  height: 28px;
-  font-size: 12px;
-}
-.panel-title small .destination .name-text {
-  gap: 1px;
-}
-.panel-title small .destination .name-text b {
-  font: 530 13px / 16px var(--font-ui);
-}
-.panel-title small .destination .name-text .technical code {
-  font-size: 11.5px;
-  line-height: 14px;
-}
-.panel-title small .destination .technical svg {
-  width: 13px;
-  height: 13px;
+  width: 36px;
+  height: 40px;
+  font-size: 16px;
 }
 .mini-cell span::after {
   content: attr(data-label);
@@ -139,45 +116,6 @@
 }
 .access .grantrow .destination {
   flex: 1;
-}
-.panel-head:has(.panel-title small .destination) .panel-title {
-  display: contents;
-}
-.panel-head:has(.panel-title small .destination) {
-  display: grid;
-  align-content: center;
-  column-gap: 12px;
-  grid-template-rows: 36px;
-  grid-template-columns: auto 32px minmax(0, 1fr) auto auto;
-}
-.panel-head:has(.panel-title small .destination) .toolmark {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-}
-.panel-head:has(.panel-title small .destination) .toolmark svg {
-  width: 19px;
-  height: 19px;
-}
-.preferences .settings-card .panel-head:has(small .destination) .panel-head-ico img {
-  width: 32px;
-  height: 32px;
-}
-.flow.tables .panel-head {
-  height: 106px;
-}
-.flow.columns .panel-head:has(small .destination),
-.preferences .settings-card .panel-head:has(small .destination) {
-  height: 78px;
-}
-.preferences .settings-card .panel-head:has(small .destination) {
-  grid-template-columns: 32px minmax(0, 1fr) auto auto;
-}
-.panel-head .panel-title small:has(.destination),
-.preferences .panel-head #settingsTitle small:has(.destination) {
-  min-width: 0;
-  margin: 0;
-  max-width: min(42vw, 260px);
 }
 @media (max-width: 600px) {
   .mac .bar .conn-chip:has(.destination) {
@@ -192,125 +130,48 @@
     height: 29px;
     font-size: 12px;
   }
-  .tables .destination .name-text b {
-    font-size: 20px;
-    line-height: 24px;
-  }
-  .tables .destination .mini-cell {
-    width: 29px;
-    height: 32px;
-    font-size: 14px;
-  }
 }
-:is(.columns, .preferences, .first-step)
-  .panel-head:has(small .destination)
-  .panel-title
-  small
-  .destination {
-  padding: 5px 11px 5px 8px;
+.panel-context .destination {
+  padding: 5px 10px 5px 8px;
   border-radius: 10px;
   background: #1a1b20dc;
   box-shadow: inset 0 0 0 1px #ffffff18;
 }
-:is(.columns, .preferences, .first-step)
-  .panel-head:has(small .destination)
-  .panel-title
-  small
-  .mini-cell {
+.panel-context .mini-cell {
   width: 21px;
   height: 24px;
-  padding: 0;
   font-size: 11px;
 }
-:is(.columns, .preferences, .first-step)
-  .panel-head:has(small .destination)
-  .panel-title
-  small
-  .mini-cell
-  svg {
-  width: 100%;
-  left: 0;
-}
-:is(.columns, .preferences, .first-step)
-  .panel-head:has(small .destination)
-  .panel-title
-  small
-  .name-text {
+.panel-context .name-text {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
-:is(.columns, .preferences, .first-step) .panel-head:has(small .destination) .relief {
-  transform: translate(-114px, -8px);
-  opacity: 0.55;
+.panel-context .name-text b {
+  font: 530 13px / 16px var(--font-ui);
 }
-:is(.columns, .preferences, .first-step) .panel-head:has(small .destination) .panel-title > code {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.panel-context .destination .technical code {
+  font-size: 11.5px;
+  line-height: 14px;
+}
+.panel-context .technical svg {
+  width: 14px;
+  height: 14px;
 }
 @media (max-width: 600px) {
-  :is(.columns, .preferences, .first-step) .panel-head:has(small .destination) .relief {
-    transform: translateY(-13px);
-    opacity: 0.4;
-  }
-  .flow.columns .panel-head:has(small .destination),
-  .preferences .settings-card .panel-head:has(small .destination) {
-    height: 68px;
-    column-gap: 6px;
-  }
-  .preferences .settings-card .panel-head:has(small .destination) {
-    column-gap: 10px;
-  }
-  .flow.columns .panel-head:has(small .destination) {
-    grid-template-columns: auto 26px minmax(0, 1fr) auto auto;
-    padding-inline: 13px 17px;
-  }
-  .columns .panel-head:has(.panel-title small .destination) .toolmark {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-  }
-  .columns .panel-head:has(.panel-title small .destination) .toolmark svg {
-    width: 16px;
-    height: 16px;
-  }
-  :is(.columns, .preferences, .first-step)
-    .panel-head:has(small .destination)
-    .panel-title
-    small
-    .destination {
+  .panel-context .destination {
     padding: 5px 8px;
   }
-  :is(.columns, .preferences, .first-step)
-    .panel-head:has(small .destination)
-    .panel-title
-    small
-    .mini-cell {
+  .panel-context .mini-cell {
     width: 18px;
     height: 20px;
     font-size: 10px;
   }
-  :is(.columns, .preferences, .first-step)
-    .panel-head:has(small .destination)
-    .panel-title
-    small
-    .name-text
-    b {
+  .panel-context .name-text {
+    gap: 8px;
+  }
+  .panel-context .name-text b {
     font-size: 12px;
-  }
-  :is(.columns, .preferences, .first-step)
-    .panel-head:has(small .destination)
-    .panel-title
-    small
-    .name-text {
-    gap: 9px;
-  }
-  :is(.columns, .preferences, .first-step) .panel-head:has(small .destination) .technical {
-    gap: 4px;
-  }
-  :is(.columns, .preferences, .first-step) .panel-head:has(small .destination) .panel-title > code {
-    font-size: 14.5px;
   }
 }
 .rec-source .destination {
@@ -331,27 +192,6 @@
   text-align: right;
   max-width: 38%;
 }
-.catalog:is(.memories, .proposal-detail) .panel-head {
-  height: 106px;
-  grid-template-columns: auto 32px minmax(0, 1fr) auto;
-  grid-template-rows: 32px 31px;
-  row-gap: 9px;
-}
-.catalog:is(.memories, .proposal-detail) .panel-title small {
-  grid-column: 2 / 4;
-  grid-row: 2;
-  margin: 0;
-  max-width: none;
-}
-.catalog:is(.memories, .proposal-detail) .mini-cell svg {
-  width: 26px;
-  left: 3px;
-}
-.catalog:is(.memories, .proposal-detail) .panel-head .close {
-  grid-column: 4;
-  grid-row: 1;
-}
-
 .mention-unit {
   display: inline-block;
   max-width: 100%;

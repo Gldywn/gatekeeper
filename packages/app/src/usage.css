@@ -171,28 +171,16 @@
 .mac :is(.usage, .alerts) .warning[hidden] {
   display: none;
 }
-.mac dialog.usage-detail {
-  --pad: 23px;
-}
 .mac .usage-detail:not([open]) {
   display: none;
 }
-.mac .usage-detail .panel-head {
-  height: 80px;
-  gap: 11px;
-}
-.mac .usage-detail .panel-title {
-  font-size: 22px;
-}
 .mac .usage-detail .crest {
-  width: 39px;
-  height: 42px;
   overflow: hidden;
   display: grid;
   place-content: center;
 }
 .mac .usage-detail .crest svg {
-  width: 133px;
+  width: 120px;
   height: auto;
 }
 .mac .usage-detail .crest .prisms > :is(ellipse, use) {
@@ -281,9 +269,6 @@
   }
   .mac .invitation .choices {
     margin-top: 16px;
-  }
-  .mac dialog.usage-detail {
-    --pad: 17px;
   }
 }
 .usage-detail .signals {

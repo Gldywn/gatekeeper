@@ -66,10 +66,10 @@ export function feedback(main: HTMLElement, version: string) {
 
   async function choose(bubble: HTMLButtonElement) {
     const dialog = document.createElement("dialog");
-    dialog.className = "draft-list";
+    dialog.className = "draft-list sheet flow";
     dialog.setAttribute("aria-labelledby", "drafts");
-    dialog.innerHTML = `<h2 id="drafts">Feedback drafts</h2><div></div><button>${glyph("M4 12h16M12 4v16")}Give feedback</button>`;
-    const list = dialog.querySelector("div")!;
+    dialog.innerHTML = `${heading("Feedback drafts", { id: "drafts" })}<div class="flowbody"></div><button>${glyph("M4 12h16M12 4v16")}Give feedback</button>`;
+    const list = dialog.querySelector(".flowbody")!;
     let after: number | undefined;
     for (;;) {
       const { page, more } = (await request({ action: "list", after })) as {
@@ -93,7 +93,8 @@ export function feedback(main: HTMLElement, version: string) {
     dialog.onclick = (event) => {
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest("button");
-      if (button) {
+      if (button?.matches(".close")) dialog.close();
+      else if (button) {
         void edit(bubble, Number(button.dataset.draft) || undefined, dialog).catch(unavailable);
       }
     };
@@ -117,9 +118,9 @@ export function feedback(main: HTMLElement, version: string) {
     const dialog = document.createElement("dialog");
     dialog.className = "issue-draft sheet flow";
     dialog.setAttribute("aria-labelledby", "heading");
-    const source = draft ? `<small>Proposed by ${agentName(draft)}</small>` : "";
+    const source = draft ? `Proposed by ${agentName(draft)}` : "";
     const copyLabel = `${copyIcon}Copy text`;
-    dialog.innerHTML = `${heading(`Issue draft${source}`)}
+    dialog.innerHTML = `${heading("Issue draft", { context: source })}
       <div class="flowbody">
         <div class="issue-types" role="radiogroup" aria-label="Issue type">
           ${feedbackKinds.map((kind) => `<label><input type="radio" name="kind" value="${kind}" ${initial.kind === kind ? "checked" : ""}>${icons[kind]}${kind}</label>`).join("")}

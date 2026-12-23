@@ -1,14 +1,10 @@
 .sheet.profile {
   --line: 1px solid var(--edge-strong);
 }
-.profile .panel-head > span:last-child,
 .field > span {
   color: var(--muted);
   font-size: 12px;
   font-weight: 520;
-}
-.profile .panel-head > span:last-child {
-  margin-left: auto;
 }
 .formbody,
 .field,

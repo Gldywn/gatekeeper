@@ -1,6 +1,6 @@
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { brand, type Color, failure } from "./appearance";
+import { type Color, failure, heading } from "./appearance";
 import { getModels, recipient } from "./models";
 import { connectionControls, explain, helpAuto, modeDescription } from "./modes";
 import type { Directory, Profile } from "./profile";
@@ -35,7 +35,7 @@ export function settingsHtml(profile: Profile) {
   const row = (name: string, description: string, control: string, style = "") =>
     `<div class="set-row ${style}"><div class="set-text"><span class="set-name">${name}</span><span class="set-desc">${description}</span></div><span class="set-control">${control}</span></div>`;
   return `<div class="settings-card" aria-labelledby="settingsTitle">
- <div class="panel-head">${brand}<span class="panel-title" id="settingsTitle">Settings<small>${identity(profile)}</small></span><button class="detail-close" type="button" data-close aria-label="Close settings">${xIcon}</button></div>
+ ${heading("Settings", { context: identity(profile), id: "settingsTitle", close: "Close settings" })}
  <div class="settings-body"><section class="set-group">${section(`${keyIcon}Permissions`)}
  ${row("Execution mode", modeDescription, '<span class="quick inline"></span>', "execution")}
  ${row("Auto-stop long queries", "Ask the database to cancel an approved query once it has run this long on this connection.", `<select class="set-select" data-setting="autoStopMinutes" aria-label="Auto-stop long queries after">${[0, 1, 5, 15, 30].map((n) => `<option value="${n}"${n === (s.autoStopMinutes ?? 0) ? " selected" : ""}>${n ? `${n} min` : "Never"}</option>`).join("")}</select>`)}
