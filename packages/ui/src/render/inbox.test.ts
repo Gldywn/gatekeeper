@@ -16,6 +16,7 @@ const entry = (over: Partial<ActivityEntry>): ActivityEntry => ({
   sql: "SELECT 1",
   intent: "count users",
   state: "approved",
+  verdict: "read",
   reason: null,
   error: null,
   rowCount: null,
@@ -29,26 +30,22 @@ const card = (over: Partial<Card>): Card => ({
   intent: "count users",
   createdAt: T - 12_000,
   expiresAt: T + 90_000,
-  leaseId: "lease-1",
-  leaseExpiresAt: T + 90_000,
   sessionId: "s1",
   session: {
     sessionId: "s1",
     harness: "claude-code",
-    harnessVersion: null,
     project: "gatekeeper",
     sessionLabel: "audit review",
   },
-  state: "ready",
   ...over,
 });
 
 describe("auditItem", () => {
   it("keeps the counts of an approved read but holds no rows", () => {
-    const item = auditItem(entry({ rowCount: 12 }), "app_db");
+    const connection = { name: "app_db" };
+    const item = auditItem(entry({ rowCount: 12 }), connection);
     expect(item.status).toBe("approved");
-    expect(item.note).toBe("12 rows returned");
-    expect(item.connection).toBe("app_db");
+    expect(item.connection).toBe(connection);
     expect(item.result).toEqual({ fields: [], rows: [], rowCount: 12, truncated: false });
   });
 
@@ -56,15 +53,13 @@ describe("auditItem", () => {
     expect(auditItem(entry({ rowCount: 0 }), null).result?.rowCount).toBe(0);
   });
 
-  it("leads with what a write changed, even without a returned count", () => {
+  it("keeps what a write changed, even without a returned count", () => {
     const item = auditItem(entry({ affectedRows: 2 }), null);
-    expect(item.note).toBe("2 rows changed");
     expect(item.result).toMatchObject({ rowCount: null, affectedRows: 2, rows: [] });
   });
 
   it("claims no result when the server recorded no count", () => {
     const item = auditItem(entry({}), null);
-    expect(item.note).toBe("");
     expect(item.result).toBeUndefined();
   });
 
@@ -79,9 +74,7 @@ describe("auditItem", () => {
     const hints = auditItem(entry({ state: "rejected", reason: said, declinedBy: "human" }), null);
     expect(hints.reason).toBeUndefined();
     expect(hints.sent).toBe(said);
-    const load = auditItem(entry({ state: "rejected", reason: said, declinedBy: "load" }), null);
-    expect(load).toMatchObject({ autoDenied: true, declinedBy: "load" });
-    // A decline from before the author was recorded keeps its words as neutral text.
+    // The service's own refusal keeps its words as neutral text.
     const legacy = auditItem(entry({ state: "rejected", reason: said }), null);
     expect(legacy).toMatchObject({ sent: said });
     expect(legacy.declinedBy).toBeUndefined();
@@ -90,9 +83,9 @@ describe("auditItem", () => {
   it("carries the reason, the error, or the cancellation as the row's fact", () => {
     expect(auditItem(entry({ state: "rejected", reason: " too wide " }), null)).toMatchObject({
       status: "rejected",
-      note: "too wide",
+      sent: "too wide",
     });
-    expect(auditItem(entry({ state: "rejected" }), null).note).toBe("declined");
+    expect(auditItem(entry({ state: "rejected" }), null).sent).toBeUndefined();
     expect(auditItem(entry({ state: "failed", error: "syntax error" }), null)).toMatchObject({
       status: "failed",
       note: "syntax error",
@@ -113,6 +106,7 @@ describe("auditItem", () => {
   it("puts the gauge after the class icon on a heavy write that ran", () => {
     const html = recentRowHtml(
       {
+        verdict: "write",
         id: "q_ef56",
         status: "approved",
         note: "",
@@ -159,9 +153,9 @@ describe("queueRowHtml", () => {
     );
   });
 
-  it("shows a running query's clock and a busy card's state", () => {
+  it("shows a running query's clock", () => {
     const running = queueRowHtml(
-      card({ state: "executing", run: { startedAt: T - 7000, limitMs: 0, ended: false } }),
+      card({ run: { startedAt: T - 7000, limitMs: 0 } }),
       "read",
       true,
       T,
@@ -169,9 +163,6 @@ describe("queueRowHtml", () => {
     expect(running).toContain('<span class="ix-side run" data-run="q_cd34">0:07</span>');
     expect(running).toContain('class="spin"');
     expect(running).toContain('aria-current="true"');
-    expect(queueRowHtml(card({ state: "posting" }), "read", false, T)).toContain(
-      '<span class="ix-side busy">Returning rows</span>',
-    );
   });
 
   it("names a write and falls back to the id without an intent", () => {
@@ -187,28 +178,14 @@ describe("queueRowHtml", () => {
 
 describe("recentRowHtml", () => {
   const item: HistItem = {
+    verdict: "destructive",
     id: "q_ef56",
     status: "rejected",
     note: "",
     sql: "DELETE FROM users WHERE id = 1",
     resolvedAt: T,
-    connection: "app_db",
+    connection: { name: "app_db" },
   };
-
-  it("tells a decline by the load check from yours by its glyph, the fact staying Declined", () => {
-    const auto = recentRowHtml(
-      { ...item, note: "heavy query, auto-denied", autoDenied: true },
-      false,
-    );
-    expect(auto).toContain(
-      '<span class="hstate rejected" title="Declined by the load check" aria-label="Declined by the load check"><svg',
-    );
-    expect(auto).toContain('<path d="m12 14 4-4"/>');
-    expect(auto).toContain('<span class="ix-fact">Declined</span>');
-    const yours = recentRowHtml(item, false);
-    expect(yours).not.toContain("Declined by the load check");
-    expect(yours).not.toContain('<path d="m12 14 4-4"/>');
-  });
 
   it("opens the local history, titled by the SQL when there is no intent", () => {
     const html = recentRowHtml(item, false);
@@ -225,7 +202,7 @@ describe("recentRowHtml", () => {
       {
         ...item,
         status: "approved",
-        session: { sessionId: "s1", harness: "codex", harnessVersion: null, project: "billing" },
+        session: { sessionId: "s1", harness: "codex", project: "billing", sessionLabel: null },
         result: { fields: [], rows: [], rowCount: 0, affectedRows: 2, truncated: false },
         sensitivity: { pii: true, value: false, client: true },
       },
@@ -237,13 +214,14 @@ describe("recentRowHtml", () => {
     expect(html).toContain('<span class="act-flag pii">PII</span>');
     expect(html).toContain('<span class="act-flag client">Client</span>');
     expect(html).toContain('<span class="ix-risk destructive" title="Destructive">');
-    expect(recentRowHtml({ ...item, sql: "SELECT id FROM users" }, false)).not.toContain("ix-risk");
+    expect(recentRowHtml({ ...item, verdict: "read", status: "approved" }, false)).not.toContain(
+      "ix-risk",
+    );
     expect(
       recentRowHtml(
         {
           ...item,
-          note: "result not delivered",
-          outcome: "result not delivered",
+          note: "execution_unknown",
           status: "failed",
         },
         false,
@@ -252,7 +230,7 @@ describe("recentRowHtml", () => {
     expect(
       recentRowHtml({ ...item, note: "cancelled by the agent", status: "expired" }, false),
     ).toContain('<span class="ix-fact">Cancelled</span>');
-    // The same words as an execution error are a failure, and DDL's zero is no count.
+    // Any other words are an execution error, and DDL has no count.
     expect(
       recentRowHtml({ ...item, note: "result not delivered", status: "failed" }, false),
     ).toContain('<span class="ix-fact">Failed</span>');
@@ -260,7 +238,7 @@ describe("recentRowHtml", () => {
       ...item,
       status: "approved" as const,
       sql: "DROP TABLE tmp_imports",
-      result: { fields: [], rows: [], rowCount: 0, affectedRows: 0, truncated: false },
+      result: { fields: [], rows: [], rowCount: 0, truncated: false },
     };
     expect(recentRowHtml(ddl, false)).toContain('<span class="ix-fact">Completed</span>');
   });
@@ -275,39 +253,28 @@ describe("recentRowHtml", () => {
 });
 
 describe("empty states", () => {
-  const ctx = { agents: 0, active: false, auditEmpty: false, connection: "shop<db>" };
+  const shop = { name: "shop<db>" };
+  const draw = (icon: string) => `<i>${icon.length > 0}</i>`;
+  const ctx = { auditEmpty: false, connection: shop, illustration: "<i></i>" };
 
   it("puts one composition in an empty list, naming the connection as the header does", () => {
-    const queue = emptyListHtml("queue", "shop<db>");
+    const queue = emptyListHtml("queue", draw);
     expect(queue).toContain("<b>Queue is empty</b>");
     expect(queue).not.toContain("ix-group");
     // Over Recently resolved, Pending approval keeps its head over the smaller composition.
-    expect(emptyListHtml("pending", "")).toContain('<div class="em-hive-wrap compact">');
-    expect(emptyListHtml("pending", "")).toContain("<b>Queue is empty</b>");
-    expect(emptyListHtml("audit", "shop<db>")).toContain(
+    expect(emptyListHtml("pending", draw)).toContain('<div class="em-hive-wrap compact">');
+    expect(emptyListHtml("pending", draw)).toContain("<b>Queue is empty</b>");
+    expect(emptyListHtml("audit", draw, shop)).toContain(
       'Every decision on <span class="mention-unit">',
     );
-    expect(emptyListHtml("audit", "shop<db>")).toContain(
+    expect(emptyListHtml("audit", draw, shop)).toContain(
       "shop&lt;db&gt;</span></span> is kept here.",
     );
-    expect(emptyListHtml("audit", "")).toContain("Every decision on this connection is kept here.");
   });
 
-  it("walks through a first proposal while no agent is there, then waits with who is", () => {
-    const none = paneEmptyHtml(0, "queue", ctx);
-    expect(none).toContain('<div class="em-steps-title">Nothing to review yet</div>');
-    expect(none).toContain("shop&lt;db&gt;</span></span> and the result goes back to the agent.");
-    expect(none).toContain("No agent connected</span>");
-    expect(paneEmptyHtml(0, "queue", { ...ctx, agents: 1 })).toContain("1 agent connected");
-    const two = paneEmptyHtml(0, "queue", { ...ctx, agents: 2 });
-    expect(two).toContain("Waiting for a query proposal</span>");
-    expect(two).toContain("2 agents connected");
-    // The dot is green only while one of them is active, as on the agents strip.
-    expect(two).toContain('<span class="em-agents on"><span class="em-dot"></span>');
-    expect(paneEmptyHtml(0, "queue", { ...ctx, agents: 2, active: true })).toContain(
-      'class="em-agents on active"',
-    );
+  it("counts what waits for the person", () => {
     expect(paneEmptyHtml(1, "queue", ctx)).toContain("1 proposal waits for you");
+    expect(paneEmptyHtml(2, "queue", ctx)).toContain("2 proposals wait for you");
   });
 
   it("says what the Audit Trail keeps only while it holds nothing", () => {
@@ -320,12 +287,13 @@ describe("empty states", () => {
 
 describe("row marks", () => {
   const base: HistItem = {
+    verdict: "destructive",
     id: "q_m",
     status: "approved",
     note: "",
     sql: "DELETE FROM users WHERE id = 1",
     resolvedAt: 1,
-    connection: "app_db",
+    connection: { name: "app_db" },
     sensitivity: { pii: true, value: false, client: false },
   };
 
@@ -339,10 +307,7 @@ describe("row marks", () => {
       expect(row).not.toContain("act-flag pii");
     }
     // Unconfirmed may have run: it keeps them.
-    const unsure = recentRowHtml(
-      { ...base, status: "failed", note: "result not delivered", outcome: "result not delivered" },
-      false,
-    );
+    const unsure = recentRowHtml({ ...base, status: "failed", note: "execution_unknown" }, false);
     expect(unsure).toContain('class="ix-risk destructive"');
     expect(unsure).toContain('<span class="act-flag pii">PII</span>');
   });

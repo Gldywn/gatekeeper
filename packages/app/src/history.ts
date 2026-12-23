@@ -37,7 +37,6 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
       const body = section.querySelector<HTMLElement>(".act-day-body")!;
       if (!body.childElementCount)
         body.innerHTML = activityDayBodyHtml(
-          day,
           entries.filter((e) => dayKey(e.decidedAt ?? e.createdAt) === day),
           selected(),
           "postgresql",
@@ -55,14 +54,8 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
       ? '<div class="act-tail-row act-tail-err" role="status">Unavailable</div>'
       : entries.length
         ? activityDaysHtml(entries, selected(), "postgresql")
-        : emptyListHtml("audit", profile, vignette);
-    const tail = unavailable
-      ? ""
-      : failed
-        ? activityTailError(false, false)
-        : more
-          ? activityTailMore()
-          : "";
+        : emptyListHtml("audit", vignette, profile);
+    const tail = unavailable ? "" : failed ? activityTailError() : more ? activityTailMore() : "";
     audit.innerHTML = `<div class="act-body">${content}</div><div class="act-tail" aria-live="polite">${tail}</div>`;
     for (const button of audit.querySelectorAll<HTMLElement>("[data-day],[data-month]")) {
       const open = expanded.get(button.dataset.day ?? button.dataset.month!);

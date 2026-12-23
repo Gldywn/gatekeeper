@@ -96,7 +96,7 @@ export function queue(profile?: { name: string; database: string }) {
           <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">${tray}Queue<span class="n" id="queueCount"></span></button>
           <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAudit" tabindex="-1" ${profile ? "" : "disabled"}>${historyIcon}Audit Trail</button>
         </div><button type="button" class="detail-close" data-export-open aria-haspopup="dialog" aria-label="Export the Audit Trail" title="Export the Audit Trail" hidden>${downloadIcon}</button></div>
-        <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", "", vignette)}</div>
+        <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", vignette)}</div>
         <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
       ${profile ? instructions(profile) : ""}
