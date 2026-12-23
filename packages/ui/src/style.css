@@ -4990,7 +4990,8 @@ p.auto-message[data-tone="busy"] {
   place-items: center;
   width: 20px;
   height: 20px;
-  margin-left: -5px;
+  /* The next tile's 2px shadow must stay outside the mark. */
+  margin-left: -1px;
   border-radius: 6px;
   border: 1px solid var(--edge-strong);
   background: linear-gradient(
@@ -5005,8 +5006,8 @@ p.auto-message[data-tone="busy"] {
   margin-left: 0;
 }
 .ae-tile svg {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
 }
 .ae-tile svg,
 .ae-tile svg * {
