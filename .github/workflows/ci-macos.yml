@@ -58,6 +58,7 @@ jobs:
       - run: packages/app/scripts/install.test.sh
       - run: pnpm --filter @gatekeeper/app run bundle
       - run: node packages/app/src-tauri/check-bundle.mjs --ad-hoc
+      - run: cargo clippy --locked --offline --all-targets --manifest-path packages/app/src-tauri/Cargo.toml -- -D warnings
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
       - run: packages/app/scripts/release.test.sh
       - run: "cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib service::tests:: -- --ignored"

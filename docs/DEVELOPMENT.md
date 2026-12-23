@@ -59,7 +59,8 @@ Started from a terminal (`Gatekeeper.app/Contents/MacOS/gatekeeper-app`), it pri
 Move `app.sqlite` and its `-wal` and `-shm` files out of the app's data folder to start with an
 empty queue. Agents must register again.
 
-Run `cargo test --locked --offline` from `packages/app/src-tauri`.
+From `packages/app/src-tauri`, run `cargo clippy --locked --offline --all-targets -- -D warnings`
+and `cargo test --locked --offline`.
 Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
 After a release build, run

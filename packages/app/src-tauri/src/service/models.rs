@@ -179,16 +179,15 @@ impl Registry {
         if let Some(saved) = self.saved_model.take() {
             self.remember_model(saved);
         }
-        if activate
+        if (activate
             || self
                 .selection
                 .as_ref()
-                .is_some_and(|s| s.model == next.model)
+                .is_some_and(|s| s.model == next.model))
+            && let Some(mut previous) = self.selection.take()
         {
-            if let Some(mut previous) = self.selection.take() {
-                previous.revision = Uuid::new_v4();
-                self.remember_model(previous);
-            }
+            previous.revision = Uuid::new_v4();
+            self.remember_model(previous);
         }
         self.saved_models.retain(|s| s.model != next.model);
         if activate {
