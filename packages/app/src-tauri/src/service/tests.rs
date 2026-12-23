@@ -794,14 +794,15 @@ fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
         json!({"schema":"public","table":"contacts","column":"email","property":"personal_data"});
     permissions["permissions"] = json!({"unresolved":false,"columns":[],"hits":[hit]});
     let mut routines = failed("routines");
-    routines["finding"] = json!("public.total isn’t built into PostgreSQL. Review required.");
+    routines["name"] = json!("public.total");
+    routines["custom"] = json!(true);
     let mut views = failed("views");
-    views["finding"] = json!("Auto mode can’t check public.monthly. Review required.");
+    views["name"] = json!("public.monthly");
     // The reason each hold gives, and what the person then decides.
     let returns = [
         (permissions, Some("/permissions/hits/0"), "approve"),
-        (routines, Some("/routineHold"), "reject"),
-        (views, Some("/viewHold"), "reject"),
+        (routines, Some("custom"), "reject"),
+        (views, Some("view"), "reject"),
         (failed("connection"), None, "reject"),
     ];
     let row = |c: &mut Cold, sql: &str| received(&mut c.host, |r| r["sql"] == sql);
@@ -843,7 +844,7 @@ fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
     for (i, (held, reason, decision)) in returns.into_iter().enumerate() {
         let sql = format!("SELECT {}", i + 20);
         let (reference, reply) = run(&mut cold, &sql);
-        let expected = held["finding"].clone();
+        let expected = held["name"].clone();
         reply.send(held).unwrap();
         cold.step();
         let back = row(&mut cold, &sql).unwrap();
@@ -854,8 +855,8 @@ fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
             Some("/permissions/hits/0") => {
                 assert_eq!(back["permissions"]["hits"], json!([hit]));
             }
-            Some(path) => assert_eq!(back.pointer(path), Some(&expected)),
-            None => assert!(back["routineHold"].is_null() && back["viewHold"].is_null()),
+            Some(kind) => assert_eq!(back["hold"], json!({"kind":kind,"name":expected})),
+            None => assert!(back["hold"].is_null()),
         }
         cold.decide(reference, decision).unwrap();
         if decision == "approve" {

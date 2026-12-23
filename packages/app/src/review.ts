@@ -31,8 +31,8 @@ import {
   columnSource,
   concernText,
   type Finding,
-  routineFinding,
-  viewFinding,
+  type Hold,
+  holdFinding,
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
 import { type PermissionFinding, permissionFinding } from "./permissions";
@@ -62,8 +62,7 @@ export type Review = Pick<
   // The model checking this read until its verdict. `automatic` tells whether Auto mode would
   // take this read on a verdict without concerns, which its connection alone cannot tell.
   judging?: Pick<Finding, "model" | "name"> & { automatic: boolean };
-  routineHold?: string;
-  viewHold?: string;
+  hold?: Hold;
   permissions?: PermissionFinding;
   stop?: "pending" | "sent" | "error" | "committing";
   mode?: AccessMode;
@@ -448,8 +447,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           row.limitMs,
           row.stop,
           row.facts !== undefined,
-          row.routineHold,
-          row.viewHold,
+          row.hold,
           row.permissions,
           profile.settings,
         ])
@@ -594,8 +592,6 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         : undefined;
     if (legend.childElementCount || columns?.length)
       legend.insertAdjacentHTML("afterbegin", columnSource);
-    const personal = legend.querySelector(".lg.pii .sw");
-    if (personal) personal.textContent = "Personal data";
     const correcting = columns?.length
       ? corrections(legend, card, profile, columns, row.reference, row.permissions?.refreshing)
       : undefined;
@@ -603,8 +599,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     note.innerHTML = finding;
     legend.before(note);
     note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
-    if (row.routineHold) note.insertAdjacentHTML("beforebegin", routineFinding(row.routineHold));
-    if (row.viewHold) note.insertAdjacentHTML("beforebegin", viewFinding(row.viewHold));
+    if (row.hold) note.insertAdjacentHTML("beforebegin", holdFinding(row.hold));
     const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
     const approve = button("[data-approve]");
     const stop = button("[data-stop]");

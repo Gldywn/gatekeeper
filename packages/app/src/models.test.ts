@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { concerns } from "../../service/src/decision";
 import { localModelName } from "../../shared/src/local-model";
 import { spinner } from "./appearance";
 import {
@@ -6,11 +7,10 @@ import {
   concernText,
   disclosure,
   fields,
+  holdFinding,
   library,
   type Model,
-  routineFinding,
   tabs,
-  viewFinding,
 } from "./models";
 
 it("keeps the catalog hold separate from the model and escapes identifiers", () => {
@@ -21,17 +21,38 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   expect(pending).toContain(spinner);
   expect(concernText({ ...model, concerns: [] }, model)).not.toContain(spinner);
   expect(concernText({ ...model, concerns: [] })).toContain("No concerns flagged");
-  expect(concernText({ ...model, concerns: null })).toContain("Unavailable");
-  expect(concernText({ ...model, concerns: null, reason: "size" })).toContain("Too long to check");
+  expect(concernText({ ...model, concerns: null })).toContain("Check unavailable.");
+  expect(concernText({ ...model, concerns: null, reason: "size" })).toContain(
+    "Query too long to check.",
+  );
   const finding = concernText({
     ...model,
     concerns: ["personal_disclosure", "organization_disclosure", "secret_disclosure"],
   });
-  expect(finding).toContain("May identify people or companies.");
-  expect(finding).toContain("Credentials");
-  expect(routineFinding("public.<x>")).toContain("public.&lt;x&gt;");
-  expect(viewFinding("public.<v>")).toContain("Views</span>");
-  expect(viewFinding("public.<v>")).toContain("public.&lt;v&gt;");
+  expect(finding).toContain("May identify people or companies and expose secrets or credentials.");
+  for (const kind of ["custom", "function", "view"] as const) {
+    const hold = holdFinding({ kind, name: 'public."a.<x>"' });
+    expect(hold).toContain(kind === "view" ? "Views</span>" : "Functions</span>");
+    expect(hold).toContain("public.<strong>&quot;a.&lt;x&gt;&quot;</strong>");
+    expect(holdFinding({ kind, name: null })).not.toContain("<code");
+  }
+});
+
+it("states each combination of concerns in one sentence, regardless of provider order", () => {
+  const words = ["people", "companies", "risky actions", "secrets or credentials", "context"];
+  expect(concerns).toHaveLength(5);
+  for (let mask = 1; mask < 32; mask++) {
+    const selected = concerns.filter((_, i) => mask & (1 << i));
+    const render = () => concernText({ model: "test", name: "Test", concerns: selected });
+    const html = render();
+    const sentence = html.replace(/<[^>]+>/g, "").slice(4);
+    expect(sentence).toMatch(/^[A-Z][^.!?]+\.$/);
+    for (const [i, word] of words.entries())
+      expect(sentence.includes(word)).toBe(Boolean(mask & (1 << i)));
+    expect(html.match(/role="img"/g)).toHaveLength(selected.length);
+    selected.reverse();
+    expect(render()).toBe(html);
+  }
 });
 
 it("announces Auto mode once and attributes only its own run", () => {

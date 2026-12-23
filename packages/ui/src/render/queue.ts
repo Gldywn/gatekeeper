@@ -12,6 +12,7 @@ import {
   checkIcon,
   clockIcon,
   copyIcon,
+  dbCylinderIcon,
   gaugeIcon,
   helpCircleIcon,
   messageIcon,
@@ -337,7 +338,7 @@ export function renderCard(
         </div>
         ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
-        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
+        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="review-lines"><div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div></div>
         ${sqlBlock}
         <div class="cs-auto">${autoNote(card)}</div>${executionNote(card)}<div class="dbar">${bar}</div>
       </div>`;
@@ -366,6 +367,12 @@ export function riskBadge(cls: RiskClass): string {
     return `<span class="risk-badge unknown">${UNKNOWN_WORD}</span>`;
   }
   return "";
+}
+
+// Catalog names can include quoted dots. Only emphasis depends on the split.
+export function reviewName(name: string) {
+  const last = /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name;
+  return `<code class="name">${escapeName(name.slice(0, -last.length))}<strong>${escapeName(last)}</strong></code>`;
 }
 
 // Which tables the statement reads, writes or deletes from, one row per table: a table both
@@ -399,10 +406,10 @@ export function accessMatrix(
       ? `<td class="mk on ${role.toLowerCase()}">${checkIcon}<span class="sr-only">Yes</span></td>`
       : '<td class="mk"><span class="sr-only">No</span></td>';
   const name = (t: string, k: number) => {
-    const rows = load ? estimateFor(t, load.result) : undefined;
-    return rows === undefined || !load
-      ? escapeName(t)
-      : estimateTip(escapeName(t), t, rows, `est-${load.id}-${k}`);
+    if (!load) return escapeName(t);
+    const rows = estimateFor(t, load.result);
+    const label = reviewName(t);
+    return rows === undefined ? label : estimateTip(label, t, rows, `est-${load.id}-${k}`);
   };
   const rows = [...roles]
     .map(
@@ -416,8 +423,7 @@ export function accessMatrix(
 type Role = "Read" | "Write" | "Delete";
 const ROLES: Role[] = ["Read", "Write", "Delete"];
 
-export const UNTRACED_NOTE =
-  "Gatekeeper cannot tell every column this statement returns. The flags may be incomplete.";
+export const UNTRACED_NOTE = "Some columns may not be highlighted.";
 
 // What the SQL marks among what it returns, explained once just above it: each category written
 // as it is marked in the query, with how many. Nothing when there is nothing to mark.
@@ -426,24 +432,22 @@ export function sensitiveLegend(schema: SchemaContext | null | undefined, id: st
     return "";
   }
   const groups: [string, string, string[]][] = [
-    ["pii", "Possible PII", schema.pii],
+    ["pii", "Personal data", schema.pii],
     ["client", "Client data", schema.client],
   ];
   const note = schema.complete
     ? ""
-    : `<div class="cs-unparsed">${warnIcon}<span>${UNTRACED_NOTE}</span></div>`;
+    : `<span class="column-warning">${warnIcon}${UNTRACED_NOTE}</span>`;
   // Each entry names its objects on hover and keyboard focus, so a reader who cannot tell the
   // colours apart, or a SELECT * whose columns the SQL never spells out, still gets the names.
-  return (
-    note +
-    groups
-      .filter(([, , items]) => items.length > 0)
-      .map(
-        ([k, label, items]) =>
-          `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
-      )
-      .join("")
-  );
+  const marks = groups
+    .filter(([, , items]) => items.length > 0)
+    .map(
+      ([k, label, items]) =>
+        `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
+    )
+    .join("");
+  return (marks ? `<span class="column-marks">${marks}</span>` : "") + note;
 }
 
 // Where an entry's names open: from the entry's own left edge, slid left only as far as the
@@ -454,7 +458,7 @@ export function popX(entryLeft: number, legendWidth: number, popWidth: number): 
 
 // Measured each time the entry opens: the popover's width depends on the names it holds.
 export function placeLegendPop(slot: Element): void {
-  const legend = slot.parentElement;
+  const legend = slot.closest(".cs-legend");
   const pop = slot.querySelector<HTMLElement>(".lg-pop");
   if (!(slot instanceof HTMLElement) || !legend || !pop) {
     return;
@@ -569,12 +573,7 @@ export function loadInner(view: LoadView, matrix: boolean): string {
   const sentences = view.result.lines.map(
     (l: Line) => `${l.map((s) => segmentHtml(s, view, tipId, !matrix)).join("")}.`,
   );
-  // The badge names the alert; the reason is only the findings, separate points when several.
-  const body =
-    sentences.length === 1
-      ? `<p>${sentences[0]}</p>`
-      : `<ul>${sentences.map((t) => `<li>${t}</li>`).join("")}</ul>`;
-  return `<div class="cs-heavy" role="status">${body}</div>`;
+  return `<div class="cs-heavy" role="status"><span class="source">${dbCylinderIcon}Load</span><div class="finding">${sentences.map((text) => `<p>${text}</p>`).join("")}</div></div>`;
 }
 
 export function busyLabel(state: CardState): string {

@@ -297,10 +297,14 @@ impl Card {
         self.stop = None;
         self.activation = None;
         self.model = None;
-        for (kind, field) in [("routines", "routineHold"), ("views", "viewHold")] {
-            if result["kind"] == kind {
-                self.view[field] = json!(result["finding"].as_str().unwrap_or("Review required."));
-            }
+        let kind = match result["kind"].as_str() {
+            Some("views") => Some("view"),
+            Some("routines") if result["custom"] == true => Some("custom"),
+            Some("routines") => Some("function"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            self.view["hold"] = json!({"kind":kind,"name":result["name"].as_str()});
         }
         if self.current_permissions(result) {
             self.inspection["refresh"] = json!(false);
@@ -1733,14 +1737,13 @@ fn a_view_hold_reaches_the_card_without_a_permission_hold() {
         "source":"automatic","access":"read","attemptId":"old"});
     card.view = json!({"id":"one","decision":{"concerns":[]}});
     let hold = json!({"kind":"views","dispatched":false,
-        "finding":"Auto mode can’t check public.monthly. Review required."});
+        "name":"public.monthly"});
     assert!(!card.permission_hold(&hold));
     card.return_to_review(&hold).unwrap();
     assert_eq!(
-        card.view["viewHold"],
-        "Auto mode can’t check public.monthly. Review required."
+        card.view["hold"],
+        json!({"kind":"view","name":"public.monthly"})
     );
-    assert!(card.view.get("routineHold").is_none());
 }
 
 #[test]
@@ -1754,15 +1757,14 @@ fn withdrawn_auto_attempt_keeps_only_the_human_binding() {
         "source":"automatic","access":"read","verdict":"read","attemptId":"old"});
     card.view = json!({"id":"one","decision":{"concerns":[]},"automatic":true,
         "startedAt":1,"stop":"pending"});
-    card.return_to_review(&json!({"kind":"routines","finding":"Review required."}))
-        .unwrap();
+    card.return_to_review(&json!({"kind":"routines"})).unwrap();
     assert_eq!(
         card.bound,
         json!({"requestId":"one","leaseId":"same","sql":"SELECT 1","source":"human"})
     );
     assert_eq!(
         card.view,
-        json!({"id":"one","decision":{"concerns":[]},"routineHold":"Review required."})
+        json!({"id":"one","decision":{"concerns":[]},"hold":{"kind":"function","name":null}})
     );
     assert!(card.activation.is_none() && card.model.is_none());
     assert!(card.stop.is_none() && card.result.is_none());

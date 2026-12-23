@@ -1580,44 +1580,11 @@ label.qs-row {
   width: 11px;
   height: 11px;
 }
-/* Why it is heavy, right above the SQL, on a faint warm surface drawn from the badge's amber:
-   part of the same alert without colouring the card. Several findings are separate points. */
 .card-load:empty {
   display: none;
 }
-.cs-heavy {
-  padding: 8px 11px;
-  border: 1px solid color-mix(in oklch, var(--amber) 14%, var(--edge));
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--amber) 3%, transparent);
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text);
-}
-.cs-heavy p,
-.cs-heavy ul {
+.cs-heavy p {
   margin: 0;
-}
-.cs-heavy ul {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  list-style: none;
-}
-.cs-heavy li {
-  position: relative;
-  padding-left: 13px;
-}
-.cs-heavy li::before {
-  content: "";
-  position: absolute;
-  left: 1px;
-  top: 0.62em;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--muted);
 }
 /* A table's estimated rows open on hover or keyboard focus of its name. */
 .est-tip {
@@ -4321,14 +4288,6 @@ code.tool {
   color: var(--text);
   background: color-mix(in oklch, var(--text) 8%, transparent);
 }
-/* Tables and columns in a heavy query's reason stand out on the same faint ground, never amber
-   like a keyword. */
-.cs-heavy code.name {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: color-mix(in oklch, var(--text) 8%, transparent);
-  font-weight: 500;
-}
 p.auto-message {
   margin: 4px 0 0;
   font-size: 11.5px;
@@ -5984,8 +5943,8 @@ p.auto-message[data-tone="busy"] {
   margin: 0;
 }
 /* The legend explains the SQL right under it: closer to it than to the tables above. */
-#queue .cs-legend:not(:empty) + .sql,
-#queue .cs-legend:not(:empty) + .sql-ring {
+#queue .review-lines:has(.cs-legend:not(:empty)) + .sql,
+#queue .review-lines:has(.cs-legend:not(:empty)) + .sql-ring {
   margin-top: 10px;
 }
 /* Tables by role: quiet rules, a check where the statement reads, writes or deletes. */
@@ -6051,11 +6010,6 @@ p.auto-message[data-tone="busy"] {
   flex-wrap: wrap;
   gap: 6px 16px;
   font-size: 11.5px;
-}
-/* The limit of the trace heads the flags it qualifies. */
-.cs-legend > .cs-unparsed {
-  flex-basis: 100%;
-  margin: 0;
 }
 .lg-slot {
   display: inline-flex;

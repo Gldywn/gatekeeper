@@ -199,8 +199,10 @@ Adjust changes Personal data or Client data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
 table. The read still needs a decision. While a held read waits, Gatekeeper
 keeps the warnings that held it and adds warnings from later checks.
-During incomplete checks the card shows Review required. It retains up
-to 64 previous warnings per category until a complete check replaces them.
+When a check is incomplete, the card lists settings that may apply. If it
+cannot name any, it warns that the tables or columns are unclear.
+It retains up to 64 previous warnings per category until a complete check
+replaces them.
 Once you make a correction, the findings stay on the card.
 
 Gatekeeper counts separate requests on each saved destination and column.

@@ -13,7 +13,7 @@ import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
 import { failure, heading, lateSpinner } from "./appearance";
 import { askButton, askRow, askWindow, proposalHint } from "./ask";
-import { glyph, rowIcons, tableGrid, tabs } from "./models";
+import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
 import { identity } from "./rail";
@@ -90,25 +90,40 @@ export type PermissionFinding = {
   refreshing?: boolean;
   hits: (Target & { property: Property })[];
 };
+const propertyIcon = (index: number) => rowIcons[[3, 0, 1][index]];
+
 export function permissionFinding(check?: PermissionFinding) {
   if (!check) return "";
-  const lines = check.hits.map(({ schema, table, column, property }) => {
-    const name = `<code>${[schema, table, ...(column ? [column] : [])].map(identifier).join(".")}</code>`;
-    return property === "always_ask"
-      ? `Reading ${name} always requires your approval.`
-      : `${labels[property]} ${name}`;
+  const targets = new Map<string, typeof check.hits>();
+  for (const hit of check.hits) {
+    const key = JSON.stringify([hit.schema, hit.table, hit.column]);
+    targets.set(key, [...(targets.get(key) ?? []), hit]);
+  }
+  const lines = Array.from(targets.values(), (hits) => {
+    const icons = hits.map((hit) => {
+      const index = properties.indexOf(hit.property);
+      return reviewIcon(propertyIcon(index), labels[hit.property], `m${index + 1}`);
+    });
+    return `<span class="marked-name"><span class="review-icons">${icons.join("")}</span>${qualified(hits[0])}</span>`;
   });
-  if (check.unresolved) lines.push("Review required.");
+  if (check.unresolved)
+    lines.unshift(
+      check.hits.length
+        ? check.hits.length === 1
+          ? "This setting may apply."
+          : "These settings may apply."
+        : "It’s unclear which tables or columns this query uses.",
+    );
   const icon = check.refreshing ? '<span class="spin" aria-hidden="true"></span>' : keyIcon;
   return lines.length || check.refreshing
-    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
+    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding settings-found">${lines.join("")}</span></div>`
     : "";
 }
 
 export function symbol({ property, value }: Change) {
   const index = properties.indexOf(property);
   const sign = `<circle cx="18.5" cy="18.5" r="6.6" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
-  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${rowIcons[[3, 0, 1][index]].replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
+  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${propertyIcon(index).replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
 }
 const direction = (c: Change, verb = true) =>
   `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? (c.value ? "Turn on " : "Turn off ") : ""}${labels[c.property]}</span>`;

@@ -85,11 +85,13 @@ describe("render/queue", () => {
     expect(html).toContain('<div class="meta">q_ab12 &middot; Requested 12s ago</div>');
     // Tables by role, before the SQL; the read's table comes from the column analysis.
     expect(html).toContain('<div class="cs-matrix" id="cm-q_ab12"><table class="mx">');
-    expect(html).toContain('<th scope="row" class="nm">audit.users</th><td class="mk on read">');
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name">audit.<strong>users</strong></code></th><td class="mk on read">',
+    );
     // The legend names each category the SQL marks, with its count and a mark that says it
     // opens; focus names its objects. The value the agent typed is never one of them.
     expect(html).toContain(
-      `<span class="lg-slot"><button class="lg pii" type="button" aria-describedby="lg-pii-q_ab12"><span class="sw">Possible PII</span><span class="ct">1</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-pii-q_ab12" role="tooltip">email</span></span>`,
+      `<span class="lg-slot"><button class="lg pii" type="button" aria-describedby="lg-pii-q_ab12"><span class="sw">Personal data</span><span class="ct">1</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-pii-q_ab12" role="tooltip">email</span></span>`,
     );
     expect(html).toContain(
       '<span class="lg-pop" id="lg-client-q_ab12" role="tooltip">company_name</span>',
@@ -162,7 +164,9 @@ describe("render/queue", () => {
     );
     expect(html).toContain('class="card write"');
     expect(html).toContain('<span class="risk-badge write">Write</span>');
-    expect(html).toContain('<th scope="row" class="nm">logs</th>');
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name"><strong>logs</strong></code></th>',
+    );
     expect(html).toContain('<td class="mk on write">');
     expect(html).toContain('data-approve="q2" >Approve write</button>');
     expect(html).not.toContain("nb-msg");
@@ -207,7 +211,13 @@ describe("render/queue", () => {
 
   // A row per table, with the role cells it plays: Read, Write, Delete.
   const roles = (html: string, table: string) => {
-    const row = html.match(new RegExp(`<tr><th scope="row" class="nm">${table}</th>(.*?)</tr>`));
+    const row = html
+      .replace(/<\/?strong>/g, "")
+      .match(
+        new RegExp(
+          `<tr><th scope="row" class="nm"><code class="name">${table}</code></th>(.*?)</tr>`,
+        ),
+      );
     return [...(row?.[1].matchAll(/<td class="mk( on (\w+))?">/g) ?? [])].map((m) => m[2] ?? "-");
   };
 
@@ -514,7 +524,9 @@ describe("render/queue", () => {
   // A name read from the SQL shows its hidden characters as the SQL block does.
   it("marks a hidden character in every name it shows", () => {
     const card = cardHtml(ready("q23", 'DELETE FROM "inv\u00a0oices"'), "postgresql", noDrafts);
-    expect(card).toContain('<th scope="row" class="nm">inv[U+00A0]oices</th>');
+    expect(card).toContain(
+      '<th scope="row" class="nm"><code class="name"><strong>inv[U+00A0]oices</strong></code></th>',
+    );
     const legend = sensitiveLegend(
       { tables: [], pii: ["e\u200bmail"], client: [], complete: true },
       "q23",
@@ -728,11 +740,11 @@ describe("sensitive names the SQL does not spell out", () => {
 });
 
 describe("sensitiveLegend", () => {
-  it("heads the flags with the limit when part of the output could not be traced", () => {
+  it("qualifies the flags with the limit when part of the output could not be traced", () => {
     const html = sensitiveLegend({ tables: [], pii: ["email"], client: [], complete: false }, "q");
     expect(html.indexOf(UNTRACED_NOTE)).toBeGreaterThan(-1);
-    expect(html.indexOf(UNTRACED_NOTE)).toBeLessThan(html.indexOf('class="lg pii"'));
-    expect(html).toContain('<div class="cs-unparsed">');
+    expect(html.indexOf(UNTRACED_NOTE)).toBeGreaterThan(html.indexOf('class="lg pii"'));
+    expect(html).toContain('<span class="column-warning">');
   });
 
   it("says the limit even with nothing flagged, and nothing at all for a traced clean output", () => {
@@ -858,7 +870,7 @@ describe("the heavy query on the pending card", () => {
     expect(loadInner({ id: "q", result: heavy({ lines: [], heavy: false }) }, true)).toBe("");
   });
 
-  it("makes several findings separate points, with no glyph of its own", () => {
+  it("groups multiple findings under one load label", () => {
     const html = loadInner(
       {
         id: "q",
@@ -876,8 +888,9 @@ describe("the heavy query on the pending card", () => {
       },
       true,
     );
-    expect(html).toBe(
-      '<div class="cs-heavy" role="status"><ul><li>Missing join condition pairs every row of <code class="name">a</code> with every row of <code class="name">i</code>.</li><li>Filter on <code class="name">code</code> uses no index.</li></ul></div>',
+    expect(html.match(/Load<\/span>/g)).toHaveLength(1);
+    expect(html).toContain(
+      '<p>Missing join condition pairs every row of <code class="name">a</code> with every row of <code class="name">i</code>.</p><p>Filter on <code class="name">code</code> uses no index.</p>',
     );
   });
 
@@ -896,14 +909,16 @@ describe("the heavy query on the pending card", () => {
       { id: "q", result },
     );
     expect(html).toContain(
-      '<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0">public.orders<span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>',
+      '<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0"><code class="name">public.<strong>orders</strong></code><span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>',
     );
     // A recorded zero is a count, not an unknown.
     expect(html).toContain(
-      'data-ref="audit.orders" aria-describedby="est-q-1">audit.orders<span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>',
+      'data-ref="audit.orders" aria-describedby="est-q-1"><code class="name">audit.<strong>orders</strong></code><span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>',
     );
     // No estimate, nothing to open.
-    expect(html).toContain('<th scope="row" class="nm">public.items</th>');
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name">public.<strong>items</strong></code></th>',
+    );
   });
 
   it("attaches no estimate when two relations are written alike", () => {

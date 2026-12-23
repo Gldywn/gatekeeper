@@ -67,18 +67,21 @@ it("renders one escaped batch with reductions first and independent overrides", 
 it("adds confirmed marks to recorded sensitivity and separates unresolved reads", () => {
   const check = { unresolved: false, hits: item.changes };
   const text = permissionFinding(check);
-  expect(text).toContain(
-    "Reading <code>public.contacts.phone</code> always requires your approval.",
-  );
-  expect(text).toContain("Personal data");
-  expect(text).toContain("Client data");
+  expect(text.match(/public\.contacts\.<strong>phone<\/strong>/g)).toHaveLength(1);
+  for (const label of ["Always ask", "Personal data", "Client data"])
+    expect(text).toContain(`role="img" aria-label="${label}" title="${label}"`);
+  expect(text).not.toContain("change-symbol");
+  expect(text).toContain("a.&lt;b&gt;");
   expect(text).not.toContain("<b>");
   expect(sensitivity({}, check)).toEqual({ pii: true, client: true, value: false });
   const refreshing = permissionFinding({ ...check, refreshing: true });
   expect(refreshing).toContain('aria-busy="true"');
   expect(refreshing).toContain("Personal data");
   expect(refreshing).toContain("Client data");
-  expect(permissionFinding({ unresolved: true, hits: [] })).toContain("Review required.");
+  expect(permissionFinding({ unresolved: true, hits: [] })).toContain(
+    "It’s unclear which tables or columns this query uses.",
+  );
+  expect(permissionFinding({ ...check, unresolved: true })).toContain("These settings may apply.");
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
 });
 it("keeps the direction and original setting for each receipt", () => {

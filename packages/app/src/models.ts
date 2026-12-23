@@ -13,6 +13,7 @@ import {
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
+import { reviewName } from "../../ui/src/render/queue";
 import release from "../kev/release.json";
 import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
@@ -58,6 +59,28 @@ const labels: Record<Concern, string> = {
 
 export const checkingRead = `<span class="checking-read">${spinner}<span class="sr-only">Checking…</span></span>`;
 
+export function reviewIcon(icon: string, label: string, tone: string) {
+  return `<span class="review-icon ${tone}" role="img" aria-label="${label}" title="${label}">${icon}</span>`;
+}
+
+const actions = new Intl.ListFormat("en", { type: "conjunction" });
+function concernSentence(concerns: Concern[]) {
+  const people = concerns.includes("personal_disclosure");
+  const companies = concerns.includes("organization_disclosure");
+  const risks = [];
+  if (people || companies)
+    risks.push(
+      `identify ${people && companies ? "people or companies" : people ? "people" : "companies"}`,
+    );
+  if (concerns.includes("secret_disclosure")) risks.push("expose secrets or credentials");
+  if (concerns.includes("action_danger")) risks.push("trigger risky actions");
+  if (!risks.length) return "There’s too little context to assess the risks.";
+  const lead = concerns.includes("insufficient_context")
+    ? "The context is unclear, but this query may"
+    : "May";
+  return `${lead} ${actions.format(risks)}.`;
+}
+
 export function concernText(
   finding?: Finding | null,
   judging?: Pick<Finding, "model" | "name"> & { automatic?: boolean },
@@ -72,30 +95,36 @@ export function concernText(
   if (automatic) return source + evaluating(model.name, beat === "judging");
   if (!finding) return source + checkingRead;
   const { concerns, reason } = finding;
-  const both =
-    concerns?.includes("personal_disclosure") && concerns.includes("organization_disclosure");
-  const text = !concerns
-    ? reason === "size"
-      ? "Too long to check"
-      : "Unavailable"
-    : !concerns.length
-      ? "No concerns flagged"
-      : concerns
-          .flatMap((id) =>
-            both && id === "organization_disclosure"
-              ? []
-              : both && id === "personal_disclosure"
-                ? ["May identify people or companies."]
-                : [labels[id]],
-          )
-          .join(" ");
-  return `${source}<span class="${concerns?.length ? "finding" : ""}">${text}</span>`;
+  if (!concerns?.length) {
+    const status = concerns
+      ? "No concerns flagged."
+      : reason === "size"
+        ? "Query too long to check."
+        : "Check unavailable.";
+    return `${source}<span>${status}</span>`;
+  }
+  const icons = ids.map((id, i) => {
+    if (!concerns.includes(id)) return "";
+    const tone =
+      id === "personal_disclosure" ? "m2" : id === "organization_disclosure" ? "m3" : "m1";
+    return reviewIcon(rowIcons[i], labels[id], tone);
+  });
+  return `${source}<span class="finding"><span class="review-icons">${icons.join("")}</span><span>${concernSentence(concerns)}</span></span>`;
 }
 
-const holdFinding = (source: string, text: string) =>
-  `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">${escapeName(text)}</span></div>`;
-export const routineFinding = (text: string) => holdFinding(`${rowIcons[5]}Functions`, text);
-export const viewFinding = (text: string) => holdFinding(`${tableGrid}Views`, text);
+export type Hold = { kind: "custom" | "function" | "view"; name: string | null };
+export function holdFinding({ kind, name }: Hold) {
+  const view = kind === "view";
+  const source = view ? `${tableGrid}Views` : `${rowIcons[5]}Functions`;
+  const target = name ? reviewName(name) : view ? "this view" : "the functions in this query";
+  const text =
+    kind === "custom" && name
+      ? `Auto mode can’t check the custom function ${target}.`
+      : view
+        ? `Auto mode can’t check what ${target} runs.`
+        : `Auto mode can’t verify that ${target} ${name ? "is" : "are"} safe.`;
+  return `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">${text}</span></div>`;
+}
 
 export function tabs(
   active: "service" | "agents" | "models" | "permissions",

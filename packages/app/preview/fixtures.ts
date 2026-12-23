@@ -448,6 +448,53 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
+  if (params.get("story") === "review" && rows[0]) {
+    const table = "customers";
+    const columns = ["email", "phone", "company_name"].map((column) => ({
+      schema: "public",
+      table,
+      column,
+    }));
+    const model = { model: "gemini-decision-2", name: "Gemini Decision" };
+    Object.assign(rows[0], {
+      intent: "Find customer contacts",
+      sql: "SELECT email, phone, company_name, details->field FROM public.customers",
+      facts: [
+        {
+          schema: "public",
+          name: table,
+          rows: 4_200_000,
+          columns: ["email", "phone", "company_name", "details", "field"],
+          rls: false,
+          kind: null,
+          indexes: [],
+        },
+      ],
+      permissions: {
+        unresolved: false,
+        columns,
+        hits: columns.map((c) => ({
+          ...c,
+          property: c.column === "company_name" ? "client_data" : "personal_data",
+        })),
+      },
+      decision: { ...model, concerns: ["personal_disclosure", "organization_disclosure"] },
+    });
+    if (rows[1])
+      Object.assign(rows[1], {
+        intent: "Check monthly totals",
+        sql: "SELECT total FROM public.monthly",
+        hold: { kind: "view", name: "public.monthly" },
+        decision: { ...model, concerns: [] },
+      });
+    if (rows[2])
+      Object.assign(rows[2], {
+        intent: "Check an order total",
+        sql: "SELECT public.order_total(42)",
+        hold: { kind: "custom", name: "public.order_total" },
+        decision: { ...model, concerns: [] },
+      });
+  }
   if (scenario.running && rows[0]) {
     rows[0].startedAt = NOW - (scenario.running > 1 ? scenario.running * 1000 : 4_000);
     rows[0].createdAt = Math.min(rows[0].createdAt, rows[0].startedAt - 1000);

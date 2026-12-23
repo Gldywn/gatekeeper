@@ -300,6 +300,18 @@ first line, the tables, what the SQL marks, the SQL, then the decision.
 Read and unknown approvals use a light neutral fill, writes use amber and destructive
 operations use red. Keep the decision bar aligned with the SQL when it sticks to the pane.
 
+In the desktop app, keep Load, Permissions, Functions, Views, the decision model and
+Columns together in that order between the tables and the SQL. Align each source with
+the first line of its finding. Use the same monospace background and stronger last
+part for every name, including the table list. Wrap long names inside their column.
+Show the coloured Permissions icons before each name without a plus or minus. Keep
+their labels on hover and for screen readers. Group settings on the same name.
+Explain what Auto mode could not check. Combine the model's concerns in one sentence
+with the same icons and wording across providers. Keep the Columns warning under
+the counts and leave Adjust in place.
+
+The plugin retains the following treatments for the legend, load and Auto mode.
+
 - **Tables**: an access matrix, one row per table, Read, Write and Delete columns. Delete is
   only for what removes data (DELETE, DROP, TRUNCATE); any other change is Write.
 - **Sensitive data**: a legend just above the SQL flagging only what the statement returns to
