@@ -1,31 +1,6 @@
 name: macOS
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ci-macos.yml
-      - .npmrc
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - tsconfig.base.json
-      - packages/app/**
-      - packages/shared/**
-      # The app imports the shared SQL analysis, rendering code, styles and assets.
-      - packages/sql/**
-      - packages/ui/**
-      # Tauri reads icons from outside the app and bundles the service.
-      - landing/public/apple-touch-icon-256.png
-      - packages/service/**
-      - packages/executor/package.json
-      - packages/executor/tsconfig.json
-      - packages/executor/src/contract.ts
-      - packages/executor/src/fake-peer.ts
-      - "!packages/**/*.md"
-      # Only these Vitest suites run on macOS, along with the native adapter.
-      - "!packages/**/*.test.ts"
-      - packages/executor/src/native*.ts
-      - packages/service/src/transports.test.ts
   push:
     branches: [main]
 

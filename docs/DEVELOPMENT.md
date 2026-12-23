@@ -35,6 +35,8 @@ database and no Unix socket.
 
 ## Mac app
 
+If you change the app, run the [macOS checks](../.github/workflows/ci-macos.yml) locally on a Mac.
+
 The workspace build produces only the app’s web assets.
 Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
 and Rust 1.92 or newer. Keep Node 24 on `PATH` for pnpm and workspace tests.
