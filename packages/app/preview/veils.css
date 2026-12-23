@@ -1,0 +1,12 @@
+.mac[data-veil="clear"]::after {
+  background: #b6b9c353;
+}
+.mac[data-veil="clear"]:has(.app-sheet[open]) > :is(header, main) {
+  filter: none;
+}
+.mac[data-veil="diffuse"]::after {
+  background: #a7aab923;
+}
+.mac[data-veil="diffuse"]:has(.app-sheet[open]) > :is(header, main) {
+  filter: blur(8px) saturate(0.5);
+}

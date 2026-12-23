@@ -1,9 +1,12 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
 import "./host";
 import "../src/main";
+import "./veils.css";
 import { scenario } from "./fixtures";
 
 const { view } = scenario;
+const veil = new URLSearchParams(location.search).get("veil");
+if (veil) document.body.dataset.veil = veil;
 if (view) {
   const show = async () => {
     async function click(selector: string) {

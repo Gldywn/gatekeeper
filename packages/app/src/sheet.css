@@ -43,13 +43,15 @@ dialog.sheet-host {
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  background: #10111694;
-  -webkit-backdrop-filter: blur(1px);
-  backdrop-filter: blur(1px);
+  background: #a4a7b336;
   opacity: 0;
 }
 .mac:has(:is(.app-sheet, .results-overlay)[open])::after {
   opacity: 1;
+}
+/* A modal is in the top layer. Filtering its ancestors leaves the modal itself sharp. */
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > :is(header, main) {
+  filter: blur(3px) saturate(0.7);
 }
 /* Only the covered sheet gets the second veil. A backdrop would dim the window twice. */
 .mac:has(> .app-sheet[open]) .sheet-host[open]::after,
@@ -60,11 +62,16 @@ dialog.sheet-host {
   z-index: 20;
   border-radius: inherit;
   background: #27282e66;
-  -webkit-backdrop-filter: blur(2px) saturate(0.65);
-  backdrop-filter: blur(2px) saturate(0.65);
   pointer-events: none;
 }
+.mac:has(> .confirm-change[open]) .sheet-host[open] {
+  filter: blur(2px) saturate(0.65);
+}
 @media (prefers-reduced-motion: no-preference) {
+  .mac > :is(header, main),
+  .sheet-host {
+    transition: filter var(--dur-micro) var(--ease);
+  }
   .mac::after {
     transition: opacity var(--dur-micro) var(--ease);
   }
