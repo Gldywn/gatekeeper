@@ -17,6 +17,7 @@ dialog.sheet-host {
   padding: 0;
   border: none;
   overflow: visible;
+  border-radius: 19px;
 }
 .sheet-host > :is(.sheet.flow, .settings-card) {
   margin: 0;
@@ -41,13 +42,19 @@ dialog.sheet-host {
   backdrop-filter: blur(1px);
   opacity: 0;
 }
-.mac:has(.app-sheet[open])::after {
+.mac:has(:is(.app-sheet, .results-overlay)[open])::after {
   opacity: 1;
 }
-.mac:has(.sheet-host[open]) > .app-sheet[open]::backdrop {
-  background: #11121680;
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
+/* Only the covered sheet gets the second veil. A backdrop would dim the window twice. */
+.mac:has(> .app-sheet[open]) .sheet-host[open]::after,
+.mac > .app-sheet[open]:has(~ .app-sheet[open])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  background: #11121699;
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .mac::after {

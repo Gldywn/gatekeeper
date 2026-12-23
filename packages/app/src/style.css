@@ -431,6 +431,7 @@ main .gk span.pane-tab {
   outline: none;
 }
 dialog.results-overlay {
+  background: transparent;
   color: inherit;
   margin: 0;
   border: none;
