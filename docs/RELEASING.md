@@ -60,16 +60,21 @@ provide your Apple Account and [Team ID](https://developer.apple.com/help/glossa
 Enter an [app-specific password](https://support.apple.com/en-us/102654)
 only at Apple's secure prompt.
 
+To rehearse notarization before merging, run `release.sh` without `--upload` from
+the Release PR commit where `Cargo.toml` and `package.json` have the same version.
 Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
 at its root to use the same pinned dependencies as CI. The script compares the
 lockfile with the copy in the default pnpm virtual store. Keep the checkout
 unchanged until the script exits.
 From the repository root in zsh, select the identity by its certificate hash
-from the first command and enter the saved profile name.
+from the first command. Enter the saved profile name and the absolute path to the
+updater private key. Keep the key outside the checkout. The signer asks for its
+password before submission and again to sign the update, with three attempts each time.
+Press Return for an empty password.
 
 ```zsh
 security find-identity -v -p codesigning
-read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profile: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" GATEKEEPER_NOTARY_PROFILE="$profile" packages/app/scripts/release.sh
+read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profile: ' && read -r 'key?Updater key path: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" GATEKEEPER_NOTARY_PROFILE="$profile" GATEKEEPER_UPDATER_KEY="$key" packages/app/scripts/release.sh
 ```
 
 The script uses the same bundle build as CI. It requires a Developer ID signature.
@@ -100,14 +105,15 @@ The script prints each submission ID before waiting for Apple. If notarization
 fails or Apple reports issues, the terminal shows the available summary and issues.
 Keep `release.log` and both `*.notary.json` reports in the private run directory
 under `.scratch/`. Only use `Gatekeeper.dmg` after the script prints
-`Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
+`Verified`. Compare the Team ID beside `Verified` with the previous release's Team ID.
+Keep `Gatekeeper.zip` local. It is the submission to Apple.
 The command above prepares the files without uploading them to GitHub.
 
 ### Build a disk image for this Mac only
 
 To use the app on the Mac that builds it before notarization is available, run the script
 with `--local`. It needs the same clean checkout, Developer ID identity and Finder
-permission, but no notary profile.
+permission, but no notary profile or updater key.
 
 ```zsh
 read 'identity?Developer ID Application hash: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" packages/app/scripts/release.sh --local
@@ -178,9 +184,9 @@ signed bundle and writes the ZIP in that order. `kev:check --signed` proves the 
 this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
 publishing its ZIP: it verifies that bundle the same way before pinning it.
 
-`packages/app/kev/release.json` names the published helper. While it holds `null`, the app lists
-Kev-4B as Unavailable. After publishing the ZIP, copy the `pin.json` that `kev:archive` wrote
-and add the `url` of the release asset.
+`packages/app/kev/release.json` names the published helper. It currently holds `null`, so the app
+shows Coming soon for the local model. After publishing the ZIP, copy the `pin.json` that
+`kev:archive` wrote and add the `url` of the release asset.
 
 The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
 packages that load them. `syspolicy_check notary-submission` warns once for each of them that
@@ -209,12 +215,9 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
 - **Signing stays on the owner's Mac.** The Developer ID identity and the notarization
   credentials live in the owner's login keychain and never enter the repository or CI. The
   release script signs, notarizes and staples the app and its disk image. With
-  `--upload` it attaches the disk image and frozen plugin to the draft.
-  The signed update archive is still pending.
+  `--upload` it attaches the disk image, frozen plugin and signed update to the draft.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
-
-Leave the Release PR open until the release script also produces the signed update archive and `latest.json`.
 
 ## The Beekeeper Studio plugin in app releases
 
@@ -234,8 +237,8 @@ manifest with the standalone file.
 For a release, sign in with GitHub CLI and append `--upload` to the
 `packages/app/scripts/release.sh` command above. The script checks that the tag
 for the root `package.json` version points to the built commit and that the
-release is a draft. It uploads `Gatekeeper.dmg`, `manifest.json` and
-`gatekeeper-1.3.2.zip` together. It never publishes the draft or replaces assets.
+release is an empty draft. It uploads the three downloads before either manifest,
+with `latest.json` last. It never publishes the draft or replaces assets.
 
 Use **Gatekeeper** as the release title. Include these lines in the release notes.
 
@@ -259,10 +262,10 @@ indicator shows the app's version as a newer release.
 - **`latest.json`.** It names the `version` and one platform, `darwin-aarch64`, with the
   archive's `url` and the content of its `.sig` file as `signature`. The `url` must start
   with `https://github.com/Gldywn/gatekeeper/releases/download/`: the app fetches nothing else.
-- **The archive.** `Gatekeeper.app.tar.gz` holds the stapled app as its only top-level entry,
-  with regular files and folders only. Sign it with
-  `tauri signer sign --app-version <version>`: the app refuses a signature that names
-  another version than `latest.json`.
+- **The archive.** `release.sh` packs only the stapled app, with regular files and folders
+  only. It runs `tauri signer sign --app-version <version>` and writes `latest.json`.
+  The updater plugin verifies the signature and version offline. The script checks
+  the tag URL, then verifies the unpacked app's identifier, team and notarization.
 - **The updater key.** `plugins.updater.pubkey` in `packages/app/src-tauri/tauri.conf.json`
   contains the public key for minisign key ID `77B521D79EE0AE8B`. The private key
   never leaves the owner's Mac. Losing it means installed copies never update again and
@@ -282,7 +285,7 @@ These need a human with account access. None of them are in the repo.
       release-please cannot open its Release PR.
 - [ ] **Owner's Mac.** A Developer ID Application identity in the login keychain, a
       `notarytool` keychain profile, and the updater signing key. The release script reads the
-      identity and profile names from the environment. It never stores them.
+      identity, profile name and key path from the environment. It never stores them.
 - [ ] **Disable `release-plugin`, `publish-server` and `publish-registry`** in the Actions tab
       (each workflow's menu -> Disable workflow). Their files are gone from `main`,
       but a manual run can still pick an older tag, such as `v1.3.1`, whose copy of the
@@ -300,11 +303,12 @@ These need a human with account access. None of them are in the repo.
    the app's `Cargo.toml` and `Cargo.lock`, with the same version in all of them.
 3. Merge it. release-please creates the draft release and its tag.
 4. From that tag on the owner's Mac, run the release script with `--upload`.
-   Check that the draft includes the disk image, both plugin files and the update assets.
+   Wait for success. Check that the draft contains `Gatekeeper.dmg`, `gatekeeper-1.3.2.zip`,
+   `manifest.json`, `Gatekeeper.app.tar.gz` and `latest.json`.
 5. Publish the draft as the latest release, not a prerelease.
 
-If a step needs a retry, delete the draft's assets and run the script again; the draft and
-its tag stay.
+If an upload fails, keep the draft unpublished. Delete all its assets and rerun the
+script. Keep the draft and its tag.
 
 ### Forcing a version when nothing bumped
 

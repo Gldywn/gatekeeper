@@ -56,10 +56,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: packages/app/scripts/dmg.test.sh
       - run: packages/app/scripts/install.test.sh
-      - run: packages/app/scripts/release.test.sh
       - run: pnpm --filter @gatekeeper/app run bundle
       - run: node packages/app/src-tauri/check-bundle.mjs --ad-hoc
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
+      - run: packages/app/scripts/release.test.sh
       - run: "cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib service::tests:: -- --ignored"
       - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
       - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts src/native-write.test.ts
