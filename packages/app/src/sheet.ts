@@ -1,5 +1,10 @@
-// A press that starts inside the sheet can be a text selection ending outside.
 export function showSheet(dialog: HTMLDialogElement) {
+  dialog.classList.add("app-sheet");
+  showDialog(dialog);
+}
+
+// A press that starts inside the dialog can be a text selection ending outside.
+export function showDialog(dialog: HTMLDialogElement) {
   function outside(event: MouseEvent) {
     if (event.target !== dialog) return false;
     const { left, right, top, bottom } = dialog.getBoundingClientRect();
@@ -15,6 +20,5 @@ export function showSheet(dialog: HTMLDialogElement) {
     if (!dismiss || !outside(event) || dialog.inert) return;
     if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
   });
-  dialog.classList.add("app-sheet");
   dialog.showModal();
 }

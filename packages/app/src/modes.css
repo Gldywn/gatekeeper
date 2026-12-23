@@ -395,20 +395,28 @@
   height: 16px;
   color: #e5e6ee;
 }
+.mac {
+  --panel-gap: 8px;
+}
+.mac :is(.mode-sheet, .mode-help, #details, .draft-list) {
+  border: 1px solid #ffffff28;
+  border-radius: 13px;
+  background: linear-gradient(132deg, #34353cfb, #26272dfc);
+  box-shadow:
+    0 14px 36px #0007,
+    0 2px 6px #0005,
+    inset 0 1px #ffffff0a;
+}
+.mac :is(.mode-help, #details) {
+  margin-top: var(--panel-gap);
+}
 .mode-sheet {
   position: absolute;
   z-index: 9;
   right: 0;
-  top: calc(100% + 5px);
+  top: calc(100% + var(--panel-gap));
   width: 148px;
   padding: 5px;
-  border-radius: 12px;
-  box-shadow:
-    inset 0 0 0 1px #ffffff29,
-    0 0 0 1px #0004,
-    0 10px 24px #0007;
-  background: linear-gradient(150deg, #393a41f7, #2a2b31f7);
-  backdrop-filter: blur(20px);
 }
 .mode-sheet button {
   border-radius: 7px;
@@ -659,13 +667,6 @@
   max-width: calc(100vw - 18px);
   width: 280px;
   padding: 13px 15px 14px;
-  border: 1px solid #ffffff28;
-  border-radius: 13px;
-  background: linear-gradient(132deg, #34353cfb, #26272dfc);
-  box-shadow:
-    0 14px 36px #0007,
-    0 2px 6px #0005,
-    inset 0 1px #ffffff0a;
   color: #eff0f4;
   font: 470 13px / 1.48 var(--font-ui);
   letter-spacing: -0.006em;
@@ -674,21 +675,9 @@
 .mac .mode-help::before {
   content: "";
   position: absolute;
-  height: 12px;
+  height: calc(var(--panel-gap) + 1px);
   bottom: 100%;
   inset-inline: 0;
-}
-.mac .mode-help::after {
-  position: absolute;
-  content: "";
-  width: 11px;
-  height: 11px;
-  background: #33343b;
-  border: 1px solid #ffffff28;
-  border-width: 1px 0 0 1px;
-  transform: translateX(-50%) rotate(45deg);
-  left: var(--point);
-  top: -7px;
 }
 .mac .mode-help strong {
   display: flex;
@@ -1050,13 +1039,6 @@
   position: fixed;
   z-index: 20;
   width: 252px;
-  border: 1px solid #ffffff26;
-  border-radius: 13px;
-  background: linear-gradient(155deg, #34353c, #26272d);
-  box-shadow:
-    0 16px 34px #0006,
-    0 3px 6px #0004,
-    inset 0 1px #ffffff08;
 }
 .mac #details .full-name {
   display: grid;

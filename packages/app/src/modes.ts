@@ -102,10 +102,8 @@ export function explain(trigger: HTMLButtonElement, reason?: ReturnType<typeof p
       window.innerWidth - pop.offsetWidth - 9,
       Math.max(9, center - pop.offsetWidth / 2),
     );
-    pop.style.left = `${left}px`;
-    const anchor = trigger.closest(".auto-tools") ?? trigger;
-    pop.style.top = `${anchor.getBoundingClientRect().bottom + 9}px`;
-    pop.style.setProperty("--point", `${center - left}px`);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${r.bottom}px`;
   });
 }
 
@@ -359,9 +357,9 @@ function connectionStatus(
   pop.setAttribute("aria-label", "Database");
   trigger.after(pop);
   const close = popup(trigger, pop, () => {
-    const rect = trigger.closest(".bar")!.getBoundingClientRect();
+    const rect = trigger.getBoundingClientRect();
     pop.style.left = `${rect.left}px`;
-    pop.style.top = `${rect.bottom + 3}px`;
+    pop.style.top = `${rect.bottom}px`;
   });
   return (mode: ConnectionMode | undefined, ready: boolean, loss?: { seconds: number | null }) => {
     const state = connectionMark(mode, ready, loss?.seconds);

@@ -14,11 +14,12 @@ import {
   copyIcon,
   externalLinkIcon,
   xCircleIcon,
+  xIcon,
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
 import { heading } from "./appearance";
 import { issue } from "./issue";
-import { showSheet } from "./sheet";
+import { showDialog, showSheet } from "./sheet";
 
 type Summary = Omit<FeedbackDraft, "description" | "includeVersions">;
 const glyph = (path: string) =>
@@ -66,9 +67,11 @@ export function feedback(main: HTMLElement, version: string) {
 
   async function choose(bubble: HTMLButtonElement) {
     const dialog = document.createElement("dialog");
-    dialog.className = "draft-list sheet flow";
+    dialog.className = "draft-list flow";
     dialog.setAttribute("aria-labelledby", "drafts");
-    dialog.innerHTML = `${heading("Feedback drafts", { id: "drafts" })}<div class="flowbody"></div><button>${glyph("M4 12h16M12 4v16")}Give feedback</button>`;
+    dialog.innerHTML = `<div class="draft-title"><strong id="drafts">Feedback drafts</strong>
+      <button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>
+      <div class="flowbody"></div><button>${glyph("M4 12h16M12 4v16")}Give feedback</button>`;
     const list = dialog.querySelector(".flowbody")!;
     let after: number | undefined;
     for (;;) {
@@ -100,7 +103,7 @@ export function feedback(main: HTMLElement, version: string) {
     };
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
-    showSheet(dialog);
+    showDialog(dialog);
   }
 
   async function edit(bubble: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
