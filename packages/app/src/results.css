@@ -41,7 +41,6 @@
 }
 .open-row:focus-visible,
 .row-values:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: -2px;
 }
 .results-card .res:has(.row-reader) {
@@ -124,9 +123,6 @@
 .row-reader .detail-close:hover {
   color: white;
   background: #ffffff12;
-}
-.row-step button:focus-visible {
-  outline: 2px solid var(--honey);
 }
 .row-step button + button {
   border-left: 1px solid var(--edge);

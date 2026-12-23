@@ -105,7 +105,6 @@
 }
 .mac .invitation .choices button:focus-visible,
 .mac .more-data:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 3px;
 }
 .mac #listQueue.with-prompt > :is(.ix-group:first-child, .em-hive-wrap) {
@@ -161,7 +160,6 @@
   text-wrap: balance;
 }
 .mac .alerts .warning:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 3px;
 }
 .mac :is(.usage, .alerts) .warning {
@@ -328,7 +326,6 @@
   color: #ffd17d;
 }
 .signal-line .explain:focus-visible {
-  outline: 1.5px solid #ffd17d;
   outline-offset: -3px;
 }
 .signal-line [role="tooltip"]:not([hidden]) {

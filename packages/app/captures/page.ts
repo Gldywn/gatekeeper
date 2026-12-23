@@ -1,50 +1,69 @@
 // The rules first: they listen to the policy from the start.
-import { check } from "./rules";
+import { check, keyboardFocus } from "./rules";
 import "../preview/main";
+import { control } from "../src/proof-control";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A screen still loading, or a control nobody could click yet, is not there.
-async function find(selector: string, enabled = "*") {
+async function find(selector: string, enabled = "*", proof = false) {
   for (let i = 0; i < 100; i++) {
-    const node = [...document.querySelectorAll<HTMLElement>(selector)].find(
-      (e) => e.checkVisibility() && e.matches(enabled) && !e.closest("[inert]"),
-    );
+    const node = proof
+      ? control(selector)
+      : [...document.querySelectorAll<HTMLElement>(selector)].find(
+          (e) => e.checkVisibility() && e.matches(enabled) && !e.closest("[inert]"),
+        );
     if (node && !document.querySelector(".loading-cover")) return node;
     await sleep(50);
   }
   throw Error(`Missing ${selector}`);
 }
 
-// No pointer reaches a window that nobody sees, so the hover rules also answer to a class.
-function hover(node: Element) {
+// The offscreen window gets neither pointer nor keyboard input.
+function enableSimulation() {
   const walk = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule && rule.selectorText.includes(":hover"))
-        rule.selectorText = rule.selectorText.replaceAll(":hover", ":is(:hover, .hovered)");
+      if (rule instanceof CSSStyleRule && /:hover|:focus/.test(rule.selectorText))
+        rule.selectorText = rule.selectorText
+          .replaceAll(":hover", ":is(:hover, .hover)")
+          .replace(
+            /:focus(?:-visible|-within)?(?![-\w])/g,
+            (pseudo) =>
+              `:is(${pseudo}, .${pseudo === ":focus-within" ? "focus-within" : "focus-visible"})`,
+          );
       if ("cssRules" in rule) walk(rule.cssRules as CSSRuleList);
     }
   };
   for (const sheet of document.styleSheets) walk(sheet.cssRules);
-  for (let n: Element | null = node; n; n = n.parentElement) n.classList.add("hovered");
 }
 
-// Each step reads "click <selector>", "hover <selector>" or "see <selector>".
+// Each step names an action and a selector.
 async function show(steps: string[]) {
   // A click that opens nothing would leave the previous screen to pass in place of this one.
   const actions = steps.map((step) => step.split(" ")[0]);
-  if (actions.lastIndexOf("click") > actions.lastIndexOf("see"))
+  if (
+    Math.max(actions.lastIndexOf("click"), actions.lastIndexOf("press")) >
+    actions.lastIndexOf("see")
+  )
     throw Error("Name what the last click opens with a see step");
   await find("main > *");
   // One refresh of the window, and the steps of the preview's own `view`.
   await sleep(1200);
+  // Some styles arrive with the view, including the result grid.
+  enableSimulation();
   for (const step of steps) {
-    const [, action, selector] = /^(click|hover|see) (.+)$/.exec(step) ?? [];
+    const [, action, selector] = /^(click|press|hover|focus|see) (.+)$/.exec(step) ?? [];
     if (!action) throw Error(`Unknown step ${step}`);
-    const node = await find(selector, action === "click" ? ":not(:disabled)" : "*");
-    if (action === "click") node.click();
-    if (action === "hover") hover(node);
-    await sleep(300);
+    const node = await find(
+      selector,
+      action === "click" ? ":not(:disabled)" : "*",
+      action === "press",
+    );
+    if (action === "click" || action === "press") node.click();
+    if (action === "focus") keyboardFocus(node, true);
+    if (action === "hover")
+      for (let n: Element | null = node; n; n = n.parentElement) n.classList.add("hover");
+    if (action !== "press") await sleep(300);
   }
   await document.fonts.ready;
   for (const animation of document.getAnimations())

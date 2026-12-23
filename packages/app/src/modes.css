@@ -69,10 +69,6 @@
   border: 1px solid #ffffff16;
   padding: 10px 12px;
 }
-.typed input:focus {
-  border-color: #ffcd7690;
-  outline: 3px solid #ffcd7614;
-}
 .proposal-modal pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -352,7 +348,6 @@
   cursor: default;
 }
 .quick button:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 1px;
   z-index: 1;
 }
@@ -440,10 +435,12 @@
 .mode-sheet button[aria-pressed="true"] {
   background: var(--hi);
 }
-.mode-sheet button:enabled:is(:hover, :focus-visible) {
-  outline: none;
+.mode-sheet button:enabled:hover:not(:focus-visible) {
   color: #231708;
   background: linear-gradient(130deg, #ffdc98, #f0bb62);
+}
+.mode-sheet button:focus-visible {
+  outline-offset: -2px;
 }
 .mode-sheet button:disabled {
   color: #a1a1ab;
@@ -518,7 +515,6 @@
 }
 .bar :is(.auto-action):focus-visible,
 .schema-tip button:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 3px;
 }
 .bar :is(.auto-action):enabled:hover,
@@ -649,10 +645,6 @@
 .mac .set-name:has(.help-auto) {
   display: flex;
   align-items: center;
-}
-.mac :is(.help-auto):focus-visible {
-  outline: 2px solid var(--honey);
-  outline-offset: 2px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .rocker .slider::after,
@@ -983,11 +975,6 @@
 }
 .mac .bar .inspect:is(:hover, [aria-expanded="true"]) {
   background-color: #ffffff0b;
-}
-.inspect:focus-visible,
-.link-command:focus-visible {
-  outline: 2px solid var(--honey);
-  outline-offset: 2px;
 }
 .inspect .disclosure {
   width: 12px;

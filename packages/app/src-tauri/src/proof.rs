@@ -82,10 +82,10 @@ pub fn setup(
     let path = PathBuf::from(env::var("GATEKEEPER_TEST_ROOT")?);
     if app.config().identifier != "dev.trygatekeeper.proof"
         || !path.is_absolute()
-        || !path
+        || path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|s| uuid::Uuid::try_parse(s).is_ok())
+            .is_none_or(|s| uuid::Uuid::try_parse(s).is_err())
     {
         return Err("invalid test root or bundle".into());
     }
@@ -134,7 +134,7 @@ pub fn setup(
             {
                 155
             } else {
-                75
+                90
             },
         ));
         handle.exit(1);
@@ -192,6 +192,25 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         }
         .into());
     }
+    if let (Some(name), Some(ms), Some(frames)) = (
+        body["name"].as_str(),
+        body["ms"].as_u64(),
+        body["frames"].as_u64(),
+    ) && matches!(
+        name,
+        "dashboard"
+            | "settings-open"
+            | "settings-close"
+            | "confirm-open"
+            | "confirm-close"
+            | "results-open"
+            | "results-close"
+    ) && body
+        == &serde_json::json!({"action":"captureTiming","name":name,"ms":ms,"frames":frames})
+    {
+        println!("timing {name} {ms} ms, {frames} frames");
+        return Ok(String::new());
+    }
     // Keep diagnostics finite. Never forward arbitrary web content to the terminal.
     if let Some(
         check @ ("panel moved" | "inactive window" | "pointer over rail" | "collapse" | "expand"
@@ -199,7 +218,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "draft" | "retry draft" | "start" | "move" | "reject" | "history" | "export"
         | "settings" | "targets" | "switch" | "sentinels" | "billing" | "lifecycle"
         | "hide" | "about" | "quit" | "acceptance" | "arm" | "change" | "receipt"
-        | "disconnect"),
+        | "disconnect" | "hold"),
     ) = body["check"].as_str()
         && body == &serde_json::json!({"action":"proofFailed","check":check})
     {
@@ -211,7 +230,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
         | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish" | "create"
-        | "update" | "receipt" | "again" | "feedback" | "targets" | "sentinels"
+        | "update" | "receipt" | "again" | "hold" | "feedback" | "targets" | "sentinels"
         | "permission" | "busy" | "about" | "quit" | "hide" | "reopen" | "settings"
         | "login" | "restart"),
     ) = body["sample"].as_str()
@@ -223,7 +242,7 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
             window.app_handle().exit(1);
             return Err(());
         }
-        if matches!(client, "create" | "update" | "again") {
+        if matches!(client, "create" | "update" | "again" | "hold") {
             let run = window.state::<Run>();
             let tickets = run.tickets.lock().map_err(|_| ())?;
             let count = if client == "again" { 2 } else { 1 };
@@ -289,7 +308,8 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
         | "Billing" | "Issue" | "06" | "42" | "44" | "46" | "47" | "48" | "49" | "55" | "57"
         | "Reopened" | "Licenses" | "31" | "Three" | "Restored" | "Login" | "Check"
         | "Connect" | "Header" | "Unsupported" | "Shown" | "Removed" | "01" | "Tested"
-        | "NoTls" | "Cancelled" | "24" | "26" | "Model" | "Concerns"),
+        | "NoTls" | "Cancelled" | "24" | "26" | "Model" | "Concerns" | "Settings"
+        | "Connection" | "Confirmation" | "Drafts" | "Results" | "Hold"),
     ) = body["action"]
         .as_str()
         .and_then(|action| action.strip_prefix("capture"))
@@ -507,6 +527,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             | "update"
             | "receipt"
             | "again"
+            | "hold"
     ) {
         let child = samples.last_mut().ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
@@ -544,7 +565,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             )
             .map_err(|_| ())
         };
-        if matches!(client, "create" | "update" | "again" | "receipt") {
+        if matches!(client, "create" | "update" | "again" | "hold" | "receipt") {
             let mut ids = run.tickets.lock().map_err(|_| ())?;
             if client == "receipt" {
                 let ticket = call(
@@ -566,6 +587,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             let statements = match client {
                 "create" => vec!["CREATE TABLE public.proof_items AS SELECT 1 AS id"],
                 "update" => vec![update],
+                "hold" => vec!["SELECT pg_sleep(0)"],
                 _ => vec![update, "DELETE FROM public.proof_items"],
             };
             for sql in statements {

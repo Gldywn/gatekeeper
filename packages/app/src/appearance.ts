@@ -76,7 +76,7 @@ export function palette(root: HTMLElement, initial: Color = "Graphite") {
     const dialog = document.createElement("dialog");
     dialog.id = "palette";
     dialog.setAttribute("aria-label", "Connection color");
-    dialog.innerHTML = `<header><strong>Connection color</strong><span>${color === "Graphite" ? "Default" : color}</span></header><div>${colors.map((c) => `<button type="button" title="${c}" data-color="${c}" aria-label="${c}" aria-pressed="${c === color}">${checkIcon}</button>`).join("")}</div>`;
+    dialog.innerHTML = `<header><strong>Connection color</strong><span>${color === "Graphite" ? "Default" : color}</span></header><div>${colors.map((c) => `<button type="button" title="${c}" data-color="${c}" aria-label="${c}" aria-pressed="${c === color}"><i>${checkIcon}</i></button>`).join("")}</div>`;
     document.body.append(dialog);
     const position = () => {
       const rect = trigger.getBoundingClientRect();

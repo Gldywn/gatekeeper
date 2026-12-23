@@ -448,18 +448,24 @@ function shell(body: Body): unknown {
       const current = directory.find((profile) => profile.editId === body.editId);
       const profileId = current?.profileId ?? crypto.randomUUID();
       const fields = body.fields as Profile;
+      const same =
+        current &&
+        !body.ca &&
+        (["host", "serverName", "port", "database", "user", "tls"] as const).every(
+          (key) => (current[key] ?? "") === fields[key],
+        );
       const profile: Profile = {
         ...fields,
         name: savedName(fields.name),
         profileId,
         editId: profileId,
-        destinationRevision: profileId,
+        destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
         settings: {
           color: body.color as Profile["settings"]["color"],
           schemaAccess: false,
           recentlyResolved: 20,
         },
-        hasPassword: !!body.password,
+        hasPassword: !!body.password || !!current?.hasPassword,
         caName: null,
         readOnly: !!body.readOnly,
       };

@@ -63,6 +63,14 @@ body:has(.gk) > .tabulator-tooltip {
 * {
   box-sizing: border-box;
 }
+:where(.mac, .gk, :host(.pv)) :focus-visible,
+.gk-grid .tabulator-tableholder:focus-visible,
+.deny-field:has(> input:focus-visible),
+.mac :is(.filter, .paste, .issue-types label):has(> input:focus-visible),
+.mac .destination-line:has(> .choose-connection:focus-visible) {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
 html,
 body {
   overflow-x: clip;
@@ -221,7 +229,6 @@ body {
   background: var(--hi);
 }
 .gear:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .gear svg {
@@ -271,10 +278,6 @@ body {
   transform: translateX(16px);
   background: var(--ok);
 }
-.switch:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 /* ---- Option menu ---- */
 .dd-menu {
   position: absolute;
@@ -311,7 +314,6 @@ body {
   background: var(--hi);
 }
 .dd-opt:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 /* So a hovered row's highlight never meets the selected one's. */
@@ -566,8 +568,6 @@ body {
   text-underline-offset: 3px;
 }
 .est-tip:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 3px;
 }
 .est-pop {
@@ -655,7 +655,6 @@ body {
   color: var(--text);
 }
 .deny-open:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .btn.reject {
@@ -679,8 +678,7 @@ body {
   border: 1px solid var(--edge);
   border-radius: 7px;
 }
-.deny-field:focus-within {
-  outline: 2px solid var(--amber);
+.deny-field:has(> input:focus-visible) {
   outline-offset: 1px;
 }
 .dbar .deny-field {
@@ -724,8 +722,6 @@ body {
   cursor: not-allowed;
 }
 .btn:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 4px;
 }
 
@@ -1034,7 +1030,6 @@ body {
   color: var(--text);
 }
 .detail-close:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .pane-close[hidden] {
@@ -1058,9 +1053,6 @@ body {
 }
 .gk-grid .tabulator-tableholder {
   background: var(--sunken);
-}
-.gk-grid .tabulator-tableholder:focus {
-  outline: none;
 }
 .gk-grid .tabulator-header {
   border-bottom: 1px solid var(--edge);
@@ -1265,7 +1257,6 @@ body {
   cursor: pointer;
 }
 .act-day-head:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -1355,7 +1346,6 @@ body {
   background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 .act-month-head:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .act-month-head .act-day-chev {
@@ -1420,7 +1410,6 @@ body {
   text-decoration-color: var(--amber);
 }
 .act-retry:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
   border-radius: 3px;
 }
@@ -1475,7 +1464,6 @@ body {
   background: var(--hi);
 }
 .flyout:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .flyout svg {
@@ -1542,7 +1530,6 @@ body {
   background: var(--hi);
 }
 .flyout-opt:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .flyout-opt svg {
@@ -1705,7 +1692,6 @@ body {
   cursor: pointer;
 }
 .set-select:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 
@@ -1741,10 +1727,6 @@ body {
 .card .sql.pinned .copy-sql {
   place-self: start end;
   margin: 6px;
-}
-.card .sql:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
 }
 /* The hint sits on the fade's solid part, so the text under it never shows through. */
 .sql-frame::after {
@@ -1799,7 +1781,6 @@ body {
   padding: 8px 10px;
 }
 .confirm-input:focus-visible {
-  outline: 2px solid var(--danger);
   outline-offset: 1px;
 }
 .nb-msg[hidden] {
@@ -1921,11 +1902,6 @@ body {
   height: 2px;
   clip-path: none;
 }
-.ex-radio:focus-visible,
-.ex-check:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-}
 .ex-radio:disabled,
 .ex-check:disabled {
   opacity: 0.5;
@@ -1994,7 +1970,6 @@ body {
   cursor: pointer;
 }
 .ex-month-toggle:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -2111,7 +2086,6 @@ body {
   fill: var(--amber);
 }
 .cta-fab:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 
@@ -2189,10 +2163,6 @@ code.tool {
 .ver-dock:hover {
   color: var(--text);
   background-color: var(--surface);
-}
-.ver-dock:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
 }
 /* Centring the box leaves the glyph 0.75px too high (measured at 5x). */
 .ver-dock svg {
@@ -2362,11 +2332,13 @@ code.tool {
 }
 /* The count takes the label's own size, so it shares its baseline and never sits low. */
 .pane-tab {
+  --tab-inset: 6px;
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 0;
+  margin-inline: calc(-1 * var(--tab-inset));
+  padding: 0 var(--tab-inset);
   border: 0;
   background: none;
   color: var(--faint);
@@ -2389,8 +2361,7 @@ code.tool {
 .pane-tab::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: var(--tab-inset);
   bottom: -1px;
   height: 2px;
   border-radius: 2px;
@@ -2410,8 +2381,7 @@ code.tool {
   }
 }
 .pane-tab:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: -1px;
+  outline-offset: -2px;
   border-radius: 4px;
 }
 .pane-tab .n {
@@ -2509,7 +2479,6 @@ code.tool {
     inset 0 -1px color-mix(in srgb, var(--amber) 10.2%, transparent);
 }
 .ix-row:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .ix-mark {
@@ -2830,8 +2799,15 @@ code.tool {
   font-size: 12px;
 }
 .res-tools {
+  --result-action-size: 27px;
   display: flex;
   gap: var(--s2);
+}
+.res-tools .flyout-wrap {
+  display: flex;
+}
+.res-tools .flyout {
+  height: var(--result-action-size);
 }
 .res-pg {
   display: flex;
@@ -2892,7 +2868,6 @@ code.tool {
 }
 .res-bar .res-pager .tabulator-page:focus-visible,
 .res-bar .res-pager .tabulator-page-size:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .res-pager label {
@@ -2904,8 +2879,7 @@ code.tool {
 /* Enlarge: an icon-only twin of Copy and Export at their painted height, their 13px icon in it.
    Whole pixels on purpose: an icon offset by a fraction rounds apart from its box, a pixel off. */
 .res-zoom {
-  width: 27px;
-  height: 27px;
+  width: var(--result-action-size);
   padding: 0;
   justify-content: center;
 }
@@ -2942,10 +2916,8 @@ code.tool {
 .results-card .res-zoom {
   display: none;
 }
-/* The rows take the focus as the dialog opens; the grid's own rule hides it, so it shows here,
-   drawn inside since the grid clips its overflow. */
-.results-card .gk-grid .tabulator-tableholder:focus-visible {
-  outline: 2px solid var(--amber);
+/* The grid clips its overflow. */
+.gk-grid .tabulator-tableholder:focus-visible {
   outline-offset: -2px;
 }
 /* The Queue carried into the dialog while its tab is out of sight: the tab's own label and amber
@@ -2974,7 +2946,6 @@ code.tool {
   color: var(--text);
 }
 .results-queue:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 .results-queue .n {
@@ -3039,8 +3010,6 @@ code.tool {
   color: var(--text);
 }
 .rq-row:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 4px;
 }
 #detail .rq-body > .pd-who {
@@ -3210,8 +3179,6 @@ code.tool {
   cursor: default;
 }
 .lg:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
   border-radius: 3px;
 }
 .lg-pop {
@@ -3474,7 +3441,6 @@ code.tool {
   color: var(--text);
 }
 .pane-back:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: 1px;
 }
 
