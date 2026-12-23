@@ -454,8 +454,15 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   width: 200px;
   height: 12px;
   margin-left: auto;
-  background: linear-gradient(90deg, #ffce77 var(--pct), #50515b var(--pct));
-  mask-image: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 5px);
+  /* WebKit can paint a gradient through a meter mask all the way to the sheet edge. */
+  background: repeating-linear-gradient(90deg, #50515b 0 2px, transparent 2px 5px);
+}
+.meter::before {
+  content: "";
+  display: block;
+  width: var(--pct);
+  height: 100%;
+  background: repeating-linear-gradient(90deg, #ffce77 0 2px, transparent 2px 5px);
 }
 .value,
 .percent {
