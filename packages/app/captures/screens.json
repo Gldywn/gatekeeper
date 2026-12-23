@@ -29,8 +29,6 @@
     "see dialog.confirm-change[open] .typed input"
   ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
-  "veil-clear": ["open=settings&veil=clear", "see .tabs .service[aria-pressed=true]"],
-  "veil-diffuse": ["open=settings&veil=diffuse", "see .tabs .service[aria-pressed=true]"],
   "settings-tab-hover": [
     "open=settings",
     "see .tabs .service[aria-pressed=true]",

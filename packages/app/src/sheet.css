@@ -6,6 +6,10 @@
   --sheet-header: 86px;
   --sheet-mark: 38px;
   --close-size: 30px;
+  --veil: brightness(0.82);
+  --veil-focus: blur(4px);
+  --veil-covered: blur(2px) brightness(0.69);
+  --veil-duration: 200ms;
   --confirm-width: 432px;
   --confirm-inset: var(--s4);
 }
@@ -45,52 +49,17 @@ dialog.sheet-host {
   height: var(--limit);
 }
 
-.app-sheet::backdrop {
+dialog:is(.app-sheet, .results-overlay)::backdrop {
   background: transparent;
 }
-.mac::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  pointer-events: none;
-  background: #a4a7b336;
-  opacity: 0;
-}
-.mac:has(:is(.app-sheet, .results-overlay)[open])::after {
-  opacity: 1;
-}
-/* Only the covered sheet gets the second veil. A backdrop would dim the window twice. */
-.mac:has(> .app-sheet[open]) .sheet-host[open]::after,
-.mac > .app-sheet[open]:has(~ .app-sheet[open])::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  border-radius: inherit;
-  background: #27282e66;
-  pointer-events: none;
-}
-.mac:has(> .confirm-change[open]) .sheet-host[open] {
-  filter: blur(2px) saturate(0.65);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .mac > :is(header, main),
-  .sheet-host {
-    transition: filter var(--dur-micro) var(--ease);
-  }
-  .mac::after {
-    transition: opacity var(--dur-micro) var(--ease);
-  }
-  .app-sheet[open],
-  .app-sheet[open]::after {
-    animation: sheet-in var(--dur-short) var(--ease-out);
-  }
-}
-/* A modal is in the top layer. Filtering its ancestors leaves the modal itself sharp. */
-.mac:has(:is(.app-sheet, .results-overlay)[open]) {
+
+/* WebKit can skip backdrop filters. Modal dialogs stay sharp in the top layer. */
+.mac:has(main > .gk):has(:is(.app-sheet, .results-overlay)[open]) {
   & > :is(header, main) {
-    filter: blur(3px) saturate(0.7);
+    filter: var(--veil);
+  }
+  & > main > .gk {
+    filter: var(--veil-focus);
   }
   & :is(header, aside, .gk) :not(dialog[open], dialog[open] *) {
     &,
@@ -98,6 +67,21 @@ dialog.sheet-host {
     &::after {
       animation-play-state: paused;
     }
+  }
+}
+/* A second dialog covers its parent without filtering the dashboard a second time. */
+.mac:has(> .app-sheet[open]) .sheet-host[open],
+.mac > .app-sheet[open]:has(~ .app-sheet[open]) {
+  filter: var(--veil-covered);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mac > :is(header, main),
+  .mac > main > .gk,
+  .app-sheet {
+    transition: filter var(--veil-duration) ease-out;
+  }
+  .app-sheet[open] {
+    animation: sheet-in var(--dur-short) var(--ease-out);
   }
 }
 @keyframes sheet-in {
