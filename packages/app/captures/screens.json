@@ -52,6 +52,7 @@
     "see .flow.model"
   ],
   "usage-detail": ["open=settings", "click .more-data", "see dialog.usage-detail[open]"],
+  "quit-over-usage": ["open=settings&running=12&view=quit", "see dialog.quit[open]"],
   "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
   "agent-revoke": [
     "open=agents",
@@ -163,6 +164,11 @@
   "audit-export": ["view=export", "see dialog.audit-export[open]"],
   "about": ["open=about", "see dialog.about[open]"],
   "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],
+  "update-over-settings": [
+    "view=checkUpdate&update=available&wait=400",
+    "see .preferences[open]",
+    "see dialog[open] .notes"
+  ],
   "update-dock": [
     "open=checkUpdate&update=available",
     "click .confirm-change button[autofocus]",
@@ -185,6 +191,13 @@
     "see .auto-hive",
     "click .bar .gear",
     "see .settings-card"
+  ],
+  "judging-models": [
+    "view=pending&judging=1&auto=1&wait=60000",
+    "see .auto-hive",
+    "click .bar .gear",
+    "click .preferences [data-model]",
+    "see .tabs .models[aria-pressed=true]"
   ],
   "model-cutoffs": [
     "open=settings",

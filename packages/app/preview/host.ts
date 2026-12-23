@@ -503,12 +503,16 @@ window.__TAURI__ = {
   },
 };
 
+export function desktop(payload: string) {
+  for (const handler of listeners.get("desktop") ?? []) handler({ payload });
+}
+
 if (scenario.open) {
   const payload = scenario.open;
   // Like a menu command, sent once the window has drawn its first screen.
   const send = () => {
     if (!document.querySelector("main")?.childElementCount) return setTimeout(send, 100);
-    for (const handler of listeners.get("desktop") ?? []) handler({ payload });
+    desktop(payload);
   };
   setTimeout(send, 100);
 }

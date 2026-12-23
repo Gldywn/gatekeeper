@@ -1,5 +1,5 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
-import "./host";
+import { desktop } from "./host";
 import "../src/main";
 import { scenario } from "./fixtures";
 
@@ -24,6 +24,12 @@ if (view) {
     if (view === "add" || view === "import") {
       if (scenario.profiles) await click(".add button");
       if (view === "import") await click(".import-offers button");
+    } else if (view === "quit") {
+      await click(".more-data");
+      desktop("quit");
+    } else if (view === "checkUpdate") {
+      await click(".bar .gear");
+      desktop("checkUpdate");
     } else if (view === "test") {
       await click("main .btn");
       const fields = {
