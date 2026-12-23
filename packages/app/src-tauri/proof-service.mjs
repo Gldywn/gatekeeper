@@ -13,12 +13,12 @@ globalThis.fetch = async (url, options) => {
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
-    if (req.method === "GET" && req.url === "/v1/models" && !body)
-      return res.end(JSON.stringify({ models: [{ name: "jev-1.13.0" }] }));
     if (req.method !== "POST" || req.url !== "/v1/systemone") return res.writeHead(400).end();
+    // The proof app types a UUID as its key. TypeSafe answers 401 to a wrong one.
+    if (!/^Bearer [0-9a-f-]{36}$/.test(req.headers.authorization)) return res.writeHead(401).end();
     const { state, questions, model } = JSON.parse(body);
     if (
-      state.sql !== "SELECT pg_sleep ( $1 )" &&
+      !["SELECT $1", "SELECT pg_sleep ( $1 )"].includes(state.sql) &&
       !/^SELECT (marker|email) FROM public \. invoices WHERE id = \$1$/.test(state.sql)
     )
       return res.writeHead(400).end();

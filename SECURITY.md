@@ -137,7 +137,8 @@ the request pending and prevents automatic dispatch on that request.
 
 The app stores the model key in its Keychain vault. Saving the first key
 does not activate the model. Only selecting the model lets the private
-service send reads for evaluation. The connection test requests model metadata only.
+service send reads for evaluation. The connection test never sends a proposed read.
+It asks Google for model metadata and sends TypeSafe the fixed statement `SELECT 1`.
 The selected model checks reads across connections, even when Auto mode is
 off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
