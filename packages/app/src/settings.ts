@@ -1,6 +1,6 @@
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Color, failure, heading } from "./appearance";
+import { type Color, failure, heading, setText } from "./appearance";
 import { getModels, recipient } from "./models";
 import { connectionControls, explain, helpAuto, modeDescription } from "./modes";
 import type { Directory, Profile } from "./profile";
@@ -85,7 +85,7 @@ export function preferences(
       enabled: !enabled,
     };
     bar.setAttribute("aria-checked", String(enabled));
-    bar.querySelector(".auto-value")!.textContent = enabled ? "On" : "Off";
+    setText(bar.querySelector(".auto-value"), enabled ? "On" : "Off");
     const recipientName = panel.querySelector("[data-recipient]");
     if (recipientName && model && selected?.inUse) recipientName.innerHTML = recipient(model);
     for (const toggle of panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>(

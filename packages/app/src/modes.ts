@@ -12,6 +12,7 @@ import {
 } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
 import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
+import { setText } from "./appearance";
 import { type ConnectionFailure, connectionError } from "./controls";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
@@ -439,8 +440,8 @@ function connectionStatus(
     const time = pop.querySelector("time");
     if (time) {
       const age = mode?.age;
-      time.textContent = age == null ? "" : relAge(Date.now() - 1000 * age);
-      pop.querySelector(".upcoming")!.textContent = lost ? retry : nextCheck(age ?? 0);
+      setText(time, age == null ? "" : relAge(Date.now() - 1000 * age));
+      setText(pop.querySelector(".upcoming"), lost ? retry : nextCheck(age ?? 0));
     }
   };
 }
