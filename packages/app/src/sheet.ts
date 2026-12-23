@@ -1,3 +1,29 @@
+export function showConfirmation(dialog: HTMLDialogElement) {
+  const parent = document.querySelector<HTMLElement>(".sheet-host[open], body > .app-sheet[open]");
+  showSheet(dialog);
+  if (!parent) return;
+
+  // A modal lives in the top layer. Its containing block is the viewport, even over a sheet.
+  const placement = new CSSStyleSheet();
+  document.adoptedStyleSheets.push(placement);
+  const align = () => {
+    const { top, height } = parent.getBoundingClientRect();
+    const y = top + (height - dialog.offsetHeight) / 2;
+    const inset = Math.round(Math.max(16, Math.min(y, innerHeight - dialog.offsetHeight - 16)));
+    placement.replaceSync(
+      `.mac dialog.app-sheet.confirm-change[open]:last-of-type { top: ${inset}px; bottom: auto; margin-block: 0 }`,
+    );
+  };
+  const resize = new ResizeObserver(align);
+  resize.observe(parent);
+  resize.observe(dialog);
+  align();
+  dialog.addEventListener("close", () => {
+    resize.disconnect();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== placement);
+  });
+}
+
 export function showSheet(dialog: HTMLDialogElement) {
   dialog.classList.add("app-sheet");
   showDialog(dialog);

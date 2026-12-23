@@ -5,7 +5,7 @@ import { confirmChange, type Message } from "./profile";
 import { delay, seal } from "./readiness";
 import type { Snapshot } from "./review";
 import { type Running, waitForQuery } from "./service";
-import { showSheet } from "./sheet";
+import { showConfirmation } from "./sheet";
 
 export const causes = {
   download: "The update couldn’t be downloaded.",
@@ -76,7 +76,7 @@ const dom: Ui = {
     // Like the readiness shield: a quick update goes straight to the relaunch.
     const timer = setTimeout(() => {
       document.body.append(dialog);
-      showSheet(dialog);
+      showConfirmation(dialog);
     }, delay);
     return () => {
       clearTimeout(timer);
@@ -325,7 +325,7 @@ export function screen(main: HTMLElement, version: string): Screen {
         if (!cancel()) event.preventDefault();
       };
       document.body.append(dialog);
-      showSheet(dialog);
+      showConfirmation(dialog);
       return () => {
         dialog.close();
         dialog.remove();

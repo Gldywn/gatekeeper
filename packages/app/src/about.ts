@@ -3,7 +3,7 @@ import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { escapeName } from "../../ui/src/html";
 import { xIcon } from "../../ui/src/icons";
 import notices from "../../ui/THIRD-PARTY-NOTICES.txt?raw";
-import { showSheet } from "./sheet";
+import { showConfirmation } from "./sheet";
 
 export function about(version: string) {
   const dialog = document.createElement("dialog");
@@ -27,5 +27,5 @@ export function about(version: string) {
     show.hidden = true;
     text.focus();
   };
-  showSheet(dialog);
+  showConfirmation(dialog);
 }
