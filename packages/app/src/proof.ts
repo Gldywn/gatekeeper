@@ -86,6 +86,16 @@ async function proveRead(mode: unknown) {
   const checkText = async (selector: string, name: string) => {
     if ((await wait(selector)).textContent !== name) throw Error("unexpected text");
   };
+  const back = async () => {
+    if (front(".pane-back")?.offsetWidth) await click(".pane-back");
+  };
+  // The next request can already be open, hiding the list on narrow windows.
+  const open = async (id: string) => {
+    await back();
+    const request = CSS.escape(id);
+    await click(`#listQueue .ix-row.pend[data-row="${request}"]:enabled`);
+    await wait(`#queue [data-card="${request}"]`);
+  };
   const entry = '.library [data-open="jev-1.13.0"]';
   const selectModel = async () => {
     await click(".bar .gear");
@@ -305,13 +315,9 @@ async function proveRead(mode: unknown) {
         };
         const row = (id: string) => `[data-row="${CSS.escape(id)}"]`;
         const approve = async (id: string) => {
-          await click(`#listQueue .pend${row(id)}`);
+          await open(id);
           await click(`[data-card="${CSS.escape(id)}"] [data-approve]:enabled`);
           await wait(`#listQueue .done${row(id)}, [data-run="${CSS.escape(id)}"]`);
-        };
-        const back = async () => {
-          if (front(".pane-back")?.offsetWidth) await click(".pane-back");
-          await sleep(220);
         };
         if (model) {
           check = "settings";
@@ -357,7 +363,7 @@ async function proveRead(mode: unknown) {
           const read = reads[0];
           await wait(`#listQueue .done${row(read)}`);
           const held = reads[1];
-          await click(`#listQueue .pend${row(held)}`);
+          await open(held);
           await snap("24", ".cs-auto:not(.fn) .finding");
           await run("delivered");
           await click(".bar .gear");
@@ -730,12 +736,6 @@ async function proveRead(mode: unknown) {
     if (!multi) {
       const submit = async (sample: "create" | "update" | "again" | "hold") =>
         JSON.parse((await invoke("captureSample", sample)) as string) as string[];
-      // History can include the previous decision before the pending list catches up.
-      const open = async (id: string) => {
-        const request = CSS.escape(id);
-        await click(`#listQueue .ix-row.pend[data-row="${request}"]:enabled`);
-        await wait(`#queue [data-card="${request}"]`);
-      };
       check = "arm";
       await focus();
       const [create] = await submit("create");
@@ -828,7 +828,7 @@ async function proveRead(mode: unknown) {
     }
     if (multi) {
       check = "settings";
-      await click(".pane-close:not([hidden])");
+      await click(innerWidth === 440 ? ".pane-back" : ".pane-close:not([hidden])");
       await click(".bar .gear");
       await click('.preferences [data-setting="schemaAccess"]:not(:checked):enabled');
       await wait('[data-setting="schemaAccess"]:checked:enabled');
