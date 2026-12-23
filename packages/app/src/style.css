@@ -476,8 +476,22 @@ main .gk :disabled {
   opacity: 0.48;
   pointer-events: none;
 }
-main .gk span.pane-tab,
-main .gk span.ver-dock {
+main .gk .ver-dock {
+  gap: 4px;
+  font-weight: 450;
+}
+.ver-dock .available {
+  display: none;
+}
+main[data-update] .ver-dock .available {
+  display: inline-flex;
+  color: var(--ok);
+  margin-left: 2px;
+}
+.mac .ver-dock svg {
+  transform: none;
+}
+main .gk span.pane-tab {
   pointer-events: none;
 }
 /* Escape moves focus off the drawer to this non-interactive pane. */

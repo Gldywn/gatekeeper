@@ -1,4 +1,6 @@
+import { escapeName } from "../../ui/src/html";
 import {
+  arrowUpCircleIcon,
   botIcon,
   checkIcon,
   chevronLeft,
@@ -12,8 +14,7 @@ import {
 import { autoIcon } from "../../ui/src/render/auto";
 import { mention } from "../../ui/src/render/connection";
 import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
-import { versionDockHtml } from "../../ui/src/render/version";
-import { relief } from "./appearance";
+import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
@@ -77,7 +78,6 @@ function instructions(profile: { name: string }) {
 }
 
 export function queue(version: string, profile?: { name: string; database: string }) {
-  const chip = versionDockHtml({ kind: "ok", version });
   const marks = ["claude", "codex", "opencode"]
     .map((client) => `<span class="ae-tile">${harnessIcon(client)}</span>`)
     .join("");
@@ -103,7 +103,7 @@ export function queue(version: string, profile?: { name: string; database: strin
       ${profile ? instructions(profile) : ""}
     </div></div>
     <footer class="status-bar">
-      <span class="ver-dock ${chip.cls}">${chip.html}</span>
+      <button type="button" class="ver-dock" aria-haspopup="dialog" title="Settings"><span class="sr-only">Settings</span>Version <span class="num">${escapeName(version)}</span><span class="available" title="${updateAvailable}">${arrowUpCircleIcon}<span class="sr-only">${updateAvailable}</span></span></button>
       <div class="cta-cluster">
         <button type="button" class="cta-fab star twinkle" aria-label="Star Gatekeeper on GitHub">${starGlyph}<span class="cta-lbl">Star on GitHub</span></button>
         <button type="button" class="cta-fab fb" aria-haspopup="dialog" aria-label="Give feedback">${feedbackGlyph}<span class="cta-lbl">Give feedback</span><strong hidden></strong></button>

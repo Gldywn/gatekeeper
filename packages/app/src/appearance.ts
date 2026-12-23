@@ -21,6 +21,7 @@ function pattern() {
 }
 
 export const relief = pattern();
+export const updateAvailable = "An update is available.";
 export const failure = `<div role="alert" hidden class="warning failure">Changes couldn’t be saved. Try again.</div>`;
 // The mark of a running query, for a wait that has no progress bar. The text beside it, or the
 // control it holds, already says what for.

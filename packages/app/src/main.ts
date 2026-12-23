@@ -63,6 +63,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
+    panel.querySelector<HTMLButtonElement>(".ver-dock")!.onclick = () => showSettings();
     panel.querySelector<HTMLButtonElement>(".cta-fab.star")!.onclick = () => {
       void window.__TAURI__.core
         .invoke("shell", { action: "repository" })

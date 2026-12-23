@@ -1,6 +1,6 @@
 import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { externalLinkIcon, xCircleIcon } from "../../ui/src/icons";
-import { relief, spinner } from "./appearance";
+import { relief, spinner, updateAvailable } from "./appearance";
 import { confirmChange, type Message } from "./profile";
 import { delay, seal } from "./readiness";
 import type { Snapshot } from "./review";
@@ -143,7 +143,7 @@ function notes() {
 
 async function offerUpdate(main: HTMLElement, checked = false) {
   const accepted = await decorated(
-    "An update is available.",
+    updateAvailable,
     notes(),
     "Install and restart",
     "Later",
@@ -330,9 +330,13 @@ export function screen(main: HTMLElement, version: string): Screen {
         dialog.remove();
       };
     },
-    offer: (checked) => offerUpdate(main, checked),
-    current: () =>
-      decorated(
+    offer: (checked) => {
+      main.toggleAttribute("data-update", true);
+      return offerUpdate(main, checked);
+    },
+    current: () => {
+      main.removeAttribute("data-update");
+      return decorated(
         "You’re running the latest version of Gatekeeper.",
         `Version ${version}`,
         "OK",
@@ -341,7 +345,8 @@ export function screen(main: HTMLElement, version: string): Screen {
           dialog.classList.add("current");
           dialog.insertAdjacentHTML("afterbegin", relief);
         },
-      ),
+      );
+    },
     failed: (checked) => failed("download", checked),
     misplaced: showMisplaced,
   };
