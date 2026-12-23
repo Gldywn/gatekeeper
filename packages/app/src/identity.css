@@ -197,12 +197,6 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.mac .word-gap {
-  font-family: var(--font-mono);
-  letter-spacing: 0;
-  white-space: normal;
-  word-spacing: calc(6px - 1ch);
-}
 .question-mark {
   margin-inline-start: 3px;
 }
