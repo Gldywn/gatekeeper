@@ -1713,6 +1713,24 @@ fn a_waiting_card_keeps_its_findings_until_the_new_inspection_finishes() {
 }
 
 #[test]
+fn removing_the_last_mark_clears_a_waiting_writes_possible_hit() {
+    let profile = Uuid::new_v4();
+    let mut reviews = Reviews::with_read(profile);
+    let (&reference, card) = reviews.cards.iter_mut().next().unwrap();
+    card.result = None;
+    let hit =
+        json!({"schema":"public","table":"orders","column":"status","property":"personal_data"});
+    card.view =
+        json!({"verdict":"write","permissions":{"unresolved":true,"hits":[hit],"columns":[]}});
+    reviews.refresh_permissions(profile, &json!({"marks":[]}), &[hit], None);
+    let card = reviews.cards.get_mut(&reference).unwrap();
+    assert_eq!(card.view["permissions"]["refreshing"], true);
+    let cleared = json!({"unresolved":false,"columns":[],"hits":[]});
+    card.inspected(json!({"permissions":cleared}));
+    assert_eq!(card.view["permissions"], cleared);
+}
+
+#[test]
 fn facts_arriving_during_a_reservation_survive_a_routine_hold() {
     let mut reviews = Reviews::with_read(Uuid::new_v4());
     let (&reference, card) = reviews.cards.iter_mut().next().unwrap();

@@ -143,58 +143,90 @@ it("treats field notation as a one-argument call unless its base is a table row"
   ]);
 });
 
-it("keeps qualified and unqualified references in every clause and flags extra scopes", () => {
-  expect(
-    postgresPermissions(
-      "SELECT a.* FROM lab.t a JOIN other b ON b.id=a.id WHERE phone IS NOT NULL GROUP BY a.id ORDER BY b.cost",
-    ),
-  ).toEqual({
-    sources: [
-      { name: "t", schema: "lab", alias: "a" },
-      { name: "other", alias: "b" },
+it("keeps references with the FROM items visible in their clause", () => {
+  const plan = postgresPermissions(
+    "SELECT a.* FROM lab.t a JOIN other b ON b.id=a.id WHERE phone IS NOT NULL GROUP BY a.id ORDER BY b.cost",
+  );
+  expect(plan).toMatchObject({
+    sources: [{ name: "t", schema: "lab" }, { name: "other" }],
+    items: [
+      { alias: "a", source: 0 },
+      { alias: "b", source: 1 },
+      { left: 0, right: 1 },
     ],
     fields: expect.arrayContaining([
-      { qualifier: "a" },
-      { qualifier: "b", name: "id" },
-      { name: "phone" },
-      { name: "cost", qualifier: "b" },
+      expect.objectContaining({ qualifier: "a", name: undefined, scope: [[2]] }),
+      expect.objectContaining({ qualifier: "b", name: "id", scope: [[0, 1]] }),
+      expect.objectContaining({ name: "phone", scope: [[2]] }),
+      expect.objectContaining({ name: "cost", qualifier: "b", scope: [[2]] }),
     ]),
-    unresolved: false,
     read: true,
+    unresolved: false,
   });
   expect(postgresPermissions("DELETE FROM t WHERE id = 1")).toMatchObject({
     read: false,
     fields: [{ name: "id" }],
   });
   expect(postgresPermissions("INSERT INTO t SELECT id FROM u")?.read).toBe(false);
-  expect(postgresPermissions("SELECT * FROM t JOIN u USING(id)")?.fields).toContainEqual({
-    name: "id",
-    using: 1,
-  });
   expect(
     postgresPermissions(
       "SELECT DISTINCT ON (b) a AS b FROM t GROUP BY a,b ORDER BY b, t.b",
     )?.fields.filter((f) => f.output),
-  ).toEqual([
-    { name: "b", output: true },
-    { name: "b", output: true },
+  ).toHaveLength(2);
+  expect(postgresPermissions("SELECT a FROM t UNION SELECT b FROM u")?.fields).toMatchObject([
+    { name: "a", scope: [[0]] },
+    { name: "b", scope: [[1]] },
   ]);
-  expect(
-    postgresPermissions("SELECT a.id FROM a JOIN b USING(id) JOIN c USING(name) CROSS JOIN d")
-      ?.sources,
-  ).toEqual([
-    { name: "a", joins: [1, 2] },
-    { name: "b", joins: [1, -2] },
-    { name: "c", joins: [-1] },
-    { name: "d" },
+  expect(postgresPermissions("WITH t AS (SELECT x FROM t a(x)) SELECT * FROM t")?.sources).toEqual([
+    { name: "t" },
   ]);
-  expect(postgresPermissions("SELECT 1 FROM a JOIN b USING(id,id)")).toMatchObject({
+  expect(postgresPermissions("SELECT * FROM (SELECT * FROM t TABLESAMPLE SYSTEM(1)) x")).toBeNull();
+  expect(postgresPermissions("SELECT FROM (")).toBeNull();
+});
+
+it("keeps only grammar relations when binding stops", () => {
+  expect(postgresPermissions("SELECT phone FROM mydb.public.users")).toMatchObject({
+    sources: [{ schema: "public", name: "users" }],
+    items: [],
+    fields: [],
+    read: false,
     unresolved: true,
-    fields: [{ name: "id", using: 1 }],
   });
-  expect(postgresPermissions("SELECT x FROM (SELECT id AS x FROM t) s")?.unresolved).toBe(true);
-  expect(postgresPermissions("SELECT * FROM t a(x)")?.unresolved).toBe(true);
-  expect(postgresPermissions("SELECT a FROM t UNION SELECT b FROM u")?.unresolved).toBe(true);
+  const insert = postgresPermissions(
+    "INSERT INTO backups(users) SELECT to_jsonb(users) FROM users RETURNING users",
+  );
+  expect(insert?.fields).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "users", scope: [[1]] }),
+      expect.objectContaining({ name: "users", scope: [[0]] }),
+    ]),
+  );
+});
+
+it("only trusts exact derived column lists", () => {
+  const outputs = (query: string) =>
+    postgresPermissions(`SELECT * FROM (${query}) s`)?.items.at(-1)?.outputs;
+  for (const target of [
+    "p.* AS phone",
+    "(p).* AS phone",
+    "lower(sku)",
+    "sku::text",
+    "CASE WHEN true THEN sku END",
+    "ROW(sku)",
+    "1+1",
+  ]) {
+    expect(outputs(`SELECT ${target} FROM products p`), target).toBeNull();
+  }
+  expect(outputs("SELECT p.* FROM products p UNION ALL SELECT * FROM products")).toBeNull();
+  expect(outputs("SELECT lower(sku) AS a FROM products UNION ALL SELECT phone FROM users")).toEqual(
+    ["a"],
+  );
+  expect(outputs("VALUES (1,2), (3,4)")).toEqual(["column1", "column2"]);
+  const write = postgresPermissions(
+    "WITH gone AS (DELETE FROM users RETURNING phone AS x) SELECT x FROM gone",
+  );
+  expect(write).toMatchObject({ read: false, unresolved: false, tablesOnly: true });
+  expect(write?.items.at(-1)?.outputs).toBeNull();
 });
 
 it("checks each complete model input in the adapter's own units", async () => {

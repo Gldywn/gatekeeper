@@ -23,31 +23,9 @@ import {
 import { hasOption } from "./classify";
 import { readPg } from "./parse";
 
-type Node = Record<string, unknown>;
+import { list, type Node, node, only, strings, withScope } from "./scope";
+
 type Ctes = Map<string, Block[]>;
-
-function node(value: unknown): value is Node {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function list(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-// A wrapped node, { Kind: body }, as its kind and body.
-function only(value: unknown): [string, Node] | null {
-  if (!node(value)) return null;
-  const keys = Object.keys(value);
-  return keys.length === 1 && node(value[keys[0]]) ? [keys[0], value[keys[0]] as Node] : null;
-}
-
-function strings(value: unknown): string[] {
-  return list(value).flatMap((item) =>
-    node(item) && node(item.String) && typeof item.String.sval === "string"
-      ? [item.String.sval]
-      : [],
-  );
-}
 
 function conjuncts(expr: unknown): unknown[] {
   const bool = node(expr) ? expr.BoolExpr : null;
@@ -427,30 +405,20 @@ class Walker {
     }
   }
 
-  // Without RECURSIVE a CTE body sees only the CTEs before it, and a name it reuses is a table;
-  // with it, every body sees them all.
   private ctes(clause: unknown, outer: Ctes, depth: number, owner: Node): Ctes {
-    if (!node(clause)) return outer;
-    const scope = new Map(outer);
-    const items = list(clause.ctes).map((item) => {
-      const cte = node(item) && node(item.CommonTableExpr) ? item.CommonTableExpr : null;
-      if (!cte || typeof cte.ctename !== "string") throw new Incomplete();
-      return { name: cte.ctename, query: cte.ctequery, materialized: cte.ctematerialized };
-    });
-    const recursive = clause.recursive === true;
-    if (recursive) for (const { name } of items) scope.set(name, []);
-    for (const { name, query, materialized } of items) {
-      const tops = this.statement(query, scope, depth + 1);
+    return withScope(clause, outer, [], (cte, scope, recursive) => {
+      const materialized = cte.ctematerialized;
+      const tops = this.statement(cte.ctequery, scope, depth + 1);
       // An outer filter reaches the body only when PostgreSQL inlines the CTE; otherwise the
       // body runs in full, so the reference exposes none of its blocks.
       // ponytail: a volatile function also stops the inlining; telling one needs the catalog.
       const inlined =
         !recursive &&
         (materialized === "CTEMaterializeNever" ||
-          (materialized !== "CTEMaterializeAlways" && references(owner, name) <= 1));
-      scope.set(name, inlined ? tops : []);
-    }
-    return scope;
+          (materialized !== "CTEMaterializeAlways" &&
+            references(owner, cte.ctename as string) <= 1));
+      return inlined ? tops : [];
+    });
   }
 
   private lock(relation: unknown, line: (t: Segment) => Line, hint: string): void {
