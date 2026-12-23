@@ -56,7 +56,7 @@
 .draft-list:not([open]) {
   display: none;
 }
-.draft-list.flow .flowbody {
+.draft-list .flowbody {
   gap: 0;
   padding: 0 calc(var(--pad) - 8px) 12px;
 }

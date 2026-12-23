@@ -49,10 +49,6 @@ dialog.sheet-host {
 .mac:has(:is(.app-sheet, .results-overlay)[open])::after {
   opacity: 1;
 }
-/* A modal is in the top layer. Filtering its ancestors leaves the modal itself sharp. */
-.mac:has(:is(.app-sheet, .results-overlay)[open]) > :is(header, main) {
-  filter: blur(3px) saturate(0.7);
-}
 /* Only the covered sheet gets the second veil. A backdrop would dim the window twice. */
 .mac:has(> .app-sheet[open]) .sheet-host[open]::after,
 .mac > .app-sheet[open]:has(~ .app-sheet[open])::after {
@@ -79,6 +75,10 @@ dialog.sheet-host {
   .app-sheet[open]::after {
     animation: sheet-in var(--dur-short) var(--ease-out);
   }
+}
+/* A modal is in the top layer. Filtering its ancestors leaves the modal itself sharp. */
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > :is(header, main) {
+  filter: blur(3px) saturate(0.7);
 }
 @keyframes sheet-in {
   from {
