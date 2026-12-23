@@ -11,6 +11,8 @@
   flex: none;
 }
 .mini-cell svg {
+  /* WebKit rounds the viewport before painting the outer stroke. */
+  overflow: visible;
   position: absolute;
   inset: 0;
   width: 100%;
