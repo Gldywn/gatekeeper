@@ -293,21 +293,55 @@ function startSocket(path: string) {
   return listenSocket(service, path, accesses, signing.privateKey);
 }
 
+function handshake(path: string, version = 1, secret = relayAccess.secret) {
+  const socket = createConnection(path);
+  cleanup.push(() => socket.destroy());
+  const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
+  socket.write(`Gatekeeper/${version} 1.1.0 ${randomBytes(32).toString("base64")}\n${secret}\n`);
+  return { socket, read: async () => (await reader.next()).value };
+}
+
 function stream(
   path: string,
   version: number,
   protocolVersion = "2025-06-18",
   secret = relayAccess.secret,
 ) {
-  const socket = createConnection(path);
-  cleanup.push(() => socket.destroy());
-  const reader = createInterface({ input: socket })[Symbol.asyncIterator]();
+  const connection = handshake(path, version, secret);
   const request = { ...initialize, params: { ...initialize.params, protocolVersion } };
-  socket.write(
-    `Gatekeeper/${version} 1.1.0 ${randomBytes(32).toString("base64")}\n${secret}\n${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`,
-  );
-  return { socket, read: async () => (await reader.next()).value };
+  connection.socket.write(`${JSON.stringify(request)}\n${JSON.stringify(initialized)}\n`);
+  return connection;
 }
+
+it.skipIf(process.platform === "win32")(
+  "releases a silent relay handshake without a client close",
+  async () => {
+    const { path } = socketPath();
+    const listener = await startSocket(path);
+    cleanup.push(listener.close);
+    const open = vi.spyOn(service, "open");
+    const { read } = handshake(path);
+    await read();
+    expect(await read()).toBe("Gatekeeper/1");
+    const { sessionId } = open.mock.results[0].value!;
+    expect(service.registrationFor(sessionId)).toBe(relayAccess.registrationId);
+    expect(await read()).toBeUndefined();
+    await vi.waitFor(() => expect(service.registrationFor(sessionId)).toBeUndefined());
+  },
+  10000,
+);
+
+it.skipIf(process.platform === "win32")("refuses a relay call before initialize", async () => {
+  const { path } = socketPath();
+  const listener = await startSocket(path);
+  cleanup.push(listener.close);
+  const { socket, read } = handshake(path);
+  await read();
+  expect(await read()).toBe("Gatekeeper/1");
+  socket.write(`${JSON.stringify(proposal)}\n`);
+  expect(await read()).toBe("Unsupported");
+  expect(submissions()).toBe(0);
+});
 
 async function connectedRelay() {
   const { path } = socketPath();
@@ -322,6 +356,21 @@ async function connectedRelay() {
   expect(JSON.parse(await read()).result.isError).toBeFalsy();
   return { socket, read, send };
 }
+
+it.skipIf(process.platform === "win32")("ends a relay wait after sleep", async () => {
+  const { send, read } = await connectedRelay();
+  send(proposal);
+  const { requestId } = JSON.parse(JSON.parse(await read()).result.content[0].text);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  send(waitFor(requestId));
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
+  vi.setSystemTime(Date.now() + 30_000);
+  expect(JSON.parse(JSON.parse(await read()).result.content[0].text)).toMatchObject({
+    requestId,
+    state: "pending",
+  });
+  expect(ctx.waiters.size).toBe(0);
+});
 
 it.skipIf(process.platform === "win32").each([
   ["cancel", 10],
