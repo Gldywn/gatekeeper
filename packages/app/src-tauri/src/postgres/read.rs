@@ -166,7 +166,7 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
             io::stdout().write_all(b"ready\n").map_err(|_| ())?;
             let mut action = [0];
             io::stdin().read_exact(&mut action).map_err(|_| ())?;
-            if action != [b'R'] || now() >= job.request.deadline {
+            if action != *b"R" || now() >= job.request.deadline {
                 io::stdout().write_all(b"D").map_err(|_| ())?;
                 failure("refused", false, None)
             } else {
@@ -339,11 +339,11 @@ impl Client {
             .map_err(|_| ())?;
         drop(out);
         // A stop that reached the parent first is already part of its decision.
-        let mut decision = [b'S'];
-        while decision == [b'S'] {
+        let mut decision = *b"S";
+        while decision == *b"S" {
             io::stdin().read_exact(&mut decision).map_err(|_| ())?;
         }
-        if decision == [b'A'] {
+        if decision == *b"A" {
             let mut stopped = failure("cancelled", true, None);
             if self
                 .end(c"ROLLBACK")
@@ -353,7 +353,7 @@ impl Client {
             }
             return Ok(stopped);
         }
-        if decision != [b'C'] {
+        if decision != *b"C" {
             return Err(());
         }
         let rows = self.end(c"COMMIT").ok_or(())?;
@@ -428,7 +428,7 @@ impl Client {
                     }
                     return Err(());
                 }
-                if action != [b'S'] || *cancelled == Some(true) {
+                if action != *b"S" || *cancelled == Some(true) {
                     return Err(());
                 }
                 let sent = self.cancel();

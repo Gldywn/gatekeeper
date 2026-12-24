@@ -605,7 +605,7 @@ fn supervise(
                         pipe.set_read_timeout(Some(Duration::from_secs(1)))?;
                         let mut ack = [0];
                         pipe.read_exact(&mut ack)?;
-                        if ack != [b'D'] {
+                        if ack != *b"D" {
                             return Err(io::ErrorKind::InvalidData.into());
                         }
                         pipe.set_read_timeout(Some(Duration::from_millis(10)))
