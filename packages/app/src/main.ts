@@ -33,7 +33,7 @@ import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells, labeled } from "./rail";
-import { guardScreenClicks, revealTogether } from "./readiness";
+import { guardPresses, guardScreenClicks, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
@@ -54,6 +54,7 @@ declare global {
 function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
+  guardPresses(window);
   guardScreenClicks(main);
   // WebKit can match :focus-visible on the first button after a pointer opens a dialog (247416).
   document.addEventListener(

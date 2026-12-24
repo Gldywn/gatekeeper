@@ -78,6 +78,10 @@ An isolated WebKit script reports trusted clicks on enabled controls in the main
 document. Native code checks the visible, focused window and consumes the matching
 action once within one second. A scripted click cannot remove connection
 protection, approve SQL or arm a mode.
+For its buttons and the Auto mode switches, the view also drops a click whose
+press began on another control, on a disabled one or before the control declared
+another action. The later clicks of a double click and the repeats of a held key
+keep that first target. Stop alone takes a new press at once.
 The debug proof bundle alone accepts synthetic clicks. These checks cannot prove
 intent if a compromised view misrepresents a control. The view supplies no SQL
 or access class for execution. The service classifies the original SQL at
