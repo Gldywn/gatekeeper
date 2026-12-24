@@ -38,7 +38,7 @@ import {
   holdFinding,
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
-import { signal, signalChoice, signalQueue } from "./motion";
+import { signal, signalChoice, signalQueue, traceCheck } from "./motion";
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
@@ -884,6 +884,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     try {
       await invoke("copy", { data: JSON.parse(button.dataset.copySql!) });
       button.innerHTML = checkIcon;
+      traceCheck(button);
     } catch {
       button.innerHTML = xCircleIcon;
     }

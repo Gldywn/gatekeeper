@@ -2,6 +2,7 @@ import { checkIcon, chevronRight, downloadIcon } from "../../ui/src/icons";
 import { connectionName } from "../../ui/src/render/connection";
 import { heading } from "./appearance";
 import { glyph } from "./models";
+import { traceCheck } from "./motion";
 import { type Candidate, type Directory, editProfile, type Profile } from "./profile";
 import { vignette } from "./queue";
 import { revealTogether } from "./readiness";
@@ -133,6 +134,7 @@ function browse(
       added.set(row, profiles.find((p) => p.profileId === result.profileId)!);
       paint();
       group.scrollTop = top;
+      traceCheck(group.querySelector(`[data-row="${index}"]:disabled > small + svg`));
       const available = Array.from(group.querySelectorAll<HTMLButtonElement>("button:enabled"));
       const next = available.find((b) => Number(b.dataset.row) > index) ?? available[0];
       const target = next ?? (search?.value ? search : done);

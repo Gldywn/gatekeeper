@@ -22,6 +22,38 @@ body.mac {
     --lit: 158px;
   }
 }
+@media (prefers-reduced-motion: no-preference) {
+  :where([data-lit="seam"]) {
+    position: relative;
+  }
+  :is(.act-day-head, .act-month-head)[data-lit="seam"]::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--s3) auto;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, var(--lamp), transparent);
+    opacity: 0;
+    animation: seam calc(2 * var(--beat)) ease-in-out;
+  }
+  .check-track {
+    opacity: 0.42;
+  }
+  .check-track + path {
+    stroke-dasharray: 23;
+    animation: ink-check var(--dur-micro) ease-out;
+  }
+  @keyframes seam {
+    25% {
+      opacity: 0.55;
+    }
+  }
+  @keyframes ink-check {
+    from {
+      stroke-dashoffset: -23;
+    }
+  }
+}
 
 /* The row keeps its status even when a running timer is already visible. */
 .mac #listQueue .spin {

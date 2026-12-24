@@ -238,9 +238,6 @@ body {
   background: var(--sunken);
   border: 1px solid var(--edge);
   cursor: pointer;
-  transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
 }
 :where(.gk) .switch {
   border-color: #ffffff3d;
@@ -254,9 +251,11 @@ body {
   height: 14px;
   border-radius: 50%;
   background: var(--faint);
-  transition:
-    transform var(--dur) var(--ease),
-    background var(--dur) var(--ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .switch:not([data-setting="automatic"])::before {
+    transition: transform var(--dur-micro) ease-out;
+  }
 }
 .switch:checked {
   background: color-mix(in oklab, var(--ok) 55%, transparent);

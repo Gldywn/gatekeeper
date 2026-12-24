@@ -183,11 +183,11 @@ export function service(
       for (const control of switches) control.disabled = false;
       toggle.focus();
       busy = false;
-      last = "";
-      void refresh();
+      if (reading) last = "";
+      void refresh(false, toggle);
     }
   }
-  async function refresh(focus = false) {
+  async function refresh(focus = false, changed?: HTMLInputElement) {
     if (!live || busy || reading) return;
     reading = true;
     try {
@@ -195,7 +195,23 @@ export function service(
       if (!live || busy) return;
       const { state, downloading } = status;
       const html = serviceSheet(state, version, failed, downloading, status, errors);
-      if (html === last && !focus) return;
+      if (html === last && !focus && !changed) return;
+      // Preserve the live switch through a fast save, but repaint on a rollback
+      // or any other change, including a new or cleared warning.
+      if (changed && !errors[changed.dataset.setting!]) {
+        const sound = changed.dataset.setting === "alertSound";
+        const enabled = sound ? status.sound?.enabled : status.usage;
+        const previous = sound
+          ? { ...status, sound: { enabled: !enabled, blocked: !!status.sound?.blocked } }
+          : { ...status, usage: !enabled };
+        if (
+          changed.checked === enabled &&
+          last === serviceSheet(state, version, failed, downloading, previous, errors)
+        ) {
+          last = html;
+          return;
+        }
+      }
       const index = Array.from(main.querySelectorAll("button")).indexOf(
         document.activeElement as HTMLButtonElement,
       );

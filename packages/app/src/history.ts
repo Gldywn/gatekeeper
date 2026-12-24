@@ -7,6 +7,7 @@ import {
 } from "../../ui/src/render/activity";
 import { emptyListHtml } from "../../ui/src/render/inbox";
 import type { ActivityEntry } from "../../ui/src/types";
+import { signal } from "./motion";
 import type { Profile } from "./profile";
 import { vignette } from "./queue";
 
@@ -73,9 +74,11 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     const cursor = entries.at(-1);
     if (!cursor || loading || !more) return;
     loading = true;
+    let boundary: number | undefined;
     try {
       const result = await fetchPage({ decidedAt: cursor.decidedAt, id: cursor.id });
       if (entries.at(-1)?.id !== cursor.id) return;
+      boundary = audit.querySelectorAll("[data-day],[data-month]").length;
       entries.push(...result.page);
       more = result.more;
       failed = false;
@@ -84,6 +87,8 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     } finally {
       loading = false;
       paint();
+      if (boundary !== undefined)
+        signal(audit.querySelectorAll("[data-day],[data-month]").item(boundary), "seam");
     }
   }
   audit.addEventListener("click", (event) => {

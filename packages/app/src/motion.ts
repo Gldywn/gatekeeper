@@ -114,3 +114,14 @@ export function signalChoice(list: Element, event: MouseEvent) {
     signal(chosen, "pool");
   } else signal(chosen, "settle-tint");
 }
+
+export function traceCheck(target: Element | null) {
+  const path = target?.querySelector("path");
+  if (!path || !canSignal(path)) return;
+  const track = path.cloneNode() as SVGPathElement;
+  track.classList.add("check-track");
+  path.before(track);
+  const clear = () => track.remove();
+  path.addEventListener("animationend", clear, { once: true });
+  path.addEventListener("animationcancel", clear, { once: true });
+}
