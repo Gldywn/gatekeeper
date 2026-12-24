@@ -175,18 +175,6 @@ body {
   letter-spacing: -0.018em;
 }
 
-@keyframes armed-pulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--sc) 55%, transparent);
-  }
-  70% {
-    box-shadow: 0 0 0 6px color-mix(in oklab, var(--sc) 0%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--sc) 0%, transparent);
-  }
-}
-
 /* Right cluster: the settings gear. */
 .bar-right {
   margin-left: auto;
@@ -764,17 +752,13 @@ body {
   border-color: var(--amber);
 }
 .btn.stop {
-  --sc: var(--exec);
   display: inline-flex;
   align-items: center;
   gap: 7px;
   padding: 6px 14px 6px 11px;
   background: color-mix(in oklab, var(--exec) 17%, transparent);
   color: var(--exec);
-  transition:
-    background var(--dur) var(--ease),
-    color var(--dur) var(--ease),
-    filter var(--dur) var(--ease);
+  transition: filter var(--dur) var(--ease);
 }
 .btn.stop:hover:not(:disabled) {
   filter: brightness(1.12);
@@ -787,14 +771,8 @@ body {
   background: currentColor;
 }
 .card.long .btn.stop {
-  --sc: var(--amber);
   background: color-mix(in oklab, var(--amber) 18%, transparent);
   color: var(--amber);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .card.long .btn.stop:not(:disabled) {
-    animation: armed-pulse 2s var(--ease-in-out) infinite;
-  }
 }
 .clock {
   font-family: var(--font-mono);

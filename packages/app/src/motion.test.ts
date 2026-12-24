@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { direction } from "./motion";
+import { arrivals, direction } from "./motion";
 
 it("keeps direction across refresh, a tab change and a restored page", () => {
   const path: Parameters<typeof direction>[0] = [];
@@ -11,4 +11,12 @@ it("keeps direction across refresh, a tab change and a restored page", () => {
   expect(step("access")).toBeUndefined();
   expect(step("agents", 2)).toBe("back");
   expect(step("general", 0)).toBe("tab-left");
+});
+
+it("only signals new pending requests, independent of order and status changes", () => {
+  const a = { id: "a" },
+    b = { id: "b" };
+  expect(arrivals([a, b], [b, a])).toEqual([]);
+  expect(arrivals([{ ...a, waiting: true }], [a, b, { id: "c", startedAt: 1 }])).toEqual([b]);
+  expect(arrivals([], [a, b])).toEqual([a, b]);
 });

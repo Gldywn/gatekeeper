@@ -22,6 +22,150 @@ body.mac {
     --lit: 158px;
   }
 }
+
+/* The row keeps its status even when a running timer is already visible. */
+.mac #listQueue .spin {
+  animation: none;
+}
+:where(.ix-row[data-lit]) {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+:where(.ix-group .n[data-lit]) {
+  position: relative;
+  display: inline-block;
+}
+:where(.ix-row[data-lit]) .ix-dot,
+.dt-status.ok .dt-st[data-lit] {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ix-row[data-lit="pool"]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -50% auto -50% -110px;
+    width: 220px;
+    pointer-events: none;
+    background: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--pool, var(--lamp)) 20%, transparent),
+      transparent
+    );
+    opacity: 0;
+    animation: pool var(--dur-long) var(--ease);
+  }
+  .ix-row[data-lit="pool"]:has(.eval)::before {
+    --pool: var(--auto);
+  }
+
+  .ix-row[data-lit="ring"] .ix-dot:not(.eval)::after,
+  .ix-group .n[data-lit="ring"]::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border: 1px solid var(--honey);
+    border-radius: 14px;
+    pointer-events: none;
+    opacity: 0;
+    animation: ring var(--beat) var(--ease);
+  }
+  .ix-group .n[data-lit="ring"]::after {
+    --spread: 1.5;
+    width: 18px;
+    height: 18px;
+    inset: 50% auto auto 50%;
+    margin: -10px 0 0 -10px;
+  }
+  .pend[data-lit="settle-tint"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #ffca7622;
+    opacity: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    animation: settle-tint var(--dur-long) var(--ease);
+  }
+  .dt-status.ok .dt-st[data-lit="cap"]::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 7px;
+    width: 18px;
+    height: 20.5px;
+    margin: -10.25px 0 0 -9px;
+    pointer-events: none;
+    background: currentColor;
+    clip-path: polygon(
+      50% 0,
+      100% 25%,
+      100% 75%,
+      50% 100%,
+      0 75%,
+      0 25%,
+      50% 0,
+      50% 6%,
+      5.5% 28%,
+      5.5% 72%,
+      50% 94%,
+      94.5% 72%,
+      94.5% 28%,
+      50% 6%
+    );
+    opacity: 0;
+    animation: cap var(--beat) var(--ease);
+  }
+  .em-hive-wrap[data-lit="rest"] .vignette svg:first-child {
+    animation: rest var(--beat) var(--ease);
+  }
+  @keyframes settle-tint {
+    from {
+      opacity: 1;
+    }
+  }
+  @keyframes pool {
+    from {
+      opacity: 1;
+      transform: translateX(var(--x, 18px));
+    }
+    to {
+      opacity: 0;
+      transform: translateX(18px);
+    }
+  }
+  @keyframes ring {
+    from {
+      opacity: 0.6;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(var(--spread, 2.3));
+    }
+  }
+  @keyframes cap {
+    from {
+      opacity: 0;
+      transform: scale(1.25);
+    }
+    45% {
+      opacity: 0.6;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  @keyframes rest {
+    from {
+      opacity: 0;
+      transform: scale(1.12);
+    }
+  }
+}
 .app-sheet.confirm-change {
   --lit: 50%;
 }

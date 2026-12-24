@@ -1,3 +1,5 @@
+import type { Review } from "./review";
+
 // A repeated render of the same view is not a step in the navigation history.
 type Page = { key: string; tab: number };
 
@@ -74,10 +76,41 @@ export function canSignal(target: Element) {
 }
 
 export function signal(target: Element | null, name: string) {
-  if (target && canSignal(target)) target.setAttribute("data-lit", name);
+  if (target && canSignal(target) && target.getClientRects().length)
+    target.setAttribute("data-lit", name);
 }
 
 // A filter would briefly reparent fixed controls on the dashboard.
 export function liftShade() {
   if (document.querySelector("main > .gk")) signal(document.body, "shade");
+}
+
+type RequestState = Pick<Review, "id" | "startedAt" | "waiting" | "hold" | "decision" | "judging">;
+
+export function arrivals(before: RequestState[], rows: RequestState[]) {
+  const known = new Set(before.map((r) => r.id));
+  return rows.filter(
+    (r) => !known.has(r.id) && !r.startedAt && !r.waiting && !r.hold && !r.decision && !r.judging,
+  );
+}
+
+export function signalQueue(list: Element, before: Review[], rows: Review[]) {
+  if (!rows.length) {
+    if (before.length) signal(list.querySelector(".em-hive-wrap:not(.compact)"), "rest");
+    return;
+  }
+  const added = arrivals(before, rows);
+  if (!added.length) return;
+  const selector =
+    added.length > 1 ? ".ix-group.hot .n" : `[data-row="${CSS.escape(added[0].id)}"]`;
+  signal(list.querySelector(selector), "ring");
+}
+
+export function signalChoice(list: Element, event: MouseEvent) {
+  const chosen = list.querySelector<HTMLElement>('.pend[aria-current="true"]');
+  if (!chosen) return;
+  if (event.detail) {
+    chosen.style.setProperty("--x", `${event.clientX - chosen.getBoundingClientRect().left}px`);
+    signal(chosen, "pool");
+  } else signal(chosen, "settle-tint");
 }
