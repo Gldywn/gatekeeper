@@ -108,6 +108,10 @@ fn attended(
                 | "checkModel"
                 | "cancelDownload"
                 | "removeModel"
+                | "remove"
+                | "forget"
+                | "revoke"
+                | "withdraw"
                 | "autoMode"
                 | "permissions"
                 | "releaseNotes"
@@ -371,6 +375,10 @@ fn a_hidden_or_unfocused_window_decides_nothing() {
         "permissions",
         "serviceAction",
         "installUpdate",
+        "remove",
+        "forget",
+        "revoke",
+        "withdraw",
         "quit",
     ];
     let reviews = reviews.map(|d| json!({"action":"review","decision":d}));
