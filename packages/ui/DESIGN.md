@@ -173,7 +173,8 @@ pending. Only then show the green arrow, which opens General.
   Number matching names for the same client across registrations. Keep
   any number already shown on a pending request through the decision,
   even across a temporary service interruption within the window.
-  Keep the full label on hover when it ends in an ellipsis.
+  Put the number after the name, including on hover and for screen readers.
+  Truncate only the name. Keep the full name on hover.
 - Expand Connections on hover or focus. Inset the row highlight, give long names
   room and show only active modes. Keep the check on the hexagon between probes.
   Use amber for early failures and red for repeated failure. Show retries,

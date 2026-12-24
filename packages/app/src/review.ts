@@ -532,7 +532,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const text = visibleControls(label);
       const number = session?.sessionNumber;
       if (
-        name.title !== text ||
+        name.firstChild?.textContent !== text ||
         name.querySelector(".session-number")?.textContent !== (number ? `#${number}` : undefined)
       ) {
         name.parentElement?.querySelector(".harness-badge")?.remove();

@@ -129,9 +129,9 @@ describe("auditItem", () => {
 });
 
 describe("queueRowHtml", () => {
-  it("distinguishes a window number from a literal prefix in a label", () => {
+  it("keeps a session number outside the shrinking name, distinct from a literal suffix", () => {
     const literal = queueRowHtml(
-      card({ session: entry({ sessionLabel: "#1 Review" }) }),
+      card({ session: entry({ sessionLabel: "Review #1" }) }),
       "read",
       false,
       T,
@@ -143,7 +143,9 @@ describe("queueRowHtml", () => {
       T,
     );
     expect(literal).not.toContain("session-number");
-    expect(numbered).toContain('role="img" aria-label="Session 1">#1</span> Review');
+    expect(numbered).toContain(
+      'title="Review #1"><span class="session-text">Review</span> <span class="session-number" role="img" aria-label="Session 1">#1</span>',
+    );
     expect(literal).not.toContain('aria-label="Session 1"');
   });
 

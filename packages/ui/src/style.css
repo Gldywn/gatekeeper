@@ -1427,7 +1427,13 @@ body {
 .act-group + .act-group {
   margin-top: 6px;
 }
+.numbered {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .session-number {
+  flex: none;
   font-variant-numeric: tabular-nums;
   padding: 0 3px;
   border: 1px solid currentColor;
@@ -1439,6 +1445,7 @@ body {
   font-weight: 600;
   color: var(--muted);
 }
+.session-text,
 .act-sess-name,
 .ix-who,
 .pd-name {

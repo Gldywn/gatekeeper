@@ -17,15 +17,34 @@
   ],
   "session-none": [
     "agents=1&sessions=2&labels=none&queue=2&history=0",
-    "see .pend .ix-who[title='Claude Code'] .session-number"
+    "see .pend .ix-who[title='Claude Code #1'] .session-number"
   ],
   "session-same": [
     "agents=1&sessions=2&labels=same&queue=2&history=0",
-    "see .pend .ix-who[title='Quarterly revenue'] .session-number"
+    "see .pend .ix-who[title='Quarterly revenue #2'] .session-number"
   ],
-  "session-long": ["view=pending&longNames", "see #queue .pd-who"],
-  "session-long-audit": ["view=audit&longNames", "see .act-group-head"],
-  "session-long-result": ["view=recent&longNames&changes=error", "see #detail .pd-name[title]"],
+  "session-long-pair": [
+    "agents=1&sessions=2&longNames&queue=2&history=0",
+    "see .pend .ix-who[title$=' #1'] .session-number",
+    "see .pend .ix-who[title$=' #2'] .session-number"
+  ],
+  "session-long": [
+    "view=pending&longNames&agents=1&sessions=2",
+    "see #queue .pd-who .session-number"
+  ],
+  "session-long-audit": [
+    "view=audit&longNames&agents=1&sessions=2",
+    "see .act-sess-name .session-number"
+  ],
+  "session-long-result": [
+    "view=recent&longNames&agents=1&sessions=2&changes=error",
+    "see #detail .pd-name .session-number"
+  ],
+  "session-long-access": [
+    "open=agents&longNames&agents=1&sessions=2",
+    "click [data-agent]",
+    "see .access .lined .session-number"
+  ],
   "app-settings": ["", "click .app-settings", "see .servicebox"],
   "app-settings-return": [
     "",

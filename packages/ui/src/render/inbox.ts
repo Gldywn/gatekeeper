@@ -50,11 +50,14 @@ function riskIcon(cls: RiskClass): string {
 
 const HEAVY_MARK = `<span class="ix-risk heavy" title="Heavy query">${gaugeIcon}<span class="sr-only">Heavy query</span></span>`;
 
-export function sessionNameHtml(name: string, number?: number) {
-  const marker = number
-    ? `<span class="session-number" role="img" aria-label="Session ${number}">#${number}</span> `
-    : "";
-  return marker + escapeName(name);
+export function sessionNameHtml(
+  name: string,
+  number: number | undefined,
+  cls: "ix-who" | "pd-name" | "act-sess-name" | "ac-name" | "access-session",
+) {
+  const text = escapeName(name);
+  if (!number) return `<span class="${cls}" title="${text}">${text}</span>`;
+  return `<span class="${cls} numbered" title="${text} #${number}"><span class="session-text">${text}</span> <span class="session-number" role="img" aria-label="Session ${number}">#${number}</span></span>`;
 }
 
 export function sessionHtml(
@@ -66,7 +69,9 @@ export function sessionHtml(
   const harness = session?.harness?.trim() || null;
   const agent = session?.project?.trim() || harness || undefined;
   const name = session?.sessionLabel?.trim() || agent || fallback;
-  return `${agentBadge(harness, agent, agent === name)}<span class="${cls}" title="${escapeName(name)}">${sessionNameHtml(name, session?.sessionNumber)}</span>`;
+  return (
+    agentBadge(harness, agent, agent === name) + sessionNameHtml(name, session?.sessionNumber, cls)
+  );
 }
 
 // A pending proposal: the held dot, the pulsing one while Auto mode evaluates it, or the spinner

@@ -75,7 +75,7 @@ export function detail(agent: Agent, profiles: Profile[], numbers = new Map<stri
   const sessions = agent.sessions
     .map((s) => {
       const name = s.label?.trim() || agent.name;
-      return `<div class="lined">${agentBadge(agent.client, agent.name, name === agent.name)}<b>${sessionNameHtml(name, numbers.get(s.sessionId))}</b>${status(s.active)}</div>`;
+      return `<div class="lined">${agentBadge(agent.client, agent.name, name === agent.name)}<b>${sessionNameHtml(name, numbers.get(s.sessionId), "access-session")}</b>${status(s.active)}</div>`;
     })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
@@ -276,7 +276,7 @@ export function sessionEntries(
 ) {
   return activeSessions(agent, profile).map((s) => {
     const name = s.label?.trim() || agent.name;
-    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client, agent.name, name === agent.name)}<span class="ac-name" title="${escapeName(name)}">${sessionNameHtml(name, numbers.get(s.sessionId))}</span>${status(s.active, "ac-meta")}</span>`;
+    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client, agent.name, name === agent.name)}${sessionNameHtml(name, numbers.get(s.sessionId), "ac-name")}${status(s.active, "ac-meta")}</span>`;
   });
 }
 

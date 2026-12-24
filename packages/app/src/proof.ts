@@ -386,8 +386,8 @@ async function proveRead(mode: unknown) {
         }
         const [one, two, three] = await run("start");
         await snap("Three", "#listQueue .pend + .pend + .pend");
-        await checkText(`#listQueue ${row(one)} .ix-who`, "#1 Invoice check");
-        await checkText(`#listQueue ${row(two)} .ix-who`, "#2 Invoice check");
+        await checkText(`#listQueue ${row(one)} .ix-who`, "Invoice check #1");
+        await checkText(`#listQueue ${row(two)} .ix-who`, "Invoice check #2");
         await checkText(`#listQueue ${row(three)} .ix-who`, "Invoice check");
         const stock = (await run("warehouse"))[3];
         await wait(".cell:nth-child(2) .count");
