@@ -23,6 +23,7 @@ export const jevAdapter = {
     secret_disclosure: 0.355,
     insufficient_context: 0.36,
   },
+  invalidKey: (response) => response.status === 401,
   connect: jev,
 } satisfies Adapter;
 

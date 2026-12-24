@@ -321,11 +321,6 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   text-wrap: pretty;
   letter-spacing: 0;
 }
-.model .privacy {
-  max-width: 435px;
-  text-wrap: balance;
-  color: #c4c4cd;
-}
 .model .titles,
 .model .actions,
 .model .key .get-key,
@@ -1017,11 +1012,6 @@ code.name strong {
 .flow .tabs button {
   white-space: nowrap;
 }
-@media (min-width: 601px) {
-  .model .privacy {
-    font-size: 13.5px;
-  }
-}
 @media (max-width: 600px) {
   .model .value {
     width: 65px;
@@ -1168,13 +1158,7 @@ code.name strong {
   min-height: 68px;
   background: #0001;
 }
-.model .use-row .privacy {
-  text-wrap: pretty;
-  font-size: 13px;
-  line-height: 1.5;
-  max-width: 365px;
-}
-.use-row > *:last-child {
+.use-row > :not(.privacy) {
   flex: none;
   min-width: 94px;
   justify-content: center;
@@ -1270,12 +1254,6 @@ code.name strong {
 .model .key .actions span[role="status"]:empty {
   display: none;
 }
-.model .key-privacy {
-  padding: 14px var(--card-inset);
-  border-top: 1px solid var(--hair);
-  color: #c4c4cd;
-  background: #0001;
-}
 .sheet.flow .btn:disabled {
   background: #ffffff0b;
   box-shadow: inset 0 0 0 1px #ffffff12;
@@ -1312,6 +1290,12 @@ code.name strong {
     padding: 13px;
     gap: 8px;
   }
+  .use-row {
+    flex-wrap: wrap;
+  }
+  .use-row > :not(.privacy) {
+    margin-left: auto;
+  }
   .model .resource-name {
     gap: 7px;
   }
@@ -1329,16 +1313,11 @@ code.name strong {
     padding-inline: 9px;
     font-size: 12px;
   }
-  .model .use-row .privacy {
-    font-size: 12.5px;
-  }
-  .model .key,
-  .model .key-privacy {
+  .model .key {
     padding: 13px;
   }
   .model .key .get-key,
-  .model .key .actions p,
-  .model .key-privacy {
+  .model .key .actions p {
     font-size: 12px;
   }
   .model .key .actions button {
@@ -1363,24 +1342,38 @@ code.name strong {
 .library h2 svg {
   color: var(--honey);
 }
-.library .kind {
-  font: 12.5px / 1.45 var(--font-ui);
-  color: #b7b9c3;
+.library .privacy {
   margin: 0 2px 10px;
+}
+:is(.model, .library) .privacy {
+  display: flex;
+  gap: var(--s2);
+  font: 400 13px / 1.5 var(--font-ui);
+  color: #c4c4cd;
   text-wrap: pretty;
 }
-:is(.model, .confirm-change) .privacy b {
+.model .privacy span {
+  max-width: 365px;
+}
+.privacy > svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+  color: var(--sub);
+}
+:is(.model, .library) .privacy b {
   display: block;
   font-weight: 560;
   color: var(--ink);
   margin-bottom: 3px;
 }
+.library .bunch .lined {
+  min-height: 56px;
+  padding-block: 9px;
+}
 @media (max-width: 600px) {
-  .library .bunch .lined {
-    min-height: 56px;
-    padding-block: 9px;
-  }
-  .model .use-row .privacy {
+  :is(.model, .library) .privacy {
     font-size: 12px;
     line-height: 1.44;
   }

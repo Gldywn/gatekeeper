@@ -24,6 +24,7 @@ export const geminiAdapter: Adapter = {
   downloadBytes: null,
   state: "available",
   defaults: geminiDefaults,
+  invalidKey,
   connect: gemini,
 };
 
@@ -51,7 +52,8 @@ const result = z.object({
   ),
 });
 
-export async function invalidKey(response: Response) {
+async function invalidKey(response: Response) {
+  if (response.status !== 400) return response.status === 401;
   const details = JSON.parse(await responseBody(response))?.error?.details;
   return (
     Array.isArray(details) &&

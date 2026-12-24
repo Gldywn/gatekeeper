@@ -108,6 +108,10 @@ On a cloud model without a saved key, go straight from the heading to the key
 card. Pair the field label with the provider link. Test and save in one action.
 Show Use and Cutoffs only after saving. Choosing the model stays a separate action.
 
+Use the same privacy note in the list and on the model sheet, including the key
+form and Replace. Put a small information icon beside the title. Name where the
+model runs, then say what data leaves the Mac. Keep the lock for Keychain.
+
 ### Names and marks
 
 Use [connectionName and mention](src/render/connection.ts) and

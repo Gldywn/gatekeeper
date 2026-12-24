@@ -161,10 +161,10 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
   expect(library(inactive)).not.toContain("In use");
   expect(fields(inactive, cloud)).toContain("Use Example Remote");
   expect(fields({ ...catalog, selected: undefined }, cloud)).toContain('type="password"');
-  expect(disclosure(cloud)).toBe(
+  expect(disclosure(cloud)).toContain(
     "<b>Example Remote is a cloud model.</b>Only the SQL structure with table and column names is sent. Rows and values are never sent.",
   );
-  expect(disclosure(local)).toBe(
+  expect(disclosure(local)).toContain(
     "<b>Lab Offline is a local model that runs on this Mac.</b>All data stays on this Mac.",
   );
   expect(disclosure({ ...cloud, name: "<x>" })).toContain("&lt;x&gt;");
@@ -182,6 +182,7 @@ it("shows only the opened model's saved key and cutoffs", () => {
   expect(first).toContain("Get a key in Google AI Studio");
   expect(first).toContain("API keys are saved in macOS Keychain.");
   expect(first).toContain("Test and save key");
+  expect(first).toContain(disclosure(second));
   expect(first).not.toMatch(/Cutoffs|Use Gemini Decision|foreword|Cancel|Test connection/);
   const saved = {
     ...catalog.selected!,
@@ -197,6 +198,8 @@ it("shows only the opened model's saved key and cutoffs", () => {
   expect(library(both).match(/In use/g)).toHaveLength(1);
   expect(library(both)).not.toContain("API key required");
   expect(fields(both, second, "key")).toMatch(/New API key.*Cancel/s);
+  expect(fields(both, second, "key")).toContain(disclosure(second));
+  expect(fields(both, second)).toContain(disclosure(second));
   expect(fields(both, second, "key")).not.toContain("Cutoffs");
 });
 

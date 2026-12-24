@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { lateSpinner } from "./appearance";
 import { type Catalog, type Model, models } from "./models";
+import * as profile from "./profile";
 
 // The page runs here on stand-ins for the elements it reads and writes. The window, its focus
 // and the host are the test's.
@@ -156,6 +157,7 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -356,6 +358,18 @@ const configured = {
   ],
 };
 
+const activated = { ...cloud, selected: { ...configured.saved[0], inUse: true } };
+
+it.each([true, false])(
+  "warns about Auto mode on key deletion only when in use (%s)",
+  async (inUse) => {
+    const confirm = vi.spyOn(profile, "confirmChange").mockResolvedValue(false);
+    const page = await open(() => (inUse ? activated : configured), providers);
+    await page.click(".delete");
+    expect(String(confirm.mock.calls[0][1]).includes("Auto mode")).toBe(inUse);
+  },
+);
+
 it("tests and saves a draft on return to the foreground, leaving Use to the person", async () => {
   const key = crypto.randomUUID();
   const requests: object[] = [];
@@ -418,16 +432,21 @@ it("retries a failed write only for the tested draft", async () => {
   expect(page.saves()).toBe(2);
 });
 
-it.each(["refused", "unreachable", "unknown", "unexpected"])(
-  "keeps the previous key after a %s replacement failure",
-  async (reason) => {
+it.each([
+  ["refused", false],
+  ["unknown", false],
+  ["unexpected", false],
+  ["refused", true],
+] as const)(
+  "keeps the previous key after a %s replacement failure and preserves activation (%s)",
+  async (reason, inUse) => {
     let accepted = false;
     const writes: object[] = [];
     const page = await open((action, args) => {
       if (action === "testModel") return { token: "sample" };
       if (action === "modelStatus") return { connected: accepted, reason };
       if (action === "saveModel") writes.push(args);
-      return configured;
+      return inUse ? activated : configured;
     }, providers);
     await page.click(".replace");
     const key = crypto.randomUUID();
@@ -439,11 +458,7 @@ it.each(["refused", "unreachable", "unknown", "unexpected"])(
       reason === "refused" ? "" : key,
     );
     expect(page.main.querySelector("#key-error")!.textContent).toBe(
-      reason === "refused"
-        ? "Key not accepted. Paste another key."
-        : reason === "unreachable"
-          ? "Can’t connect. Check your internet connection and try again."
-          : "Connection failed. Try again.",
+      reason === "refused" ? "Please enter a valid API key." : "Connection failed",
     );
     accepted = true;
     const next = crypto.randomUUID();
@@ -455,9 +470,10 @@ it.each(["refused", "unreachable", "unknown", "unexpected"])(
         model: providers[0],
         revision: "saved",
         key: next,
-        activate: false,
+        activate: inUse,
       }),
     ]);
+    expect(page.active()).toBe(inUse ? ".replace" : ".use");
   },
 );
 

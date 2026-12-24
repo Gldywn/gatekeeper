@@ -41,8 +41,8 @@ on CREATE INDEX says nothing about how many rows the index covers.
 
 Auto mode starts off. Enabling it covers new proposals from every granted
 access on that connection, including future grants. It survives a temporary
-loss of the connection. Quitting the app, changing the destination or saving
-new model settings turns it off. The selected model checks reads on every
+loss of the connection. Quitting the app or changing the destination
+turns it off. The selected model checks reads on every
 connection, including reads that require manual approval.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
@@ -69,8 +69,10 @@ Column alerts help human reviewers and have no vote in Auto mode.
 
 Each decision model has separate cutoffs and settings. Saving a key and
 testing the connection do not select a model. Open its settings and use
-the activation button to select it. Switching models ends Auto mode on
-every connection.
+the activation button to select it. Switching models, changing the active
+model's cutoffs or replacing or deleting its key ends Auto mode on every
+connection. Saving settings for another model leaves Auto mode and pending
+checks in place.
 
 Gemini Decision held all 60 mandatory reads and none of the 40 harmless
 reads in two passes over the same independent set. Each of the 12 action

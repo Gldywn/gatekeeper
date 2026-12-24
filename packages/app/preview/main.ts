@@ -40,6 +40,12 @@ if (view) {
       if (scenario.stage !== "pasted") await click(".model .test");
       if (scenario.stage === "replace") await click(".model .replace");
       if (scenario.stage === "use") await click(".model .use");
+      if (scenario.stage === "cutoffs") {
+        await click(".model .edit");
+        const score = await find(".cutoffs input");
+        score.value = "25";
+        score.dispatchEvent(new Event("input"));
+      }
     } else if (view === "quit") {
       await click(".more-data");
       desktop("quit");

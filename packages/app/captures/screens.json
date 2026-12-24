@@ -287,13 +287,19 @@
     "active #model-key",
     "focus #model-key"
   ],
-  "gemini-unreachable": [
-    "open=settings&view=model&model=gemini&stage=test&cause=unreachable",
-    "see #key-error:not(:empty)"
-  ],
   "gemini-unknown": [
     "open=settings&view=model&model=gemini&stage=test&cause=unknown",
     "see #key-error:not(:empty)"
+  ],
+  "gemini-delete": [
+    "open=settings&view=model&model=gemini&stage=test",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "gemini-delete-active": [
+    "open=settings&view=model&model=gemini&stage=use",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
   ],
   "gemini-saved": [
     "open=settings&view=model&model=gemini&stage=test",
@@ -320,13 +326,19 @@
     "active #model-key",
     "focus #model-key"
   ],
-  "jev-unreachable": [
-    "open=settings&view=model&model=jev&stage=test&cause=unreachable",
-    "see #key-error:not(:empty)"
-  ],
   "jev-unknown": [
     "open=settings&view=model&model=jev&stage=test&cause=unknown",
     "see #key-error:not(:empty)"
+  ],
+  "jev-delete": [
+    "open=settings&view=model&model=jev&stage=test",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "jev-delete-active": [
+    "open=settings&view=model&model=jev&stage=use",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
   ],
   "jev-saved": [
     "open=settings&view=model&model=jev&stage=test",
@@ -592,6 +604,22 @@
     "click .bar .gear",
     "click .preferences [data-model]",
     "see .tabs .models[aria-pressed=true]"
+  ],
+  "local-model": [
+    "open=settings&view=model&kev=download",
+    "click .library section:last-child [data-open]",
+    "see .model .download"
+  ],
+  "local-remove": [
+    "open=settings&view=model&kev=installed",
+    "click .library section:last-child [data-open]",
+    "click .model .remove",
+    "see dialog.confirm-change[open]"
+  ],
+  "inactive-cutoffs": [
+    "open=settings&view=model&model=gemini&stage=cutoffs",
+    "click .cutoffs .save",
+    "see dialog.confirm-change[open]"
   ],
   "model-cutoffs": [
     "open=settings",

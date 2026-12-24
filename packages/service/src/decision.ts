@@ -46,6 +46,7 @@ export type Adapter = {
   state: "available" | "download" | "unavailable";
   // Null until calibrated. Such a model cannot judge a read, whatever cutoffs were saved.
   defaults: Scores | null;
+  invalidKey?: (response: Response) => boolean | Promise<boolean>;
   connect: (
     key: string,
     request?: typeof fetch,

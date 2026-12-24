@@ -479,13 +479,22 @@ impl Cold {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
-fn a_read_waits_for_the_load_then_auto_mode_approves_it_once() {
+fn a_read_survives_saving_another_key_during_load_then_auto_mode_approves_it_once() {
     let mut cold = Cold::new();
     cold.submit("SELECT 1");
     cold.pass(Duration::from_secs(1));
     let view = cold.view("SELECT 1").unwrap();
     assert!(view["decision"].is_null() && view["startedAt"].is_null());
     assert_eq!(cold.approvals, 0);
+    assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
+    let catalog = cold
+        .host
+        .model_command(&json!({"action":"models"}))
+        .unwrap();
+    cold.host
+        .model_command(&json!({"action":"saveModel","activate":false,
+        "model":catalog["available"][0]["id"],"key":Uuid::new_v4(),"policy":catalog["policy"]}))
+        .unwrap();
     assert_eq!(cold.judging("SELECT 1"), Cold::judge(true));
     cold.release();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -702,6 +711,7 @@ fn a_read_left_by_a_slow_load_restarts_nothing_after_a_switch_or_a_removal() {
                 "revision":catalog["selected"]["revision"]})
         };
         cold.host.model_command(&request).unwrap();
+        assert!(cold.host.armed.is_empty(), "{action}");
         assert!(cold.judging("SELECT 1").is_null(), "{action}");
         cold.release();
         cold.pass(Duration::from_secs(3));
@@ -1261,14 +1271,21 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     }
     host.profiles.save_registry(original).unwrap();
     host.handle(&arm).unwrap();
-    let other = host
-        .model_command(&json!({"action":"saveModel","activate":false,
-        "model":models["available"][1]["id"],"key":Uuid::new_v4(),"policy":models["policy"]}))
-        .unwrap();
-    assert_eq!(other["selected"], saved["selected"]);
-    assert!(host.armed.is_empty());
-    host.handle(&arm).unwrap();
     let token = host.armed[&id].token;
+    let mut other = json!({"action":"saveModel","activate":false,
+        "model":models["available"][1]["id"],"policy":models["policy"]});
+    for key in [
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        String::new(),
+    ] {
+        other["key"] = json!(key);
+        let result = host.model_command(&other).unwrap();
+        assert_eq!(result["selected"], saved["selected"]);
+        assert_eq!(result["saved"][0]["hasKey"], !key.is_empty());
+        assert_eq!(host.armed[&id].token, token);
+        other["revision"] = result["saved"][0]["revision"].clone();
+    }
     host.restart().unwrap();
     assert_eq!(host.armed[&id].token, token);
     process::check_interruptions(&mut host);
@@ -1296,7 +1313,16 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
     host.handle(&draft).unwrap();
     assert!(host.armed.is_empty());
     assert!(host.handle(&arm).is_err());
+    arm["destinationRevision"] = json!(host.profiles.revision(id).unwrap());
+    host.handle(&arm).unwrap();
     request["revision"] = updated["selected"]["revision"].clone();
+    request["key"] = json!(Uuid::new_v4());
+    let replaced = host.model_command(&request).unwrap();
+    assert!(host.armed.is_empty());
+    assert!(host.handle(&arm).is_err());
+    arm["revision"] = replaced["selected"]["revision"].clone();
+    host.handle(&arm).unwrap();
+    request["revision"] = arm["revision"].clone();
     request["key"] = json!("");
     assert!(host.model_command(&request).is_err());
     request["activate"] = json!(false);
@@ -1304,6 +1330,7 @@ fn credentials_stay_in_the_vault_and_auto_mode_tracks_the_destination() {
         host.model_command(&request).unwrap()["selected"]["hasKey"],
         false
     );
+    assert!(host.armed.is_empty());
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }

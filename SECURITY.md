@@ -119,8 +119,11 @@ before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
 fails, any mark on a referenced table or dependency requires review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
-and 8 MiB and report truncation. Quitting, changing
-the destination or saving the decision model settings ends the delegation.
+and 8 MiB and report truncation. Quitting or changing the destination ends
+the delegation. Each delegation is tied to the active model's revision.
+Switching models or changing the active model's key or cutoffs ends all
+delegations. Saving, replacing or deleting a key for another model leaves
+the revision, delegations and pending checks unchanged.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 
 The private service database stores permission settings and pending proposals,
@@ -142,8 +145,7 @@ service send reads for evaluation. The connection test never sends a proposed re
 It asks Google for model metadata. It sends TypeSafe the masked form of `SELECT 1`
 with the same five questions as a read. The test reports only success or a fixed
 failure reason. A 401 or Google's explicit `API_KEY_INVALID` detail on a 400
-indicates a rejected key. DNS and connection failures indicate an unreachable
-provider. Other failures leave the reason unknown.
+indicates a rejected key. Other failures leave the reason unknown.
 The host opens the model's fixed key page only on a matching foreground gesture.
 The window sends the model ID alone, never an address or credential for that link.
 The selected model checks reads across connections, even when Auto mode is

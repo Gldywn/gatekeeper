@@ -11,7 +11,7 @@ import {
   type Scores,
   selectModel,
 } from "./decision.js";
-import { geminiAdapter, invalidKey } from "./gemini.js";
+import { geminiAdapter } from "./gemini.js";
 import { jevAdapter } from "./jev.js";
 import { kevAdapter } from "./kev.js";
 import { postgresInput } from "./postgres-input.js";
@@ -66,36 +66,19 @@ async function decides(model: DecisionModel, signal: AbortSignal) {
   return result.status === "complete";
 }
 
-type Failure = "refused" | "unreachable" | "unknown";
-
-function unreachable(error: unknown): boolean {
-  if (error instanceof AggregateError)
-    return error.errors.length > 0 && error.errors.every(unreachable);
-  return (
-    error instanceof Error &&
-    "syscall" in error &&
-    (error.syscall === "getaddrinfo" || error.syscall === "connect")
-  );
-}
-
 // Inspect only probes. Read evaluations deliberately collapse provider errors.
 async function probe(adapter: Adapter, key: string, signal: AbortSignal) {
-  let reason: Failure = "unknown";
+  let refused = false;
   const model = adapter.connect(key, async (url, options) => {
-    const response = await fetch(url, options).catch((error: unknown) => {
-      if (error instanceof Error && unreachable(error.cause)) reason = "unreachable";
-      throw Error();
-    });
-    if (response.status === 401) reason = "refused";
-    if (adapter.id === geminiAdapter.id && response.status === 400) {
-      if (await invalidKey(response)) reason = "refused";
-      throw Error();
-    }
-    return response;
+    const response = await fetch(url, options);
+    if (response.ok) return response;
+    refused = (await adapter.invalidKey?.(response)) === true;
+    if (!response.bodyUsed) await response.body?.cancel();
+    throw Error();
   });
   const connected = await (model.check?.(signal) ?? decides(model, signal)).catch(() => false);
-  if (signal.aborted) return { connected: false, reason: "unknown" as const };
-  return connected ? { connected } : { connected, reason };
+  if (connected && !signal.aborted) return { connected };
+  return { connected: false, reason: refused && !signal.aborted ? "refused" : "unknown" };
 }
 
 type Check = {
@@ -145,7 +128,9 @@ export class ModelReviews {
   settings(input: z.infer<typeof modelCommand>["input"]) {
     switch (input.kind) {
       case "list": {
-        const available = adapters.map(({ connect: _, ...description }) => description);
+        const available = adapters.map(
+          ({ connect: _, invalidKey: _invalidKey, ...description }) => description,
+        );
         return { policy, available };
       }
       case "clear":
