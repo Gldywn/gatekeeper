@@ -1,3 +1,5 @@
+import { liftShade, signal } from "./motion";
+
 let nextPlacement = 0;
 
 // A temporarily inactive control in the request detail does not block the rest of the app.
@@ -29,7 +31,11 @@ export function showSheet(dialog: HTMLDialogElement) {
     dialog.classList.add("app-sheet");
     showDialog(dialog);
   }
-  if (!parent) return;
+  signal(dialog, "edge");
+  if (!parent) {
+    dialog.addEventListener("close", liftShade, { once: true });
+    return;
+  }
 
   // A modal lives in the top layer. Its containing block is the viewport, even over a sheet.
   const placement = new CSSStyleSheet();

@@ -216,8 +216,7 @@ aside:is(:hover, :focus-within) {
   aside {
     transition:
       width var(--dur) var(--ease),
-      box-shadow var(--dur) var(--ease),
-      filter var(--veil-duration) ease-out;
+      box-shadow var(--dur) var(--ease);
   }
   aside :is(.add span, b, .modes span) {
     transition: opacity var(--dur) var(--ease);

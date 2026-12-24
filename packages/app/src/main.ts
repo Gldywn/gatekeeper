@@ -15,6 +15,7 @@ import "./feedback.css";
 import "./audit-export.css";
 import "./imports.css";
 import "./sheet.css";
+import "./motion.css";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
@@ -29,6 +30,7 @@ import { controls } from "./controls";
 import { feedback } from "./feedback";
 import { offerImport } from "./imports";
 import { models } from "./models";
+import { observePages, signal, trackVisibility } from "./motion";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
@@ -56,6 +58,7 @@ function mount(version: string, profiles: Profile[]) {
   const main = document.querySelector("main")!;
   guardPresses(window);
   guardScreenClicks(main);
+  trackVisibility();
   // WebKit can match :focus-visible on the first button after a pointer opens a dialog (247416).
   document.addEventListener(
     "pointerdown",
@@ -148,6 +151,7 @@ function mount(version: string, profiles: Profile[]) {
   setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
+    delete main.dataset.welcome;
     title.querySelector(".title-actions")?.remove();
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
@@ -212,6 +216,7 @@ function mount(version: string, profiles: Profile[]) {
         dismiss(dialog);
     };
     guardScreenClicks(dialog);
+    observePages(dialog);
     main.prepend(dialog);
     showSheet(dialog);
     return dialog;
@@ -369,7 +374,11 @@ function mount(version: string, profiles: Profile[]) {
     void offerImport(main, profiles, finishEdit);
   }
   if (profiles.length) showQueue(false);
-  else showConnection();
+  else {
+    main.dataset.welcome = "";
+    signal(main, "dawn");
+    showConnection();
+  }
   async function desktop({ payload }: { payload: string }) {
     if (payload === "quit") {
       if (document.querySelector("dialog.quit[open]")) return;

@@ -895,22 +895,6 @@ body {
   overflow-y: auto;
   padding: var(--s4);
   background: #050609c9;
-  animation: detail-in var(--dur) var(--ease);
-}
-@keyframes detail-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .detail {
-    animation: none;
-  }
 }
 .detail-card {
   background: var(--surface);
@@ -2381,10 +2365,19 @@ code.tool {
   opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .pane-tab::after {
+    transform-origin: left;
+  }
+  .pane-tab:first-child::after {
+    transform-origin: right;
+  }
+  .pane-tab:not([aria-selected="true"])::after {
+    transform: scaleX(0.12);
+  }
   .pane-tab[aria-selected="true"]::after {
     transition:
-      transform var(--dur) var(--ease-out),
-      opacity var(--dur) var(--ease-out);
+      transform var(--dur-long) var(--ease),
+      opacity var(--dur-micro) ease-out;
   }
 }
 .pane-tab:focus-visible {

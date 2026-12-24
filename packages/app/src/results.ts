@@ -1,3 +1,4 @@
+import { signal } from "./motion";
 import "./results.css";
 import type { RowComponent } from "tabulator-tables";
 import { unnamedPg } from "../../sql/src/pg/inspect";
@@ -241,6 +242,7 @@ export function showGrid(
     };
     overlay.hidden = false;
     overlay.showModal();
+    signal(overlay.querySelector(".results-card"), "edge");
     grid.redraw();
     find(".tabulator-tableholder")?.focus({ preventScroll: true });
   }
