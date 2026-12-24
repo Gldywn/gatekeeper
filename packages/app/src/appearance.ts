@@ -43,17 +43,41 @@ type Heading = {
   close?: string;
 };
 
+export type Back = { label: string; go: () => void };
+
+const backButton = (label: string) =>
+  `<button type="button" class="plain back" aria-label="Back to ${label}">${chevronLeft}</button>`;
+
+export function addBack(root: HTMLElement, { label, go }: Back) {
+  const head = root.querySelector(".panel-head")!;
+  head.insertAdjacentHTML("afterbegin", backButton(label));
+  head.querySelector<HTMLButtonElement>(".back")!.onclick = go;
+}
+
 export function heading(
   name: string,
   { back, mark = brand, context, actions = "", id = "heading", close = "Close" }: Heading = {},
 ) {
-  const previous = back
-    ? `<button type="button" class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>`
-    : "";
+  const previous = back ? backButton(back) : "";
   return `<div class="panel-head">${relief}${previous}${mark}
     <span class="panel-title" id="${id}">${name}</span>${actions}
     ${context ? `<small class="panel-context">${context}</small>` : ""}
     <button type="button" class="plain close" data-close aria-label="${close}">${xIcon}</button></div>`;
+}
+
+export function foreword(text: string, icon = "") {
+  return `<div class="foreword"><p>${text}</p>
+    <span aria-hidden="true">
+      <svg viewBox="-72 -48 144 96" fill="none" stroke="currentColor" stroke-width=".8" overflow="visible">
+        <path opacity=".1" d="M0 -39 33 -19v38L0 39l-33 -20v-38ZM0 -39v-10M0 39v10M33 -19l26 -15v-15M59 -34l14 8M33 19l26 15v15M59 34l14 -8M-33 -19l-26 -15v-15M-59 -34l-14 8M-33 19l-26 15v15M-59 34l-14 -8"/>
+        <g stroke-opacity=".3" fill="currentColor" fill-opacity=".08">
+          <path d="M0 -28 24.5 -14v28L0 28l-24.5 -14v-28Z"/>
+          <path d="M0 -28 24.5 -14 0 0l-24.5 -14Z" stroke="none"/>
+          <path d="M-24.5 14 0 0l24.5 14M0 -28V0" stroke-opacity=".13" fill="none"/>
+          ${icon ? '<path d="M0 -20 17 -10v20L0 20l-17 -10v-20Z" fill="#382a19" fill-opacity="1"/>' : '<path d="M0 -13 11 -6.5v13L0 13l-11 -6.5v-13Z" fill="#55452f" fill-opacity="1" stroke-opacity=".2"/><path d="M0 -13 11 -6.5 0 0l-11 -6.5Z" fill="#ffe2a6" fill-opacity=".26" stroke="none"/>'}
+        </g>
+      </svg>${icon}
+    </span></div>`;
 }
 
 export const refreshIcon =

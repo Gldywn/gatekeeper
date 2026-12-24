@@ -38,6 +38,7 @@ export type Adapter = {
   id: string;
   name: string;
   provider: string;
+  recommended?: boolean;
   location: "cloud" | "local";
   disclosure: "sql" | "none";
   credential: "apiKey" | null;

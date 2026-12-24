@@ -186,7 +186,9 @@ async function proveRead(mode: unknown) {
       await wait('.bar .inspect [data-mark="ok"]');
       if (document.querySelectorAll(".pend").length !== 2) throw Error();
       await snap("Header", ".pend:enabled + .pend:enabled");
-      if (document.querySelectorAll(".agent-chip").length !== 1) throw Error();
+      // The failed read and both pending reads each keep their own relay session.
+      await wait(".agent-group .agent-chip:nth-child(3)");
+      if (document.querySelectorAll(".agent-chip").length !== 3) throw Error();
       const second = await click(".pend:enabled + .pend:enabled");
       await focus();
       await click("[data-approve]:enabled");

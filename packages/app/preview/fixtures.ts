@@ -33,6 +33,10 @@ export const scenario = {
   // 0 opens on the first connection screen.
   profiles: Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
+  sessions: num("sessions", 1),
+  tables: num("tables", 4),
+  longNames: params.has("longNames"),
+  peers: params.has("peers"),
   queue: num("queue", automaticRead || invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
   audit: params.get("audit"),
@@ -55,6 +59,7 @@ export const scenario = {
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
   remote: params.has("remote"),
+  commands: Math.max(0, Math.min(20, num("commands", 0))),
   changes: params.get("changes"),
   sharing: num("sharing", 1),
   service: params.get("service") ?? "running",
@@ -188,14 +193,14 @@ const CONNECTIONS = [
 
 export function profiles(): Profile[] {
   return CONNECTIONS.slice(0, scenario.profiles).map((c, i) => ({
-    name: c.name,
+    name: (scenario.longNames && !i) || (scenario.peers && i === 1) ? "Billing Operations" : c.name,
     host: `${c.database}.db.example.com`,
     port: 5432,
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
     settings: {
-      color: c.color,
+      color: scenario.peers ? "Honey" : c.color,
       schemaAccess: i === 0 && !!scenario.sharing,
       recentlyResolved: 20,
       autoStopMinutes: scenario.autoStopMinutes,
@@ -250,15 +255,13 @@ export function agents(list: Profile[]): Agent[] {
       id: `agent-${i + 1}`,
       name: s.project,
       client: s.harness,
-      sessions: [
-        {
-          label: s.sessionLabel,
-          version: null,
-          active: i % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + i * 3) * MIN,
-          seen: Date.now() - 5_000,
-          targets: allowed.map((g) => g.generation),
-        },
-      ],
+      sessions: Array.from({ length: scenario.sessions }, (_, j) => ({
+        label: session(i + j).sessionLabel,
+        version: null,
+        active: (i + j) % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + (i + j) * 3) * MIN,
+        seen: Date.now() - 5_000,
+        targets: allowed.map((g) => g.generation),
+      })),
       allowed,
     };
   });
@@ -839,6 +842,7 @@ export function catalog(): Catalog {
         ...cloud,
         id: "gemini-decision-2",
         name: "Gemini Decision",
+        recommended: true,
         provider: "Google",
         defaults: {
           personal_disclosure: 0.108568,
@@ -867,6 +871,15 @@ export function catalog(): Catalog {
 }
 
 export const TABLES = [
+  ...(scenario.longNames
+    ? [
+        {
+          schema: "billing",
+          table: "monthly_invoice_reconciliation_entries",
+          columns: ["id", "invoice_id", "amount_eur", "paid_at"],
+        },
+      ]
+    : []),
   { schema: "public", table: "customers", columns: ["id", "email", "phone", "name", "account_id"] },
   { schema: "public", table: "accounts", columns: ["id", "company_name", "contract_value"] },
   {
@@ -883,7 +896,28 @@ export const TABLES = [
     ],
   },
   { schema: "public", table: "payments", columns: ["id", "invoice_id", "amount_eur", "paid_at"] },
-];
+  ...Array.from({ length: Math.max(0, scenario.tables - 4) }, (_, i) => ({
+    schema: i < 148 ? "billing" : "archive",
+    table: `${["accounts", "customers", "invoices", "payments"][i % 4]}_${2019 + Math.floor((i % 148) / 48)}_${String(1 + (Math.floor(i / 4) % 12)).padStart(2, "0")}`,
+    columns: ["id", "account_id", "amount_eur"],
+  })),
+].slice(0, scenario.tables);
+
+export const tableMarks =
+  scenario.tables > 4
+    ? [
+        { schema: "public", table: "customers", property: "personal_data", value: true },
+        { schema: "public", table: "invoices", property: "always_ask", value: true },
+        { schema: "public", table: "payments", property: "client_data", value: true },
+        {
+          schema: "public",
+          table: "accounts",
+          column: "company_name",
+          property: "client_data",
+          value: true,
+        },
+      ]
+    : [];
 
 export function proposals([profile]: Profile[]): Proposal[] {
   if (!scenario.marks || !profile) return [];

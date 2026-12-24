@@ -236,10 +236,25 @@ function windows() {
     expect(e, "width", box.width, token("--close-size"));
     expect(e, "height", box.height, token("--close-size"));
   }
-  const sheets = visible(
-    "dialog[open]:is(.sheet-host, .flow, .app-sheet):not(.confirm-change, .draft-list)",
-  );
-  for (const sheet of sheets) {
+  let parent: DOMRect | undefined;
+  for (const sheet of visible("dialog.app-sheet[open]")) {
+    const frameBox = sheet.getBoundingClientRect();
+    const confirm = sheet.matches(".confirm-change");
+    if (parent || confirm) {
+      const y = parent ? middle(parent) : innerHeight / 2;
+      const inset = token("--confirm-inset") + frameBox.height / 2;
+      expect(
+        sheet,
+        "vertical center",
+        middle(frameBox),
+        Math.max(inset, Math.min(y, innerHeight - inset)),
+      );
+      expect(sheet, "horizontal center", frameBox.left + frameBox.width / 2, innerWidth / 2);
+    } else {
+      expect(sheet, "top", frameBox.top, token("--sheet-top"));
+    }
+    parent = frameBox;
+    if (confirm) continue;
     const head = sheet.querySelector(".panel-head");
     const title = head?.querySelector(".panel-title");
     const close = head?.querySelector(".close");
@@ -251,24 +266,11 @@ function windows() {
     const box = frame.getBoundingClientRect();
     const border = getComputedStyle(frame);
     // The context may wrap. The first line must stay put.
-    const center = token("--sheet-top") + px(border.borderTopWidth) + token("--sheet-header") / 2;
-    expect(sheet, "top", box.top, token("--sheet-top"));
+    const center = head.matches(":has(.connection-token, .panel-title .destination)")
+      ? middle(head.getBoundingClientRect())
+      : frameBox.top + px(border.borderTopWidth) + token("--sheet-header") / 2;
     expect(title, "center", middle(title.getBoundingClientRect()), center);
     cross(close, box.right - px(border.borderRightWidth) - token("--pad"), center);
-  }
-
-  for (const dialog of visible("dialog.confirm-change[open]")) {
-    const box = dialog.getBoundingClientRect();
-    const parent = sheets.at(-1)?.getBoundingClientRect();
-    const y = parent ? middle(parent) : innerHeight / 2;
-    const inset = token("--confirm-inset") + box.height / 2;
-    expect(
-      dialog,
-      "vertical center",
-      middle(box),
-      Math.max(inset, Math.min(y, innerHeight - inset)),
-    );
-    expect(dialog, "horizontal center", box.left + box.width / 2, innerWidth / 2);
   }
 
   for (const tab of visible(".pane-tab.focus-visible, .tabs button.focus-visible")) {
@@ -297,6 +299,8 @@ function windows() {
     const y =
       middle(line.getBoundingClientRect()) + (px(style.paddingTop) - px(style.paddingBottom)) / 2;
     cross(close, content.getBoundingClientRect().right, y);
+    if (line.matches('.request-title:has(+ #detailBody .rq-row[aria-expanded="true"])'))
+      expect(line, "header center", y, middle(line.getBoundingClientRect()));
   }
   return issues;
 }
@@ -341,6 +345,15 @@ function focusRings(): Broken[] {
     }
     if (rings !== 1)
       issues.push({ what: name(node), by: 1, detail: `${rings} visible honey focus rings` });
+    if (node.matches(".bunch > button.lined")) {
+      const row = getComputedStyle(node);
+      const card = getComputedStyle(node.parentElement!);
+      if (
+        (node.matches(":first-child") && row.borderTopLeftRadius !== card.borderTopLeftRadius) ||
+        (node.matches(":last-child") && row.borderBottomLeftRadius !== card.borderBottomLeftRadius)
+      )
+        issues.push({ what: name(node), by: 1, detail: "focus ring misses the card corners" });
+    }
     if (node.matches("dialog button")) {
       document.body.toggleAttribute("data-pointer", true);
       if (getComputedStyle(node).outlineStyle !== "none")
@@ -355,6 +368,9 @@ function focusRings(): Broken[] {
   document.dispatchEvent(new PointerEvent("pointerdown"));
   if (!document.body.hasAttribute("data-pointer"))
     issues.push({ what: "body", by: 1, detail: "pointerdown did not set pointer mode" });
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true }));
+  if (!document.body.hasAttribute("data-pointer"))
+    issues.push({ what: "body", by: 1, detail: "modifier alone showed keyboard focus" });
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
   if (document.body.hasAttribute("data-pointer"))
     issues.push({ what: "body", by: 1, detail: "Tab did not restore keyboard mode" });
@@ -387,7 +403,16 @@ function connectionGaps(): Broken[] {
     range.selectNode(label);
     const first = range.getClientRects()[0];
     if (!first) return [];
-    const gap = first.left - mark.getBoundingClientRect().right;
+    const box = mark.getBoundingClientRect();
+    if (mark.closest(".connection-token")) {
+      const by = Math.max(
+        Math.abs(first.top - box.bottom - token("--s2")),
+        -first.left,
+        first.right - innerWidth,
+      );
+      return by > 0.5 ? [{ what: name(mark), by, detail: "connection hint outside its slot" }] : [];
+    }
+    const gap = first.left - box.right;
     const by = Math.min(Math.abs(gap - full), Math.abs(gap - compact));
     return by > 0.5
       ? [
@@ -399,6 +424,22 @@ function connectionGaps(): Broken[] {
         ]
       : [];
   });
+}
+
+// AppKit ignores a press when another native control intersects the button.
+// Commands outside the form body are clipped before the footer is laid out.
+function editorButtons(): Broken[] {
+  const button = document.querySelector<HTMLElement>(".profile footer [data-control=test]");
+  if (!button) return [];
+  const { top, width, height } = button.getBoundingClientRect();
+  const form = document.querySelector(".profile .formbody")!;
+  const body = form.getBoundingClientRect();
+  if (form.querySelector(".command:nth-child(20)") && form.scrollTop === 0)
+    return [{ what: name(form), by: 1, detail: "command list did not scroll" }];
+  const by = Math.max(body.bottom - top, 16 - height, 5 * button.innerText.length - width);
+  return by > 0
+    ? [{ what: name(button), by, detail: "native button overlaps the body or is too small" }]
+    : [];
 }
 
 const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
@@ -416,6 +457,17 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   windows,
   panels,
   connectionGaps,
+  fieldFocus: () =>
+    visible('[aria-invalid="true"][aria-describedby~="field-error"]')
+      .filter((field) => field !== document.activeElement)
+      .map((field) => ({ what: name(field), by: 1, detail: "invalid field lost focus" })),
+  tableList: () =>
+    visible(".tables .key-guide").flatMap((legend) => {
+      const body = legend.closest(".flowbody")!;
+      const by = legend.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+      return by > 1 ? [{ what: name(legend), by, detail: "legend scrolls out of sight" }] : [];
+    }),
+  editorButtons,
   space: () => {
     const front = sheet();
     if (!(front instanceof HTMLElement)) return [];

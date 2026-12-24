@@ -1,4 +1,211 @@
 {
+  "app-settings": ["", "click .app-settings", "see .servicebox"],
+  "app-settings-return": [
+    "",
+    "click .app-settings",
+    "click .servicebox .close",
+    "see .app-settings",
+    "active .app-settings"
+  ],
+  "settings-icon-hover": ["", "hover .app-settings"],
+  "connection-icon-hover": ["", "hover .bar .gear"],
+  "tables-rules": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .table-list input",
+    "see .table-list input:checked"
+  ],
+  "tables-rules-return": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .table-list input",
+    "click .database-table",
+    "click .columns .back",
+    "see .table-list input:checked"
+  ],
+  "table-context": [
+    "view=settings&longNames",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .database-table",
+    "see .columns .adjust",
+    "hover .connection-token"
+  ],
+  "table-context-focus": [
+    "view=settings&longNames",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .database-table",
+    "see .columns .adjust",
+    "focus .connection-token"
+  ],
+  "connection-peers": ["open=settings&peers", "click .tabs .permissions", "see .mailbox"],
+  "peer-hover": ["view=settings&peers", "hover .connection-token"],
+  "peer-focus": ["view=settings&peers", "focus .connection-token"],
+  "ask-table-small": [
+    "view=settings&tables=0",
+    "click [data-permissions]",
+    "click .ask-row",
+    "see dialog.ask-window[open]"
+  ],
+  "long-settings": ["view=settings&longNames", "see .settings-card"],
+  "long-home": ["longNames"],
+  "long-permissions": ["open=settings&longNames", "click .tabs .permissions", "see .mailbox"],
+  "long-draft": ["drafts=3&longNames", "click .fb", "see .draft-list"],
+  "long-agent": ["open=agents&longNames", "click [data-agent]", "see .grantrow"],
+  "long-import": ["view=import&imports=partial&longNames", "see .imports"],
+  "long-pending": [
+    "open=settings&marks=1&longNames",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "see .suggestion"
+  ],
+  "long-review": [
+    "open=settings&marks=1&longNames",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "see .proposal-detail"
+  ],
+  "ask-table": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "click .ask-row",
+    "see dialog.ask-window[open]"
+  ],
+  "ask-table-focus": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "click .ask-row",
+    "see dialog.ask-window[open]",
+    "focus .ask-window .close"
+  ],
+  "conn-model-return": [
+    "view=settings",
+    "click [data-model]",
+    "click .library .back",
+    "see .preferences [data-model]",
+    "active .preferences [data-model]"
+  ],
+  "conn-tab-return": [
+    "view=settings",
+    "click [data-model]",
+    "click .library .tabs .agents",
+    "click .roster .back",
+    "see .preferences [data-model]",
+    "active .preferences [data-model]"
+  ],
+  "issue-return": [
+    "drafts=3",
+    "click .fb",
+    "click .draft-list [data-draft]",
+    "click .issue-draft .back",
+    "see .draft-list[open] [data-draft]"
+  ],
+  "conn-permissions-return": [
+    "view=settings",
+    "click [data-permissions]",
+    "click .database-table",
+    "click .columns .back",
+    "click .tables .back",
+    "see .preferences [data-permissions]",
+    "active .preferences [data-permissions]"
+  ],
+  "connect-return": [
+    "open=agents",
+    "click .roster .connect",
+    "click .setup .back",
+    "see .roster .connect",
+    "active .roster .connect"
+  ],
+  "ask-return": [
+    "open=settings&agents=0",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "click .connect-inline",
+    "click .setup .back",
+    "see dialog.ask-window[open]",
+    "active .ask-window .connect-inline"
+  ],
+  "add-return": ["view=add", "click .engine-list .btn", "click .profile .back", "see .engine-list"],
+  "import-return": [
+    "view=import&imports=partial",
+    "click .imports .bunch button",
+    "click .profile .back",
+    "see .imports .filter"
+  ],
+  "import-manual": ["view=import&imports=empty", "click .imports .btn", "see .profile .back"],
+  "request-open": [
+    "view=recent",
+    "click [data-request-toggle]",
+    "see [data-request-toggle][aria-expanded=true]"
+  ],
+  "usage-pointer": [
+    "open=settings&local=1",
+    "click .more-data",
+    "see dialog.usage-detail[open]",
+    "hover .usage-detail .close"
+  ],
+  "local-general": ["open=settings&local=1", "see .servicebox .app-version"],
+  "agent-many": ["agents=6&sessions=2"],
+  "connect-long": [
+    "open=connect&longNames",
+    "click [data-client=claude-code]",
+    "see .setup [data-client=claude-code][aria-pressed=true]"
+  ],
+  "settings-model-hover": ["open=settings", "hover .tabs .models"],
+  "issue-personal": [
+    "drafts=3",
+    "click .fb",
+    "click .draft-list > button",
+    "see dialog.issue-draft[open]"
+  ],
+  "conn-model": ["view=settings", "click [data-model]", "see .tabs .models[aria-pressed=true]"],
+  "model-row-focus": [
+    "open=settings",
+    "click .tabs .models",
+    "focus .library button.lined",
+    "see .library .lined.focus-visible"
+  ],
+  "connect-from-agents": ["open=agents", "click .roster .connect", "see .flow.setup"],
+  "connect-from-ask": [
+    "open=settings&agents=0",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "click .connect-inline",
+    "see .flow.setup"
+  ],
+  "usage-local": ["open=settings&local=1", "click .more-data", "see dialog.usage-detail[open]"],
+  "issue-new-bug": [
+    "",
+    "click .fb",
+    "click .issue-types label:nth-child(1)",
+    "see .issue-versions:not([hidden])"
+  ],
+  "issue-new-idea": [
+    "",
+    "click .fb",
+    "click .issue-types label:nth-child(2)",
+    "see .issue-types label:nth-child(2) input:checked"
+  ],
+  "agent-pair": ["agents=1&sessions=2"],
+  "agent-overflow": ["agents=2&sessions=6"],
+  "tables-many": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "see .flow.tables .tools"
+  ],
+  "tables-empty": ["view=settings&tables=0", "click [data-permissions]", "see .flow.tables .tools"],
+  "table-long": [
+    "view=settings&longNames",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .database-table",
+    "see .columns .adjust"
+  ],
+  "import-form": ["view=import", "click .imports .bunch button", "see .sheet.profile"],
   "main": [""],
   "main-empty": ["agents=0&queue=0&history=0"],
   "main-modes": ["mode=write&auto=1&profiles=3"],
@@ -67,6 +274,14 @@
   ],
   "usage-detail": ["open=settings", "click .more-data", "see dialog.usage-detail[open]"],
   "quit-over-usage": ["open=settings&running=12&view=quit", "see dialog.quit[open]"],
+  "quit-return": [
+    "open=settings&running=12&view=quit",
+    "click .quit button[autofocus]",
+    "active .usage-detail .close",
+    "click .usage-detail .close",
+    "see .more-data",
+    "active .more-data"
+  ],
   "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
   "agent-revoke": [
     "open=agents",
@@ -198,7 +413,28 @@
     "see #palette[open]",
     "focus #palette button"
   ],
+  "edit-commands": [
+    "commands=1",
+    "click .cell .plain",
+    "see .profile .command",
+    "see .test[data-control=test]:enabled"
+  ],
+  "edit-scroll": [
+    "view=commands&commands=20",
+    "see .command:nth-child(20)",
+    "see .test[data-control=test]:enabled"
+  ],
+  "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
+  "test-tls": ["profiles=0&view=test&cause=noTls", "see .failure .retry"],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
+  "field-host-command": [
+    "profiles=0&view=test&invalid=host&commands=1",
+    "see .formrow:has([name=host][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-database-command": [
+    "profiles=1&view=test&invalid=database&commands=1",
+    "see .formrow:has([name=database][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
   "field-host": [
     "profiles=0&view=test&invalid=host",
     "see .formrow:has([name=host][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
@@ -286,7 +522,7 @@
   "model-cutoffs": [
     "open=settings",
     "click .tabs .models",
-    "click .library .lined",
+    "click .library .lined:has(.current)",
     "click .model .edit",
     "see .cutoffs input"
   ],

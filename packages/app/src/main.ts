@@ -19,8 +19,10 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
+import { gearIcon } from "../../ui/src/icons";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
+import type { Back } from "./appearance";
 import { firstConnection, firstStep } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
@@ -49,9 +51,7 @@ declare global {
   }
 }
 
-function mount(version: string, profiles: Profile[], commit: string | null) {
-  const build = commit ? `${version} (${commit.slice(0, 7)})` : version;
-  document.body.toggleAttribute("data-local-build", !!commit);
+function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   guardScreenClicks(main);
@@ -61,7 +61,14 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     () => document.body.toggleAttribute("data-pointer", true),
     true,
   );
-  document.addEventListener("keydown", () => document.body.removeAttribute("data-pointer"), true);
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key !== "Shift")
+        document.body.removeAttribute("data-pointer");
+    },
+    true,
+  );
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
   const title = document.querySelector("header")!;
@@ -84,8 +91,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
         panel,
         profile,
         () => active?.preferences(),
-        () => showSettings("models"),
-        () => showSettings("tables"),
+        showSettings,
         () => edit(profile),
         () => void refresh().catch(() => {}),
       );
@@ -139,7 +145,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
-    title.querySelector(".setup-link")?.remove();
+    title.querySelector(".title-actions")?.remove();
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
     const panel = main.querySelector<HTMLElement>(".gk")!;
@@ -169,8 +175,13 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      '<button class="plain setup-link" type="button" disabled></button>',
+      `<div class="title-actions"><button class="plain setup-link" type="button" disabled></button><button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}</button></div>`,
     );
+    const settings = title.querySelector<HTMLButtonElement>(".app-settings")!;
+    settings.onclick = () => {
+      settings.focus({ preventScroll: true });
+      showSettings();
+    };
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
       if (!(await allowSetup())) return;
@@ -213,23 +224,52 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     if (document.activeElement === document.body)
       title.querySelector<HTMLElement>(".setup-link")?.focus();
   }
-  function routes(main: HTMLElement, current: Profile | undefined, back: () => void) {
-    const connect = () => {
+  function routes(
+    main: HTMLElement,
+    current: Profile | undefined,
+    back: () => void,
+    returnTo?: Back,
+  ) {
+    const connect = (top?: number) => {
       if (!current) return showConnection(true);
-      void setup(main, current, back)
+      const previous =
+        top === undefined
+          ? undefined
+          : () => {
+              if (main.isConnected) showAgents(top);
+            };
+      void setup(main, current, back, previous)
         .then((opened) => {
-          if (!opened && !main.childElementCount) back();
+          if (!opened) (previous ?? back)();
         })
-        .catch(back);
+        .catch(previous ?? back);
     };
-    const agents = () => accesses(main, profiles, connect, back, settings, decision, permissions);
-    const settings = () => service(main, build, agents, back, decision, permissions);
-    const decision = () => void models(main, settings, agents, back, permissions);
-    const permissions = () =>
-      permissionSettings(main, profiles, settings, agents, decision, back, current);
-    return { connect, agents, settings, decision, permissions };
+    const agents = () => showAgents();
+    const showAgents = (top?: number) =>
+      accesses(main, profiles, connect, back, settings, decision, permissions, returnTo, top);
+    const settings = () =>
+      service(main, version, agents, back, decision, permissions, false, returnTo);
+    const askConnect = connectAgent(main, (resume) =>
+      routes(main, current, back, { label: "Ask your agent", go: resume }).settings(),
+    );
+    const decision = () => void models(main, settings, agents, back, permissions, returnTo);
+    const permissions = () => showPermissions(false);
+    const showPermissions = (direct: boolean, origin = returnTo) =>
+      permissionSettings(
+        main,
+        profiles,
+        settings,
+        agents,
+        decision,
+        back,
+        askConnect,
+        current,
+        origin,
+        direct,
+      );
+    return { connect, agents, settings, decision, permissions, askConnect, showPermissions };
   }
-  function showSettings(tab = "settings") {
+  function showSettings(tab = "settings", restore?: () => void) {
     if (menuBlocked() || document.querySelector(".sheet-host[open], .flow:not(.engine-list)"))
       return;
     const current = profiles.find((p) => p.profileId === selected);
@@ -238,17 +278,23 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
       closePage();
       updateSettings?.();
     };
-    const { connect, agents, decision, settings, permissions } = routes(host, current, back);
+    const { connect, agents, decision, permissions, showPermissions } = routes(
+      host,
+      current,
+      back,
+      restore && {
+        label: "Settings",
+        go: () => {
+          back();
+          restore();
+        },
+      },
+    );
     if (tab === "connect") connect();
     else if (tab === "agents") agents();
     else if (tab === "models") decision();
-    else if (tab === "tables" && current)
-      permissionSettings(host, profiles, settings, agents, decision, back, current, () => {
-        back();
-        main.querySelector<HTMLButtonElement>(".gear:not([data-control])")?.click();
-        main.querySelector<HTMLButtonElement>("[data-permissions]")?.focus();
-      });
-    else service(host, build, agents, back, decision, permissions, tab === "restart");
+    else if (tab === "tables" && current) showPermissions(true);
+    else service(host, version, agents, back, decision, permissions, tab === "restart");
   }
   function edit(profile?: Profile) {
     editProfile(page(), profile, (saved) => finishEdit(saved, !!profile), profiles);
@@ -265,42 +311,48 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
   function welcome(profile: Profile) {
     const main = page();
     const keep = closePage;
-    const back = () => {
-      welcome(profile);
-      main.querySelector<HTMLElement>(".manual")?.focus();
-    };
-    const { agents, settings, decision } = routes(main, profile, keep);
+    const { showPermissions, askConnect } = routes(main, profile, keep);
     firstStep(main, profile, {
       keep,
-      edit: () =>
-        permissionSettings(
-          main,
-          profiles,
-          settings,
-          agents,
-          decision,
-          keep,
-          profile,
-          back,
-          "Permissions",
-        ),
-      connect: connectAgent(main, settings),
+      edit: () => {
+        const previous = main.firstElementChild!;
+        const body = previous.querySelector(".flowbody")!;
+        const top = body.scrollTop;
+        showPermissions(true, {
+          label: "Permissions",
+          go: () => {
+            main.replaceChildren(previous);
+            body.scrollTop = top;
+            main.querySelector<HTMLElement>(".manual")?.focus({ preventScroll: true });
+          },
+        });
+      },
+      connect: askConnect,
     });
   }
   function showConnection(focus = false) {
     if (!profiles.length) {
       active?.destroy();
       active = undefined;
-      title.querySelector(".setup-link")?.remove();
+      title.querySelector(".title-actions")?.remove();
     }
     const main = page();
     main.innerHTML = connection;
     const close = main.querySelector("button")!;
     close.onclick = closePage;
-    main.querySelector<HTMLButtonElement>(".btn")!.onclick = () => edit();
+    const next = main.querySelector<HTMLButtonElement>(".btn")!;
+    const chooser = main.firstElementChild!;
+    next.onclick = () =>
+      editProfile(main, undefined, finishEdit, profiles, undefined, undefined, {
+        label: "Database type",
+        go: () => {
+          main.replaceChildren(chooser);
+          next.focus();
+        },
+      });
     if (!profiles.length) close.remove();
     if (focus) main.querySelector("button")?.focus();
-    void offerImport(main, profiles, () => edit(), finishEdit);
+    void offerImport(main, profiles, finishEdit);
   }
   if (profiles.length) showQueue(false);
   else showConnection();
@@ -320,7 +372,7 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
     }
     if (payload === "update") return void updates.present().catch(() => {});
     if (menuBlocked()) return;
-    if (payload === "about") return about(build);
+    if (payload === "about") return about(version);
     if (payload === "checkUpdate") return void updates.check();
     const leave = menuExit(main);
     if (!leave) return;
@@ -372,10 +424,9 @@ function mount(version: string, profiles: Profile[], commit: string | null) {
 async function start() {
   registerEngines({ postgresql: pgEngine });
   await revealTogether(document.body, async () => {
-    const [{ version, commit }, profiles] = await Promise.all([
+    const [{ version }, profiles] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }) as Promise<{
         version: string;
-        commit: string | null;
       }>,
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
       controls(),
@@ -389,7 +440,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
-    return () => mount(version, labeled(profiles), commit);
+    return () => mount(version, labeled(profiles));
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }

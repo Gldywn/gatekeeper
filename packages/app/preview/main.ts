@@ -1,25 +1,26 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
-import { desktop } from "./host";
+import { desktop, invalidCommandReply } from "./host";
 import "../src/main";
 import { scenario } from "./fixtures";
 
 const { view } = scenario;
 if (view) {
   const show = async () => {
-    async function click(selector: string) {
+    async function find(selector: string) {
       for (let i = 0; i < 600; i++) {
         const button = document.querySelector<HTMLButtonElement>(selector);
-        if (button && !button.disabled && !button.closest("[inert]")) {
-          // Selecting the first request must not scroll an embedding page to the frame.
-          const embedded = document.body.hasAttribute("data-fixtures");
-          if (embedded) document.body.inert = true;
-          button.click();
-          if (embedded) document.body.inert = false;
-          return;
-        }
+        if (button && !button.disabled && !button.closest("[inert]")) return button;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       throw Error("Missing fixture control");
+    }
+    async function click(selector: string) {
+      const button = await find(selector);
+      // Selecting the first request must not scroll an embedding page to the frame.
+      const embedded = document.body.hasAttribute("data-fixtures");
+      if (embedded) document.body.inert = true;
+      button.click();
+      if (embedded) document.body.inert = false;
     }
     if (view === "add" || view === "import") {
       if (scenario.profiles) await click(".add button");
@@ -30,6 +31,13 @@ if (view) {
     } else if (view === "checkUpdate") {
       await click(".bar .gear");
       desktop("checkUpdate");
+    } else if (view === "commands") {
+      await click(".cell .plain");
+      const fourth = await find(".command:nth-child(4) .choice");
+      await document.fonts.ready;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      fourth.focus();
+      fourth.scrollIntoView({ block: "start" });
     } else if (view === "test") {
       const { invalid } = scenario;
       const editing = invalid && scenario.profiles;
@@ -71,7 +79,12 @@ if (view) {
         input.value = value;
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      await click(editing ? ".profile .btn" : ".profile .test");
+      if (!scenario.commands) await click(editing ? ".profile .btn" : ".profile .test");
+      else if (invalid) {
+        const action = editing ? "save" : "test";
+        await find(`[data-control="${action}"]:enabled`);
+        invalidCommandReply(action);
+      }
     } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');
       if (view === "export") {

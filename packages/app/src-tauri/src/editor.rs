@@ -30,6 +30,8 @@ unsafe extern "C" {
         size: usize,
         font: *const u8,
         length: usize,
+        ui_font: *const u8,
+        ui_length: usize,
         callback: extern "C" fn(*const u8, usize),
     );
     fn reveal_tail(id: *const libc::c_char, bytes: *const u8, len: usize) -> bool;
@@ -86,6 +88,7 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
     }
     let data = serde_json::to_vec(&native).map_err(|_| ())?;
     let font = include_bytes!("../../../ui/src/assets/fonts/geist-mono-latin-wght-normal.woff2");
+    let ui_font = include_bytes!("../../../ui/src/assets/fonts/geist-latin-wght-normal.woff2");
     window
         .with_webview(move |web| unsafe {
             layout_controls(
@@ -94,6 +97,8 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
                 data.len(),
                 font.as_ptr(),
                 font.len(),
+                ui_font.as_ptr(),
+                ui_font.len(),
                 receive,
             );
         })

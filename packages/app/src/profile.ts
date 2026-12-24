@@ -11,7 +11,7 @@ import {
 } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Color, heading, palette, selector } from "./appearance";
+import { type Back, type Color, heading, palette, selector } from "./appearance";
 import {
   type ConnectionFailure,
   commandRows,
@@ -92,7 +92,7 @@ function credentials(source: "saved" | "url" | "replace" | "empty" | "import") {
   );
 }
 
-export function sheet(profile?: Profile, imported?: Imported) {
+export function sheet(profile?: Profile, imported?: Imported, back?: string) {
   const fields = profile ?? imported;
   const { candidate, url } = sourceOf(imported);
   const original = profile ?? candidate;
@@ -108,7 +108,7 @@ export function sheet(profile?: Profile, imported?: Imported) {
     if (candidate.clientCertificate) notes.push("The client certificate and key were left out.");
   }
   return `<section class="sheet profile flow" aria-labelledby="heading">
-    ${heading(profile ? "Edit connection" : "Add connection", { actions: selector, context: "PostgreSQL" })}
+    ${heading(profile ? "Edit connection" : "Add connection", { back, actions: selector, context: "PostgreSQL" })}
     <div class="formbody" spellcheck="false">
       ${profile || candidate ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">Or enter details</div>`}
       ${notes.length ? `<div class="warning">${alertTriangleIcon}<span>${notes.join("<br>")}</span></div>` : ""}
@@ -123,7 +123,7 @@ export function sheet(profile?: Profile, imported?: Imported) {
           <input type="file" hidden><button type="button" class="plain choose">${profile?.caName ? "Change…" : "Choose…"}</button>
         </div></div>
       </div>
-      ${input("serverName", "Server name", "Optional", fields?.serverName)}
+      ${input("serverName", "Server name", "Same as Host", fields?.serverName)}
       <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", original ? original.readOnly !== false : false)}</div>
       <div class="result" role="status"></div>
@@ -214,8 +214,9 @@ export function editProfile(
   profiles: Profile[],
   imported?: Imported,
   color?: Color,
+  back?: Back,
 ) {
-  main.innerHTML = sheet(profile, imported);
+  main.innerHTML = sheet(profile, imported, back?.label);
   const form = main.querySelector<HTMLElement>(".profile")!;
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     form.querySelector<T>(selector)!;
@@ -396,16 +397,18 @@ export function editProfile(
         if ("invalid" in parsed) return () => failed(parsed);
         if (field("name").value.trim()) parsed.name = field("name").value;
         return () => {
-          editProfile(main, undefined, close, profiles, parsed, selectedColor());
+          editProfile(main, undefined, close, profiles, parsed, selectedColor(), back);
           main.querySelector<HTMLInputElement>('[name="url"]')!.value = url;
         };
       });
   }
-  find(".close").onclick = find(".cancel").onclick = () => {
+  function cancel(leave: () => void) {
     void stop();
     if (token) void invoke("shell", { action: "discard", token });
-    close();
-  };
+    leave();
+  }
+  find(".close").onclick = find(".cancel").onclick = () => cancel(close);
+  if (back) find(".back").onclick = () => cancel(back.go);
   if (profile?.hasPassword || token) find(".replace").onclick = replace;
   if (profile) {
     const change = (action: "forget" | "remove") =>

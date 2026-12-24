@@ -1,7 +1,7 @@
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
-import { heading } from "./appearance";
+import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
 import { confirmChange, type Profile } from "./profile";
@@ -83,15 +83,18 @@ export function detail(agent: Agent, profiles: Profile[]) {
 export function accesses(
   main: HTMLElement,
   profiles: Profile[],
-  connect: () => void,
+  connect: (top: number) => void,
   close: () => void,
   service: () => void,
   models: () => void,
   permissions: () => void,
+  returnTo?: Back,
+  restore?: number,
 ) {
   let roster: Roster = { agents: [], lost: [] };
   let selected: string | undefined;
   let previous = "";
+  let top = restore ?? 0;
   let busy = false;
   let live = true;
   const invoke = async (action: string, id?: string) =>
@@ -112,7 +115,9 @@ export function accesses(
     const index = Array.from(main.querySelectorAll("button")).indexOf(
       document.activeElement as HTMLButtonElement,
     );
+    const scroll = main.querySelector(".flowbody")?.scrollTop ?? 0;
     main.innerHTML = content;
+    if (!agent && returnTo) addBack(main, { label: returnTo.label, go: () => exit(returnTo.go) });
     const back = () => {
       if (!agent) return exit(close);
       selected = undefined;
@@ -131,15 +136,17 @@ export function accesses(
       find(".service").onclick = () => exit(service);
       find(".models").onclick = () => exit(models);
       find(".permissions").onclick = () => exit(permissions);
-      find(".connect").onclick = () => exit(connect);
+      find(".connect").onclick = () => exit(() => connect(find(".flowbody").scrollTop));
       main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
         button.onclick = () => {
+          top = find(".flowbody").scrollTop;
           selected = roster.agents[i].id;
           paint(selected ? ".back" : ".close");
         };
       });
     }
-    (focus ? find(focus) : main.querySelectorAll("button")[index])?.focus();
+    find(".flowbody").scrollTop = focus ? (agent ? 0 : top) : scroll;
+    (focus ? find(focus) : main.querySelectorAll("button")[index])?.focus({ preventScroll: true });
   }
   async function remove(
     button: HTMLButtonElement,
@@ -184,13 +191,20 @@ export function accesses(
       const next = await invoke("accesses");
       if (!live || busy) return;
       roster = next;
-      paint(previous ? undefined : ".close");
+      paint();
     } finally {
       reading = false;
     }
   }
-  const timer = setInterval(() => void refresh().catch(() => {}), 1000);
-  void refresh().catch(() => exit(close));
+  let timer: ReturnType<typeof setInterval> | undefined;
+  void revealTogether(main, async () => {
+    const next = await invoke("accesses");
+    return () => {
+      roster = next;
+      paint(restore === undefined ? ".close" : ".connect");
+      timer = setInterval(() => void refresh().catch(() => {}), 1000);
+    };
+  }).catch(close);
 }
 
 export function activeSessions(
@@ -205,6 +219,20 @@ export function activeSessions(
   return grant ? agent.sessions.filter((s) => s.targets?.includes(grant.generation)) : [];
 }
 
+export function sessionEntries(
+  agent: Agent,
+  profile?: Pick<Profile, "profileId" | "destinationRevision">,
+) {
+  const sessions = activeSessions(agent, profile);
+  const names = sessions.map((s) => s.label?.trim() || agent.name);
+  return sessions.map((s, i) => {
+    const name = names[i];
+    const duplicate = names.indexOf(name) !== names.lastIndexOf(name);
+    const label = sessions.length === 1 ? agent.name : duplicate ? `#${i + 1} ${name}` : name;
+    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}" title="${escapeName(agent.name)}${s.label ? `&#10;${escapeName(s.label)}` : ""}">${agentBadge(agent.client)}<span class="ac-name">${escapeName(label)}</span>${status(s.active, "ac-meta")}</span>`;
+  });
+}
+
 export function presence(
   main: HTMLElement,
   roster: Roster,
@@ -214,15 +242,8 @@ export function presence(
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
-  const active = roster.agents.flatMap((a) => {
-    const sessions = activeSessions(a, profile);
-    if (!sessions.length) return [];
-    const latest = Math.max(...sessions.map((s) => s.active));
-    return [
-      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name" title="${escapeName(a.name)}">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
-    ];
-  });
-  const label = roster.agents.length ? "Sessions" : "Setup";
+  const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile));
+  const label = roster.agents.length ? "Agents" : "Connect an agent";
   link.classList.toggle("invite", !roster.agents.length);
   link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
@@ -233,6 +254,9 @@ export function presence(
     if (!group) {
       group = document.createElement("div");
       group.className = "agent-group";
+      group.tabIndex = 0;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "Agents");
       strip.append(group);
     }
     const html = active.join("");

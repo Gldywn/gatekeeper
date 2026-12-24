@@ -131,48 +131,51 @@
     font-size: 12px;
   }
 }
-.panel-context .destination {
-  padding: 5px 10px 5px 8px;
+.connection-token {
+  display: block;
+  position: relative;
+  border-radius: 50%;
+  cursor: help;
+}
+.connection-token .mini-cell {
+  width: 28px;
+  height: 32px;
+  font-size: 13px;
+}
+.connection-token.wide-label .mini-cell {
+  font-size: 10px;
+}
+.connection-token .name-text {
+  position: absolute;
+  top: calc(100% + var(--s2));
+  right: 0;
+  display: none;
+  width: max-content;
+  max-width: min(320px, 100vw - 130px);
+  padding: 10px var(--s3);
   border-radius: 10px;
-  background: #1a1b20dc;
-  box-shadow: inset 0 0 0 1px #ffffff18;
+  background: #303138;
+  box-shadow:
+    inset 0 0 0 1px #ffffff20,
+    0 6px 18px #0007;
 }
-.panel-context .mini-cell {
-  width: 21px;
-  height: 24px;
-  font-size: 11px;
+.connection-token:is(:hover, :focus) .name-text {
+  display: grid;
 }
-.panel-context .name-text {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-}
-.panel-context .name-text b {
-  font: 530 13px / 16px var(--font-ui);
-}
-.panel-context .destination .technical code {
-  font-size: 11.5px;
-  line-height: 14px;
-}
-.panel-context .technical svg {
-  width: 14px;
-  height: 14px;
-}
-@media (max-width: 600px) {
-  .panel-context .destination {
-    padding: 5px 8px;
-  }
-  .panel-context .mini-cell {
-    width: 18px;
-    height: 20px;
-    font-size: 10px;
-  }
-  .panel-context .name-text {
-    gap: var(--s2);
-  }
-  .panel-context .name-text b {
-    font-size: 12px;
-  }
+:is(
+    .connection-token,
+    .tables .panel-title,
+    .permissions,
+    .setup .connected,
+    .access,
+    .imports,
+    .suggestions
+  )
+  .destination
+  .name-text
+  :is(b, .technical code) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .rec-source .destination {
   margin-right: auto;

@@ -1,6 +1,7 @@
 import { escapeHiddenJson } from "../../sql/src/sanitize";
 import { escapeHtml, escapeName } from "../../ui/src/html";
 import {
+  arrowUpRight,
   botIcon,
   checkIcon,
   chevronDown,
@@ -16,7 +17,7 @@ import type { Agent } from "./access";
 import { failure, heading } from "./appearance";
 import { tableGrid } from "./models";
 import type { Directory, Profile } from "./profile";
-import { identity } from "./rail";
+import { connectionContext, identity } from "./rail";
 import { saveSettings } from "./settings";
 import { showSheet } from "./sheet";
 
@@ -26,8 +27,8 @@ const title = "Ask your agent";
 export const proposalHint = "Get a proposal to review in Pending changes.";
 export const setupHint = "Connect to Gatekeeper and test the connection.";
 export const askRow = (description: string) =>
-  `<div class="bunch"><button type="button" class="lined ask-row" aria-haspopup="dialog">${mark}<span class="stack"><b>${title}</b><small>${description}</small></span>${chevronRight}</button></div>`;
-export const askButton = `<button type="button" class="ask-button" aria-haspopup="dialog">${mark}${title}</button>`;
+  `<div class="bunch"><button type="button" class="lined ask-row" aria-haspopup="dialog">${mark}<span class="stack"><b>${title}</b><small>${description}</small></span>${arrowUpRight}</button></div>`;
+export const askButton = `<button type="button" class="ask-button" aria-haspopup="dialog">${mark}${title}${arrowUpRight}</button>`;
 
 export function snippet(text: string) {
   const html = text
@@ -108,7 +109,7 @@ export async function switchSchemaAccess(profile: Profile, on: boolean) {
   }
 }
 
-export type Connect = (profile: Profile, reopen: () => void) => void;
+export type Connect = (profile: Profile, reopen: (opener?: HTMLElement) => void) => void;
 export type Request =
   | { kind: "setup"; profile: Profile; intro: string; prompt: ReturnType<typeof instruction> }
   | { kind: "permissions"; profile: Profile; choices?: Profile[]; connect: Connect };
@@ -176,11 +177,13 @@ export function askWindow(
       .catch(() => null)) as Grants;
     if (ticket !== checks || !popup.isConnected) return;
     const need = missing(target, roster);
+    const connected = document.activeElement === connect && !need.agent;
     control.checked = false;
     find<HTMLElement>("[role=alert]").hidden = true;
     connect.hidden = !need.agent;
     row.hidden = !need.schema;
     box.hidden = !need.agent && !need.schema;
+    if (connected) (need.schema ? control : pre).focus({ preventScroll: true });
   }
   function target(next: Profile) {
     profile = next;
@@ -289,9 +292,20 @@ export function askWindow(
     };
     find(".connect-inline").onclick = () => {
       leaving = true;
-      const chosen = profile;
+      const top = body.scrollTop;
+      const promptTop = pre.scrollTop;
       popup.close();
-      request.connect(chosen, () => askWindow(opener, { ...request, profile: chosen }, closed));
+      request.connect(profile, (next) => {
+        if (next) opener = next;
+        leaving = false;
+        document.body.append(popup);
+        showSheet(popup);
+        lifetime.observe(document.body, { childList: true, subtree: true });
+        body.scrollTop = top;
+        pre.scrollTop = promptTop;
+        find(".connect-inline").focus({ preventScroll: true });
+        void check();
+      });
     };
   }
   copy.onclick = async () => {
@@ -319,6 +333,7 @@ export function askWindow(
     if (!opener.isConnected) popup.close();
   });
   popup.onclose = () => {
+    if (popup.open) return;
     lifetime.disconnect();
     clearTimeout(timer);
     checks++;
@@ -349,7 +364,7 @@ export function firstStep(
   profile: Profile,
   { keep, edit, connect }: { keep: () => void; edit: () => void; connect: Connect },
 ) {
-  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading">${heading("Permissions", { mark: `<span class="toolmark">${keyIcon}</span>`, context: identity(profile) })}
+  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading">${heading("Permissions", { mark: `<span class="toolmark">${keyIcon}</span>`, context: connectionContext(profile) })}
   <div class="flowbody"><div class="safe">${seal}<h1>Default permissions</h1><p>Agents need your approval for every read.</p><button type="button" class="btn keep">Keep defaults</button></div>
   <section><div class="bunch"><button type="button" class="lined manual"><span class="toolmark">${tableGrid}</span><span class="stack"><b>Edit permissions</b><small>Choose settings for individual tables and columns.</small></span>${chevronRight}</button></div>${askRow(proposalHint)}</section></div></section>`;
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;

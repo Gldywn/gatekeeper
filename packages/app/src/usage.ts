@@ -1,7 +1,7 @@
 import { showSheet } from "./sheet";
 import "./usage.css";
 import {
-  chevronRight,
+  arrowUpRight,
   externalLinkIcon,
   helpCircleIcon,
   shieldCheckIcon,
@@ -10,7 +10,7 @@ import { switchInput } from "../../ui/src/render/controls";
 import { failure, heading } from "./appearance";
 import emblem from "./assets/usage.svg?raw";
 
-const link = `<button type="button" class="more-data" aria-haspopup="dialog">What we send${chevronRight}</button>`;
+const link = `<button type="button" class="more-data" aria-haspopup="dialog">What we send${arrowUpRight}</button>`;
 const title = "Usage statistics";
 const events = [
   [
@@ -118,30 +118,28 @@ function hints(root: HTMLDialogElement) {
   };
 }
 
-function details() {
+function details(root: HTMLElement) {
   const view = document.createElement("dialog");
-  const local = document.body.hasAttribute("data-local-build");
   view.className = "sheet flow usage-detail";
   view.setAttribute("aria-labelledby", "usageTitle");
   view.innerHTML = `${heading("What we send", { mark: `<span class="crest">${emblem}</span>`, id: "usageTitle" })}
     <div class="flowbody">
       <section class="service-note">
-        ${
-          local
-            ? "<p>This local build sends no usage data. Your choice applies to published versions.</p>"
-            : `<p>Gatekeeper sends its version once per day of use. It marks new installs and the first use each month.</p>
-        <i>To turn this off, run <button class="docs">the command${externalLinkIcon}</button> or ask your agent to run it.</i>`
-        }
+        <p>Gatekeeper sends its version once per day of use. It marks new installs and the first use each month.</p>
+        <i>To turn this off, run <button class="docs">the command${externalLinkIcon}</button> or ask your agent to run it.</i>
       </section>
       <section><h2>${title}<small>Only if you opt in</small></h2><div class="signals">${events.map(record).join("")}</div></section>
       <p class="never">${shieldCheckIcon}We never send user IDs, device IDs or anything about your databases.</p>
     </div>`;
   document.body.append(view);
   hints(view);
-  const docs = view.querySelector<HTMLButtonElement>(".docs");
-  if (docs) docs.onclick = () => window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
+  view.querySelector<HTMLButtonElement>(".docs")!.onclick = () =>
+    window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
   view.querySelector<HTMLButtonElement>(".close")!.onclick = () => view.close();
-  view.onclose = () => view.remove();
+  view.onclose = () => {
+    view.remove();
+    root.querySelector<HTMLButtonElement>(".more-data")?.focus({ preventScroll: true });
+  };
   showSheet(view);
 }
 
@@ -164,7 +162,7 @@ export function usageSettings(
 ) {
   const toggle = main.querySelector<HTMLInputElement>(".usage .switch")!;
   toggle.onchange = () => change(toggle, setUsage(toggle.checked));
-  main.querySelector<HTMLButtonElement>(".more-data")!.onclick = details;
+  main.querySelector<HTMLButtonElement>(".more-data")!.onclick = () => details(main);
 }
 
 export function invitation(dismiss: () => void) {
@@ -178,7 +176,7 @@ export function invitation(dismiss: () => void) {
     <p class="never">${shieldCheckIcon}Nothing about your databases is sent.</p>
     ${link}
     <div class="choices"><button>Turn off</button><button class="accept">Turn on</button></div>${failure}`;
-  box.querySelector<HTMLButtonElement>(".more-data")!.onclick = details;
+  box.querySelector<HTMLButtonElement>(".more-data")!.onclick = () => details(box);
   const buttons = box.querySelectorAll<HTMLButtonElement>(".choices button");
   for (const button of buttons)
     button.onclick = async () => {

@@ -115,6 +115,7 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
       expect.objectContaining({
         id: geminiId,
         name: "Gemini Decision",
+        recommended: true,
         location: "cloud",
         state: "available",
         credential: "apiKey",

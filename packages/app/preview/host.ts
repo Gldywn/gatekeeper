@@ -17,6 +17,7 @@ import {
   SQL,
   scenario,
   TABLES,
+  tableMarks,
   voidDuplicates,
 } from "./fixtures";
 
@@ -27,6 +28,7 @@ import {
 type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
+let editorSession: unknown;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
@@ -399,7 +401,7 @@ function shell(body: Body): unknown {
     case "permissions": {
       const input = body.input as { kind: string };
       if (input.kind === "get")
-        return { revision: null, marks: [], hasMemory: false, tables: TABLES };
+        return { revision: null, marks: tableMarks, hasMemory: false, tables: TABLES };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
       if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
@@ -432,11 +434,12 @@ function shell(body: Body): unknown {
       return true;
     }
     case "editor":
+      editorSession = body.session;
       if (body.session) {
         const payload = JSON.stringify({
           ...body,
           editId: body.editId ?? null,
-          choices: [],
+          choices: Array.from({ length: scenario.commands }, () => false),
           valid: true,
           menu: -1,
         });
@@ -514,6 +517,16 @@ window.__TAURI__ = {
     },
   },
 };
+
+// The native footer submits through AppKit. A WebKit snapshot can exercise its reply only.
+export function invalidCommandReply(action: "save" | "test") {
+  const payload = JSON.stringify({
+    action,
+    session: editorSession,
+    result: { invalid: scenario.invalid },
+  });
+  for (const handler of listeners.get("controls") ?? []) handler({ payload });
+}
 
 export function desktop(payload: string) {
   for (const handler of listeners.get("desktop") ?? []) handler({ payload });

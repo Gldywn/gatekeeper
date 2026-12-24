@@ -26,11 +26,15 @@ Incoming requests, expiry and running queries keep their normal behavior.
 
 | Intent | Component | Placement and dismissal |
 | --- | --- | --- |
-| Complete a task, inspect or edit several facts | Sheet, `showSheet` | Center across the window at `--sheet-top`. Keep that top when content or tabs change. Close returns to the opener. Back goes up one level. |
+| Complete a task, inspect or edit several facts | Sheet, `showSheet` | Over the dashboard, center horizontally at `--sheet-top`. Keep that top when content or tabs change. Close returns to the opener. Back goes up one level. |
 | Confirm one consequential action | Confirmation, `showConfirmation` | Center on the visible parent sheet, otherwise on the dashboard. Respect `--confirm-inset` on resize. Cancel returns to the question's source. |
 | Inspect or choose something at a control | Hanging panel, `popup` or `showDialog` | Place against the trigger, with `--panel-gap` between them. Keep it on screen. No veil. Escape or a click outside dismisses it. |
 
 Use [sheet.ts](../app/src/sheet.ts) and [sheet.css](../app/src/sheet.css).
+When one window covers another, center it on its immediate parent. Recalculate
+when either window or the available space changes. Respect `--confirm-inset`
+and scroll inside the child. Keep menus attached to their controls.
+
 Add and edit, import, Connect an agent, Settings, permissions, Agent access,
 Issue draft and Audit Trail export use `--sheet-width`. Ask your agent and
 What we send use `--compact-width`. Respect the side gutters and `--limit`.
@@ -68,7 +72,7 @@ and skip unchanged text. Keep approval and expiry checks independent of painting
 
 Use [heading](../app/src/appearance.ts) for every sheet. Center the mark
 (`--sheet-mark`), title and round Close (`--close-size`) on the same line of
-`--sheet-header`. Back goes before the mark. The connection or engine goes on
+`--sheet-header`. Back goes before the mark. The connection mark or engine goes on
 a separate label before Close. If that label wraps, keep the first line fixed.
 Use the same close size in request details and enlarged results. Its right edge
 meets the right edge of the content. Center it on the first line, even when that
@@ -93,6 +97,13 @@ secondary facts under a name on its text edge. Keep one primary action and
 quiet alternatives. Use tone and spacing to group content. Avoid extra badges,
 accent bars and strings of facts joined by dots.
 
+### Page foreword
+
+Use [foreword](../app/src/appearance.ts) directly below the tabs when one
+or two sentences explain the whole page, as in Decision model and Permissions.
+Emphasize the key words. The crystal can hold a single icon for the page.
+Keep actions, alerts, field instructions and individual section details out.
+
 ### Names and marks
 
 Use [connectionName and mention](src/render/connection.ts) and
@@ -101,6 +112,11 @@ the name. Keep the database or address in mono. Leave `--connection-gap` before
 a two-line name and `--label-gap` in a sentence or compact label. Use normal
 word spaces around a mention. Quotes enclose the whole name. Punctuation keeps
 the sentence color. The decorative initial stays out of copied text and speech.
+
+When a connection is secondary to a sheet title, use the same hexagon and
+distinct letters as the rail. Show its full name and database on hover and
+focus, and include both in its accessible name. Let long table names wrap.
+Keep names visible when the person is choosing or confirming a connection.
 
 Leave the stroke of the hexagon visible at every size. Center an icon by the
 weight of its drawing within the frame. Correct the shared drawing once.
@@ -129,14 +145,27 @@ gray, a hue in `oklch` can turn an accent blue in WebKit.
   linked with `aria-describedby`. Keep raw database errors with their request.
   Never guess an actor, time, count or delivery. Unknown and zero are different.
 
+Keep the same text and controls in local builds. When an action is
+unavailable, explain it beside that control when the person tries it.
+
 ## Dashboard and connections
 
-Before an agent connects, Setup is the primary action in the title bar.
-Use its honey fill and subtle halo only for that invitation. Sessions returns
+The title bar gear opens app settings. The sliders beside the connection
+open that connection's settings.
+
+In Tables and columns, keep the search, schema selector and legend in view.
+Scroll the alphabetical list. With rules includes column overrides. Show
+rules on their rows and leave the default in the legend.
+
+Before an agent connects, Connect an agent is the primary title bar action.
+Use its honey fill and pulsing halo with a pause only for that invitation. Agents returns
 to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 
+- In the connection's Agents row, show each session with its own status.
+  Use the session label to tell sessions of the same agent apart. Keep the
+  row scrollable when the names no longer fit.
 - Expand Connections on hover or focus. Inset the row highlight, give long names
   room and show only active modes. Keep the check on the hexagon between probes.
   Use amber for early failures and red for repeated failure. Show retries,
@@ -256,13 +285,17 @@ saved preference while the switch is disabled.
 
 ## Interaction
 
+- Show Back only when another sheet led here. Restore its tab, values,
+  scroll position and keyboard focus. Use a right chevron to go deeper
+  and an arrow pointing up and right to open a window over the current one.
 - Hover changes a tab's text, an icon button's fill or a row's background.
   Leave the selected underline in place. Reserve `--tab-inset` on both sides
   of every tab for its focus ring. Never move or filter an icon on hover.
   Disabled controls remain legible and have no hover, halo or action.
 - Use real buttons, labels and native selects. Keep the shared chevron and
   room for its full width. Keyboard focus draws one 2 px honey ring on the
-  control or its visible wrapper. Keep close buttons round. Opening a dialog
+  control or its visible wrapper. Follow the corners of the group on its
+  first and last rows. Keep close buttons round. Opening a dialog
   with the pointer should leave its buttons unmarked until keyboard use.
   Arrow keys move among modes. Enter or Space chooses. Provide focus
   access to information available on hover.
@@ -277,4 +310,4 @@ saved preference while the switch is disabled.
   focus changes. Prefer opacity and transforms. Show progress beside the
   action. A layout change never replays an entrance. Under reduced motion,
   show the final state immediately. Keep status marks, the mode marker and
-  Setup still. Never make content depend on an animation finishing.
+  Connect an agent still. Never make content depend on an animation finishing.

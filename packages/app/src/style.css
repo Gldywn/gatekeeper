@@ -94,7 +94,8 @@ main {
 .plain:enabled:hover {
   background: var(--hi);
 }
-.mac[data-pointer] dialog button:focus-visible {
+.mac[data-pointer] button:focus-visible,
+.mac[data-pointer] .destination-line:has(> .choose-connection:focus-visible) {
   outline: none;
 }
 .mac :is(.plain.close, .dismiss, .detail-close:not([data-export-open])):focus-visible {
@@ -154,9 +155,13 @@ main {
   }
 }
 
-header .plain {
+.title-actions {
   position: absolute;
-  right: 12px;
+  right: var(--s3);
+  display: flex;
+  gap: var(--s2);
+}
+.title-actions .plain {
   color: var(--text);
   font-weight: 500;
 }

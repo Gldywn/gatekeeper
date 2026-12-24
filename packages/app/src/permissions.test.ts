@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../service/src/marks";
 import { currentReceipts, undoValue } from "./corrections";
 import { tabs } from "./models";
-import { batch, countTables, permissionFinding } from "./permissions";
+import { batch, byTable, countTables, permissionFinding, ruleSummary } from "./permissions";
 import type { Profile } from "./profile";
 import { sensitivity } from "./review";
 
@@ -48,6 +48,14 @@ const item: Proposal = {
     { ...phone, column: "a.<b>", property: "client_data", value: true },
   ],
 };
+it("finds column-only rules without merging names across schemas", () => {
+  const change = { ...phone, column: "<phone>", property: "personal_data", value: true } as const;
+  const grouped = byTable([change, { ...change, schema: "billing" }]);
+  expect(grouped.size).toBe(2);
+  expect(ruleSummary([change])).toMatch(/&lt;phone&gt;.*Personal data/);
+  expect(ruleSummary([])).toBe("");
+});
+
 it("renders one escaped batch with reductions first and independent overrides", () => {
   expect(tabs("permissions")).toMatch(/General.*Permissions.*Agents.*Decision model/);
   const html = batch(item);

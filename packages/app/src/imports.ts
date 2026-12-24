@@ -13,7 +13,6 @@ export type ImportList =
 export async function offerImport(
   main: HTMLElement,
   profiles: Profile[],
-  manual: () => void,
   finish: (saved: Directory) => void,
 ) {
   const chooser = main.querySelector<HTMLElement>(".engine-list")!;
@@ -31,7 +30,7 @@ export async function offerImport(
         error: "unreadable",
       }))) as ImportList;
       return () =>
-        browse(main, result, profiles, manual, (saved) => {
+        browse(main, result, profiles, (saved) => {
           if (saved) return finish(saved);
           main.replaceChildren(chooser);
           offer.focus();
@@ -61,7 +60,6 @@ function browse(
   main: HTMLElement,
   result: ImportList,
   profiles: Profile[],
-  manual: () => void,
   close: (state?: Directory) => void,
 ) {
   const rows = "connections" in result ? result.connections : [];
@@ -83,7 +81,7 @@ function browse(
   const list = document.createElement("section");
   list.className = "sheet flow imports catalog";
   list.setAttribute("aria-labelledby", "heading");
-  list.innerHTML = `${heading("Import connections", { context: "Beekeeper Studio" })}
+  list.innerHTML = `${heading("Import connections", { back: "Database type", context: "Beekeeper Studio" })}
     <div class="flowbody">${
       rows.length
         ? `${filter}<div class="bunch"></div>${notes.length ? `<p>${notes.join("<br>")}</p>` : ""}`
@@ -94,10 +92,19 @@ function browse(
   let saved: Directory | undefined;
   const done = list.querySelector<HTMLButtonElement>(".close")!;
   done.onclick = () => close(saved);
+  const previous = list.querySelector<HTMLButtonElement>(".back")!;
+  previous.onclick = () => close();
   main.replaceChildren(list);
   if (!rows.length) {
     const add = list.querySelector<HTMLButtonElement>(".btn")!;
-    add.onclick = manual;
+    add.onclick = () =>
+      editProfile(main, undefined, close, profiles, undefined, undefined, {
+        label: "Import connections",
+        go: () => {
+          main.replaceChildren(list);
+          add.focus();
+        },
+      });
     add.focus();
     return;
   }
@@ -111,11 +118,12 @@ function browse(
       main.replaceChildren(list);
       if (!result) {
         group.scrollTop = top;
-        line.focus();
+        line.focus({ preventScroll: true });
         return;
       }
       profiles = result.profiles;
       if (!saved) {
+        previous.remove();
         done.className = "btn approve write close";
         done.removeAttribute("aria-label");
         done.textContent = "Done";
@@ -131,7 +139,10 @@ function browse(
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "nearest" });
     }
-    editProfile(main, undefined, back, profiles, row);
+    editProfile(main, undefined, back, profiles, row, undefined, {
+      label: "Import connections",
+      go: back,
+    });
   }
 
   function paint() {

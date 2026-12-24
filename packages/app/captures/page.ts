@@ -52,7 +52,7 @@ async function show(steps: string[]) {
   // Some styles arrive with the view, including the result grid.
   enableSimulation();
   for (const step of steps) {
-    const [, action, selector] = /^(click|press|hover|focus|see) (.+)$/.exec(step) ?? [];
+    const [, action, selector] = /^(click|press|hover|focus|active|see) (.+)$/.exec(step) ?? [];
     if (!action) throw Error(`Unknown step ${step}`);
     const node = await find(
       selector,
@@ -61,6 +61,8 @@ async function show(steps: string[]) {
     );
     if (action === "click" || action === "press") node.click();
     if (action === "focus") keyboardFocus(node, true);
+    if (action === "active" && document.activeElement !== node)
+      throw Error(`Focus did not return to ${selector}`);
     if (action === "hover")
       for (let n: Element | null = node; n; n = n.parentElement) n.classList.add("hover");
     if (action !== "press") await sleep(300);
