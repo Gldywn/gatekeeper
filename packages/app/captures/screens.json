@@ -211,6 +211,8 @@
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
+  "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
+  "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
   "result-export": [

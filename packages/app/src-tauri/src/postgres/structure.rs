@@ -79,7 +79,8 @@ pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, 
     check(client, include_str!("routines.sql"), json!({"refs":refs}))
 }
 
-/// Returns the permission check and the first view the read names (`false` without one).
+/// Returns the permission check and the first relation that holds the read, because it is not data
+/// stored in this database (`false` without one).
 pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, Value), ()> {
     let plan = &input["plan"];
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
@@ -92,7 +93,7 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, 
     )?;
     references::resolve(plan, &mut resolved, &input["marks"])?;
     let check = evaluate_permissions(&resolved, plan, &input["marks"])?;
-    Ok((check, resolved["view"].clone()))
+    Ok((check, resolved["outside"].clone()))
 }
 
 fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result<Value, ()> {

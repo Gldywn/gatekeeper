@@ -126,10 +126,14 @@ Concurrent catalog changes between the lookup and dispatch remain possible.
 Tests on PostgreSQL 16 check the parallel markings and confirm that
 `pg_terminate_backend`, `pg_sleep` and `pg_read_file` require review.
 
-Auto mode holds every read that names a view, since the checks cannot see
-what its definition runs. The Functions or Views line explains why the
-read needs review even when the model flags no concerns. A
-materialized view is stored data and passes. The checks do not cover row
+Auto mode runs a read only if every relation it names holds data stored in the
+connected database: an ordinary or partitioned table, a materialized view or a
+sequence. The driver reads the kind in the live catalog, and any other kind
+waits for review. The checks cannot see what a view's definition runs, nor
+what a foreign table reaches. A foreign partition or inheritance child also
+holds a read of its parent, even with `ONLY`. The Functions, Views or Tables
+line explains why the read needs review even when the model flags no
+concerns. The checks do not cover row
 security policies, nor the expressions of indexes, constraints, extended
 statistics or partition keys, nor operator classes. A function added to
 the database can run there without review, for example when planning
@@ -313,7 +317,8 @@ With sufficient privileges, server-side
 [`COPY`](https://www.postgresql.org/docs/16/sql-copy.html) can write a file
 or run a program even in a read-only transaction. Reading a
 [foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
-can run external code or contact another server.
+can run external code or contact another server. Auto mode holds a read that
+names one, directly or through its parent.
 
 A row security policy, an index or a constraint can call a function absent
 from the submitted SQL. A type named in a masked argument can also run

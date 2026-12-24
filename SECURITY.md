@@ -106,9 +106,11 @@ direct call must also resolve only to parallel-safe built-ins that are
 neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
 interpret masked arguments as SQL or relation names as parallel restricted
 or unsafe. A test pins those markings.
-A read that names a view also waits for review, since the checks
-cannot see what its definition runs. A materialized view is stored data and
-passes. Row security policies, foreign tables, operator classes and the
+Auto mode runs a read only if every relation it names holds data stored in the
+connected database: an ordinary or partitioned table, a materialized view or a
+sequence. Partitions and inheritance children count too. Any other kind waits
+for review, such as a foreign table, or a view, since the checks cannot see
+what its definition runs. Row security policies, operator classes and the
 expressions of indexes, constraints, extended statistics and partition keys
 can still conceal calls, and a read they hide can escape Always ask or a data
 mark. A type named in a masked argument can also run user code during

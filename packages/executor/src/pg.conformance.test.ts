@@ -919,6 +919,97 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       await executor.close();
     }
   });
+  it("reads only data stored in this database, whatever name leads to the rest", async () => {
+    const { job, verdict } = await automaticJobs();
+    const name = `stored_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = new pg.Client(target);
+    await admin.connect();
+    const executor = native(target);
+    try {
+      // The other server is this one, through its own socket.
+      await admin.query(`
+        CREATE SCHEMA IF NOT EXISTS routine_ext;
+        CREATE EXTENSION IF NOT EXISTS postgres_fdw WITH SCHEMA routine_ext;
+        CREATE EXTENSION IF NOT EXISTS file_fdw WITH SCHEMA routine_ext;
+        CREATE SCHEMA ${name};
+        SET search_path = ${name}, public;
+        CREATE SERVER ${name} FOREIGN DATA WRAPPER postgres_fdw
+          OPTIONS (dbname 'gatekeeper_test');
+        CREATE USER MAPPING FOR CURRENT_USER SERVER ${name} OPTIONS (user 'gatekeeper_test');
+        CREATE SERVER ${name}_files FOREIGN DATA WRAPPER file_fdw;
+        CREATE FOREIGN TABLE remote (id int)
+          SERVER ${name} OPTIONS (schema_name 'public', table_name 'users');
+        CREATE FOREIGN TABLE output (id int) SERVER ${name}_files OPTIONS (program 'echo 1');
+        CREATE TABLE parts (id int) PARTITION BY LIST (id);
+        CREATE TABLE part_local PARTITION OF parts FOR VALUES IN (0);
+        CREATE TABLE part_nested PARTITION OF parts DEFAULT PARTITION BY LIST (id);
+        CREATE FOREIGN TABLE part_remote PARTITION OF part_nested DEFAULT
+          SERVER ${name} OPTIONS (schema_name 'public', table_name 'users');
+        CREATE TABLE tree (id int);
+        CREATE FOREIGN TABLE branch () INHERITS (tree)
+          SERVER ${name}_files OPTIONS (program 'echo 1');
+        CREATE TABLE leaf () INHERITS (output);
+        CREATE MATERIALIZED VIEW copied AS SELECT id FROM remote;
+      `);
+      const outside: [relation: string, found: string][] = [
+        ["remote", "remote"],
+        ["output", "output"],
+        ["parts", "part_remote"],
+        ["part_nested", "part_remote"],
+        ["tree", "branch"],
+      ];
+      const reads = outside.flatMap(([relation, found]) =>
+        [
+          `SELECT id FROM ${name}.${relation}`,
+          `SELECT id FROM ONLY ${name}.${relation}`,
+          `SELECT u.email FROM users u WHERE EXISTS (SELECT FROM ${name}.${relation} r WHERE r.id = u.id)`,
+        ].map((sql) => [sql, found]),
+      );
+      await inBatches(reads, async ([sql, found]) => {
+        expect(verdict(sql), sql).toBe("read");
+        const request = job(sql);
+        expect(await executor.run(request), sql).toMatchObject({
+          ...unsent,
+          kind: "foreign",
+          name: `${name}.${found}`,
+        });
+        // The same read runs once a person approves it, so nothing but this check held it.
+        const { routineCheck, permissionCheck, ...approved } = request;
+        expect(
+          await executor.run({ ...approved, attemptId: crypto.randomUUID() }),
+          sql,
+        ).toMatchObject({ ok: true });
+      });
+      // Ancestors do not count, nor what a materialized view was built from.
+      for (const relation of [
+        `${name}.part_local`,
+        `${name}.leaf`,
+        `${name}.copied`,
+        "users",
+        "permission_fixtures.parent",
+        "pg_class",
+      ])
+        expect(await executor.run(job(`SELECT count(*) FROM ${relation}`)), relation).toMatchObject(
+          { ok: true },
+        );
+      expect(await executor.run(job("SELECT last_value FROM users_id_seq"))).toMatchObject({
+        ok: true,
+      });
+      // Neither a view nor a foreign table: an index, which PostgreSQL would refuse to read.
+      expect(await executor.run(job("SELECT id FROM users_pkey"))).toMatchObject({
+        ...unsent,
+        kind: "relations",
+        name: "public.users_pkey",
+      });
+    } finally {
+      await executor.close();
+      await admin.query(`
+        DROP SCHEMA IF EXISTS ${name} CASCADE;
+        DROP SERVER IF EXISTS ${name}, ${name}_files CASCADE;
+      `);
+      await admin.end();
+    }
+  }, 20_000);
 }
 
 // A server version that marks one of these SQL-text or relation-name
