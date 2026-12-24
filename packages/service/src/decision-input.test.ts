@@ -124,6 +124,16 @@ it("hands the driver a real operator for every kind of expression the parser dec
     if (kind === "operator") expect(name).toMatch(/^[-+*/<>=~!@#%^&|`?]+$/);
 });
 
+it.each(["BETWEEN", "NOT BETWEEN", "BETWEEN SYMMETRIC", "NOT BETWEEN SYMMETRIC"])(
+  "names every ordering comparison for %s",
+  (form) => {
+    // A missing name would let a comparison added to the database run without review.
+    expect(postgresRoutines(`SELECT x ${form} 1 AND 3`)).toEqual(
+      ["<", "<=", ">", ">="].map((name) => ({ kind: "operator", name })),
+    );
+  },
+);
+
 it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
   expect(postgresRoutines("SELECT 1")).toEqual([]);
   expect(postgresRoutines("SELECT * FROM t TABLESAMPLE sample_method(1)")).toBeNull();
