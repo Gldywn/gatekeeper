@@ -1427,6 +1427,13 @@ body {
 .act-group + .act-group {
   margin-top: 6px;
 }
+.session-number {
+  font-variant-numeric: tabular-nums;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
 .act-sess-name {
   font-size: 12px;
   font-weight: 600;

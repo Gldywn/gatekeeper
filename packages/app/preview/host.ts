@@ -117,12 +117,7 @@ let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 function page(id: string, before?: { decidedAt: number; id: string }) {
   const all = decided.get(id) ?? [];
   const start = before ? all.findIndex((e) => e.id === before.id) + 1 : 0;
-  const held = before
-    ? []
-    : pending
-        .filter((row) => row.profileId === id && row.session?.sessionLabel)
-        .map(({ sessionId, session }) => ({ sessionId, label: session?.sessionLabel }));
-  return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length, held };
+  return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
 }
 
 function settle(body: Body) {

@@ -50,6 +50,11 @@ function riskIcon(cls: RiskClass): string {
 
 const HEAVY_MARK = `<span class="ix-risk heavy" title="Heavy query">${gaugeIcon}<span class="sr-only">Heavy query</span></span>`;
 
+export function sessionNameHtml(name: string, number?: number) {
+  const marker = number ? `<span class="session-number">#${number}</span> ` : "";
+  return marker + escapeName(name);
+}
+
 export function sessionHtml(
   session: Card["session"],
   fallback: string,
@@ -58,8 +63,8 @@ export function sessionHtml(
   // The host puts the registered agent name, including its number, in project.
   const harness = session?.harness?.trim() || null;
   const agent = session?.project?.trim() || harness || undefined;
-  const name = escapeName(session?.sessionLabel?.trim() || agent || fallback);
-  return `${agentBadge(harness, agent)}<span class="${cls}" title="${name}">${name}</span>`;
+  const name = session?.sessionLabel?.trim() || agent || fallback;
+  return `${agentBadge(harness, agent, agent === name)}<span class="${cls}" title="${escapeName(name)}">${sessionNameHtml(name, session?.sessionNumber)}</span>`;
 }
 
 // A pending proposal: the held dot, the pulsing one while Auto mode evaluates it, or the spinner
@@ -221,6 +226,7 @@ export function auditItem(e: ActivityEntry, connection: HistItem["connection"]):
       harness: e.harness,
       project: e.project,
       sessionLabel: e.sessionLabel,
+      sessionNumber: e.sessionNumber,
     },
     intent: e.intent ?? undefined,
     result: counted

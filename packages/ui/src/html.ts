@@ -42,6 +42,10 @@ export function relAge(createdAt: number): string {
   return `${Math.floor(s / 86_400)}d ago`;
 }
 
+export function shortSession(id: string): string {
+  return id.length > 14 ? `${id.slice(0, 9)}…${id.slice(-4)}` : id;
+}
+
 // Local calendar-day key (YYYY-MM-DD) that groups the activity feed by day.
 export function dayKey(ts: number): string {
   const d = new Date(ts);

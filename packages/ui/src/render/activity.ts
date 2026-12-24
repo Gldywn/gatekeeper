@@ -1,5 +1,5 @@
 import { textSchema } from "../../../sql/src/output";
-import { clockTime, dayKey, dayLabel, escapeHtml, escapeName } from "../html";
+import { clockTime, dayKey, dayLabel, escapeHtml, escapeName, shortSession } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import type { ActivityEntry } from "../types";
 import { entryFlags } from "./activity-export";
@@ -152,12 +152,6 @@ export function activityTailMore(): string {
 // A failed page: what is shown stays, and the list ends on this row.
 export function activityTailError(): string {
   return `<div class="act-tail-row act-tail-err"><span class="act-tail-slot">${alertTriangleIcon}</span><span class="act-tail-msg">Older days did not load.</span><button class="act-retry" type="button" data-act-retry>Retry</button></div>`;
-}
-
-// Cryptic session ids are long; keep a recognisable head and tail so a group still
-// maps back to its agent without spanning the whole row.
-function shortSession(id: string): string {
-  return id.length > 14 ? `${id.slice(0, 9)}…${id.slice(-4)}` : id;
 }
 
 // One agent session within a day: who it was and what it worked on, then its decisions. The whole

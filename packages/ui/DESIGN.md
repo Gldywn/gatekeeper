@@ -165,10 +165,13 @@ pending. Only then show the green arrow, which opens General.
 
 - In the connection's Agents row and the Sessions list in Agent access,
   show each session with its own status. Keep the row scrollable.
-- In every session view, put the agent mark before the latest session label,
+- In every session view, put the agent mark before the session label,
   even for a single session. Give the mark the registered agent name on
   hover and for screen readers. Use that name when the label is missing.
-  Number matching names by position among the agent's live sessions.
+  Keep the label from the host's claim through approval, with the session
+  ID beside the request ID. Decisions show the last recorded label.
+  Number matching names for the same client across registrations. Reserve
+  each number while the session is visible or a request is outstanding.
   Keep the full label on hover when it ends in an ellipsis.
 - Expand Connections on hover or focus. Inset the row highlight, give long names
   room and show only active modes. Keep the check on the hexagon between probes.

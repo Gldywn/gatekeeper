@@ -1,6 +1,9 @@
+import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
+import { sessionNameHtml } from "../../ui/src/render/inbox";
+import type { SessionMeta } from "../../ui/src/types";
 import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
@@ -58,7 +61,7 @@ function allowed(agent: Agent, profiles: Profile[]) {
     return grant ? [{ ...profile, generation: grant.generation }] : [];
   });
 }
-export function detail(agent: Agent, profiles: Profile[]) {
+export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
   const version = agent.sessions.find((s) => s.version)?.version;
   const recent = agent.sessions.length
     ? minutes(Math.max(...agent.sessions.map((s) => s.seen)))
@@ -69,11 +72,11 @@ export function detail(agent: Agent, profiles: Profile[]) {
         `<div class="grantrow lined">${identity(p)}<button type="button" class="plain danger" data-withdraw="${i}">Revoke</button></div>`,
     )
     .join("");
-  const sessions = namedSessions(agent)
-    .map(
-      (s) =>
-        `<div class="lined">${agentBadge(agent.client, agent.name)}<b>${escapeName(s.name)}</b>${status(s.active)}</div>`,
-    )
+  const sessions = agent.sessions
+    .map((s) => {
+      const name = s.label?.trim() || agent.name;
+      return `<div class="lined">${agentBadge(agent.client, agent.name, name === agent.name)}<b>${sessionNameHtml(name, numbers.get(s.sessionId))}</b>${status(s.active)}</div>`;
+    })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
  <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
@@ -89,6 +92,7 @@ export function accesses(
   service: () => void,
   models: () => void,
   permissions: () => void,
+  numbers: Map<string, number>,
   returnTo?: Back,
   restore?: number,
 ) {
@@ -109,7 +113,9 @@ export function accesses(
   function paint(focus?: string) {
     const agent = roster.agents.find((a) => a.id === selected);
     if (!agent) selected = undefined;
-    const content = agent ? detail(agent, profiles) : list(roster.agents, !!profiles.length);
+    const content = agent
+      ? detail(agent, profiles, numbers)
+      : list(roster.agents, !!profiles.length);
     const identity = JSON.stringify([content, roster.agents.map((a) => a.id), agent?.allowed]);
     if (previous === identity && !focus) return;
     previous = identity;
@@ -208,13 +214,35 @@ export function accesses(
   }).catch(close);
 }
 
-export function namedSessions(agent: Agent) {
-  const names = agent.sessions.map((s) => s.label?.trim() || agent.name);
-  return agent.sessions.map((session, i) => {
-    const name = names[i];
-    const duplicate = names.indexOf(name) !== names.lastIndexOf(name);
-    return { ...session, name: duplicate ? `#${i + 1} ${name}` : name };
-  });
+// Both the live name and the name held for approval can be visible at once.
+// Keep a number reserved while either surface still refers to that session.
+export function numberSessions(
+  agents: Agent[],
+  reviews: { session: SessionMeta | null }[],
+  numbers: Map<string, number>,
+) {
+  const present = new Set<string>();
+  const groups = new Map<string, Set<string>>();
+  function add(id: string, client: string | null, label: string) {
+    present.add(id);
+    const key = JSON.stringify([client, visibleControls(label).replace(/[ \t\r\n]+/g, " ")]);
+    const group = groups.get(key) ?? new Set<string>();
+    group.add(id);
+    groups.set(key, group);
+  }
+  for (const agent of agents)
+    for (const s of agent.sessions) add(s.sessionId, agent.client, s.label?.trim() || agent.name);
+  for (const { session: s } of reviews)
+    if (s) add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+  let next = 1;
+  for (const [id, number] of numbers) {
+    if (!present.has(id)) numbers.delete(id);
+    else next = Math.max(next, number + 1);
+  }
+  for (const group of groups.values()) {
+    if (group.size < 2) continue;
+    for (const id of group) if (!numbers.has(id)) numbers.set(id, next++);
+  }
 }
 
 export function activeSessions(
@@ -226,29 +254,31 @@ export function activeSessions(
     (g) =>
       g.profileId === profile.profileId && g.destinationRevision === profile.destinationRevision,
   );
-  return grant ? namedSessions(agent).filter((s) => s.targets?.includes(grant.generation)) : [];
+  return grant ? agent.sessions.filter((s) => s.targets?.includes(grant.generation)) : [];
 }
 
 export function sessionEntries(
   agent: Agent,
   profile?: Pick<Profile, "profileId" | "destinationRevision">,
+  numbers = new Map<string, number>(),
 ) {
   return activeSessions(agent, profile).map((s) => {
-    const name = escapeName(s.name);
-    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}" title="${escapeName(agent.name)}&#10;${name}">${agentBadge(agent.client, agent.name)}<span class="ac-name">${name}</span>${status(s.active, "ac-meta")}</span>`;
+    const name = s.label?.trim() || agent.name;
+    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client, agent.name, name === agent.name)}<span class="ac-name" title="${escapeName(name)}">${sessionNameHtml(name, numbers.get(s.sessionId))}</span>${status(s.active, "ac-meta")}</span>`;
   });
 }
 
 export function presence(
   main: HTMLElement,
   roster: Roster,
+  numbers: Map<string, number>,
   profile: Profile | undefined,
   edit: () => void,
 ) {
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
-  const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile));
+  const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
   const label = roster.agents.length ? "Agents" : "Connect an agent";
   link.classList.toggle("invite", !roster.agents.length);
   link.disabled = !profile && !roster.agents.length;

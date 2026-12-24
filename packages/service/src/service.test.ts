@@ -3545,23 +3545,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     },
   );
 
-  it("keeps a renamed session on a held card after disconnect", async () => {
-    const app = await start(root(), undefined, [billing]);
-    const { client, sessionId } = await connect(app, app.accesses.register("relay").secret);
-    await client.callTool(label);
-    await call(client, propose, proposal);
-    await app.answer("allow");
-    expect(await app.claim(billing)).toMatchObject({
-      sessionId,
-      sessionLabel: label.arguments.label,
-    });
-    await client.callTool({ name: label.name, arguments: { label: "Compare invoices" } });
-    await client.close();
-    expect((await app.send({ command: "history", ...scopeOf(billing) })).held).toEqual([
-      { sessionId, label: "Compare invoices" },
-    ]);
-  });
-
   it("keeps the host's numbered access name in history across restart and revocation", async () => {
     const dir = root();
     const app = await start(dir, undefined, [billing]);
@@ -3578,13 +3561,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await call(client, cancel, { request_id: requestId });
     const history = { command: "history", profileId: billing.profileId, destinationRevision: "1" };
     const entry = { ...agent, id: requestId, sessionLabel: label.arguments.label };
-    expect((await app.send(history)).page).toMatchObject([entry]);
+    const original = await app.send(history);
+    expect(original.page).toMatchObject([entry]);
     entry.sessionLabel = "Compare invoices";
     await client.callTool({ name: label.name, arguments: { label: entry.sessionLabel } });
     expect((await app.send({ command: "roster" })).sessions).toMatchObject([
       { sessionId, label: entry.sessionLabel },
     ]);
-    expect((await app.send(history)).page).toMatchObject([entry]);
+    const renamed = await app.send(history);
+    expect(renamed.page).toMatchObject([entry]);
+    expect(renamed.labelRevision).not.toBe(original.labelRevision);
+    await client.callTool({ name: label.name, arguments: { label: entry.sessionLabel } });
+    expect((await app.send(history)).labelRevision).toBe(renamed.labelRevision);
 
     // Simulate history written before the host supplied access names.
     app.ctx.db

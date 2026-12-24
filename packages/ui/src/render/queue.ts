@@ -8,7 +8,16 @@ import type { Line, LoadResult, Segment } from "../../../sql/src/load";
 import { permits } from "../../../sql/src/mode";
 import { hasHidden, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
 import type { SchemaContext } from "../../../sql/src/schema";
-import { capitalize, clock, escapeHtml, escapeName, escapeSql, factsLine, relAge } from "../html";
+import {
+  capitalize,
+  clock,
+  escapeHtml,
+  escapeName,
+  escapeSql,
+  factsLine,
+  relAge,
+  shortSession,
+} from "../html";
 import {
   checkIcon,
   clockIcon,
@@ -222,7 +231,11 @@ export function renderCard(card: Card, databaseType: string, gate: CardGate): st
   });
   const load = { id: card.id, result: card.loadResult };
   const matrix = accessMatrix(card.sql, databaseType, gate.cls, card.schema, load);
-  const meta = [escapeHtml(card.id), `Requested ${relAge(card.createdAt)}`];
+  const meta = [
+    escapeHtml(card.id),
+    `<span title="${escapeName(card.sessionId)}">${escapeName(shortSession(card.sessionId))}</span>`,
+    `Requested ${relAge(card.createdAt)}`,
+  ];
   // Nothing the card would otherwise show (class, tables, flags, load) can be told without a parse.
   const unread =
     gate.cls === "unknown"

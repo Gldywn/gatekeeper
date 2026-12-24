@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Agent, activeSessions, detail, list, sessionEntries } from "./access";
+import { type Agent, activeSessions, detail, list, numberSessions, sessionEntries } from "./access";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -103,8 +103,12 @@ it("names a single session and numbers unnamed sessions just like duplicate labe
     ...current,
     sessions: ["s1", "s2"].map((sessionId) => ({ ...session, sessionId, label: null })),
   };
-  expect(sessionEntries(unnamed, profile)[0]).toContain(">#1 Codex CLI 2<");
-  expect(detail(unnamed, [])).toContain(">#2 Codex CLI 2<");
+  const numbers = new Map<string, number>();
+  numberSessions([unnamed], [], numbers);
+  const html = sessionEntries(unnamed, profile, numbers)[0];
+  expect(html).toContain(">#1</span> Codex CLI 2<");
+  expect(html).toContain('aria-hidden="true" title="Codex CLI 2"');
+  expect(detail(unnamed, [], numbers)).toContain(">#2</span> Codex CLI 2<");
 });
 
 it("keeps separate session names and idle times for one grant", () => {
@@ -118,21 +122,21 @@ it("keeps separate session names and idle times for one grant", () => {
     version: null,
     targets: ["g"],
   };
-  const rows = sessionEntries(
-    {
-      ...agent,
-      allowed: [{ ...profile, generation: "g" }],
-      sessions: [
-        live,
-        { ...live, sessionId: "s2", active: now - 7 * 60000 },
-        { ...live, sessionId: "s3", label: "Other", targets: ["old"] },
-      ],
-    },
-    profile,
-  );
+  const current = {
+    ...agent,
+    allowed: [{ ...profile, generation: "g" }],
+    sessions: [
+      live,
+      { ...live, sessionId: "s2", active: now - 7 * 60000 },
+      { ...live, sessionId: "s3", label: "Other", targets: ["old"] },
+    ],
+  };
+  const numbers = new Map<string, number>();
+  numberSessions([current], [], numbers);
+  const rows = sessionEntries(current, profile, numbers);
   expect(rows).toHaveLength(2);
-  expect(rows[0]).toMatch(/#1 &lt;task&gt;.*Active/);
-  expect(rows[1]).toMatch(/#2 &lt;task&gt;.*Idle for 7 min/);
+  expect(rows[0]).toMatch(/#1<\/span> &lt;task&gt;.*Active/);
+  expect(rows[1]).toMatch(/#2<\/span> &lt;task&gt;.*Idle for 7 min/);
 });
 
 it("keeps a single access selectable and shows stale grants nowhere", () => {

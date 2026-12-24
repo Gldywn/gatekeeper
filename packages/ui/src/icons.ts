@@ -105,9 +105,11 @@ export const gearIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 export const externalLinkIcon = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h4v4"/><path d="M13 3l-6 6"/><path d="M11 9v3.5H3.5V4.5H7"/></svg>`;
 
 // The left agent icon: the harness mark, wrapped in the fill-forcing badge.
-export function agentBadge(harness: string | null, agent?: string): string {
+export function agentBadge(harness: string | null, agent?: string, adjacent = false): string {
   const name = agent && escapeName(agent);
-  const label = name ? ` role="img" aria-label="${name}" title="${name}"` : "";
+  const label = name
+    ? `${adjacent ? ' aria-hidden="true"' : ` role="img" aria-label="${name}"`} title="${name}"`
+    : "";
   return `<span class="harness-badge"${label}>${harnessIcon(harness)}</span>`;
 }
 

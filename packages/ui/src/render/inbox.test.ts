@@ -129,6 +129,23 @@ describe("auditItem", () => {
 });
 
 describe("queueRowHtml", () => {
+  it("distinguishes a window number from a literal prefix in a label", () => {
+    const literal = queueRowHtml(
+      card({ session: entry({ sessionLabel: "#1 Review" }) }),
+      "read",
+      false,
+      T,
+    );
+    const numbered = queueRowHtml(
+      card({ session: { ...entry({ sessionLabel: "Review" }), sessionNumber: 1 } }),
+      "read",
+      false,
+      T,
+    );
+    expect(literal).not.toContain("session-number");
+    expect(numbered).toContain('<span class="session-number">#1</span> Review');
+  });
+
   it("uses the registered name instead of the icon's vendor title", () => {
     const html = queueRowHtml(
       card({ session: entry({ project: "Claude Code 2" }) }),

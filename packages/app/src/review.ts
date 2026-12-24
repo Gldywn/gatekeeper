@@ -14,6 +14,7 @@ import {
   queueRowHtml,
   recentRowHtml,
   sessionHtml,
+  sessionNameHtml,
 } from "../../ui/src/render/inbox";
 import {
   AUTO_EVALUATING,
@@ -24,7 +25,6 @@ import {
   verdictGate,
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
-import type { Roster } from "./access";
 import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
@@ -82,13 +82,19 @@ type Snapshot = {
 export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,
+  numbers?: Map<string, number>,
 ) {
   return reviews
     .filter(
       (r) =>
         r.profileId === profile.profileId && r.destinationRevision === profile.destinationRevision,
     )
-    .sort((a, b) => a.createdAt - b.createdAt);
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((row) =>
+      numbers && row.session
+        ? { ...row, session: { ...row.session, sessionNumber: numbers.get(row.sessionId) } }
+        : row,
+    );
 }
 export function reviewCard(
   card: Card,
@@ -264,6 +270,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     advanced = "",
     shown = "",
     previous = "";
+  let numbers = new Map<string, number>();
   let rows: Review[] = [],
     history: HistItem[] = [];
   let release: (() => void) | undefined;
@@ -408,7 +415,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         checks.visible(r) && r.judging?.name,
       ]),
       history.map((h) => [h.id, h.session?.sessionLabel]),
-      [...trail.names],
+      trail.labelRevision,
+      [...numbers],
       trail.unavailable(),
       trail.empty(),
       selected,
@@ -516,13 +524,20 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       else if (item && entry) void showResult(item, entry);
       keep?.restore();
     }
-    // A rename must not replace the draft, SQL selection or result grid.
+    // Update just the name. A new duplicate must not reset a draft or result grid.
     const name = pane.querySelector<HTMLElement>(".pd-name");
-    const label = (row ?? item)?.session?.sessionLabel?.trim();
+    const session = (row ?? item)?.session;
+    const label = session?.sessionLabel?.trim() || session?.project;
     if (name && label) {
       const text = visibleControls(label);
-      setText(name, text);
-      if (name.title !== text) name.title = text;
+      const number = session?.sessionNumber;
+      if (
+        name.title !== text ||
+        name.querySelector(".session-number")?.textContent !== (number ? `#${number}` : undefined)
+      ) {
+        name.innerHTML = sessionNameHtml(label, number);
+        name.title = text;
+      }
     }
     if (row && (redraw || finding !== modelHtml)) {
       // The verdict must not replace the SQL selection, a draft or the focused action.
@@ -871,8 +886,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       paint();
       refresh();
     },
-    async update(snapshot: Snapshot & Roster) {
-      const recent = await trail.refresh(snapshot.agents);
+    async update(snapshot: Snapshot, currentNumbers: Map<string, number>) {
+      numbers = currentNumbers;
+      const recent = await trail.refresh(numbers);
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
       forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
@@ -881,9 +897,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           profile,
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
-      rows = localReviews(snapshot.reviews, profile).map((row) =>
-        row.session ? { ...row, session: trail.display(row.session) } : row,
-      );
+      // The host captured the label when it claimed this request. A later rename
+      // must not change who appears to be asking while the person reads the SQL.
+      rows = localReviews(snapshot.reviews, profile, numbers);
       if (rows.length && !ticker) ticker = setInterval(tick, 1000);
       if (!rows.length && ticker) {
         clearInterval(ticker);

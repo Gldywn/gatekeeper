@@ -7,7 +7,6 @@ import {
 } from "../../ui/src/render/activity";
 import { emptyListHtml } from "../../ui/src/render/inbox";
 import type { ActivityEntry } from "../../ui/src/types";
-import { type Agent, namedSessions } from "./access";
 import type { Profile } from "./profile";
 import { vignette } from "./queue";
 
@@ -16,15 +15,13 @@ export type Entry = ActivityEntry & {
   truncated: boolean;
   previousDestination?: true;
 };
-type Page = { page: Entry[]; more: boolean; held?: { sessionId: string; label: string }[] };
+type Page = { page: Entry[]; more: boolean; labelRevision?: string };
 
 export function historyList(audit: HTMLElement, profile: Profile, selected: () => string) {
   let entries: Entry[] = [];
-  let names = new Map<string, string>();
-  const display = <T extends Pick<Entry, "sessionId" | "sessionLabel">>(entry: T) => {
-    const name = names.get(entry.sessionId);
-    return name ? { ...entry, sessionLabel: name } : entry;
-  };
+  let labelRevision: string | undefined;
+  let numbers = new Map<string, number>();
+  const display = (e: Entry) => ({ ...e, sessionNumber: numbers.get(e.sessionId) });
   let more = false,
     loading = false,
     failed = false,
@@ -100,20 +97,18 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
   });
   return {
     paint,
-    display,
-    get names() {
-      return names;
-    },
     find(id: string) {
       const entry = entries.find((e) => e.id === id);
       return entry && display(entry);
     },
+    get labelRevision() {
+      return labelRevision;
+    },
     unavailable: () => unavailable,
     empty: () => !unavailable && !entries.length,
-    async refresh(agents: Agent[]) {
+    async refresh(current: Map<string, number>) {
+      numbers = current;
       const result = await fetchPage().catch(() => null);
-      const live = agents.flatMap(namedSessions);
-      names = new Map(live.map((s) => [s.sessionId, s.name]));
       unavailable = !result;
       if (!result) {
         entries = [];
@@ -121,7 +116,10 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
         return [];
       }
       const count = profile.settings.recentlyResolved;
-      while (result.more && result.page.length < count) {
+      // The service joins each decision to its session. Re-read cached pages only on rename.
+      const renamed = result.labelRevision !== labelRevision;
+      const limit = renamed ? Math.max(count, entries.length) : count;
+      while (result.more && result.page.length < limit) {
         const cursor = result.page.at(-1);
         if (!cursor) break;
         const next = await fetchPage({ decidedAt: cursor.decidedAt, id: cursor.id });
@@ -129,18 +127,10 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
         result.page.push(...next.page);
         result.more = next.more;
       }
+      labelRevision = result.labelRevision;
       const seen = new Set(result.page.map((e) => e.id));
-      for (const { sessionId, label } of result.held ?? []) {
-        if (!names.has(sessionId)) names.set(sessionId, label);
-      }
-      if (entries.length && result.more && entries.some((e) => seen.has(e.id))) {
-        // An older page can outlive a session. Keep its last label without a live number.
-        const labels = new Map(live.map((s) => [s.sessionId, s.label]));
-        for (const s of result.held ?? []) labels.set(s.sessionId, s.label);
-        for (const e of result.page) labels.set(e.sessionId, e.sessionLabel);
-        const older = entries.filter((e) => !seen.has(e.id));
-        for (const e of older) e.sessionLabel = labels.get(e.sessionId) ?? e.sessionLabel;
-        entries = [...result.page, ...older];
+      if (!renamed && entries.length && result.more && entries.some((e) => seen.has(e.id))) {
+        entries = [...result.page, ...entries.filter((e) => !seen.has(e.id))];
       } else {
         entries = result.page;
         more = result.more;
