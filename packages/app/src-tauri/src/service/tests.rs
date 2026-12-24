@@ -1895,6 +1895,53 @@ fn connect_retries_a_failed_setup_once_it_has_settled() {
     fs::remove_dir_all(root).unwrap();
 }
 
+// The value the host gets for an entry of the real command behavior menu.
+fn behavior_choice(entry: usize) -> Value {
+    unsafe extern "C" {
+        fn behavior_choice(entry: usize, text: *mut libc::c_char, size: usize) -> bool;
+    }
+    let mut text = [0; 16];
+    assert!(unsafe { behavior_choice(entry, text.as_mut_ptr(), text.len()) });
+    let text = unsafe { std::ffi::CStr::from_ptr(text.as_ptr()) };
+    serde_json::from_slice::<Value>(text.to_bytes()).unwrap()[0].take()
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
+    let choices = [0, 1].map(behavior_choice);
+    let (root, conn) = crate::opening::tests::fixture();
+    let mut host = start(&root);
+    let results = choices.map(|keep| {
+        let rows = json!([{"line":"true","keep":keep}]);
+        let session = Uuid::new_v4();
+        host.editor_steps(Some(session), None).unwrap();
+        let mut draft = json!({"action":"test","fields":conn.fields,"password":conn.password,
+            "readOnly":true,"confirmed":false});
+        draft["fields"]["name"] = json!(format!("Billing {keep}"));
+        let tested = host.local_edit(session, &draft, &rows, None).is_ok();
+        assert_eq!(host.access.draft.is_some(), tested);
+        host.access.stop_test();
+        draft["action"] = json!("save");
+        let saved = host.local_edit(session, &draft, &rows, None).ok();
+        let stored = saved.map(|reply| {
+            let id = reply.finish(|_| panic!())["profileId"].take();
+            let id = serde_json::from_value(id).unwrap();
+            host.profiles.setup(id).unwrap().steps[0].keep
+        });
+        (keep, tested, stored)
+    });
+    assert_eq!(
+        results,
+        [
+            (json!(false), true, Some(false)),
+            (json!(true), true, Some(true))
+        ]
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
